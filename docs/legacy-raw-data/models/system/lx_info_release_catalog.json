@@ -1,0 +1,95 @@
+{
+  "appCode": "system",
+  "schemaCode": "lx_info_release_catalog",
+  "name": "信息发布目录",
+  "dataTitleRule": "[目录]-[标题]",
+  "fieldCount": 9,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "parentId",
+      "name": "目录",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "title",
+      "name": "标题",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "目录",
+      "标题"
+    ],
+    "displayColumns": [
+      "标题",
+      "创建人",
+      "创建时间"
+    ],
+    "sortFields": [
+      "创建时间"
+    ],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 目录 | 标题 | 展示字段 | 未设置 | 标题 | 创建人 | 创建时间 | 排序字段 | 未设置 | 创建时间 | 列表操作 | 新增 | 删除 | 导入 | 导出"
+  },
+  "workflow": null
+}

@@ -1,0 +1,747 @@
+{
+  "appCode": "consign",
+  "schemaCode": "lx_project_test",
+  "name": "项目测试列表",
+  "dataTitleRule": "([单据号])",
+  "fieldCount": 67,
+  "subTableCount": 2,
+  "fields": [
+    {
+      "code": "clientTechCompleted",
+      "name": "是否客户技术完成设备上架",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "actualDays",
+      "name": "实际人天",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "projectLoanCode",
+      "name": "项目借测",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "loanType",
+      "name": "借测类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "客户名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientContacts",
+      "name": "客户联系人",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientContactsMobile",
+      "name": "客户联系电话",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "projectManager",
+      "name": "项目负责人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "salesman",
+      "name": "销售负责人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "presales",
+      "name": "售前负责人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "afterSalePrincipal",
+      "name": "技术负责人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "projectFile",
+      "name": "需求文档",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "testAddress",
+      "name": "测试地址",
+      "dataType": "地址",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "lx_test_product_info",
+      "name": "产品设备清单",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "productRemark",
+          "name": "产品说明",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "serial",
+          "name": "序号",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "productInfo",
+          "name": "关联产品",
+          "dataType": "关联单选",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "brand",
+          "name": "品牌/系列",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "pName",
+          "name": "产品名称",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "invoiceName",
+          "name": "开票名称",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "model",
+          "name": "型号",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "spec",
+          "name": "规格",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "unit",
+          "name": "单位",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "number",
+          "name": "订单数量",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "znumber",
+          "name": "自带数量",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "strategy",
+          "name": "战略产品",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "presented",
+          "name": "赠送",
+          "dataType": "逻辑",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "serviceType",
+          "name": "服务类型",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "serviceStartDate",
+          "name": "服务开始日期",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "serviceDuration",
+          "name": "服务年限",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "serviceEndDate",
+          "name": "服务结束日期",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "snId",
+          "name": "Sn码",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "gatewayId",
+          "name": "网关ID",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "inventoryCode",
+          "name": "入库单号",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "materialCode",
+          "name": "产品编码",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "testReportFile",
+      "name": "测试报告附件",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "lx_project_test_contacts",
+      "name": "项目干系人",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "role",
+          "name": "角色",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "names",
+          "name": "姓名",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "job",
+          "name": "职务",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "phone",
+          "name": "电话",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "mail",
+          "name": "邮箱",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "workContent",
+          "name": "工作内容",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "objectId",
+          "name": "联系人标识ID",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "isSendEmail",
+          "name": "是否发送邮件",
+          "dataType": "逻辑",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "contactsType",
+          "name": "干系人类型",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "testSource",
+      "name": "工单来源",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "projectCode",
+      "name": "项目编码",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientForShort",
+      "name": "客户简称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "planStartDate",
+      "name": "计划开始时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "planEndDate",
+      "name": "计划结束时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "period",
+      "name": "项目周期",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "actualStartDate",
+      "name": "实际开始时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "actualEndDate",
+      "name": "实际结束时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "actualNumber",
+      "name": "实际人天",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "testPerson",
+      "name": "测试方",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "upgrade",
+      "name": "升级原厂",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "upgradeSequence",
+      "name": "原厂单号",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "testStage",
+      "name": "测试阶段",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "testResult",
+      "name": "测试结果",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "followNumber",
+      "name": "跟进次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "handleType",
+      "name": "处理类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "reviewsCode",
+      "name": "客户评价",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "jurisdiction",
+      "name": "权限人员",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "preSalesCheckNeed",
+      "name": "是否跟售前核对完需求和方案",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "clientCheckNeed",
+      "name": "是否跟客户核对完需求",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "checkNetworkEnvironment",
+      "name": "是否调研清楚客户网络环境",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "checkFacility",
+      "name": "客户是否已经收到设备",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "needRealize",
+      "name": "最终需求是否可以实现",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "uptimeTime",
+      "name": "是否协调好业务上线时间",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "checkNeedRealize",
+      "name": "客户需求是否都已实现",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "checkNormal",
+      "name": "业务是否验证已经正常",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "testResultRemark",
+      "name": "复核结果说明",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "checkNeed",
+      "name": "跟售前核对完需求",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "clientVerifyNeed",
+      "name": "跟客户核对完需求",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "networkEnvironment",
+      "name": "调研清楚客户网络环境",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "clientNeedRealize",
+      "name": "客户需求都已实现",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "businessNormal",
+      "name": "业务验证已经正常",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "stableAcceptance",
+      "name": "输出文档是否合格",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "brands",
+      "name": "品牌结构",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "demandRemark",
+      "name": "需求确认报告",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "schemeFile",
+      "name": "测试方案",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "projectNeed",
+      "name": "项目需求",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "ambienceInfo",
+      "name": "环境信息",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "checkCriterion",
+      "name": "测试达成标准",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "attentionWhats",
+      "name": "注意事项",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "conferenceWay",
+      "name": "会议方式",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "conferenceAddress",
+      "name": "会议地点",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "projectName",
+      "name": "项目名称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "visitNumber",
+      "name": "上门次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "测试编码",
+      "客户名称",
+      "项目负责人",
+      "销售负责人",
+      "技术负责人",
+      "测试结果",
+      "处理类型"
+    ],
+    "displayColumns": [
+      "测试编码",
+      "单据状态",
+      "客户名称",
+      "借测类型",
+      "测试阶段",
+      "测试结果",
+      "销售负责人",
+      "技术负责人",
+      "项目负责人",
+      "创建时间"
+    ],
+    "sortFields": [
+      "测试编码",
+      "单据状态",
+      "创建时间"
+    ],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 测试编码 | 客户名称 | 项目负责人 | 销售负责人 | 技术负责人 | 测试结果 | 处理类型 | 展示字段 | 未设置 | 测试编码 | 单据状态 | 客户名称 | 借测类型 | 测试阶段 | 测试结果 | 销售负责人 | 技术负责人 | 项目负责人 | 创建时间 | 排序字段 | 未设置 | 测试编码 | 单据状态 | 创建时间 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕"
+  },
+  "workflow": {
+    "workflowCode": "project_test",
+    "version": null,
+    "activities": [
+      "开始",
+      "填写申请单",
+      "区域负责人分派",
+      "结束",
+      "项目负责人启动",
+      "技术项目执行",
+      "项目负责人收尾",
+      "区域负责人复核"
+    ]
+  }
+}

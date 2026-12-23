@@ -1,0 +1,241 @@
+{
+  "appCode": "basics",
+  "schemaCode": "lx_contacts_info",
+  "name": "联系人",
+  "dataTitleRule": "[客户名称]-[姓名]",
+  "fieldCount": 28,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "customerName",
+      "name": "客户名称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "clientId",
+      "name": "客户对象ID",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "type",
+      "name": "联系人类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "system",
+      "name": "系统生成",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "salesDept",
+      "name": "业务员部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "所属客户",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "contactName",
+      "name": "姓名",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "gender",
+      "name": "性别",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "mobile",
+      "name": "手机",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "dept",
+      "name": "部门",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "email",
+      "name": "邮箱",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "sales",
+      "name": "业务员",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "jobStatus",
+      "name": "是否在职",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "remark",
+      "name": "备注",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "jurisdiction",
+      "name": "服务专员",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "synergy",
+      "name": "协同人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "duties",
+      "name": "职务",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "incline",
+      "name": "合作倾向",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "scope",
+      "name": "职权范围",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "supplierName",
+      "name": "供应商",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "post",
+      "name": "岗位职责",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "公司名称",
+      "姓名",
+      "业务员",
+      "是否在职",
+      "所属客户",
+      "供应商",
+      "单据号"
+    ],
+    "displayColumns": [
+      "企业名称",
+      "姓名",
+      "部门",
+      "职务",
+      "合作倾向",
+      "职权范围",
+      "是否在职",
+      "业务员"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 公司名称 | 姓名 | 业务员 | 是否在职 | 所属客户 | 供应商 | 单据号 | 展示字段 | 未设置 | 企业名称 | 姓名 | 部门 | 职务 | 合作倾向 | 职权范围 | 是否在职 | 业务员 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕 | "
+  },
+  "workflow": null
+}

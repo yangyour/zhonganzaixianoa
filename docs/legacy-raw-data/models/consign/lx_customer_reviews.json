@@ -1,0 +1,234 @@
+{
+  "appCode": "consign",
+  "schemaCode": "lx_customer_reviews",
+  "name": "客户评价",
+  "dataTitleRule": "[客户名称]",
+  "fieldCount": 26,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "itSupport",
+      "name": "技术支持人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "score",
+      "name": "总得分",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "客户名称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "date",
+      "name": "日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "response",
+      "name": "对于本次服务，您认为我们的响应及时性如何？",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "attitude",
+      "name": "对于本次服务，您认为我们工作人员的服务态度如何？",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "ability",
+      "name": "对于本次服务，您认为我们的工作人员专业技能如何？",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "resolve",
+      "name": "对于本次服务，您认为最终问题的解决效果如何？",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "friend",
+      "name": "基于您最近的服务体验，您有多大可能将我们公司推荐给朋友？",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "clientCode",
+      "name": "客户编码",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "problemCode",
+      "name": "400问题工单",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "inspectionCode",
+      "name": "巡检工单",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "testCode",
+      "name": "项目测试",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "deliverCode",
+      "name": "项目交付",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "responseScore",
+      "name": "及时性得分",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "friendScore",
+      "name": "推荐得分",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "resolveScore",
+      "name": "解决问题得分",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "abilityScore",
+      "name": "专业技能得分",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "attitudeScore",
+      "name": "服务态度得分",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "客户名称",
+      "日期",
+      "评价编码",
+      "总得分",
+      "技术支持人"
+    ],
+    "displayColumns": [
+      "日期",
+      "提单人",
+      "客户名称",
+      "及时性得分",
+      "推荐得分",
+      "解决问题得分",
+      "专业技能得分",
+      "服务态度得分",
+      "总得分",
+      "评价编码"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 客户名称 | 日期 | 评价编码 | 总得分 | 技术支持人 | 展示字段 | 未设置 | 日期 | 提单人 | 客户名称 | 及时性得分 | 推荐得分 | 解决问题得分 | 专业技能得分 | 服务态度得分 | 总得分 | 评价编码 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改"
+  },
+  "workflow": {
+    "workflowCode": "customer_reviews",
+    "version": null,
+    "activities": [
+      "开始",
+      "填写申请单",
+      "结束"
+    ]
+  }
+}

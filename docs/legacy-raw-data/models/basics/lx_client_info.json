@@ -1,0 +1,696 @@
+{
+  "appCode": "basics",
+  "schemaCode": "lx_client_info",
+  "name": "客户档案",
+  "dataTitleRule": "[客户名称]([单据号])",
+  "fieldCount": 77,
+  "subTableCount": 2,
+  "fields": [
+    {
+      "code": "isAPIVerify",
+      "name": "是否启用第三方信息校验",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "salesman",
+      "name": "销售负责人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "parentIds",
+      "name": "上游公司",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientSource",
+      "name": "客户来源",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "客户名称",
+      "dataType": "短文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "industryA",
+      "name": "一级行业",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "industryB",
+      "name": "二级行业",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "flag",
+      "name": "是否直签",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "scale",
+      "name": "企业规模",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "grade",
+      "name": "客户等级",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "rank",
+      "name": "行业地位",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "purchase",
+      "name": "采购偏好",
+      "dataType": "下拉多选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "url",
+      "name": "网址",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "register",
+      "name": "注册地址",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "mobile",
+      "name": "办公电话",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "projectSalesman",
+      "name": "项目负责人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "presales",
+      "name": "售前负责人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "goPublic",
+      "name": "上市情况",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "afterSalePrincipal",
+      "name": "售后负责人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "serviceStaff",
+      "name": "续费负责人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "synergy",
+      "name": "其他协同人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "scope",
+      "name": "经营范围",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "taxIdCode",
+      "name": "纳税识别号",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "invoice",
+      "name": "发票抬头",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "invoiceType",
+      "name": "发票类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "bank",
+      "name": "开户银行",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "bankAccount",
+      "name": "银行帐户",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "bankMark",
+      "name": "行号",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "recipientEmaril",
+      "name": "收票邮箱",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "contactPhone",
+      "name": "注册电话",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "attention",
+      "name": "关注",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "groupNumbers",
+      "name": "公司人数",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "attentionInfo",
+      "name": "关注信息",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "StartDate",
+      "name": "成立时间",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "RegistCapi",
+      "name": "注册资本",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "QccIndustrya",
+      "name": "行业一级分类",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "QccIndustryb",
+      "name": "行业二级分类",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "QccIndustryc",
+      "name": "行业三级分类",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "QccIndustryd",
+      "name": "行业四级分类",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "EconKind",
+      "name": "企业类型",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "callNumber",
+      "name": "调用次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "clientForShort",
+      "name": "客户简称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "lx_client_contacts_info",
+      "name": "联系人",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "contactName",
+          "name": "姓名",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "gender",
+          "name": "性别",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "dept",
+          "name": "部门",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "duties",
+          "name": "职务",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "incline",
+          "name": "合作倾向",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "scope",
+          "name": "职权范围",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "mobile",
+          "name": "电话",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "email",
+          "name": "邮箱",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "lx_client_business_scene",
+      "name": "业务场景",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "sceneRemark",
+          "name": "匹配场景说明",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "scene",
+          "name": "匹配场景",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "concern",
+          "name": "客勤关系",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "nextPlan",
+          "name": "下一步计划",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "channelName",
+          "name": "渠道ID",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "active",
+      "name": "活跃状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "payment",
+      "name": "回款情况",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "concern",
+      "name": "客情关系",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "cooperationMoney",
+      "name": "合作金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "cooperationNumber",
+      "name": "合作次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "cooperationDate",
+      "name": "最近合作时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "contactsNumber",
+      "name": "拜访次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "callOnDate",
+      "name": "最近拜访时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "operationsNumber",
+      "name": "运维次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "visitNumbe",
+      "name": "售后上门次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "loanCount",
+      "name": "借测次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "deliveryConut",
+      "name": "交付次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "operateNumber",
+      "name": "经营状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "satisfaction",
+      "name": "满意度",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "creditMoney",
+      "name": "货款金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "operateDate",
+      "name": "最近经营时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "workAddress",
+      "name": "办公地址",
+      "dataType": "地址",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "linePrincipal",
+      "name": "经营负责人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "clientType",
+      "name": "客户类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "projectNumber",
+      "name": "项目总数量",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "newCaseDate",
+      "name": "最近巡检时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "operateCount",
+      "name": "经营次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "topology",
+      "name": "网络拓扑图",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "operateLoseDate",
+      "name": "经营放弃时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "tags",
+      "name": "企业标签",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "business_information_id",
+      "name": "工商关联(控件需要)",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "客户名称",
+      "客户等级",
+      "销售负责人",
+      "项目负责人",
+      "售前负责人",
+      "经营负责人",
+      "经营状态",
+      "一级行业",
+      "二级行业",
+      "办公地址",
+      "项目总数量",
+      "经营次数",
+      "创建时间",
+      "售后负责人",
+      "活跃状态"
+    ],
+    "displayColumns": [
+      "客户名称",
+      "客户等级",
+      "一级行业",
+      "二级行业",
+      "销售负责人",
+      "项目负责人",
+      "售前负责人",
+      "售后负责人",
+      "经营负责人",
+      "合作次数",
+      "拜访次数",
+      "交付次数",
+      "经营状态",
+      "满意度",
+      "上市情况",
+      "最近拜访时间",
+      "项目总数量"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 客户名称 | 客户等级 | 销售负责人 | 项目负责人 | 售前负责人 | 经营负责人 | 经营状态 | 一级行业 | 二级行业 | 办公地址 | 项目总数量 | 经营次数 | 创建时间 | 售后负责人 | 活跃状态 | 展示字段 | 未设置 | 客户名称 | 客户等级 | 一级行业 | 二级行业 | 销售负责人 | 项目负责人 | 售前负责人 | 售后负责人 | 经营负责人 | 合作次数 | 拜访次数 | 交付次数 | 经营状态 | 满意度 | 上市情况 | 最近拜访时间 | 项目总数量 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕 | "
+  },
+  "workflow": null
+}

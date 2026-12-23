@@ -1,0 +1,136 @@
+{
+  "appCode": "target",
+  "schemaCode": "lx_target_ratio",
+  "name": "业绩分析比例",
+  "dataTitleRule": "[创建时间]",
+  "fieldCount": 14,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "q1_ratio",
+      "name": "Q1",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "q2_ratio",
+      "name": "Q2",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "q3_ratio",
+      "name": "Q3",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "q4_ratio",
+      "name": "Q4",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "y1",
+      "name": "Y1",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "y2",
+      "name": "Y2",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "y3",
+      "name": "Y3",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [],
+    "displayColumns": [
+      "创建人",
+      "修改人",
+      "创建时间",
+      "修改时间",
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4"
+    ],
+    "sortFields": [
+      "创建时间"
+    ],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 展示字段 | 未设置 | 创建人 | 修改人 | 创建时间 | 修改时间 | Q1 | Q2 | Q3 | Q4 | 排序字段 | 未设置 | 创建时间 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改"
+  },
+  "workflow": null
+}

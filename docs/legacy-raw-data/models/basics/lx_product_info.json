@@ -1,0 +1,201 @@
+{
+  "appCode": "basics",
+  "schemaCode": "lx_product_info",
+  "name": "产品库-档案",
+  "dataTitleRule": "[产品名称]",
+  "fieldCount": 22,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "strategy",
+      "name": "战略产品",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "series",
+      "name": "品牌-系列",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "productName",
+      "name": "产品名称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "spec",
+      "name": "规格",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "model",
+      "name": "型号",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "unit",
+      "name": "单位",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "invoiceName",
+      "name": "开票名称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "shNumber",
+      "name": "税收编码",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "queryData",
+      "name": "关键字",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "IsDeleted",
+      "name": "启用",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "taxRate",
+      "name": "税率",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "brands",
+      "name": "系列",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "listUnitPrice",
+      "name": "LIST单价",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "listUpdateDate",
+      "name": "单价更新时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "hierarchy",
+      "name": "层级展示",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "品牌-系列",
+      "产品编码",
+      "产品名称",
+      "关键字",
+      "创建时间",
+      "修改时间",
+      "规格",
+      "型号"
+    ],
+    "displayColumns": [
+      "品牌-系列",
+      "产品编码",
+      "产品名称",
+      "层级展示",
+      "规格",
+      "型号",
+      "单位",
+      "创建人",
+      "创建时间"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 品牌-系列 | 产品编码 | 产品名称 | 关键字 | 创建时间 | 修改时间 | 规格 | 型号 | 展示字段 | 未设置 | 品牌-系列 | 产品编码 | 产品名称 | 层级展示 | 规格 | 型号 | 单位 | 创建人 | 创建时间 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕 | "
+  },
+  "workflow": null
+}

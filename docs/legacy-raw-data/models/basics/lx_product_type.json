@@ -1,0 +1,102 @@
+{
+  "appCode": "basics",
+  "schemaCode": "lx_product_type",
+  "name": "品牌结构",
+  "dataTitleRule": "[上级名称]-[名称]",
+  "fieldCount": 10,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "parentId",
+      "name": "上级名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "title",
+      "name": "名称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "strategy",
+      "name": "战略产品",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "上级名称"
+    ],
+    "displayColumns": [
+      "名称",
+      "创建人",
+      "创建时间",
+      "战略产品"
+    ],
+    "sortFields": [
+      "创建时间"
+    ],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 上级名称 | 展示字段 | 未设置 | 名称 | 创建人 | 创建时间 | 战略产品 | 排序字段 | 未设置 | 创建时间 | 列表操作 | 新增 | 删除 | 导入 | 导出 | "
+  },
+  "workflow": null
+}

@@ -1,0 +1,262 @@
+{
+  "appCode": "system",
+  "schemaCode": "lx_business_info",
+  "name": "工商信息",
+  "dataTitleRule": "[名称]",
+  "fieldCount": 32,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "名称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "representative",
+      "name": "法定代表人",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "registrationCode",
+      "name": "工商注册号",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "creditCode",
+      "name": "社会信用代码",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "organizationCode",
+      "name": "组织机构代码",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "registerState",
+      "name": "登记状态",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "registerCapital",
+      "name": "注册资本",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "clientType",
+      "name": "公司类型",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "setUpTime",
+      "name": "成立日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "industryInvolved",
+      "name": "所属行业",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "businessTerm",
+      "name": "营业期限",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "registerAddress",
+      "name": "注册地址",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "checkTime",
+      "name": "核准日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "registration",
+      "name": "登记机关",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "phone",
+      "name": "联系电话",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "url",
+      "name": "网址",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "email",
+      "name": "邮箱",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "lastTime",
+      "name": "最后更新时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "type",
+      "name": "类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "businessScope",
+      "name": "经营范围",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "companyInfoleave",
+      "name": "查询类型",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "industryA",
+      "name": "一级行业",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "industryB",
+      "name": "二级行业",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "industryC",
+      "name": "三级行业",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "goPublic",
+      "name": "上市情况",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "名称",
+      "查询类型"
+    ],
+    "displayColumns": [
+      "数据标题",
+      "创建人",
+      "创建时间",
+      "单据号"
+    ],
+    "sortFields": [
+      "创建时间"
+    ],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 名称 | 查询类型 | 展示字段 | 未设置 | 数据标题 | 创建人 | 创建时间 | 单据号 | 排序字段 | 未设置 | 创建时间 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕"
+  },
+  "workflow": null
+}

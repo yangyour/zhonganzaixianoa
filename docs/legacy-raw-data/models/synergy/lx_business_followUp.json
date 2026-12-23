@@ -1,0 +1,386 @@
+{
+  "appCode": "synergy",
+  "schemaCode": "lx_business_followUp",
+  "name": "业务跟进",
+  "dataTitleRule": "[跟进对象]-[单据号]",
+  "fieldCount": 48,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "testCode",
+      "name": "项目测试",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "actualDays",
+      "name": "实际人天",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "followType",
+      "name": "跟进对象",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "客户名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "followDate",
+      "name": "跟进日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "followStaff",
+      "name": "跟进人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "synergy",
+      "name": "参与/协同人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "followDetails",
+      "name": "完成情况说明",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "nextPlan",
+      "name": "下次计划",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "needFile",
+      "name": "附件",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "remark",
+      "name": "备注",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "projectName",
+      "name": "销售项目名称",
+      "dataType": "关联单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "targetDate",
+      "name": "签约日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "projectStep",
+      "name": "项目阶段",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "riskType",
+      "name": "风险类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "projectState",
+      "name": "项目状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "role",
+      "name": "角色",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "isValid",
+      "name": "赢单状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "loanCode",
+      "name": "销售借测",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "manageType",
+      "name": "处理方式",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "endDate",
+      "name": "结束时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "projectTest",
+      "name": "项目测试",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "testStage",
+      "name": "测试阶段",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "testResult",
+      "name": "测试结果",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "taskState",
+      "name": "跟进结果",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "deliverCode",
+      "name": "项目交付",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "projectStage",
+      "name": "交付阶段",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "problemCode",
+      "name": "400问题工单",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "problemStage",
+      "name": "问题阶段",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "snId",
+      "name": "SN码",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "inspectionCode",
+      "name": "巡检工单",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "inspectionStage",
+      "name": "巡检阶段",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "clientOperationCode",
+      "name": "客户经营",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "operationStage",
+      "name": "经营阶段",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "operationState",
+      "name": "经营状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "renewProjectCode",
+      "name": "续费项目名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "renewProjectState",
+      "name": "项目阶段",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "renewProjectNode",
+      "name": "项目节点",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "renewProjectIsValid",
+      "name": "赢单状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "startDate",
+      "name": "开始时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "isReport",
+      "name": "生成日报",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "跟进编码",
+      "跟进对象",
+      "客户名称",
+      "跟进日期",
+      "跟进人"
+    ],
+    "displayColumns": [
+      "跟进日期",
+      "跟进对象",
+      "跟进人",
+      "参与/协同人",
+      "完成情况说明",
+      "下次计划",
+      "客户名称",
+      "续费项目名称"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 跟进编码 | 跟进对象 | 客户名称 | 跟进日期 | 跟进人 | 展示字段 | 未设置 | 跟进日期 | 跟进对象 | 跟进人 | 参与/协同人 | 完成情况说明 | 下次计划 | 客户名称 | 续费项目名称 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | "
+  },
+  "workflow": {
+    "workflowCode": "business_followUp",
+    "version": "业务跟进版本2",
+    "activities": [
+      "开始",
+      "填写申请单",
+      "结束"
+    ]
+  }
+}

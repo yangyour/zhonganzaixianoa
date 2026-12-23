@@ -1,0 +1,131 @@
+{
+  "appCode": "operation",
+  "schemaCode": "lx_renew_update_apply",
+  "name": "续费项目变更申请",
+  "dataTitleRule": "[申请人]-[单据号]",
+  "fieldCount": 12,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "applyStaff",
+      "name": "申请人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "applyDate",
+      "name": "申请日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "originalRenewProjectCode",
+      "name": "原项目名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "nowRenewProjectCode",
+      "name": "现项目名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "applyRemark",
+      "name": "变更备注",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "原项目名称",
+      "现项目名称"
+    ],
+    "displayColumns": [
+      "单据号",
+      "申请人",
+      "申请日期",
+      "原项目名称",
+      "现项目名称",
+      "变更备注"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 原项目名称 | 现项目名称 | 展示字段 | 未设置 | 单据号 | 申请人 | 申请日期 | 原项目名称 | 现项目名称 | 变更备注 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕"
+  },
+  "workflow": {
+    "workflowCode": "renew_update_apply",
+    "version": null,
+    "activities": [
+      "开始",
+      "填写申请单",
+      "审批",
+      "结束"
+    ]
+  }
+}

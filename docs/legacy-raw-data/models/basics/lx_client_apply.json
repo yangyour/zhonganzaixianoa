@@ -1,0 +1,159 @@
+{
+  "appCode": "basics",
+  "schemaCode": "lx_client_apply",
+  "name": "客户申请",
+  "dataTitleRule": "客户申请-[单据号]",
+  "fieldCount": 11,
+  "subTableCount": 1,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "clientNames",
+      "name": "客户名称",
+      "dataType": "关联多选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "remark",
+      "name": "申请原因",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "see",
+      "name": "可见",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "lx_client_apply_info",
+      "name": "申请明细",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "clientName",
+          "name": "客户名称",
+          "dataType": "关联单选",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "salesman",
+          "name": "原业务接口人",
+          "dataType": "人员单选",
+          "attribute": "映射",
+          "published": true
+        },
+        {
+          "code": "projectSalesman",
+          "name": "原项目接口人",
+          "dataType": "人员单选",
+          "attribute": "映射",
+          "published": true
+        },
+        {
+          "code": "clientGrade",
+          "name": "客户等级",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "approval",
+          "name": "同意",
+          "dataType": "逻辑",
+          "attribute": null,
+          "published": true
+        }
+      ]
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "申请人",
+      "申请时间",
+      "客户名称"
+    ],
+    "displayColumns": [
+      "客户名称",
+      "申请原因",
+      "申请明细"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 申请人 | 申请时间 | 客户名称 | 展示字段 | 未设置 | 客户名称 | 申请原因 | 申请明细 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕 | "
+  },
+  "workflow": {
+    "workflowCode": "client_apply",
+    "version": "客户申请版本3",
+    "activities": [
+      "开始",
+      "填写申请单",
+      "审批",
+      "结束"
+    ]
+  }
+}

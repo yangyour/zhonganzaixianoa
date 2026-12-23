@@ -1,0 +1,280 @@
+{
+  "appCode": "target",
+  "schemaCode": "lx_sales_target",
+  "name": "销售业绩目标",
+  "dataTitleRule": "[业务员]-[周期]",
+  "fieldCount": 25,
+  "subTableCount": 1,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "bizOwner",
+      "name": "业务员",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "groupPrincipal",
+      "name": "小组负责人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "deptPrincipal",
+      "name": "部门负责人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "parentIds",
+      "name": "上级目标",
+      "dataType": "关联单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "targetDept",
+      "name": "小组",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "targetDepartment",
+      "name": "部门",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "targetDate",
+      "name": "日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "targetType",
+      "name": "目标类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "targetPeriod",
+      "name": "周期",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "startDate",
+      "name": "开始时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "endDate",
+      "name": "结束时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "targetGroup",
+      "name": "组别",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "parent",
+      "name": "关联目标",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "renewTarget",
+      "name": "续费目标金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "newTarget",
+      "name": "产品目标金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "targetTotal",
+      "name": "目标总金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "lx_product_target",
+      "name": "产品线目标",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "productRenewTarget",
+          "name": "续费目标(W)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "productTargetTotal",
+          "name": "目标总金额",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "brandType",
+          "name": "产品结构",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "productTarget",
+          "name": "目标",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "brand",
+          "name": "品牌",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "strategy",
+          "name": "战略产品",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "brandId",
+          "name": "关联品牌",
+          "dataType": "关联单选",
+          "attribute": "映射",
+          "published": true
+        },
+        {
+          "code": "productInfoId",
+          "name": "关联产品",
+          "dataType": "关联单选",
+          "attribute": null,
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "topDept",
+      "name": "部门名称",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "业务员",
+      "上级目标",
+      "周期",
+      "创建时间"
+    ],
+    "displayColumns": [
+      "创建时间",
+      "数据标题",
+      "单据号",
+      "业务员",
+      "小组负责人",
+      "部门负责人",
+      "部门",
+      "日期",
+      "续费目标金额",
+      "产品目标金额",
+      "目标总金额",
+      "周期",
+      "产品线目标"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 业务员 | 上级目标 | 周期 | 创建时间 | 展示字段 | 未设置 | 创建时间 | 数据标题 | 单据号 | 业务员 | 小组负责人 | 部门负责人 | 部门 | 日期 | 续费目标金额 | 产品目标金额 | 目标总金额 | 周期 | 产品线目标 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕"
+  },
+  "workflow": null
+}

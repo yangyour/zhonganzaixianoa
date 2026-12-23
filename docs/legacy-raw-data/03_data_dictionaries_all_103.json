@@ -1,0 +1,3234 @@
+{
+  "exportedAt": "2026-12-22",
+  "totalDictionaries": 103,
+  "dictionaries": [
+    {
+      "rowIndex": 1,
+      "code": "targetType",
+      "name": "目标类型",
+      "category": "原厂目标",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "下拉取值，可自定义修改添加",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "年",
+          "code": "targetType_1"
+        },
+        {
+          "label": "季",
+          "code": "targetType_2"
+        },
+        {
+          "label": "月",
+          "code": "targetType_3"
+        },
+        {
+          "label": "周",
+          "code": "targetType_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 2,
+      "code": "region",
+      "name": "目标区域",
+      "category": "原厂目标",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "下拉取值，可自定义修改添加",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "深圳",
+          "code": "region_1"
+        },
+        {
+          "label": "珠海",
+          "code": "region_2"
+        },
+        {
+          "label": "惠州",
+          "code": "region_3"
+        },
+        {
+          "label": "河源",
+          "code": "region_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 3,
+      "code": "reason",
+      "name": "经营输单原因",
+      "category": "客户经营列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "下拉取值，可自定义修改添加",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "测试客户经营输单",
+          "code": "reason_1"
+        },
+        {
+          "label": "测试线索输单",
+          "code": "reason_2"
+        },
+        {
+          "label": "测试项目输单",
+          "code": "reason_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 4,
+      "code": "operationState",
+      "name": "客户经营状态",
+      "category": "客户经营列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "下拉取值，可自定义修改添加",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "未进行",
+          "code": "operationState_1"
+        },
+        {
+          "label": "运行中",
+          "code": "operationState_2"
+        },
+        {
+          "label": "成交",
+          "code": "operationState_3"
+        },
+        {
+          "label": "失效",
+          "code": "operationState_5"
+        },
+        {
+          "label": "失败",
+          "code": "operationState_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 5,
+      "code": "operationSource",
+      "name": "机会来源",
+      "category": "客户经营列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "下拉取值，可自定义修改添加",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "渠道经营",
+          "code": "operationSource_1"
+        },
+        {
+          "label": "客户经营",
+          "code": "operationSource_2"
+        },
+        {
+          "label": "产品经营",
+          "code": "operationSource_3"
+        },
+        {
+          "label": "案例复制",
+          "code": "operationSource_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 6,
+      "code": "operationStage",
+      "name": "经营阶段",
+      "category": "客户经营列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "机会分析及输出",
+          "code": "operationStage_1"
+        },
+        {
+          "label": "机会验证",
+          "code": "operationStage_2"
+        },
+        {
+          "label": "机会跟进",
+          "code": "operationStage_3"
+        },
+        {
+          "label": "机会成交",
+          "code": "operationStage_5"
+        },
+        {
+          "label": "丢单/取消",
+          "code": "operationStage_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 7,
+      "code": "renewProjectStage",
+      "name": "续费项目状态",
+      "category": "续费列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "下拉取值，可自定义修改添加",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "跟单中",
+          "code": "renewProjectStage_1"
+        },
+        {
+          "label": "挂起",
+          "code": "renewProjectStage_2"
+        },
+        {
+          "label": "赢单",
+          "code": "renewProjectStage_3"
+        },
+        {
+          "label": "丢单",
+          "code": "renewProjectStage_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 8,
+      "code": "renewalResult",
+      "name": "续费结果",
+      "category": "续费列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "部分续费",
+          "code": "renewalResult_1"
+        },
+        {
+          "label": "全部续费",
+          "code": "renewalResult_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 9,
+      "code": "renewLose",
+      "name": "续费输单原因",
+      "category": "续费列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "下拉取值，可自定义修改添加",
+      "itemCount": 7,
+      "items": [
+        {
+          "label": "已升级新设备",
+          "code": "code99208022894860"
+        },
+        {
+          "label": "已更换友商设备",
+          "code": "code86725752897222"
+        },
+        {
+          "label": "价格没谈拢",
+          "code": "code9572212902666"
+        },
+        {
+          "label": "无续费预算",
+          "code": "code40172792908162"
+        },
+        {
+          "label": "选择无服务使用",
+          "code": "code15079662912847"
+        },
+        {
+          "label": "促达不了客户",
+          "code": "code56589612918356"
+        },
+        {
+          "label": "其他",
+          "code": "code63886092922392"
+        }
+      ]
+    },
+    {
+      "rowIndex": 10,
+      "code": "projectNode",
+      "name": "项目节点",
+      "category": "续费列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 6,
+      "items": [
+        {
+          "label": "清单同步",
+          "code": "projectNode_1"
+        },
+        {
+          "label": "项目沟通",
+          "code": "projectNode_2"
+        },
+        {
+          "label": "报价推送",
+          "code": "projectNode_3"
+        },
+        {
+          "label": "确认价格",
+          "code": "projectNode_5"
+        },
+        {
+          "label": "合同签约",
+          "code": "projectNode_6"
+        },
+        {
+          "label": "采购下单",
+          "code": "projectNode_7"
+        }
+      ]
+    },
+    {
+      "rowIndex": 11,
+      "code": "renewProjectState",
+      "name": "续费项目阶段",
+      "category": "续费列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "项目覆盖",
+          "code": "renewProjectState_1"
+        },
+        {
+          "label": "项目报价",
+          "code": "renewProjectState_2"
+        },
+        {
+          "label": "合同签约",
+          "code": "renewProjectState_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 12,
+      "code": "renewIsValid",
+      "name": "续费赢单状态",
+      "category": "续费列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "必签",
+          "code": "renewIsValid_1"
+        },
+        {
+          "label": "可控",
+          "code": "renewIsValid_2"
+        },
+        {
+          "label": "参与",
+          "code": "renewIsValid_3"
+        },
+        {
+          "label": "提醒",
+          "code": "renewIsValid_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 13,
+      "code": "inspectionStage",
+      "name": "巡检状态",
+      "category": "巡检工单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "巡检状态谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 6,
+      "items": [
+        {
+          "label": "启动",
+          "code": "inspectionStage_1"
+        },
+        {
+          "label": "执行",
+          "code": "inspectionStage_2"
+        },
+        {
+          "label": "复核",
+          "code": "inspectionStage_3"
+        },
+        {
+          "label": "评价",
+          "code": "inspectionStage_5"
+        },
+        {
+          "label": "完成",
+          "code": "inspectionStage_6"
+        },
+        {
+          "label": "作废",
+          "code": "inspectionStage_7"
+        }
+      ]
+    },
+    {
+      "rowIndex": 14,
+      "code": "inspectionType",
+      "name": "巡检类型",
+      "category": "巡检工单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "巡检类型下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "设备巡检",
+          "code": "inspectionType_1"
+        },
+        {
+          "label": "客户关怀",
+          "code": "inspectionType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 15,
+      "code": "problemStage",
+      "name": "问题状态",
+      "category": "问题工单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 6,
+      "items": [
+        {
+          "label": "启动",
+          "code": "problemStage_1"
+        },
+        {
+          "label": "执行",
+          "code": "problemStage_2"
+        },
+        {
+          "label": "复核",
+          "code": "problemStage_3"
+        },
+        {
+          "label": "评价",
+          "code": "problemStage_5"
+        },
+        {
+          "label": "完成",
+          "code": "problemStage_6"
+        },
+        {
+          "label": "作废",
+          "code": "problemStage_7"
+        }
+      ]
+    },
+    {
+      "rowIndex": 16,
+      "code": "manageType",
+      "name": "问题处理方式",
+      "category": "问题工单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "问题处理方式下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "远程",
+          "code": "manageType_1"
+        },
+        {
+          "label": "上门",
+          "code": "manageType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 17,
+      "code": "exigency",
+      "name": "紧急程度",
+      "category": "问题工单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "紧急程度下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "紧急",
+          "code": "exigency_1"
+        },
+        {
+          "label": "非紧急",
+          "code": "exigency_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 18,
+      "code": "caseType",
+      "name": "问题类型",
+      "category": "问题工单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "问题类型下拉取值，可自定义修改添加",
+      "itemCount": 8,
+      "items": [
+        {
+          "label": "配置问题",
+          "code": "caseType_1"
+        },
+        {
+          "label": "终端环境问题",
+          "code": "caseType_2"
+        },
+        {
+          "label": "第三方问题",
+          "code": "caseType_3"
+        },
+        {
+          "label": "性能不足",
+          "code": "caseType_5"
+        },
+        {
+          "label": "已知BUG",
+          "code": "caseType_6"
+        },
+        {
+          "label": "未知BUG",
+          "code": "caseType_7"
+        },
+        {
+          "label": "硬件故障",
+          "code": "caseType_8"
+        },
+        {
+          "label": "技术交流",
+          "code": "caseType_9"
+        }
+      ]
+    },
+    {
+      "rowIndex": 19,
+      "code": "task_Type",
+      "name": "问题类别",
+      "category": "问题工单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "问题类别下拉取值，可自定义修改添加",
+      "itemCount": 6,
+      "items": [
+        {
+          "label": "交流咨询",
+          "code": "taskType_1"
+        },
+        {
+          "label": "客户培训",
+          "code": "taskType_2"
+        },
+        {
+          "label": "软件升级",
+          "code": "taskType_3"
+        },
+        {
+          "label": "授权更新",
+          "code": "taskType_5"
+        },
+        {
+          "label": "故障处理",
+          "code": "taskType_6"
+        },
+        {
+          "label": "保障值守",
+          "code": "taskType_7"
+        }
+      ]
+    },
+    {
+      "rowIndex": 20,
+      "code": "role",
+      "name": "干系人角色",
+      "category": "交付列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "干系人角色谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "内部",
+          "code": "role_1"
+        },
+        {
+          "label": "渠道",
+          "code": "role_2"
+        },
+        {
+          "label": "客户",
+          "code": "role_3"
+        },
+        {
+          "label": "原厂",
+          "code": "role_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 21,
+      "code": "testResult",
+      "name": "测试结果",
+      "category": "测试列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "测试结果下拉取值，可自定义修改添加",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "测试成功",
+          "code": "testResult_1"
+        },
+        {
+          "label": "测试失败",
+          "code": "testResult_2"
+        },
+        {
+          "label": "测试中",
+          "code": "testResult_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 22,
+      "code": "project_Stage",
+      "name": "交付项目状态",
+      "category": "交付列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 7,
+      "items": [
+        {
+          "label": "启动",
+          "code": "project_Stage_1"
+        },
+        {
+          "label": "执行",
+          "code": "project_Stage_2"
+        },
+        {
+          "label": "收尾",
+          "code": "project_Stage_3"
+        },
+        {
+          "label": "复核",
+          "code": "project_Stage_5"
+        },
+        {
+          "label": "评价",
+          "code": "project_Stage_6"
+        },
+        {
+          "label": "完成",
+          "code": "project_Stage_7"
+        },
+        {
+          "label": "作废",
+          "code": "project_Stage_8"
+        }
+      ]
+    },
+    {
+      "rowIndex": 23,
+      "code": "handleType",
+      "name": "处理方式",
+      "category": "交付列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "处理方式下拉取值，可自定义修改添加",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "升级原厂",
+          "code": "handleType_1"
+        },
+        {
+          "label": "内部协助",
+          "code": "handleType_2"
+        },
+        {
+          "label": "自闭环",
+          "code": "handleType_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 24,
+      "code": "projectStage",
+      "name": "执行状态",
+      "category": "交付列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "执行状态下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "未完成",
+          "code": "stage_1"
+        },
+        {
+          "label": "已完成",
+          "code": "stage_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 25,
+      "code": "conferenceWay",
+      "name": "会议方式",
+      "category": "交付列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "会议方式下拉取值，可自定义修改添加",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "电话",
+          "code": "conferenceWay_1"
+        },
+        {
+          "label": "视频",
+          "code": "conferenceWay_2"
+        },
+        {
+          "label": "现场",
+          "code": "conferenceWay_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 26,
+      "code": "chequeType",
+      "name": "支票类型",
+      "category": "支票管理",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "支票类型下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "账期",
+          "code": "chequeType_1"
+        },
+        {
+          "label": "预付款",
+          "code": "chequeType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 27,
+      "code": "invoice_Type",
+      "name": "开票类型",
+      "category": "开票管理",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "开票类型下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "销售开票",
+          "code": "invoiceType_1"
+        },
+        {
+          "label": "采购开票",
+          "code": "invoiceType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 28,
+      "code": "topBankAccount",
+      "name": "厂家开户账号",
+      "category": "付款申请",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "厂家开户账号下拉取值，可自定义修改添加",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "755901852710611",
+          "code": "topBankAccount_1"
+        },
+        {
+          "label": "811980479210001",
+          "code": "topBankAccount_2"
+        },
+        {
+          "label": "810000194191000001",
+          "code": "topBankAccount_3"
+        },
+        {
+          "label": "755919230510505",
+          "code": "topBankAccount_5"
+        },
+        {
+          "label": "120902586910804",
+          "code": "topBankAccount_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 29,
+      "code": "topBank",
+      "name": "厂家开户银行",
+      "category": "付款申请",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "工作类型下拉取值，可自定义修改添加",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "招商银行股份有限公司深圳总行大厦营业部",
+          "code": "topBank_1"
+        },
+        {
+          "label": "招商银行深圳高新园支行",
+          "code": "topBank_2"
+        },
+        {
+          "label": "招商银行股份有限公司深圳高新园科创支行",
+          "code": "topBank_3"
+        },
+        {
+          "label": "长沙银行股份有限公司高新支行",
+          "code": "topBank_5"
+        },
+        {
+          "label": "招商银行广州天府路支行",
+          "code": "topBank_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 30,
+      "code": "applyWay",
+      "name": "付款申请类型",
+      "category": "付款申请",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "付款类型下拉取值，可自定义修改添加",
+      "itemCount": 7,
+      "items": [
+        {
+          "label": "借测付款",
+          "code": "applyType_1"
+        },
+        {
+          "label": "采购付款",
+          "code": "applyType_2"
+        },
+        {
+          "label": "销售退换",
+          "code": "applyType_3"
+        },
+        {
+          "label": "借测退还",
+          "code": "applyType_5"
+        },
+        {
+          "label": "预付款",
+          "code": "applyType_6"
+        },
+        {
+          "label": "个人担保金",
+          "code": "applyType_7"
+        },
+        {
+          "label": "其它",
+          "code": "applyType_8"
+        }
+      ]
+    },
+    {
+      "rowIndex": 31,
+      "code": "paymentWay",
+      "name": "付款方法",
+      "category": "付款核销单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "工作类型下拉取值，可自定义修改添加",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "转账",
+          "code": "paymentType_1"
+        },
+        {
+          "label": "现金",
+          "code": "paymentType_2"
+        },
+        {
+          "label": "支票",
+          "code": "paymentType_3"
+        },
+        {
+          "label": "核销",
+          "code": "paymentType_5"
+        },
+        {
+          "label": "其它",
+          "code": "paymentType_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 32,
+      "code": "payWay",
+      "name": "付款方式",
+      "category": "付款核销单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "工作类型下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "扣预付款",
+          "code": "payWay_1"
+        },
+        {
+          "label": "打现款",
+          "code": "payWay_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 33,
+      "code": "payType",
+      "name": "付款类型",
+      "category": "付款核销单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "付款类型下拉取值，可自定义修改添加",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "借测付款",
+          "code": "payType_1"
+        },
+        {
+          "label": "采购付款",
+          "code": "payType_2"
+        },
+        {
+          "label": "销售退换",
+          "code": "payType_3"
+        },
+        {
+          "label": "借测退还",
+          "code": "payType_5"
+        },
+        {
+          "label": "其他",
+          "code": "payType_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 34,
+      "code": "payCondition",
+      "name": "收付款方式",
+      "category": "收款核销单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "工作类型下拉取值，可自定义修改添加",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "转账",
+          "code": "payCondition_1"
+        },
+        {
+          "label": "现金",
+          "code": "payCondition_2"
+        },
+        {
+          "label": "支票",
+          "code": "payCondition_3"
+        },
+        {
+          "label": "预付款",
+          "code": "payCondition_5"
+        },
+        {
+          "label": "其他",
+          "code": "payCondition_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 35,
+      "code": "proceedsType",
+      "name": "收款核销类型",
+      "category": "收款核销单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 6,
+      "items": [
+        {
+          "label": "销售合同核销",
+          "code": "proceedsType_1"
+        },
+        {
+          "label": "销售借测核销",
+          "code": "proceedsType_2"
+        },
+        {
+          "label": "采购合同核销",
+          "code": "proceedsType_3"
+        },
+        {
+          "label": "销售合同退还",
+          "code": "proceedsType_5"
+        },
+        {
+          "label": "销售借测退还",
+          "code": "proceedsType_6"
+        },
+        {
+          "label": "其他",
+          "code": "proceedsType_7"
+        }
+      ]
+    },
+    {
+      "rowIndex": 36,
+      "code": "check",
+      "name": "核销类型",
+      "category": "收付款流水单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "核销类型谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "收款核销",
+          "code": "check_1"
+        },
+        {
+          "label": "付款核销",
+          "code": "check_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 37,
+      "code": "inputType",
+      "name": "入库类型",
+      "category": "入库单",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "入库类型谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "采购合同入库",
+          "code": "inputType_1"
+        },
+        {
+          "label": "销售合同退还入库",
+          "code": "inputType_2"
+        },
+        {
+          "label": "采购借测入库",
+          "code": "inputType_3"
+        },
+        {
+          "label": "销售借测退还入库",
+          "code": "inputType_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 38,
+      "code": "paymentType",
+      "name": "结算方式",
+      "category": "销售退换",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "结算方式下拉取值，可自定义修改添加",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "转账",
+          "code": "paymentType_1"
+        },
+        {
+          "label": "现金",
+          "code": "paymentType_2"
+        },
+        {
+          "label": "核销",
+          "code": "paymentType_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 39,
+      "code": "returnType",
+      "name": "退还类型",
+      "category": "销售退换",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "退还类型下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "销售退换",
+          "code": "returnType_1"
+        },
+        {
+          "label": "借测退还",
+          "code": "returnType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 40,
+      "code": "bankAccount",
+      "name": "银行账户",
+      "category": "费用报销",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "银行账户下拉取值，可自定义修改添加",
+      "itemCount": 6,
+      "items": [
+        {
+          "label": "中国工商",
+          "code": "bankAccount_1"
+        },
+        {
+          "label": "中国建设",
+          "code": "bankAccount_2"
+        },
+        {
+          "label": "中国农业",
+          "code": "bankAccount_3"
+        },
+        {
+          "label": "中国邮政",
+          "code": "bankAccount_5"
+        },
+        {
+          "label": "兴业银行",
+          "code": "bankAccount_6"
+        },
+        {
+          "label": "浦发银行",
+          "code": "bankAccount_7"
+        }
+      ]
+    },
+    {
+      "rowIndex": 41,
+      "code": "testLoanState",
+      "name": "借测进展",
+      "category": "销售借测",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "借测进展谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 8,
+      "items": [
+        {
+          "label": "待执行",
+          "code": "testState_1"
+        },
+        {
+          "label": "设备准备",
+          "code": "testState_2"
+        },
+        {
+          "label": "收款核销",
+          "code": "testState_3"
+        },
+        {
+          "label": "到货确认",
+          "code": "testState_5"
+        },
+        {
+          "label": "项目测试",
+          "code": "testState_6"
+        },
+        {
+          "label": "设备退库",
+          "code": "testState_7"
+        },
+        {
+          "label": "完成",
+          "code": "testState_8"
+        },
+        {
+          "label": "作废",
+          "code": "testState_9"
+        }
+      ]
+    },
+    {
+      "rowIndex": 42,
+      "code": "testPerson",
+      "name": "测试方",
+      "category": "销售借测",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "测试方下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "内部",
+          "code": "testPerson_1"
+        },
+        {
+          "label": "外部",
+          "code": "testPerson_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 43,
+      "code": "loanType",
+      "name": "借测类型",
+      "category": "销售借测",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "借测类型下拉取值，可自定义修改添加",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "渠道付款",
+          "code": "loanType_1"
+        },
+        {
+          "label": "公司垫款",
+          "code": "loanType_2"
+        },
+        {
+          "label": "个人单保",
+          "code": "loanType_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 44,
+      "code": "flowState",
+      "name": "流程状态",
+      "category": "销售合同",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "流程状态谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "未启动",
+          "code": "flowState_1"
+        },
+        {
+          "label": "进行中",
+          "code": "flowState_2"
+        },
+        {
+          "label": "已完成",
+          "code": "flowState_3"
+        },
+        {
+          "label": "已作废",
+          "code": "flowState_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 45,
+      "code": "flowStage",
+      "name": "流程进展",
+      "category": "销售合同",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "流程进展谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 10,
+      "items": [
+        {
+          "label": "待启动",
+          "code": "flowStage_1"
+        },
+        {
+          "label": "待处理",
+          "code": "flowStage_2"
+        },
+        {
+          "label": "待盖章",
+          "code": "flowStage_3"
+        },
+        {
+          "label": "待核销",
+          "code": "flowStage_5"
+        },
+        {
+          "label": "待签订",
+          "code": "flowStage_6"
+        },
+        {
+          "label": "待采购",
+          "code": "flowStage_7"
+        },
+        {
+          "label": "待出库",
+          "code": "flowStage_8"
+        },
+        {
+          "label": "待交付",
+          "code": "flowStage_9"
+        },
+        {
+          "label": "已完成",
+          "code": "flowStage_10"
+        },
+        {
+          "label": "已作废",
+          "code": "flowStage_11"
+        }
+      ]
+    },
+    {
+      "rowIndex": 46,
+      "code": "serviceDuration",
+      "name": "服务周期",
+      "category": "销售合同",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "服务周期谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 6,
+      "items": [
+        {
+          "label": "0年",
+          "code": "serviceDuration_1"
+        },
+        {
+          "label": "1年",
+          "code": "serviceDuration_2"
+        },
+        {
+          "label": "2年",
+          "code": "serviceDuration_3"
+        },
+        {
+          "label": "3年",
+          "code": "serviceDuration_5"
+        },
+        {
+          "label": "5年",
+          "code": "serviceDuration_6"
+        },
+        {
+          "label": "其他",
+          "code": "serviceDuration_7"
+        }
+      ]
+    },
+    {
+      "rowIndex": 47,
+      "code": "originalType",
+      "name": "原件类型",
+      "category": "销售合同",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "原件类型下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "纸质",
+          "code": "originalType_1"
+        },
+        {
+          "label": "扫描",
+          "code": "originalType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 48,
+      "code": "serviceType",
+      "name": "服务类型",
+      "category": "销售合同",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "服务类型，谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "原厂服务",
+          "code": "serviceType_1"
+        },
+        {
+          "label": "我司服务",
+          "code": "serviceType_2"
+        },
+        {
+          "label": "渠道服务",
+          "code": "serviceType_3"
+        },
+        {
+          "label": "第三方服务",
+          "code": "serviceType_5"
+        },
+        {
+          "label": "无服务",
+          "code": "serviceType_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 49,
+      "code": "contractType",
+      "name": "合同类型",
+      "category": "销售合同",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "合同类型下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "销售合同",
+          "code": "contractType_1"
+        },
+        {
+          "label": "服务合同",
+          "code": "contractType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 50,
+      "code": "orderType",
+      "name": "销售类型",
+      "category": "销售合同",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "销售类型下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "分销",
+          "code": "orderType_1"
+        },
+        {
+          "label": "直签",
+          "code": "orderType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 51,
+      "code": "projectLose",
+      "name": "输单原因",
+      "category": "项目列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "输单原因下拉取值，可自定义修改添加",
+      "itemCount": 7,
+      "items": [
+        {
+          "label": "需求不匹配",
+          "code": "projectLose_1"
+        },
+        {
+          "label": "测试未通过",
+          "code": "projectLose_2"
+        },
+        {
+          "label": "价格丢单",
+          "code": "projectLose_3"
+        },
+        {
+          "label": "关系不足",
+          "code": "projectLose_5"
+        },
+        {
+          "label": "客户无预算",
+          "code": "projectLose_6"
+        },
+        {
+          "label": "渠道搞不定",
+          "code": "projectLose_7"
+        },
+        {
+          "label": "其他",
+          "code": "projectLose_8"
+        }
+      ]
+    },
+    {
+      "rowIndex": 52,
+      "code": "testState",
+      "name": "测试状态",
+      "category": "项目列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "测试状态下拉取值，可自定义修改添加",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "待测试",
+          "code": "testState_1"
+        },
+        {
+          "label": "测试中",
+          "code": "testState_2"
+        },
+        {
+          "label": "测试成功",
+          "code": "testState_3"
+        },
+        {
+          "label": "测试失败",
+          "code": "testState_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 53,
+      "code": "projectState",
+      "name": "项目状态",
+      "category": "项目列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "项目状态谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "跟单中",
+          "code": "projectState_1"
+        },
+        {
+          "label": "签约",
+          "code": "projectState_2"
+        },
+        {
+          "label": "丢单",
+          "code": "projectState_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 54,
+      "code": "riskType",
+      "name": "风险类型",
+      "category": "项目列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "风险类型下拉取值，可自定义修改添加",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "技术风险",
+          "code": "riskType_1"
+        },
+        {
+          "label": "商务风险",
+          "code": "riskType_2"
+        },
+        {
+          "label": "客情风险",
+          "code": "riskType_3"
+        },
+        {
+          "label": "时间风险",
+          "code": "riskType_5"
+        },
+        {
+          "label": "无风险",
+          "code": "riskType_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 55,
+      "code": "projectListSource",
+      "name": "项目来源",
+      "category": "项目列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "项目来源谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "主动拓展",
+          "code": "projectSource_1"
+        },
+        {
+          "label": "经营线索",
+          "code": "projectSource_2"
+        },
+        {
+          "label": "交付线索",
+          "code": "projectSource_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 56,
+      "code": "isValid",
+      "name": "赢单状态",
+      "category": "项目列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "赢单状态谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "必签",
+          "code": "isValid_1"
+        },
+        {
+          "label": "可控",
+          "code": "isValid_2"
+        },
+        {
+          "label": "参与",
+          "code": "isValid_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 57,
+      "code": "unit",
+      "name": "单位",
+      "category": "产品档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "单位下拉取值，可自定义修改添加",
+      "itemCount": 13,
+      "items": [
+        {
+          "label": "个",
+          "code": "unit_1"
+        },
+        {
+          "label": "台",
+          "code": "unit_2"
+        },
+        {
+          "label": "块",
+          "code": "unit_3"
+        },
+        {
+          "label": "天",
+          "code": "unit_5"
+        },
+        {
+          "label": "套",
+          "code": "unit_6"
+        },
+        {
+          "label": "年",
+          "code": "unit_7"
+        },
+        {
+          "label": "张",
+          "code": "unit_8"
+        },
+        {
+          "label": "元",
+          "code": "unit_9"
+        },
+        {
+          "label": "条",
+          "code": "unit_10"
+        },
+        {
+          "label": "盒",
+          "code": "unit_11"
+        },
+        {
+          "label": "箱",
+          "code": "unit_12"
+        },
+        {
+          "label": "项",
+          "code": "unit_13"
+        },
+        {
+          "label": "无",
+          "code": "unit_15"
+        }
+      ]
+    },
+    {
+      "rowIndex": 58,
+      "code": "projectPropel",
+      "name": "项目驱动力",
+      "category": "项目列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "项目驱动力下拉取值，可自定义修改添加",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "业务需求驱动",
+          "code": "projectPropel_1"
+        },
+        {
+          "label": "内部决策驱动",
+          "code": "projectPropel_2"
+        },
+        {
+          "label": "监管要求驱动",
+          "code": "projectPropel_3"
+        },
+        {
+          "label": "政策引导驱动",
+          "code": "projectPropel_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 59,
+      "code": "projectWay",
+      "name": "跟进方式",
+      "category": "项目列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "跟进方式,谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "选型报价",
+          "code": "projectWay_1"
+        },
+        {
+          "label": "配合跟进",
+          "code": "projectWay_2"
+        },
+        {
+          "label": "主导项目",
+          "code": "projectWay_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 60,
+      "code": "projectType",
+      "name": "项目类型",
+      "category": "项目列表",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "项目类型下拉取值，可自定义修改添加",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "过单",
+          "code": "projectType_1"
+        },
+        {
+          "label": "自产",
+          "code": "projectType_2"
+        },
+        {
+          "label": "支撑",
+          "code": "projectType_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 61,
+      "code": "lose",
+      "name": "放弃原因",
+      "category": "项目线索",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "放弃原因下拉取值，可自定义修改添加",
+      "itemCount": 7,
+      "items": [
+        {
+          "label": "需求不匹配",
+          "code": "lose_1"
+        },
+        {
+          "label": "测试未通过",
+          "code": "lose_2"
+        },
+        {
+          "label": "价格丢单",
+          "code": "lose_3"
+        },
+        {
+          "label": "关系不足",
+          "code": "lose_5"
+        },
+        {
+          "label": "客户无预算",
+          "code": "lose_6"
+        },
+        {
+          "label": "渠道搞不定",
+          "code": "lose_7"
+        },
+        {
+          "label": "其他",
+          "code": "lose_8"
+        }
+      ]
+    },
+    {
+      "rowIndex": 62,
+      "code": "objectSource",
+      "name": "来源对象",
+      "category": "项目线索",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "来源对象下拉取值，可自定义修改添加",
+      "itemCount": 9,
+      "items": [
+        {
+          "label": "手动新建",
+          "code": "objectSource_1"
+        },
+        {
+          "label": "客户经营",
+          "code": "objectSource_2"
+        },
+        {
+          "label": "产品经营",
+          "code": "objectSource_3"
+        },
+        {
+          "label": "渠道经营",
+          "code": "objectSource_5"
+        },
+        {
+          "label": "服务续费",
+          "code": "objectSource_6"
+        },
+        {
+          "label": "项目测试",
+          "code": "objectSource_7"
+        },
+        {
+          "label": "项目交付",
+          "code": "objectSource_8"
+        },
+        {
+          "label": "400工单",
+          "code": "objectSource_9"
+        },
+        {
+          "label": "客户巡检",
+          "code": "objectSource_10"
+        }
+      ]
+    },
+    {
+      "rowIndex": 63,
+      "code": "clueState",
+      "name": "线索状态",
+      "category": "项目线索",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "线索状态下拉取值，可自定义修改添加",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "待领取",
+          "code": "clueState_1"
+        },
+        {
+          "label": "已领取",
+          "code": "clueState_2"
+        },
+        {
+          "label": "转项目",
+          "code": "clueState_3"
+        },
+        {
+          "label": "无机会放弃",
+          "code": "clueState_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 64,
+      "code": "projectSource",
+      "name": "线索来源",
+      "category": "项目线索",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "线索来源下拉取值，可自定义修改添加",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "经营线索",
+          "code": "projectSource_1"
+        },
+        {
+          "label": "交付线索",
+          "code": "projectSource_2"
+        },
+        {
+          "label": "手动新建",
+          "code": "projectSource_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 65,
+      "code": "applyType",
+      "name": "申请类型",
+      "category": "渠道申请",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "申请类型下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "项目合作",
+          "code": "applyType_1"
+        },
+        {
+          "label": "共同经营",
+          "code": "applyType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 66,
+      "code": "offerType",
+      "name": "报价单类型",
+      "category": "工单任务",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "报价单类型下拉取值，可自定义修改添加",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "个人目标",
+          "code": "offerType_1"
+        },
+        {
+          "label": "客户目标",
+          "code": "offerType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 67,
+      "code": "taskWorkType",
+      "name": "工单类型",
+      "category": "工单任务",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "工单类型下拉取值，可自定义修改添加",
+      "itemCount": 15,
+      "items": [
+        {
+          "label": "新渠道拓展",
+          "code": "workType_1"
+        },
+        {
+          "label": "渠道经营",
+          "code": "workType_2"
+        },
+        {
+          "label": "项目跟进",
+          "code": "workType_3"
+        },
+        {
+          "label": "渠道公关",
+          "code": "workType_5"
+        },
+        {
+          "label": "渠道赋能",
+          "code": "workType_6"
+        },
+        {
+          "label": "新客户拓展",
+          "code": "workType_7"
+        },
+        {
+          "label": "客户经营",
+          "code": "workType_8"
+        },
+        {
+          "label": "客户公关",
+          "code": "workType_9"
+        },
+        {
+          "label": "客户赋能",
+          "code": "workType_10"
+        },
+        {
+          "label": "测试交付",
+          "code": "workType_11"
+        },
+        {
+          "label": "问题处理",
+          "code": "workType_12"
+        },
+        {
+          "label": "主动巡检",
+          "code": "workType_13"
+        },
+        {
+          "label": "市场活动",
+          "code": "workType_15"
+        },
+        {
+          "label": "业务培训",
+          "code": "workType_16"
+        },
+        {
+          "label": "知识生产",
+          "code": "workType_17"
+        }
+      ]
+    },
+    {
+      "rowIndex": 68,
+      "code": "workMode",
+      "name": "工单方式",
+      "category": "工单任务",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "工单方式",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "协同上门",
+          "code": "workMode_1"
+        },
+        {
+          "label": "远程支持",
+          "code": "workMode_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 69,
+      "code": "taskType",
+      "name": "工单对象",
+      "category": "工单任务",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "工单对象下拉取值，可自定义修改添加",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "渠道伙伴",
+          "code": "taskType_1"
+        },
+        {
+          "label": "最终用户",
+          "code": "taskType_2"
+        },
+        {
+          "label": "市场活动",
+          "code": "taskType_3"
+        },
+        {
+          "label": "培训学习",
+          "code": "taskType_5"
+        },
+        {
+          "label": "知识生产",
+          "code": "taskType_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 70,
+      "code": "followType",
+      "name": "跟进对象",
+      "category": "业务跟进",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "跟进对象下拉取值，可自定义修改添加",
+      "itemCount": 10,
+      "items": [
+        {
+          "label": "渠道跟进",
+          "code": "followType_1"
+        },
+        {
+          "label": "客户跟进",
+          "code": "followType_2"
+        },
+        {
+          "label": "项目跟进",
+          "code": "followType_3"
+        },
+        {
+          "label": "测试跟进",
+          "code": "followType_5"
+        },
+        {
+          "label": "交付跟进",
+          "code": "followType_6"
+        },
+        {
+          "label": "问题跟进",
+          "code": "followType_7"
+        },
+        {
+          "label": "巡检跟进",
+          "code": "followType_8"
+        },
+        {
+          "label": "经营跟进",
+          "code": "followType_9"
+        },
+        {
+          "label": "续费跟进",
+          "code": "followType_10"
+        },
+        {
+          "label": "运维跟进",
+          "code": "followType_11"
+        }
+      ]
+    },
+    {
+      "rowIndex": 71,
+      "code": "reimburse",
+      "name": "报销类型",
+      "category": "费用报销",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "报销类型下拉取值，可自定义修改添加",
+      "itemCount": 15,
+      "items": [
+        {
+          "label": "交通费",
+          "code": "reimburse_1"
+        },
+        {
+          "label": "电话网络费",
+          "code": "reimburse_2"
+        },
+        {
+          "label": "业务招待费",
+          "code": "reimburse_3"
+        },
+        {
+          "label": "福利费",
+          "code": "reimburse_5"
+        },
+        {
+          "label": "邮寄费",
+          "code": "reimburse_6"
+        },
+        {
+          "label": "住宿费",
+          "code": "reimburse_7"
+        },
+        {
+          "label": "办公费",
+          "code": "reimburse_8"
+        },
+        {
+          "label": "差旅费",
+          "code": "reimburse_9"
+        },
+        {
+          "label": "运输费",
+          "code": "reimburse_10"
+        },
+        {
+          "label": "车辆使用费",
+          "code": "reimburse_11"
+        },
+        {
+          "label": "招聘费",
+          "code": "reimburse_12"
+        },
+        {
+          "label": "会务费",
+          "code": "reimburse_13"
+        },
+        {
+          "label": "培训费",
+          "code": "reimburse_15"
+        },
+        {
+          "label": "维修费",
+          "code": "reimburse_16"
+        },
+        {
+          "label": "其他",
+          "code": "reimburse_17"
+        }
+      ]
+    },
+    {
+      "rowIndex": 72,
+      "code": "cultivateType",
+      "name": "培训类型",
+      "category": "业务培训",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "培训类型下拉取值，可自定义修改添加",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "渠道赋能",
+          "code": "cultivateType_1"
+        },
+        {
+          "label": "内部赋能",
+          "code": "cultivateType_2"
+        },
+        {
+          "label": "其他赋能",
+          "code": "cultivateType_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 73,
+      "code": "workType",
+      "name": "工作类型",
+      "category": "工作报告",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "工作类型下拉取值，可自定义修改添加",
+      "itemCount": 14,
+      "items": [
+        {
+          "label": "新渠道拓展",
+          "code": "workType_1"
+        },
+        {
+          "label": "渠道经营",
+          "code": "workType_2"
+        },
+        {
+          "label": "渠道赋能",
+          "code": "workType_5"
+        },
+        {
+          "label": "新客户拓展",
+          "code": "workType_6"
+        },
+        {
+          "label": "客户公关",
+          "code": "workType_7"
+        },
+        {
+          "label": "客户赋能",
+          "code": "workType_8"
+        },
+        {
+          "label": "客户经营",
+          "code": "workType_9"
+        },
+        {
+          "label": "项目跟进",
+          "code": "workType_10"
+        },
+        {
+          "label": "测试交付",
+          "code": "workType_11"
+        },
+        {
+          "label": "问题处理",
+          "code": "workType_12"
+        },
+        {
+          "label": "主动巡检",
+          "code": "workType_13"
+        },
+        {
+          "label": "市场活动",
+          "code": "workType_15"
+        },
+        {
+          "label": "业务培训",
+          "code": "workType_16"
+        },
+        {
+          "label": "知识生产",
+          "code": "workType_17"
+        }
+      ]
+    },
+    {
+      "rowIndex": 74,
+      "code": "workWay",
+      "name": "工作方式",
+      "category": "工作报告",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "工作方式下拉取值，可自定义修改添加",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "上门",
+          "code": "workWay_1"
+        },
+        {
+          "label": "远程",
+          "code": "workWay_2"
+        },
+        {
+          "label": "管理",
+          "code": "workWay_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 75,
+      "code": "type",
+      "name": "工作对象",
+      "category": "工作报告",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "工作对象下拉取值，可自定义修改添加",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "渠道伙伴",
+          "code": "type_1"
+        },
+        {
+          "label": "最终用户",
+          "code": "type_2"
+        },
+        {
+          "label": "市场活动",
+          "code": "type_3"
+        },
+        {
+          "label": "培训学习",
+          "code": "type_5"
+        },
+        {
+          "label": "知识生产",
+          "code": "type_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 76,
+      "code": "scope",
+      "name": "职权范围",
+      "category": "联系人",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "岗位职责下拉取值，可自定义修改添加",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "参与权",
+          "code": "scope_1"
+        },
+        {
+          "label": "建议权",
+          "code": "scope_2"
+        },
+        {
+          "label": "决策权",
+          "code": "scope_3"
+        },
+        {
+          "label": "拍板权",
+          "code": "scope_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 77,
+      "code": "incline",
+      "name": "合作倾向",
+      "category": "联系人",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "内部教练",
+          "code": "incline_1"
+        },
+        {
+          "label": "倾向支持",
+          "code": "incline_2"
+        },
+        {
+          "label": "倾向中立",
+          "code": "incline_3"
+        },
+        {
+          "label": "倾向反对",
+          "code": "incline_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 78,
+      "code": "duties",
+      "name": "职务",
+      "category": "联系人",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "岗位职责下拉取值，可自定义修改添加",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "总经理",
+          "code": "duties_1"
+        },
+        {
+          "label": "部门经理",
+          "code": "duties_2"
+        },
+        {
+          "label": "部门骨干",
+          "code": "duties_3"
+        },
+        {
+          "label": "部门职员",
+          "code": "duties_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 79,
+      "code": "dept",
+      "name": "部门",
+      "category": "联系人",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "岗位职责下拉取值，可自定义修改添加",
+      "itemCount": 8,
+      "items": [
+        {
+          "label": "销售部",
+          "code": "dept_1"
+        },
+        {
+          "label": "技服部",
+          "code": "dept_2"
+        },
+        {
+          "label": "售前部",
+          "code": "dept_3"
+        },
+        {
+          "label": "采购部",
+          "code": "dept_5"
+        },
+        {
+          "label": "行政部",
+          "code": "dept_6"
+        },
+        {
+          "label": "总经办",
+          "code": "dept_7"
+        },
+        {
+          "label": "IT部",
+          "code": "dept_8"
+        },
+        {
+          "label": "其他",
+          "code": "dept_9"
+        }
+      ]
+    },
+    {
+      "rowIndex": 80,
+      "code": "post",
+      "name": "岗位职责",
+      "category": "联系人",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "岗位职责下拉取值，可自定义修改添加",
+      "itemCount": 8,
+      "items": [
+        {
+          "label": "原厂销售",
+          "code": "post_1"
+        },
+        {
+          "label": "原厂售前",
+          "code": "post_2"
+        },
+        {
+          "label": "原厂售后",
+          "code": "post_3"
+        },
+        {
+          "label": "原厂商务",
+          "code": "post_5"
+        },
+        {
+          "label": "总代销售",
+          "code": "post_6"
+        },
+        {
+          "label": "总代售前",
+          "code": "post_7"
+        },
+        {
+          "label": "总代售后",
+          "code": "post_8"
+        },
+        {
+          "label": "总代商务",
+          "code": "post_9"
+        }
+      ]
+    },
+    {
+      "rowIndex": 81,
+      "code": "cInvoiceType",
+      "name": "渠道发票类型",
+      "category": "渠道档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "渠道发票类型下拉取值，可自行定义修改添加",
+      "itemCount": 6,
+      "items": [
+        {
+          "label": "增票(6%)",
+          "code": "cInvoiceType_1"
+        },
+        {
+          "label": "增票(13%)",
+          "code": "cInvoiceType_2"
+        },
+        {
+          "label": "普票(13%)",
+          "code": "cInvoiceType_3"
+        },
+        {
+          "label": "普通发票(6%)",
+          "code": "cInvoiceType_5"
+        },
+        {
+          "label": "收据(0%)",
+          "code": "cInvoiceType_6"
+        },
+        {
+          "label": "其他",
+          "code": "cInvoiceType_7"
+        }
+      ]
+    },
+    {
+      "rowIndex": 82,
+      "code": "healthy",
+      "name": "财务健康度",
+      "category": "渠道档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "有预付款",
+          "code": "healthy_1"
+        },
+        {
+          "label": "准时兑付",
+          "code": "healthy_2"
+        },
+        {
+          "label": "偶有逾期",
+          "code": "healthy_3"
+        },
+        {
+          "label": "长期欠款",
+          "code": "healthy_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 83,
+      "code": "cActive",
+      "name": "渠道活跃状态",
+      "category": "渠道档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响，\n初始： 系统默认状态 激活： 无关联线索或跟进中项目或合同签约但有工作互动记录 成长： 系统内有关联线索或跟进中项目且一个季度内有工作互动记录 成熟： 一年内有合同签约且一个季度内有工作互动记录 繁荣： 一年内有至少2家客户成交且一个季度内有工作互动记录 沉默： 一个季度内无互动记录 流失： 一年内无签约且一个季度内无互动记录",
+      "itemCount": 7,
+      "items": [
+        {
+          "label": "初始",
+          "code": "cActive_1"
+        },
+        {
+          "label": "激活",
+          "code": "cActive_2"
+        },
+        {
+          "label": "成长",
+          "code": "cActive_3"
+        },
+        {
+          "label": "成熟",
+          "code": "cActive_5"
+        },
+        {
+          "label": "繁荣",
+          "code": "cActive_6"
+        },
+        {
+          "label": "沉默",
+          "code": "cActive_7"
+        },
+        {
+          "label": "流失",
+          "code": "cActive_8"
+        }
+      ]
+    },
+    {
+      "rowIndex": 84,
+      "code": "cConcern",
+      "name": "合作紧密度",
+      "category": "渠道档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响，系统自动根据合同反写。以产品线为标准",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "无合作",
+          "code": "cConcern_1"
+        },
+        {
+          "label": "多产品合作",
+          "code": "cConcern_2"
+        },
+        {
+          "label": "单产品合作",
+          "code": "cConcern_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 85,
+      "code": "cGrade",
+      "name": "业绩等级",
+      "category": "渠道档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响，按系统内销售目标完成率统计",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "连续两年达标",
+          "code": "cGrade_1"
+        },
+        {
+          "label": "上一年达标",
+          "code": "cGrade_2"
+        },
+        {
+          "label": "当前年达标",
+          "code": "cGrade_3"
+        },
+        {
+          "label": "未达标",
+          "code": "cGrade_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 86,
+      "code": "trend",
+      "name": "业绩趋势",
+      "category": "渠道档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响，增长： 关联的跟单中项目数量或金额环比或同比增长率超5% 稳定： 关联跟单中项目数量或金额环比或同比波动小于5% 下滑： 关联跟单中项目数量或金额环比或同比下降率超5%",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "",
+          "code": ""
+        },
+        {
+          "label": "增长",
+          "code": "trend_1"
+        },
+        {
+          "label": "稳定",
+          "code": "trend_2"
+        },
+        {
+          "label": "下滑",
+          "code": "trend_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 87,
+      "code": "performance",
+      "name": "年营业额",
+      "category": "渠道档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "年营业额下拉取值，可自定义修改添加",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "",
+          "code": ""
+        },
+        {
+          "label": "1000万以内",
+          "code": "performance_1"
+        },
+        {
+          "label": "1000万-3000万",
+          "code": "performance_2"
+        },
+        {
+          "label": "3000万-5000万",
+          "code": "performance_3"
+        },
+        {
+          "label": "5000万以上",
+          "code": "performance_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 88,
+      "code": "stage",
+      "name": "合作阶段",
+      "category": "渠道档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响，合作运营：按季度持续（5个以上）有效商机且有（5个以上）服务续费商机且渠道（关联3个以上）强关系客户且季度内有过合作的渠道 项目合作：按季度持续（3个以上）有效商机且有（3个以上）服务续费商机且渠道（关联2个以上）强关系客户 合作孵化：按季度持续（1个以上）有效商机且有（1个以上）服务续费商机 合作探索：按年持续（1个以上）有效商机且",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "",
+          "code": ""
+        },
+        {
+          "label": "合作探索",
+          "code": "stage_1"
+        },
+        {
+          "label": "合作孵化",
+          "code": "stage_2"
+        },
+        {
+          "label": "合作项目",
+          "code": "stage_3"
+        },
+        {
+          "label": "合作运营",
+          "code": "stage_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 89,
+      "code": "channelGrade",
+      "name": "渠道等级",
+      "category": "渠道档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "渠道等级下拉取值，可自定义修改添加",
+      "itemCount": 14,
+      "items": [
+        {
+          "label": "",
+          "code": ""
+        },
+        {
+          "label": "我司-钻石",
+          "code": "channelGrade_1"
+        },
+        {
+          "label": "我司-铂金",
+          "code": "channelGrade_2"
+        },
+        {
+          "label": "我司-金牌",
+          "code": "channelGrade_3"
+        },
+        {
+          "label": "我司-银牌",
+          "code": "channelGrade_5"
+        },
+        {
+          "label": "原厂-钻石",
+          "code": "channelGrade_6"
+        },
+        {
+          "label": "原厂-铂金",
+          "code": "channelGrade_7"
+        },
+        {
+          "label": "原厂-商金",
+          "code": "channelGrade_8"
+        },
+        {
+          "label": "原厂-行金",
+          "code": "channelGrade_9"
+        },
+        {
+          "label": "合作渠道",
+          "code": "channelGrade_10"
+        },
+        {
+          "label": "待签约渠道",
+          "code": "channelGrade_11"
+        },
+        {
+          "label": "非签约渠道",
+          "code": "channelGrade_12"
+        },
+        {
+          "label": "废弃渠道",
+          "code": "channelGrade_13"
+        },
+        {
+          "label": "黑名单",
+          "code": "channelGrade_15"
+        }
+      ]
+    },
+    {
+      "rowIndex": 90,
+      "code": "channelSource",
+      "name": "渠道来源",
+      "category": "渠道档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "渠道来源下拉取值，可自行定义修改",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "",
+          "code": ""
+        },
+        {
+          "label": "主动拓展",
+          "code": "channelSource_1"
+        },
+        {
+          "label": "公司资源",
+          "code": "channelSource_2"
+        },
+        {
+          "label": "老渠道介绍",
+          "code": "channelSource_3"
+        },
+        {
+          "label": "其他",
+          "code": "channelSource_4"
+        }
+      ]
+    },
+    {
+      "rowIndex": 91,
+      "code": "channelType",
+      "name": "渠道类型",
+      "category": "渠道档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响，系统自动标记, 一个自然年内是否有合同为区分标准",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "",
+          "code": ""
+        },
+        {
+          "label": "新渠道",
+          "code": "channelType_1"
+        },
+        {
+          "label": "老渠道",
+          "code": "channelType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 92,
+      "code": "invoiceType",
+      "name": "发票类型",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "发票类型值选择项，可自行修改添加",
+      "itemCount": 7,
+      "items": [
+        {
+          "label": "",
+          "code": ""
+        },
+        {
+          "label": "增票(13%)",
+          "code": "invoiceType_1"
+        },
+        {
+          "label": "增票(6%)",
+          "code": "invoiceType_2"
+        },
+        {
+          "label": "普票(13%)",
+          "code": "invoiceType_3"
+        },
+        {
+          "label": "普通发票(6%)",
+          "code": "invoiceType_5"
+        },
+        {
+          "label": "收据(0%)",
+          "code": "invoiceType_6"
+        },
+        {
+          "label": "其他",
+          "code": "invoiceType_7"
+        }
+      ]
+    },
+    {
+      "rowIndex": 93,
+      "code": "operateNumber",
+      "name": "经营状态",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "待经营",
+          "code": "operateNumber_1"
+        },
+        {
+          "label": "经营中",
+          "code": "operateNumber_2"
+        },
+        {
+          "label": "签约",
+          "code": "operateNumber_3"
+        },
+        {
+          "label": "丢单/取消",
+          "code": "operateNumber_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 94,
+      "code": "satisfaction",
+      "name": "满意度",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响\n5颗星为非常满意 4颗星为满意 3颗星为一般 1-2颗星为不满意 无星为非常不满意",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "非常满意",
+          "code": "satisfaction_1"
+        },
+        {
+          "label": "满意",
+          "code": "satisfaction_2"
+        },
+        {
+          "label": "一般",
+          "code": "satisfaction_3"
+        },
+        {
+          "label": "不满意",
+          "code": "satisfaction_5"
+        },
+        {
+          "label": "非常不满意",
+          "code": "satisfaction_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 95,
+      "code": "payment",
+      "name": "回款情况",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "准时兑付",
+          "code": "payment_1"
+        },
+        {
+          "label": "偶有逾期",
+          "code": "payment_2"
+        },
+        {
+          "label": "长期欠款",
+          "code": "payment_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 96,
+      "code": "active",
+      "name": "活跃状态",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响,\n初始： 系统默认状态 激活： 无关联线索或跟进中项目或合同签约但有工作互动记录 成长： 系统内有关联线索或跟进中项目且一个季度内有工作互动记录 成熟： 一年内有合同签约且一个季度内有工作互动记录 繁荣： 一年内有至少2次合同成交且一个季度内有工作互动记录 沉默： 一个季度内无互动记录 流失： 一年内无签约且一个季度内无互动记录",
+      "itemCount": 7,
+      "items": [
+        {
+          "label": "初始",
+          "code": "active_1"
+        },
+        {
+          "label": "激活",
+          "code": "active_2"
+        },
+        {
+          "label": "成长",
+          "code": "active_3"
+        },
+        {
+          "label": "成熟",
+          "code": "active_5"
+        },
+        {
+          "label": "繁荣",
+          "code": "active_6"
+        },
+        {
+          "label": "沉默",
+          "code": "active_7"
+        },
+        {
+          "label": "流失",
+          "code": "active_8"
+        }
+      ]
+    },
+    {
+      "rowIndex": 97,
+      "code": "concern",
+      "name": "客情关系",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "有教练有合作",
+          "code": "concern_1"
+        },
+        {
+          "label": "有教练无合作",
+          "code": "concern_2"
+        },
+        {
+          "label": "无教练有合作",
+          "code": "concern_3"
+        },
+        {
+          "label": "无教练无合作",
+          "code": "concern_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 98,
+      "code": "grade",
+      "name": "客户等级",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "谨慎修改添加，此字典有后台规则逻辑，添加或修改自动取数会有影响\n常规客户： 低当前价值+低未来价值 历史产出20万以下且无关联跟单中项目  潜力客户： 低当前价值+高未来价值 历史产出20万以下且有关联跟单中项目  金牛客户： 高当前价值+低未来价值 历史产出20万及以上且无关联跟单中项目  明星客户： 高当前价值+高未来价值 历史产出20万及以上且有关联跟单中项目",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "常规客户",
+          "code": "grade_1"
+        },
+        {
+          "label": "潜力客户",
+          "code": "grade_2"
+        },
+        {
+          "label": "金牛客户",
+          "code": "grade_3"
+        },
+        {
+          "label": "明星客户",
+          "code": "grade_5"
+        },
+        {
+          "label": "一般客户",
+          "code": "grade_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 99,
+      "code": "purchase",
+      "name": "采购偏好",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "采购偏好,可自行添加修改",
+      "itemCount": 3,
+      "items": [
+        {
+          "label": "技术决策型",
+          "code": "purchase_1"
+        },
+        {
+          "label": "价格决策型",
+          "code": "purchase_2"
+        },
+        {
+          "label": "品牌决策型",
+          "code": "purchase_3"
+        }
+      ]
+    },
+    {
+      "rowIndex": 100,
+      "code": "rank",
+      "name": "行业地位",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "行业地位可自行添加修改",
+      "itemCount": 5,
+      "items": [
+        {
+          "label": "领头羊",
+          "code": "rank_1"
+        },
+        {
+          "label": "挑战者",
+          "code": "rank_2"
+        },
+        {
+          "label": "追随者",
+          "code": "rank_3"
+        },
+        {
+          "label": "新势力",
+          "code": "rank_5"
+        },
+        {
+          "label": "参与者",
+          "code": "rank_6"
+        }
+      ]
+    },
+    {
+      "rowIndex": 101,
+      "code": "scale",
+      "name": "企业规模",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "企业规模，可自行添加修改",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "200人以下",
+          "code": "scale_1"
+        },
+        {
+          "label": "200-500人",
+          "code": "scale_2"
+        },
+        {
+          "label": "500-1000人",
+          "code": "scale_3"
+        },
+        {
+          "label": "1000人及以上",
+          "code": "scale_5"
+        }
+      ]
+    },
+    {
+      "rowIndex": 102,
+      "code": "clientType",
+      "name": "客户类型",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "客户类型，可随意添加修改",
+      "itemCount": 2,
+      "items": [
+        {
+          "label": "新客户",
+          "code": "clientType_1"
+        },
+        {
+          "label": "老客户",
+          "code": "clientType_2"
+        }
+      ]
+    },
+    {
+      "rowIndex": 103,
+      "code": "clientSource",
+      "name": "客户来源",
+      "category": "客户档案",
+      "dictType": "简单键值",
+      "status": "有效",
+      "description": "客户来源字段值选择项，可随意添加",
+      "itemCount": 4,
+      "items": [
+        {
+          "label": "主动拓展",
+          "code": "clientSource_1"
+        },
+        {
+          "label": "公司资源",
+          "code": "clientSource_2"
+        },
+        {
+          "label": "老客户介绍",
+          "code": "clientSource_3"
+        },
+        {
+          "label": "渠道客户",
+          "code": "clientSource_5"
+        }
+      ]
+    }
+  ]
+}

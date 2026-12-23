@@ -1,0 +1,218 @@
+{
+  "appCode": "kpi",
+  "schemaCode": "lx_performance_model",
+  "name": "绩效模板",
+  "dataTitleRule": "[级别]",
+  "fieldCount": 12,
+  "subTableCount": 1,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "period",
+      "name": "周期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "quanZhongs",
+      "name": "权重不能超过100%",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "roles",
+      "name": "角色",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "rank",
+      "name": "级别",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "lx_model_info",
+      "name": "绩效明细",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "index",
+          "name": "顺序",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "indicator",
+          "name": "绩效",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "zhiBiaoXian",
+          "name": "指标类型",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "kpi",
+          "name": "KPI",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "quanZhong",
+          "name": "权重（%）",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "standard",
+          "name": "基线",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "target",
+          "name": "目标",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "upperBound",
+          "name": "是否封顶",
+          "dataType": "逻辑",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "muBiaoMiaoShu",
+          "name": "指标说明/定义(量化)",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "pingFengBiaoZhun",
+          "name": "评分标准",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "associationForm",
+          "name": "关联表单",
+          "dataType": "短文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "enable",
+          "name": "启用",
+          "dataType": "逻辑",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "explain",
+          "name": "说明",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "templateId",
+          "name": "模板标识",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        }
+      ]
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "角色",
+      "级别"
+    ],
+    "displayColumns": [
+      "数据标题",
+      "绩效明细"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 角色 | 级别 | 展示字段 | 未设置 | 数据标题 | 绩效明细 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕"
+  },
+  "workflow": null
+}

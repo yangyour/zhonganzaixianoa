@@ -1,0 +1,397 @@
+{
+  "exportedAt": "2026-12-22",
+  "source": "http://demo.all-online.com.cn",
+  "appCount": 11,
+  "apps": [
+    {
+      "appCode": "synergy",
+      "appName": "协同办公",
+      "groups": [],
+      "customViewsAndReports": [
+        "企业门户",
+        "工作日报总览",
+        "销售个人看板",
+        "售前个人看板",
+        "售后个人看板",
+        "商务个人看板"
+      ],
+      "modelCount": 10,
+      "models": [
+        {
+          "schemaCode": "lx_work_report",
+          "name": "工作报告"
+        },
+        {
+          "schemaCode": "lx_weekly_report",
+          "name": "工作周报"
+        },
+        {
+          "schemaCode": "lx_expense_account",
+          "name": "费用报销"
+        },
+        {
+          "schemaCode": "lx_business_cultivate",
+          "name": "业务培训"
+        },
+        {
+          "schemaCode": "lx_market_activities",
+          "name": "市场活动"
+        },
+        {
+          "schemaCode": "lx_business_followUp",
+          "name": "业务跟进"
+        },
+        {
+          "schemaCode": "lx_project_task",
+          "name": "工单任务"
+        },
+        {
+          "schemaCode": "lx_scan_card",
+          "name": "扫名片"
+        },
+        {
+          "schemaCode": "lx_info_release",
+          "name": "企业-信息发布"
+        },
+        {
+          "schemaCode": "lx_work_plan",
+          "name": "工作计划"
+        }
+      ]
+    },
+    {
+      "appCode": "basics",
+      "appName": "基础档案",
+      "groups": [],
+      "customViewsAndReports": [
+        "客户运营管理"
+      ],
+      "modelCount": 7,
+      "models": [
+        {
+          "schemaCode": "lx_client_info",
+          "name": "客户档案"
+        },
+        {
+          "schemaCode": "lx_contacts_info",
+          "name": "联系人"
+        },
+        {
+          "schemaCode": "lx_supplier_info",
+          "name": "供应商"
+        },
+        {
+          "schemaCode": "lx_product_type",
+          "name": "品牌结构"
+        },
+        {
+          "schemaCode": "lx_product_info",
+          "name": "产品库-档案"
+        },
+        {
+          "schemaCode": "lx_client_property",
+          "name": "客户资产台账"
+        },
+        {
+          "schemaCode": "lx_client_apply",
+          "name": "客户申请"
+        }
+      ]
+    },
+    {
+      "appCode": "sales",
+      "appName": "销售管理",
+      "groups": [],
+      "customViewsAndReports": [
+        "线索管理",
+        "项目管理",
+        "价格审批总览",
+        "目标进度及项目阶段",
+        "项目特征分项总览",
+        "产品分布｜项目预警"
+      ],
+      "modelCount": 5,
+      "models": [
+        {
+          "schemaCode": "lx_project_clue",
+          "name": "项目线索"
+        },
+        {
+          "schemaCode": "lx_project_list",
+          "name": "项目列表"
+        },
+        {
+          "schemaCode": "lx_price_approval",
+          "name": "价格审批"
+        },
+        {
+          "schemaCode": "lx_project_need_scene",
+          "name": "需求场景"
+        },
+        {
+          "schemaCode": "lx_project_file",
+          "name": "需求文档"
+        }
+      ]
+    },
+    {
+      "appCode": "commerce",
+      "appName": "商务管理",
+      "groups": [
+        "财务",
+        "库存管理"
+      ],
+      "customViewsAndReports": [
+        "销售合同总览",
+        "采购合同总览",
+        "销售借测总览"
+      ],
+      "modelCount": 15,
+      "models": [
+        {
+          "schemaCode": "lx_za_sales_contract",
+          "name": "销售合同"
+        },
+        {
+          "schemaCode": "lx__purchase_orders",
+          "name": "采购合同"
+        },
+        {
+          "schemaCode": "lx_project_loan",
+          "name": "销售借测"
+        },
+        {
+          "schemaCode": "lx_loan_orders",
+          "name": "采购借测"
+        },
+        {
+          "schemaCode": "lx_sales_return",
+          "name": "销售退还"
+        },
+        {
+          "schemaCode": "lx_purchase_refund",
+          "name": "采购退还"
+        },
+        {
+          "schemaCode": "lx_inventory_info",
+          "name": "入库单"
+        },
+        {
+          "schemaCode": "lx_stock_out",
+          "name": "出库单"
+        },
+        {
+          "schemaCode": "lx_address_updated",
+          "name": "合同地址变更"
+        },
+        {
+          "schemaCode": "lx_receipt_list",
+          "name": "收付款流水单"
+        },
+        {
+          "schemaCode": "lx_receipt_check_list",
+          "name": "收款-核销单"
+        },
+        {
+          "schemaCode": "lx_pay_orders",
+          "name": "付款-核销单"
+        },
+        {
+          "schemaCode": "lx_pay_apply",
+          "name": "付款申请"
+        },
+        {
+          "schemaCode": "lx_invoice_list",
+          "name": "开票管理"
+        },
+        {
+          "schemaCode": "lx_cheque_list",
+          "name": "支票管理"
+        }
+      ]
+    },
+    {
+      "appCode": "consign",
+      "appName": "交付管理",
+      "groups": [],
+      "customViewsAndReports": [
+        "项目测试总览",
+        "项目交付总览",
+        "服务管理总览",
+        "交付服务总览"
+      ],
+      "modelCount": 5,
+      "models": [
+        {
+          "schemaCode": "lx_project_test",
+          "name": "项目测试列表"
+        },
+        {
+          "schemaCode": "lx_project_deliver_list",
+          "name": "项目交付列表"
+        },
+        {
+          "schemaCode": "lx_problem_manage",
+          "name": "400问题工单"
+        },
+        {
+          "schemaCode": "lx_project_inspection",
+          "name": "巡检工单"
+        },
+        {
+          "schemaCode": "lx_customer_reviews",
+          "name": "客户评价"
+        }
+      ]
+    },
+    {
+      "appCode": "operation",
+      "appName": "经营管理",
+      "groups": [],
+      "customViewsAndReports": [
+        "续费项目总览",
+        "客户经营管理",
+        "产品经营管理"
+      ],
+      "modelCount": 4,
+      "models": [
+        {
+          "schemaCode": "lx_renew_project_list",
+          "name": "续费项目列表"
+        },
+        {
+          "schemaCode": "lx_client_operation_list",
+          "name": "客户经营列表"
+        },
+        {
+          "schemaCode": "lx_renew_update_apply",
+          "name": "续费项目变更申请"
+        },
+        {
+          "schemaCode": "lx_renew_merge_apply",
+          "name": "续费项目合并申请"
+        }
+      ]
+    },
+    {
+      "appCode": "target",
+      "appName": "目标管理",
+      "groups": [],
+      "customViewsAndReports": [],
+      "modelCount": 3,
+      "models": [
+        {
+          "schemaCode": "lx_sales_target",
+          "name": "销售业绩目标"
+        },
+        {
+          "schemaCode": "lx_client_target",
+          "name": "客户业绩目标"
+        },
+        {
+          "schemaCode": "lx_target_ratio",
+          "name": "业绩分析比例"
+        }
+      ]
+    },
+    {
+      "appCode": "analysis",
+      "appName": "经营分析",
+      "groups": [
+        "默认分组"
+      ],
+      "customViewsAndReports": [
+        "销售目标业务分析",
+        "原厂目标业务分析",
+        "战略目标业务分析",
+        "客户经营",
+        "产品经营"
+      ],
+      "modelCount": 0,
+      "models": []
+    },
+    {
+      "appCode": "kpi",
+      "appName": "KPI管理",
+      "groups": [
+        "默认分组"
+      ],
+      "customViewsAndReports": [],
+      "modelCount": 2,
+      "models": [
+        {
+          "schemaCode": "lx_performance_protocol",
+          "name": "绩效拟定"
+        },
+        {
+          "schemaCode": "lx_performance_model",
+          "name": "绩效模板"
+        }
+      ]
+    },
+    {
+      "appCode": "system",
+      "appName": "业务表单",
+      "groups": [],
+      "customViewsAndReports": [],
+      "modelCount": 9,
+      "models": [
+        {
+          "schemaCode": "lx_business_info",
+          "name": "工商信息"
+        },
+        {
+          "schemaCode": "lx_info_release_catalog",
+          "name": "信息发布目录"
+        },
+        {
+          "schemaCode": "lx_email_send_record",
+          "name": "邮件发送记录"
+        },
+        {
+          "schemaCode": "lx_client_info_trace",
+          "name": "客户档案留痕"
+        },
+        {
+          "schemaCode": "lx_configured",
+          "name": "外部应用对接配制信息"
+        },
+        {
+          "schemaCode": "lx_industry",
+          "name": "企业行业"
+        },
+        {
+          "schemaCode": "lx_project_step",
+          "name": "项目七步法-五要素"
+        },
+        {
+          "schemaCode": "lx_project_list_track",
+          "name": "项目列表留痕"
+        },
+        {
+          "schemaCode": "lx_peiod",
+          "name": "付款周期"
+        }
+      ]
+    },
+    {
+      "appCode": "test",
+      "appName": "测试应用（原平台测试遗留，新系统剔除）",
+      "groups": [
+        "默认分组"
+      ],
+      "customViewsAndReports": [],
+      "modelCount": 2,
+      "models": [
+        {
+          "schemaCode": "test_test01",
+          "name": "测试人员默认值"
+        },
+        {
+          "schemaCode": "test_ceshi23",
+          "name": "请假单-测试流程"
+        }
+      ]
+    }
+  ]
+}

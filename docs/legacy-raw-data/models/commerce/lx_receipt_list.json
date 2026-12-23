@@ -1,0 +1,251 @@
+{
+  "appCode": "commerce",
+  "schemaCode": "lx_receipt_list",
+  "name": "收付款流水单",
+  "dataTitleRule": "[对方户名]-[贷方金额]",
+  "fieldCount": 28,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "transactionTime",
+      "name": "交易时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "username",
+      "name": "户名",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "currency",
+      "name": "币种",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "debtorMoney",
+      "name": "借方金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "creditMoney",
+      "name": "贷方金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "remarks",
+      "name": "摘要",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "otherUsername",
+      "name": "对方户名",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "purpose",
+      "name": "用途",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "transactionDate",
+      "name": "交易日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "check",
+      "name": "核销类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "checkStaff",
+      "name": "核销人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "receivePayment",
+      "name": "实收金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "lowerCase",
+      "name": "小写对方户名",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "capitalCase",
+      "name": "大写对方户名",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "payName",
+      "name": "付款方",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "contractCode",
+      "name": "销售合同",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "loanCode",
+      "name": "项目借测",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "purchaseCode",
+      "name": "采购订单",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "loanOrdersCode",
+      "name": "借测订单",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "returnCode",
+      "name": "销售退还",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "purchaseRefundCode",
+      "name": "采购退还",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "交易时间",
+      "户名",
+      "对方户名",
+      "用途",
+      "流水类型"
+    ],
+    "displayColumns": [
+      "户名",
+      "对方户名",
+      "销售合同",
+      "交易时间",
+      "交易日期",
+      "借方金额",
+      "贷方金额",
+      "核销人",
+      "摘要",
+      "用途"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 交易时间 | 户名 | 对方户名 | 用途 | 流水类型 | 展示字段 | 未设置 | 户名 | 对方户名 | 销售合同 | 交易时间 | 交易日期 | 借方金额 | 贷方金额 | 核销人 | 摘要 | 用途 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改"
+  },
+  "workflow": {
+    "workflowCode": "receipt_apply",
+    "version": null,
+    "activities": [
+      "开始",
+      "填写申请单",
+      "结束",
+      "通知商务人员收款",
+      "付款核销单",
+      "收款核销单"
+    ]
+  }
+}

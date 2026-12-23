@@ -1,0 +1,148 @@
+{
+  "appCode": "sales",
+  "schemaCode": "lx_project_file",
+  "name": "需求文档",
+  "dataTitleRule": "[项目名称]",
+  "fieldCount": 16,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "客户名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "background",
+      "name": "项目背景",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "problem",
+      "name": "现状/问题",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "demand",
+      "name": "需求描述",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "programme",
+      "name": "方案核心功能项",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "advantage",
+      "name": "优势测试功能项",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "file",
+      "name": "需求分析附件",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "projectName",
+      "name": "项目名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "brands",
+      "name": "产品结构",
+      "dataType": "关联多选",
+      "attribute": "映射",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "客户名称",
+      "项目名称"
+    ],
+    "displayColumns": [
+      "项目名称",
+      "客户名称",
+      "项目背景",
+      "现状/问题",
+      "需求描述"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 客户名称 | 项目名称 | 展示字段 | 未设置 | 项目名称 | 客户名称 | 项目背景 | 现状/问题 | 需求描述 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | "
+  },
+  "workflow": null
+}

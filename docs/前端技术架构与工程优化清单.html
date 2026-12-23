@@ -1,0 +1,2078 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>前端技术架构与工程优化清单（零核心业务侵入版）· 智企协同 OA</title>
+  <style>
+    :root {
+      --shell: #F3F6FA;
+      --canvas: #F7F9FC;
+      --surface: #FFFFFF;
+      --border: #E2E8F0;
+      --border-strong: #CBD5E1;
+      --ink: #0F172A;
+      --ink-2: #334155;
+      --ink-3: #64748B;
+      --brand: #2356D8;
+      --brand-hover: #1B44B0;
+      --brand-soft: #EEF3FF;
+      --brand-ring: #C7D8FE;
+      --green: #0F8A5F;
+      --green-soft: #ECFDF5;
+      --green-ring: #A7F3D0;
+      --amber: #D97706;
+      --amber-soft: #FFFBEB;
+      --amber-ring: #FDE68A;
+      --red: #DC2626;
+      --red-soft: #FEF2F2;
+      --red-ring: #FECACA;
+      --teal: #0E7490;
+      --teal-soft: #ECFEFF;
+      --teal-ring: #A5F3FC;
+      --indigo: #4338CA;
+      --indigo-soft: #EEF2FF;
+      --indigo-ring: #C7D2FE;
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 7px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 顶部固定工具栏 */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 54px;
+      background: rgba(243, 246, 250, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      gap: 16px;
+    }
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: var(--brand);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: -0.02em;
+      flex-shrink: 0;
+      box-shadow: 0 2px 6px rgba(35, 86, 216, 0.28);
+    }
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .brand-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--green-soft);
+      color: var(--green);
+      border: 1px solid var(--green-ring);
+      white-space: nowrap;
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-2);
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: #94A3B8; color: var(--ink); background: #F8FAFC; }
+    .btn-primary {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #fff;
+      box-shadow: 0 1px 3px rgba(35, 86, 216, 0.25);
+    }
+    .btn-primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); color: #fff; }
+    .btn-soft {
+      background: var(--brand-soft);
+      border-color: var(--brand-ring);
+      color: #1D46B8;
+    }
+    .btn-soft:hover { background: #E0E9FF; color: #173891; }
+
+    /* 主体左右双栏 */
+    .layout {
+      max-width: 1460px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr);
+      gap: 22px;
+      padding: 20px 24px 96px;
+      align-items: start;
+    }
+    @media (max-width: 1080px) {
+      .layout { grid-template-columns: 1fr; padding: 16px 16px 96px; }
+      .sidebar { position: static !important; }
+    }
+
+    /* 左侧目录 */
+    .sidebar {
+      position: sticky;
+      top: 72px;
+      background: var(--shell);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px 10px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+    }
+    .nav-section-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--ink-3);
+      padding: 6px 10px 4px;
+      text-transform: uppercase;
+    }
+    .nav-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      text-decoration: none;
+      color: var(--ink-2);
+      font-size: 12.5px;
+      font-weight: 500;
+      transition: all 0.14s ease;
+      position: relative;
+      margin-bottom: 2px;
+    }
+    .nav-link:hover { background: rgba(255, 255, 255, 0.8); color: var(--ink); }
+    .nav-link.active {
+      background: var(--surface);
+      color: #1D46B8;
+      font-weight: 600;
+      box-shadow: var(--shadow-sm);
+      outline: 1px solid var(--brand-ring);
+    }
+    .nav-link.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 7px;
+      bottom: 7px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: var(--brand);
+    }
+    .nav-count {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: #E5EBF3;
+      color: var(--ink-3);
+      font-variant-numeric: tabular-nums;
+    }
+    .nav-link.active .nav-count { background: var(--brand-soft); color: #1D46B8; }
+    .sidebar-divider { height: 1px; background: var(--border); margin: 10px 8px; }
+    .sidebar-meta {
+      padding: 8px 10px 2px;
+      font-size: 11.5px;
+      color: var(--ink-3);
+      line-height: 1.55;
+    }
+    .sidebar-meta strong { color: var(--ink-2); }
+
+    /* 主内容卡片与栅格 */
+    .main { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+    }
+    .card-head {
+      padding: 14px 20px;
+      border-bottom: 1px solid #EEF2F7;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: #FAFBFD;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0;
+    }
+    .card-body { padding: 18px 20px; }
+
+    /* 顶部审计基线指标带 */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 1200px) { .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 680px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .kpi-tile {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .kpi-label { font-size: 12px; color: var(--ink-3); font-weight: 500; }
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--ink);
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+    }
+    .kpi-sub { font-size: 11.5px; color: var(--ink-3); }
+    .kpi-value.danger { color: var(--red); }
+    .kpi-value.brand { color: var(--brand); }
+    .kpi-value.green { color: var(--green); }
+    .kpi-value.amber { color: var(--amber); }
+
+    /* 红线边界对比 */
+    .boundary-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 820px) { .boundary-grid { grid-template-columns: 1fr; } }
+    .boundary-box {
+      border-radius: 12px;
+      padding: 15px 17px;
+      border: 1px solid var(--border);
+    }
+    .boundary-box.allow { background: #F4FBF8; border-color: var(--green-ring); }
+    .boundary-box.freeze { background: #FEF7F7; border-color: var(--red-ring); }
+    .boundary-box h3 {
+      margin: 0 0 10px;
+      font-size: 13.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .boundary-box.allow h3 { color: #065F46; }
+    .boundary-box.freeze h3 { color: #991B1B; }
+    .boundary-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12.8px;
+      color: var(--ink-2);
+    }
+    .boundary-list li { margin-bottom: 5px; }
+    .boundary-list li:last-child { margin-bottom: 0; }
+
+    /* 构建体积对比可视条 */
+    .bench-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 18px;
+      align-items: center;
+    }
+    @media (max-width: 900px) { .bench-grid { grid-template-columns: 1fr; } }
+    .bar-row { margin-bottom: 13px; }
+    .bar-row:last-child { margin-bottom: 0; }
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+      margin-bottom: 5px;
+      gap: 10px;
+    }
+    .bar-head strong { color: var(--ink); }
+    .bar-head span { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+    .bar-track {
+      height: 12px;
+      background: #EEF2F7;
+      border-radius: 999px;
+      overflow: hidden;
+      display: flex;
+    }
+    .bar-seg { height: 100%; transition: width 0.35s ease; }
+    .seg-echarts { background: #DC2626; }
+    .seg-pages { background: #D97706; }
+    .seg-mock { background: #4338CA; }
+    .seg-core { background: #2356D8; }
+    .seg-opt { background: #0F8A5F; }
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 10px;
+      font-size: 11.5px;
+      color: var(--ink-3);
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+
+    .baseline-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .baseline-table th, .baseline-table td {
+      padding: 8px 10px;
+      border-bottom: 1px solid #EEF2F7;
+      text-align: left;
+    }
+    .baseline-table th {
+      color: var(--ink-3);
+      font-weight: 600;
+      background: #F8FAFC;
+      font-size: 11.5px;
+    }
+    .baseline-table td { font-variant-numeric: tabular-nums; }
+    .baseline-table tr:last-child td { border-bottom: none; }
+
+    /* 筛选工具条 */
+    .filter-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 16px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      position: sticky;
+      top: 62px;
+      z-index: 30;
+    }
+    .filter-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 260px;
+    }
+    .pill-group {
+      display: inline-flex;
+      background: #EEF2F7;
+      padding: 3px;
+      border-radius: 9px;
+      gap: 2px;
+      flex-wrap: wrap;
+    }
+    .pill-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .pill-btn:hover { color: var(--ink); }
+    .pill-btn.active {
+      background: var(--surface);
+      color: var(--brand);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+    .filter-select {
+      height: 31px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-2);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 0 10px;
+      outline: none;
+      cursor: pointer;
+    }
+    .filter-select:focus { border-color: var(--brand); box-shadow: 0 0 0 2px rgba(35, 86, 216, 0.14); }
+    .search-input {
+      height: 31px;
+      width: 220px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12.5px;
+      padding: 0 11px;
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--brand); box-shadow: 0 0 0 2px rgba(35, 86, 216, 0.14); }
+    .filter-status {
+      font-size: 12px;
+      color: var(--ink-3);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .filter-status strong { color: var(--brand); }
+
+    /* 领域分组与技术优化卡片 */
+    .domain-section { scroll-margin-top: 128px; display: flex; flex-direction: column; gap: 12px; }
+    .domain-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 2px;
+      border-bottom: 2px solid #E2E8F0;
+      padding-bottom: 8px;
+    }
+    .domain-title-wrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .domain-num {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--brand);
+      color: #fff;
+    }
+    .domain-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--ink); }
+    .domain-badge {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-3);
+      background: #E8EEF6;
+      padding: 2px 9px;
+      border-radius: 999px;
+    }
+
+    .item-grid { display: flex; flex-direction: column; gap: 12px; }
+    .opt-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow-sm);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      overflow: hidden;
+    }
+    .opt-card:hover { border-color: #B8CBE8; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06); }
+    .opt-card.selected {
+      border-color: var(--brand);
+      box-shadow: 0 0 0 1px var(--brand-ring), 0 4px 14px rgba(35, 86, 216, 0.08);
+    }
+    .opt-card.hidden { display: none !important; }
+
+    .opt-head {
+      padding: 13px 16px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      background: #FAFBFD;
+      border-bottom: 1px solid #EEF2F7;
+    }
+    .opt-head-left {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      min-width: 0;
+    }
+    .opt-check {
+      margin-top: 3px;
+      width: 16px;
+      height: 16px;
+      accent-color: var(--brand);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .opt-id {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--brand-soft);
+      color: #1D46B8;
+      border: 1px solid var(--brand-ring);
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .opt-title {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.4;
+    }
+    .opt-tags {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .tag-p0 { background: var(--red-soft); color: #B91C1C; border-color: var(--red-ring); }
+    .tag-p1 { background: var(--amber-soft); color: #B45309; border-color: var(--amber-ring); }
+    .tag-p2 { background: var(--indigo-soft); color: #3730A3; border-color: var(--indigo-ring); }
+    .tag-batch1 { background: var(--green-soft); color: #047857; border-color: var(--green-ring); }
+    .tag-batch2 { background: var(--brand-soft); color: #1D46B8; border-color: var(--brand-ring); }
+    .tag-batch3 { background: #F1F5F9; color: #475569; border-color: #CBD5E1; }
+    .tag-risk0 { background: #F0FDF4; color: #15803D; border-color: #BBF7D0; }
+    .tag-risk1 { background: #ECFEFF; color: #0E7490; border-color: #A5F3FC; }
+    .tag-risk2 { background: #FFF7ED; color: #C2410C; border-color: #FED7AA; }
+    .tag-effort { background: #F8FAFC; color: var(--ink-2); border-color: var(--border); }
+
+    .opt-body {
+      padding: 14px 16px 15px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 820px) { .opt-body { grid-template-columns: 1fr; } }
+    .opt-col {
+      background: #F9FBFD;
+      border: 1px solid #EDF2F7;
+      border-radius: 9px;
+      padding: 11px 13px;
+    }
+    .opt-col.solution { background: #F7FAFF; border-color: #DCE7FE; }
+    .opt-col-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--ink-3);
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .opt-col.solution .opt-col-label { color: #1D46B8; }
+    .opt-col p { margin: 0; font-size: 12.8px; color: var(--ink-2); line-height: 1.62; }
+
+    .opt-footer {
+      padding: 9px 16px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-top: 1px dashed #E8EEF6;
+      font-size: 12px;
+    }
+    .code-refs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      color: var(--ink-3);
+    }
+    .code-chip {
+      font-family: var(--font-mono);
+      font-size: 11.2px;
+      background: #F1F5F9;
+      color: #0F172A;
+      border: 1px solid #DCE3EE;
+      border-radius: 5px;
+      padding: 1px 7px;
+    }
+    .impact-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--green);
+      background: var(--green-soft);
+      border: 1px solid var(--green-ring);
+      padding: 2px 10px;
+      border-radius: 999px;
+    }
+
+    /* 路线图表格 */
+    .roadmap-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 960px) { .roadmap-grid { grid-template-columns: 1fr; } }
+    .phase-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 15px 16px;
+      background: #FAFBFD;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .phase-card.b1 { border-top: 3px solid var(--green); }
+    .phase-card.b2 { border-top: 3px solid var(--brand); }
+    .phase-card.b3 { border-top: 3px solid var(--indigo); }
+    .phase-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .phase-head h4 { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink); }
+    .phase-meta { font-size: 11.5px; color: var(--ink-3); font-weight: 600; }
+    .phase-ids { display: flex; flex-wrap: wrap; gap: 5px; }
+    .phase-id-chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      color: var(--ink-2);
+      text-decoration: none;
+    }
+    .phase-id-chip:hover { border-color: var(--brand); color: var(--brand); }
+    .phase-desc { margin: 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
+
+    /* 底部悬浮勾选确认条 */
+    .selection-dock {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.94);
+      color: #F8FAFC;
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+      padding: 8px 10px 8px 18px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.28);
+      max-width: calc(100vw - 24px);
+    }
+    .dock-info {
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .dock-info strong { color: #93C5FD; }
+    .dock-actions { display: flex; align-items: center; gap: 6px; }
+    .dock-btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08);
+      color: #F8FAFC;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .dock-btn:hover { background: rgba(255, 255, 255, 0.16); }
+    .dock-btn-primary {
+      background: var(--brand);
+      border-color: #4C7CF3;
+      color: #fff;
+    }
+    .dock-btn-primary:hover { background: #1B44B0; }
+
+    .toast {
+      position: fixed;
+      top: 66px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 70;
+      background: #0F172A;
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: var(--shadow-md);
+      transition: all 0.2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .empty-box {
+      display: none;
+      text-align: center;
+      padding: 40px 20px;
+      background: var(--surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 12px;
+      color: var(--ink-3);
+    }
+    .empty-box.show { display: block; }
+
+    /* 打印样式 */
+    @media print {
+      .topbar, .sidebar, .filter-bar, .selection-dock, .toast, .opt-check { display: none !important; }
+      body { background: #fff; font-size: 12px; }
+      .layout { display: block; max-width: 100%; padding: 0; }
+      .card, .opt-card, .kpi-tile { box-shadow: none !important; break-inside: avoid; }
+      .opt-card.hidden { display: block !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <span class="brand-mark">OA</span>
+      <span class="brand-title">前端技术架构与工程优化清单</span>
+      <span class="brand-pill">纯技术视角 · 零核心业务改动 · 仅审计未改码</span>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="btn btn-soft" id="btnPresetBatch1">一键选 Batch 1（14 项零风险）</button>
+      <button type="button" class="btn" id="btnPresetP0">仅选 P0（9 项）</button>
+      <button type="button" class="btn btn-primary" onclick="window.print()">打印 / 导出 PDF</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- 左侧导航 -->
+    <aside class="sidebar">
+      <div class="nav-section-title">审计总览</div>
+      <a class="nav-link active" href="#sec-overview"><span>实测基线与红线边界</span><span class="nav-count">0 改动</span></a>
+      <a class="nav-link" href="#sec-benchmark"><span>打包体积实测与目标</span><span class="nav-count">2.08 MB</span></a>
+      <a class="nav-link" href="#sec-roadmap"><span>分批次实施路线图</span><span class="nav-count">3 批次</span></a>
+
+      <div class="sidebar-divider"></div>
+      <div class="nav-section-title">六大纯技术领域（24 项）</div>
+      <a class="nav-link" href="#sec-perf"><span>01 构建体积与首屏性能</span><span class="nav-count">5</span></a>
+      <a class="nav-link" href="#sec-state"><span>02 状态管理与渲染性能</span><span class="nav-count">4</span></a>
+      <a class="nav-link" href="#sec-api-sec"><span>03 接口解耦与安全加固</span><span class="nav-count">5</span></a>
+      <a class="nav-link" href="#sec-ui-infra"><span>04 组件底座与交互健壮</span><span class="nav-count">6</span></a>
+      <a class="nav-link" href="#sec-platform"><span>05 平台通用底座预留</span><span class="nav-count">2</span></a>
+      <a class="nav-link" href="#sec-dx"><span>06 类型严格与质量门禁</span><span class="nav-count">2</span></a>
+
+      <div class="sidebar-divider"></div>
+      <div class="sidebar-meta">
+        <div><strong>审计范围：</strong><code>src/</code> 全量 56 个 TS/TSX 文件 + 构建配置</div>
+        <div><strong>实测命令：</strong><code>tsc --noEmit</code> 与 <code>vite build</code>（只读构建）</div>
+        <div><strong>源码状态：</strong><span style="color:var(--green);font-weight:700;">未修改任何源码文件</span></div>
+        <div><strong>生成日期：</strong>2026-12-23</div>
+      </div>
+    </aside>
+
+    <!-- 主内容区 -->
+    <main class="main">
+      <!-- 1. 实测指标带 -->
+      <section id="sec-overview" style="scroll-margin-top: 72px; display:flex; flex-direction:column; gap:14px;">
+        <div class="kpi-grid">
+          <div class="kpi-tile">
+            <span class="kpi-label">当前单包入口 JS（实测）</span>
+            <span class="kpi-value danger">2,085 kB</span>
+            <span class="kpi-sub">gzip 645 kB · 2,672 模块零分包</span>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">优化后预期首屏 JS</span>
+            <span class="kpi-value green">~520 kB</span>
+            <span class="kpi-sub">gzip ~170 kB · 首屏直降 70%+</span>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">可安全落地纯技术项</span>
+            <span class="kpi-value brand">24 项</span>
+            <span class="kpi-sub">P0: 9 项 · P1: 11 项 · P2: 4 项</span>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">关键工程缺口（实测）</span>
+            <span class="kpi-value amber">0 / 0 / 0</span>
+            <span class="kpi-sub">0 懒加载 · 0 错误边界 · 0 API 实调</span>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">核心业务改动范围</span>
+            <span class="kpi-value green">0 处</span>
+            <span class="kpi-sub">菜单、表单语义、业务规则全冻结</span>
+          </div>
+        </div>
+
+        <!-- 红线边界卡 -->
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">审计原则与「核心业务红线」边界对照</h2>
+            <span class="tag tag-batch1">已严格过滤旧业务文档差异项</span>
+          </div>
+          <div class="card-body">
+            <div class="boundary-grid">
+              <div class="boundary-box allow">
+                <h3>✅ 本清单包含：纯技术与工程底座优化（24 项）</h3>
+                <ul class="boundary-list">
+                  <li><strong>性能与构建：</strong>路由懒加载、ECharts 按需树摇、Vite 分包缓存、消除企业内网外链字体阻塞、Mock 载荷环境隔离。</li>
+                  <li><strong>状态与渲染：</strong>拆分上帝 Context 消除 Toast/UI 触发的全站重渲染、<code>localStorage</code> 节流分片防主线程卡顿、列表搜索防抖与虚拟化。</li>
+                  <li><strong>解耦与安全：</strong>打通 <code>http.ts</code> Repository 层、补齐超时/取消/上传下载/401 流转、去除明文写死密码与补齐后台 <code>isAdmin</code> 守卫、CSV 公式注入防护。</li>
+                  <li><strong>组件与工程：</strong>补齐 <code>ErrorBoundary</code>、修复嵌套弹层 ESC 穿透、拆解千行表格引擎并持久化列偏好、清零定时泄漏、补齐打印样式与质量门禁。</li>
+                </ul>
+              </div>
+              <div class="boundary-box freeze">
+                <h3>⛔ 本次冻结不动：旧文档中的核心业务差异（不列入改造）</h3>
+                <ul class="boundary-list">
+                  <li><strong>不新增旧业务域：</strong>旧操作手册与表单整理中的「渠道档案 / 渠道 BI 看板 / 厂商合作」等缺失模块本次完全不动。</li>
+                  <li><strong>不改业务语义与口径：</strong>客户、线索、商机、立项、合同、交付与 5 大经营分析看板的现有指标公式、状态流转与字段含义保持原样。</li>
+                  <li><strong>不改导航与路由路径：</strong>顶部一级模块、左侧二/三级菜单结构及所有 <code>/application/*</code>、<code>/workflow-center/*</code> 路由保持 100% 兼容。</li>
+                  <li><strong>不改审批节点与表单业务规则：</strong>现有审批流转动作与演示数据业务含义不做增删改。</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 打包实测与基线数据 -->
+      <section id="sec-benchmark" class="card" style="scroll-margin-top: 72px;">
+        <div class="card-head">
+          <h2 class="card-title">实测基线体检报告（只读 <code>vite build</code> & 静态代码扫描）</h2>
+          <span class="tag tag-batch2">tsc --noEmit: PASS (4.8s) · vite build: 18.63s</span>
+        </div>
+        <div class="card-body">
+          <div class="bench-grid">
+            <div>
+              <div class="bar-row">
+                <div class="bar-head">
+                  <strong>优化前：单体入口包 <code>index-*.js</code></strong>
+                  <span>2,085.25 kB（gzip 644.97 kB）</span>
+                </div>
+                <div class="bar-track" title="当前单包构成估算">
+                  <div class="bar-seg seg-echarts" style="width:52%" title="全量 ECharts 6.1 (~1,080 kB)"></div>
+                  <div class="bar-seg seg-pages" style="width:24%" title="16+ 同步页面与图表配置 (~500 kB)"></div>
+                  <div class="bar-seg seg-mock" style="width:9%" title="4 个静态 Mock 数据源 (~168 kB)"></div>
+                  <div class="bar-seg seg-core" style="width:15%" title="React + Router + Motion + Lucide (~337 kB)"></div>
+                </div>
+              </div>
+              <div class="bar-row">
+                <div class="bar-head">
+                  <strong>优化后（Batch 1+2）：首屏核心包 + 按需分包</strong>
+                  <span>首屏 ~480–560 kB（gzip ~155–185 kB）</span>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-seg seg-opt" style="width:26%" title="首屏核心壳 + React Vendor (~520 kB)"></div>
+                </div>
+              </div>
+              <div class="legend-row">
+                <span class="legend-item"><i class="dot" style="background:#DC2626"></i>全量 ECharts（可砍 ~600 kB）</span>
+                <span class="legend-item"><i class="dot" style="background:#D97706"></i>同步全量业务页（懒加载移出首屏）</span>
+                <span class="legend-item"><i class="dot" style="background:#4338CA"></i>168 kB 静态 Mock（remote 剔除）</span>
+                <span class="legend-item"><i class="dot" style="background:#0F8A5F"></i>优化后首屏下载量</span>
+              </div>
+            </div>
+
+            <table class="baseline-table">
+              <thead>
+                <tr>
+                  <th>技术体检维度</th>
+                  <th>当前实测值</th>
+                  <th>目标标准</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>JS 输出分块数量 / 最大单块</td>
+                  <td style="color:var(--red);font-weight:700;">1 块 / 2,085 kB</td>
+                  <td style="color:var(--green);font-weight:600;">按路由分块 / 单块 &lt; 500 kB</td>
+                </tr>
+                <tr>
+                  <td>订阅单一 <code>OAStoreContext</code> 文件数</td>
+                  <td style="color:var(--red);font-weight:700;">30 个文件（未 memo）</td>
+                  <td style="color:var(--green);font-weight:600;">3 域隔离 + selector 精确订阅</td>
+                </tr>
+                <tr>
+                  <td><code>http.ts request()</code> 实际调用数</td>
+                  <td style="color:var(--amber);font-weight:700;">0 处（假解耦）</td>
+                  <td style="color:var(--green);font-weight:600;">全量经 Repository Adapter</td>
+                </tr>
+                <tr>
+                  <td>硬编码日期 <code>'2026-12-22'</code> / 死定时器</td>
+                  <td style="color:var(--amber);font-weight:700;">40+ 处 / 5 处未清理</td>
+                  <td style="color:var(--green);font-weight:600;">0 处硬编码 / 0 定时器泄漏</td>
+                </tr>
+                <tr>
+                  <td>最大单文件体积（<code>SmartDataPage</code>）</td>
+                  <td style="color:var(--amber);font-weight:700;">1,059 行单文件</td>
+                  <td style="color:var(--green);font-weight:600;">模块化拆分（每模块 &lt; 250 行）</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. 筛选与搜索条 -->
+      <div class="filter-bar" id="filterBar">
+        <div class="filter-left">
+          <div class="pill-group" id="priorityPills" role="group" aria-label="优先级筛选">
+            <button type="button" class="pill-btn active" data-priority="ALL">全部 (24)</button>
+            <button type="button" class="pill-btn" data-priority="P0">P0 关键 (9)</button>
+            <button type="button" class="pill-btn" data-priority="P1">P1 重要 (11)</button>
+            <button type="button" class="pill-btn" data-priority="P2">P2 演进 (4)</button>
+          </div>
+
+          <select class="filter-select" id="batchFilter" aria-label="按批次筛选">
+            <option value="ALL">全部实施批次</option>
+            <option value="Batch 1">Batch 1 · 零风险速赢 (14)</option>
+            <option value="Batch 2">Batch 2 · 架构解耦 (7)</option>
+            <option value="Batch 3">Batch 3 · 底座与门禁 (3)</option>
+          </select>
+
+          <select class="filter-select" id="domainFilter" aria-label="按技术领域筛选">
+            <option value="ALL">全部 6 大技术领域</option>
+            <option value="perf">01 构建体积与首屏性能 (5)</option>
+            <option value="state">02 状态管理与渲染性能 (4)</option>
+            <option value="api_sec">03 接口解耦与安全加固 (5)</option>
+            <option value="ui_infra">04 组件底座与交互健壮 (6)</option>
+            <option value="platform">05 平台通用底座预留 (2)</option>
+            <option value="dx">06 类型严格与质量门禁 (2)</option>
+          </select>
+
+          <input
+            type="search"
+            class="search-input"
+            id="keywordInput"
+            placeholder="搜索编号、文件名、关键词..."
+            aria-label="关键词搜索"
+          />
+        </div>
+        <div class="filter-status" id="filterStatus">当前显示 <strong>24</strong> / 24 项</div>
+      </div>
+
+      <div class="empty-box" id="emptyBox">没有匹配当前筛选条件的技术优化项，请调整筛选器或清空关键词。</div>
+
+      <!-- ==================== 领域 01：构建体积与首屏加载性能 ==================== -->
+      <section class="domain-section" id="sec-perf" data-domain-section="perf">
+        <div class="domain-header">
+          <div class="domain-title-wrap">
+            <span class="domain-num">01</span>
+            <h2 class="domain-title">构建体积与首屏加载性能</h2>
+            <span class="domain-badge">5 项 · 首屏 JS 预计直降 65%–75%</span>
+          </div>
+        </div>
+        <div class="item-grid">
+
+          <article class="opt-card" id="item-T-01" data-id="T-01" data-priority="P0" data-batch="Batch 1" data-domain="perf" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-01" aria-label="勾选 T-01" />
+                <span class="opt-id">T-01</span>
+                <h3 class="opt-title">全站路由级按需懒加载（React.lazy + Suspense 骨架屏）</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p0">P0</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>0 处 React.lazy</span></div>
+                <p><code>src/App.tsx:6-24</code> 同步静态导入全部 16+ 页面组件（含 5 大经营分析 BI、销售驾驶舱、交付统计与整个 <code>/admin</code> 后台）。用户仅打开登录页，浏览器就必须下载并解析整站所有业务页代码与图表配置。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>路由路径 100% 不变</span></div>
+                <p>除 <code>LoginPage</code> 与外壳骨架外，将全部业务页与 <code>AdminShell</code> 改为 <code>React.lazy(() =&gt; import(...))</code> 动态导入；在 <code>AppShell / AdminShell</code> 的 <code>&lt;Outlet /&gt;</code> 外层挂载商务蓝铂色轻量 <code>Suspense</code> 骨架屏，并在悬停高频一级导航时支持可选 <code>prefetch</code>。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/App.tsx:6-24</span><span class="code-chip">src/components/layout/AppShell.tsx</span></div>
+              <span class="impact-pill">预期收益：登录/首屏初始 JS 下载量直降 40%–50%</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-02" data-id="T-02" data-priority="P0" data-batch="Batch 1" data-domain="perf" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-02" aria-label="勾选 T-02" />
+                <span class="opt-id">T-02</span>
+                <h3 class="opt-title">ECharts 6.1 由全量引入切换为 echarts/core 按需树摇</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p0">P0</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>全量打包 ~1.1 MB</span></div>
+                <p><code>src/components/common/EChart.tsx:2</code> 使用 <code>import * as echarts from 'echarts'</code>，绕过了 Rollup Tree-shaking，将业务完全未使用的地理地图、关系图、K 线、桑基图、3D/GL 等全量图表引擎全部打入主包。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>组件 API 完全兼容</span></div>
+                <p>改为 <code>import * as echarts from 'echarts/core'</code>，仅显式 <code>echarts.use([...])</code> 注册实际使用的 <code>BarChart / LineChart / PieChart / FunnelChart / RadarChart</code>、<code>CanvasRenderer</code> 与 <code>Grid / Tooltip / Legend / Title / MarkLine / Graphic</code> 组件；对外 <code>EChart</code> 与渐变工具签名保持零变动。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/components/common/EChart.tsx:2,41-61</span></div>
+              <span class="impact-pill">预期收益：单一项直接削减打包体积 500–700 kB</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-03" data-id="T-03" data-priority="P0" data-batch="Batch 1" data-domain="perf" data-effort="0.25">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-03" aria-label="勾选 T-03" />
+                <span class="opt-id">T-03</span>
+                <h3 class="opt-title">配置 Vite Rollup manualChunks 稳定分包与长效浏览器缓存</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p0">P0</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.25 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>1 个 2,085 kB 巨型包</span></div>
+                <p><code>vite.config.ts</code> 未设置 <code>build.rollupOptions.output.manualChunks</code>，实测构建仅输出 1 个入口文件 <code>assets/index-DPIHjjl8.js</code>（2,085.25 kB / 2,672 模块）。每次业务微调发布，哈希全部变化，导致客户浏览器反复重新下载全部三方库。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>纯构建配置升级</span></div>
+                <p>在 <code>vite.config.ts</code> 拆分稳定三方 chunk：<code>react-vendor</code>（react / react-dom / react-router-dom）、<code>echarts-vendor</code>、<code>motion-vendor</code>（framer-motion）、<code>icons-vendor</code>（lucide-react），让低频变更的依赖独立享有长期 HTTP 强缓存。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">vite.config.ts:1-23</span></div>
+              <span class="impact-pill">预期收益：二次访问与发版更新缓存命中率提升 80%+</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-04" data-id="T-04" data-priority="P1" data-batch="Batch 1" data-domain="perf" data-effort="0.25">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-04" aria-label="勾选 T-04" />
+                <span class="opt-id">T-04</span>
+                <h3 class="opt-title">消除企业内网阻塞型 Google Fonts 外链，切换本地自托管/系统字体栈</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p1">P1</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.25 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>内网强阻塞风险</span></div>
+                <p><code>index.html:7-11</code> 在 <code>&lt;head&gt;</code> 中硬编码 <code>fonts.googleapis.com</code> 与 <code>fonts.gstatic.com</code> 阻塞式样式表。企业 OA 客户多位于政企专网或受限内网，无法访问 Google 域名时会导致首屏长时间挂起等待连接超时。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>完全离线可用</span></div>
+                <p>移除 Google Fonts 外部 <code>&lt;link&gt;</code>；若需保留数字/英文字形特征，将 <code>Figtree</code> 精简拉丁子集（~18 kB woff2）静态托管至 <code>public/fonts/</code> 并声明 <code>font-display: swap</code>，搭配本地中文系统无衬线回退栈，彻底断绝外网依赖。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">index.html:7-11</span><span class="code-chip">src/index.css</span></div>
+              <span class="impact-pill">预期收益：彻底消除内网环境 3–15s 外链超时阻塞</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-05" data-id="T-05" data-priority="P1" data-batch="Batch 2" data-domain="perf" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-05" aria-label="勾选 T-05" />
+                <span class="opt-id">T-05</span>
+                <h3 class="opt-title">按环境动态隔离 168 KB Mock 种子数据 + 图标表精准收敛</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p1">P1</span>
+                <span class="tag tag-batch2">Batch 2</span>
+                <span class="tag tag-risk1">低风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>168 KB Mock + 122 图标同步打包</span></div>
+                <p><code>src/mock/</code> 四个静态数据文件（<code>schemas.ts</code> 88.5 KB、<code>workflows.ts</code> 37.2 KB、<code>businessData.ts</code> 30.1 KB、<code>adminData.ts</code> 12.1 KB）被 <code>OAStoreContext</code> 同步导入，即使生产切换到 <code>VITE_API_MODE=remote</code> 依然全量打进线上包；<code>src/config/navIcons.ts:2-123</code> 也同步引入了 122 个图标映射。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>演示与生产解耦</span></div>
+                <p>将 <code>schemas.ts</code> 中的「表单结构元数据」与「演示行数据」拆分，演示种子数据改为按 <code>API_MODE === 'mock'</code> 条件动态 <code>import()</code> 加载（生产 <code>remote</code> 构建可自动摇树剔除）；扫描 <code>navigation.ts</code> 仅保留实际被引用的图标注册。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/mock/*.ts</span><span class="code-chip">src/config/navIcons.ts:2-123</span></div>
+              <span class="impact-pill">预期收益：生产模式再减 150+ kB 无效静态载荷</span>
+            </div>
+          </article>
+
+        </div>
+      </section>
+
+      <!-- ==================== 领域 02：状态管理架构与运行时渲染性能 ==================== -->
+      <section class="domain-section" id="sec-state" data-domain-section="state">
+        <div class="domain-header">
+          <div class="domain-title-wrap">
+            <span class="domain-num">02</span>
+            <h2 class="domain-title">状态管理架构与运行时渲染性能</h2>
+            <span class="domain-badge">4 项 · 消除全站级联重渲染与主线程卡顿</span>
+          </div>
+        </div>
+        <div class="item-grid">
+
+          <article class="opt-card" id="item-T-06" data-id="T-06" data-priority="P0" data-batch="Batch 2" data-domain="state" data-effort="1.0">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-06" aria-label="勾选 T-06" />
+                <span class="opt-id">T-06</span>
+                <h3 class="opt-title">拆分 OAStoreContext 单一上帝状态并 useMemo 稳定化</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p0">P0</span>
+                <span class="tag tag-batch2">Batch 2</span>
+                <span class="tag tag-risk2">中低风险</span>
+                <span class="tag tag-effort">1.0 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>30 文件全量连带重渲染</span></div>
+                <p><code>src/store/OAStoreContext.tsx:621-676</code> 中 <code>const value: OAStoreValue = { ... }</code> 未经 <code>useMemo</code> 包裹，且将高频瞬态 UI 态（<code>toasts / commandOpen / sidebarCollapsed / activeTaskModal</code>）与重型业务表数据塞进同一 Context。每弹一次 Toast（含 3.2 秒后自动消失）或收起侧栏，全站 30 个消费文件及页面中的多张 ECharts 均被迫重新执行渲染树比对。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>兼容门面零业务改动</span></div>
+                <p>将状态按更新频次拆分为 3 个独立域：<code>ToastContext</code>（仅 <code>ToastViewport</code> 订阅）、<code>UIContext</code>（侧栏/命令面板/弹窗态）、<code>DomainStore</code>（建议采用极轻量 <code>zustand</code> 支持字段级 selector，或拆出细粒度 Context 并全量 <code>useMemo</code>）；保留 <code>useOAStore()</code> 兼容层，让高频页面可按需渐进迁移为精准 selector。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/store/OAStoreContext.tsx:180-208,621-676</span><span class="code-chip">src/components/common/ToastViewport.tsx</span></div>
+              <span class="impact-pill">预期收益：Toast / 折叠侧栏等交互触发的无效重渲染下降 90%+</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-07" data-id="T-07" data-priority="P0" data-batch="Batch 1" data-domain="state" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-07" aria-label="勾选 T-07" />
+                <span class="opt-id">T-07</span>
+                <h3 class="opt-title">localStorage 持久化防抖分片、Schema 版本迁移与配额异常感知</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p0">P0</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>同步全量序列化阻塞主线程</span></div>
+                <p><code>src/store/OAStoreContext.tsx:189-195</code> 监听整个 <code>state</code>，哪怕只切换一次水印开关或标记一条通知已读，都会同步执行 <code>localStorage.setItem(STORAGE_KEY, JSON.stringify(state))</code> 序列化全部 60+ 业务表数据；无防抖、无结构版本校验，且超 5MB 配额时被空 <code>catch {}</code> 静默吞掉。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>分片异步 + 版本自愈</span></div>
+                <p>将轻量偏好（<code>user / watermark / sidebar / tablePrefs</code>）与大体积演示数据分键持久化；对大对象写入增加 <code>300ms</code> 防抖 + <code>requestIdleCallback</code> 延迟落盘；增加 <code>schemaVersion</code> 自动兼容旧缓存；捕获 <code>QuotaExceededError</code> 给出明确 Toast 提示而非静默丢数据。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/store/OAStoreContext.tsx:189-195</span></div>
+              <span class="impact-pill">预期收益：消除状态变更时的主线程同步长任务卡顿</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-08" data-id="T-08" data-priority="P1" data-batch="Batch 2" data-domain="state" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-08" aria-label="勾选 T-08" />
+                <span class="opt-id">T-08</span>
+                <h3 class="opt-title">收敛多页面局部 useState 状态孤岛至统一数据缓存层</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p1">P1</span>
+                <span class="tag tag-batch2">Batch 2</span>
+                <span class="tag tag-risk1">低风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>切页即丢状态</span></div>
+                <p><code>OverviewHubPage.tsx</code>、<code>SalesLeadsPage.tsx</code>、<code>AdminOrgPage.tsx</code>、<code>AdminSystemPage.tsx</code>、<code>KpiManagePage.tsx</code> 直接在组件局部 <code>useState</code> 中初始化 Mock 数组副本。用户新增/编辑后切换一次左侧菜单再返回，改动即刻消失，且未来难以统一接入后端缓存失效机制。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>零 UI 变动</span></div>
+                <p>提供统一轻量的数据缓存 Hook（如 <code>useCachedDataset(key, fetcher)</code>），在不改变这些页面任何字段和交互的前提下，将数据状态托管至统一的内存/Store 缓存区，保证切页留态并自然衔接未来的服务端接口缓存。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/pages/crm/OverviewHubPage.tsx</span><span class="code-chip">src/pages/crm/SalesLeadsPage.tsx</span><span class="code-chip">src/pages/admin/Admin*.tsx</span></div>
+              <span class="impact-pill">预期收益：切页不再丢失编辑态，数据读写路径全站归一</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-09" data-id="T-09" data-priority="P1" data-batch="Batch 2" data-domain="state" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-09" aria-label="勾选 T-09" />
+                <span class="opt-id">T-09</span>
+                <h3 class="opt-title">搜索输入防抖、大数据表格虚拟滚动预留与全选范围保护</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p1">P1</span>
+                <span class="tag tag-batch2">Batch 2</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>输入实时全表扫描 + 跨页全选风险</span></div>
+                <p><code>SmartDataPage.tsx</code> 搜索框无防抖，每敲一个字符都对全部行与所有列执行字符串匹配；真实接入后端若单页展示百行以上则缺少虚拟列表支撑；且 <code>toggleAll</code>（第 191 行）默认勾选全部 <code>filteredRows</code>（含未展示的后续页），易造成批量删除误操作。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>通用 Hook 透明增强</span></div>
+                <p>新增 <code>useDebouncedValue(value, 180)</code> 用于表格与全局检索；表头全选框默认仅勾选当前页 <code>pagedRows</code>，并在浮条提供显式「全选所有 N 条匹配结果」二次按钮；预置 <code>@tanstack/react-virtual</code> 阈值开关（当可见行 &gt; 100 时自动启用虚拟行渲染）。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/components/data/SmartDataPage.tsx:160-198</span></div>
+              <span class="impact-pill">预期收益：大列表输入帧率稳定 60fps，消除跨页误删隐患</span>
+            </div>
+          </article>
+
+        </div>
+      </section>
+
+      <!-- ==================== 领域 03：前后端接口解耦与安全加固 ==================== -->
+      <section class="domain-section" id="sec-api-sec" data-domain-section="api_sec">
+        <div class="domain-header">
+          <div class="domain-title-wrap">
+            <span class="domain-num">03</span>
+            <h2 class="domain-title">接口解耦、联调底座与前端安全加固</h2>
+            <span class="domain-badge">5 项 · 打通 Go 后端联调链路 + 封堵高危前端隐患</span>
+          </div>
+        </div>
+        <div class="item-grid">
+
+          <article class="opt-card" id="item-T-10" data-id="T-10" data-priority="P0" data-batch="Batch 2" data-domain="api_sec" data-effort="1.0">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-10" aria-label="勾选 T-10" />
+                <span class="opt-id">T-10</span>
+                <h3 class="opt-title">打通 http.ts 与 Store 断层，建立标准 Repository / Adapter 适配层</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p0">P0</span>
+                <span class="tag tag-batch2">Batch 2</span>
+                <span class="tag tag-risk1">低风险</span>
+                <span class="tag tag-effort">1.0 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>http.ts 全仓 0 处被调用</span></div>
+                <p><code>src/services/http.ts</code> 定义了 <code>API_MODE</code>、<code>request()</code> 和 <code>GO_API_ENDPOINTS</code>，但全仓 56 个文件无一处调用 <code>request()</code>。<code>OAStoreContext</code> 直接把内存数组读写写死在 Store 内部，属于“假解耦”，未来对接 Go 后端时仍要逐个重写状态与页面。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>策略模式平滑切换</span></div>
+                <p>新建 <code>src/services/repositories/</code>（如 <code>authRepo / workflowRepo / moduleDataRepo</code>），定义统一异步接口与 <code>MockAdapter / HttpAdapter</code> 两套实现，按 <code>API_MODE</code> 自动装配；Store 仅依赖 Repository，未来 Go 后端逐个模块上线时，前端业务页面 <strong>0 行代码改动</strong>。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/services/http.ts:1-82</span><span class="code-chip">src/store/OAStoreContext.tsx</span></div>
+              <span class="impact-pill">预期收益：实现真前后端解耦，Go 后端联调改造成本降低 80%</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-11" data-id="T-11" data-priority="P0" data-batch="Batch 2" data-domain="api_sec" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-11" aria-label="勾选 T-11" />
+                <span class="opt-id">T-11</span>
+                <h3 class="opt-title">升级生产级 HTTP 基础设施（超时、竞态取消、上传下载流、401 跳转与防重锁）</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p0">P0</span>
+                <span class="tag tag-batch2">Batch 2</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>缺少生产级容错机制</span></div>
+                <p><code>src/services/http.ts:24-53</code> 存在 5 处明显短板：① 无 <code>AbortController</code> 超时与切页取消（易引发旧响应覆写新筛选）；② <code>Content-Type: application/json</code> 写死无法传 <code>FormData</code> 附件；③ 不支持 <code>Blob</code> 文件流下载；④ 401 仅删 token 抛异常，不触发全局跳回登录页；⑤ 缺少提交防重锁。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>无侵入补齐底层能力</span></div>
+                <p>扩展 <code>request()</code> 支持 <code>timeoutMs</code>（默认 15s）与外部 <code>signal</code>；检测 <code>body instanceof FormData</code> 自动省略 JSON 头；新增 <code>downloadBlob()</code> 与 <code>uploadFile()</code>；401 时派发全局 <code>oa:auth-expired</code> 事件由根路由清理会话并记录 <code>redirect</code> 跳登录；封装 <code>useSubmitLock()</code> 防止连点重复提交。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/services/http.ts:24-53</span></div>
+              <span class="impact-pill">预期收益：联调稳定性达到企业生产标准，杜绝竞态与重复单据</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-12" data-id="T-12" data-priority="P0" data-batch="Batch 1" data-domain="api_sec" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-12" aria-label="勾选 T-12" />
+                <span class="opt-id">T-12</span>
+                <h3 class="opt-title">移除前端源码明文硬编码密码 &amp; 补齐管理后台 isAdmin 权限守卫</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p0">P0</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>高危安全缺陷</span></div>
+                <p>① <code>src/store/OAStoreContext.tsx:210</code> 在前端源码直接硬编码 <code>password !== 'zazx@2026'</code>，打包进 JS 后任何人 F12 可见；② <code>src/App.tsx:35-39</code> 的 <code>ProtectedAdminShell</code> 仅检查 <code>if (!user)</code>，<strong>完全未校验 <code>user.isAdmin</code></strong>，普通账号直输 <code>/admin</code> 即可越权进入系统管理后台；③ <code>AppShell.tsx:706-718</code> 改密弹窗未校验 8 位最小长度。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>安全合规加固</span></div>
+                <p>生产模式（<code>remote</code>）彻底移除前端本地密码比对，仅由 <code>/auth/login</code> 校验并校验 JWT 有效期；演示模式凭证改走隔离的演示环境适配器；在 <code>ProtectedAdminShell</code> 增加 <code>!user.isAdmin</code> 拦截并呈现无权限提示页；补齐修改密码表单长度与原密码校验。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/store/OAStoreContext.tsx:208-215</span><span class="code-chip">src/App.tsx:35-39</span><span class="code-chip">src/components/layout/AppShell.tsx:706-718</span></div>
+              <span class="impact-pill">预期收益：彻底消除明文凭证泄露与管理后台越权访问漏洞</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-13" data-id="T-13" data-priority="P1" data-batch="Batch 1" data-domain="api_sec" data-effort="0.25">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-13" aria-label="勾选 T-13" />
+                <span class="opt-id">T-13</span>
+                <h3 class="opt-title">CSV 导出公式注入防护（CSV Injection）、Blob 回收安全与水印 XML 转义</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p1">P1</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.25 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>导出公式注入 + XML 未转义</span></div>
+                <p>① <code>SmartDataPage.tsx:199-215</code> 与 <code>BusinessAnalyticsPage.tsx:416-429</code> 均手写 CSV 拼接，未对 <code>=</code>、<code>+</code>、<code>-</code>、<code>@</code>、<code>\t</code> 开头的内容进行转义，Excel 打开时可能执行恶意公式；且 <code>a.click()</code> 后同步立即 <code>URL.revokeObjectURL</code> 存在浏览器下载截断隐患；② <code>Watermark.tsx:12-15</code> 直接将 <code>userName</code> 拼入 SVG 字符串未做 XML 转义。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>收口为统一安全工具</span></div>
+                <p>抽离统一 <code>src/utils/exportCsv.ts</code>：自动为危险前缀补单引号安全中和、统一 UTF-8 BOM、延迟 1000ms 释放 ObjectURL，替换全站多处重复导出逻辑；在 <code>Watermark.tsx</code> 中引入 <code>escapeXml()</code> 对用户名与品牌名实体转义。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/components/data/SmartDataPage.tsx:199-215</span><span class="code-chip">src/pages/analytics/BusinessAnalyticsPage.tsx:416-429</span><span class="code-chip">src/components/common/Watermark.tsx:11-16</span></div>
+              <span class="impact-pill">预期收益：封堵 Excel CSV 注入风险并消除重复导出代码</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-14" data-id="T-14" data-priority="P1" data-batch="Batch 1" data-domain="api_sec" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-14" aria-label="勾选 T-14" />
+                <span class="opt-id">T-14</span>
+                <h3 class="opt-title">统一动态日期时间工具，清零全站 40+ 处硬编码日期 '2026-12-22'</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p1">P1</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>40+ 处写死静态日期</span></div>
+                <p>全仓多处直接硬编码 <code>'2026-12-22'</code>（包括 <code>Watermark.tsx:11</code> 水印日期、<code>OAStoreContext</code> 新建流程/单据/日志时间戳），且 <code>WorkReportDashboardPage.tsx:25,58</code> 写死了 <code>DAYS_IN_DEC = 31</code> 与 <code>new Date(2026, 11, day)</code>，导致切换月份时月历天数与周末判定全部失真。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>不改静态历史 Mock 样本</span></div>
+                <p>新建 <code>src/utils/date.ts</code>（提供 <code>formatDate / formatDateTime / getMonthCalendarDays(ym)</code> 等纯函数），仅替换动态交互路径（水印、新建记录时间戳、审批处理时间、日报动态月历计算），不动原有静态历史演示数据中的业务记录日期。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/components/common/Watermark.tsx:11</span><span class="code-chip">src/pages/synergy/WorkReportDashboardPage.tsx:25,58</span><span class="code-chip">src/store/OAStoreContext.tsx</span></div>
+              <span class="impact-pill">预期收益：水印与操作时间实时准确，月历支持任意年月正确渲染</span>
+            </div>
+          </article>
+
+        </div>
+      </section>
+
+      <!-- ==================== 领域 04：通用组件底座、交互健壮性与内存泄漏治理 ==================== -->
+      <section class="domain-section" id="sec-ui-infra" data-domain-section="ui_infra">
+        <div class="domain-header">
+          <div class="domain-title-wrap">
+            <span class="domain-num">04</span>
+            <h2 class="domain-title">通用组件底座、交互健壮性与内存泄漏治理</h2>
+            <span class="domain-badge">6 项 · 防白屏 · 修穿透 · 拆巨石组件</span>
+          </div>
+        </div>
+        <div class="item-grid">
+
+          <article class="opt-card" id="item-T-15" data-id="T-15" data-priority="P0" data-batch="Batch 1" data-domain="ui_infra" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-15" aria-label="勾选 T-15" />
+                <span class="opt-id">T-15</span>
+                <h3 class="opt-title">补齐全局 + 页面内容区双层 ErrorBoundary 错误边界与 404 兜底</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p0">P0</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>全站 0 处 ErrorBoundary</span></div>
+                <p>全仓无任何 React <code>ErrorBoundary</code> 或 <code>componentDidCatch</code>。只要任一业务页在真实后端数据缺字段（如 <code>null.map</code>）或图表配置异常时抛出错误，整个 React 根应用直接崩溃白屏，连顶部导航栏与退出按钮都会消失；未知路由也被 <code>*</code> 静默重定向，掩盖配置死链。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>商务蓝铂风格容错壳</span></div>
+                <p>新增 <code>src/components/common/ErrorBoundary.tsx</code>，分别包裹根级 <code>&lt;App /&gt;</code> 与外壳的 <code>&lt;Outlet /&gt;</code>（随 <code>location.pathname</code> 自动重置异常态），异常时保持顶部/左侧导航可用，在内容区展示「刷新当前模块」与「复制错误详情」；为未注册路径提供明确 404 引导页。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/App.tsx:41-120</span><span class="code-chip">src/components/layout/AppShell.tsx</span><span class="code-chip">src/components/layout/AdminShell.tsx</span></div>
+              <span class="impact-pill">预期收益：彻底消除单模块异常引发的整站白屏事故</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-16" data-id="T-16" data-priority="P1" data-batch="Batch 1" data-domain="ui_infra" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-16" aria-label="勾选 T-16" />
+                <span class="opt-id">T-16</span>
+                <h3 class="opt-title">修复 Drawer / Modal 嵌套 ESC 穿透、背景滚动穿透与键盘 Focus Trap</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p1">P1</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>嵌套弹层一次 ESC 全关</span></div>
+                <p><code>Drawer.tsx:33-42</code> 与 <code>Modal.tsx:24-31</code> 各自向 <code>window</code> 注册 <code>Escape</code> 监听器且未做层级栈管理。当 <code>Drawer</code> 内嵌套打开 <code>Modal</code>（如单据详情里的预览或确认框）时，按一次 <code>ESC</code> 会<strong>同时关闭 Modal 和底层 Drawer</strong>，导致编辑中表单丢失；同时缺失 <code>body</code> 滚动锁与 Tab 焦点锁定。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>全局弹层栈管理器</span></div>
+                <p>新建极简 <code>src/utils/overlayStack.ts</code>（栈结构维护打开顺序，仅栈顶弹层响应 <code>Escape</code>）；在弹层打开时锁定背景滚动并补偿滚动条宽度；补充对话框内 Tab Focus Trap 并在关闭时将焦点自动还原至触发元素。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/components/common/Drawer.tsx:33-42</span><span class="code-chip">src/components/common/Modal.tsx:24-31</span></div>
+              <span class="impact-pill">预期收益：根治嵌套抽屉/弹窗误关 Bug，键盘交互符合 WAI-ARIA 标准</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-17" data-id="T-17" data-priority="P1" data-batch="Batch 2" data-domain="ui_infra" data-effort="1.0">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-17" aria-label="勾选 T-17" />
+                <span class="opt-id">T-17</span>
+                <h3 class="opt-title">拆解 SmartDataPage 1,059 行巨石组件 + 持久化列配置/密度 + URL 筛选同步</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p1">P1</span>
+                <span class="tag tag-batch2">Batch 2</span>
+                <span class="tag tag-risk1">低风险</span>
+                <span class="tag tag-effort">1.0 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>单文件 1,059 行 + 偏好切页丢失</span></div>
+                <p><code>src/components/data/SmartDataPage.tsx</code> 承载着全站 60+ 台账页，但单文件膨胀至 1,059 行，耦合筛选、排序分页、列显隐、导入导出、二维码、详情编辑、批量栏 7 大职责；且用户的「列隐藏设置（<code>hiddenCols</code>）」与「行密度（<code>density</code>）」未持久化，切页即清空；刷新页面也会丢失当前筛选条件与页码。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>对外 Props 100% 兼容</span></div>
+                <p>在 <code>src/components/data/smart-table/</code> 下拆分为 <code>useTableState.ts</code>、<code>ColumnSettingPopover.tsx</code>、<code>BatchActionBar.tsx</code>、<code>RowDetailDrawer.tsx</code>、<code>ImportExportModals.tsx</code>；按 <code>schema.code</code> 持久化列显隐与密度至 <code>localStorage</code>；将 <code>status / q / page</code> 轻量同步至 URL SearchParams（支持刷新保态与链接分享）；为首列复选框补充 <code>sticky left-0</code> 冻结。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/components/data/SmartDataPage.tsx:1-1059</span></div>
+              <span class="impact-pill">预期收益：通用台账引擎可维护性倍增，用户个性化视图与筛选状态不丢失</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-18" data-id="T-18" data-priority="P1" data-batch="Batch 1" data-domain="ui_infra" data-effort="0.25">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-18" aria-label="勾选 T-18" />
+                <span class="opt-id">T-18</span>
+                <h3 class="opt-title">优化 EChart 容器：ResizeObserver 节流、点击下钻事件与 Loading / 空态封装</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p1">P1</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.25 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>侧栏折叠时每帧重复 resize Canvas</span></div>
+                <p><code>src/components/common/EChart.tsx:417-423</code> 的 <code>ResizeObserver</code> 未做 <code>requestAnimationFrame</code> 或防抖合并，当用户拖拽浏览器宽度或触发左侧栏 200ms 展开/收起过渡时，单页 4–6 张图表每帧高频 <code>chart.resize()</code> 造成掉帧；组件也缺少 <code>loading</code>、<code>empty</code> 态及 <code>onEvents</code> 下钻事件透传。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>向后兼容增强</span></div>
+                <p>将 <code>ResizeObserver</code> 回调包入 <code>rAF</code> + 100ms 尾节流并卸载时取消帧句柄；新增可选 props：<code>loading?: boolean</code>（内置骨架/ECharts loading 遮罩）、<code>empty?: boolean</code>（统一空状态占位）、<code>onEvents?: Record&lt;string, (params: any) =&gt; void&gt;</code>；规范 <code>footerFormatter</code> 文本转义约束。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/components/common/EChart.tsx:396-449</span></div>
+              <span class="impact-pill">预期收益：多图看板折叠侧栏丝滑不卡顿，图表交互能力标准化</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-19" data-id="T-19" data-priority="P1" data-batch="Batch 1" data-domain="ui_infra" data-effort="0.25">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-19" aria-label="勾选 T-19" />
+                <span class="opt-id">T-19</span>
+                <h3 class="opt-title">清理全站 5 处未释放 setTimeout 定时泄漏 &amp; 消除双外壳重复全局挂载</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p1">P1</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.25 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>5 处定时句柄未清理 + 双壳重复挂载</span></div>
+                <p>① <code>WorkflowDetailDrawer.tsx:47</code>、<code>TableKit.tsx:124</code>、<code>CommandPalette.tsx:67</code>、<code>WorkspaceSidebar.tsx:62</code>、<code>OAStoreContext.tsx:204</code> 均直接调用 <code>setTimeout</code> 而在组件卸载时未 <code>clearTimeout</code>；② <code>AppShell.tsx</code> 与 <code>AdminShell.tsx</code> 各自重复挂载 <code>ToastViewport / Watermark / CommandPalette</code>，切后台时触发无意义销毁重建。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>资源生命周期归一</span></div>
+                <p>封装轻量 <code>useTimeout()</code> 或在各组件 <code>useEffect</code> 清理函数中正确 <code>window.clearTimeout</code>（Toast 队列同时支持手动关闭时同步清定时）；将全局单例 <code>ToastViewport</code> 与 <code>Watermark</code> 上提至 <code>App</code> 根路由层统一渲染。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">WorkspaceSidebar.tsx:62</span><span class="code-chip">WorkflowDetailDrawer.tsx:47</span><span class="code-chip">TableKit.tsx:124</span><span class="code-chip">AdminShell.tsx:39,204-205</span></div>
+              <span class="impact-pill">预期收益：清零卸载态定时泄漏，前后台切换更平滑</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-20" data-id="T-20" data-priority="P2" data-batch="Batch 1" data-domain="ui_infra" data-effort="0.25">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-20" aria-label="勾选 T-20" />
+                <span class="opt-id">T-20</span>
+                <h3 class="opt-title">补齐企业级 @media print 专用打印样式表</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p2">P2</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.25 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>4 处 window.print() 无打印样式</span></div>
+                <p>现有审批单详情与通用数据列表提供了 4 处「打印」按钮并直接触发 <code>window.print()</code>，但 <code>src/index.css</code> 完全缺失 <code>@media print</code> 样式规则，打印预览会把顶部菜单栏、左侧导航栏、暗色遮罩、滚动截断区与满屏按钮一并印在纸上。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>纯 CSS 零代码侵入</span></div>
+                <p>在 <code>src/index.css</code> 追加 <code>@media print</code> 规则：隐藏 <code>header / aside / .no-print</code> 与模态背景遮罩，解除 <code>h-screen overflow-hidden</code> 限制让长表单自动分页，表格行设置 <code>break-inside: avoid</code> 与表头跨页重复显示。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/index.css:1-171</span><span class="code-chip">src/components/workflow/WorkflowDetailDrawer.tsx</span></div>
+              <span class="impact-pill">预期收益：现有打印按钮即刻输出干净规整的 A4 业务单据</span>
+            </div>
+          </article>
+
+        </div>
+      </section>
+
+      <!-- ==================== 领域 05：不碰核心业务的平台通用技术底座预留 ==================== -->
+      <section class="domain-section" id="sec-platform" data-domain-section="platform">
+        <div class="domain-header">
+          <div class="domain-title-wrap">
+            <span class="domain-num">05</span>
+            <h2 class="domain-title">不碰核心业务的平台通用技术底座预留</h2>
+            <span class="domain-badge">2 项 · 零侵入预置企业级扩展协议</span>
+          </div>
+        </div>
+        <div class="item-grid">
+
+          <article class="opt-card" id="item-T-21" data-id="T-21" data-priority="P2" data-batch="Batch 3" data-domain="platform" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-21" aria-label="勾选 T-21" />
+                <span class="opt-id">T-21</span>
+                <h3 class="opt-title">预置前端细粒度权限包装壳 &lt;PermissionGuard&gt; 与字段脱敏格式化器</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p2">P2</span>
+                <span class="tag tag-batch3">Batch 3</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>仅有粗粒度登录态判断</span></div>
+                <p>当前前端缺少统一的按钮级/字段脱敏级权限渲染基础设施。企业 OA 接真实后端权限中心后，若靠各业务页散写 <code>if (user.role === ...)</code> 会迅速失控且难以维护。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>默认放行，0 影响现有界面</span></div>
+                <p>新增 <code>src/components/common/PermissionGuard.tsx</code> 与 <code>usePermission(code)</code>、<code>maskField(value, rule)</code>（手机号/金额/身份证脱敏）；在演示态默认返回全放行（不改变现有任何按钮与字段显示），待后端权限码下发后即插即用。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/components/common/PermissionGuard.tsx（新增）</span><span class="code-chip">src/types/oa.ts</span></div>
+              <span class="impact-pill">预期收益：为 RBAC 按钮/字段权限提前固化统一前端接入协议</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-22" data-id="T-22" data-priority="P2" data-batch="Batch 3" data-domain="platform" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-22" aria-label="勾选 T-22" />
+                <span class="opt-id">T-22</span>
+                <h3 class="opt-title">封装弱网断网感知 Hook 与异步长任务进度反馈底座</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p2">P2</span>
+                <span class="tag tag-batch3">Batch 3</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>弱网/大文件导出无状态反馈</span></div>
+                <p>全站目前缺少浏览器 <code>online / offline</code> 网络断开提醒，以及大批量导入/导出/审批提交的统一异步任务进度反馈机制，后续对接内网或 VPN 弱网环境时用户体验容易出现“点完没反应”的困惑。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>非侵入式通用 Hook</span></div>
+                <p>新增 <code>useNetworkStatus()</code>（断网自动弹出全局弱网提醒、恢复自动提示）与 <code>useAsyncTaskQueue()</code>（统一维护异步导出/批量导入的进行中、成功下载、失败重试状态），不触碰现有任何业务流程。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/hooks/useNetworkStatus.ts（新增）</span><span class="code-chip">src/hooks/useAsyncTaskQueue.ts（新增）</span></div>
+              <span class="impact-pill">预期收益：提升企业内网/VPN 弱网场景的稳定性与操作可预期性</span>
+            </div>
+          </article>
+
+        </div>
+      </section>
+
+      <!-- ==================== 领域 06：TypeScript 严格度与工程质量门禁 ==================== -->
+      <section class="domain-section" id="sec-dx" data-domain-section="dx">
+        <div class="domain-header">
+          <div class="domain-title-wrap">
+            <span class="domain-num">06</span>
+            <h2 class="domain-title">TypeScript 严格度、样式整洁与工程质量门禁</h2>
+            <span class="domain-badge">2 项 · 编译期兜底 + 自动化防劣化</span>
+          </div>
+        </div>
+        <div class="item-grid">
+
+          <article class="opt-card" id="item-T-23" data-id="T-23" data-priority="P1" data-batch="Batch 1" data-domain="dx" data-effort="0.5">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-23" aria-label="勾选 T-23" />
+                <span class="opt-id">T-23</span>
+                <h3 class="opt-title">消除不安全类型强转、收紧 tsconfig 未使用检查并合并重复 CSS 类</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p1">P1</span>
+                <span class="tag tag-batch1">Batch 1</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">0.5 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>双重强转 + 关闭未使用检查 + 重复样式</span></div>
+                <p>① <code>GenericModulePage.tsx:113,145</code> 使用 <code>as unknown as Record&lt;string, unknown&gt;[] &amp; { id: string }[]</code> 绕过类型检查；② <code>tsconfig.json:14-15</code> 关闭了 <code>noUnusedLocals: false</code> 与 <code>noUnusedParameters: false</code>；③ <code>src/index.css:101-112</code> 中 <code>.oa-btn-primary</code> 与 <code>.oa-btn-brand</code> 为 100% 完全重复定义。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>编译期静态加固</span></div>
+                <p>将 <code>SmartDataPage</code> 的行数据签名改为泛型 <code>&lt;T extends { id: string }&gt;</code> 彻底移除 <code>as unknown as</code>；开启 <code>noUnusedLocals</code> 与 <code>noUnusedParameters</code> 并清理冗余代码；将 <code>.oa-btn-brand</code> 合并为 <code>.oa-btn-primary</code> 别名避免双份维护。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">src/pages/GenericModulePage.tsx:113,145</span><span class="code-chip">tsconfig.json:14-15</span><span class="code-chip">src/index.css:101-112</span></div>
+              <span class="impact-pill">预期收益：编译期拦截类型越界与死代码，样式表零冗余</span>
+            </div>
+          </article>
+
+          <article class="opt-card" id="item-T-24" data-id="T-24" data-priority="P2" data-batch="Batch 3" data-domain="dx" data-effort="1.0">
+            <div class="opt-head">
+              <div class="opt-head-left">
+                <input type="checkbox" class="opt-check" data-check-id="T-24" aria-label="勾选 T-24" />
+                <span class="opt-id">T-24</span>
+                <h3 class="opt-title">引入 ESLint + Prettier + Vitest 核心单测与构建包体可视化门禁</h3>
+              </div>
+              <div class="opt-tags">
+                <span class="tag tag-p2">P2</span>
+                <span class="tag tag-batch3">Batch 3</span>
+                <span class="tag tag-risk0">零业务风险</span>
+                <span class="tag tag-effort">1.0 人日</span>
+              </div>
+            </div>
+            <div class="opt-body">
+              <div class="opt-col">
+                <div class="opt-col-label"><span>当前技术瓶颈（实测）</span><span>无 Lint / 无单测 / 无包体监控</span></div>
+                <p><code>package.json:6-11</code> 仅有 <code>dev / build / preview / typecheck</code> 4 个脚本，缺乏 ESLint（特别是 <code>react-hooks/exhaustive-deps</code> 闭包依赖检查）、代码格式化规范、单元测试与构建产物分析工具，容易在迭代中重新引入全量 ECharts 或 Hook 依赖缺陷。</p>
+              </div>
+              <div class="opt-col solution">
+                <div class="opt-col-label"><span>纯技术落地方案</span><span>轻量自动化质量防线</span></div>
+                <p>新增扁平化 <code>eslint.config.js</code> + <code>.prettierrc</code>；接入 <code>vitest</code> 为纯技术模块（<code>http.ts</code>、<code>exportCsv.ts</code>、<code>date.ts</code>、<code>overlayStack.ts</code>、表格排序筛选）编写 20+ 条核心单测；集成 <code>rollup-plugin-visualizer</code> 新增 <code>pnpm build:analyze</code> 监控 chunk 体积预算。</p>
+              </div>
+            </div>
+            <div class="opt-footer">
+              <div class="code-refs">涉及文件：<span class="code-chip">package.json:6-11</span><span class="code-chip">eslint.config.js（新增）</span><span class="code-chip">vitest.config.ts（新增）</span></div>
+              <span class="impact-pill">预期收益：建立持续防劣化门禁，保证后续迭代包体与代码质量可控</span>
+            </div>
+          </article>
+
+        </div>
+      </section>
+
+      <!-- ==================== 分批次零风险实施路线图 ==================== -->
+      <section id="sec-roadmap" class="card" style="scroll-margin-top: 72px;">
+        <div class="card-head">
+          <h2 class="card-title">建议分批次技术实施路线图（共 24 项 · 合计 12.5 人日）</h2>
+          <span class="tag tag-batch1">支持按勾选清单分批交付，每批可独立验收</span>
+        </div>
+        <div class="card-body">
+          <div class="roadmap-grid">
+            <div class="phase-card b1">
+              <div class="phase-head">
+                <h4>Batch 1 · 零风险速赢包</h4>
+                <span class="phase-meta">14 项 · 5.5 人日</span>
+              </div>
+              <p class="phase-desc"><strong>推荐优先执行：</strong>完全不改现有页面结构与状态模型，立竿见影将首屏 JS 从 2.08 MB 压至 ~550 kB，同时修掉白屏风险、后台越权、明文密码、内网字体阻塞、嵌套 ESC 穿透、CSV 注入与硬编码日期。</p>
+              <div class="phase-ids">
+                <a class="phase-id-chip" href="#item-T-01">T-01</a>
+                <a class="phase-id-chip" href="#item-T-02">T-02</a>
+                <a class="phase-id-chip" href="#item-T-03">T-03</a>
+                <a class="phase-id-chip" href="#item-T-04">T-04</a>
+                <a class="phase-id-chip" href="#item-T-07">T-07</a>
+                <a class="phase-id-chip" href="#item-T-12">T-12</a>
+                <a class="phase-id-chip" href="#item-T-13">T-13</a>
+                <a class="phase-id-chip" href="#item-T-14">T-14</a>
+                <a class="phase-id-chip" href="#item-T-15">T-15</a>
+                <a class="phase-id-chip" href="#item-T-16">T-16</a>
+                <a class="phase-id-chip" href="#item-T-18">T-18</a>
+                <a class="phase-id-chip" href="#item-T-19">T-19</a>
+                <a class="phase-id-chip" href="#item-T-20">T-20</a>
+                <a class="phase-id-chip" href="#item-T-23">T-23</a>
+              </div>
+            </div>
+
+            <div class="phase-card b2">
+              <div class="phase-head">
+                <h4>Batch 2 · 架构解耦与性能深优</h4>
+                <span class="phase-meta">7 项 · 5.0 人日</span>
+              </div>
+              <p class="phase-desc"><strong>后端联调前必做：</strong>拆分上帝 Context 解决全站级联重渲染、真正打通 <code>http.ts</code> Repository 适配层与超时/取消/401 机制、拆解 1,059 行 <code>SmartDataPage</code> 并持久化用户列偏好与 URL 筛选态、按环境剥离 168 KB Mock。</p>
+              <div class="phase-ids">
+                <a class="phase-id-chip" href="#item-T-05">T-05</a>
+                <a class="phase-id-chip" href="#item-T-06">T-06</a>
+                <a class="phase-id-chip" href="#item-T-08">T-08</a>
+                <a class="phase-id-chip" href="#item-T-09">T-09</a>
+                <a class="phase-id-chip" href="#item-T-10">T-10</a>
+                <a class="phase-id-chip" href="#item-T-11">T-11</a>
+                <a class="phase-id-chip" href="#item-T-17">T-17</a>
+              </div>
+            </div>
+
+            <div class="phase-card b3">
+              <div class="phase-head">
+                <h4>Batch 3 · 长期底座与质量门禁</h4>
+                <span class="phase-meta">3 项 · 2.0 人日</span>
+              </div>
+              <p class="phase-desc"><strong>团队化协作保障：</strong>预置细粒度权限包装壳与字段脱敏能力、补齐弱网感知与异步长任务反馈底座、接入 ESLint + Prettier + Vitest 单测与包体可视化门禁，锁住长期代码质量。</p>
+              <div class="phase-ids">
+                <a class="phase-id-chip" href="#item-T-21">T-21</a>
+                <a class="phase-id-chip" href="#item-T-22">T-22</a>
+                <a class="phase-id-chip" href="#item-T-24">T-24</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 底部悬浮勾选操作条 -->
+  <div class="selection-dock" role="region" aria-label="已勾选优化项工具条">
+    <div class="dock-info">
+      <span>已选 <strong id="selCount">0</strong> / 24 项</span>
+      <span>·</span>
+      <span>预估 <strong id="selEffort">0.0</strong> 人日</span>
+    </div>
+    <div class="dock-actions">
+      <button type="button" class="dock-btn" id="btnSelectAllVisible">全选当前</button>
+      <button type="button" class="dock-btn" id="btnClearSel">清空</button>
+      <button type="button" class="dock-btn dock-btn-primary" id="btnCopySel">复制已选清单（发给 AI 执行）</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'zhonganoa_tech_opt_selection_v1';
+      const cards = Array.from(document.querySelectorAll('.opt-card'));
+      const sections = Array.from(document.querySelectorAll('.domain-section'));
+      const priorityBtns = Array.from(document.querySelectorAll('#priorityPills .pill-btn'));
+      const batchFilter = document.getElementById('batchFilter');
+      const domainFilter = document.getElementById('domainFilter');
+      const keywordInput = document.getElementById('keywordInput');
+      const filterStatus = document.getElementById('filterStatus');
+      const emptyBox = document.getElementById('emptyBox');
+      const selCountEl = document.getElementById('selCount');
+      const selEffortEl = document.getElementById('selEffort');
+      const toastEl = document.getElementById('toast');
+
+      let activePriority = 'ALL';
+      let selectedIds = new Set();
+      let toastTimer = null;
+
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+        if (Array.isArray(saved)) saved.forEach((id) => selectedIds.add(id));
+      } catch (e) {}
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2400);
+      }
+
+      function syncSelectionUI() {
+        let totalEffort = 0;
+        cards.forEach((card) => {
+          const id = card.dataset.id;
+          const checked = selectedIds.has(id);
+          card.classList.toggle('selected', checked);
+          const box = card.querySelector('.opt-check');
+          if (box) box.checked = checked;
+          if (checked) totalEffort += parseFloat(card.dataset.effort || '0');
+        });
+        selCountEl.textContent = String(selectedIds.size);
+        selEffortEl.textContent = totalEffort.toFixed(2).replace(/\.00$/, '.0');
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(selectedIds)));
+        } catch (e) {}
+      }
+
+      function applyFilters() {
+        const batch = batchFilter.value;
+        const domain = domainFilter.value;
+        const kw = keywordInput.value.trim().toLowerCase();
+        let visibleCount = 0;
+
+        cards.forEach((card) => {
+          const matchPriority = activePriority === 'ALL' || card.dataset.priority === activePriority;
+          const matchBatch = batch === 'ALL' || card.dataset.batch === batch;
+          const matchDomain = domain === 'ALL' || card.dataset.domain === domain;
+          const matchKw = !kw || card.textContent.toLowerCase().includes(kw);
+          const show = matchPriority && matchBatch && matchDomain && matchKw;
+          card.classList.toggle('hidden', !show);
+          if (show) visibleCount += 1;
+        });
+
+        sections.forEach((sec) => {
+          const hasVisible = sec.querySelector('.opt-card:not(.hidden)') !== null;
+          sec.style.display = hasVisible ? '' : 'none';
+        });
+
+        filterStatus.innerHTML = '当前显示 <strong>' + visibleCount + '</strong> / ' + cards.length + ' 项';
+        emptyBox.classList.toggle('show', visibleCount === 0);
+      }
+
+      priorityBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activePriority = btn.dataset.priority || 'ALL';
+          priorityBtns.forEach((b) => b.classList.toggle('active', b === btn));
+          applyFilters();
+        });
+      });
+
+      batchFilter.addEventListener('change', applyFilters);
+      domainFilter.addEventListener('change', applyFilters);
+      keywordInput.addEventListener('input', applyFilters);
+
+      cards.forEach((card) => {
+        const box = card.querySelector('.opt-check');
+        if (!box) return;
+        box.addEventListener('change', () => {
+          const id = card.dataset.id;
+          if (box.checked) selectedIds.add(id);
+          else selectedIds.delete(id);
+          syncSelectionUI();
+        });
+      });
+
+      document.getElementById('btnPresetBatch1').addEventListener('click', () => {
+        selectedIds.clear();
+        cards.forEach((c) => { if (c.dataset.batch === 'Batch 1') selectedIds.add(c.dataset.id); });
+        syncSelectionUI();
+        showToast('已勾选 Batch 1 全部 14 项零业务风险优化');
+      });
+
+      document.getElementById('btnPresetP0').addEventListener('click', () => {
+        selectedIds.clear();
+        cards.forEach((c) => { if (c.dataset.priority === 'P0') selectedIds.add(c.dataset.id); });
+        syncSelectionUI();
+        showToast('已勾选全部 9 项 P0 关键技术优化');
+      });
+
+      document.getElementById('btnSelectAllVisible').addEventListener('click', () => {
+        cards.forEach((c) => { if (!c.classList.contains('hidden')) selectedIds.add(c.dataset.id); });
+        syncSelectionUI();
+        showToast('已勾选当前筛选结果中的全部项');
+      });
+
+      document.getElementById('btnClearSel').addEventListener('click', () => {
+        selectedIds.clear();
+        syncSelectionUI();
+        showToast('已清空勾选');
+      });
+
+      document.getElementById('btnCopySel').addEventListener('click', async () => {
+        if (selectedIds.size === 0) {
+          showToast('请先勾选需要落地执行的技术优化项');
+          return;
+        }
+        const picked = cards
+          .filter((c) => selectedIds.has(c.dataset.id))
+          .map((c) => {
+            const title = c.querySelector('.opt-title')?.textContent?.trim() || '';
+            return '- ' + c.dataset.id + ' [' + c.dataset.priority + ' / ' + c.dataset.batch + '] ' + title;
+          });
+        const totalEffort = selEffortEl.textContent;
+        const text =
+          '请按以下已确认的纯技术优化清单执行改造（不改核心业务逻辑，共 ' +
+          picked.length +
+          ' 项，预估 ' +
+          totalEffort +
+          ' 人日）：\n' +
+          picked.join('\n');
+
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('已复制 ' + picked.length + ' 项优化清单到剪贴板');
+        } catch (err) {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showToast('已复制 ' + picked.length + ' 项优化清单到剪贴板');
+        }
+      });
+
+      // 左侧目录滚动高亮
+      const navLinks = Array.from(document.querySelectorAll('.sidebar .nav-link'));
+      const targets = navLinks
+        .map((a) => ({ link: a, el: document.querySelector(a.getAttribute('href')) }))
+        .filter((item) => item.el);
+
+      if ('IntersectionObserver' in window && targets.length) {
+        const io = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (entry.isIntersecting) {
+                const match = targets.find((t) => t.el === entry.target);
+                if (match) {
+                  navLinks.forEach((l) => l.classList.remove('active'));
+                  match.link.classList.add('active');
+                }
+              }
+            });
+          },
+          { rootMargin: '-18% 0px -68% 0px', threshold: 0 }
+        );
+        targets.forEach((t) => io.observe(t.el));
+      }
+
+      syncSelectionUI();
+      applyFilters();
+    })();
+  </script>
+</body>
+</html>

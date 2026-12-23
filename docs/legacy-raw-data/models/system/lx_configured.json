@@ -1,0 +1,167 @@
+{
+  "appCode": "system",
+  "schemaCode": "lx_configured",
+  "name": "外部应用对接配制信息",
+  "dataTitleRule": "[创建人][创建时间]",
+  "fieldCount": 19,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "code",
+      "name": "配置编码",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "provider",
+      "name": "服务商",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "service_type",
+      "name": "服务类型",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "config_name",
+      "name": "配置名称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "description",
+      "name": "配置描述",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "api_key",
+      "name": "API Key/AppKey",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "api_secret",
+      "name": "API Secret/密钥",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "auth_type",
+      "name": "鉴权方式",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "base_url",
+      "name": "API基础地址",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "config",
+      "name": "扩展配置",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "default_map_config",
+      "name": "默认地址",
+      "dataType": "地址",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "status",
+      "name": "是否启用",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [],
+    "displayColumns": [
+      "配置编码",
+      "配置名称",
+      "配置描述",
+      "API Key/AppKey",
+      "API基础地址",
+      "是否启用"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 展示字段 | 未设置 | 配置编码 | 配置名称 | 配置描述 | API Key/AppKey | API基础地址 | 是否启用 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改"
+  },
+  "workflow": null
+}

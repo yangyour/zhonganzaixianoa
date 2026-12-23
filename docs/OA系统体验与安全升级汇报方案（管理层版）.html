@@ -1,0 +1,1757 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OA 系统功能体验与安全升级汇报方案（管理层决策版）</title>
+  <style>
+    :root {
+      --shell: #F3F6FA;
+      --canvas: #F7F9FC;
+      --surface: #FFFFFF;
+      --border: #E2E8F0;
+      --border-strong: #CBD5E1;
+      --ink: #0F172A;
+      --ink-2: #334155;
+      --ink-3: #64748B;
+      --brand: #2356D8;
+      --brand-hover: #1B44B0;
+      --brand-soft: #EEF3FF;
+      --brand-ring: #C7D8FE;
+      --green: #0F8A5F;
+      --green-soft: #ECFDF5;
+      --green-ring: #A7F3D0;
+      --amber: #D97706;
+      --amber-soft: #FFFBEB;
+      --amber-ring: #FDE68A;
+      --red: #DC2626;
+      --red-soft: #FEF2F2;
+      --red-ring: #FECACA;
+      --teal: #0E7490;
+      --teal-soft: #ECFEFF;
+      --teal-ring: #A5F3FC;
+      --indigo: #4338CA;
+      --indigo-soft: #EEF2FF;
+      --indigo-ring: #C7D2FE;
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.08);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14.5px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 顶部汇报栏 */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 56px;
+      background: rgba(243, 246, 250, 0.95);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 28px;
+      gap: 16px;
+    }
+    .brand-left { display: flex; align-items: center; gap: 11px; min-width: 0; }
+    .brand-badge {
+      width: 34px;
+      height: 32px;
+      border-radius: 9px;
+      background: var(--brand);
+      color: #fff;
+      font-weight: 800;
+      font-size: 12.5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 8px rgba(35, 86, 216, 0.28);
+    }
+    .brand-title {
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .status-chip {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--green-soft);
+      color: var(--green);
+      border: 1px solid var(--green-ring);
+      white-space: nowrap;
+    }
+    .topbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-2);
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: #94A3B8; color: var(--ink); background: #F8FAFC; }
+    .btn-primary {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #fff;
+      box-shadow: 0 2px 6px rgba(35, 86, 216, 0.25);
+    }
+    .btn-primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); }
+    .btn-soft {
+      background: var(--brand-soft);
+      border-color: var(--brand-ring);
+      color: #1D46B8;
+    }
+    .btn-soft:hover { background: #E0E9FF; }
+
+    /* 主体左右布局 */
+    .layout {
+      max-width: 1380px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 244px minmax(0, 1fr);
+      gap: 24px;
+      padding: 22px 28px 104px;
+      align-items: start;
+    }
+    @media (max-width: 1024px) {
+      .layout { grid-template-columns: 1fr; padding: 16px 16px 104px; }
+      .sidebar { position: static !important; }
+    }
+
+    /* 左侧目录 */
+    .sidebar {
+      position: sticky;
+      top: 74px;
+      background: var(--shell);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 10px;
+    }
+    .side-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--ink-3);
+      padding: 6px 10px 4px;
+      letter-spacing: 0.03em;
+    }
+    .side-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      text-decoration: none;
+      color: var(--ink-2);
+      font-size: 12.8px;
+      font-weight: 500;
+      margin-bottom: 2px;
+      position: relative;
+      transition: all 0.14s ease;
+    }
+    .side-link:hover { background: rgba(255, 255, 255, 0.85); color: var(--ink); }
+    .side-link.active {
+      background: var(--surface);
+      color: #1D46B8;
+      font-weight: 700;
+      box-shadow: var(--shadow-sm);
+      outline: 1px solid var(--brand-ring);
+    }
+    .side-link.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 8px;
+      bottom: 8px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: var(--brand);
+    }
+    .side-num {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: #E5EBF3;
+      color: var(--ink-3);
+      flex-shrink: 0;
+    }
+    .side-link.active .side-num { background: var(--brand-soft); color: #1D46B8; }
+    .side-hr { height: 1px; background: var(--border); margin: 10px 8px; }
+    .side-note {
+      padding: 6px 10px 2px;
+      font-size: 12px;
+      color: var(--ink-3);
+      line-height: 1.65;
+    }
+    .side-note strong { color: var(--ink-2); }
+
+    /* 主内容区 */
+    .main { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+    /* 一页纸核心结论 */
+    .exec-summary {
+      background: linear-gradient(135deg, #FFFFFF 0%, #F4F8FF 100%);
+      border: 1px solid var(--brand-ring);
+      border-radius: 16px;
+      padding: 22px 24px;
+      box-shadow: var(--shadow-sm);
+      scroll-margin-top: 74px;
+    }
+    .exec-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--brand);
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-ring);
+      padding: 3px 11px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    .exec-headline {
+      margin: 0 0 8px;
+      font-size: 21px;
+      font-weight: 800;
+      color: var(--ink);
+      letter-spacing: -0.02em;
+      line-height: 1.38;
+    }
+    .exec-lead {
+      margin: 0 0 18px;
+      font-size: 14.5px;
+      color: var(--ink-2);
+      max-width: 980px;
+    }
+    .value-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 1120px) { .value-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 600px) { .value-grid { grid-template-columns: 1fr; } }
+    .value-tile {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 15px 16px;
+      box-shadow: var(--shadow-sm);
+    }
+    .value-kicker { font-size: 12px; color: var(--ink-3); font-weight: 600; margin-bottom: 4px; }
+    .value-big {
+      font-size: 22px;
+      font-weight: 800;
+      line-height: 1.25;
+      margin-bottom: 5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .value-big.brand { color: var(--brand); }
+    .value-big.red { color: var(--red); }
+    .value-big.green { color: var(--green); }
+    .value-big.teal { color: var(--teal); }
+    .value-desc { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+
+    /* 通用卡片 */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+      scroll-margin-top: 74px;
+    }
+    .card-head {
+      padding: 15px 22px;
+      border-bottom: 1px solid #EEF2F7;
+      background: #FAFBFD;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .card-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--ink); }
+    .card-body { padding: 18px 22px; }
+
+    /* 三不动四必解 */
+    .guard-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 820px) { .guard-grid { grid-template-columns: 1fr; } }
+    .guard-box {
+      border-radius: 12px;
+      padding: 16px 18px;
+      border: 1px solid var(--border);
+    }
+    .guard-box.safe { background: #F4FBF8; border-color: var(--green-ring); }
+    .guard-box.action { background: #F5F8FF; border-color: var(--brand-ring); }
+    .guard-box h3 { margin: 0 0 10px; font-size: 14.5px; font-weight: 700; }
+    .guard-box.safe h3 { color: #065F46; }
+    .guard-box.action h3 { color: #1D46B8; }
+    .guard-list { margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--ink-2); }
+    .guard-list li { margin-bottom: 6px; }
+    .guard-list li:last-child { margin-bottom: 0; }
+
+    /* 办公场景前后对比表 */
+    .scene-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    .scene-table th, .scene-table td {
+      padding: 12px 15px;
+      border-bottom: 1px solid #EEF2F7;
+      text-align: left;
+      vertical-align: top;
+    }
+    .scene-table th {
+      background: #F6F8FB;
+      color: var(--ink-3);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .scene-table tr:last-child td { border-bottom: none; }
+    .scene-mod {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--brand-soft);
+      color: #1D46B8;
+      white-space: nowrap;
+    }
+    .before-text { color: #991B1B; }
+    .after-text { color: #065F46; font-weight: 500; }
+
+    /* 筛选工具条 */
+    .filter-bar {
+      position: sticky;
+      top: 64px;
+      z-index: 30;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 16px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .filter-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1; }
+    .pill-group {
+      display: inline-flex;
+      background: #EEF2F7;
+      padding: 3px;
+      border-radius: 9px;
+      gap: 2px;
+      flex-wrap: wrap;
+    }
+    .pill-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .pill-btn.active {
+      background: var(--surface);
+      color: var(--brand);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+    .filter-select {
+      height: 33px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-2);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 0 10px;
+      outline: none;
+      cursor: pointer;
+    }
+    .filter-count { font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+    .filter-count strong { color: var(--brand); }
+
+    /* 按功能模块分组 */
+    .module-section { scroll-margin-top: 132px; display: flex; flex-direction: column; gap: 12px; }
+    .module-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid #E2E8F0;
+      flex-wrap: wrap;
+    }
+    .module-head-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .module-num {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: 6px;
+      background: var(--brand);
+      color: #fff;
+    }
+    .module-title { margin: 0; font-size: 16.5px; font-weight: 800; color: var(--ink); }
+    .module-sub {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-3);
+      background: #E8EEF6;
+      padding: 2px 10px;
+      border-radius: 999px;
+    }
+
+    .biz-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+      transition: all 0.15s ease;
+    }
+    .biz-card:hover { border-color: #B8CBE8; box-shadow: 0 5px 16px rgba(15, 23, 42, 0.06); }
+    .biz-card.selected {
+      border-color: var(--brand);
+      box-shadow: 0 0 0 1px var(--brand-ring), 0 5px 16px rgba(35, 86, 216, 0.09);
+    }
+    .biz-card.hidden { display: none !important; }
+
+    .biz-head {
+      padding: 14px 18px;
+      background: #FAFBFD;
+      border-bottom: 1px solid #EEF2F7;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .biz-head-left { display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex: 1; }
+    .biz-check {
+      margin-top: 4px;
+      width: 17px;
+      height: 17px;
+      accent-color: var(--brand);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .biz-no {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--brand-soft);
+      color: #1D46B8;
+      border: 1px solid var(--brand-ring);
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .biz-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink); line-height: 1.4; }
+    .biz-badges { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .tag-must { background: var(--red-soft); color: #B91C1C; border-color: var(--red-ring); }
+    .tag-rec { background: var(--amber-soft); color: #B45309; border-color: var(--amber-ring); }
+    .tag-opt { background: var(--indigo-soft); color: #3730A3; border-color: var(--indigo-ring); }
+    .tag-p1 { background: var(--green-soft); color: #047857; border-color: var(--green-ring); }
+    .tag-p2 { background: var(--brand-soft); color: #1D46B8; border-color: var(--brand-ring); }
+    .tag-p3 { background: #F1F5F9; color: #475569; border-color: #CBD5E1; }
+    .tag-days { background: #F8FAFC; color: var(--ink-2); border-color: var(--border); }
+
+    .biz-body {
+      padding: 15px 18px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 820px) { .biz-body { grid-template-columns: 1fr; } }
+    .biz-col {
+      border-radius: 10px;
+      padding: 12px 14px;
+      border: 1px solid #EDF2F7;
+    }
+    .biz-col.pain { background: #FFFDFD; border-color: #FDE8E8; }
+    .biz-col.gain { background: #F7FBFF; border-color: #DCE8FF; }
+    .biz-col-head {
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .biz-col.pain .biz-col-head { color: #B91C1C; }
+    .biz-col.gain .biz-col-head { color: #1D46B8; }
+    .biz-col p { margin: 0; font-size: 13.5px; color: var(--ink-2); line-height: 1.65; }
+
+    .biz-foot {
+      padding: 10px 18px 12px;
+      border-top: 1px dashed #E8EEF6;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+    }
+    .who-tag { color: var(--ink-2); font-weight: 600; }
+    .effect-badge {
+      display: inline-flex;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--green);
+      background: var(--green-soft);
+      border: 1px solid var(--green-ring);
+      padding: 2px 10px;
+      border-radius: 999px;
+    }
+
+    /* 拍板决策方案对比 */
+    .plan-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 960px) { .plan-grid { grid-template-columns: 1fr; } }
+    .plan-card {
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 18px;
+      background: #FAFBFD;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .plan-card.recommended {
+      background: linear-gradient(180deg, #F6F9FF 0%, #FFFFFF 100%);
+      border-color: var(--brand);
+      box-shadow: 0 6px 20px rgba(35, 86, 216, 0.08);
+    }
+    .plan-name { margin: 0 0 4px; font-size: 15.5px; font-weight: 800; color: var(--ink); }
+    .plan-meta { font-size: 12.5px; color: var(--ink-3); font-weight: 600; }
+    .plan-points { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); }
+    .plan-points li { margin-bottom: 5px; }
+    .plan-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid #E8EEF6;
+    }
+
+    /* 底部决策悬浮条 */
+    .dock {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.94);
+      color: #F8FAFC;
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+      padding: 8px 10px 8px 20px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.28);
+      max-width: calc(100vw - 24px);
+    }
+    .dock-text { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .dock-text strong { color: #93C5FD; }
+    .dock-btns { display: flex; align-items: center; gap: 6px; }
+    .dock-btn {
+      height: 31px;
+      padding: 0 13px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .dock-btn:hover { background: rgba(255, 255, 255, 0.16); }
+    .dock-btn-primary { background: var(--brand); border-color: #4C7CF3; }
+    .dock-btn-primary:hover { background: var(--brand-hover); }
+
+    .toast {
+      position: fixed;
+      top: 68px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 70;
+      background: #0F172A;
+      color: #fff;
+      padding: 9px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: var(--shadow-md);
+      transition: all 0.2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .empty-tip {
+      display: none;
+      text-align: center;
+      padding: 36px 20px;
+      background: var(--surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 12px;
+      color: var(--ink-3);
+    }
+    .empty-tip.show { display: block; }
+
+    @media print {
+      .topbar, .sidebar, .filter-bar, .dock, .toast, .biz-check, .plan-foot button { display: none !important; }
+      body { background: #fff; font-size: 12px; }
+      .layout { display: block; max-width: 100%; padding: 0; }
+      .card, .biz-card, .exec-summary, .plan-card { box-shadow: none !important; break-inside: avoid; }
+      .biz-card.hidden { display: block !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-left">
+      <span class="brand-badge">汇报</span>
+      <span class="brand-title">OA 系统功能体验与安全升级汇报方案</span>
+      <span class="status-chip">不动核心业务 · 按功能模块梳理 · 等待拍板</span>
+    </div>
+    <div class="topbar-right">
+      <button type="button" class="btn btn-soft" id="btnPickPhase1">一键选第一期速赢包（11 项）</button>
+      <button type="button" class="btn btn-primary" onclick="window.print()">打印 / 导出 PDF</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- 左侧目录 -->
+    <aside class="sidebar">
+      <div class="side-label">汇报总览</div>
+      <a class="side-link active" href="#sec-summary"><span>一页纸核心结论</span><span class="side-num">摘要</span></a>
+      <a class="side-link" href="#sec-boundary"><span>三不动与四必解</span><span class="side-num">边界</span></a>
+      <a class="side-link" href="#sec-scenes"><span>升级前后办公对比</span><span class="side-num">6 场景</span></a>
+      <a class="side-link" href="#sec-decision"><span>投入与拍板方案</span><span class="side-num">3 档</span></a>
+
+      <div class="side-hr"></div>
+      <div class="side-label">按 OA 功能模块（20 项）</div>
+      <a class="side-link" href="#mod-auth"><span>01 登录、权限与风控</span><span class="side-num">4</span></a>
+      <a class="side-link" href="#mod-portal"><span>02 门户与整体打开速度</span><span class="side-num">3</span></a>
+      <a class="side-link" href="#mod-workflow"><span>03 流程中心与协同审批</span><span class="side-num">4</span></a>
+      <a class="side-link" href="#mod-records"><span>04 业务台账与数据列表</span><span class="side-num">4</span></a>
+      <a class="side-link" href="#mod-analytics"><span>05 经营看板与数据分析</span><span class="side-num">2</span></a>
+      <a class="side-link" href="#mod-stability"><span>06 系统稳定与上线保障</span><span class="side-num">3</span></a>
+
+      <div class="side-hr"></div>
+      <div class="side-note">
+        <div><strong>汇报对象：</strong>公司管理层</div>
+        <div><strong>当前进展：</strong>已完成全系统功能体检，暂未做任何改动</div>
+        <div><strong>汇报日期：</strong>2026 年 12 月 23 日</div>
+      </div>
+    </aside>
+
+    <!-- 主区 -->
+    <main class="main">
+      <!-- 1. 一页纸核心结论 -->
+      <section class="exec-summary" id="sec-summary">
+        <span class="exec-eyebrow">30 秒核心结论 · 面向管理层的业务价值汇报</span>
+        <h1 class="exec-headline">不动现有业务流程，围绕 6 大功能模块把 OA「变快、变安全、不白屏、更好用」</h1>
+        <p class="exec-lead">
+          对现有 OA 系统进行了全功能体检。考虑到历史参考文档已较陈旧，本次<strong>严守“不动核心业务”红线</strong>，不改动公司现有审批规则、菜单习惯与经营统计口径；仅围绕员工高频使用的 <strong>6 大业务功能模块</strong>，集中消除「打开慢、内网转圈、后台越权风险、填单误关丢失、打印乱版」等实打实的办公痛点，并为后续全面正式上线铺平道路。
+        </p>
+        <div class="value-grid">
+          <div class="value-tile">
+            <div class="value-kicker">日常打开与切换提速</div>
+            <div class="value-big brand">快约 3 倍</div>
+            <div class="value-desc">消除公司内网转圈等待，点哪进哪，看板与审批切换顺滑跟手。</div>
+          </div>
+          <div class="value-tile">
+            <div class="value-kicker">堵住核心安全隐患</div>
+            <div class="value-big red">3 项风控补齐</div>
+            <div class="value-desc">杜绝普通员工越权进管理后台、清理固定密码、防泄密水印日期实时可追溯。</div>
+          </div>
+          <div class="value-tile">
+            <div class="value-kicker">对现有业务影响</div>
+            <div class="value-big green">0 改动 · 0 培训</div>
+            <div class="value-desc">客户、项目、合同、审批流程与菜单位置 100% 不变，全员无缝衔接。</div>
+          </div>
+          <div class="value-tile">
+            <div class="value-kicker">全面正式上线效益</div>
+            <div class="value-big teal">省 ~80% 返工</div>
+            <div class="value-desc">提前理顺正式数据接入通道与权限开关，全面推广时直接对接不用重来。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 三不动原则 -->
+      <section class="card" id="sec-boundary">
+        <div class="card-head">
+          <h2 class="card-title">升级边界说明：给管理层的定心丸</h2>
+          <span class="tag tag-p1">先评估后立项 · 零业务中断风险</span>
+        </div>
+        <div class="card-body">
+          <div class="guard-grid">
+            <div class="guard-box safe">
+              <h3>✅ 严守「三不动」红线</h3>
+              <ul class="guard-list">
+                <li><strong>不动核心业务逻辑：</strong>客户档案、销售线索与项目、合同商务、交付服务及经营分析的业务字段、状态流转和统计口径全部保持原样。</li>
+                <li><strong>不动菜单与员工习惯：</strong>所有导航入口与页面布局不变，不需要重新组织全员培训。</li>
+                <li><strong>不盲从过时历史文档：</strong>早期文档里已脱离现行管理的旧业务模块（如历史渠道模块等）本次一律不做，不花冤枉钱。</li>
+              </ul>
+            </div>
+            <div class="guard-box action">
+              <h3>🎯 聚焦「四必解」收益</h3>
+              <ul class="guard-list">
+                <li><strong>解“效率账”：</strong>消除进系统慢、公司内网打开卡顿、多图看板掉帧等日常耗神体验。</li>
+                <li><strong>解“安全账”：</strong>堵住管理后台越权访问漏洞、移除固定演示密码、修正水印日期与表格导出隐患。</li>
+                <li><strong>解“省心账”：</strong>杜绝偶发整页白屏、解决填单误关丢失与列表重筛、实现 A4 规范打印归档。</li>
+                <li><strong>解“未来账”：</strong>提前打通正式业务数据接入标准，避免正式全员推广时大规模返工。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. 六大功能场景升级前后对照 -->
+      <section class="card" id="sec-scenes">
+        <div class="card-head">
+          <h2 class="card-title">升级前后对比：各功能模块的真实办公变化</h2>
+          <span class="tag tag-days">员工与管理层一眼能感受到的 6 处改善</span>
+        </div>
+        <div class="card-body" style="padding:0;">
+          <table class="scene-table">
+            <thead>
+              <tr>
+                <th style="width:165px;">对应功能模块</th>
+                <th style="width:41%;">当前存在的问题</th>
+                <th>升级后的直接效果</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="scene-mod">登录、权限与风控</span></td>
+                <td class="before-text">普通员工直接输入管理后台网址也能进入组织与系统设置；防截屏水印日期永远停在固定一天。</td>
+                <td class="after-text">非管理员访问后台立即拦截；水印自动显示当天真实日期，合规可追溯。</td>
+              </tr>
+              <tr>
+                <td><span class="scene-mod">门户与打开速度</span></td>
+                <td class="before-text">每次打开登录页都要把全公司功能一次性全下载完，公司内网环境下还会卡在外部字体加载上。</td>
+                <td class="after-text">按需加载、彻底脱离外网依赖，内网专网环境下打开速度提升约 3 倍。</td>
+              </tr>
+              <tr>
+                <td><span class="scene-mod">流程中心与审批</span></td>
+                <td class="before-text">审批单里点附件预览后按退出键，连正在填写的整张审批单一起误关；打印会把菜单和按钮全印出来。</td>
+                <td class="after-text">逐层关闭绝不误伤填报内容；一键打印即得干净规整、可直接签字归档的 A4 审批单。</td>
+              </tr>
+              <tr>
+                <td><span class="scene-mod">业务台账与列表</span></td>
+                <td class="before-text">调好的显示列和筛选条件切页或刷新就清空；表头全选会把后面未看到的页一起勾上，容易误删。</td>
+                <td class="after-text">自动记住个人表格习惯，筛选结果支持发链接给同事；全选默认只选当前页，防误删。</td>
+              </tr>
+              <tr>
+                <td><span class="scene-mod">经营看板与分析</span></td>
+                <td class="before-text">页面弹个小提示或收起左侧菜单，整页多张统计图会在背后反复重画，导致轻微卡顿掉帧。</td>
+                <td class="after-text">操作提示、菜单展开收起与统计图表互不干扰，管理层看经营看板顺滑流畅。</td>
+              </tr>
+              <tr>
+                <td><span class="scene-mod">系统稳定与推广</span></td>
+                <td class="before-text">任意模块偶发数据异常会直接导致整站白屏无法操作；正式业务数据接入时需大面积改写。</td>
+                <td class="after-text">异常仅局部提示不白屏，其他业务照常办公；提前铺好正式接入通道，上线省 80% 返工。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 4. 筛选条 -->
+      <div class="filter-bar">
+        <div class="filter-left">
+          <div class="pill-group" id="levelPills" role="group" aria-label="按建议优先度筛选">
+            <button type="button" class="pill-btn active" data-level="ALL">全部 (20)</button>
+            <button type="button" class="pill-btn" data-level="MUST">高优先必做 (12)</button>
+            <button type="button" class="pill-btn" data-level="REC">建议同步 (6)</button>
+            <button type="button" class="pill-btn" data-level="OPT">按需排期 (2)</button>
+          </div>
+          <select class="filter-select" id="phaseSelect" aria-label="按实施阶段筛选">
+            <option value="ALL">全部实施阶段</option>
+            <option value="第一期">第一期 · 体验与安全速赢包 (11)</option>
+            <option value="第二期">第二期 · 流畅深优与上线铺路 (7)</option>
+            <option value="第三期">第三期 · 权限预留与质量防线 (2)</option>
+          </select>
+          <select class="filter-select" id="moduleSelect" aria-label="按功能模块筛选">
+            <option value="ALL">全部 6 大功能模块</option>
+            <option value="auth">01 登录、权限与风控 (4)</option>
+            <option value="portal">02 门户与整体打开速度 (3)</option>
+            <option value="workflow">03 流程中心与协同审批 (4)</option>
+            <option value="records">04 业务台账与数据列表 (4)</option>
+            <option value="analytics">05 经营看板与数据分析 (2)</option>
+            <option value="stability">06 系统稳定与上线保障 (3)</option>
+          </select>
+        </div>
+        <div class="filter-count" id="filterCount">当前展示 <strong>20</strong> / 20 项</div>
+      </div>
+
+      <div class="empty-tip" id="emptyTip">当前筛选条件下暂无对应项，请切换筛选条件查看。</div>
+
+      <!-- ==================== 功能模块 01：登录入口、安全合规与权限管理 ==================== -->
+      <section class="module-section" id="mod-auth" data-mod-section="auth">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">功能模块 01</span>
+            <h2 class="module-title">登录入口、安全合规与权限管理</h2>
+            <span class="module-sub">4 项 · 严防越权访问、保护账号与数据安全</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="opt-01" data-no="01" data-level="MUST" data-phase="第一期" data-mod="auth" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 01" />
+              <span class="biz-no">项 01</span>
+              <h3 class="biz-title">堵住系统管理后台越权进入漏洞</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p1">第一期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>目前只要是登录了系统的普通员工，即使页面上没有管理员按钮，只要手动输入管理后台网址，依然可以直接进入“组织机构”和“系统管理”后台查看甚至误操作核心配置。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>进入系统管理后台增加严格的管理员身份核验，非管理员访问立即自动拦截并提示“无权访问”，从根本上消除组织架构与系统配置越权风险。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：公司管理层 · 信息风控与管理员</span>
+            <span class="effect-badge">高危安全堵漏 · 不影响现有业务使用</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-02" data-no="02" data-level="MUST" data-phase="第一期" data-mod="auth" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 02" />
+              <span class="biz-no">项 02</span>
+              <h3 class="biz-title">登录凭证安全加固与个人修改密码合规校验</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p1">第一期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>系统内还留存着早期演示用的固定账号密码，容易被人直接查到带来账号泄露隐患；此外，员工在“修改密码”弹窗里输入过短或随意字符也能直接提示成功，缺少安全把关。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>正式使用环境下彻底清除固定明文密码，统一走安全身份认证并校验登录有效期；个人修改密码补齐原密码核验与 8 位以上安全强度检查，满足企业信息安全规范。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：全员账号安全 · 公司合规审计</span>
+            <span class="effect-badge">消除账号泄露风险</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-03" data-no="03" data-level="MUST" data-phase="第一期" data-mod="auth" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 03" />
+              <span class="biz-no">项 03</span>
+              <h3 class="biz-title">全站防截屏水印改为实时真实日期，确保泄密可追溯</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p1">第一期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>系统背景上的防泄密水印虽然能显示员工姓名，但水印上的日期永远停留在固定的一天，无法随实际日期自动更新；遇到带特殊字符的姓名时还可能出现水印显示异常。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>全站水印自动显示当天真实日期与完整操作人信息，并对特殊字符做兼容保护。一旦出现客户名单、报价单或合同截图外泄，管理层可第一时间精准追责到人与具体日期。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：公司管理层 · 商业机密保护</span>
+            <span class="effect-badge">防泄密追溯真实有效</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-04" data-no="04" data-level="OPT" data-phase="第三期" data-mod="auth" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 04" />
+              <span class="biz-no">项 04</span>
+              <h3 class="biz-title">预留按岗位控制按钮与敏感信息脱敏（金额/手机）开关</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-opt">按需排期</span>
+              <span class="tag tag-p3">第三期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>目前系统只区分“是否登录”，尚未预留更精细的岗位权限开关。将来若公司要求“普通业务员不能导出客户名单”或“客户联系方式、合同底价对部分岗位隐藏”，需要逐页改造。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>在不改变当前任何界面展示的前提下，提前预留好统一的按钮隐藏与敏感字段脱敏开关。未来管理层制定精细化数据保密策略时，只需配置开启即可全站生效。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：销售管理 · 财务风控 · 行政人事</span>
+            <span class="effect-badge">提前埋好精细管控能力 · 0 影响现状</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 功能模块 02：系统门户与整体访问速度 ==================== -->
+      <section class="module-section" id="mod-portal" data-mod-section="portal">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">功能模块 02</span>
+            <h2 class="module-title">系统门户与整体访问速度</h2>
+            <span class="module-sub">3 项 · 告别进系统慢与公司内网转圈</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="opt-05" data-no="05" data-level="MUST" data-phase="第一期" data-mod="portal" data-days="1.0">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 05" />
+              <span class="biz-no">项 05</span>
+              <h3 class="biz-title">系统首次打开与页面切换全面提速（预计提速约 3 倍）</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p1">第一期</span>
+              <span class="tag tag-days">约 1.0 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>员工哪怕只是打开登录页或点进门户看一条待办，系统都会先把全公司几十个业务模块、全部统计报表和管理后台一次性塞进首屏加载，造成首次打开偏慢，每次更新后大家又得重新漫长加载一遍。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>升级为“按需加载、点哪进哪”并精简未用到的图表资源，首屏加载体量削减约 70%，进系统速度提升约 3 倍；后续每次小升级也能充分复用浏览器缓存，员工秒开办公。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：公司全体员工（每天高频感知）</span>
+            <span class="effect-badge">首屏提速约 3 倍 · 零业务改动</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-06" data-no="06" data-level="MUST" data-phase="第一期" data-mod="portal" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 06" />
+              <span class="biz-no">项 06</span>
+              <h3 class="biz-title">彻底适配公司内网与专网环境，消除打开转圈卡顿</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p1">第一期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>目前系统打开时仍会尝试去海外外部网站拉取字体样式。一旦部署在公司内网、政企专网或外网受限环境，浏览器会傻等外网超时，导致页面长时间空白或转圈。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>彻底移除所有外网依赖，全部字体与界面资源改为本地化运行。无论是在公司内网、断网专网还是出差弱网环境下，都能稳定秒开、样式一致。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：公司内网办公员工 · 客户现场驻场人员</span>
+            <span class="effect-badge">消除 3–15 秒内网阻塞等待</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-07" data-no="07" data-level="REC" data-phase="第一期" data-mod="portal" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 07" />
+              <span class="biz-no">项 07</span>
+              <h3 class="biz-title">个人偏好与系统操作保存更平顺，杜绝无声丢失</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-rec">建议同步</span>
+              <span class="tag tag-p1">第一期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>目前只要在系统里做哪怕一个极小的操作（比如开关一下水印、标记一条通知已读），系统都会把整站所有业务数据重新打包存一遍，操作频繁时容易卡顿，且浏览器存满时会静默失败不提醒。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>把轻量的个人设置和业务数据分开错峰保存，操作更丝滑不卡手；并增加版本兼容与异常提醒，避免用户以为保存成功结果数据悄悄丢失。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：全体高频操作员工</span>
+            <span class="effect-badge">消除轻微顿挫与静默丢设置</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 功能模块 03：流程中心与协同审批 ==================== -->
+      <section class="module-section" id="mod-workflow" data-mod-section="workflow">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">功能模块 03</span>
+            <h2 class="module-title">流程中心与协同审批（含工作日报）</h2>
+            <span class="module-sub">4 项 · 防误关、防重单、能打印、日期准</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="opt-08" data-no="08" data-level="MUST" data-phase="第一期" data-mod="workflow" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 08" />
+              <span class="biz-no">项 08</span>
+              <h3 class="biz-title">审批单据弹窗防误关保护，避免辛辛苦苦填一半丢失</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p1">第一期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>员工在侧边审批单或表单抽屉里填内容时，如果点开了里面的附件预览或二次确认框，习惯性按一下键盘左上角退出键，系统会把确认框和底下的整张表单<strong>一起关闭</strong>，填了半天的内容白费。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>建立层级弹层管理，按退出键只关最上面那一层小窗口，绝不误关正在填写的主单据；同时锁定背景防误滚，大幅提升长表单填报与审批体验。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：各级审批领导 · 业务报单员工</span>
+            <span class="effect-badge">彻底杜绝表单误关重写</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-09" data-no="09" data-level="REC" data-phase="第二期" data-mod="workflow" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 09" />
+              <span class="biz-no">项 09</span>
+              <h3 class="biz-title">审批提交防连点重复单 &amp; 弱网断网友好提醒</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-rec">建议同步</span>
+              <span class="tag tag-p2">第二期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>遇到公司网络稍慢时，员工下意识多点两下“提交/同意”，可能产生重复单据；如果网络临时断线或登录超时，系统缺少直观引导，容易让人误以为“按钮点不动”。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>提交与审批操作加上防连点保护，绝不重复发起流程；网络断开立即顶部温和提示，登录过期自动引导重新登录并回到刚才正在看的页面，不用重找。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：出差人员 · 全员审批提交场景</span>
+            <span class="effect-badge">杜绝重复流程单与操作迷茫</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-10" data-no="10" data-level="MUST" data-phase="第一期" data-mod="workflow" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 10" />
+              <span class="biz-no">项 10</span>
+              <h3 class="biz-title">审批单据与台账一键打印为规整 A4 正式纸质单</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p1">第一期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>目前流程单和列表里虽然放了“打印”按钮，但没有专门的打印排版规则，点打印会把顶部蓝灰导航栏、左侧菜单、半透明背景遮罩和页面按钮全印出来，根本没法直接签字或交给财务归档。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>补齐专门的纸质打印排版规范：点击打印自动隐藏所有导航菜单和无关按钮，长单据自动规整分页、表格跨页自动保留表头，打出来就是干净标准的 A4 正式单据。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：财务归档 · 行政法务 · 线下签字审批</span>
+            <span class="effect-badge">让现有打印按钮真正可用</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-11" data-no="11" data-level="MUST" data-phase="第一期" data-mod="workflow" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 11" />
+              <span class="biz-no">项 11</span>
+              <h3 class="biz-title">新建审批时间与工作日报月历全部改为实时准确日期</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p1">第一期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>系统内多处新建单据、跟进日志的默认时间仍写死在固定日期；尤其是“工作日报看板”的月历写死了 31 天和固定的周末排布，切换到 2 月或小月时日期与星期会全部对不上。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>保留历史演示样本不动，将所有新建单据时间、审批处理时间与工作日报月历升级为实时动态计算，切换任意年份与月份都能准确呈现当月天数和工作日/周末。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：销售/交付日报填报人员 · 部门主管考勤核查</span>
+            <span class="effect-badge">消除跨月日期错位问题</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 功能模块 04：业务台账与数据列表 ==================== -->
+      <section class="module-section" id="mod-records" data-mod-section="records">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">功能模块 04</span>
+            <h2 class="module-title">业务台账与数据列表（客户、项目、合同、交付等 60+ 列表）</h2>
+            <span class="module-sub">4 项 · 覆盖全站最多页面，一线业务最常用</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="opt-12" data-no="12" data-level="REC" data-phase="第二期" data-mod="records" data-days="1.0">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 12" />
+              <span class="biz-no">项 12</span>
+              <h3 class="biz-title">自动记住个人表格习惯，筛选结果刷新与发链接不丢失</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-rec">建议同步</span>
+              <span class="tag tag-p2">第二期</span>
+              <span class="tag tag-days">约 1.0 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>业务员在客户、合同等宽表里辛辛苦苦勾掉了不需要看的列、调好了行距和筛选条件，只要切去别的菜单看一眼或刷新一下页面，所有设置瞬间恢复原状，每天重复调好几次。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>每个业务列表自动记住员工自己的“显示列”和“表格松紧度”；当前筛选条件和页码同步保留，刷新不丢，还可以直接复制网址发给同事，对方点开看到完全一致的筛选清单；同时冻结左侧勾选列方便横滑查表。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：销售、商务、交付等全线查表人员</span>
+            <span class="effect-badge">一次调好永久省心 · 协作分享更高效</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-13" data-no="13" data-level="MUST" data-phase="第一期" data-mod="records" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 13" />
+              <span class="biz-no">项 13</span>
+              <h3 class="biz-title">导出 Excel 表格自动安全清洗，对外交付与财务对账更放心</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p1">第一期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>目前台账和经营报表导出表格时直接输出原始文字，若客户名称或备注中意外包含等号、加减号开头的内容，用 Excel 打开时可能被误识别为异常公式报错甚至触发安全软件拦截；部分浏览器导出大表偶发下载中断。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>全站统一收口为安全导出机制，自动中和潜在异常符号、确保中文绝不乱码，并稳定支持各主流浏览器顺畅下载导出文件。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：财务对账 · 经营分析 · 商务导出场景</span>
+            <span class="effect-badge">导出表格零乱码、零安全隐患</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-14" data-no="14" data-level="REC" data-phase="第二期" data-mod="records" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 14" />
+              <span class="biz-no">项 14</span>
+              <h3 class="biz-title">列表批量全选防误删保护 &amp; 大数据量搜索不卡顿</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-rec">建议同步</span>
+              <span class="tag tag-p2">第二期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>目前点击列表左上角“全选”，会悄悄把<strong>后面还没翻到的所有页数据</strong>全部一起勾上，员工如果本来只想删当前这 10 条，极易酿成误删几百条数据的事故；另外数据变多后打字搜索容易发卡。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>表头全选改为默认只勾当前这一页，真正需要跨页全选时提供醒目的二次确认按钮；优化搜索响应与大列表显示机制，即使上千条台账搜索打字也丝滑不卡。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：数据录入与批量维护人员</span>
+            <span class="effect-badge">彻底堵住批量误删事故风险</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-15" data-no="15" data-level="REC" data-phase="第二期" data-mod="records" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 15" />
+              <span class="biz-no">项 15</span>
+              <h3 class="biz-title">解决销售线索、总览页与组织配置页“切走就丢改动”问题</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-rec">建议同步</span>
+              <span class="tag tag-p2">第二期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>目前销售线索管理、10 个业务总览页以及后台组织/系统配置页的数据仅临时停留在当前页面里，员工刚新增或修改完记录，切换一下左侧菜单再点回来，刚才的改动就不见了。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>将全站各模块的临时数据全部纳入统一管理，切换任何菜单回来修改记录都在，既改善体验又为未来接通真实数据库保持行为完全一致。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：销售团队 · 各业务板块负责人 · 管理员</span>
+            <span class="effect-badge">跨菜单操作连贯不丢数据</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 功能模块 05：经营看板与多维数据分析 ==================== -->
+      <section class="module-section" id="mod-analytics" data-mod-section="analytics">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">功能模块 05</span>
+            <h2 class="module-title">经营看板与多维数据分析（门户、角色台、5 大经营报表）</h2>
+            <span class="module-sub">2 项 · 管理层开会看数更丝滑、更清晰</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="opt-16" data-no="16" data-level="MUST" data-phase="第二期" data-mod="analytics" data-days="1.0">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 16" />
+              <span class="biz-no">项 16</span>
+              <h3 class="biz-title">消除经营看板卡顿掉帧，收起菜单与弹窗提示互不干扰</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p2">第二期</span>
+              <span class="tag tag-days">约 1.0 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>目前系统内部所有提示消息、侧边栏开关和统计图表绑在一起：每次页面顶部弹一条“操作成功”提示，或者为了放大看经营图表而收起左侧菜单，整页 4–6 张统计图表都会在背后反复重新绘制，容易出现明显掉帧和闪烁。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>将消息提示、菜单开关与经营数据彻底解耦，并平滑优化图表缩放节奏。管理层在早会投屏演示或拖动窗口放大看报表时，全程丝滑不卡顿。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：公司老板 · 经营分析与各部门总监</span>
+            <span class="effect-badge">无效重绘下降 90%+ · 会议演示更体面</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-17" data-no="17" data-level="REC" data-phase="第二期" data-mod="analytics" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 17" />
+              <span class="biz-no">项 17</span>
+              <h3 class="biz-title">统一报表“加载中 / 暂无数据”反馈与点击下钻交互能力</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-rec">建议同步</span>
+              <span class="tag tag-p2">第二期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>目前经营分析图表的底层展示框还没配齐“数据查询加载中”和“某部门当月暂无数据”的统一友好提示，且缺少统一点击柱子/扇区联动查看明细的能力。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>不改变现有任何一张报表的统计口径，把所有经营图表统一补齐柔和加载态、空数据友好提示以及标准点击联动能力，接入真实经营数据后体验专业度直接拉满。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：管理层看数 · 财务与销售分析人员</span>
+            <span class="effect-badge">杜绝图表大片空白，体验专业规范</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 功能模块 06：系统稳定性与后续正式推广保障 ==================== -->
+      <section class="module-section" id="mod-stability" data-mod-section="stability">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">功能模块 06</span>
+            <h2 class="module-title">系统稳定性与后续正式全员推广保障</h2>
+            <span class="module-sub">3 项 · 防白屏死机、省上线大返工、防越用越慢</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="opt-18" data-no="18" data-level="MUST" data-phase="第一期" data-mod="stability" data-days="0.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 18" />
+              <span class="biz-no">项 18</span>
+              <h3 class="biz-title">全站防白屏保护：单个页面偶发异常不影响其他模块办公</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p1">第一期</span>
+              <span class="tag tag-days">约 0.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>系统目前没有任何容错隔离保护。将来全员正式使用后，只要某一条业务记录少了一个字段导致页面出错，整个浏览器就会瞬间变成一片白屏，连顶部菜单和退出登录都点不了，非常影响口碑。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>给系统装上“安全防爆隔间”：即使某一张报表或台账遇到异常数据，也只在当前内容区给出温和提示和“一键重试”按钮，顶部和左侧所有其他模块照常办公不受牵连；输错网址也有清晰引导页。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：公司全体员工 · 运维支持团队</span>
+            <span class="effect-badge">彻底终结整站白屏崩溃事故</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-19" data-no="19" data-level="MUST" data-phase="第二期" data-mod="stability" data-days="1.5">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 19" />
+              <span class="biz-no">项 19</span>
+              <h3 class="biz-title">打通正式业务数据统一对接通道，为全面上线省去约 80% 返工</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-must">高优先必做</span>
+              <span class="tag tag-p2">第二期</span>
+              <span class="tag tag-days">约 1.5 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>虽然系统对外预留了对接正式业务系统的开关，但实际各业务功能还在直接读取内置演示数据，且缺少附件上传、大文件下载、请求超时保护与切页防串数据机制。若等上线时再临时改，需要逐个页面大返工，工期和风险都会成倍放大。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>提前把审批、客户、项目、台账的数据对接规范和上传下载通道彻底铺通，并将演示数据与正式运行环境完全隔离。后续公司正式服务器就绪时，可按模块“插电即用”，极大缩短全员上线周期并节省后续研发投入。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：公司整体信息化投入（最省钱省工期的一项）</span>
+            <span class="effect-badge">正式上线少返工 80% · 无缝切换</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="opt-20" data-no="20" data-level="OPT" data-phase="第三期" data-mod="stability" data-days="1.0">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <input type="checkbox" class="biz-check" aria-label="勾选 项 20" />
+              <span class="biz-no">项 20</span>
+              <h3 class="biz-title">清理隐藏后台残留任务，建立上线前自动质量体检防线</h3>
+            </div>
+            <div class="biz-badges">
+              <span class="tag tag-opt">按需排期</span>
+              <span class="tag tag-p3">第三期</span>
+              <span class="tag tag-days">约 1.0 天</span>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col pain">
+              <div class="biz-col-head">现在存在什么问题</div>
+              <p>系统内最核心的通用台账模块内容过于臃肿，同时有几处页面关闭后未彻底清理的小定时器；目前每次改完系统缺少自动化体检把关，时间一长容易出现“改一个新需求，把老功能改坏或系统越用越慢”的现象。</p>
+            </div>
+            <div class="biz-col gain">
+              <div class="biz-col-head">升级后带来的收益</div>
+              <p>把核心台账梳理规整、清零隐藏的内存残留，并建立上线前自动体检与速度监控机制，保障系统在未来几年持续加新需求时依然保持轻快、稳定、低维护成本。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">受益对象：系统长期稳定运行 · 降低后续维护开销</span>
+            <span class="effect-badge">锁住系统品质，不越用越慢</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 管理层拍板决策对比 ==================== -->
+      <section class="card" id="sec-decision">
+        <div class="card-head">
+          <h2 class="card-title">给管理层的三种推进方案（建议先批方案一，见效最快）</h2>
+          <span class="tag tag-p1">均不动核心业务 · 支持分阶段验收</span>
+        </div>
+        <div class="card-body">
+          <div class="plan-grid">
+            <div class="plan-card recommended">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                  <h3 class="plan-name">方案一：第一期速赢包（推荐）</h3>
+                  <span class="tag tag-must">性价比最高</span>
+                </div>
+                <div class="plan-meta">包含 11 项 · 预计周期约 6 个工作日</div>
+                <ul class="plan-points">
+                  <li><strong>速度立竿见影：</strong>首屏打开快约 3 倍，内网彻底不转圈。</li>
+                  <li><strong>安全隐患清零：</strong>堵住管理后台越权、清理固定密码、水印实时日期、安全导出表格。</li>
+                  <li><strong>核心痛点全解：</strong>杜绝整站白屏、审批弹窗防误关、A4 规整打印、工作日报动态月历。</li>
+                </ul>
+              </div>
+              <div class="plan-foot">
+                <span style="font-size:12px;color:var(--green);font-weight:700;">全员立刻有体感 · 0 业务风险</span>
+                <button type="button" class="btn btn-primary" id="btnChoosePlan1">选用此方案</button>
+              </div>
+            </div>
+
+            <div class="plan-card">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                  <h3 class="plan-name">方案二：第一期 + 第二期（全面上线版）</h3>
+                  <span class="tag tag-p2">正式推广推荐</span>
+                </div>
+                <div class="plan-meta">包含 18 项 · 预计周期约 11.5 个工作日</div>
+                <ul class="plan-points">
+                  <li>涵盖方案一全部 11 项提速、安全与防白屏收益。</li>
+                  <li><strong>深层体验拉满：</strong>经营看板丝滑不掉帧、记住个人表格列习惯与筛选转发、全选防误删、防连点重单。</li>
+                  <li><strong>为正式上线省大钱：</strong>一次性铺平正式数据对接通道，省去后续约 80% 返工成本。</li>
+                </ul>
+              </div>
+              <div class="plan-foot">
+                <span style="font-size:12px;color:var(--brand);font-weight:700;">适合准备全员推广阶段</span>
+                <button type="button" class="btn btn-soft" id="btnChoosePlan2">选用此方案</button>
+              </div>
+            </div>
+
+            <div class="plan-card">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                  <h3 class="plan-name">方案三：全量 20 项（一步到位长期版）</h3>
+                  <span class="tag tag-p3">长效保障</span>
+                </div>
+                <div class="plan-meta">包含全部 20 项 · 预计周期约 13 个工作日</div>
+                <ul class="plan-points">
+                  <li>涵盖前两期全部 18 项办公体验、安全风控与上线通道升级。</li>
+                  <li>额外预留岗位按钮与敏感金额/手机脱敏权限开关。</li>
+                  <li>同步建立上线前自动质量体检防线，确保长期迭代不劣化。</li>
+                </ul>
+              </div>
+              <div class="plan-foot">
+                <span style="font-size:12px;color:var(--ink-3);font-weight:700;">一步到位省心运维</span>
+                <button type="button" class="btn" id="btnChoosePlan3">选用此方案</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 底部勾选拍板栏 -->
+  <div class="dock" role="region" aria-label="汇报勾选确认栏">
+    <div class="dock-text">
+      已勾选 <strong id="selCount">0</strong> / 20 项 · 预估周期 <strong id="selDays">0.0</strong> 天
+    </div>
+    <div class="dock-btns">
+      <button type="button" class="dock-btn" id="btnClear">清空</button>
+      <button type="button" class="dock-btn dock-btn-primary" id="btnCopy">复制已批复清单</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'oa_exec_upgrade_selection_v2';
+      const cards = Array.from(document.querySelectorAll('.biz-card'));
+      const sections = Array.from(document.querySelectorAll('.module-section'));
+      const levelBtns = Array.from(document.querySelectorAll('#levelPills .pill-btn'));
+      const phaseSelect = document.getElementById('phaseSelect');
+      const moduleSelect = document.getElementById('moduleSelect');
+      const filterCount = document.getElementById('filterCount');
+      const emptyTip = document.getElementById('emptyTip');
+      const selCountEl = document.getElementById('selCount');
+      const selDaysEl = document.getElementById('selDays');
+      const toastEl = document.getElementById('toast');
+
+      let activeLevel = 'ALL';
+      let selected = new Set();
+      let toastTimer = null;
+
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+        if (Array.isArray(saved)) saved.forEach((no) => selected.add(no));
+      } catch (e) {}
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2400);
+      }
+
+      function syncSelection() {
+        let days = 0;
+        cards.forEach((card) => {
+          const no = card.dataset.no;
+          const isChecked = selected.has(no);
+          card.classList.toggle('selected', isChecked);
+          const cb = card.querySelector('.biz-check');
+          if (cb) cb.checked = isChecked;
+          if (isChecked) days += parseFloat(card.dataset.days || '0');
+        });
+        selCountEl.textContent = String(selected.size);
+        selDaysEl.textContent = days.toFixed(1);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(selected)));
+        } catch (e) {}
+      }
+
+      function applyFilter() {
+        const phase = phaseSelect.value;
+        const mod = moduleSelect.value;
+        let visible = 0;
+
+        cards.forEach((card) => {
+          const okLevel = activeLevel === 'ALL' || card.dataset.level === activeLevel;
+          const okPhase = phase === 'ALL' || card.dataset.phase === phase;
+          const okMod = mod === 'ALL' || card.dataset.mod === mod;
+          const show = okLevel && okPhase && okMod;
+          card.classList.toggle('hidden', !show);
+          if (show) visible += 1;
+        });
+
+        sections.forEach((sec) => {
+          const hasAny = sec.querySelector('.biz-card:not(.hidden)') !== null;
+          sec.style.display = hasAny ? '' : 'none';
+        });
+
+        filterCount.innerHTML = '当前展示 <strong>' + visible + '</strong> / ' + cards.length + ' 项';
+        emptyTip.classList.toggle('show', visible === 0);
+      }
+
+      function selectByPhases(phases, msg) {
+        selected.clear();
+        cards.forEach((c) => {
+          if (phases.includes(c.dataset.phase)) selected.add(c.dataset.no);
+        });
+        syncSelection();
+        showToast(msg);
+      }
+
+      levelBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeLevel = btn.dataset.level || 'ALL';
+          levelBtns.forEach((b) => b.classList.toggle('active', b === btn));
+          applyFilter();
+        });
+      });
+
+      phaseSelect.addEventListener('change', applyFilter);
+      moduleSelect.addEventListener('change', applyFilter);
+
+      cards.forEach((card) => {
+        const cb = card.querySelector('.biz-check');
+        if (!cb) return;
+        cb.addEventListener('change', () => {
+          if (cb.checked) selected.add(card.dataset.no);
+          else selected.delete(card.dataset.no);
+          syncSelection();
+        });
+      });
+
+      document.getElementById('btnPickPhase1').addEventListener('click', () =>
+        selectByPhases(['第一期'], '已选中推荐的「第一期速赢包」（11 项 · 约 6.0 天）')
+      );
+      document.getElementById('btnChoosePlan1').addEventListener('click', () =>
+        selectByPhases(['第一期'], '已选用方案一：第一期速赢包（11 项 · 约 6.0 天）')
+      );
+      document.getElementById('btnChoosePlan2').addEventListener('click', () =>
+        selectByPhases(['第一期', '第二期'], '已选用方案二：全面上线版（18 项 · 约 11.5 天）')
+      );
+      document.getElementById('btnChoosePlan3').addEventListener('click', () =>
+        selectByPhases(['第一期', '第二期', '第三期'], '已选用方案三：一步到位全量版（20 项 · 约 13.0 天）')
+      );
+      document.getElementById('btnClear').addEventListener('click', () => {
+        selected.clear();
+        syncSelection();
+        showToast('已清空勾选');
+      });
+
+      document.getElementById('btnCopy').addEventListener('click', async () => {
+        if (selected.size === 0) {
+          showToast('请先勾选需要推进的优化项，或直接点击上方推荐方案');
+          return;
+        }
+        const picked = cards
+          .filter((c) => selected.has(c.dataset.no))
+          .map((c) => {
+            const title = c.querySelector('.biz-title')?.textContent?.trim() || '';
+            return '- 项 ' + c.dataset.no + '（' + c.dataset.phase + '）' + title;
+          });
+        const text =
+          '已确认按以下 OA 功能体验与安全升级清单推进（不动核心业务，共 ' +
+          picked.length +
+          ' 项，预计约 ' +
+          selDaysEl.textContent +
+          ' 个工作日）：\n' +
+          picked.join('\n');
+
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('已复制 ' + picked.length + ' 项批复清单到剪贴板');
+        } catch (err) {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showToast('已复制 ' + picked.length + ' 项批复清单到剪贴板');
+        }
+      });
+
+      const navLinks = Array.from(document.querySelectorAll('.sidebar .side-link'));
+      const targets = navLinks
+        .map((a) => ({ link: a, el: document.querySelector(a.getAttribute('href')) }))
+        .filter((item) => item.el);
+
+      if ('IntersectionObserver' in window && targets.length) {
+        const io = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (entry.isIntersecting) {
+                const match = targets.find((t) => t.el === entry.target);
+                if (match) {
+                  navLinks.forEach((l) => l.classList.remove('active'));
+                  match.link.classList.add('active');
+                }
+              }
+            });
+          },
+          { rootMargin: '-18% 0px -68% 0px', threshold: 0 }
+        );
+        targets.forEach((t) => io.observe(t.el));
+      }
+
+      syncSelection();
+      applyFilter();
+    })();
+  </script>
+</body>
+</html>

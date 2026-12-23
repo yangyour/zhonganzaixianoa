@@ -1,0 +1,419 @@
+{
+  "appCode": "synergy",
+  "schemaCode": "lx_work_report",
+  "name": "工作报告",
+  "dataTitleRule": "[执行人]-[工作方式]-[工作类型]",
+  "fieldCount": 52,
+  "subTableCount": 0,
+  "fields": [
+    {
+      "code": "projectDeliverId",
+      "name": "项目交付标识",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "projectTestId",
+      "name": "项目测试标识",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "problemManageId",
+      "name": "400问题工单标识",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "projectInspectionId",
+      "name": "巡检工单标识",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "timeQuantum",
+      "name": "时间段",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "projectTaskId",
+      "name": "工单任务",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "reimburse",
+      "name": "关联报销",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "workWay",
+      "name": "工作方式",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "workType",
+      "name": "工作类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "timeInterval",
+      "name": "时间段",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "workEndDate",
+      "name": "结束时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "salesman",
+      "name": "执行人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "workStartDate",
+      "name": "开始日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "客户名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientContacts",
+      "name": "客户联系人",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientContactsMobile",
+      "name": "客户联系电话",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "whetherComplete",
+      "name": "是否完成",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "role",
+      "name": "角色",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "synergy",
+      "name": "协同人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "synergyDate",
+      "name": "协同时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "meetingType",
+      "name": "会议类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "motif",
+      "name": "会议主题",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "participation",
+      "name": "参会人员",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "record",
+      "name": "会议记录人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "check",
+      "name": "会议审核人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "content",
+      "name": "会议内容纪要",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "state",
+      "name": "工作状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "salesmanDept",
+      "name": "执行人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "years",
+      "name": "年-月-日",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "overdueDate",
+      "name": "超时时间",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "realityDate",
+      "name": "实际完成时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "meetingId",
+      "name": "会议纪要标识",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "meetingSubListId",
+      "name": "会议纪要明细标识",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "commentId",
+      "name": "评论标识",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "mainObjectId",
+      "name": "主工作报告标识",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "promoter",
+      "name": "工作发起人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "reportFile",
+      "name": "工作附件",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "workSummary",
+      "name": "工作内容总结",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "remark",
+      "name": "备注",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "type",
+      "name": "工作对象",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "renewProjectId",
+      "name": "服务续费标识",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientOperationId",
+      "name": "客户经营标识",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "projectId",
+      "name": "销售项目标识",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "workplan",
+      "name": "工作计划",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "leader",
+      "name": "上级领导",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "工作方式",
+      "工作类型",
+      "开始日期",
+      "结束时间",
+      "执行人",
+      "单据号"
+    ],
+    "displayColumns": [
+      "工作编码",
+      "工作方式",
+      "工作类型",
+      "时间段",
+      "结束时间",
+      "执行人",
+      "开始日期",
+      "实际完成时间",
+      "工作内容总结"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 工作方式 | 工作类型 | 开始日期 | 结束时间 | 执行人 | 单据号 | 展示字段 | 未设置 | 工作编码 | 工作方式 | 工作类型 | 时间段 | 结束时间 | 执行人 | 开始日期 | 实际完成时间 | 工作内容总结 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | "
+  },
+  "workflow": {
+    "workflowCode": "work_report",
+    "version": "工作报告版本23",
+    "activities": [
+      "开始",
+      "填写申请单",
+      "审批",
+      "结束",
+      "传阅",
+      "计划闭环"
+    ]
+  }
+}

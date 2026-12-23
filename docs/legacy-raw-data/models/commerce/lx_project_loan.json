@@ -1,0 +1,415 @@
+{
+  "appCode": "commerce",
+  "schemaCode": "lx_project_loan",
+  "name": "销售借测",
+  "dataTitleRule": "[项目名称]-[单据号]",
+  "fieldCount": 55,
+  "subTableCount": 1,
+  "fields": [
+    {
+      "code": "loanOrdersCode",
+      "name": "采购借测编码",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "projectType",
+      "name": "项目类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "projectCode",
+      "name": "项目编码",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "projectName",
+      "name": "项目名称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "loanDate",
+      "name": "申请日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "salesman",
+      "name": "销售负责人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "presales",
+      "name": "售前负责人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "afterSalePrincipal",
+      "name": "售后负责人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "salesmanDept",
+      "name": "销售部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "projectFile",
+      "name": "需求文档",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "supplierName",
+      "name": "供应商",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "supplierContactsMobile",
+      "name": "供应商联系电话",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "客户名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientContacts",
+      "name": "客户联系人",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientContactsMobile",
+      "name": "客户联系电话",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "businessStaff",
+      "name": "商务",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "testPerson",
+      "name": "测试方",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "loanType",
+      "name": "借测类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "TotalMoney",
+      "name": "设备金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "proceedsMoney",
+      "name": "已收金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "debtMoney",
+      "name": "未收金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "buyer",
+      "name": "采购员",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "cashPledge",
+      "name": "押金金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "createFile",
+      "name": "生成借测协议",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "stamp",
+      "name": "借测协议盖章",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "lx_loan_product_info",
+      "name": "产品设备清单",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": []
+    },
+    {
+      "code": "loanRemark",
+      "name": "借测备注",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "agreementFile",
+      "name": "借测附件",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "testState",
+      "name": "借测状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "testAddress",
+      "name": "测试地址",
+      "dataType": "地址",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "testStage",
+      "name": "测试状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "predictDate",
+      "name": "预归还时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "practicalDate",
+      "name": "实归还时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "exceed",
+      "name": "超期时长/天",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "noReturnMoney",
+      "name": "未归还金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "returnMoney",
+      "name": "归还金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "interests",
+      "name": "超期利息/天",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "phone",
+      "name": "联系人电话",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "testContacts",
+      "name": "测试联系方",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "returnType",
+      "name": "退还类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "deductType",
+      "name": "核销类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "attentionInfo",
+      "name": "关注信息",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "attention",
+      "name": "关注",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "channelNameShort",
+      "name": "渠道简称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "clientNameShort",
+      "name": "客户简称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "synergy",
+      "name": "协同人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "supplierContacts",
+      "name": "供应商联系人",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "brands",
+      "name": "品牌结构",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [],
+    "displayColumns": [],
+    "sortFields": [],
+    "actions": [],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 展示字段 | 未设置 | 排序字段 | 未设置 | 列表操作"
+  },
+  "workflow": {
+    "workflowCode": "project_loan",
+    "version": null,
+    "activities": [
+      "开始",
+      "填写申请单",
+      "部门主管审批",
+      "结束",
+      "售前审批",
+      "商务审批"
+    ]
+  }
+}

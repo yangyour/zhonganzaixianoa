@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+dist-ssr/
+
+# Local env & server credentials (NEVER commit)
+.env
+.env.local
+.env.*.local
+远程.txt
+
+# Logs & editor
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Large binary source documents (>100MB / raw customer archives)
+docs/*.docx
+docs/*.xlsx
+docs/*.xmind
+docs/OA系统优化与业务升级汇报方案（管理层版）.pdf

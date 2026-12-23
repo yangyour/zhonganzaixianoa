@@ -1,0 +1,849 @@
+{
+  "appCode": "operation",
+  "schemaCode": "lx_renew_project_list",
+  "name": "续费项目列表",
+  "dataTitleRule": "[项目名称]",
+  "fieldCount": 64,
+  "subTableCount": 2,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "contractCode",
+      "name": "关联合同",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "contractCodes",
+      "name": "关联合同集",
+      "dataType": "关联多选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "projectName",
+      "name": "项目名称",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "supplierName",
+      "name": "供应商",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "supplierContactsMobile",
+      "name": "供应商联系电话",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "客户名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientContacts",
+      "name": "客户联系人",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientContactsMobile",
+      "name": "客户联系电话",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "targetDate",
+      "name": "预签日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "serviceStaff",
+      "name": "服务专员",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "salesman",
+      "name": "销售负责人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "isValid",
+      "name": "赢单状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "projectState",
+      "name": "项目阶段",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "projectNode",
+      "name": "项目节点",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "serviceType",
+      "name": "服务类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "serviceStartDate",
+      "name": "服务开始时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "serviceEndDate",
+      "name": "服务结束时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "lose",
+      "name": "废弃原因",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "quotationFile",
+      "name": "产品设备附件",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "projectQuotationFile",
+      "name": "项目报价PDF附件",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "businessCoverFile",
+      "name": "产品设备报价附件",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "remark",
+      "name": "备注",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "totalMoney",
+      "name": "预签金额",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "ordersNumber",
+      "name": "采购订单号",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "renew",
+      "name": "上年是否续费",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "lx_renew_product_info",
+      "name": "产品设备清单",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "serial",
+          "name": "序号",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "productInfo",
+          "name": "关联产品",
+          "dataType": "关联单选",
+          "attribute": "映射",
+          "published": true
+        },
+        {
+          "code": "brand",
+          "name": "品牌/系列",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "pName",
+          "name": "产品名称",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "invoiceName",
+          "name": "开票名称",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "model",
+          "name": "型号",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "spec",
+          "name": "规格",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "unit",
+          "name": "单位",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "number",
+          "name": "数量",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "znumber",
+          "name": "自带数量",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "taxUnitPrice",
+          "name": "含税单价",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "taxTotalPrice",
+          "name": "含税总价",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "taxRate",
+          "name": "税率(%)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "strategy",
+          "name": "战略产品",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "presented",
+          "name": "赠送",
+          "dataType": "逻辑",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "taxAmount",
+          "name": "税额",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "nonTaxUnitPrice",
+          "name": "不含税单价",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "nonTaxTotalPrice",
+          "name": "不含税总价",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "serviceType",
+          "name": "服务类型",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "serviceStartDate",
+          "name": "服务开始日期",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "serviceDuration",
+          "name": "服务年限",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "serviceEndDate",
+          "name": "服务结束日期",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "productRemark",
+          "name": "产品说明",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "snId",
+          "name": "Sn码",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "gatewayId",
+          "name": "网关ID",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "materialCode",
+          "name": "产品编码",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "renewSubListId",
+          "name": "续费项目产品清单ID",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "contractCode",
+          "name": "合同编码",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "coverCount",
+      "name": "覆盖次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "serviceCount",
+      "name": "服务次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "ageLimit",
+      "name": "使用年限",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "renewCount",
+      "name": "续费次数",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "projectSource",
+      "name": "项目来源",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "discount",
+      "name": "项目折扣",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "salesmanContactsEmail",
+      "name": "供应商联系人邮箱",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "coverDtate",
+      "name": "最新覆盖时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "special",
+      "name": "折扣值",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "synergy",
+      "name": "协同人",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "attention",
+      "name": "关注",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "attentionInfo",
+      "name": "关注信息",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "approvalCode",
+      "name": "价格审批单",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "supplierContacts",
+      "name": "供应商联系人",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "supplierSalesmanContacts",
+      "name": "供应商销售联系人",
+      "dataType": "关联单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "lx_orig_renew_product_info",
+      "name": "原产品设备清单",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "serial",
+          "name": "序号",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "brand",
+          "name": "品牌/系列",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "pName",
+          "name": "产品名称",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "invoiceName",
+          "name": "开票名称",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "model",
+          "name": "型号",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "spec",
+          "name": "规格",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "unit",
+          "name": "单位",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "number",
+          "name": "数量",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "znumber",
+          "name": "自带数量",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "taxUnitPrice",
+          "name": "含税单价",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "taxTotalPrice",
+          "name": "含税总价",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "taxRate",
+          "name": "税率(%)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "strategy",
+          "name": "战略产品",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "presented",
+          "name": "赠送",
+          "dataType": "逻辑",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "serviceType",
+          "name": "服务类型",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "serviceStartDate",
+          "name": "服务开始日期",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "serviceDuration",
+          "name": "服务年限",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "serviceEndDate",
+          "name": "服务结束日期",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "snId",
+          "name": "Sn码",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "gatewayId",
+          "name": "网关ID",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "materialCode",
+          "name": "产品编码",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "projectStage",
+      "name": "项目状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "riskType",
+      "name": "风险状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "brands",
+      "name": "品牌/结构",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "isComprehensiveDetailedList",
+      "name": "是否把项目续费清单同步给用户",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "isUseEquipment",
+      "name": "设备是否还在使用",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "isApprove",
+      "name": "预算或项目申请已审批同意",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "isClearDemandOrIntention",
+      "name": "逻辑",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "isSyncList",
+      "name": "是否输出报价单给用户",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "isOriginalOrders",
+      "name": "是否和原厂下单",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "renewalResult",
+      "name": "续费结果",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "isSource",
+      "name": "是否为原厂商机",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "isConfirmPrice",
+      "name": "是否和用户确定价格",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "role",
+      "name": "角色",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "businessStaff",
+      "name": "商务",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "sendEmaril",
+      "name": "合同邮箱发送",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "创建时间",
+      "赢单状态",
+      "项目阶段",
+      "项目节点",
+      "项目状态",
+      "项目名称",
+      "单据号",
+      "创建人"
+    ],
+    "displayColumns": [
+      "项目名称",
+      "数据标题",
+      "创建人",
+      "创建时间",
+      "单据号"
+    ],
+    "sortFields": [
+      "创建时间"
+    ],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 创建时间 | 赢单状态 | 项目阶段 | 项目节点 | 项目状态 | 项目名称 | 单据号 | 创建人 | 展示字段 | 未设置 | 项目名称 | 数据标题 | 创建人 | 创建时间 | 单据号 | 排序字段 | 未设置 | 创建时间 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕"
+  },
+  "workflow": {
+    "workflowCode": "renew_project_list",
+    "version": null,
+    "activities": [
+      "开始",
+      "填写申请单",
+      "审批",
+      "结束"
+    ]
+  }
+}

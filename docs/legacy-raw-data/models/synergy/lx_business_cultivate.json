@@ -1,0 +1,282 @@
+{
+  "appCode": "synergy",
+  "schemaCode": "lx_business_cultivate",
+  "name": "业务培训",
+  "dataTitleRule": "[培训类型]-[培训主题]",
+  "fieldCount": 23,
+  "subTableCount": 1,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "cultivateType",
+      "name": "培训类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "titel",
+      "name": "培训主题",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "date",
+      "name": "培训日期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "assist",
+      "name": "培训协助人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "internalStaff",
+      "name": "内部参会人员",
+      "dataType": "人员多选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "lecturer",
+      "name": "培训讲师",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "purpose",
+      "name": "业务机会点/目地",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "ready",
+      "name": "培训前准备",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "strategy",
+      "name": "业务导入策略",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "context",
+      "name": "售前培训总结",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "salesContext",
+      "name": "销售培训总结",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "lx_cultivate_grade",
+      "name": "评分明细",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "channelName",
+          "name": "公司名称",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "contacts",
+          "name": "联系人",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "internalStaffs",
+          "name": "参会人",
+          "dataType": "人员单选",
+          "attribute": "映射",
+          "published": true
+        },
+        {
+          "code": "send",
+          "name": "发送状态",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "signIn",
+          "name": "已签到",
+          "dataType": "逻辑",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "grade",
+          "name": "得分",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "file",
+          "name": "证书",
+          "dataType": "附件",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "invitePerson",
+          "name": "邀约人",
+          "dataType": "人员单选",
+          "attribute": "映射",
+          "published": true
+        },
+        {
+          "code": "remark",
+          "name": "备注",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "checkInTime",
+          "name": "签到时间",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "deptl",
+      "name": "部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "cultivateFile",
+      "name": "培训文件",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "startDate",
+      "name": "开始时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "endDate",
+      "name": "结束时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "培训类型",
+      "培训主题",
+      "培训日期",
+      "培训协助人",
+      "内部参会人员",
+      "培训讲师"
+    ],
+    "displayColumns": [
+      "培训日期",
+      "培训类型",
+      "培训主题",
+      "培训讲师",
+      "培训协助人"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 培训类型 | 培训主题 | 培训日期 | 培训协助人 | 内部参会人员 | 培训讲师 | 展示字段 | 未设置 | 培训日期 | 培训类型 | 培训主题 | 培训讲师 | 培训协助人 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | "
+  },
+  "workflow": {
+    "workflowCode": "business_cultivate",
+    "version": "业务培训流程版本1",
+    "activities": [
+      "开始",
+      "填写申请单",
+      "审批",
+      "结束"
+    ]
+  }
+}

@@ -1,0 +1,363 @@
+{
+  "appCode": "kpi",
+  "schemaCode": "lx_performance_protocol",
+  "name": "绩效拟定",
+  "dataTitleRule": "[考核人]-[周期]",
+  "fieldCount": 27,
+  "subTableCount": 1,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "checkStaff",
+      "name": "考核人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "dept",
+      "name": "部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "stage",
+      "name": "状态",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "rank",
+      "name": "级别",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "period",
+      "name": "周期",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "performanceModel",
+      "name": "模版选择",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "supervisor",
+      "name": "导师",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "lx_check_content",
+      "name": "考核内容",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "index",
+          "name": "顺序",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "indicator",
+          "name": "绩效类型",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "zhiBiaoXian",
+          "name": "指标类型",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "kpi",
+          "name": "KPI",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "quanZhong",
+          "name": "权重（%）",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "standard",
+          "name": "基线",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "target",
+          "name": "目标",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "upperBound",
+          "name": "是否封顶",
+          "dataType": "逻辑",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "muBiaoMiaoShu",
+          "name": "指标说明/定义(量化)",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "pingFengBiaoZhun",
+          "name": "评分标准",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "associationForm",
+          "name": "关联表单",
+          "dataType": "短文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "practical",
+          "name": "月实际值",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "complete",
+          "name": "月实际达成率",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "score",
+          "name": "月得分",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "enable",
+          "name": "启用",
+          "dataType": "逻辑",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "fileInfo",
+          "name": "举证信息",
+          "dataType": "附件",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "templateId",
+          "name": "目标标识",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "checkConnext",
+      "name": "审批记录",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "count",
+      "name": "绩效得分",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "weight",
+      "name": "权重总记",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "repeatability",
+      "name": "本月考核人绩效已存在",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "tableStaff",
+      "name": "制表人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "ratifyStaff",
+      "name": "批准人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "assessStaff",
+      "name": "审核人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "isEligible",
+      "name": "新人培训过关",
+      "dataType": "逻辑",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "roles",
+      "name": "角色",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "signature",
+      "name": "本人签名",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "kpiOk",
+      "name": "绩效达标人员",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "targetOk",
+      "name": "业绩达标人员",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "状态",
+      "级别",
+      "周期",
+      "角色",
+      "考核人"
+    ],
+    "displayColumns": [
+      "考核人",
+      "级别",
+      "周期",
+      "考核内容",
+      "绩效得分",
+      "批准人",
+      "审核人"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 状态 | 级别 | 周期 | 角色 | 考核人 | 展示字段 | 未设置 | 考核人 | 级别 | 周期 | 考核内容 | 绩效得分 | 批准人 | 审核人 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕"
+  },
+  "workflow": {
+    "workflowCode": "performance_protocol",
+    "version": null,
+    "activities": [
+      "开始",
+      "填写申请单",
+      "领导审批",
+      "结束",
+      "传阅考核人",
+      "考核人确认"
+    ]
+  }
+}

@@ -1,0 +1,1819 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OA 系统业务能力与管理闭环规划方案（管理层决策版）</title>
+  <style>
+    :root {
+      --shell: #F3F6FA;
+      --canvas: #F7F9FC;
+      --surface: #FFFFFF;
+      --border: #E2E8F0;
+      --border-strong: #CBD5E1;
+      --ink: #0F172A;
+      --ink-2: #334155;
+      --ink-3: #64748B;
+      --brand: #2356D8;
+      --brand-hover: #1B44B0;
+      --brand-soft: #EEF3FF;
+      --brand-ring: #C7D8FE;
+      --green: #0F8A5F;
+      --green-soft: #ECFDF5;
+      --green-ring: #A7F3D0;
+      --amber: #D97706;
+      --amber-soft: #FFFBEB;
+      --amber-ring: #FDE68A;
+      --red: #DC2626;
+      --red-soft: #FEF2F2;
+      --red-ring: #FECACA;
+      --teal: #0E7490;
+      --teal-soft: #ECFEFF;
+      --teal-ring: #A5F3FC;
+      --indigo: #4338CA;
+      --indigo-soft: #EEF2FF;
+      --indigo-ring: #C7D2FE;
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.08);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14.5px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 顶部栏 */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 56px;
+      background: rgba(243, 246, 250, 0.95);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 28px;
+      gap: 16px;
+    }
+    .brand-left { display: flex; align-items: center; gap: 11px; min-width: 0; }
+    .brand-badge {
+      width: 34px;
+      height: 32px;
+      border-radius: 9px;
+      background: var(--brand);
+      color: #fff;
+      font-weight: 800;
+      font-size: 12.5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 8px rgba(35, 86, 216, 0.28);
+    }
+    .brand-title {
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .status-chip {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--amber-soft);
+      color: #B45309;
+      border: 1px solid var(--amber-ring);
+      white-space: nowrap;
+    }
+    .topbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-2);
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: #94A3B8; color: var(--ink); background: #F8FAFC; }
+    .btn-primary {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #fff;
+      box-shadow: 0 2px 6px rgba(35, 86, 216, 0.25);
+    }
+    .btn-primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); }
+    .btn-soft {
+      background: var(--brand-soft);
+      border-color: var(--brand-ring);
+      color: #1D46B8;
+    }
+    .btn-soft:hover { background: #E0E9FF; }
+
+    /* 主体左右栏 */
+    .layout {
+      max-width: 1380px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 246px minmax(0, 1fr);
+      gap: 24px;
+      padding: 22px 28px 108px;
+      align-items: start;
+    }
+    @media (max-width: 1024px) {
+      .layout { grid-template-columns: 1fr; padding: 16px 16px 108px; }
+      .sidebar { position: static !important; }
+    }
+
+    /* 左侧目录 */
+    .sidebar {
+      position: sticky;
+      top: 74px;
+      background: var(--shell);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 10px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+    }
+    .side-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--ink-3);
+      padding: 6px 10px 4px;
+      letter-spacing: 0.03em;
+    }
+    .side-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7.5px 10px;
+      border-radius: 8px;
+      text-decoration: none;
+      color: var(--ink-2);
+      font-size: 12.6px;
+      font-weight: 500;
+      margin-bottom: 2px;
+      position: relative;
+      transition: all 0.14s ease;
+    }
+    .side-link:hover { background: rgba(255, 255, 255, 0.85); color: var(--ink); }
+    .side-link.active {
+      background: var(--surface);
+      color: #1D46B8;
+      font-weight: 700;
+      box-shadow: var(--shadow-sm);
+      outline: 1px solid var(--brand-ring);
+    }
+    .side-link.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 7px;
+      bottom: 7px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: var(--brand);
+    }
+    .side-num {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: #E5EBF3;
+      color: var(--ink-3);
+      flex-shrink: 0;
+    }
+    .side-link.active .side-num { background: var(--brand-soft); color: #1D46B8; }
+    .side-hr { height: 1px; background: var(--border); margin: 10px 8px; }
+    .side-note {
+      padding: 6px 10px 2px;
+      font-size: 12px;
+      color: var(--ink-3);
+      line-height: 1.65;
+    }
+    .side-note strong { color: var(--ink-2); }
+
+    /* 内容主区 */
+    .main { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+    /* 高管摘要卡片 */
+    .exec-summary {
+      background: linear-gradient(135deg, #FFFFFF 0%, #F4F8FF 100%);
+      border: 1px solid var(--brand-ring);
+      border-radius: 16px;
+      padding: 22px 24px;
+      box-shadow: var(--shadow-sm);
+      scroll-margin-top: 74px;
+    }
+    .exec-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--brand);
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-ring);
+      padding: 3px 11px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    .exec-headline {
+      margin: 0 0 8px;
+      font-size: 21px;
+      font-weight: 800;
+      color: var(--ink);
+      letter-spacing: -0.02em;
+      line-height: 1.38;
+    }
+    .exec-lead {
+      margin: 0 0 18px;
+      font-size: 14.5px;
+      color: var(--ink-2);
+      max-width: 980px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 1120px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 600px) { .kpi-grid { grid-template-columns: 1fr; } }
+    .kpi-tile {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 15px 16px;
+      box-shadow: var(--shadow-sm);
+    }
+    .kpi-kicker { font-size: 12px; color: var(--ink-3); font-weight: 600; margin-bottom: 4px; }
+    .kpi-big { font-size: 22px; font-weight: 800; line-height: 1.25; margin-bottom: 5px; font-variant-numeric: tabular-nums; }
+    .kpi-big.brand { color: var(--brand); }
+    .kpi-big.amber { color: var(--amber); }
+    .kpi-big.green { color: var(--green); }
+    .kpi-big.red { color: var(--red); }
+    .kpi-desc { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; }
+
+    /* 通用卡片 */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+      scroll-margin-top: 74px;
+    }
+    .card-head {
+      padding: 15px 22px;
+      border-bottom: 1px solid #EEF2F7;
+      background: #FAFBFD;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .card-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--ink); }
+    .card-body { padding: 18px 22px; }
+
+    /* 老板必拍板的 4 大方向选择题 */
+    .decision-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 860px) { .decision-grid { grid-template-columns: 1fr; } }
+    .decision-box {
+      border: 1px solid var(--amber-ring);
+      background: linear-gradient(180deg, #FFFDF7 0%, #FFFFFF 100%);
+      border-radius: 12px;
+      padding: 15px 17px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .decision-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .decision-box h3 { margin: 0; font-size: 14.5px; font-weight: 800; color: var(--ink); }
+    .decision-q { margin: 0; font-size: 13px; color: var(--ink-2); }
+    .decision-options {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .opt-branch {
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12.2px;
+      line-height: 1.5;
+    }
+    .opt-branch.yes { background: #F0F6FF; border: 1px solid #D3E2FE; color: #1E3A8A; }
+    .opt-branch.no { background: #F8FAFC; border: 1px solid #E2E8F0; color: #475569; }
+    .opt-branch strong { display: block; margin-bottom: 2px; }
+
+    /* 全链路经营闭环图解 */
+    .chain-row {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 1080px) { .chain-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 600px) { .chain-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .chain-step {
+      background: #FAFBFD;
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--brand);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .chain-step-num { font-size: 11px; font-weight: 700; color: var(--brand); }
+    .chain-step-name { font-size: 13.5px; font-weight: 800; color: var(--ink); }
+    .chain-step-now { font-size: 11.8px; color: var(--ink-3); }
+    .chain-step-gap { font-size: 12px; color: #B45309; font-weight: 600; margin-top: 2px; }
+
+    /* 筛选条 */
+    .filter-bar {
+      position: sticky;
+      top: 64px;
+      z-index: 30;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 16px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .filter-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1; }
+    .pill-group {
+      display: inline-flex;
+      background: #EEF2F7;
+      padding: 3px;
+      border-radius: 9px;
+      gap: 2px;
+      flex-wrap: wrap;
+    }
+    .pill-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .pill-btn.active {
+      background: var(--surface);
+      color: var(--brand);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+    .filter-select {
+      height: 33px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-2);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 0 10px;
+      outline: none;
+      cursor: pointer;
+    }
+    .filter-count { font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+    .filter-count strong { color: var(--brand); }
+
+    /* 业务板块与决策卡片 */
+    .module-section { scroll-margin-top: 132px; display: flex; flex-direction: column; gap: 12px; }
+    .module-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid #E2E8F0;
+      flex-wrap: wrap;
+    }
+    .module-head-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .module-num {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: 6px;
+      background: var(--brand);
+      color: #fff;
+    }
+    .module-title { margin: 0; font-size: 16.5px; font-weight: 800; color: var(--ink); }
+    .module-sub {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-3);
+      background: #E8EEF6;
+      padding: 2px 10px;
+      border-radius: 999px;
+    }
+
+    .biz-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+      transition: all 0.15s ease;
+    }
+    .biz-card:hover { border-color: #B8CBE8; box-shadow: 0 5px 16px rgba(15, 23, 42, 0.06); }
+    .biz-card.hidden { display: none !important; }
+    .biz-card[data-decision="approve"] { border-color: var(--green); box-shadow: 0 0 0 1px var(--green-ring); }
+    .biz-card[data-decision="drop"] { opacity: 0.68; border-style: dashed; }
+
+    .biz-head {
+      padding: 13px 18px;
+      background: #FAFBFD;
+      border-bottom: 1px solid #EEF2F7;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .biz-head-left { display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex: 1; }
+    .biz-no {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--brand-soft);
+      color: #1D46B8;
+      border: 1px solid var(--brand-ring);
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+    .biz-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink); line-height: 1.42; }
+    .biz-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .tag-must { background: var(--green-soft); color: #047857; border-color: var(--green-ring); }
+    .tag-align { background: var(--brand-soft); color: #1D46B8; border-color: var(--brand-ring); }
+    .tag-decide { background: var(--amber-soft); color: #B45309; border-color: var(--amber-ring); }
+
+    /* 三态表决按钮组（同意做 / 待定 / 不做砍掉） */
+    .vote-group {
+      display: inline-flex;
+      background: #EEF2F7;
+      padding: 2px;
+      border-radius: 8px;
+      gap: 2px;
+    }
+    .vote-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-3);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .vote-btn:hover { color: var(--ink); }
+    .vote-btn.active-approve { background: var(--green); color: #fff; }
+    .vote-btn.active-hold { background: var(--amber); color: #fff; }
+    .vote-btn.active-drop { background: #64748B; color: #fff; }
+
+    .biz-body {
+      padding: 15px 18px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 820px) { .biz-body { grid-template-columns: 1fr; } }
+    .biz-col {
+      border-radius: 10px;
+      padding: 12px 14px;
+      border: 1px solid #EDF2F7;
+    }
+    .biz-col.now { background: #FCFDFE; border-color: #E2E8F0; }
+    .biz-col.value { background: #F7FBFF; border-color: #DCE8FF; }
+    .biz-col.warn { background: #FFFDF5; border-color: #FDE68A; }
+    .biz-col-head { font-size: 12px; font-weight: 700; margin-bottom: 6px; }
+    .biz-col.now .biz-col-head { color: var(--ink-3); }
+    .biz-col.value .biz-col-head { color: #1D46B8; }
+    .biz-col.warn .biz-col-head { color: #B45309; }
+    .biz-col p { margin: 0; font-size: 13.5px; color: var(--ink-2); line-height: 1.65; }
+
+    .biz-foot {
+      padding: 10px 18px 12px;
+      border-top: 1px dashed #E8EEF6;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+    }
+    .who-tag { color: var(--ink-2); font-weight: 600; }
+    .value-pill {
+      display: inline-flex;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: #1D46B8;
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-ring);
+      padding: 2px 10px;
+      border-radius: 999px;
+    }
+    .value-pill.decide { color: #B45309; background: var(--amber-soft); border-color: var(--amber-ring); }
+
+    /* 分阶段业务演进节奏 */
+    .stage-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 960px) { .stage-grid { grid-template-columns: 1fr; } }
+    .stage-card {
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 16px 18px;
+      background: #FAFBFD;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .stage-card.s1 { border-top: 3px solid var(--green); }
+    .stage-card.s2 { border-top: 3px solid var(--brand); }
+    .stage-card.s3 { border-top: 3px solid var(--amber); }
+    .stage-card h3 { margin: 0; font-size: 15px; font-weight: 800; color: var(--ink); }
+    .stage-sub { font-size: 12.5px; color: var(--ink-3); font-weight: 600; }
+    .stage-list { margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); }
+    .stage-list li { margin-bottom: 5px; }
+
+    /* 底部悬浮会议决议栏 */
+    .dock {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      z-index: 50;
+      background: rgba(15, 23, 42, 0.94);
+      color: #F8FAFC;
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+      padding: 8px 10px 8px 20px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.28);
+      max-width: calc(100vw - 24px);
+    }
+    .dock-text { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 10px; }
+    .dock-text .c-ok { color: #6EE7B7; font-weight: 700; }
+    .dock-text .c-hold { color: #FCD34D; font-weight: 700; }
+    .dock-text .c-drop { color: #CBD5E1; font-weight: 700; }
+    .dock-btns { display: flex; align-items: center; gap: 6px; }
+    .dock-btn {
+      height: 31px;
+      padding: 0 13px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .dock-btn:hover { background: rgba(255, 255, 255, 0.16); }
+    .dock-btn-primary { background: var(--brand); border-color: #4C7CF3; }
+    .dock-btn-primary:hover { background: var(--brand-hover); }
+
+    .toast {
+      position: fixed;
+      top: 68px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 70;
+      background: #0F172A;
+      color: #fff;
+      padding: 9px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: var(--shadow-md);
+      transition: all 0.2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .empty-tip {
+      display: none;
+      text-align: center;
+      padding: 36px 20px;
+      background: var(--surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 12px;
+      color: var(--ink-3);
+    }
+    .empty-tip.show { display: block; }
+
+    @media print {
+      .topbar, .sidebar, .filter-bar, .dock, .toast, .vote-group { display: none !important; }
+      body { background: #fff; font-size: 12px; }
+      .layout { display: block; max-width: 100%; padding: 0; }
+      .card, .biz-card, .exec-summary, .stage-card { box-shadow: none !important; break-inside: avoid; }
+      .biz-card.hidden { display: block !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-left">
+      <span class="brand-badge">业务</span>
+      <span class="brand-title">OA 系统业务能力与管理闭环规划方案</span>
+      <span class="status-chip">纯业务经营视角 · 结合历史资料与现状 · 请管理层定调</span>
+    </div>
+    <div class="topbar-right">
+      <button type="button" class="btn btn-soft" id="btnPresetMust">一键标记 11 项高价值刚需为「同意做」</button>
+      <button type="button" class="btn btn-primary" onclick="window.print()">打印 / 导出 PDF 汇报</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- 左侧目录 -->
+    <aside class="sidebar">
+      <div class="side-label">经营总览</div>
+      <a class="side-link active" href="#sec-summary"><span>一页纸业务核心结论</span><span class="side-num">摘要</span></a>
+      <a class="side-link" href="#sec-decisions"><span>4 个方向需老板拍板</span><span class="side-num">必看</span></a>
+      <a class="side-link" href="#sec-chain"><span>经营全链路闭环现状</span><span class="side-num">6 环节</span></a>
+      <a class="side-link" href="#sec-stages"><span>分阶段建设节奏建议</span><span class="side-num">3 阶段</span></a>
+
+      <div class="side-hr"></div>
+      <div class="side-label">八大业务功能板块（20 项）</div>
+      <a class="side-link" href="#mod-workflow"><span>01 流程审批与日常协同</span><span class="side-num">3</span></a>
+      <a class="side-link" href="#mod-customer"><span>02 客户档案与渠道线</span><span class="side-num">3</span></a>
+      <a class="side-link" href="#mod-sales"><span>03 销售过程与赢单管控</span><span class="side-num">3</span></a>
+      <a class="side-link" href="#mod-commerce"><span>04 商务合同与业财回款</span><span class="side-num">3</span></a>
+      <a class="side-link" href="#mod-delivery"><span>05 项目交付与售后服务</span><span class="side-num">3</span></a>
+      <a class="side-link" href="#mod-operation"><span>06 存量经营与续费增长</span><span class="side-num">2</span></a>
+      <a class="side-link" href="#mod-portal"><span>07 四大岗位个人工作台</span><span class="side-num">1</span></a>
+      <a class="side-link" href="#mod-bi"><span>08 经营分析与目标考核</span><span class="side-num">2</span></a>
+
+      <div class="side-hr"></div>
+      <div class="side-note">
+        <div><strong>配套说明：</strong>本文档聚焦<strong>业务功能与管理规则</strong>；系统提速、安全风控与体验优化请参见《体验与安全升级汇报方案》。</div>
+        <div><strong>汇报日期：</strong>2026 年 12 月 23 日</div>
+      </div>
+    </aside>
+
+    <!-- 主内容 -->
+    <main class="main">
+      <!-- 1. 一页纸业务结论 -->
+      <section class="exec-summary" id="sec-summary">
+        <span class="exec-eyebrow">30 秒业务摘要 · 对照 4 份业务资料与现行 OA 梳理</span>
+        <h1 class="exec-headline">理清「哪些业务闭环必须补」「哪些旧业务按当下模式定去留」，避免花冤枉钱</h1>
+        <p class="exec-lead">
+          将公司过往的业务操作手册、表单梳理与经营看板资料，与现行 OA 系统的实际业务功能逐一核对后发现：系统已搭好从<strong>线索 → 商机 → 合同 → 交付 → 续费 → 经营分析</strong>的整体主框架，但在<strong>管利润（报价与核销）、催回款（账期预警）、抓赢单（销售门禁）、保续费（存量分级）</strong>等关键管理闭环上仍偏浅；同时，部分旧资料里的业务线（如渠道代理、旧版考核等）需要老板结合公司<strong>今年最新的经营模式</strong>拍板取舍，确认需要再投，不需要直接裁撤。
+        </p>
+        <div class="kpi-grid">
+          <div class="kpi-tile">
+            <div class="kpi-kicker">高价值业务刚需</div>
+            <div class="kpi-big green">11 项</div>
+            <div class="kpi-desc">直接服务于管利润、盯回款、提赢单、保续费与纠偏错配看板，建议优先补齐。</div>
+          </div>
+          <div class="kpi-tile">
+            <div class="kpi-kicker">需老板定去留的旧业务</div>
+            <div class="kpi-big amber">4 项</div>
+            <div class="kpi-desc">涉及渠道体系、借测计息、售后积分、原厂目标，确认当下仍执行再投入。</div>
+          </div>
+          <div class="kpi-tile">
+            <div class="kpi-kicker">按现行口径微调对齐</div>
+            <div class="kpi-big brand">5 项</div>
+            <div class="kpi-desc">系统已有页面，仅需按今年最新管理口径补齐图表下钻、产品树与岗位台重点。</div>
+          </div>
+          <div class="kpi-tile">
+            <div class="kpi-kicker">明显跑偏需立刻纠偏</div>
+            <div class="kpi-big red">2 处报表</div>
+            <div class="kpi-desc">“客户经营看板”错放了报销排行、“原厂业绩目标”错配成客户目标，建议尽快修正。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 老板最需要拍板的 4 个业务选择题 -->
+      <section class="card" id="sec-decisions">
+        <div class="card-head">
+          <h2 class="card-title">开会重点：请老板优先拍板的 4 个业务方向选择题（决定投入规模）</h2>
+          <span class="tag tag-decide">旧文档偏早，先定做不做，绝不盲目照搬</span>
+        </div>
+        <div class="card-body">
+          <div class="decision-grid">
+            <div class="decision-box">
+              <div class="decision-top">
+                <h3>选择题 1：渠道代理商体系还做不做？</h3>
+                <span class="tag tag-decide">对应 业 04 · 影响最大</span>
+              </div>
+              <p class="decision-q">旧业务资料中，“渠道分销 + 直签客户”是双主线（含渠道档案、渠道超时预警、渠道交接与 13 张渠道分析大屏），目前系统整条渠道线均为空白。</p>
+              <div class="decision-options">
+                <div class="opt-branch yes"><strong>若现在仍重度靠渠道出货</strong>必须立项补齐整条渠道管理与业绩看板。</div>
+                <div class="opt-branch no"><strong>若现已转向直客销售为主</strong>直接砍掉该模块，可省下近 40% 业务建设预算。</div>
+              </div>
+            </div>
+
+            <div class="decision-box">
+              <div class="decision-top">
+                <h3>选择题 2：设备借测还要不要算超期利息？</h3>
+                <span class="tag tag-decide">对应 业 11</span>
+              </div>
+              <p class="decision-q">旧流程里样机借给客户或向厂家借货测试，配套了超期自动计息、归还定损赔付全套管理；目前系统仅做了简单台账登记。</p>
+              <div class="decision-options">
+                <div class="opt-branch yes"><strong>若样机外借频繁、易丢难追</strong>补齐借测台账、超期预警与退还定损闭环。</div>
+                <div class="opt-branch no"><strong>若借测业务极少或仅走审批</strong>保留基础借还记录即可，不做复杂计息功能。</div>
+              </div>
+            </div>
+
+            <div class="decision-box">
+              <div class="decision-top">
+                <h3>选择题 3：售后是否按“客户扫码评价积分”考核？</h3>
+                <span class="tag tag-decide">对应 业 14</span>
+              </div>
+              <p class="decision-q">旧模式要求 400 售后输设备编号反查维保合同，并在服务结束发链接请客户扫码打分，直接挂钩工程师正负积分绩效。</p>
+              <div class="decision-options">
+                <div class="opt-branch yes"><strong>若售后团队执行满意度考核</strong>打通设备编号查合同与客户外部扫码评价。</div>
+                <div class="opt-branch no"><strong>若现行售后按项目/工单量考</strong>仅保留基础派单与巡检记录，简化评价流程。</div>
+              </div>
+            </div>
+
+            <div class="decision-box">
+              <div class="decision-top">
+                <h3>选择题 4：今年绩效考核是否还考“原厂目标”？</h3>
+                <span class="tag tag-decide">对应 业 20</span>
+              </div>
+              <p class="decision-q">旧看板围绕“销售目标 + 原厂任务目标 + 战略产品目标”和三年业绩折算比例考核，目前系统里原厂目标模块已被错配为客户目标。</p>
+              <div class="decision-options">
+                <div class="opt-branch yes"><strong>若今年仍背原厂签约指标</strong>按现行考核指标恢复原厂目标与分析报表。</div>
+                <div class="opt-branch no"><strong>若已改为纯毛利/回款考核</strong>按最新考核维度调整报表，不套用过时公式。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. 公司经营全链路闭环现状一览 -->
+      <section class="card" id="sec-chain">
+        <div class="card-head">
+          <h2 class="card-title">公司经营全链路闭环体检：已通哪里？卡在哪里？</h2>
+          <span class="tag tag-align">一目了然看清端到端业务断点</span>
+        </div>
+        <div class="card-body">
+          <div class="chain-row">
+            <div class="chain-step">
+              <span class="chain-step-num">环节 01</span>
+              <span class="chain-step-name">线索与客户</span>
+              <span class="chain-step-now">已有基础建档与列表</span>
+              <span class="chain-step-gap">断点：缺客户全景视图；渠道线待定</span>
+            </div>
+            <div class="chain-step">
+              <span class="chain-step-num">环节 02</span>
+              <span class="chain-step-name">项目与报价</span>
+              <span class="chain-step-now">已有项目台账与看板</span>
+              <span class="chain-step-gap">断点：缺推进门禁与标准算价明细表</span>
+            </div>
+            <div class="chain-step">
+              <span class="chain-step-num">环节 03</span>
+              <span class="chain-step-name">合同与审批</span>
+              <span class="chain-step-now">已有审批中心与合同页</span>
+              <span class="chain-step-gap">断点：缺批量审批、撤回催办与精准退回</span>
+            </div>
+            <div class="chain-step">
+              <span class="chain-step-num">环节 04</span>
+              <span class="chain-step-name">发退货与收款</span>
+              <span class="chain-step-now">已有独立单据列表</span>
+              <span class="chain-step-gap">断点：合同、出入库与开票回款未自动核销</span>
+            </div>
+            <div class="chain-step">
+              <span class="chain-step-num">环节 05</span>
+              <span class="chain-step-name">交付与维保</span>
+              <span class="chain-step-now">已有总览与工单列表</span>
+              <span class="chain-step-gap">断点：缺阶段验收清单卡控与健康度下钻</span>
+            </div>
+            <div class="chain-step">
+              <span class="chain-step-num">环节 06</span>
+              <span class="chain-step-name">续费与看经营</span>
+              <span class="chain-step-now">已有 5 大经营分析页</span>
+              <span class="chain-step-gap">断点：续费缺分层盯防；2 处报表口径错配</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 筛选条 -->
+      <div class="filter-bar">
+        <div class="filter-left">
+          <div class="pill-group" id="typePills" role="group" aria-label="按管理决策分级筛选">
+            <button type="button" class="pill-btn active" data-type="ALL">全部业务项 (20)</button>
+            <button type="button" class="pill-btn" data-type="MUST">优先补齐 · 业务刚需 (11)</button>
+            <button type="button" class="pill-btn" data-type="ALIGN">口径对齐 · 深化纠偏 (5)</button>
+            <button type="button" class="pill-btn" data-type="DECIDE">老板拍板 · 定去留 (4)</button>
+          </div>
+          <select class="filter-select" id="modSelect" aria-label="按业务板块筛选">
+            <option value="ALL">全部 8 大业务板块</option>
+            <option value="workflow">01 流程审批与日常协同 (3)</option>
+            <option value="customer">02 客户档案与渠道线 (3)</option>
+            <option value="sales">03 销售过程与赢单管控 (3)</option>
+            <option value="commerce">04 商务合同与业财回款 (3)</option>
+            <option value="delivery">05 项目交付与售后服务 (3)</option>
+            <option value="operation">06 存量经营与续费增长 (2)</option>
+            <option value="portal">07 四大岗位个人工作台 (1)</option>
+            <option value="bi">08 经营分析与目标考核 (2)</option>
+          </select>
+        </div>
+        <div class="filter-count" id="filterCount">当前展示 <strong>20</strong> / 20 项</div>
+      </div>
+
+      <div class="empty-tip" id="emptyTip">当前筛选条件下暂无对应业务项，请调整上方筛选条件。</div>
+
+      <!-- ==================== 业务板块 01：流程审批与日常协同 ==================== -->
+      <section class="module-section" id="mod-workflow" data-mod-section="workflow">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">业务板块 01</span>
+            <h2 class="module-title">流程审批与日常协同</h2>
+            <span class="module-sub">3 项 · 提升管理层批单效率，减少沟通扯皮</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="biz-01" data-no="01" data-type="MUST" data-mod="workflow" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 01</span>
+              <h3 class="biz-title">领导批量审批、精准退回指定节点、撤回与一键催办</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-must">优先补齐</span>
+              <div class="vote-group" role="group" aria-label="业 01 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>管理层处理待办时只能一条一条点开审批；发现单据有问题想驳回时，没法指定退回给“上一步审核人”还是直接退回“发起人”；发起流程后发现填错或卡在某人手上，缺少直接撤回和一键催办能力。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">补齐后的业务管理价值</div>
+              <p>常规单据支持批量同意或转办，大幅节省老板及部门总监每天的审批时间；驳回可精准选择退回节点，并支持加签会签、暂存意见、发起人撤回与一键催办，审批流转不再卡壳。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：公司老板 · 各级审批主管 · 全员流程发起人</span>
+            <span class="value-pill">审批提效 · 杜绝流程积压</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-02" data-no="02" data-type="MUST" data-mod="workflow" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 02</span>
+              <h3 class="biz-title">领导出差委托按业务范围授权 &amp; 待阅件“二次传阅”</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-must">优先补齐</span>
+              <div class="vote-group" role="group" aria-label="业 02 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>目前流程委托功能偏简略，难以按流程分类精确圈定委托权限；领导收到知会或抄送单据后，看完无法直接顺手“二次传阅”给下属跟进落实，只能截图发聊天软件。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">补齐后的业务管理价值</div>
+              <p>领导出差休假可精准设定“仅委托日常请假/报销，大额合同仍由本人把关”，既不耽误业务又不放失权风险；知会单据支持一键二次传阅并留痕，确保事事有交代。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：公司高管 · 部门负责人</span>
+            <span class="value-pill">权责清晰 · 沟通闭环留痕</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-03" data-no="03" data-type="MUST" data-mod="workflow" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 03</span>
+              <h3 class="biz-title">工作日报四色考勤、周报批复与业务跟进自动同步</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-must">优先补齐</span>
+              <div class="vote-group" role="group" aria-label="业 03 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>工作日报页缺少直观的“未填报次数统计”和主管周报点评批复闭环；业务员在日报或跟进记录里写的拜访动态，目前不会自动沉淀到对应客户、商机或交付项目档案下，导致员工两头重复录入。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">补齐后的业务管理价值</div>
+              <p>部门主管一眼看清团队谁按时填了日报、谁长期漏填，直接在线批复指导；业务跟进记录录入一次即可自动同步到客户/项目/合同档案，既减轻销售负担，又把客户沟通资产留在公司。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：一线销售/交付团队 · 业务主管</span>
+            <span class="value-pill">减负增效 · 沉淀客户资产</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 业务板块 02：客户档案与渠道业务线 ==================== -->
+      <section class="module-section" id="mod-customer" data-mod-section="customer">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">业务板块 02</span>
+            <h2 class="module-title">客户、基础档案与渠道业务线</h2>
+            <span class="module-sub">3 项 · 含渠道体系去留核心拍板题</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="biz-04" data-no="04" data-type="DECIDE" data-mod="customer" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 04</span>
+              <h3 class="biz-title">【核心决策】渠道代理商整条业务线（档案、经营与渠道看板）是否保留？</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-decide">老板拍板</span>
+              <div class="vote-group" role="group" aria-label="业 04 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">历史资料与现行系统差距</div>
+              <p>旧业务资料里，公司采用“渠道分销 + 直签客户”双轨经营，包含完整的渠道档案、超期未跟进红黄提醒、渠道负责人交接、渠道准入申请、渠道业绩目标及 13 张渠道分析报表。但现行系统中整条渠道线均未建设。</p>
+            </div>
+            <div class="biz-col warn">
+              <div class="biz-col-head">请老板按当下经营模式拍板</div>
+              <p><strong>如果公司目前仍靠代理商/渠道伙伴贡献主要业绩：</strong>需将其列为重点立项补齐；<strong>如果现已转为纯直签大客户模式：</strong>建议直接明确裁撤，避免投入大量研发精力建设用不上的空模块。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">决策影响：渠道部 / 销售部 / 整体研发预算占比最大项</span>
+            <span class="value-pill decide">决定整体业务投入方向</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-05" data-no="05" data-type="MUST" data-mod="customer" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 05</span>
+              <h3 class="biz-title">客户 360° 全景档案（一页看清客户项目、合同、开票与已购资产）</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-must">优先补齐</span>
+              <div class="vote-group" role="group" aria-label="业 05 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>目前在客户档案里点开一家客户，只能看到基础工商信息；想了解这家客户签过多少合同、还欠多少钱、买过哪些设备、跟谁对接、上次拜访说了什么，必须来回切换四五个不同菜单自己拼凑。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">补齐后的业务管理价值</div>
+              <p>升级为客户 360° 全景页：点开任意客户即可一屏串联查看联系人、开票抬头、历年商机与项目、在履约合同与欠款、已购设备台账及全部跟进记录。老板见客户前 1 分钟就能摸清全部家底，员工离职交接也一目了然。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：老板拜访客户 · 销售交接 · 大客户经营</span>
+            <span class="value-pill">防止客户资产随人员离职流失</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-06" data-no="06" data-type="ALIGN" data-mod="customer" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 06</span>
+              <h3 class="biz-title">品牌与产品库层级树规范化（支撑报价选品与产品线盈利分析）</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-align">口径对齐</span>
+              <div class="vote-group" role="group" aria-label="业 06 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>目前品牌结构仅做成了平铺清单，缺少“品牌 → 产品大类 → 具体型号”的层级树关系；销售在不同单据里容易手工填写五花八门的产品简称，导致年底统计各产品线销售额和毛利时对不上数。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">对齐后的业务管理价值</div>
+              <p>按公司最新主营产品目录建立规范树形产品库，报价、合同与出入库统一从产品库勾选，确保老板在经营分析里看到的“各产品线营收、毛利与战略产品占比”准确无水分。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：产品运营 · 商务报价 · 经营财务分析</span>
+            <span class="value-pill">源头规范，报表算得准</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 业务板块 03：销售过程管理与赢单管控 ==================== -->
+      <section class="module-section" id="mod-sales" data-mod-section="sales">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">业务板块 03</span>
+            <h2 class="module-title">销售过程管理与赢单管控</h2>
+            <span class="module-sub">3 项 · 管住商机真实性、管住报价毛利底线</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="biz-07" data-no="07" data-type="MUST" data-mod="sales" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 07</span>
+              <h3 class="biz-title">销售项目“七步法”刚性推进门禁与五要素赢单/丢单复盘</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-must">优先补齐</span>
+              <div class="vote-group" role="group" aria-label="业 07 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>目前销售项目阶段可以随意下拉修改，没有关键节点把关（比如还没做方案评估、没批价格就直接标成“即将签单”）；项目丢单或赢单缺少规范复盘维度，老板看不到商机漏斗里的真实水分。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">补齐后的业务管理价值</div>
+              <p>引入符合公司销售打法的阶段门禁（关键步骤未达标或未过价审不得越级推进）与五要素赢率评估，帮助管理层精准识别“虚假高估单”和“长期停滞单”，把销售支持资源集中投向真能签下来的大单。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：销售总监 · 公司管理层（挤干业绩预测水分）</span>
+            <span class="value-pill">提升赢单率 · 业绩预测更靠谱</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-08" data-no="08" data-type="MUST" data-mod="sales" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 08</span>
+              <h3 class="biz-title">统一标准产品算价明细表（串联项目报价、价格审批与合同签约）</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-must">优先补齐</span>
+              <div class="vote-group" role="group" aria-label="业 08 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>目前项目立项、价格审批与销售合同之间的设备报价清单偏简略且各自独立，报价算毛利还要线下用 Excel 算完再手动抄总价进系统，既容易抄错数，也难以监控业务员是否暗中突破毛利底线。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">补齐后的业务管理价值</div>
+              <p>全流程统一采用标准产品设备算价表，自动带出成本、折扣、税率与毛利率；价格审批通过后的清单自动流转到销售合同与采购合同，彻底堵住“审批一个价、签约变了价”的利润漏洞。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：老板利润把关 · 商务核算 · 销售报价</span>
+            <span class="value-pill">守住毛利红线 · 杜绝报价错漏</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-09" data-no="09" data-type="ALIGN" data-mod="sales" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 09</span>
+              <h3 class="biz-title">完善销售例会三大看板（折扣分布、部门→个人下钻、个人预警榜）</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-align">口径对齐</span>
+              <div class="vote-group" role="group" aria-label="业 09 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>现有价格审批总览缺少折扣/毛利分布概览，目标进度看板还不能从部门一键点进每个销售的明细，预警列表尚未按销售个人汇总超期项目数，开周会仍需助理额外导出做 PPT。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">对齐后的业务管理价值</div>
+              <p>把周例会常看的“各部门/个人目标达成”“行业与产品商机分布”“个人超期停滞项目红黑榜”直接做到看板里，管理层开销售周会直接投屏点单追责，不再让团队加班做汇报表格。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：销售管理层 · 运营助理</span>
+            <span class="value-pill">开会直接看系统 · 追责到人</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 业务板块 04：商务合同、借测与业财回款 ==================== -->
+      <section class="module-section" id="mod-commerce" data-mod-section="commerce">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">业务板块 04</span>
+            <h2 class="module-title">商务合同、借测与业财回款闭环</h2>
+            <span class="module-sub">3 项 · 紧盯现金流，把钱、货、票三本账轧平</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="biz-10" data-no="10" data-type="MUST" data-mod="commerce" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 10</span>
+              <h3 class="biz-title">销售/采购合同全景履约台账与 7 天临期/超期应收应付预警</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-must">优先补齐</span>
+              <div class="vote-group" role="group" aria-label="业 10 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>目前销售合同和采购合同总览以静态列表为主，缺少专门的“账期视角”与醒目的临期/逾期资金预警，点进单份合同也无法一屏看全对应发了多少货、开了多少票、收了多少钱、实际毛利剩多少。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">补齐后的业务管理价值</div>
+              <p>合同总览增加“合同总览 + 账期预警”双视图，把未来 7 天到期应收、已超期未回款合同直接标红置顶并挂到责任销售名下；单份合同打通签约、交付、开票、回款、采购付款全账本，牢牢管住公司现金流。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：老板抓现金流 · 财务催款 · 商务经理</span>
+            <span class="value-pill">加速回款 · 降低坏账风险</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-11" data-no="11" data-type="DECIDE" data-mod="commerce" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 11</span>
+              <h3 class="biz-title">【需确认】销售/采购样机借测全流程（超期利息核算与退还定损）</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-decide">老板拍板</span>
+              <div class="vote-group" role="group" aria-label="业 11 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">历史资料与现行系统差距</div>
+              <p>旧业务体系里对客户借测、厂家借测管得很细，包含设备外借出库、超期未还计收资金占用利息、归还验货定损赔付等全套单据；现行系统仅有基础的借货台账展示。</p>
+            </div>
+            <div class="biz-col warn">
+              <div class="biz-col-head">请老板按当下经营模式拍板</div>
+              <p><strong>如果公司目前仍有大量高价值硬件样机外借测试且存在难追回痛点：</strong>建议补齐借测到期预警与退还验货闭环；<strong>如果当前以软件/服务为主、借货极少：</strong>保留简单审批登记即可，不必花工期做复杂计息逻辑。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">决策影响：商务部 · 库房资产管理 · 售前借机</span>
+            <span class="value-pill decide">按样机外借频次决定深浅</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-12" data-no="12" data-type="MUST" data-mod="commerce" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 12</span>
+              <h3 class="biz-title">出入库、库存台账与财务开票/回款/付款 6 大核销联动</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-must">优先补齐</span>
+              <div class="vote-group" role="group" aria-label="业 12 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>目前入库单、出库单、开票、回款、付款等单据各自独立记账，不会自动反推回合同履约进度，商务和财务月底对账时还要逐张合同人工核对“有没有超发、超开票或漏收款”。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">补齐后的业务管理价值</div>
+              <p>建立业财自动核销规则：每出一批货、开一张票、收一笔款，自动扣减合同余额并更新未收/未付金额，超额开票或超额付款自动拦截，让业务账和财务账实时严丝合缝。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：财务部 · 商务与库管 · 公司经营核算</span>
+            <span class="value-pill">业财一本账 · 月底对账减半</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 业务板块 05：项目交付与售后服务 ==================== -->
+      <section class="module-section" id="mod-delivery" data-mod-section="delivery">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">业务板块 05</span>
+            <h2 class="module-title">项目交付、测试与售后服务</h2>
+            <span class="module-sub">3 项 · 把好验收交付关，保障尾款顺利回笼</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="biz-13" data-no="13" data-type="MUST" data-mod="delivery" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 13</span>
+              <h3 class="biz-title">项目交付与测试分阶段核对清单（没验收签字不结项）</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-must">优先补齐</span>
+              <div class="vote-group" role="group" aria-label="业 13 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>目前交付项目和测试项目只是改一个进度条或状态文字，没有分阶段必交材料清单（如开工单、到货签收单、安装报告、培训记录、客户终验报告），容易出现“系统里显示交付完了，但财务催尾款时发现缺客户验收单”。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">补齐后的业务管理价值</div>
+              <p>按交付标准拆分为清晰阶段核对表，关键验收文档未上传齐备不得流转结项；交付完成自动同步提醒商务和财务发起尾款开票与催收，真正打通“交付好 → 收钱快”的正循环。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：交付部经理 · 财务尾款回收 · 客户满意度</span>
+            <span class="value-pill">交付文档齐全 · 尾款回笼不扯皮</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-14" data-no="14" data-type="DECIDE" data-mod="delivery" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 14</span>
+              <h3 class="biz-title">【需确认】400 售后“输设备号查合同”与客户外部扫码评价积分</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-decide">老板拍板</span>
+              <div class="vote-group" role="group" aria-label="业 14 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">历史资料与现行系统差距</div>
+              <p>旧售后方案支持客服输入设备序列号一键反查对应合同和是否过保，并在服务结束后把评价链接发给客户打分，自动折算工程师正负绩效积分；目前系统仅有普通内部工单登记。</p>
+            </div>
+            <div class="biz-col warn">
+              <div class="biz-col-head">请老板按当下经营模式拍板</div>
+              <p><strong>如果公司目前设有 400 硬件维保且希望把客户好评率挂钩售后绩效：</strong>建议分步补齐；<strong>如果现在多为项目制驻场交付、不走 400 散单积分考核：</strong>保留基础售后记录和巡检提醒即可，无需重投入。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">决策影响：售后服务部 · 维保过保续费转化</span>
+            <span class="value-pill decide">视当前售后团队考核模式定</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-15" data-no="15" data-type="ALIGN" data-mod="delivery" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 15</span>
+              <h3 class="biz-title">交付服务月度总览与客户健康度点击穿透</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-align">口径对齐</span>
+              <div class="vote-group" role="group" aria-label="业 15 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>现有交付服务分析页图表以汇总展示为主，尚未按“交付 / 测试 / 售后”三大板块拆出独立的月度完成矩阵，点击异常红灯指标也不能直接钻取到具体延期项目或投诉工单。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">对齐后的业务管理价值</div>
+              <p>让交付负责人按月一眼看清三线工作量、延期率与重点客户服务健康度，点一下预警数字就能看到具体卡在哪个工程师手里，及时介入化解客户风险。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：交付与客服管理层</span>
+            <span class="value-pill">交付风险早发现、早介入</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 业务板块 06：存量经营与续费增长 ==================== -->
+      <section class="module-section" id="mod-operation" data-mod-section="operation">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">业务板块 06</span>
+            <h2 class="module-title">存量客户经营与续费增长</h2>
+            <span class="module-sub">2 项 · 稳住老客户续约利润基本盘，挖出二期增购</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="biz-16" data-no="16" data-type="MUST" data-mod="operation" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 16</span>
+              <h3 class="biz-title">续费项目分级盯防（必签/可控/参与）与赢单防虚报规则</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-must">优先补齐</span>
+              <div class="vote-group" role="group" aria-label="业 16 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>老客户维保/订阅续费往往是公司毛利最高、最稳的盘子，但目前续费页只是普通列表，缺少按“必签 / 可控 / 参与”三档分层盯防、到期前交叉梳理清单以及严格的续费赢单核定规则。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">补齐后的业务管理价值</div>
+              <p>提前 3–6 个月把即将到期的老客户自动拉出梳理清单，按把握度分三组盯防；固化续费检查项并明确“只补了一小部分配件不计入整单续费成功”，守住续费率、杜绝业绩虚报。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：公司老板 · 客户成功与老客运营团队</span>
+            <span class="value-pill">稳住高毛利续费基本盘</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-17" data-no="17" data-type="ALIGN" data-mod="operation" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 17</span>
+              <h3 class="biz-title">客户经营商机孵化与按已购产品批量派单转线索</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-align">口径对齐</span>
+              <div class="vote-group" role="group" aria-label="业 17 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>目前“客户经营”和“产品经营”总览还停留在看统计阶段，发现老客户有新需求或某款老产品适合集体升级换代时，缺少一键转给销售跟进或批量分派巡检工单的联动动作。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">对齐后的业务管理价值</div>
+              <p>在服务老客户时确认有新商机，一键自动生成销售线索不遗漏；支持按在用产品筛选老客户批量发起升级关怀或回访任务，把存量客户变成持续复购的增长引擎。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：产品运营 · 销售二期扩购转化</span>
+            <span class="value-pill">老客户挖潜增收 · 线索不流失</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 业务板块 07：四大岗位个人工作台 ==================== -->
+      <section class="module-section" id="mod-portal" data-mod-section="portal">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">业务板块 07</span>
+            <h2 class="module-title">四大一线岗位个人工作台（销售 / 售前 / 售后 / 商务）</h2>
+            <span class="module-sub">1 项 · 让每个岗位一上班就知道最紧要的 3 件事</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="biz-18" data-no="18" data-type="ALIGN" data-mod="portal" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 18</span>
+              <h3 class="biz-title">按四个核心岗位实际KPI 对齐个人工作台行动卡片与提醒</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-align">口径对齐</span>
+              <div class="vote-group" role="group" aria-label="业 18 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状</div>
+              <p>系统已建好销售、售前、售后、商务四个个人工作台，但里面的核心卡片偏向通用汇总，和各岗位每天最头疼的实战抓手（如商务最怕忘催 7 天内到期款、售后最怕漏回访重点客户）结合得还不够紧密。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">对齐后的业务管理价值</div>
+              <p>按角色精准聚焦行动项：<strong>销售</strong>盯业绩进度环与超期未跟单；<strong>售前</strong>盯待响应支持单与方案转化率；<strong>售后</strong>盯待回访客户前 5 名与巡检异常；<strong>商务</strong>盯 7 天临期/超期应收应付及单据准确率。一打开系统就知道今天优先干什么。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：销售 / 售前 / 售后 / 商务四大一线团队</span>
+            <span class="value-pill">从“人找事”变成“事推人”</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 业务板块 08：高层经营分析与目标考核 ==================== -->
+      <section class="module-section" id="mod-bi" data-mod-section="bi">
+        <div class="module-head">
+          <div class="module-head-left">
+            <span class="module-num">业务板块 08</span>
+            <h2 class="module-title">高层经营分析与年度目标考核</h2>
+            <span class="module-sub">2 项 · 老板看全局的大屏，数字绝不能跑偏</span>
+          </div>
+        </div>
+
+        <article class="biz-card" id="biz-19" data-no="19" data-type="MUST" data-mod="bi" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 19</span>
+              <h3 class="biz-title">立刻纠偏 2 处经营分析错配报表（修复“客户经营看板”与“原厂目标”）</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-must">优先补齐</span>
+              <div class="vote-group" role="group" aria-label="业 19 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">现行系统业务现状（明显口径错配）</div>
+              <p>体检发现经营分析大屏中存在两处明显文不对题的错配：①“客户经营分析”页面里竟然画成了“部门费用报销排行”，完全看不到客户分层、复购与行业贡献；②“原厂业绩目标”入口被错配成了“客户业绩目标”。</p>
+            </div>
+            <div class="biz-col value">
+              <div class="biz-col-head">纠偏后的业务管理价值</div>
+              <p>第一时间把“客户经营分析”恢复为真正的客户价值分层、复购趋势与行业贡献分析，把“产品经营分析”补齐新购/续费双视角，确保老板和高管开经营会时看到的每一张图都名副其实、辅助真实决策。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">核心受益：公司老板 · 经营分析月会与季度复盘</span>
+            <span class="value-pill">消除管理大屏错位误导</span>
+          </div>
+        </article>
+
+        <article class="biz-card" id="biz-20" data-no="20" data-type="DECIDE" data-mod="bi" data-decision="">
+          <div class="biz-head">
+            <div class="biz-head-left">
+              <span class="biz-no">业 20</span>
+              <h3 class="biz-title">【需确认】年度目标管理与绩效考核维度按今年最新制度定稿</h3>
+            </div>
+            <div class="biz-right">
+              <span class="tag tag-decide">老板拍板</span>
+              <div class="vote-group" role="group" aria-label="业 20 表决">
+                <button type="button" class="vote-btn" data-vote="approve">同意做</button>
+                <button type="button" class="vote-btn" data-vote="hold">待定</button>
+                <button type="button" class="vote-btn" data-vote="drop">不做</button>
+              </div>
+            </div>
+          </div>
+          <div class="biz-body">
+            <div class="biz-col now">
+              <div class="biz-col-head">历史资料与现行系统差距</div>
+              <p>旧业务资料里的目标考核体系包括：销售业绩目标、原厂任务目标、战略产品目标、渠道业绩目标，以及连续三年的业绩折算比例规则。由于资料年代较早，可能与公司最新一年的考核重点已有差异。</p>
+            </div>
+            <div class="biz-col warn">
+              <div class="biz-col-head">请老板按今年考核政策拍板</div>
+              <p>建议在动手改造目标模块前，由老板和财务/销售负责人敲定<strong>今年核心考核指标</strong>（例如：签约额 vs 回款额 vs 毛利额、是否保留原厂与战略产品指标），系统直接按今年最新制度配置落地，绝不套用过时规则。</p>
+            </div>
+          </div>
+          <div class="biz-foot">
+            <span class="who-tag">决策影响：全公司年度绩效达成统计与排名口径</span>
+            <span class="value-pill decide">按今年最新制度定口径再落地</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== 分阶段业务推进节奏 ==================== -->
+      <section class="card" id="sec-stages">
+        <div class="card-head">
+          <h2 class="card-title">建议分三步推进业务升级（先拿高回报，再做方向抉择）</h2>
+          <span class="tag tag-must">小步快跑 · 每一步都直接产生经营回报</span>
+        </div>
+        <div class="card-body">
+          <div class="stage-grid">
+            <div class="stage-card s1">
+              <h3>第一步：补齐“管钱、管单、批单”刚需</h3>
+              <div class="stage-sub">聚焦 11 项高价值业务刚需（回报最直接）</div>
+              <ul class="stage-list">
+                <li><strong>管住钱与利润：</strong>标准报价算价、合同账期临期预警、出入库与开票回款自动核销。</li>
+                <li><strong>管住业绩与续费：</strong>销售七步法门禁、客户 360° 全景档案、老客续费分级盯防、交付验收把关。</li>
+                <li><strong>批单提效与纠偏：</strong>批量审批/撤回催办、日报跟进自动联动、立刻修复 2 处错配经营报表。</li>
+              </ul>
+            </div>
+
+            <div class="stage-card s2">
+              <h3>第二步：按今年现行口径深化看板与工作台</h3>
+              <div class="stage-sub">聚焦 5 项口径对齐项（让开会和一线更顺手）</div>
+              <ul class="stage-list">
+                <li>规范品牌与产品树形目录，统一全站统计源头。</li>
+                <li>完善销售周会三大看板、交付服务健康度穿透与老客商机批量转单。</li>
+                <li>对齐销售/售前/售后/商务四大个人工作台的每日行动重点。</li>
+              </ul>
+            </div>
+
+            <div class="stage-card s3">
+              <h3>第三步：按老板拍板结果，定点落位旧业务线</h3>
+              <div class="stage-sub">4 个方向选择题（做就做精，不做直接省预算）</div>
+              <ul class="stage-list">
+                <li>确认渠道分销整条业务线是否保留；</li>
+                <li>确认样机借测计息与定损是否需要深入；</li>
+                <li>确认 400 售后设备反查与扫码评分考核是否启用；</li>
+                <li>按最新年度绩效制度定稿目标考核口径。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 底部会议决议悬浮条 -->
+  <div class="dock" role="region" aria-label="业务规划会议决议汇总栏">
+    <div class="dock-text">
+      <span>同意做 <span class="c-ok" id="cntApprove">0</span></span>
+      <span>·</span>
+      <span>待定 <span class="c-hold" id="cntHold">0</span></span>
+      <span>·</span>
+      <span>不做/砍掉 <span class="c-drop" id="cntDrop">0</span></span>
+    </div>
+    <div class="dock-btns">
+      <button type="button" class="dock-btn" id="btnResetVotes">重置表决</button>
+      <button type="button" class="dock-btn dock-btn-primary" id="btnCopyMinutes">复制会议决议清单</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'oa_business_roadmap_votes_v1';
+      const cards = Array.from(document.querySelectorAll('.biz-card'));
+      const sections = Array.from(document.querySelectorAll('.module-section'));
+      const typeBtns = Array.from(document.querySelectorAll('#typePills .pill-btn'));
+      const modSelect = document.getElementById('modSelect');
+      const filterCount = document.getElementById('filterCount');
+      const emptyTip = document.getElementById('emptyTip');
+      const cntApprove = document.getElementById('cntApprove');
+      const cntHold = document.getElementById('cntHold');
+      const cntDrop = document.getElementById('cntDrop');
+      const toastEl = document.getElementById('toast');
+
+      let activeType = 'ALL';
+      let votes = {};
+      let toastTimer = null;
+
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+        if (saved && typeof saved === 'object') votes = saved;
+      } catch (e) {}
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2400);
+      }
+
+      function syncVotes() {
+        let a = 0, h = 0, d = 0;
+        cards.forEach((card) => {
+          const no = card.dataset.no;
+          const v = votes[no] || '';
+          card.dataset.decision = v;
+          if (v === 'approve') a += 1;
+          else if (v === 'hold') h += 1;
+          else if (v === 'drop') d += 1;
+
+          card.querySelectorAll('.vote-btn').forEach((btn) => {
+            btn.classList.remove('active-approve', 'active-hold', 'active-drop');
+            if (btn.dataset.vote === v && v) {
+              btn.classList.add('active-' + v);
+            }
+          });
+        });
+
+        cntApprove.textContent = String(a);
+        cntHold.textContent = String(h);
+        cntDrop.textContent = String(d);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(votes));
+        } catch (e) {}
+      }
+
+      function applyFilter() {
+        const mod = modSelect.value;
+        let visible = 0;
+        cards.forEach((card) => {
+          const okType = activeType === 'ALL' || card.dataset.type === activeType;
+          const okMod = mod === 'ALL' || card.dataset.mod === mod;
+          const show = okType && okMod;
+          card.classList.toggle('hidden', !show);
+          if (show) visible += 1;
+        });
+
+        sections.forEach((sec) => {
+          const hasAny = sec.querySelector('.biz-card:not(.hidden)') !== null;
+          sec.style.display = hasAny ? '' : 'none';
+        });
+
+        filterCount.innerHTML = '当前展示 <strong>' + visible + '</strong> / ' + cards.length + ' 项';
+        emptyTip.classList.toggle('show', visible === 0);
+      }
+
+      typeBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeType = btn.dataset.type || 'ALL';
+          typeBtns.forEach((b) => b.classList.toggle('active', b === btn));
+          applyFilter();
+        });
+      });
+
+      modSelect.addEventListener('change', applyFilter);
+
+      cards.forEach((card) => {
+        const no = card.dataset.no;
+        card.querySelectorAll('.vote-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const val = btn.dataset.vote;
+            if (votes[no] === val) delete votes[no];
+            else votes[no] = val;
+            syncVotes();
+          });
+        });
+      });
+
+      document.getElementById('btnPresetMust').addEventListener('click', () => {
+        cards.forEach((c) => {
+          if (c.dataset.type === 'MUST') votes[c.dataset.no] = 'approve';
+        });
+        syncVotes();
+        showToast('已将 11 项高价值业务刚需标记为「同意做」');
+      });
+
+      document.getElementById('btnResetVotes').addEventListener('click', () => {
+        votes = {};
+        syncVotes();
+        showToast('已重置全部表决状态');
+      });
+
+      document.getElementById('btnCopyMinutes').addEventListener('click', async () => {
+        const listBy = (state) =>
+          cards
+            .filter((c) => votes[c.dataset.no] === state)
+            .map((c) => '- 业 ' + c.dataset.no + '：' + (c.querySelector('.biz-title')?.textContent?.trim() || ''));
+
+        const approved = listBy('approve');
+        const held = listBy('hold');
+        const dropped = listBy('drop');
+
+        if (!approved.length && !held.length && !dropped.length) {
+          showToast('请先在各业务项右上角点击「同意做 / 待定 / 不做」进行表决');
+          return;
+        }
+
+        const parts = ['【OA 系统业务能力规划 · 管理层决议纪要】'];
+        if (approved.length) parts.push('\n一、同意立项推进（' + approved.length + ' 项）：\n' + approved.join('\n'));
+        if (held.length) parts.push('\n二、暂缓待定/进一步调研（' + held.length + ' 项）：\n' + held.join('\n'));
+        if (dropped.length) parts.push('\n三、明确不做/裁撤（' + dropped.length + ' 项）：\n' + dropped.join('\n'));
+        const text = parts.join('\n');
+
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('已复制业务会议决议纪要到剪贴板');
+        } catch (e) {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showToast('已复制业务会议决议纪要到剪贴板');
+        }
+      });
+
+      const navLinks = Array.from(document.querySelectorAll('.sidebar .side-link'));
+      const targets = navLinks
+        .map((a) => ({ link: a, el: document.querySelector(a.getAttribute('href')) }))
+        .filter((item) => item.el);
+
+      if ('IntersectionObserver' in window && targets.length) {
+        const io = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (entry.isIntersecting) {
+                const match = targets.find((t) => t.el === entry.target);
+                if (match) {
+                  navLinks.forEach((l) => l.classList.remove('active'));
+                  match.link.classList.add('active');
+                }
+              }
+            });
+          },
+          { rootMargin: '-18% 0px -68% 0px', threshold: 0 }
+        );
+        targets.forEach((t) => io.observe(t.el));
+      }
+
+      syncVotes();
+      applyFilter();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,583 @@
+{
+  "appCode": "target",
+  "schemaCode": "lx_client_target",
+  "name": "客户业绩目标",
+  "dataTitleRule": "[创建人][创建时间]",
+  "fieldCount": 37,
+  "subTableCount": 4,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "newTarget",
+      "name": "新购目标(W)",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "renewTarget",
+      "name": "续费目标(W)",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "yearTarget",
+      "name": "年目标(W)",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "draftStaff",
+      "name": "拟定人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "staff",
+      "name": "所属人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "dept",
+      "name": "所属部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "year",
+      "name": "年度",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "type",
+      "name": "目标类型",
+      "dataType": "下拉单选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "secureTotal",
+      "name": "大安全",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "cloudTotal",
+      "name": "大云",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "mssTotal",
+      "name": "MSS",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "edsTotal",
+      "name": "EDS",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "saseTotal",
+      "name": "SASE",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "saasTotal",
+      "name": "SaaS",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "draggingCloudTotal",
+      "name": "托管云",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "serviceTotal",
+      "name": "我司服务包",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "q1_target",
+      "name": "Q1业绩明细",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "month",
+          "name": "月份",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "renew",
+          "name": "服务续费额(W)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "monthTarget",
+          "name": "新购目标(W)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "totalMoney",
+          "name": "总计",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "visitCount",
+          "name": "拜访数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "commerceCount",
+          "name": "公关数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "empowerCount",
+          "name": "赋能数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "activityCount",
+          "name": "活动数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "projectSendCount",
+          "name": "项目管理推送数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "remark",
+          "name": "备注/总结",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "q1Target",
+      "name": "Q1新购目标(W)",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "q1RenewTarget",
+      "name": "Q1续费目标(W)",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "q2_target",
+      "name": "Q2业绩明细",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "month",
+          "name": "月份",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "renew",
+          "name": "服务续费额(W)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "monthTarget",
+          "name": "新购目标(W)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "totalMoney",
+          "name": "总计",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "visitCount",
+          "name": "拜访数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "commerceCount",
+          "name": "公关数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "empowerCount",
+          "name": "赋能数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "activityCount",
+          "name": "活动数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "projectSendCount",
+          "name": "项目管理推送数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "remark",
+          "name": "备注/总结",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "q2Target",
+      "name": "Q2新购目标(W)",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "q2RenewTarget",
+      "name": "Q2续费目标(W)",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "q3_target",
+      "name": "Q3业绩明细",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "month",
+          "name": "月份",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "renew",
+          "name": "服务续费额(W)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "monthTarget",
+          "name": "新购目标(W)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "totalMoney",
+          "name": "总计",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "visitCount",
+          "name": "拜访数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "commerceCount",
+          "name": "公关数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "empowerCount",
+          "name": "赋能数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "activityCount",
+          "name": "活动数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "projectSendCount",
+          "name": "项目管理推送数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "remark",
+          "name": "备注/总结",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "q3Target",
+      "name": "Q3新购目标(W)",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "q3RenewTarget",
+      "name": "Q3续费目标(W)",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "q4_target",
+      "name": "Q4业绩明细",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "month",
+          "name": "月份",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "renew",
+          "name": "服务续费额(W)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "monthTarget",
+          "name": "新购目标(W)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "totalMoney",
+          "name": "总计",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "visitCount",
+          "name": "拜访数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "commerceCount",
+          "name": "公关数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "empowerCount",
+          "name": "赋能数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "activityCount",
+          "name": "活动数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "projectSendCount",
+          "name": "项目管理推送数",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "remark",
+          "name": "备注/总结",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "q4Target",
+      "name": "Q4新购目标(W)",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "q4RenewTarget",
+      "name": "Q4续费目标(W)",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "targetRemark",
+      "name": "发展目标描述",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "关联客户",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [],
+    "displayColumns": [
+      "数据标题",
+      "创建人",
+      "创建时间",
+      "单据号",
+      "关联客户",
+      "年度"
+    ],
+    "sortFields": [
+      "创建时间"
+    ],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 展示字段 | 未设置 | 数据标题 | 创建人 | 创建时间 | 单据号 | 关联客户 | 年度 | 排序字段 | 未设置 | 创建时间 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改"
+  },
+  "workflow": null
+}

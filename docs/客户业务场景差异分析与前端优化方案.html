@@ -1,0 +1,2498 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>客户实际业务场景差异分析与前端优化方案 · 龙讯智算 / ECP 平台</title>
+  <style>
+    :root {
+      --bg-shell: #F3F6FA;
+      --bg-canvas: #F7F9FC;
+      --bg-card: #FFFFFF;
+      --border-light: #E2E8F0;
+      --border-strong: #CBD5E1;
+      --ink-900: #0F172A;
+      --ink-700: #334155;
+      --ink-500: #64748B;
+      --ink-400: #94A3B8;
+      --brand: #2356D8;
+      --brand-hover: #1B44B0;
+      --brand-soft: #EEF3FF;
+      --brand-border: #C7D8FE;
+      --emerald: #0F8A5F;
+      --emerald-soft: #ECFDF5;
+      --emerald-border: #A7F3D0;
+      --amber: #D97706;
+      --amber-soft: #FFFBEB;
+      --amber-border: #FDE68A;
+      --rose: #DC2626;
+      --rose-soft: #FEF2F2;
+      --rose-border: #FECACA;
+      --cyan: #0E7490;
+      --cyan-soft: #ECFEFF;
+      --indigo: #4338CA;
+      --indigo-soft: #EEF2FF;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; font-size: 14px; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg-canvas);
+      color: var(--ink-900);
+      line-height: 1.65;
+      display: flex;
+      min-height: 100vh;
+    }
+
+    /* 左侧固定目录栏 */
+    .sidebar {
+      width: 248px;
+      flex-shrink: 0;
+      background: var(--bg-shell);
+      border-right: 1px solid var(--border-light);
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      padding: 18px 14px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .brand-box {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 8px 12px;
+      border-bottom: 1px solid var(--border-light);
+    }
+    .brand-logo {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: var(--brand);
+      color: #fff;
+      font-weight: 700;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 8px rgba(35, 86, 216, 0.28);
+      flex-shrink: 0;
+    }
+    .brand-title { font-size: 13.5px; font-weight: 700; color: var(--ink-900); line-height: 1.25; }
+    .brand-sub { font-size: 11px; color: var(--ink-500); margin-top: 2px; }
+
+    .nav-group-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink-400);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 4px 10px 2px;
+    }
+    .nav-list { list-style: none; display: flex; flex-direction: column; gap: 3px; }
+    .nav-list a {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      text-decoration: none;
+      color: var(--ink-700);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 7px 10px;
+      border-radius: 8px;
+      transition: all 0.15s ease;
+      position: relative;
+    }
+    .nav-list a:hover { background: rgba(255, 255, 255, 0.85); color: var(--brand); }
+    .nav-list a.active {
+      background: #FFFFFF;
+      color: var(--brand);
+      font-weight: 600;
+      box-shadow: var(--shadow-sm);
+      border: 1px solid var(--brand-border);
+    }
+    .nav-list a.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 6px;
+      bottom: 6px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: var(--brand);
+    }
+    .nav-count {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: #E5EBF3;
+      color: var(--ink-500);
+      font-variant-numeric: tabular-nums;
+    }
+    .nav-list a.active .nav-count { background: var(--brand-soft); color: var(--brand); }
+
+    /* 主内容区 */
+    .main {
+      flex: 1;
+      min-width: 0;
+      padding: 24px 32px 64px;
+      max-width: 1440px;
+    }
+
+    /* 顶部工具头 */
+    .hero-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius);
+      padding: 22px 26px;
+      box-shadow: var(--shadow-card);
+      margin-bottom: 18px;
+      position: relative;
+      overflow: hidden;
+    }
+    .hero-card::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, #2356D8, #0F8A5F, #0E7490);
+    }
+    .hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .hero-title { font-size: 21px; font-weight: 700; color: var(--ink-900); letter-spacing: -0.01em; }
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--ink-500);
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .chip-brand { background: var(--brand-soft); color: var(--brand); border-color: var(--brand-border); }
+    .chip-emerald { background: var(--emerald-soft); color: var(--emerald); border-color: var(--emerald-border); }
+    .chip-amber { background: var(--amber-soft); color: #B45309; border-color: var(--amber-border); }
+    .chip-rose { background: var(--rose-soft); color: var(--rose); border-color: var(--rose-border); }
+    .chip-cyan { background: var(--cyan-soft); color: var(--cyan); border-color: #A5F3FC; }
+    .chip-indigo { background: var(--indigo-soft); color: var(--indigo); border-color: #C7D2FE; }
+    .chip-slate { background: #F1F5F9; color: var(--ink-700); border-color: var(--border-light); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: #fff;
+      color: var(--ink-700);
+      transition: all 0.15s;
+    }
+    .btn:hover { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+    .btn-primary { background: var(--brand); color: #fff; border-color: var(--brand); }
+    .btn-primary:hover { background: var(--brand-hover); color: #fff; }
+
+    /* 四份文档解析卡片带 */
+    .doc-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .doc-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+      box-shadow: var(--shadow-card);
+      position: relative;
+      padding-left: 18px;
+    }
+    .doc-card::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 14px;
+      bottom: 14px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: var(--brand);
+    }
+    .doc-card.emerald::before { background: var(--emerald); }
+    .doc-card.amber::before { background: var(--amber); }
+    .doc-card.cyan::before { background: var(--cyan); }
+    .doc-name { font-size: 13.5px; font-weight: 700; color: var(--ink-900); word-break: break-all; }
+    .doc-stats { font-size: 11.5px; font-weight: 600; color: var(--brand); margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .doc-card.emerald .doc-stats { color: var(--emerald); }
+    .doc-card.amber .doc-stats { color: #B45309; }
+    .doc-card.cyan .doc-stats { color: var(--cyan); }
+    .doc-desc { font-size: 12px; color: var(--ink-500); margin-top: 6px; line-height: 1.55; }
+
+    /* 指标带 */
+    .kpi-band {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+    .kpi-tile {
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow-sm);
+    }
+    .kpi-label { font-size: 12px; color: var(--ink-500); font-weight: 500; }
+    .kpi-val {
+      font-size: 24px;
+      font-weight: 700;
+      margin-top: 4px;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-900);
+    }
+    .kpi-val.rose { color: var(--rose); }
+    .kpi-val.amber { color: #B45309; }
+    .kpi-val.brand { color: var(--brand); }
+    .kpi-val.emerald { color: var(--emerald); }
+    .kpi-sub { font-size: 11px; color: var(--ink-400); margin-top: 2px; }
+
+    /* 章节区块 */
+    .section-block {
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-card);
+      margin-bottom: 22px;
+      overflow: hidden;
+    }
+    .section-header {
+      padding: 15px 22px;
+      background: #FAFBFD;
+      border-bottom: 1px solid var(--border-light);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .section-title {
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--ink-900);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .sec-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 6px;
+      background: var(--brand);
+      color: #fff;
+      font-size: 11.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .section-body { padding: 20px 22px; }
+    .section-body.no-pad { padding: 0; }
+
+    /* 战略诊断五卡 */
+    .diag-grid {
+      display: grid;
+      grid-template-columns: repeat(1, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .diag-item {
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 16px 18px;
+      background: #FCFDFE;
+      display: grid;
+      grid-template-columns: 280px 1fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    .diag-head h4 { font-size: 14px; font-weight: 700; color: var(--ink-900); margin-top: 6px; }
+    .diag-head p { font-size: 12px; color: var(--ink-500); margin-top: 4px; }
+    .diag-col {
+      font-size: 12.5px;
+      color: var(--ink-700);
+      padding: 10px 14px;
+      border-radius: 8px;
+      line-height: 1.6;
+    }
+    .diag-col.curr { background: #FFF8F8; border: 1px solid #FEE2E2; }
+    .diag-col.target { background: #F4F8FF; border: 1px solid var(--brand-border); }
+    .diag-col strong.col-tag {
+      display: block;
+      font-size: 11.5px;
+      margin-bottom: 4px;
+      color: var(--rose);
+    }
+    .diag-col.target strong.col-tag { color: var(--brand); }
+
+    /* 交互过滤工具栏 */
+    .filter-bar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius);
+      padding: 12px 18px;
+      margin-bottom: 18px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .filter-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .pill-btn {
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-light);
+      background: #F8FAFC;
+      color: var(--ink-700);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .pill-btn:hover { border-color: var(--brand-border); color: var(--brand); background: var(--brand-soft); }
+    .pill-btn.active { background: var(--brand); color: #fff; border-color: var(--brand); font-weight: 600; }
+    .search-input {
+      height: 32px;
+      width: 250px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: #F8FAFC;
+      font-size: 12.5px;
+      color: var(--ink-900);
+      outline: none;
+    }
+    .search-input:focus { border-color: var(--brand); background: #fff; box-shadow: 0 0 0 3px rgba(35, 86, 216, 0.12); }
+
+    /* 专业对比表格 */
+    .table-wrap { width: 100%; overflow-x: auto; }
+    table.cmp-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      min-width: 980px;
+    }
+    table.cmp-table thead th {
+      background: #F6F8FB;
+      color: var(--ink-500);
+      font-weight: 600;
+      font-size: 12px;
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border-light);
+      white-space: nowrap;
+    }
+    table.cmp-table tbody td {
+      padding: 13px 14px;
+      border-bottom: 1px solid #EDF2F7;
+      vertical-align: top;
+      color: var(--ink-700);
+    }
+    table.cmp-table tbody tr:hover { background: #F8FAFF; }
+    table.cmp-table tbody tr.hidden-row { display: none; }
+
+    .code-tag {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      background: #F1F5F9;
+      color: #1E293B;
+      border: 1px solid var(--border-light);
+      border-radius: 5px;
+      padding: 1px 6px;
+      margin: 1px 0;
+    }
+    .diff-list, .opt-list {
+      margin: 0;
+      padding-left: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .diff-list li strong { color: var(--ink-900); }
+    .opt-list li strong { color: var(--brand); }
+
+    /* 看板公式与详情页双栏卡片 */
+    .cards-2col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .spec-card {
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 16px 18px;
+      background: #FFFFFF;
+    }
+    .spec-card h4 {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink-900);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #EDF2F7;
+      margin-bottom: 10px;
+    }
+    .formula-box {
+      background: #F8FAFC;
+      border: 1px solid var(--border-light);
+      border-left: 3px solid var(--brand);
+      border-radius: 6px;
+      padding: 9px 12px;
+      font-size: 12px;
+      color: var(--ink-700);
+      margin: 8px 0;
+    }
+    .tab-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin: 8px 0;
+    }
+    .tab-pill {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--brand-soft);
+      color: var(--brand);
+      border: 1px solid var(--brand-border);
+      font-weight: 600;
+    }
+    .tab-pill.warn {
+      background: var(--rose-soft);
+      color: var(--rose);
+      border-color: var(--rose-border);
+    }
+
+    /* 路线图时间轴 */
+    .roadmap-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .phase-card {
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 16px;
+      background: #FCFDFE;
+      border-top: 3px solid var(--brand);
+    }
+    .phase-card.p0 { border-top-color: var(--rose); }
+    .phase-card.p1 { border-top-color: var(--amber); }
+    .phase-card.p2 { border-top-color: var(--brand); }
+    .phase-card.v2 { border-top-color: var(--emerald); }
+    .phase-card h4 { font-size: 14px; font-weight: 700; margin: 6px 0 8px; color: var(--ink-900); }
+    .phase-card ul { padding-left: 16px; font-size: 12px; color: var(--ink-700); display: flex; flex-direction: column; gap: 5px; }
+
+    .callout {
+      padding: 13px 16px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      margin-bottom: 14px;
+      border: 1px solid var(--brand-border);
+      background: var(--brand-soft);
+      color: #1E3A8A;
+    }
+    .callout.warn {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+      color: #92400E;
+    }
+
+    @media (max-width: 1180px) {
+      .doc-grid, .roadmap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .kpi-band { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .diag-item { grid-template-columns: 1fr; }
+      .cards-2col { grid-template-columns: 1fr; }
+    }
+    @media print {
+      .sidebar, .filter-bar, .no-print { display: none !important; }
+      .main { padding: 0; max-width: 100%; }
+      .section-block, .hero-card { box-shadow: none; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <!-- 左侧导航目录 -->
+  <aside class="sidebar">
+    <div class="brand-box">
+      <div class="brand-logo">ECP</div>
+      <div>
+        <div class="brand-title">业务差异与优化方案</div>
+        <div class="brand-sub">四份客户文档 × 现有前端</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="nav-group-title">全局总览</div>
+      <ul class="nav-list">
+        <li><a href="#sec-overview" class="active"><span>四源文档与核心结论</span><span class="nav-count">总览</span></a></li>
+        <li><a href="#sec-diagnosis"><span>五大战略级代差诊断</span><span class="nav-count">5项</span></a></li>
+        <li><a href="#sec-boundary"><span>V1.0 交付 vs V2.0 边界</span><span class="nav-count">划界</span></a></li>
+      </ul>
+    </div>
+
+    <div>
+      <div class="nav-group-title">逐模块不符点与优化</div>
+      <ul class="nav-list">
+        <li><a href="#mod-global"><span>01 全局壳层与通用台账</span><span class="nav-count">6组</span></a></li>
+        <li><a href="#mod-workflow"><span>02 流程中心 (8视图+审批)</span><span class="nav-count">7组</span></a></li>
+        <li><a href="#mod-synergy"><span>03 协同办公与四大看板</span><span class="nav-count">10组</span></a></li>
+        <li><a href="#mod-basics"><span>04 基础档案 (渠道缺失)</span><span class="nav-count">7组</span></a></li>
+        <li><a href="#mod-sales"><span>05 销售管理与七步法</span><span class="nav-count">7组</span></a></li>
+        <li><a href="#mod-commerce"><span>06 商务管理与业财核销</span><span class="nav-count">7组</span></a></li>
+        <li><a href="#mod-consign"><span>07 交付管理与SN反查</span><span class="nav-count">5组</span></a></li>
+        <li><a href="#mod-operation"><span>08 经营管理与续费梳理</span><span class="nav-count">6组</span></a></li>
+        <li><a href="#mod-target-bi"><span>09 目标管理与经营分析BI</span><span class="nav-count">6组</span></a></li>
+        <li><a href="#mod-system-xmind"><span>10 业务表单与XMind底座</span><span class="nav-count">5组</span></a></li>
+      </ul>
+    </div>
+
+    <div>
+      <div class="nav-group-title">专项重构蓝图</div>
+      <ul class="nav-list">
+        <li><a href="#sec-detail-hubs"><span>八大超重度详情工作台</span><span class="nav-count">8页</span></a></li>
+        <li><a href="#sec-kanban-formulas"><span>看板取数公式与下钻规范</span><span class="nav-count">BI</span></a></li>
+        <li><a href="#sec-form-linkage"><span>28列算价子表与跨表返写</span><span class="nav-count">联动</span></a></li>
+        <li><a href="#sec-roadmap"><span>分阶段优化实施路线图</span><span class="nav-count">P0-P3</span></a></li>
+      </ul>
+    </div>
+  </aside>
+
+  <!-- 右侧主报告 -->
+  <main class="main">
+    <!-- 顶部摘要卡片 -->
+    <section class="hero-card" id="sec-overview">
+      <div class="hero-top">
+        <div>
+          <h1 class="hero-title">龙讯智算（ECP）客户实际业务场景差异分析与前端优化方案</h1>
+          <div class="hero-meta">
+            <span class="chip chip-brand">基准文档：docs/ 下 4 份客户原厂业务资料</span>
+            <span class="chip chip-slate">比对代码：zhonganoa 前端 React + TS 现有全部路由与组件</span>
+            <span class="chip chip-emerald">UI 约束：严格遵循项目 AGENTS.md 商务蓝铂与零顶栏横幅规范</span>
+          </div>
+        </div>
+        <div class="no-print" style="display:flex;gap:8px;">
+          <button class="btn" onclick="resetAllFilters()">重置筛选</button>
+          <button class="btn btn-primary" onclick="window.print()">打印 / 导出 PDF</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 四份输入源解析概览 -->
+    <section class="doc-grid">
+      <div class="doc-card">
+        <div class="doc-name">1. ECP用户操作手册.docx</div>
+        <div class="doc-stats">150 MB · 485 张实机截图 · 14 章 725 节</div>
+        <div class="doc-desc">客户真实运行态《龙讯智算数字化管理平台》全操作手册，完整定义了 10 大业务模块、89+ 子页面、多页签详情工作台、阶段推进门禁与导入/导出/批量改拥有者等交互细节。</div>
+      </div>
+      <div class="doc-card emerald">
+        <div class="doc-name">2. 系统表单整理.docx</div>
+        <div class="doc-stats">153 KB · 7 大业务域 · 37 张主子表单</div>
+        <div class="doc-desc">客户核心业务数据字典，详列每张表单的基础字段、枚举值、企查查映射、28 列产品设备算价清单、以及「项目→价格审批→销售合同→采购→出入库→核销→续费」双向带入与返写规则。</div>
+      </div>
+      <div class="doc-card amber">
+        <div class="doc-name">3. 看板设计.xlsx</div>
+        <div class="doc-stats">2.88 MB · 16 个工作表 · 16 张原型/截图</div>
+        <div class="doc-desc">完整定义了企业门户、销售/售前/售后/商务四大个人看板、项目管理三看板、企业经营三看板（客户/产品/渠道）的精确取数公式、被除数为 0 置 1 规则、排序逻辑及 V2.0（360 画像/驾驶舱）边界。</div>
+      </div>
+      <div class="doc-card cyan">
+        <div class="doc-name">4. 系统架构表单关系图.xmind</div>
+        <div class="doc-stats">12.5 KB · 10 大底层域 · 55 张核心表 (1,169 节点)</div>
+        <div class="doc-desc">系统底层架构模型（组织兼职、流程 Token 撤回/回退、加签审批、跨表数据规则触发、按钮与字段级权限、单据流水号重置、定时任务 Cron 快照、表单到期提醒、催办与钉钉推送队列）。</div>
+      </div>
+    </section>
+
+    <!-- 核心量化指标带 -->
+    <section class="kpi-band">
+      <div class="kpi-tile">
+        <div class="kpi-label">识别核心差异与优化项</div>
+        <div class="kpi-val brand">139 项</div>
+        <div class="kpi-sub">覆盖全部 11 个应用域与管理后台</div>
+      </div>
+      <div class="kpi-tile">
+        <div class="kpi-label">整页缺失的关键业务页面</div>
+        <div class="kpi-val rose">9 个</div>
+        <div class="kpi-sub">渠道档案/申请/分析/经营/目标/BI、价格审批表、项目变更等</div>
+      </div>
+      <div class="kpi-tile">
+        <div class="kpi-label">需升级的多页签详情工作台</div>
+        <div class="kpi-val amber">8 类</div>
+        <div class="kpi-sub">单据最高含 11 个关联子页签 + 阶段门禁 + 右侧三态动态</div>
+      </div>
+      <div class="kpi-tile">
+        <div class="kpi-label">计算口径/图表不符的看板</div>
+        <div class="kpi-val brand">13 个</div>
+        <div class="kpi-sub">4大岗位看板 + 门户 + 日报 + 销售3看板 + 经营分析4看板</div>
+      </div>
+      <div class="kpi-tile">
+        <div class="kpi-label">明确划归 V2.0 暂缓建设项</div>
+        <div class="kpi-val emerald">7 项</div>
+        <div class="kpi-sub">门户打卡、CEO企业驾驶舱、客户/渠道/销售/售前/售后 360</div>
+      </div>
+    </section>
+
+    <!-- 第一部分：五大战略级诊断 -->
+    <section class="section-block" id="sec-diagnosis">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">PART 01</span>五大战略级核心诊断（为什么现有前端与客户实际业务存在代差）</div>
+        <span class="chip chip-rose">架构设计首要对齐项</span>
+      </div>
+      <div class="section-body">
+        <div class="diag-grid">
+          <div class="diag-item">
+            <div class="diag-head">
+              <span class="chip chip-rose">P0 · 商业模式主线缺失</span>
+              <h4>1. 渠道生态（分销 + 直签双轨）整条业务主线缺失</h4>
+              <p>客户是典型的 ICT / 网络安全（华为、深信服、IPG 等）总代与增值分销服务商，「渠道伙伴」与「最终客户」是双核心主数据。</p>
+            </div>
+            <div class="diag-col curr">
+              <strong class="col-tag">现有前端实现现状</strong>
+              按「纯直签 ToB 客户 CRM」构建：无任何渠道页面；目标管理做成了「客户业绩目标」；经营分析只有 5 页（无渠道分析）；所有项目、价格审批、合同、借测、续费、工单均无渠道/渠道联系人/渠道等级/背靠背账期字段。
+            </div>
+            <div class="diag-col target">
+              <strong class="col-tag">客户实际业务场景与优化方向</strong>
+              补齐<strong>渠道档案（含7/15/30天拜访超时蓝橙红色标与工作交接）、渠道申请、渠道分析、渠道经营列表（一键生成经营汇报发邮件）、渠道业绩目标、渠道经营业务分析（13图大屏）、渠道档案留痕</strong>，并在全链路单据打通「分销/直签」「自产/过单」「13级渠道等级」与「渠道/厂家双账期」。
+            </div>
+          </div>
+
+          <div class="diag-item">
+            <div class="diag-head">
+              <span class="chip chip-rose">P0 · 详情工作台降维过度</span>
+              <h4>2. 超重度「多页签业财联动详情页 + 刚性阶段门禁」被简化为单层小抽屉</h4>
+              <p>手册与表单整理显示，客户日常 80% 的协同推进发生在单据详情页的阶段器与关联单据页签内。</p>
+            </div>
+            <div class="diag-col curr">
+              <strong class="col-tag">现有前端实现现状</strong>
+              点击客户、项目、合同、借测、交付、测试、400、续费单据，仅弹出一个 4~8 个只读字段 + 备注框的极简侧滑抽屉（<code>OverviewHubPage</code> / <code>SmartDataPage</code>）；项目阶段可随意下拉跳步，无任何前置校验。
+            </div>
+            <div class="diag-col target">
+              <strong class="col-tag">客户实际业务场景与优化方向</strong>
+              构建标准<strong>全宽/宽幅详情工作台（Detail Hub）</strong>：① 顶部核心摘要与动作栏（派单/转线索/升级原厂/下发采购/电子盖章/关注）；② 可折叠数据简报或<strong>带刚性校验门禁的阶段推进条</strong>（如七步法必做检查点+跟进、签约前必过价格审批、选型报价跳至中标）；③ <strong>6~11 个联动业务子页签</strong>（直接原地新建核销/采购/出入库/开票/退还）；④ 右侧<strong>流程 / 新增留痕 / 操作动态</strong>三合一面板。
+            </div>
+          </div>
+
+          <div class="diag-item">
+            <div class="diag-head">
+              <span class="chip chip-amber">P1 · 看板口径与交互失真</span>
+              <h4>3. 看板指标定义、计算公式及「悬浮看明细 + 点击下钻」与设计表不符</h4>
+              <p>《看板设计.xlsx》对每张看板解决的业务问题、取数源表、除零兜底、排序优先级和下钻目标做了严格规定。</p>
+            </div>
+            <div class="diag-col curr">
+              <strong class="col-tag">现有前端实现现状</strong>
+              全部个人看板与销售分析看板均无「年/季/月/渠道/客户/部门人员」筛选栏；静态写死图表数据；商务看板把「7天内将到期 vs 已超期账款」画成了 Q1-Q4 应收实收趋势；客户经营分析把 7 大经营看板画成了「客户报销排名 TOP8」；无图表点击下钻明细弹窗。
+            </div>
+            <div class="diag-col target">
+              <strong class="col-tag">客户实际业务场景与优化方向</strong>
+              严格按《看板设计.xlsx》重构指标与图表：统一接入<strong>顶部多维权限筛选条</strong>；顶部行动卡支持<strong>悬浮/点击展开 Top5 明细（如按超期天数优先+预签额/历史产出排序）</strong>；所有柱状/环形/漏斗图支持<strong>点击扇区或柱体原地展开分页明细表或二级联动下钻（行业→二级行业、部门→个人、市→区）</strong>；内置目标为 0 时分母置 1 兜底公式。
+            </div>
+          </div>
+
+          <div class="diag-item">
+            <div class="diag-head">
+              <span class="chip chip-amber">P1 · 主子表算价与返写断链</span>
+              <h4>4. 缺乏 28 列标准产品设备算价子表与跨单据双向返写引擎</h4>
+              <p>《系统表单整理.docx》揭示了一套高度严密的跨表数据自动带入与反向回写机制（对应 XMind <code>h_biz_rule</code>）。</p>
+            </div>
+            <div class="diag-col curr">
+              <strong class="col-tag">现有前端实现现状</strong>
+              发起流程抽屉（<code>StartWorkflowDrawer</code>）33 个流程共用 5 个通用文本字段；仅新建项目有 5 列简易设备表（无 LIST 价、折扣、不含税/含税换算、SN 码、网关 ID、服务起止期）；400 工单不支持输入 SN 码反查合同。
+            </div>
+            <div class="diag-col target">
+              <strong class="col-tag">客户实际业务场景与优化方向</strong>
+              抽离全系统复用的<strong>《标准产品设备清单子表组件》</strong>（支持从产品档案选型、Excel 导入、从关联上游单据一键带入、LIST 单价×折扣×税率自动算价、SN 码/网关 ID/维保期追踪）；打通<strong>SN 码回车反查合同与实施单</strong>、<strong>价格审批返写项目折扣与供应商</strong>、<strong>采购下单根据全部/部分签约设备返写续费赢单</strong>等核心联动。
+            </div>
+          </div>
+
+          <div class="diag-item">
+            <div class="diag-head">
+              <span class="chip chip-brand">P1 · 流程与台账通用动作缺口</span>
+              <h4>5. 流程批量审批/驳回选节点/撤回催办 & 台账批量改拥有者/冻结列缺失</h4>
+              <p>《ECP用户操作手册》第 4、5 章及全书 40+ 台账页反复强调了一套高度统一的平台级通用生产力工具。</p>
+            </div>
+            <div class="diag-col curr">
+              <strong class="col-tag">现有前端实现现状</strong>
+              我的待办无复选框与批量同意/批量转办；驳回直接触发无节点选择弹窗；我的流程无催办与撤回；通用台账（<code>SmartDataPage</code>）无「批量修改拥有者」「批量改字段」「暂存草稿」「冻结列(最多4列)&列宽调整」「Excel 模板匹配覆盖导入」。
+            </div>
+            <div class="diag-col target">
+              <strong class="col-tag">客户实际业务场景与优化方向</strong>
+              仅需在 <code>WorkflowCenterPage</code>、<code>WorkflowDetailDrawer</code> 与 <code>SmartDataPage</code> 三个底座组件做一次平台级增强，即可一次性让全系统 <strong>8 个流程视图 + 60+ 张业务台账</strong> 100% 满足操作手册全部通用交互验收标准。
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- V1.0 vs V2.0 范围划界 -->
+    <section class="section-block" id="sec-boundary">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">PART 02</span>客户需求版本边界厘清（依据《看板设计.xlsx》批注与内嵌原型原话）</div>
+        <span class="chip chip-emerald">防止范围蔓延 · 精准聚焦 V1.0</span>
+      </div>
+      <div class="section-body">
+        <div class="callout warn">
+          <strong>重要发现：</strong>《看板设计.xlsx》中包含部分客户早期头脑风暴草稿与明确标注延后的工作表。将 V1.0 必交付场景与 V2.0 规划场景清晰切分，既能保证首期交付 100% 贴合《ECP用户操作手册.docx》，又能为客户提供清晰的二期演进蓝图。
+        </div>
+        <div class="cards-2col">
+          <div class="spec-card">
+            <h4><span>V1.0 必须 100% 对齐交付范围（手册 + 表单整理 + 看板前7表）</span><span class="chip chip-rose">本期改造核心</span></h4>
+            <ul class="diff-list" style="font-size:12.5px;">
+              <li><strong>全链路渠道 + 客户双主线业务</strong>：渠道/客户档案、申请、分析、资产台账、联系人、供应商、树形品牌结构与产品库。</li>
+              <li><strong>流程中心全闭环</strong>：8 大视图 + 批量同意/批量转办 + 驳回指定节点 + 暂存/催办/撤回/二次传阅 + 委托目录树配置。</li>
+              <li><strong>协同办公与四大角色看板</strong>：企业门户（含文化轮播+3指标+升降序排名+8分类资讯）、工作日报总览（4色日历+右键排计划+周报批复）、销售/售前/售后/商务 4 大个人看板及下钻。</li>
+              <li><strong>销售、商务、交付、经营四大核心作业流</strong>：线索认领转立项、七步法刚性阶段推进、价格审批、销采合同（含账期页签）、销采借测与退还、出入库、6大财务核销票据、交付/测试7阶段、400(SN反查)/巡检6阶段、续费项目梳理与客户/产品/渠道经营。</li>
+              <li><strong>目标管理与 6 大经营分析 BI</strong>：渠道/销售/原厂业绩目标、比例配置（Q1-Q4 & Y1-Y3）、销售/原厂/战略透视表、渠道/客户/产品经营分析大屏。</li>
+            </ul>
+          </div>
+          <div class="spec-card">
+            <h4><span>V2.0 远期规划范围（《看板设计.xlsx》明确标注暂缓/未完稿）</span><span class="chip chip-emerald">预留架构接口 · 不阻塞首期</span></h4>
+            <ul class="diff-list" style="font-size:12.5px;">
+              <li><strong>企业门户「考勤打卡」组件</strong>：Sheet1《企业门户》第 22 行原话标注：<em>“新建一个打卡表单功能，实现数据交付，第一版本时间不够暂时不上”</em>。</li>
+              <li><strong>企业经营看板（CEO 企业驾驶舱）</strong>：Sheet8《企业经营看板（企业驾驶舱）》内嵌图片（<code>image5.jpeg</code>）明确标注大字：<strong>“2.0版本再提供”</strong>（含毛利/净利/EBIT瀑布图、现金流、NPS 净推荐值、eNPS 员工满意度、库存周转率等 ERP 级财务指标）。</li>
+              <li><strong>五大 360° 全景评估画像工作表</strong>：Sheet9~14（<code>客户360</code>、<code>销售个人360</code>、<code>售前个人360</code>、<code>售后个人360</code>、<code>渠道360</code>、<code>渠道客户评估</code>）均带有绘图水印标注 <strong>“未完稿”</strong>（涉及五维胜任力雷达图对比岗位均值、MDF 营销基金 ROI、窜货违规记录、导师贡献度等二期 HR/LMS 数据源）。</li>
+              <li><strong>个人四象限待办矩阵（Sheet15 图一）</strong>：重要×紧急四象限个人便签看板，可作为二期个人工作台轻量插件扩展。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 吸顶交互筛选栏 -->
+    <div class="filter-bar no-print" id="sec-modules">
+      <div class="filter-group">
+        <span style="font-size:12px;font-weight:700;color:#475569;margin-right:4px;">优先级筛选：</span>
+        <button class="pill-btn active" data-filter-pri="ALL" onclick="setPriFilter('ALL', this)">全部 (66 组 / 139 项)</button>
+        <button class="pill-btn" data-filter-pri="P0" onclick="setPriFilter('P0', this)">P0 核心缺失 / 阻断级 (23)</button>
+        <button class="pill-btn" data-filter-pri="P1" onclick="setPriFilter('P1', this)">P1 业务逻辑 / 图表不符 (35)</button>
+        <button class="pill-btn" data-filter-pri="P2" onclick="setPriFilter('P2', this)">P2 字段补齐 / 交互增强 (8)</button>
+      </div>
+      <div class="filter-group">
+        <span style="font-size:12px;font-weight:700;color:#475569;margin-right:4px;">差异类别：</span>
+        <button class="pill-btn active" data-filter-type="ALL" onclick="setTypeFilter('ALL', this)">全部类别</button>
+        <button class="pill-btn" data-filter-type="missing" onclick="setTypeFilter('missing', this)">整页/模块缺失</button>
+        <button class="pill-btn" data-filter-type="logic" onclick="setTypeFilter('logic', this)">流程/阶段规则不符</button>
+        <button class="pill-btn" data-filter-type="bi" onclick="setTypeFilter('bi', this)">看板口径/下钻不符</button>
+        <button class="pill-btn" data-filter-type="form" onclick="setTypeFilter('form', this)">表单字段/子表/按钮差距</button>
+        <input type="text" id="globalSearch" class="search-input" placeholder="全文检索模块、字段、文件名、规则..." oninput="applyFilters()" />
+      </div>
+    </div>
+
+    <!-- 模块 01：全局壳层与通用台账引擎 -->
+    <section class="section-block module-section" id="mod-global">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">MOD 01</span>全局品牌、登录安全、导航壳层与通用台账引擎（手册第 1~4 章）</div>
+        <span class="chip chip-brand">影响全站 60+ 列表页</span>
+      </div>
+      <div class="section-body no-pad table-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width:165px;">功能点 / 文档依据</th>
+              <th style="width:185px;">现有前端文件 / 路由</th>
+              <th style="width:110px;">差异评级</th>
+              <th>与客户实际业务场景的不符之处</th>
+              <th>针对性前端优化方案</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="cmp-row" data-pri="P2" data-type="form">
+              <td><strong>品牌与一级模块命名</strong><br/><span class="code-tag">手册 1.1 / 2.2 / 14章</span></td>
+              <td><span class="code-tag">src/config/brand.ts</span><br/><span class="code-tag">navigation.ts</span></td>
+              <td><span class="chip chip-slate">P2 命名对齐</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>手册正式名称为<strong>《龙讯智算数字化管理平台》</strong>（渠道等级含“众安-钻石/铂金/金牌”），现有前端为占位名 <code>智企协同</code>。</li>
+                  <li>第 10 个应用模块在手册第 14 章及旧目录中均为<strong>「业务表单」</strong>，现有前端改名为 <code>基础配置</code>；且登录页多了手册未要求的“多租户空间切换下拉框”。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>更新 <code>brand.ts</code> 支持一键切换客户正式品牌名与 Logo，清理不必要的租户伪下拉。</li>
+                  <li>将顶部“更多”菜单中的 <code>基础配置</code> 统一对齐客户术语为<strong>「业务表单」</strong>（或“业务表单与配置”）。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="logic">
+              <td><strong>首次登录强制改密</strong><br/><span class="code-tag">手册 3.2 / 3.3</span></td>
+              <td><span class="code-tag">src/pages/LoginPage.tsx</span></td>
+              <td><span class="chip chip-amber">P1 流程缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>手册 3.2 明确要求：管理员发放工号与初始密码 <code>123456</code>，<strong>首次登录必须强制弹出「修改初始密码」确认步骤，修改成功后自动退回登录页用新密码重登</strong>；现有登录页任意输入直接放行进入门户。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在 <code>LoginPage</code> 与 <code>OAStoreContext</code> 增加 <code>mustChangePassword</code> 状态检测（当密码为初始密码 <code>123456</code> 或后端标记首次登录时），弹出强制改密弹窗，完成后清 Token 重登。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>台账批量操作体系</strong><br/><span class="code-tag">手册 4.1 及全书 40+ 节</span></td>
+              <td><span class="code-tag">SmartDataPage.tsx</span></td>
+              <td><span class="chip chip-amber">P1 高频刚需</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>手册所有台账勾选记录后均要求支持 5 项核心批量能力：<strong>批量删除、批量导出、批量修改拥有者（选新负责人+所属部门+修改说明）、批量修改指定字段、批量打印</strong>。</li>
+                  <li>现有 <code>SmartDataPage</code> 底部悬浮胶囊仅支持“导出、标签、删除” 3 项，<strong>完全缺失【批量修改拥有者】与【批量修改字段】</strong>（销售/渠道离职调岗交接核心刚需）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在 <code>SmartDataPage</code> 底部选中胶囊栏与详情页顶栏统一补齐<strong>【修改拥有者】弹窗</strong>（组织人员选择器 + 部门自动带出 + 变更原因必填留痕）及<strong>【批量修改】弹窗</strong>（选字段→赋新值）。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>Excel 标准导入与自定义字段导出任务</strong><br/><span class="code-tag">手册 6.7.5 等全书标配</span></td>
+              <td><span class="code-tag">SmartDataPage.tsx</span></td>
+              <td><span class="chip chip-amber">P1 功能简化</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>导入不符</strong>：现有前端只是一个“粘贴逗号分隔 CSV 文本框”；手册要求上传 <code>.xlsx</code> 文件（单次≤500条）、<strong>下载标准示例模板、勾选“允许覆盖数据”并指定匹配主键字段（如单据号/客户名称）、显示导入进度</strong>。</li>
+                  <li><strong>导出不符</strong>：现有前端直接导出当前可见列 CSV；手册要求点击导出后弹出<strong>「自定义勾选导出字段」弹窗并支持查看【导出任务列表】</strong>。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>升级通用导入弹窗为标准三步式 Excel 导入组件（拖拽上传 <code>.xlsx</code> + 下载模板 + 覆盖策略与匹配列选择 + 校验反馈）。</li>
+                  <li>升级导出按钮为「字段勾选弹窗」（支持全选/仅当前列/导出 Excel）并接入右上角异步导出任务下载记录。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P2" data-type="form">
+              <td><strong>高级列设置（列宽/拖拽排序/冻结列）与二维码参数</strong><br/><span class="code-tag">手册 10.1.3 / 10.3.5 / 6.8.5</span></td>
+              <td><span class="code-tag">SmartDataPage.tsx</span></td>
+              <td><span class="chip chip-slate">P2 交互增强</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有列菜单仅支持勾选显示/隐藏；手册要求支持<strong>调整列宽（px）、拖拽调整列顺序、设置左侧冻结列（最多 4 列）及【恢复默认】确认弹窗</strong>。</li>
+                  <li>二维码打印弹窗现有为固定小卡片，手册要求可配置<strong>标签宽度/高度尺寸、二维码底部文字字段选择、底部文字字号</strong>及打印预览。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>扩展 <code>SmartDataPage</code> 列配置抽屉/浮层，支持上下排序、冻结前 N 列（<code>sticky left</code> 累加计算，上限 4 列）与列宽持久化至 <code>localStorage</code>。</li>
+                  <li>在二维码弹窗头部增加标签宽高（mm）、底部展示字段与字号调节控件。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>表单三态提交与单据快捷工具栏</strong><br/><span class="code-tag">手册 5.1.5 / 6.7.3</span></td>
+              <td><span class="code-tag">SmartDataPage.tsx</span><br/><span class="code-tag">Drawer.tsx</span></td>
+              <td><span class="chip chip-amber">P1 体验对齐</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>手册几乎所有新建表单底部均包含：<strong>勾选「继续创建时，保留本次提交内容」+【暂存（草稿）】【提交并继续创建】【提交】</strong>；现有 <code>SmartDataPage</code> 和 <code>CustomerFormDrawer</code> 仅有一个【保存】按钮，无草稿暂存机制。</li>
+                  <li>所有详情页右上角手册均要求标配：<strong>复制链接、新标签页打开、全屏展开查看、关注/取消关注（星标）</strong>；现有 <code>Drawer</code> 仅支持固定宽度侧滑，不支持一键切换全屏与新窗口路由打开。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>升级基础 <code>Drawer</code> 组件头部内置<strong>【全屏切换】【复制单据深链】【新窗口打开】【关注星标】</strong>四联快捷按钮。</li>
+                  <li>统一所有业务新建表单底栏为「保留内容复选框 + 暂存草稿 + 提交并继续 + 提交」。</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 模块 02：流程中心 -->
+    <section class="section-block module-section" id="mod-workflow">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">MOD 02</span>流程中心（手册第 5 章 5.1~5.8 & XMind 流程引擎 10 张表）</div>
+        <span class="chip chip-rose">核心审批中枢</span>
+      </div>
+      <div class="section-body no-pad table-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width:165px;">功能点 / 文档依据</th>
+              <th style="width:185px;">现有前端文件 / 路由</th>
+              <th style="width:110px;">差异评级</th>
+              <th>与客户实际业务场景的不符之处</th>
+              <th>针对性前端优化方案</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="cmp-row" data-pri="P0" data-type="logic">
+              <td><strong>5.1.4 我的待办批量审批（批量同意/批量转办）</strong><br/><span class="code-tag">手册 5.1.4</span></td>
+              <td><span class="code-tag">WorkflowCenterPage.tsx</span><br/>(mode="todo")</td>
+              <td><span class="chip chip-rose">P0 核心缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有代码仅在 <code>mode === 'unread'</code>（我的待阅）时渲染了表格左侧复选框！<code>mode === 'todo'</code>（我的待办）<strong>完全没有复选框，也没有【批量同意】和【批量转办】按钮</strong>。</li>
+                  <li>手册 5.1.4 明确要求：勾选多条待办后顶部自动显示【批量同意】（一键流转下一节点）与【批量转办】（弹窗选统一转办人+必填说明）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在 <code>WorkflowCenterPage</code> 的 <code>todo</code> 模式下开启行首全选/多选框，勾选后激活顶部/悬浮【批量同意】与【批量转办】弹窗动作。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>5.1.2~5.8 全视图高级筛选条件不全</strong><br/><span class="code-tag">手册 5.1.2 / 5.3.2 / 5.7.2</span></td>
+              <td><span class="code-tag">WorkflowCenterPage.tsx</span></td>
+              <td><span class="chip chip-amber">P1 筛选残缺</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有高级筛选栏仅有“流程模板”和“发起人” 2 个字段。</li>
+                  <li>手册要求支持组合筛选：<strong>单据号、流程名称、流程模板、发起人、审批节点、当前处理人、发起时间范围、处理时间范围、接收时间范围、流程状态</strong>。</li>
+                  <li>且默认状态 Tab 不一致：手册 5.5《我的流程》默认选中<strong>「进行中」</strong>（无“全部”或默认进进行中），5.8《任务查询》默认选中<strong>「未打开」</strong>；现有前端均默认选中“全部”。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>按各视图模式动态扩展二级筛选面板至 6~8 个精确条件（增加审批节点、处理人、日期区间选择器），并将《我的流程》与《任务查询》初始 Tab 对齐手册默认态。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="logic">
+              <td><strong>5.1.3 单条审批：驳回选节点弹窗、暂存、加签</strong><br/><span class="code-tag">手册 5.1.3 / XMind token表</span></td>
+              <td><span class="code-tag">WorkflowDetailDrawer.tsx</span></td>
+              <td><span class="chip chip-rose">P0 逻辑不符</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>驳回过于草率</strong>：现有前端点击【驳回】直接将单据置为驳回完结，无任何弹窗！手册 5.1.3 要求弹出<strong>「驳回配置弹窗」：选择驳回目标节点（默认“填写申请单”，对应 <code>biz_workflow_token.isAbleBack</code>）、必填驳回原因、可勾选「重新提交后直接回到当前节点」</strong>。</li>
+                  <li><strong>缺【暂存】按钮</strong>：手册要求支持保存当前填写的审批意见而不推进节点。</li>
+                  <li><strong>转办校验缺失</strong>：手册要求转办说明（0-500字）与转办人均为必填，现有为内联小下拉框直发；此外 XMind <code>h_biz_comment.relUsers</code> 还定义了<strong>协同/加签</strong>能力。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>新增标准《驳回节点配置 Modal》（展示历史已完成节点下拉 + 驳回原因必填校验 + 重提直达当前节点开关）。</li>
+                  <li>审批底栏补齐【暂存】、【加签】与标准【转办配置 Modal】（选人弹窗 + 0-500字必填校验），并支持用户维护个人常用审批语（<code>h_user_comment</code>）。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="logic">
+              <td><strong>5.2.3 / 5.4.3 待阅与已阅详情「二次传阅」</strong><br/><span class="code-tag">手册 5.2.3 / 5.4.3</span></td>
+              <td><span class="code-tag">WorkflowDetailDrawer.tsx</span></td>
+              <td><span class="chip chip-amber">P1 动作缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>手册明确在「我的待阅」和「我的已阅」打开详情页后，底部/顶部应提供<strong>【传阅】按钮</strong>（选择传阅人员 + 填写传阅说明，再次分发给其他同事）；现有前端非待办单据底部仅有“关闭”按钮。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在详情抽屉针对已办/待阅/已阅等非审批态单据增加【传阅转发】按钮与选人弹窗，提交后生成新的待阅记录。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="logic">
+              <td><strong>5.5.3 我的流程：进行中【催办】与【撤回】</strong><br/><span class="code-tag">手册 5.5.3 / XMind urge表</span></td>
+              <td><span class="code-tag">WorkflowDetailDrawer.tsx</span></td>
+              <td><span class="chip chip-rose">P0 核心缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>发起人在「我的流程」点开「进行中」单据时，手册 5.5.3 要求支持：<strong>①【催办】</strong>（向当前处理人发送钉钉/站内催办提醒，对应 XMind <code>h_im_urge_task</code>）与 <strong>②【撤回】</strong>（未进入下一审批节点前填写撤回原因撤销，对应 <code>biz_workflow_token.isRetrievable</code>）。现有前端完全无此二按钮。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>当登录人为流程发起人且状态为「进行中」时，详情底栏渲染【催办】（可填催办附言并记录催办次数）与【撤回】（校验下一节点未审批时可填原因撤回至草稿/作废）。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>5.6 流程委托：编辑、批量删除与流程目录树范围</strong><br/><span class="code-tag">手册 5.6.2 ~ 5.6.4</span></td>
+              <td><span class="code-tag">WorkflowCenterPage.tsx</span><br/>(mode="delegation")</td>
+              <td><span class="chip chip-amber">P1 功能不全</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>委托类型不符</strong>：手册规定下拉选项为<strong>「流程审批」或「流程发起」</strong>；现有前端写成了“指定模板委托/流程审批委托/全权代理委托”。</li>
+                  <li><strong>流程范围交互不符</strong>：手册要求单选「全部流程」或「部分流程（展开应用目录树勾选具体流程模板）」；现有前端仅是一个纯文本输入框。</li>
+                  <li><strong>缺【编辑】与【批量删除】</strong>：现有表格操作列只有单条“删除”，无编辑按钮，也无左侧复选框批量删除。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>对齐委托类型为「流程审批 / 流程发起」，将适用范围升级为「全部流程 / 部分流程（8大分类33条模板树形多选器）」，补齐行内【编辑】与多选【批量删除】。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="form">
+              <td><strong>5.1.1 发起流程抽屉：真实业务主子表单绑定</strong><br/><span class="code-tag">手册 5.1.1 & 系统表单整理</span></td>
+              <td><span class="code-tag">StartWorkflowDrawer.tsx</span></td>
+              <td><span class="chip chip-rose">P0 表单空壳</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有 <code>StartWorkflowDrawer</code> 无论点击 33 条流程中的哪一条（如销售合同、价格审批、费用报销、400工单、续费合并），弹出的全部是同一个只有“标题、关联客户、金额、紧急程度、说明” 5 个字段的极简占位表单。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>建立 <code>workflowCode → 专属业务表单 Schema / Drawer</code> 映射路由：点击发起「销售合同/价格审批/项目借测/400工单/工作报告/费用报销」时，直接唤起对应带子表与校验规则的完整业务表单，并支持【暂存】与附件上传。</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 模块 03：协同办公与四大角色看板 -->
+    <section class="section-block module-section" id="mod-synergy">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">MOD 03</span>协同办公：企业门户、日报矩阵、四大岗位看板与日常台账（手册第 6 章 & 看板表 Sheet1~5）</div>
+        <span class="chip chip-amber">高频日常工作入口</span>
+      </div>
+      <div class="section-body no-pad table-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width:165px;">功能点 / 文档依据</th>
+              <th style="width:185px;">现有前端文件 / 路由</th>
+              <th style="width:110px;">差异评级</th>
+              <th>与客户实际业务场景的不符之处</th>
+              <th>针对性前端优化方案</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="cmp-row" data-pri="P1" data-type="bi">
+              <td><strong>6.1 企业门户：文化轮播、完成额/目标额、升降序排名与8宫格资讯</strong><br/><span class="code-tag">手册 6.1 & 看板 Sheet1</span></td>
+              <td><span class="code-tag">EnterprisePortalPage.tsx</span></td>
+              <td><span class="chip chip-amber">P1 布局与口径</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>缺顶部图片轮播专区</strong>：看板设计 Sheet1 明确要求顶部左侧展示《公司文化与员工风采》目录最新 5 张图片轮播（右侧打卡 V1 暂不上）。</li>
+                  <li><strong>核心三指标缺绝对值与筛选</strong>：现有仅显示百分比（如 111.74%），手册 6.1.2 要求同步展示<strong>「当前完成额 / 总目标额」</strong>，且支持按<strong>人员组织 + 年份（整年不跨年）</strong>筛选。</li>
+                  <li><strong>目标排名缺升降序按钮</strong>：手册 6.1.3 要求支持点击<strong>完成率升序 / 降序切换</strong>（一键定位前三标杆与后三待帮扶人员/团队）。</li>
+                  <li><strong>8 栏目资讯跳转缺分类参数</strong>：看板设计要求 8 个分类块各自点击「查看所有」时<strong>带入对应目录查询条件（如 <code>?category=公司制度</code>）打开信息发布列表</strong>；现有前端合并成了单卡 Tab 且“全部”跳转未传分类参数。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在门户增设紧凑美观的企业风采轮播卡（支持比例校验上传提示）；指标卡补充 <code>¥完成万 / ¥目标万</code> 及除零置1公式；排名卡片右上角增加【升序/降序】切换按钮；资讯区支持分类网格视图与带 <code>?cat=</code> 参数精准跳转。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="logic">
+              <td><strong>6.2 工作日报总览：四色日历、左右键快捷排计划、未填统计列与周报批复</strong><br/><span class="code-tag">手册 6.2.1 ~ 6.2.5</span></td>
+              <td><span class="code-tag">WorkReportDashboardPage.tsx</span></td>
+              <td><span class="chip chip-amber">P1 交互大差异</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>筛选与导航缺口</strong>：缺【上一天 / 下一天】快捷切换按钮及支持<strong>多部门/多人员勾选的组织树弹窗</strong>（现有仅为单人下拉框）。</li>
+                  <li><strong>日历视觉与交互不符</strong>：手册要求 4 色语义（红=存在未闭环、蓝=已填写、绿=已闭环、灰=未填写），单元格显示<strong>当日填报条数</strong>，支持<strong>左键空白新增工作计划、右键数据处新增第二条计划</strong>，且日历右侧需固定展示<strong>各人员「未填写 / 未完成」汇总统计列</strong>！</li>
+                  <li><strong>完全缺失 6.2.5 周报联动详情</strong>：手册要求从下方列表点击“次数-日期”进入按岗位区分的<strong>销售/售前/售后周报详情页</strong>（含周达成量/方案输出/经营线索同比环比排名 + 底部「批复内容」输入框与【发送】按钮）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>重构日报总览筛选条（补齐上一天/下一天 + 部门人员多选树）；升级人员×日期矩阵视图（单元格显示条数、支持左键/右键快捷建计划、右侧固定未填/未完统计列）；新增关联周报详情与主管批复抽屉/子视图。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="bi">
+              <td><strong>6.3 销售个人看板：超期渠道卡、3环形目标仪表盘、跟进方式条形图与悬浮下钻</strong><br/><span class="code-tag">手册 6.3 & 看板 Sheet2</span></td>
+              <td><span class="code-tag">RoleDashboardPage.tsx</span><br/>(role="sales")</td>
+              <td><span class="chip chip-rose">P0 模块缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>缺顶部 6 维筛选栏</strong>（年/季/月/渠道/客户/部门人员 + 查询/重置）。</li>
+                  <li><strong>顶部 6 卡片不符且无悬浮明细</strong>：第 3 张卡片应为<strong>「超期未跟进渠道」</strong>（按超期天数优先+历史合作产出排序 Top5），现有错写为“超期客户”；且 6 张卡片均缺失<strong>鼠标悬浮展开 Top5 明细列表（标注超期天数 + 查看所有）</strong>。</li>
+                  <li><strong>漏斗阶段名与交互不符</strong>：漏斗应为真实 7 阶段（需求挖掘→方案评估→项目立项→采购准备→采购执行→项目中标→合同签约），需标注各阶段预签金额 + <strong>加权业绩预测总额</strong>，且点击漏斗层级原地展开该项目明细表。</li>
+                  <li><strong>整块缺失两大核心模块</strong>：① <strong>「目标与业绩仪表盘」3 个环形图</strong>（业绩目标完成率、有产出/有商机渠道家数、有产出/有商机客户家数，带同比环比及点击下钻）；② <strong>「本季度跟进方式分项占比」条形图</strong>（选型报价/配合跟进/主导项目）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>补齐岗位看板公共多维筛选条与 KPI 悬浮 Popover 明细列表；修正漏斗 7 阶段名称并支持点击联动筛选项目表；新增「目标与业绩三环仪表盘」与「跟进方式占比条形图 + 电话(远程)/拜访(上门)明细弹窗」。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="bi">
+              <td><strong>6.4 售前个人看板：4行动卡、管道漏斗、价值贡献4指标、工作量分档与知识弹药库</strong><br/><span class="code-tag">手册 6.4 & 看板 Sheet3</span></td>
+              <td><span class="code-tag">RoleDashboardPage.tsx</span><br/>(role="presales")</td>
+              <td><span class="chip chip-amber">P1 结构重塑</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有售前看板仅有 4 张简单 KPI 卡 + 1 张项目表，过于单薄。</li>
+                  <li>手册与看板设计要求完整五大区块：① 顶部 4 快捷卡（<strong>今日计划、我的知识生产[未闭环]、待处理工单、超时工单</strong>）；② <strong>售前 7 阶段项目管道漏斗 + 季度关键项目双栏</strong>；③ <strong>价值贡献展示 4~5 项环形/进度卡</strong>（赢单金额占比及排名、赢单项目数/赢单率及排名、方案评估技术认可达成率及排名、方案输出数[有方案附件]及排名、组织培训赋能次数）；④ <strong>单项目工作量分析条形图</strong>（业务跟进 &lt;3次 / 3~5次 / &gt;5次 三档）；⑤ <strong>知识库最新 5 条 + 我的学习计划</strong>。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>按手册 6.4 完整五区布局升级售前个人看板，所有价值贡献卡片支持点击展开关联项目分页明细弹窗。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="bi">
+              <td><strong>6.5 售后个人看板：待回访Top5、待巡检健康度钻取、个人绩效4卡与星级积分</strong><br/><span class="code-tag">手册 6.5 & 看板 Sheet4</span></td>
+              <td><span class="code-tag">RoleDashboardPage.tsx</span><br/>(role="aftersales")</td>
+              <td><span class="chip chip-amber">P1 结构重塑</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>顶部快捷卡与手册不符：手册要求<strong>今日行动、我的知识生产、待回访客户（按客户等级优先+未跟进天数 Top5）、待处理工单、超时/2日内临期工单</strong>。</li>
+                  <li>「客户健康度-待巡检客户」列定义不符：要求展示<strong>客户简称、成交产品名称(数量)、最新续费渠道、最新续费时间、历史已巡检次数</strong>，且点击客户名/产品数/历史记录分别弹出对应详情。</li>
+                  <li>缺<strong>个人绩效与价值 4 卡片</strong>（测试达标率、交付完成率及排名、400售后问题独立完结数及排名、客户满意度星级分布与正负积分核算）以及底部<strong>常见问题解决方案（知识库）+ 我的学习计划</strong>。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>重构售后看板顶部 5 行动卡、待巡检客户健康度三点钻取表格、个人绩效 4 指标卡（含 5 维满意度星级积分明细弹窗）及底部知识武器库双卡。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="bi">
+              <td><strong>6.6 商务个人看板：销采状态双环图、7天临期/超期应收应付柱图、自产/过单准确率</strong><br/><span class="code-tag">手册 6.6 & 看板 Sheet5+图1</span></td>
+              <td><span class="code-tag">RoleDashboardPage.tsx</span><br/>(role="business")</td>
+              <td><span class="chip chip-rose">P0 图表错配</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>缺失销采合同状态双环形图</strong>（<code>image1.png</code> 原型：左图《销售合同完成情况》展示待处理/待盖章/待签订/待采购/待核销/待出库/完成/作废占比；右图《采购合同完成情况》展示已完成/进行中/作废占比，点击扇区下钻合同明细）。</li>
+                  <li><strong>账款图表定义错误</strong>：手册 6.6.4 要求两张独立柱状图——<strong>《应收账款管理》（未回款&gt;0，7天内将到期 vs 已超期 数量与金额）</strong>和<strong>《应付货款管理》（采购尾款&gt;0，7天内将到期 vs 已超期 数量与金额）</strong>；现有前端画成了 Q1~Q4 应收/实收/应付季度趋势。</li>
+                  <li><strong>个人绩效与异常管理缺失细分</strong>：缺按<strong>「自产 vs 过单」拆分的业务处理准确性（商务节点无驳回）、处理及时性（无超时）、完结数量及公司排名</strong>环形图/进度条；异常业务管理需以 4 条进度条展示<strong>异常账期合同数量/金额、7天内到期未归还借测数量/金额</strong>。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>按手册 6.6 与 Sheet5 原型图彻底替换商务看板图表：上线销采状态双环图、应收/应付临期超期对比双柱图、自产/过单三维绩效卡及 4 项异常业务进度条，全部支持点击展开分页明细。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>6.7 工作报告 & 6.8 工作周报深度字段</strong><br/><span class="code-tag">手册 6.7~6.8 & 表单整理</span></td>
+              <td><span class="code-tag">schemas.ts (lx_work_report / lx_weekly_report)</span></td>
+              <td><span class="chip chip-amber">P1 字段大简化</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>工作报告</strong>：现有仅 5 个字段；《表单整理》实际包含<strong>31 种专业工作类型</strong>（涵盖商务公关、渠道赋能、漏洞扫描、渗透测试、基线核查、红队检测、重保值守、威胁狩猎等 ICT/安服全场景）、时间段含“晚上”、关联<strong>渠道/渠道联系人/客户/项目/实施单/工单任务/客户经营</strong>、<strong>选协同人自动派发一条工作计划</strong>，以及完整的<strong>「会议记录信息」区块</strong>（早/周/月/季/年会、参会人、记录人、审核人、纪要）。</li>
+                  <li><strong>工作周报</strong>：详情页缺失手册 6.8.4 要求的<strong>周报自动统计图表（合同签约、项目管理、工作方式/对象/状态/类型分布）+ 本周关联日报明细表 + 拜访量/重复拜访量/公关量/新增项目量/渠道经营汇报量指标 + 上级批复区</strong>。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>扩充工作报告表单支持「客户/渠道/内部会议」对象切换、31 类 ICT/安服工作类型字典、协同人自动生成工作计划联动及会议纪要折叠区。</li>
+                  <li>为工作周报定制详情抽屉，自动聚合当周日报生成统计微图与量化指标卡。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P2" data-type="form">
+              <td><strong>6.9 业务培训 & 6.10 市场活动明细子表</strong><br/><span class="code-tag">手册 6.9~6.10 & 表单整理</span></td>
+              <td><span class="code-tag">schemas.ts (lx_business_cultivate / lx_market_activities)</span></td>
+              <td><span class="chip chip-slate">P2 缺子表</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>业务培训</strong>：培训类型应为「渠道赋能 / 内部赋能 / 其他赋能」，缺少关联渠道、业务机会点/目的、培训前准备、业务导入策略、售前/销售双总结、富文本内容，以及核心子表<strong>《评分明细》（渠道名称、联系人、参会人、发送状态、已签到、签到时间、得分、邀约人）</strong>。</li>
+                  <li><strong>市场活动</strong>：缺少活动物料/申请资料清单、富文本描述，以及核心子表<strong>《邀约明细》（公司名称、姓名、手机号、职位、邀请人、邀约状态、签到时间）</strong>（支持子表导入导出）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在业务培训与市场活动新建/详情抽屉中嵌入可增删导入的《参训签到评分明细子表》与《活动邀约签到明细子表》。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>6.11 业务跟进（7大场景动态返写）& 6.12 工单任务（40+标准需求）</strong><br/><span class="code-tag">手册 6.11~6.12 & 表单整理</span></td>
+              <td><span class="code-tag">schemas.ts (lx_business_followUp / lx_project_task)</span></td>
+              <td><span class="chip chip-amber">P1 联动缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>业务跟进</strong>：《表单整理》定义了 12 类跟进对象，并根据所选类型动态展示<strong>销售跟进 / 借测跟进 / 项目实施跟进 / 400问题跟进 / 巡检跟进 / 客户经营跟进 / 续费跟进</strong> 7 类专属字段块，且提交后<strong>反向回写上游单据的风险、状态、实际起止时间、覆盖次数与设备在用状态</strong>！现有前端仅为 5 个静态文本框。</li>
+                  <li><strong>工单任务</strong>：缺少 10 大工单对象、24 种工单类型（含 MSS/红队/渗透/重保等安服类型）、40+ 项标准化《工单需求》快捷枚举、报价单类型（报价/替换）及三类专属附件（描述附件/报价器附件/报价单附件）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>将业务跟进升级为动态条件表单（按跟进类型切换关联单据选择器，并在 Store 层实现提交即返写目标项目/工单/续费记录）。</li>
+                  <li>丰富工单任务字典枚举与多附件槽位。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P2" data-type="form">
+              <td><strong>6.13 扫名片 & 现有多出的「工作计划/费用报销」菜单说明</strong><br/><span class="code-tag">手册 6.13 & 表单整理</span></td>
+              <td><span class="code-tag">schemas.ts / navigation.ts</span></td>
+              <td><span class="chip chip-slate">P2 字段与归属</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>扫名片</strong>：名片对象应区分<strong>「渠道 / 客户」</strong>，缺少部门标准分类、职务、角色（内部教练/倾向支持/中立/反对）、职权范围（参与权/建议权/决策权/拍板权）、兴趣爱好、个人关系，以及一键转存联系人能力。</li>
+                  <li><strong>工作计划 & 费用报销</strong>：操作手册第 6 章未单独列出此二节，但四大个人看板（今日计划/知识生产/学习计划）和客户分析（销售费用）强依赖此二表！现有费用报销缺<strong>报销明细多行子表</strong>，工作计划缺<strong>计划类型（日常行动/培训学习/知识生产）与闭环状态字段</strong>。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>保留「工作计划」与「费用报销」菜单：为工作计划增加<code>计划分类（日常行动/培训学习/知识生产）</code>与<code>是否闭环</code>字段以直接驱动四大个人看板取数；为费用报销补齐多笔费用明细核算子表；补全扫名片决策链字段与“一键转正式联系人”动作。</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 模块 04：基础档案 -->
+    <section class="section-block module-section" id="mod-basics">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">MOD 04</span>基础档案：渠道主数据缺失与客户/资产/产品模型比对（手册第 7 章 7.1~7.10 & 表单整理）</div>
+        <span class="chip chip-rose">缺失 3 个核心渠道页面</span>
+      </div>
+      <div class="section-body no-pad table-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width:165px;">功能点 / 文档依据</th>
+              <th style="width:185px;">现有前端文件 / 路由</th>
+              <th style="width:110px;">差异评级</th>
+              <th>与客户实际业务场景的不符之处</th>
+              <th>针对性前端优化方案</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="cmp-row" data-pri="P0" data-type="missing">
+              <td><strong>7.1 渠道档案（列表 + 超时色标 + 工作交接 + 7页签详情工作台）</strong><br/><span class="code-tag">手册 7.1 & 表单整理</span></td>
+              <td><span class="code-tag">整页缺失</span><br/>(建议路由: <code>lx_channel_info</code>)</td>
+              <td><span class="chip chip-rose">P0 整页缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>客户基础档案第一核心页面<strong>「渠道档案」完全缺失</strong>！</li>
+                  <li>手册 7.1 要求：① 列表顶部展示<strong>按未拜访天数的颜色预警筛选标签（超时7天蓝色、超时15天橙色、超时30天红色）</strong>；② 顶部支持<strong>【工作交接】</strong>批量变更渠道负责人；③ 新建表单含基础信息（查企查查带入、新/老渠道、13级渠道等级、5大合作阶段[探索/孵化/项目/运营/公海]）、合作分析（业绩趋势/等级/紧密度/7态活跃度/财务健康度/渠道预付款货款余额）、联系人子表、开票信息；④ 点击进入<strong>7 大业务页签 + 可折叠销售简报 + 右侧动态栏的渠道 360 详情页</strong>！</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在基础档案首位新增《渠道档案》页面：实现 7/15/30 天超时拜访色标快筛胶囊、【工作交接】弹窗、企查查联动四分区新建抽屉，以及完整 7 页签（主信息/渠道分析/目标与产出/关联客户/服务与支持/渠道经营[含一键生成经营汇报&邮件推送]/工作日报）详情工作台。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="missing">
+              <td><strong>7.8 渠道申请 & 7.10 渠道分析</strong><br/><span class="code-tag">手册 7.8 / 7.10 & 表单整理</span></td>
+              <td><span class="code-tag">整页缺失</span><br/>(<code>lx_channel_apply</code> / <code>lx_channel_analysis</code>)</td>
+              <td><span class="chip chip-rose">P0 整页缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>7.8 渠道申请</strong>缺失：用于跨销售申请渠道「项目合作」或「共同经营」，含多行《申请明细》子表（渠道名称、原渠道销售负责人、原项目负责人、渠道等级、是否同意）。</li>
+                  <li><strong>7.10 渠道分析</strong>缺失：用于沉淀渠道业务模式、决策链、合作诉求、合作结合点、合作策略与工作计划纪要。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在基础档案侧边栏补齐《渠道申请》（带申请明细子表与发起流程联动）和《渠道分析》两个标准业务视图，并与渠道档案详情页第 2 页签数据互通。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P2" data-type="logic">
+              <td><strong>现有「客户运营管理」菜单位置错位</strong><br/><span class="code-tag">对比手册第 7 章与第 11 章</span></td>
+              <td><span class="code-tag">CustomerOperationPage.tsx</span><br/><code>/basics/CustomerOperationManage</code></td>
+              <td><span class="chip chip-slate">P2 归属优化</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>手册第 7 章《基础档案》是纯主数据底座（渠道、客户、联系人、供应商、品牌、产品、资产、申请、渠道分析），并无“客户运营管理”看板；现有前端把它作为基础档案默认首屏，反而挤压了核心主数据定位。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>将基础档案默认首屏调整为《渠道档案》或《客户档案》；现有《客户运营分层看板》可保留作为基础档案的“客户分层概览”辅助视图或并入《经营管理 → 客户经营分析》。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="form">
+              <td><strong>7.2 客户档案：10页签详情页、完整枚举与开票/业务场景子表</strong><br/><span class="code-tag">手册 7.2.8 & 表单整理</span></td>
+              <td><span class="code-tag">CustomerFormDrawer.tsx</span><br/><span class="code-tag">GenericModulePage.tsx</span></td>
+              <td><span class="chip chip-rose">P0 详情与字段</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>新建表单缺三大分区与关键枚举</strong>：缺是否直签、关联渠道、行业地位（领头羊/挑战者/追随者/新势力/参与者）、采购偏好（技术/价格/品牌决策型）、客情关系（有教练有合作等4态）、回款情况（准时兑付/偶有逾期/长期欠款）、7态活跃状况（初始/激活/成长/成熟/繁荣/沉默/流失）、5态经营状态（待经营/产生线索/项目跟进/项目签约/项目丢单）、<strong>开票信息完整区块</strong>、<strong>业务场景子表</strong>；且企业规模枚举与文档不符（文档为 200人以下/200-500/500-1000/1000人以上）。</li>
+                  <li><strong>转客户经营交互过于草率</strong>：现有列表顶栏“转运营”按钮随机把第一条待经营客户改成“经营中”；手册 7.2.5 要求<strong>先勾选目标客户 → 点击【转客户经营】→ 弹窗补充售前负责人与经营标签说明 → 生成客户经营记录</strong>！</li>
+                  <li><strong>缺失 7.2.8 客户 10 页签详情工作台</strong>：点击客户名称目前仅展示扁平字段抽屉，缺顶部可隐藏分析区（合同额/数、跟单项目额/数、服务次数、应收款、销售费用）+ <strong>10 大关联页签</strong>（主信息、归属渠道、项目信息[销售+续费]、销售借测、销售合同、项目交付、项目测试、客户服务[400+巡检]、客户资产、工作明细）+ 右侧数据动态栏。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>重构 <code>CustomerFormDrawer</code> 为分步/多页签表单（基础信息 + 业务分析画像 + 联系人子表 + 开票信息 + 企查查工商带入），严格对齐客户真实枚举。</li>
+                  <li>将“转客户经营”改为勾选客户触发配置弹窗，并在<code>客户经营列表</code>真实创建商机单。</li>
+                  <li>新建 <code>CustomerDetailHubDrawer</code> 实现 7 指标简报区 + 10 业务页签 + 右侧留痕动态。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>7.3 联系人档案 & 供应商联系人</strong><br/><span class="code-tag">手册 7.3 & 表单整理</span></td>
+              <td><span class="code-tag">schemas.ts (lx_contacts_info / lx_supplier_info)</span></td>
+              <td><span class="chip chip-amber">P1 枚举与关联</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>联系人缺少<strong>三方归属关联（所属渠道 / 所属客户 / 所属供应商）</strong>筛选与录入；合作倾向枚举在客户实际业务中为<strong>「内部教练 / 倾向支持 / 倾向中立 / 倾向反对」</strong>，职权范围为<strong>「拍板权 / 决策权 / 建议权 / 参与权」</strong>（现有写成了最终决策人/技术决策人等）。</li>
+                  <li>《表单整理》单独定义了<strong>《供应商联系人》</strong>（供应商名称、姓名、手机、部门、岗位、职务、邮件），且供应商主表含简称/品牌、隐藏财务字段（货款余额/押金余额/总采购额）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>对齐联系人“内部教练/四权”真实销售方法论枚举，增加渠道/客户/供应商三方归属维度，并在供应商详情内嵌供应商联系人子表。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>7.5 品牌结构（树形层级）& 7.6 产品库档案</strong><br/><span class="code-tag">手册 7.5~7.6 & 表单整理</span></td>
+              <td><span class="code-tag">schemas.ts (lx_product_type / lx_product_info)</span></td>
+              <td><span class="chip chip-amber">P1 缺树形结构</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>7.5 品牌结构</strong>：手册 7.5.1 明确要求<strong>支持多级父子目录树形层级展开/收起</strong>（品牌 → 品类/产品线 → 产品系列，如 深信服 → 大安全/大云/aTrust/AC/EDS），含上级目录选择、负责人、战略产品标识；现有前端仅为 4 行扁平列表。</li>
+                  <li><strong>7.6 产品库-档案</strong>：缺少<strong>产品编码系统自动生成</strong>、开票名称、税收编码、产品税率、战略产品映射、启用状态及模糊检索关键字组合字段。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>为 <code>SmartDataPage</code> 或品牌结构页增加树形表格（<code>parentId</code> 折叠展开）能力，补全华为/深信服/IPG/文亭下的二级产品系列树；补齐产品档案税率、开票名称与自动编码规则。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>7.7 客户资产台账 & 7.9 客户申请子表</strong><br/><span class="code-tag">手册 7.7 / 7.9 & 表单整理</span></td>
+              <td><span class="code-tag">schemas.ts (lx_client_property / lx_client_apply)</span></td>
+              <td><span class="chip chip-amber">P1 缺主子表</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>客户资产台账</strong>：《表单整理》定义为主子表结构——主表为客户编码/客户名称/资产总数量；子表 1 为<strong>《资产清单》</strong>（交付资产/借测资产、销售合同编码、项目实施编码、品牌/产品线/名称/规格型号、SN码、网关ID、使用状态[未使用/在使用]、最新合同服务起止时间、销售/售前/售后映射）；子表 2 为<strong>《资产附件》</strong>（商机/借测/合同/采购/交付/运维/运营 7 类生命周期附件）。现有前端仅为单行扁平表。</li>
+                  <li><strong>客户申请</strong>：申请类型应为「项目合作 / 共同经营」，支持多选客户并维护《申请明细》子表（原销售负责人、原项目负责人、等级、是否同意）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>升级客户资产台账详情/新建抽屉，内置《设备 SN/网关 ID 资产清单子表》（支持 Excel 导入）与《全生命周期资产附件子表》；补齐客户申请多客户明细子表。</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 模块 05：销售管理 -->
+    <section class="section-block module-section" id="mod-sales">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">MOD 05</span>销售管理：线索池、七步法刚性门禁、价格审批与三大销售分析看板（手册第 8 章 8.1~8.12）</div>
+        <span class="chip chip-rose">缺失 2 页 + 七步法门禁核心差异</span>
+      </div>
+      <div class="section-body no-pad table-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width:165px;">功能点 / 文档依据</th>
+              <th style="width:185px;">现有前端文件 / 路由</th>
+              <th style="width:110px;">差异评级</th>
+              <th>与客户实际业务场景的不符之处</th>
+              <th>针对性前端优化方案</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>8.1 线索管理 & 8.7 项目线索</strong><br/><span class="code-tag">手册 8.1 / 8.7</span></td>
+              <td><span class="code-tag">SalesLeadsPage.tsx</span><br/><span class="code-tag">lx_project_clue</span></td>
+              <td><span class="chip chip-amber">P1 字段与同源</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>数据源割裂</strong>：<code>SalesLeadsPage</code> 用了组件内局部 <code>INITIAL_LEADS</code> 状态，与 <code>lx_project_clue</code> 台账数据未打通！</li>
+                  <li><strong>新建线索过简</strong>：现有弹窗仅“客户名称、线索来源” 2 个字段；手册 8.1.3 要求填写<strong>客户+联系人+电话、渠道+渠道联系人+电话、线索来源（新建/项目交付转/客户经营转/续费转）、销售负责人、需求场景、线索说明，并支持维护《产品设备清单》子表</strong>！</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>将线索状态统一上收至 <code>OAStoreContext</code>，使《线索管理》与《项目线索》共享同一数据源，支持交付/经营/续费一键转入线索池；扩充新建线索抽屉支持渠道信息与意向产品清单子表。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="logic">
+              <td><strong>8.2 项目管理 & 七步法刚性推进规则 + 五要素赢单分析</strong><br/><span class="code-tag">手册 8.2.1 ~ 8.2.4 & 表单整理</span></td>
+              <td><span class="code-tag">SalesProjectBoardPage.tsx</span><br/><span class="code-tag">ProjectFormDrawer.tsx</span></td>
+              <td><span class="chip chip-rose">P0 核心业务规则</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>顶部概览不符</strong>：手册 8.2.1 要求三大模块——① 数字目标总览（业绩/总目标、预签/预估加权）；② <strong>季度签约节奏（本周签约计划、下周签约计划、本月签约计划 个/万元）</strong>；③ <strong>项目梳理统计（本周商机梳理、下周商机梳理、本月计划上级梳理 个/万元）</strong>。</li>
+                  <li><strong>7 阶段名称不符</strong>：手册与表单整理标准 7 阶段为<strong>「需求挖掘 → 方案评估 → 项目立项 → 采购准备 → 采购执行 → 项目中标 → 合同签约」</strong>（现有写成了线索挖掘/需求挖掘/方案评估/标书评审/商务谈判/合同签约/赢单交付）。</li>
+                  <li><strong>三大刚性推进门禁完全缺失</strong>（现有仅为一个随意改的下拉框）：<br/>
+                    ① <strong>跟进方式跳步规则</strong>：<code>主导项目</code> 一步步推进；<code>选型报价 / 配合跟进</code> 在第一阶段保存后<strong>自动跳至「项目中标」</strong>！<br/>
+                    ② <strong>阶段保存双必填门禁</strong>：每阶段必须完成<strong>「当前阶段工作结果自检点 + 行为判断结果」</strong>且<strong>「提交一条业务跟进记录（可同步生成日报）」</strong>方可点击【保存阶段】！<br/>
+                    ③ <strong>合同签约前置门禁</strong>：未完成<strong>【价格审批】</strong>严禁推进至「合同签约」阶段；签约后系统自动生成销售合同！</li>
+                  <li><strong>缺失详情核心模块</strong>：缺<strong>「赢单分析（五要素：需求确认/技术认可/决策链/合作伙伴/竞争对手）」</strong>、项目内直接发起价格审批/销售借测页签、报备状态（待审/成功/失败/未报备）、分销/直签，以及<strong>丢单/取消（15种标准渠道/客户输单原因）锁定禁止后续跟进</strong>！</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>按手册 8.2.1 升级顶部「目标 + 本周/下周/本月签约节奏 + 商机梳理」看板带与 13 项高级筛选栏。</li>
+                  <li>重写《项目全生命周期详情工作台》：校正标准 7 阶段进度器，实装「主导逐级 vs 选型/配合跳至中标」「检查点+跟进双必填校验」「价格审批前置校验自动生合同」三大门禁，并补齐《五要素赢单分析》《价格审批》《销售借测》《丢单锁定》子页签。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="missing">
+              <td><strong>8.9 价格审批管理（独立台账）& 8.12 项目变更管理</strong><br/><span class="code-tag">手册 8.9 / 8.12 & 表单整理</span></td>
+              <td><span class="code-tag">navigation.ts 缺失此 2 菜单</span></td>
+              <td><span class="chip chip-rose">P0 菜单缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>手册第 8 章共 12 个菜单，现有前端只有 10 个：<strong>缺失 8.9《价格审批管理》（<code>lx_price_approval</code> 标准台账，含批量导入导出/打印二维码/催办撤回）</strong>和 <strong>8.12《项目变更管理》（项目合作渠道变更前后渠道、联系人、影响范围与成本审批台账）</strong>。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在 <code>navigation.ts</code> 销售管理「业务台账」分组下补齐《价格审批管理》与《项目变更管理》两项路由及完整 Schema（含渠道信用度/历史合作次数自动计算与 28 列产品设备算价清单）。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="bi">
+              <td><strong>8.3 价格审批总览：缺失顶部三大分布环形图</strong><br/><span class="code-tag">手册 8.3.1 ~ 8.3.5</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/>(hub="priceApproval")</td>
+              <td><span class="chip chip-amber">P1 缺统计图</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有价格审批总览复用了通用 <code>OverviewHubPage</code>，顶部只有 3 张数字卡，<strong>完全缺失手册 8.3.1 要求的三张环形饼图：① 服务类型分布（原厂/我司/渠道/第三方/其他）、② 销售特价分布（正价单/特价单/其他）、③ 销售类型分布（自产/过单/其他）</strong>。</li>
+                  <li>列表字段缺少合同编号、项目编号、渠道名称、销售额 vs 采购额、销售折扣对比，以及直接点击跳转关联客户档案与渠道档案。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在价格审批总览顶部注入可折叠「三环形分布图带」，补全列表的渠道、销采金额与折扣列，支持客户/渠道名称一键弹出对应档案详情。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="bi">
+              <td><strong>8.4 目标进度及项目阶段：部门→个人下钻与阶段图表</strong><br/><span class="code-tag">手册 8.4 & 看板 Sheet6</span></td>
+              <td><span class="code-tag">SalesAnalyticsPages.tsx</span><br/>(<code>ProjectTargetStepPage</code>)</td>
+              <td><span class="chip chip-amber">P1 缺筛选与下钻</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>缺顶部「年/季/月 + 渠道/客户/部门人员」筛选栏及右上角【查看明细】（跳转销售目标业务分析）。</li>
+                  <li>销售排名图直接写死了 5 个人名；看板设计要求<strong>一级默认按销售部门展示，点击某个部门柱体再下钻展示该部门内具体销售人员排名</strong>！</li>
+                  <li>缺少独立的<strong>「项目阶段详情（跟单中数量&金额）」柱状图</strong>、<strong>「赢单状态（必签/可控/参与）」柱状图</strong>（悬浮看同比环比，点击柱体展开项目明细表），以及基于月初定时留痕表 <code>lx_project_list_track</code> 的折柱混合转化图。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>补齐顶部筛选栏与「赢单加权」切换开关；将业绩排名升级为「部门级 ⇄ 成员级」点击下钻图；补全 7 阶段柱状图、必签/可控/参与柱状图及折柱混合转化率图，点击任意柱体在下方/抽屉展示对应项目列表。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="bi">
+              <td><strong>8.5 项目特征分项总览：6 大分项图表与一二级行业联动钻取</strong><br/><span class="code-tag">手册 8.5 & 看板 Sheet6</span></td>
+              <td><span class="code-tag">SalesAnalyticsPages.tsx</span><br/>(<code>ProjectFeatureItemPage</code>)</td>
+              <td><span class="chip chip-amber">P1 严重简化</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有页面仅有 2 张静态圆环图 + 1 张静态行业表。</li>
+                  <li>手册 8.5 实际包含 6 大分析模块：① 新增项目汇总 + 按季度柱状图 + 部门/人员两级排名图；② <strong>跟进方式分析</strong>（切换「选型报价/配合跟进/主导项目」Tab，看新增/跟单中/签约/丢单四态数量与金额柱状图）；③ <strong>项目赢单状态汇总柱状图</strong>；④ <strong>项目类型分析</strong>（切换「自产/过单」Tab 看四态柱状图）；⑤ <strong>项目来源分析</strong>（切换「主动拓展/渠道共享/经营线索/交付线索」Tab 看四态柱状图）；⑥ <strong>行业分布环形图 + 二级联动钻取表格（点击一级行业扇区，下方表格自动下钻展示该行业下的二级细分行业数据，双击返回）</strong>！</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>按手册 8.5 补齐顶部多维筛选、新增项目季度/部门排名双图、跟进方式/项目类型/项目来源三组带状态切换的柱状图，以及支持点击一级行业下钻二级细分行业的联动饼图+表格。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="bi">
+              <td><strong>8.6 产品分布与项目预警：产品线筛选器与按销售汇总预警榜</strong><br/><span class="code-tag">手册 8.6 & 看板 Sheet6</span></td>
+              <td><span class="code-tag">SalesAnalyticsPages.tsx</span><br/>(<code>ProductDistributionWarnPage</code>)</td>
+              <td><span class="chip chip-amber">P1 统计维度不符</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>产品系列矩阵表缺少<strong>「数量 / 金额」视图切换开关</strong>、<strong>【产品线查询】多选搜索弹窗</strong>（支持从父级品牌展开子系列），以及点击任意“数量/金额”单元格弹出对应项目分页列表。</li>
+                  <li><strong>两大预警榜统计粒度错误</strong>：现有前端直接列了 5 个项目名称；而手册 8.6.3/8.6.4 与看板 Sheet6 明确要求<strong>按「销售负责人」汇总统计</strong>——① <strong>长期停滞项目预警（7天 &lt; 未更新天数 ≤ 30天）</strong>和 ② <strong>超期未跟进项目预警（未更新天数 &gt; 30天）</strong>，展示每位销售的预警项目数、涉及金额、公司排名、同比、环比（红绿区分升降），点击销售姓名再展开其名下滞留项目明细！</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>为产品矩阵增加数量/金额切换、产品系列多选过滤弹窗与单元格下钻抽屉；将底部两张预警卡升级为「按销售负责人聚合的排名/同比/环比预警表 + 点击下钻项目明细」。</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 模块 06：商务管理与业财核销 -->
+    <section class="section-block module-section" id="mod-commerce">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">MOD 06</span>商务管理：销采合同总览、账期页签、借测流转、出入库与财务核销闭环（手册第 9 章 & 表单整理）</div>
+        <span class="chip chip-rose">业财一体化核心</span>
+      </div>
+      <div class="section-body no-pad table-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width:165px;">功能点 / 文档依据</th>
+              <th style="width:185px;">现有前端文件 / 路由</th>
+              <th style="width:110px;">差异评级</th>
+              <th>与客户实际业务场景的不符之处</th>
+              <th>针对性前端优化方案</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="cmp-row" data-pri="P0" data-type="bi">
+              <td><strong>9.1 销售合同总览（总览/账期双页签 + 3环图 + 5项资金汇总 + 19项筛选）</strong><br/><span class="code-tag">手册 9.1.1 ~ 9.1.4</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/>(hub="salesContracts")</td>
+              <td><span class="chip chip-rose">P0 图表与汇总缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有页面虽有“总览/账期合同” Tab，但顶部<strong>完全缺失可展开/收起的三类环形统计图（① 合同类型占比[销售/服务]、② 账期占比[有账期/无账期]、③ 服务类型占比[渠道/原厂/我司/其他]）</strong>。</li>
+                  <li><strong>缺失五项核心资金汇总带</strong>（<strong>合同金额、采购金额、首付金额、已回款金额、未回款金额</strong>，支持一键折叠）。</li>
+                  <li>缺少 19 项专业组合筛选（渠道类型、销售特价、有无账期、提单时间、品牌结构、已采购、采购订单号、账期到期时间等）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>为销售合同总览定制「可折叠三环图 + 五大资金汇总指标带 + 高级筛选面板」，在切换「总览 / 账期合同」时联动重算图表与五大资金指标。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="logic">
+              <td><strong>9.1.5 销售合同 10 页签业财联动详情页</strong><br/><span class="code-tag">手册 9.1.5.1 ~ 9.1.5.11</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/><span class="code-tag">WorkflowDetailDrawer.tsx</span></td>
+              <td><span class="chip chip-rose">P0 核心联动缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>手册 9.1.5 定义了极为关键的销售合同履约中枢：右上角提供<strong>【备注】【盖章/打印】【下发采购】【签收单推送】【复制创建】【附件下载】【关注】</strong>7 个业务按钮；中部包含<strong>10 个关联业务页签</strong>：<strong>① 主信息（含7大折叠块：基础/采购审批/背靠背账期&支票/付款/渠道开票/交货/28列设备清单）、② 价格审批、③ 收款-核销单（可原地+添加核销单）、④ 采购订单（可原地+添加采购单）、⑤ 入库单（+添加入库）、⑥ 出库单、⑦ 开票信息（+添加开票）、⑧ 销售退还（+添加退还）、⑨ 合同附件（单章/双章/支票附件分类上传）、⑩ 地址变更（校验仅限【待采购】及之前节点允许发起！）</strong>；右侧为流程/留痕/动态面板。</li>
+                  <li>现有销售合同台账/总览点开仅是 4 个简单字段抽屉，完全无法在合同内串联下游采购、出入库、开票与收款核销！</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>打造标杆级《销售合同全链路履约详情工作台（10 Tabs + 右侧动态栏）》，支持在各子页签内一键带入当前合同信息发起关联的采购单、入库单、开票、收款核销、退还及受节点门禁保护的地址变更。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="bi">
+              <td><strong>9.2 采购合同总览（3环图）& 6 页签详情页</strong><br/><span class="code-tag">手册 9.2.1 ~ 9.2.5</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/>(hub="purchaseContracts")</td>
+              <td><span class="chip chip-amber">P1 图表与详情</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>总览顶部<strong>缺失三张环形图（品牌/结构占比、采购特价占比[正价/特价]、服务类型占比）</strong>。</li>
+                  <li>详情页<strong>缺失 6 大联动页签（主信息、付款核销[+添加付款核销单]、开票信息[+添加进项票]、入库单[+添加/Excel批量导入500条]、出库单[+添加出库]、采购退还[+添加退还]）</strong>及右侧数据动态面板。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>补齐采购合同总览顶部三环图，并复用合同详情工作台架构实现采购合同 6 页签联动发起与进项核销闭环。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="logic">
+              <td><strong>9.3 销售借测总览 & 10 页签详情 + 超期利息核算</strong><br/><span class="code-tag">手册 9.3 & 表单整理</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/>(hub="loanContracts")</td>
+              <td><span class="chip chip-rose">P0 详情与字段</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>新建借测表单缺少《表单整理》核心风控字段：<strong>借测类型（渠道付款/公司垫款）、付款方式（渠道付款/客户付款/总代付款/个人担保）、测试方（内部/外部）、自动生成借测协议&电子盖章、押金金额、预归还与实归还时间、超期天数自动计算、归还/未归还金额、超期利息/天</strong>。</li>
+                  <li>借测详情页<strong>缺失右上角【电子盖章】及 10 大业务页签（主信息、收款核销、付款申请、采购借测[向厂家借样机]、付款核销、入库单、出库单、项目测试、销售退还、采购退还）</strong>！</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>完善销售借测新建表单（补齐垫款/担保/押金/超期天数与利息自动计算），并升级借测详情工作台支持 10 页签上下游（联动厂家采购借测与 POC 项目测试工单）。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>9.7 采购借测（厂家借测）& 9.8/9.9 销采退还定损</strong><br/><span class="code-tag">手册 9.7~9.9 & 表单整理</span></td>
+              <td><span class="code-tag">schemas.ts (lx_loan_orders / lx_sales_return / lx_purchase_refund)</span></td>
+              <td><span class="chip chip-amber">P1 字段残缺</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>采购借测</strong>：缺少 6 阶段状态机（开始→设备准备→到货确认→测试阶段→退还阶段→完成）、厂家押金、已付/未付金额、关联销售借测单号及 28 列设备清单。</li>
+                  <li><strong>销售退还 & 采购退还</strong>：现有新建表单仅“标题+客户/供应商” 2 个字段！《表单整理》要求区分<strong>「销售/借测退还」</strong>，关联原合同或借测单，支持结算方式（现金/转账/核销）、<strong>设备是否完整检查、定损金额/定损费用、已退/未退金额</strong>及退还设备 SN 明细清单。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>升级采购借测与销采退还表单 Schema，纳入设备完整性核验、定损扣款计算与原单据设备明细一键勾选退还。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>9.10 入库单 / 9.11 出库单 / 产品库存台账</strong><br/><span class="code-tag">手册 9.10~9.11 & 表单整理</span></td>
+              <td><span class="code-tag">schemas.ts (lx_inventory_info / lx_stock_out)</span></td>
+              <td><span class="chip chip-amber">P1 供应链断链</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>入库单</strong>：入库类型应为<strong>「借测出入库 / 采购出入库 / 销售退还 / 借测退还」</strong>4 类，分别关联采购订单、销售退还单或厂家借测单带入设备清单，记录<strong>订单数量、入库数量、未入库数量、出库/未出库数量及逐台 SN 码/网关 ID</strong>（现有仅填标题+仓库名）。</li>
+                  <li><strong>出库单</strong>：要求从关联入库单自动带入客户/供应商/收货人信息，自动汇总已发货/未发货/未收货数量。</li>
+                  <li><strong>产品库存</strong>：《系统表单整理.docx》规划了按<code>产品线 + 产品型号 + SN/ID</code>查询实时在库样机/备货的《产品库存》视图，现有前端未提供 SN 级库存速查。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>打通「采购/借测/退还 → 入库单（录入校验 SN 码）→ 实时产品库存 → 出库单」数量扣减联动，在商务管理供应链分组增设或整合 SN 级库存视图。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P2" data-type="form">
+              <td><strong>财务管理 6 大台账与合同核销的双向打通</strong><br/><span class="code-tag">XMind & 表单整理 & 手册 9.1~9.3</span></td>
+              <td><span class="code-tag">lx_receipt_list / lx_receipt_check_list / lx_pay_orders / lx_pay_apply / lx_invoice_list / lx_cheque_list</span></td>
+              <td><span class="chip chip-slate">P2 字段增强</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有前端在左侧菜单保留了 6 张财务台账，但各表新建表单仅 2~4 个简单字段（如收款核销只有“标题+金额”），缺少手册 9.3.4.3 要求的<strong>收款流水单认领、核销类型（合同核销/借测核销/渠道预付款抵扣）、本方/对方户名、币种、总金额/累计已核销/未核销/本次结余金额自动核算</strong>，且核销完成后未自动反写销售合同的 <code>已回款金额 / 未回款金额</code>。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>补齐收/付款核销单、开票单、支票单的标准财务字段，并在 Store 层实现「新增核销/开票 → 自动累加并更新关联合同/借测单已回款与已开票进度」。</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 模块 07：交付管理 -->
+    <section class="section-block module-section" id="mod-consign">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">MOD 07</span>交付管理：实施/测试 7 阶段、400 工单 SN 码自动反查与服务统计（手册第 10 章 10.1~10.9 & 表单整理）</div>
+        <span class="chip chip-amber">售后与安服履约核心</span>
+      </div>
+      <div class="section-body no-pad table-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width:165px;">功能点 / 文档依据</th>
+              <th style="width:185px;">现有前端文件 / 路由</th>
+              <th style="width:110px;">差异评级</th>
+              <th>与客户实际业务场景的不符之处</th>
+              <th>针对性前端优化方案</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="cmp-row" data-pri="P0" data-type="logic">
+              <td><strong>10.1 项目交付总览 & 7 阶段核对清单详情工作台</strong><br/><span class="code-tag">手册 10.1.1 ~ 10.1.6 & 表单整理</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/>(hub="projectDelivery")</td>
+              <td><span class="chip chip-rose">P0 阶段表单缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>顶部双层分类标签不全</strong>：第一层服务类型标签缺少<strong>「渠道服务」与「无服务」</strong>（手册为：总览/原厂服务/我司服务/渠道服务/第三方服务/无服务 6 项）；第二层进度状态为 8 项（全部/启动/执行/收尾/复核/评价/完成/作废），实际上还少了<strong>「推送」阶段</strong>。</li>
+                  <li><strong>缺失 7 阶段交互式核对详情页</strong>：手册 10.1.6 定义顶部含<strong>【备注】【上报问题】【升级原厂】【转线索】【转办】【关注】</strong>；中部为<strong>「启动 → 执行 → 收尾 → 复核 → 推送 → 评价 → 完成」7 个阶段可切换专属表单</strong>：<br/>
+                    • <em>启动</em>（仅限提交一次）：填起止时间/会议方式/地点/区域→项目→技术三级负责人/需求/环境/验收标准、上传网络拓扑图与实施方案、<strong>配置干系人邮件接收列表</strong>；<br/>
+                    • <em>执行</em>：勾选“渠道技术是否完成上架/需求是否都已实现/业务验证是否正常/是否已培训/是否告知服务通路” + 提交完成态跟进后自动进收尾；<br/>
+                    • <em>收尾</em>：上传<strong>竣工报告、验收报告、客户档案</strong>三件套并填验收时间；<br/>
+                    • <em>复核</em>：逐项勾选流程与文档合规性并发邮件通知干系人；<br/>
+                    • <em>推送 / 评价</em>：查看邮件投递日志与外链客户五维评价得分。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>补齐项目交付总览 6 类服务类型标签与 17 项组合筛选；新建《交付 & 测试 7 阶段步进核对工作台组件》，完整承载各阶段核对勾选清单、三件套验收附件、干系人邮件推送与【升级原厂/转销售线索】快捷动作。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="logic">
+              <td><strong>10.2 项目测试总览 & 7 阶段 POC 详情页</strong><br/><span class="code-tag">手册 10.2.1 ~ 10.2.6 & 表单整理</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/>(hub="projectTest")</td>
+              <td><span class="chip chip-amber">P1 阶段残缺</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有 <code>projectTest</code> 的阶段标签只有 5 项（全部/启动/执行/复核/完成），<strong>漏掉了「收尾」「评价」「作废」</strong>（手册 10.2.1 为 8 项，详情进度条为 7 阶段：启动→执行→收尾[上传测试报告]→复核→推送→评价→完成）。</li>
+                  <li>新建测试工单缺少与《销售借测》的关联带入、实际人天自动核算（实际结束减第一次跟进开始时间）及【升级原厂单号】记录。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>补齐项目测试总览全部阶段标签，复用 7 阶段步进工作台并打通与《销售借测》单据的双向状态回写。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="logic">
+              <td><strong>10.3 服务管理总览 & 10.7 400 问题工单「输入 SN/ID 回车反查合同」+ 默认进执行阶段</strong><br/><span class="code-tag">手册 10.3.6 / 10.7 & 表单整理</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/><span class="code-tag">lx_problem_manage</span></td>
+              <td><span class="chip chip-rose">P0 核心场景缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>核心建单效率工具缺失</strong>：《系统表单整理.docx》明确规定 400 问题工单建单时——<strong>“设备 SN/ID：建单手输回车或点击查询按钮调后台接口带入基础信息”</strong>，自动通过 SN/ID 反查《销售合同》与《项目实施》，一键反写<strong>客户名称、联系人、渠道名称及联系人、合同单号、合同类型、服务类型、服务有效期、实施工单号、实施负责人、产品设备清单</strong>！现有前端仅为手填 4 个普通文本框。</li>
+                  <li><strong>专属流转规则缺失</strong>：手册 10.3.6 规定工单为<strong>「启动 → 执行 → 复核 → 推送 → 评价 → 完成」6 阶段（无收尾），且新建 400 工单提交后默认直接进入「执行」阶段，仅当被驳回时才退回「启动」重填</strong>！</li>
+                  <li><strong>问题分类字典不符</strong>：客户实际业务有 6 大问题类别（故障处理/软件升级/客户培训/保障值守/更新授权/技术交流）× 16 种细分问题类型（含规则库异常/已知BUG/未知BUG/第三方产品问题等）× 3 种处理类型（自闭环/升级原厂/内部协助）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在新建 400 问题工单顶部开发<strong>【设备 SN 码 / 网关 ID 智能检索框】</strong>（输入或选择 SN 回车即自动带出客户、渠道、在保状态、原合同与实施责任人）。</li>
+                  <li>实装 6 阶段工单详情工作台，支持「新建直达执行阶段，驳回退回启动」状态机，以及【升级原厂（记录原厂400工单号）】与【转销售线索】（过保或扩容商机一键转销售）。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>10.8 巡检工单 & 10.9 客户评价（外链填写 + 正负积分规则）</strong><br/><span class="code-tag">手册 10.8~10.9 / 看板 Sheet4</span></td>
+              <td><span class="code-tag">lx_project_inspection / lx_customer_reviews</span></td>
+              <td><span class="chip chip-amber">P1 规则与外链</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>巡检工单</strong>：缺巡检类型（设备巡检 / 客户关怀）、客户等级/合作次数/上次巡检时间自动映射、要求完成时间、产品设备清单与干系人邮件通知列表。</li>
+                  <li><strong>客户评价</strong>：《表单整理》明确评价为<strong>“关联客户评价外链填写表单”</strong>（对应 XMind <code>h_biz_sheet.externalLinkAble</code> 免登录客户回访外链），且《看板设计》Sheet4 B14 明确了五维星级考核积分换算公式（如及时响应/服务态度：1星<code>-10</code>、2星<code>-1</code>、3星<code>+1</code>、4星<code>+3</code>、5星<code>+5</code>；专业能力/问题解决/客户推荐：1星<code>-5/-10</code>…4星<code>+5</code>、5星<code>+10</code>）。现有前端仅显示 1~5 颗静态星星均值。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>补齐巡检工单关联客户历史数据自动带出；在交付/测试/400/巡检详情页「评价」阶段支持一键生成/复制【客户免登评价外链预览】，并在客户评价与售后看板内置客户星级正负积分自动核算。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="bi">
+              <td><strong>10.4 交付服务总览：三页签独立月度矩阵、筛选栏与点击下钻</strong><br/><span class="code-tag">手册 10.4.1 ~ 10.4.5</span></td>
+              <td><span class="code-tag">DeliveryServiceAnalyticsPage.tsx</span></td>
+              <td><span class="chip chip-amber">P1 报表不完整</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>缺顶部 7 项筛选栏</strong>（部门、负责人、处理人、渠道名称、客户名称、创建时间、实际结束时间 + 查询/重置）。</li>
+                  <li><strong>矩阵表未随页签联动且无点击下钻</strong>：切换至「问题类型分析」或「问题产品线类型分析」时，下方表格仍固定显示“项目量”矩阵！手册 10.4.3/10.4.4 要求：<br/>
+                    • <em>问题类型页签</em>：按月度 ×（自闭环/升级原厂/内部协助 + 配置问题/终端环境/第三方/性能不足/已知BUG/未知BUG/硬件故障/技术交流）展示多系列柱状图与配套月度表；<br/>
+                    • <em>问题产品线页签</em>：按月度 × 具体产品线（华为-华三、深信服-AF、深信服-aTrust、深信服-AC、深信服-大云等）展示柱状图与月度表；<br/>
+                    • 点击任意数值单元格或柱体，弹出对应工单明细列表。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>为交付服务总览补齐顶部可折叠多维筛选条；使下方月度热力矩阵表随「项目量 / 问题类型 / 问题产品线」三个页签同步切换数据源，并支持点击任意月度单元格下钻查看工单列表。</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 模块 08：经营管理 -->
+    <section class="section-block module-section" id="mod-operation">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">MOD 08</span>经营管理：续费项目梳理弹窗、部分设备签约规则、客户/产品/渠道经营（手册第 11 章 11.1~11.8）</div>
+        <span class="chip chip-rose">缺失渠道经营 + 续费核心逻辑</span>
+      </div>
+      <div class="section-body no-pad table-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width:165px;">功能点 / 文档依据</th>
+              <th style="width:185px;">现有前端文件 / 路由</th>
+              <th style="width:110px;">差异评级</th>
+              <th>与客户实际业务场景的不符之处</th>
+              <th>针对性前端优化方案</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="cmp-row" data-pri="P0" data-type="logic">
+              <td><strong>11.1 续费项目总览：顶部三大概览 +【项目梳理交叉分析弹窗】+ 必签/可控/参与三组表</strong><br/><span class="code-tag">手册 11.1.1 ~ 11.1.5</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/>(hub="renewProject")</td>
+              <td><span class="chip chip-rose">P0 页面架构错配</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有前端把《续费项目总览》塞进了通用单表 <code>OverviewHubPage</code>（仅有 3 行数据），与手册 11.1 严重不符！</li>
+                  <li>手册要求其布局与《销售项目管理》同构且更具续费特色：① 顶部三大卡片区——<strong>数字目标总览（续费业绩/总目标、预估加权）、季度签约节奏（本周/下周/本月计划签约）、项目梳理（本周/本月/本季度梳理数，点击打开【项目梳理交叉分析弹窗】：按节点[清单同步/项目沟通]×跟进次数、项目报价×项目状态[签约/赢单/丢单/挂起/未覆盖]生成交叉统计表与明细）</strong>；② 中部按<strong>必签项目 / 可控项目 / 参与项目</strong>分成三张独立分页列表；③ 支持过期时间、预签截止时间、采购订单号、设备编码等多维筛选。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>将《续费项目总览》从通用 <code>OverviewHubPage</code> 独立出来，建设专属续费作战看板（三大指标区 +【项目梳理】交叉矩阵弹窗 + 必签/可控/参与三分组折叠表）。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="logic">
+              <td><strong>11.1.6 续费项目详情页：3阶段×6节点、10项布尔自检与「部分设备下单不计赢单」规则</strong><br/><span class="code-tag">手册 11.1.6 & 表单整理</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/><span class="code-tag">lx_renew_project_list</span></td>
+              <td><span class="chip chip-rose">P0 核心业务规则</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>续费详情需包含：① <strong>3 大阶段 × 6 子节点推进条</strong>——<code>项目覆盖（1清单同步 → 2项目沟通，含6道布尔核对题如“是否已把商机清单邮件同步给渠道/设备是否还在使用”）</code> → <code>项目报价（1报价推送 → 2确认价格，支持【更新邮件推送人】）</code> → <code>合同签约（1合同签订 → 2原厂采购下单）</code>；② <strong>核心赢单判定规则</strong>：签约设备选<strong>「部分」时项目不计为赢单，直至全部设备完成原厂采购下单后由采购订单反写为赢单</strong>；③ 下方 <strong>7 大关联业务页签</strong>（主信息[含SN自动计算的覆盖次数/服务次数/使用年限/续费次数]、原销售合同、服务与支持[测试/交付/400/巡检]、业务跟进、价格审批、新销售合同、邮件推送记录）；④ 13 种标准续费废弃/丢单原因及输单后阶段全面锁定。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>实现《续费项目详情工作台》，完整承载 3 阶段 6 节点推进、10 项阶段问答校验、「全部/部分签约设备」赢单状态联动、邮件推送人维护弹窗与 7 大历史溯源子页签。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="logic">
+              <td><strong>11.2 客户经营管理：顶部3环图 + 机会验证选“是”自动弹新建线索</strong><br/><span class="code-tag">手册 11.2.1 ~ 11.2.5 & 表单整理</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/>(hub="customerOp")</td>
+              <td><span class="chip chip-amber">P1 图表与转化断链</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>缺顶部三类可收起环形图</strong>：① 客户行业分布、② 机会来源分布（渠道经营/客户经营/产品经营/案例复制）、③ 经营状态分布。</li>
+                  <li><strong>缺商机阶段进化详情页</strong>：手册 11.2.5 要求在<code>机会分析及输出</code>阶段填写需求场景/需求产品并上传网络拓扑图，附带 5 个子页签（主信息/客户资产清单/合作合同次数/关联渠道/业务跟进）；在<code>机会验证</code>阶段选择<strong>【是否生成线索 = 是】时自动弹出《新增项目线索》表单弹窗，提交后自动关联并在机会跟进/成交阶段同步线索与立项动态</strong>；且阶段超时未跟进自动置为「失效」。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在客户经营管理顶部补齐可折叠三环图，升级商机详情抽屉支持 4 阶段步进、客户在网资产参照及「机会验证一键弹窗生成销售线索并双向绑定」。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="logic">
+              <td><strong>11.3 产品经营管理：11项交叉筛选与批量【工单分派/转运营/转线索】三弹窗</strong><br/><span class="code-tag">手册 11.3.1 ~ 11.3.5</span></td>
+              <td><span class="code-tag">OverviewHubPage.tsx</span><br/>(hub="productOp")</td>
+              <td><span class="chip chip-amber">P1 批量转化不符</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有 <code>productOp</code> 状态写成了“全部/已渗透/待挖掘”，而手册 11.3.3 实际是基于存量合同与产品线挖掘交叉销售机会（展示合同编码、项目名、客户简称、渠道简称、产品结构、服务到期时间、运营编码、经营阶段、项目阶段）。</li>
+                  <li>列表缺复选框批量勾选触发的三大标准弹窗：<strong>【工单分派】（弹出发起工单任务窗）、【转运营】（弹出选择售前负责人+填写经营标签说明窗，生成客户经营单）、【转线索】（弹出新建项目线索窗，带入客户/渠道信息）</strong>（现有仅跳路由）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>对齐产品经营列表 15 列业务字段与 11 项筛选条件，增加行多选框并实装【工单分派】【转客户运营】【转销售线索】三个带数据预填的联动弹窗。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="missing">
+              <td><strong>11.6 渠道经营列表 / 渠道经营汇总</strong><br/><span class="code-tag">手册 11.6 & 表单整理</span></td>
+              <td><span class="code-tag">整页缺失</span><br/>(<code>lx_channel_operation_list</code>)</td>
+              <td><span class="chip chip-rose">P0 整页缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>手册 11.6 与《表单整理》定义了<strong>《渠道经营列表（渠道经营汇总）》</strong>：生成时自动拉取该渠道年度任务目标、已完成合同额、所有项目数、续费项目数、<strong>客户流失数（自然年内未再与该渠道合作的关联客户数）</strong>，并附带<strong>《项目跟进》《续费跟进》《客户经营》三张子表</strong>，填写当前问题/下一步计划/本月短期目标后可<strong>一键邮件推送至渠道联系人并记录发送状态</strong>！现有经营管理菜单完全缺失此页。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在经营管理模块新增《渠道经营列表》路由与模型，支持自动聚合渠道目标/产出/流失指标、三张业务跟进子表及一键邮件发送经营汇报。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P2" data-type="form">
+              <td><strong>11.7 续费项目变更申请 & 11.8 续费项目合并申请</strong><br/><span class="code-tag">手册 11.7~11.8 & 表单整理</span></td>
+              <td><span class="code-tag">lx_renew_update_apply / lx_renew_merge_apply</span></td>
+              <td><span class="chip chip-slate">P2 字段对齐</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>续费变更申请</strong>：核心场景是“更换合作渠道”（原续费项目→自动映射原渠道及联系人→手动选择现渠道及联系人→审批通过生成新续费项目并返写），现有前端仅填“客户+变更说明”。</li>
+                  <li><strong>续费合并申请</strong>：要求多选多个原续费项目，自动带出多个原关联合同与原采购订单号，对比展示<strong>《原产品设备清单》与《现产品设备清单》双子表</strong>，并含“是否保留原主项目阶段状态”开关。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>对齐续费变更的原/现渠道切换字段，为续费合并申请补齐多原项目关联选择器与原/现产品设备对比清单。</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 模块 09：目标管理与经营分析 BI -->
+    <section class="section-block module-section" id="mod-target-bi">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">MOD 09</span>目标管理 & 经营分析 BI 大屏（手册第 12~13 章 & 看板表 Sheet7）</div>
+        <span class="chip chip-rose">缺失渠道目标/渠道BI + 客户/产品BI重做</span>
+      </div>
+      <div class="section-body no-pad table-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width:165px;">功能点 / 文档依据</th>
+              <th style="width:185px;">现有前端文件 / 路由</th>
+              <th style="width:110px;">差异评级</th>
+              <th>与客户实际业务场景的不符之处</th>
+              <th>针对性前端优化方案</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="cmp-row" data-pri="P0" data-type="missing">
+              <td><strong>12.1 渠道业绩目标 & 原厂业绩目标（错配为客户业绩目标）</strong><br/><span class="code-tag">手册 12.1 & 表单整理</span></td>
+              <td><span class="code-tag">navigation.ts / schemas.ts</span><br/>(现有为 <code>lx_client_target</code>)</td>
+              <td><span class="chip chip-rose">P0 模型错配</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>手册 12.1 明确第一位是<strong>《渠道业绩目标》</strong>（含关联渠道、年度、拟定人、所属人、新购目标(W)、续费目标(W)、年目标(W)、<strong>8 大细分产品线目标[大安全/大云/MSS/EDS/SASE/SaaS/托管云/我司服务包]</strong>、1~12月度新购与续费目标、Q1~Q4季度目标）；《表单整理》还列有<strong>《原厂业绩目标》</strong>。</li>
+                  <li>现有前端做成了《客户业绩目标》，完全没有《渠道业绩目标》！</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在目标管理模块新增核心页面<strong>《渠道业绩目标》</strong>（含 8 大产品线拆解子表与月度/季度自动汇总）及《原厂业绩目标》（或目标类型切换），保留客户目标作为辅助可选视图。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>12.2 销售业绩目标 & 12.3 业绩分析比例（Y1/Y2/Y3）</strong><br/><span class="code-tag">手册 12.2 ~ 12.3</span></td>
+              <td><span class="code-tag">lx_sales_target</span><br/><span class="code-tag">TargetRatioPage.tsx</span></td>
+              <td><span class="chip chip-amber">P1 缺产品线子表</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>销售业绩目标</strong>：缺少上级目标关联（部门→小组→个人三级目标分解树）以及核心子表<strong>《产品线目标明细》（品牌、产品结构、销售目标、续费目标、目标总金额、是否战略产品）</strong>——而这正是门户“战略产品目标完成率”和“销售目标透视表”的唯一取数源！</li>
+                  <li><strong>业绩分析比例</strong>：手册 12.3.4 与 13.1.4 均明确除了 Q1~Q4 季度占比外，还需支持配置<strong>「Y1 / Y2 / Y3 年度阶段目标占比」</strong>。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>为销售业绩目标补齐三级组织归属与《品牌/产品线新购+续费目标拆解子表》；在 <code>TargetRatioPage</code> 及比例调整弹窗中增加 Y1/Y2/Y3 年度阶段比例配置区。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="bi">
+              <td><strong>13.1~13.3 销售 / 原厂 / 战略目标业务分析透视表</strong><br/><span class="code-tag">手册 13.1 ~ 13.3</span></td>
+              <td><span class="code-tag">BusinessAnalyticsPage.tsx</span></td>
+              <td><span class="chip chip-amber">P1 层级与筛选</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>筛选维度缺失</strong>：手册要求支持<strong>年份、季度、月份、品牌结构、合同类型（新购/续费）、销售部门、销售负责人</strong>组合筛选；现有前端只有 Q1~Q4 和品牌下拉。</li>
+                  <li><strong>行维度缺少三级折叠</strong>：手册要求展示<strong>「部门（含部门合计行）→ 小组（含小组合计行）→ 负责人 / 业务员」</strong>完整组织层级；现有前端只有 4 行静态部门，无法展开到小组与个人，且销售模式与原厂模式用了同一份写死数据未区分“全量产品 vs 原厂产品”。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>补齐年份/月份/合同类型/部门/人员筛选器；将透视表升级为可展开/折叠的「部门 → 小组 → 业务员」三级树形透视矩阵，精准区分全量销售、原厂目标与战略双指标（签约+商机）。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="missing">
+              <td><strong>13.4 渠道经营业务分析（13 图核心 BI 大屏整页缺失）</strong><br/><span class="code-tag">手册 13.4 & 看板 Sheet7</span></td>
+              <td><span class="code-tag">整页缺失</span><br/>(建议路由: <code>/analysis/channelOperation</code>)</td>
+              <td><span class="chip chip-rose">P0 整页缺失</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>手册 13.4 与看板设计 Sheet7 详细设计了整整 <strong>13~14 个图表的《渠道经营业务分析》大屏</strong>，现有前端完全缺失！</li>
+                  <li>必含模块：① 渠道整体分析（总家数/跟单中/当月有产出/累计有产出 + 季度趋势图）；② 新渠道转化漏斗（首次录入/首次有项目/首次有签约）；③ <strong>渠道伙伴目标达成 5 档分布（≤30% / 30-50% / 50-80% / 80-100% / ≥100% × 13级渠道等级）</strong>；④ <strong>伙伴绩效排行（业绩 TOP10 vs 签约渠道倒数10家待帮扶名单切换）</strong>；⑤ 7态活跃状况×项目状态 & 等级分布双柱图；⑥ 业绩趋势（增长/稳定/下滑）与业绩等级（连续两年达标等4态）；⑦ 13级渠道等级家数与金额分布；⑧ <strong>专注行业环形图+二级联动钻取明细表</strong>；⑨ 渠道新增客户转化环图；⑩ 新老渠道对比与合作紧密度（多产品/单产品/竞品并行）分布。所有图表悬浮弹同比环比卡，点击直达渠道列表。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在《经营分析》新增第 6 大报表路由《渠道经营业务分析》，采用分栏分区高信息密度卡片（顶部核心转化+排行榜、中部等级达成与活跃度、底部专注行业二级钻取与紧密度）完整实现 13 类图表及点击下钻。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P0" data-type="bi">
+              <td><strong>13.5 客户经营业务分析（7 大经营看板被错画成报销 TOP8）</strong><br/><span class="code-tag">手册 13.5 & 看板 Sheet7</span></td>
+              <td><span class="code-tag">BusinessAnalyticsPage.tsx</span><br/>(mode="customerOp")</td>
+              <td><span class="chip chip-rose">P0 内容完全不符</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有页面仅展示了 4 张数字卡 + 一张“客户报销排名 TOP8”横条图 + 4 行静态进度条，<strong>与手册 13.5 及看板 Sheet7 的客户经营需求完全不符</strong>！</li>
+                  <li>客户真实需求为 <strong>7 大标准看板</strong>：① 客户整体分析（总家数/跟单中/当期产出/累计产出 + 季度柱图）；② 新客户转化分析（首次录入/首次有项目/首次有签约 + 季度柱图）；③ <strong>服务续费双环形图（续费目标完成率 + 项目续费率）</strong>；④ <strong>客户满意度 1~5 星及五维表现条形图</strong>；⑤ <strong>客户活跃状况(7态) / 客户等级(4级) / 客情关系(4态) / 新老客户数量&金额对比与客户经营新需求线索转化结果</strong>；⑥ <strong>所属行业 & 所属地域（精确到市/区级）双环形图二级联动钻取 + 明细表格</strong>。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>按手册 13.5 彻底重构 <code>mode="customerOp"</code>，上线顶部 6 维筛选条与上述 7 大标准分析看板（含行业、省市区地域双击返回的二级联动下钻图表与明细抽屉）。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="bi">
+              <td><strong>13.6 产品经营业务分析（6 大看板 + 新购/续费 & 客户/渠道双维切换）</strong><br/><span class="code-tag">手册 13.6 & 看板 Sheet7</span></td>
+              <td><span class="code-tag">BusinessAnalyticsPage.tsx</span><br/>(mode="productOp")</td>
+              <td><span class="chip chip-amber">P1 严重简化</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>现有页面仅有 1 张品牌柱图 + 4 行表格，无任何筛选栏。</li>
+                  <li>手册 13.6 要求：① 顶部筛选含<strong>年/季/月、品牌/品类/系列级联、渠道、客户、部门人员、【新购 ⇄ 续费】切换、【仅看战略产品】快捷开关</strong>；② 六大核心图表——<strong>产品线项目四态卡片（新增/跟单中/签约/丢单 数量&金额&同比环比）</strong>、<strong>产品线整体经营分组柱图（支持【客户数 ⇄ 渠道数】切换，按大云/大安全/服务续费/EDS等展示跟单/当期产出/累计产出）</strong>、<strong>产品线目标完成柱折组合图（支持新购/续费切换）</strong>、<strong>产品线新线索转化柱折组合图（项目数+项目额+线索折线）</strong>、<strong>产品线有跟单/有签约渠道家数图</strong>、<strong>产品线有跟单/有签约客户家数图</strong>。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>重构 <code>mode="productOp"</code>，补齐「新购/续费」「战略产品」「客户数/渠道数」多维切换器与完整 6 大产品线组合图表及点击下钻。</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 模块 10：业务表单与 XMind 系统底座 -->
+    <section class="section-block module-section" id="mod-system-xmind">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">MOD 10</span>业务表单（手册第 14 章 14.1~14.10）& XMind 55 表底层治理架构比对</div>
+        <span class="chip chip-cyan">系统底座与权限/自动化引擎</span>
+      </div>
+      <div class="section-body no-pad table-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width:165px;">功能点 / 文档依据</th>
+              <th style="width:185px;">现有前端文件 / 路由</th>
+              <th style="width:110px;">差异评级</th>
+              <th>与客户实际业务场景的不符之处</th>
+              <th>针对性前端优化方案</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="cmp-row" data-pri="P0" data-type="missing">
+              <td><strong>14.4 渠道档案留痕（整页缺失）& 14.5/14.9 快照留痕字段</strong><br/><span class="code-tag">手册 14.4 / 14.5 / 14.9 & 看板 Sheet6</span></td>
+              <td><span class="code-tag">navigation.ts 缺失 14.4</span><br/><span class="code-tag">lx_client_info_trace / lx_project_list_track</span></td>
+              <td><span class="chip chip-rose">P0 缺失与模型误解</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>缺失 14.4《渠道档案留痕》</strong>页面。</li>
+                  <li><strong>留痕表业务本质被误解</strong>：现有前端把 <code>客户档案留痕</code> 和 <code>项目列表留痕</code> 做成了“某字段 before → after 操作审计日志”；但手册 14.5.3/14.9.3 与《看板设计》Sheet6 第 32 行明确指出：这两张表是<strong>「月度周期业务快照表」</strong>（如每月1号凌晨5点定时抓拍全量项目当时的阶段/赢单状态/预签额/未更新天数，以及客户当月的等级/客情/活跃状态/回款/满意度快照），专门用于计算<strong>阶段月度流出率、转化率以及活跃度/等级的同比与环比</strong>！（真正的字段级操作日志在 XMind <code>h_log_biz_object</code> 及单据右侧动态栏）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>新增 14.4《渠道档案留痕》路由；将渠道/客户/项目三张留痕表 Schema 对齐手册的<strong>月度快照宽表结构</strong>（支持按年月查询历史截面与导入导出），为 BI 同比/环比和阶段流出率提供真实基准数据。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P2" data-type="form">
+              <td><strong>14.2 信息发布目录（树形）& 14.7 企业行业（三级）</strong><br/><span class="code-tag">手册 14.2 / 14.7</span></td>
+              <td><span class="code-tag">lx_info_release_catalog / lx_industry</span></td>
+              <td><span class="chip chip-slate">P2 结构补全</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>信息发布目录</strong>：手册 14.2.1 要求支持<strong>上级目录选择与多级分类树折叠/展开</strong>；现有为扁平表且“公司文化与员工文采/风采”在手册与看板中存在混用需统一字典编码。</li>
+                  <li><strong>企业行业</strong>：手册 14.7 与企查查映射均包含<strong>一级行业、二级行业、三级行业、行业编码</strong>；现有仅有一级和二级两列。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>为信息发布目录增加上级目录字段与树形折叠渲染；为企业行业补齐三级行业字段与级联选择器。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="form">
+              <td><strong>14.6 外部应用对接配置 & 14.8 七步法-五要素配置</strong><br/><span class="code-tag">手册 14.6 / 14.8 & 表单整理</span></td>
+              <td><span class="code-tag">ExternalConfigPage.tsx</span><br/><span class="code-tag">lx_project_step</span></td>
+              <td><span class="chip chip-amber">P1 缺配置能力</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li><strong>外部应用对接配置</strong>：现有 <code>ExternalConfigPage</code> 只是 3 张写死的只读展示卡片（无新增/编辑/筛选/参数子表）；手册 14.6 要求标准台账列表 + 新建/编辑 API 配置表单（外部 API 类型、子项、应用类型、启用状态 + <strong>《API 参数配置子表》增删导入导出</strong>，以及企查查调用次数统计）。</li>
+                  <li><strong>项目七步法-五要素</strong>：手册 14.8.3 要求支持编辑<strong>公司主体收款开户行/账号信息、七步法阶段自检表子表（类型/序号/权重/行为判断项/工作结果检查点）、五要素分析模板子表、赢单状态（必签/可控/参与）加权占比可配置</strong>（对应看板 Sheet2 第 22 行“赢单状态百分比改成可调整配置”）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>升级 <code>ExternalConfigPage</code> 支持完整的 API 实例增删改、启停开关、参数键值子表维护与企查查调用统计。</li>
+                  <li>将《项目七步法-五要素》升级为可视化业务规则配置页：在此修改的七步法检查点、五要素项与必签/可控/参与加权系数（如 90%/60%/30%）实时联动驱动全站销售项目看板与详情门禁！</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="logic">
+              <td><strong>XMind 权限管理域（9张表）：按钮级 + 字段级 + 行级条件权限矩阵</strong><br/><span class="code-tag">XMind h_perm_* 9表</span></td>
+              <td><span class="code-tag">AdminOrgPage.tsx</span><br/><span class="code-tag">AdminSystemPage.tsx</span></td>
+              <td><span class="chip chip-amber">P1 治理颗粒度</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>XMind <code>权限管理</code> 域定义了完整的三层企业权限模型：① <strong>应用与菜单可见权限</strong>（<code>h_perm_group</code> / <code>h_perm_app_package</code>）；② <strong>功能按钮级权限</strong>（<code>h_perm_biz_function</code>：控制每个角色在每张表的 <strong>新增/编辑/删除/导入/导出/查看/打印</strong> 开关 + <code>h_perm_function_conditions</code> 数据行过滤条件）；③ <strong>表单字段级权限</strong>（<code>h_perm_property</code>：控制敏感字段如供应商货款余额、采购底价、毛利率的 <strong>可见/可写/必填</strong>）！</li>
+                  <li>现有 <code>/admin/organization/orgrole</code> 仅有一个简单的“数据范围（全公司/本部门）”单选按钮，缺乏应用×按钮×敏感字段权限配置界面，且前端缺少角色切换实时预览权限效果的能力。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在管理后台《组织角色》新增<strong>「权限配置矩阵抽屉/页签」</strong>（菜单可见树 + 新增/编辑/删除/导入/导出/打印 6 按钮勾选矩阵 + 敏感财务字段脱敏开关），并在顶部个人菜单支持演示态快速切换角色（销售/售前/售后/商务/部门主管/高管）验证权限隔离。</li>
+                </ul>
+              </td>
+            </tr>
+            <tr class="cmp-row" data-pri="P1" data-type="logic">
+              <td><strong>XMind 系统配置/日志/定时任务域：单据编号规则、到期提醒、Cron 任务与流程异常修复</strong><br/><span class="code-tag">XMind h_system_sequence_no / h_biz_remind / h_timer_job / h_log_workflow_exception</span></td>
+              <td><span class="code-tag">AdminSystemPage.tsx</span></td>
+              <td><span class="chip chip-amber">P1 运维能力补齐</span></td>
+              <td>
+                <ul class="diff-list">
+                  <li>对照《系统架构表单关系图.xmind》，现有管理后台 <code>/admin/system/*</code> 缺失 4 项支撑业务自动运转的关键治理视图：<br/>
+                    ① <strong>表单单据编号配置</strong>（<code>h_system_sequence_no</code>：前缀如 <code>XSHT-</code>、流水位数、按年/按月自动重置策略）；<br/>
+                    ② <strong>表单消息与到期提醒规则</strong>（<code>h_biz_remind</code>：如借测到期前7天、合同尾款到期前7天、维保到期前90天自动触发钉钉/邮件提醒）；<br/>
+                    ③ <strong>定时任务调度中心</strong>（<code>h_timer_job</code> & <code>h_job_result</code>：管理月初1号5点项目留痕快照、到期合同自动生成续费商机、30天未跟进渠道掉公海等 Cron 任务与手动触发/执行日志）；<br/>
+                    ④ <strong>流程运行异常与接口日志</strong>（<code>h_log_workflow_exception</code> 异常单据在线修复/重推 + <code>h_log_biz_service</code> 外部接口调用耗时/异常日志 + <code>h_open_api_event</code> Webhook 事件回调订阅）。</li>
+                </ul>
+              </td>
+              <td>
+                <ul class="opt-list">
+                  <li>在 <code>/admin/system</code> 现有清晰原生架构下，零低代码冗余地补充：《单据编号与到期提醒规则》页签、《定时任务调度 (Cron)》监控页签，以及在《审计日志》中扩充「流程异常修复」与「外部接口调用日志」两个子标签。</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 第三部分：八大超重度详情工作台重构规范 -->
+    <section class="section-block" id="sec-detail-hubs">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">PART 03</span>八大核心业务对象「全生命周期详情工作台（Detail Hub）」标准化重构清单</div>
+        <span class="chip chip-brand">统一交互骨架 · 组件高度复用</span>
+      </div>
+      <div class="section-body">
+        <div class="callout">
+          <strong>设计原则（兼顾客户操作手册与仓库 AGENTS.md 规范）：</strong>将现有 <code>max-w-lg</code> 简易抽屉升级为<strong>宽幅双栏工作台（<code>max-w-6xl</code> 或一键全屏模式）</strong>——左侧为主业务区（紧凑摘要头 + 可收起简报/步进器 + 关联子页签），右侧固定 <code>300px</code> <strong>《数据动态栏》（流程进度 / 新增留痕 / 字段变更动态 3 Tabs）</strong>，零冗余标题横幅，所有快捷动作内聚于顶部单行控制条。
+        </div>
+        <div class="cards-2col">
+          <div class="spec-card">
+            <h4><span>1. 渠道档案详情工作台（手册 7.1.4）</span><span class="chip chip-rose">7 大业务页签</span></h4>
+            <p style="font-size:12px;color:#475569;"><strong>顶栏动作：</strong>派发工单 · 备注 · 关注/取消关注 · 查看表单 · 全屏 | <strong>简报区（年/季/月可折叠）：</strong>目标业绩/完成率/同比、续费业绩/完成率/流失、客户经营/项目/成功率、巡检及客户流失数。</p>
+            <div class="tab-pills">
+              <span class="tab-pill">① 主信息(企业+联系人+业务培训)</span>
+              <span class="tab-pill">② 渠道分析(决策链/诉求+纪要表)</span>
+              <span class="tab-pill">③ 目标与产出(年度目标+合同转续费)</span>
+              <span class="tab-pill">④ 关联客户(合作柱图+手动/自动关联)</span>
+              <span class="tab-pill">⑤ 服务与支持(测试/交付/400/巡检)</span>
+              <span class="tab-pill">⑥ 渠道经营(项目/续费推邮件/无项目经营/一键生成经营汇报)</span>
+              <span class="tab-pill">⑦ 工作日报(筛选+快捷新增)</span>
+            </div>
+          </div>
+
+          <div class="spec-card">
+            <h4><span>2. 客户档案详情工作台（手册 7.2.8）</span><span class="chip chip-rose">10 大业务页签</span></h4>
+            <p style="font-size:12px;color:#475569;"><strong>顶栏动作：</strong>派发工单 · 转经营 · 备注 · 关注/取消关注 · 全屏 | <strong>简报区（年/季/月可折叠）：</strong>合同金额、合同数量、跟进中项目金额、跟进中项目数、服务次数、应收款、销售费用。</p>
+            <div class="tab-pills">
+              <span class="tab-pill">① 主信息(企业+在职/离职联系人)</span>
+              <span class="tab-pill">② 归属渠道(展开看项目与到期日)</span>
+              <span class="tab-pill">③ 项目信息(销售项目+续费项目双子签)</span>
+              <span class="tab-pill">④ 销售借测(+添加借测)</span>
+              <span class="tab-pill">⑤ 销售合同(展开看品牌/税价+添加)</span>
+              <span class="tab-pill">⑥ 项目交付</span>
+              <span class="tab-pill">⑦ 项目测试(+添加测试)</span>
+              <span class="tab-pill">⑧ 客户服务(400问题+巡检双子签)</span>
+              <span class="tab-pill">⑨ 客户资产</span>
+              <span class="tab-pill">⑩ 工作明细(+新增日报)</span>
+            </div>
+          </div>
+
+          <div class="spec-card">
+            <h4><span>3. 销售项目七步法详情工作台（手册 8.2.4）</span><span class="chip chip-rose">7 阶段 + 3 大刚性门禁</span></h4>
+            <p style="font-size:12px;color:#475569;"><strong>顶栏动作：</strong>填写跟进(同步生日报) · 保存阶段 · 发起价格审批 · 发起借测 · 派发工单 · 丢单/取消(15项原因锁定) · 关注。</p>
+            <div class="tab-pills">
+              <span class="tab-pill">1.需求挖掘</span>
+              <span class="tab-pill">2.方案评估</span>
+              <span class="tab-pill">3.项目立项</span>
+              <span class="tab-pill">4.采购准备</span>
+              <span class="tab-pill">5.采购执行</span>
+              <span class="tab-pill">6.项目中标</span>
+              <span class="tab-pill">7.合同签约</span>
+            </div>
+            <div class="tab-pills">
+              <span class="tab-pill warn">门禁1：选型报价/配合跟进首阶段保存后直跳[项目中标]</span>
+              <span class="tab-pill warn">门禁2：每阶段必填[自检点+行为结果]与[业务跟进]</span>
+              <span class="tab-pill warn">门禁3：无[价格审批]禁止进合同签约；签约自动生合同</span>
+            </div>
+            <p style="font-size:11.5px;color:#64748B;">下部页签：主信息(含28列设备清单) · 业务跟进 · 五要素赢单分析(需求/技术/决策链/伙伴/竞品) · 价格审批 · 销售借测 · 需求文档。</p>
+          </div>
+
+          <div class="spec-card">
+            <h4><span>4. 销售合同履约详情工作台（手册 9.1.5）</span><span class="chip chip-rose">10 大业财页签</span></h4>
+            <p style="font-size:12px;color:#475569;"><strong>顶栏动作：</strong>备注 · 盖章/打印 · 下发采购 · 签收单推送 · 复制创建 · 附件下载 · 关注。</p>
+            <div class="tab-pills">
+              <span class="tab-pill">① 主信息(基础/采购审批/账期支票/开票/交货/设备表)</span>
+              <span class="tab-pill">② 价格审批</span>
+              <span class="tab-pill">③ 收款-核销单(+添加核销)</span>
+              <span class="tab-pill">④ 采购订单(+添加采购)</span>
+              <span class="tab-pill">⑤ 入库单(+添加入库)</span>
+              <span class="tab-pill">⑥ 出库单</span>
+              <span class="tab-pill">⑦ 开票信息(+添加开票)</span>
+              <span class="tab-pill">⑧ 销售退还(+添加退还)</span>
+              <span class="tab-pill">⑨ 合同附件(单章/双章/支票)</span>
+              <span class="tab-pill warn">⑩ 地址变更(仅限[待采购]及之前节点)</span>
+            </div>
+          </div>
+
+          <div class="spec-card">
+            <h4><span>5. 采购合同 & 6. 销售借测详情工作台（手册 9.2.5 / 9.3.4）</span><span class="chip chip-amber">6 页签 / 10 页签</span></h4>
+            <p style="font-size:12px;color:#475569;"><strong>采购合同（6 Tabs）：</strong>主信息 · 付款核销(+添加) · 开票信息(+进项票) · 入库单(+添加/导入500条) · 出库单(+添加) · 采购退还(+添加)。</p>
+            <p style="font-size:12px;color:#475569;margin-top:6px;"><strong>销售借测（10 Tabs + 电子盖章 + 超期利息）：</strong></p>
+            <div class="tab-pills">
+              <span class="tab-pill">① 主信息(押金/超期天数/利息)</span>
+              <span class="tab-pill">② 收款核销</span>
+              <span class="tab-pill">③ 付款申请</span>
+              <span class="tab-pill">④ 采购借测(向厂家借调)</span>
+              <span class="tab-pill">⑤ 付款核销</span>
+              <span class="tab-pill">⑥ 入库单</span>
+              <span class="tab-pill">⑦ 出库单</span>
+              <span class="tab-pill">⑧ 项目测试</span>
+              <span class="tab-pill">⑨ 销售退还</span>
+              <span class="tab-pill">⑩ 采购退还</span>
+            </div>
+          </div>
+
+          <div class="spec-card">
+            <h4><span>7. 交付/测试(7阶段) & 400/巡检(6阶段)工单工作台（手册 10.1~10.3）</span><span class="chip chip-amber">阶段核对 + 邮件推送</span></h4>
+            <p style="font-size:12px;color:#475569;"><strong>顶栏动作：</strong>备注 · 上报问题 · 升级原厂(填原厂单号) · 转线索(售后挖商机) · 转办 · 关注。</p>
+            <div class="tab-pills">
+              <span class="tab-pill">1.启动(配干系人邮件，仅提1次)</span>
+              <span class="tab-pill">2.执行(上架/实现/验证/培训勾选+跟进)</span>
+              <span class="tab-pill">3.收尾(仅交付/测试：竣工/验收/测试报告)</span>
+              <span class="tab-pill">4.复核(合规勾选+一键发邮件)</span>
+              <span class="tab-pill">5.推送(邮件投递状态表)</span>
+              <span class="tab-pill">6.评价(客户外链五维评分)</span>
+              <span class="tab-pill">7.完成</span>
+            </div>
+            <p style="font-size:11.5px;color:#B45309;">* 特例规则：400 问题工单建单支持输入 SN/ID 回车反查合同带出全套信息，且提交后默认跳过启动直达【2.执行】阶段（被驳回才退回 1.启动）。</p>
+          </div>
+
+          <div class="spec-card" style="grid-column: span 2;">
+            <h4><span>8. 续费项目(3阶段6节点) & 客户经营商机(4阶段)工作台（手册 11.1.6 / 11.2.5）</span><span class="chip chip-rose">存量复购增长引擎</span></h4>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;font-size:12px;color:#475569;">
+              <div>
+                <strong>续费项目详情：</strong>阶段条 <code>项目覆盖(1清单同步→2项目沟通 + 6项布尔问答)</code> → <code>项目报价(1报价推送→2确认价格 + 更新推送人弹窗 + 2项问答)</code> → <code>合同签约(1合同签订→2原厂下单 + 全部/部分签约设备判定赢单)</code>。下部 7 页签：<code>主信息</code> · <code>原销售合同</code> · <code>服务与支持(测试/交付/400/巡检)</code> · <code>业务跟进</code> · <code>价格审批(+新增)</code> · <code>新销售合同</code> · <code>邮件推送记录</code>。
+              </div>
+              <div>
+                <strong>客户经营商机详情：</strong>阶段条 <code>机会分析及输出(填需求场景及问题/需求产品/上传网络拓扑图)</code> → <code>机会验证(选【是否生成线索=是】立即弹出新建项目线索表单并自动绑定)</code> → <code>机会跟进(同步线索动态)</code> → <code>机会成交 / 丢单锁定</code>。下部 5 页签：<code>主信息</code> · <code>客户资产清单(SN与过保期)</code> · <code>合作次数(历史合同)</code> · <code>关联渠道</code> · <code>业务跟进</code>。
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第四部分：看板取数公式与下钻规范 -->
+    <section class="section-block" id="sec-kanban-formulas">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">PART 04</span>《看板设计.xlsx》核心取数公式、除零保护、排序优先级与下钻规范速查</div>
+        <span class="chip chip-amber">前后端统计接口统一口径</span>
+      </div>
+      <div class="section-body">
+        <div class="cards-2col">
+          <div class="spec-card">
+            <h4><span>1. 全局通用计算与权限铁律</span><span class="chip chip-brand">全看板统一</span></h4>
+            <div class="formula-box">
+              <strong>除零兜底铁律：</strong>所有目标完成率计算（公司销售目标、战略产品目标、个人目标、新增项目进度条），当目标为空或为 <code>0</code> 时，<strong>统一将分母（被除数/除数基准）置为 <code>1</code></strong>，严禁出现 <code>NaN / Infinity / --</code>。
+            </div>
+            <div class="formula-box">
+              <strong>同比与环比标准定义：</strong><br/>
+              • <code>同比 (YoY)</code> = 对比<strong>上一年度的相同周期</strong>（如 2026 Q3 vs 2025 Q3）；<br/>
+              • <code>环比 (MoM/QoQ)</code> = 对比<strong>当年的上一个相邻周期</strong>（如 Q3 vs Q2，12月 vs 11月）；<br/>
+              • 默认时间粒度：未显式指定月份的模块默认按<strong>本季度</strong>查询，企业门户年份查询限制在单自然年内不跨年。
+            </div>
+            <div class="formula-box">
+              <strong>渠道-客户伴随权限规则：</strong>销售角色查看“客户家数”时，<strong>客户数据权限跟着渠道走</strong>（即该销售可见渠道所关联的客户数量 + 直签归属客户）。组长/部门经理默认展示团队汇总，普通销售默认展示个人。
+            </div>
+          </div>
+
+          <div class="spec-card">
+            <h4><span>2. 行动预警排序与关键指标公式</span><span class="chip chip-emerald">精准业务口径</span></h4>
+            <div class="formula-box">
+              <strong>Top 5 预警卡片双重排序优先级：</strong><br/>
+              • <code>5个超期未跟进项目</code>：优先按<strong>未跟进超期天数（高→低）</strong>，天数相同时按<strong>预签金额（大→小）</strong>取前 5；<br/>
+              • <code>5家超期未跟进渠道</code>：优先按<strong>未拜访超期天数（高→低）</strong>，再按<strong>历史合作总产出金额（大→小）</strong>取前 5；<br/>
+              • <code>售后5家待回访客户</code>：优先按<strong>客户等级（明星&gt;金牛&gt;潜力&gt;常规）</strong>，同等级按<strong>未回访天数（高→低）</strong>取前 5。
+            </div>
+            <div class="formula-box">
+              <strong>销售预测与阶段转化公式：</strong><br/>
+              • <code>加权业绩预测</code> = <code>∑ (跟单中项目预签金额 × 赢单状态权重%)</code>（必签/可控/参与权重在《七步法-五要素》表中动态可配）；<br/>
+              • <code>本月电话总量</code> = 《工作报告》中工作方式为<code>远程</code>的条数（同角色内排名）；<code>本月拜访总量</code> = 工作方式为<code>上门</code>的条数；<br/>
+              • <code>项目停滞分级</code>：<strong>长期停滞</strong> = 跟单中且 <code>7 &lt; 未更新天数 ≤ 30</code>；<strong>超期未跟进</strong> = 跟单中且 <code>未更新天数 &gt; 30</code>；<br/>
+              • <code>月度阶段流出/转化率</code>：基于每月1号 05:00 定时快照表 <code>lx_project_list_track</code>，对比期初快照与当期阶段数及排除丢单后的前进数计算；<br/>
+              • <code>商务准确性与及时性</code>：准确性 = 销售合同在商务审批节点<strong>零驳回</strong>记 1 次；及时性 = 商务节点<strong>未超时</strong>记达标（均按自产/过单分计并排同角色名次）；<br/>
+              • <code>应收/应付临期与超期</code>：未回款(或未付尾款) &gt; 0，<code>0 ≤ 尾款到期日 - 当前日 ≤ 7天</code> 为<strong>将到期</strong>；<code>当前日 &gt; 尾款到期日</code> 为<strong>已超期</strong>。
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第五部分：28列算价子表与跨表联动返写 -->
+    <section class="section-block" id="sec-form-linkage">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">PART 05</span>《系统表单整理.docx》28 列标准产品设备算价子表与跨单据正向带入 / 反向回写架构</div>
+        <span class="chip chip-indigo">消除重复录入 · 保障业财一致</span>
+      </div>
+      <div class="section-body">
+        <div class="spec-card" style="margin-bottom:14px;">
+          <h4><span>全链路复用的《标准产品设备清单》组件字段规范（项目 / 价格审批 / 销采合同 / 借测 / 退还 / 出入库 / 续费合并共用）</span><span class="chip chip-brand">1 个高阶子表组件复用 11 处</span></h4>
+          <p style="font-size:12.5px;color:#334155;line-height:1.7;">
+            <strong>基础与档案映射列（11列）：</strong>序号 · 关联产品档案(弹窗检索) · 产品编码(自动) · 品牌名称 · 产品系列 · 产品线 · 产品类型 · 产品型号 · 产品名称 · 开票名称 · 规格型号/产品说明<br/>
+            <strong>数量与含税/不含税自动算价列（11列）：</strong>购买数量 · 自带数量/原购买数量 · 单位 · <code>LIST单价</code> · <code>LIST总价(=数量×LIST单价)</code> · <code>税率%(默认13%/6%)</code> · <code>含税单价</code> · <code>含税总价(=数量×含税单价)</code> · <code>不含税单价(=含税单价/(1+税率))</code> · <code>不含税总价</code> · <code>税额(=含税总价-不含税总价)</code><br/>
+            <strong>交付维保与供应链追溯列（8列）：</strong>服务类型 · 服务开始时间 · 服务年限(年) · 服务结束时间(自动推算，主表合同服务期限取明细最大值) · <code>SN码</code> · <code>网关ID</code> · 入库/出库/未出库数量(出入库态显示) · 是否完整/退还标的(退还态显示) · 上游关联单号(合同号/采购单号/借测单号/入库单号)<br/>
+            <strong>子表顶栏标准动作：</strong><code>+ 新建行</code> · <code>从产品库批量选型</code> · <code>从上游关联单据一键导入</code> · <code>Excel 导入/导出</code> · <code>批量删除</code>。
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="cmp-table" style="min-width:860px;">
+            <thead>
+              <tr>
+                <th style="width:190px;">触发源单据 / 动作</th>
+                <th style="width:190px;">目标单据</th>
+                <th>正向自动带入（预填）与反向自动回写（Write-back）字段清单</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>企查查工商查验接口</strong></td>
+                <td>渠道档案 / 客户档案 / 工商信息</td>
+                <td>输入企业名称一键带入：法定代表人、注册资本、成立时间、注册地址、企业规模/人数、企业类型/性质、<strong>一/二/三级行业自动匹配赋值</strong>、是否上市、企业标签子表、分支机构子表、产品列表子表，并累加调用次数。</td>
+              </tr>
+              <tr>
+                <td><strong>业务跟进 / 工作报告提交</strong></td>
+                <td>项目 / 借测 / 交付 / 400 / 巡检 / 续费 / 工作计划</td>
+                <td>① 工作报告选<strong>协同人</strong> → 自动给每位协同人生成一条《工作计划》；日报上门拜访完成 → 累加渠道/客户<code>拜访次数</code>、<code>现对接人拜访次数</code>、<code>协同拜访次数</code>与<code>最近拜访时间</code>。<br/>② 业务跟进提交 → 自动返写关联项目的<code>风险类型/签约日期/跟进次数/最近跟进时间</code>，返写借测/实施/400/巡检工单的<code>实际开始/结束时间与状态</code>，返写续费项目的<code>覆盖次数/是否过期/设备在用状态</code>。</td>
+              </tr>
+              <tr>
+                <td><strong>项目价格审批完成</strong></td>
+                <td>项目列表 / 销售合同</td>
+                <td>正向从项目带入客户、渠道、渠道等级、渠道信用度、渠道历史合作合同次数与设备清单；审批通过后<strong>反向回写《项目列表》</strong>：<code>项目折扣、供应商、供应商联系人及电话、商务负责人、收款方式、服务类型、合同类型、收货人/时间/地址</code>，并解锁项目第 7 阶段「合同签约」门禁。</td>
+              </tr>
+              <tr>
+                <td><strong>销售合同生效 / 完结</strong></td>
+                <td>项目 / 采购订单 / 渠道与客户档案 / 客户资产</td>
+                <td>① 返写《项目列表》<code>签约金额</code>与签约状态；累加渠道与客户的<code>合作次数/合作总金额/最近合作时间</code>（作废或删除则扣减）。<br/>② 下发《采购订单》时一键带入全部主信息、收货信息、开户行与 28 列设备清单；采购完成后返写项目<code>采购金额</code>。</td>
+              </tr>
+              <tr>
+                <td><strong>采购订单 & 出入库 & 核销</strong></td>
+                <td>销售合同 / 续费项目 / 客户资产台账</td>
+                <td>① 入库单录入设备 <code>SN码 / 网关ID</code> → 流转至出库单与《客户资产台账》（同步更新最新合同服务起止时间）。<br/>② 收/付款核销单与开票单完结 → 实时重算并返写合同/借测单的<code>已回款/未回款金额、已开票/未开票金额、已付/未付金额</code>。<br/>③ 采购订单下单完成 → 检查关联《续费项目》签约设备标识：若为<strong>「全部设备」</strong>则自动返写续费项目为<code>赢单</code>（部分设备则保持跟进态）。</td>
+              </tr>
+              <tr>
+                <td><strong>400 工单输入 SN/ID 回车</strong></td>
+                <td>400 问题工单 / 续费项目</td>
+                <td>通过 <code>SN码 / 网关ID</code> 检索《销售合同》与《项目实施》：一键反写客户、渠道、双方联系人电话、合同单号/类型/签约时间、服务类型、在保有效期、原实施单号及技术负责人；工单与巡检累计次数自动供《续费项目》按 SN 聚合<code>历史服务次数</code>。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第六部分：分阶段落地优化路线图 -->
+    <section class="section-block" id="sec-roadmap">
+      <div class="section-header">
+        <div class="section-title"><span class="sec-num">PART 06</span>结合项目前端规范（AGENTS.md）的四阶段落地优化路线图</div>
+        <span class="chip chip-emerald">可渐进交付 · 零推倒重来</span>
+      </div>
+      <div class="section-body">
+        <div class="callout">
+          <strong>架构与视觉守则：</strong>现有前端的<strong>「顶部 48px 冷铂浅灰 <code>#F3F6FA</code> 一级导航 + 左侧 216px 二三级菜单 + 钴蓝 <code>#2356D8</code> 纯白浮卡 + 严禁顶部重复大标题横幅与废话副标题 + 单行 <code>FilterToolbar</code>」</strong>视觉底座非常成熟优秀，切勿回退至旧低代码平台粗糙拥挤的 UI！所有补齐的页面、多页签工作台与子表均应在现有 <code>StripeKit</code> / <code>TableKit</code> / <code>EChart</code> 商务蓝铂体系上原生构建。
+        </div>
+        <div class="roadmap-grid">
+          <div class="phase-card p0">
+            <span class="chip chip-rose">Phase 1 · 底座与渠道补齐 (P0)</span>
+            <h4>补齐缺失的 9 个页面与三大平台引擎</h4>
+            <ul>
+              <li><strong>补齐渠道全主线 6 页</strong>：渠道档案、渠道申请、渠道分析、渠道经营列表、渠道业绩目标、渠道档案留痕。</li>
+              <li><strong>补齐销售 2 页</strong>：价格审批管理台账、项目变更管理台账。</li>
+              <li><strong>升级 SmartDataPage</strong>：批量改拥有者、批量改字段、Excel 模板匹配导入、自定义字段导出、冻结列(≤4列)、树形折叠行（品牌结构/信息目录）、三态提交（含暂存）。</li>
+              <li><strong>升级流程中心</strong>：我的待办批量同意/批量转办、驳回选节点弹窗、暂存、催办、撤回、二次传阅、委托目录树、发起流程绑定真实表单、首次登录强制改密。</li>
+            </ul>
+          </div>
+
+          <div class="phase-card p1">
+            <span class="chip chip-amber">Phase 2 · 八大详情工作台与算价联动 (P0-P1)</span>
+            <h4>实装多页签 Detail Hub 与刚性业务门禁</h4>
+            <ul>
+              <li><strong>抽离通用《28列产品设备算价子表》</strong>与《右侧流程/留痕/动态三合一栏》。</li>
+              <li><strong>实装项目七步法工作台</strong>：校正 7 阶段名，落地「选型/配合跳至中标」「检查点+跟进双必填」「无价格审批禁入签约」三大门禁与五要素赢单分析。</li>
+              <li><strong>实装销采合同(10/6页签)与借测(10页签)工作台</strong>：打通合同内一键发起采购/出入库/核销/开票/地址变更门禁。</li>
+              <li><strong>实装交付/测试(7阶段)、400(SN反查+直进执行)/巡检(6阶段)、渠道(7页签)、客户(10页签)、续费(3阶段6节点+项目梳理弹窗)工作台</strong>。</li>
+            </ul>
+          </div>
+
+          <div class="phase-card p2">
+            <span class="chip chip-brand">Phase 3 · 13 张看板口径与下钻对齐 (P1)</span>
+            <h4>全量对齐《看板设计.xlsx》公式与交互</h4>
+            <ul>
+              <li><strong>上线第 6 大 BI 报表《渠道经营业务分析》</strong>（完整 13 图 + 待帮扶榜 + 专注行业二级下钻）。</li>
+              <li><strong>重构《客户经营业务分析》(7图) 与《产品经营业务分析》(6图)</strong>（新购/续费、战略产品、客户/渠道切换，省市区与一二级行业下钻）。</li>
+              <li><strong>重构四大岗位个人看板</strong>：统一 6 维筛选栏、KPI 悬浮 Top5 明细、销售三环目标仪表盘、售前价值贡献+工作量分档、售后健康度钻取+星级正负积分、商务销采双环图+7天临期/超期账款双柱图。</li>
+              <li><strong>升级企业门户、日报四色矩阵+周报批复、销售三大分析看板与三级组织透视表</strong>。</li>
+            </ul>
+          </div>
+
+          <div class="phase-card v2">
+            <span class="chip chip-emerald">Phase 4 · XMind 治理底座 & V2.0 预留 (P2)</span>
+            <h4>精细化权限、自动化运维与二期平滑演进</h4>
+            <ul>
+              <li><strong>对齐 XMind 权限与配置表</strong>：在 <code>/admin</code> 增加角色「菜单×6按钮×敏感字段脱敏」权限矩阵、单据流水号重置规则、表单到期提醒规则、Cron 定时快照任务监控与流程异常修复视图。</li>
+              <li><strong>月度留痕快照化</strong>：将渠道/客户/项目三张留痕表升级为月度截面快照模型，真实驱动同比环比与阶段流出率。</li>
+              <li><strong>V2.0 接口预留</strong>：为二期「门户考勤打卡」「CEO 企业经营驾驶舱」「销售/售前/售后/客户/渠道 360° 胜任力与评估画像」预留路由与数据字典扩展位。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let currentPri = 'ALL';
+    let currentType = 'ALL';
+
+    function setPriFilter(pri, btn) {
+      currentPri = pri;
+      document.querySelectorAll('[data-filter-pri]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      applyFilters();
+    }
+
+    function setTypeFilter(type, btn) {
+      currentType = type;
+      document.querySelectorAll('[data-filter-type]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      applyFilters();
+    }
+
+    function resetAllFilters() {
+      currentPri = 'ALL';
+      currentType = 'ALL';
+      const searchEl = document.getElementById('globalSearch');
+      if (searchEl) searchEl.value = '';
+      document.querySelectorAll('[data-filter-pri]').forEach(b => b.classList.toggle('active', b.dataset.filterPri === 'ALL'));
+      document.querySelectorAll('[data-filter-type]').forEach(b => b.classList.toggle('active', b.dataset.filterType === 'ALL'));
+      applyFilters();
+    }
+
+    function applyFilters() {
+      const kw = (document.getElementById('globalSearch')?.value || '').trim().toLowerCase();
+      const rows = document.querySelectorAll('tr.cmp-row');
+      rows.forEach(row => {
+        const priOk = currentPri === 'ALL' || row.dataset.pri === currentPri;
+        const typeOk = currentType === 'ALL' || row.dataset.type === currentType;
+        const kwOk = !kw || row.innerText.toLowerCase().includes(kw);
+        row.classList.toggle('hidden-row', !(priOk && typeOk && kwOk));
+      });
+
+      document.querySelectorAll('.module-section').forEach(sec => {
+        const visibleRows = sec.querySelectorAll('tr.cmp-row:not(.hidden-row)').length;
+        sec.style.display = visibleRows === 0 ? 'none' : '';
+      });
+    }
+
+    // 左侧导航滚动高亮
+    const navLinks = Array.from(document.querySelectorAll('.sidebar .nav-list a'));
+    const targets = navLinks
+      .map(a => document.querySelector(a.getAttribute('href')))
+      .filter(Boolean);
+
+    window.addEventListener('scroll', () => {
+      const scrollPos = window.scrollY + 120;
+      let activeIdx = 0;
+      targets.forEach((el, idx) => {
+        if (el.offsetTop <= scrollPos) activeIdx = idx;
+      });
+      navLinks.forEach((a, idx) => a.classList.toggle('active', idx === activeIdx));
+    }, { passive: true });
+  </script>
+</body>
+</html>

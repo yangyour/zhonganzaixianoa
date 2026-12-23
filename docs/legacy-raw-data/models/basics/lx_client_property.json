@@ -1,0 +1,347 @@
+{
+  "appCode": "basics",
+  "schemaCode": "lx_client_property",
+  "name": "客户资产台账",
+  "dataTitleRule": "[客户名称]-[资产总量]",
+  "fieldCount": 13,
+  "subTableCount": 2,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "clientName",
+      "name": "客户名称",
+      "dataType": "关联单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "clientCode",
+      "name": "客户编码",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "propertyTotal",
+      "name": "资产总量",
+      "dataType": "数值",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "lx_property_file",
+      "name": "资产附件",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "fileType",
+          "name": "附件类型",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "code",
+          "name": "编码",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "file",
+          "name": "附件",
+          "dataType": "附件",
+          "attribute": null,
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "remarks",
+      "name": "附加备注",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "lx_client_property_info",
+      "name": "资产清单",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "strategy",
+          "name": "战略产品",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "contractCode",
+          "name": "合同编号",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "porjectCode",
+          "name": "项目编号",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "propertyType",
+          "name": "资产类型",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "brand",
+          "name": "品牌/系列",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "pName",
+          "name": "产品名称",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "spec",
+          "name": "规格",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "model",
+          "name": "型号",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "snId",
+          "name": "Sn码",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "gatewayId",
+          "name": "网关ID",
+          "dataType": "长文本",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "unit",
+          "name": "单位",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "number",
+          "name": "数量",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "salesman",
+          "name": "销售负责人",
+          "dataType": "人员单选",
+          "attribute": "映射",
+          "published": true
+        },
+        {
+          "code": "presales",
+          "name": "售前负责人",
+          "dataType": "人员单选",
+          "attribute": "映射",
+          "published": true
+        },
+        {
+          "code": "afterSalePrincipal",
+          "name": "售后负责人",
+          "dataType": "人员单选",
+          "attribute": "映射",
+          "published": true
+        },
+        {
+          "code": "presented",
+          "name": "赠送",
+          "dataType": "逻辑",
+          "attribute": null,
+          "published": true
+        },
+        {
+          "code": "taxUnitPrice",
+          "name": "含税单价",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "taxTotalPrice",
+          "name": "含税总价",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "taxAmount",
+          "name": "税额",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "taxRate",
+          "name": "税率(%)",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "nonTaxUnitPrice",
+          "name": "不含税单价",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "nonTaxTotalPrice",
+          "name": "不含税总价",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "serviceType",
+          "name": "服务类型",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "serviceStartDate",
+          "name": "服务开始日期",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "serviceEndDate",
+          "name": "服务结束日期",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "propertyState",
+          "name": "资产情况",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "memo",
+          "name": "备注",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        }
+      ]
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "客户名称",
+      "客户编码"
+    ],
+    "displayColumns": [
+      "客户名称",
+      "资产清单"
+    ],
+    "sortFields": [],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改",
+      "表单留痕"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 客户名称 | 客户编码 | 展示字段 | 未设置 | 客户名称 | 资产清单 | 排序字段 | 未设置 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改 | 表单留痕 | "
+  },
+  "workflow": {
+    "workflowCode": "client_property",
+    "version": "交付资产版本1",
+    "activities": [
+      "开始",
+      "填写申请单",
+      "结束"
+    ]
+  }
+}

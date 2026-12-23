@@ -1,0 +1,147 @@
+{
+  "exportedAt": "2026-12-22",
+  "category": "SCP后台接口调用",
+  "serviceCount": 6,
+  "methodCount": 15,
+  "services": [
+    {
+      "code": "consign",
+      "name": "交付管理",
+      "adapter": "RESTFUL",
+      "updatedAt": "2026-08-10 15:46:05",
+      "methods": [
+        {
+          "code": "writeBackTestState",
+          "name": "项目交付完成状态回写销售项目",
+          "httpMethod": "GET",
+          "url": "/api/deliver/writeBackTestState"
+        },
+        {
+          "code": "updateStakeholder",
+          "name": "提交更新项目干系人",
+          "httpMethod": "GET",
+          "url": "/api/deliver/updateStakeholder"
+        }
+      ]
+    },
+    {
+      "code": "ecp_share_public",
+      "name": "公共接口",
+      "adapter": "RESTFUL",
+      "updatedAt": "2026-08-10 15:46:09",
+      "methods": [
+        {
+          "code": "submitVerify",
+          "name": "提交校验",
+          "httpMethod": "POST",
+          "url": "/api/ecp_share_public/submitVerify"
+        },
+        {
+          "code": "planIndicatorAction",
+          "name": "工作计划9向指标",
+          "httpMethod": "GET",
+          "url": "/api/WorkPlan/planIndicatorAction"
+        }
+      ]
+    },
+    {
+      "code": "basics",
+      "name": "基础档案",
+      "adapter": "RESTFUL",
+      "updatedAt": "2026-08-10 15:46:14",
+      "methods": [
+        {
+          "code": "upDataClientByOwner",
+          "name": "客户申请修改客户信息",
+          "httpMethod": "GET",
+          "url": "/api/client/upDataClientByOwner"
+        },
+        {
+          "code": "upDataChannelByOwner",
+          "name": "渠道申请修改渠道信息",
+          "httpMethod": "GET",
+          "url": "/api/channel/upDataChannelByOwner"
+        },
+        {
+          "code": "stageRollback",
+          "name": "日报触发销售项目回滚",
+          "httpMethod": "GET",
+          "url": "/api/workReport/stageRollback"
+        }
+      ]
+    },
+    {
+      "code": "synergy",
+      "name": "协同办公",
+      "adapter": "RESTFUL",
+      "updatedAt": "2026-08-10 15:46:16",
+      "methods": [
+        {
+          "code": "reportGenerateExpense",
+          "name": "日报生成费用报销",
+          "httpMethod": "GET",
+          "url": "/api/expense/reportGenerateExpense"
+        },
+        {
+          "code": "priceApprovalExpense",
+          "name": "价格审批核销",
+          "httpMethod": "GET",
+          "url": "/api/expense/priceApprovalExpense2"
+        },
+        {
+          "code": "synergyWorkReport",
+          "name": "同步生成对应协同人的工作计划",
+          "httpMethod": "GET",
+          "url": "/api/workReport/synergyWorkReport"
+        },
+        {
+          "code": "setLeader",
+          "name": "日报设置上级领导",
+          "httpMethod": "GET",
+          "url": "/api/workReport/setLeader"
+        }
+      ]
+    },
+    {
+      "code": "sales",
+      "name": "销售管理",
+      "adapter": "RESTFUL",
+      "updatedAt": "2026-08-10 15:46:20",
+      "methods": [
+        {
+          "code": "projectFileUpDataProject",
+          "name": "需求文档重新上传回退销售项目阶段",
+          "httpMethod": "GET",
+          "url": "/api/projectList/projectFileUpDataProject"
+        }
+      ]
+    },
+    {
+      "code": "commerce",
+      "name": "商务管理",
+      "adapter": "RESTFUL",
+      "updatedAt": "2026-08-10 15:46:24",
+      "methods": [
+        {
+          "code": "updatedProductInfo",
+          "name": "入库更新SN,网关ID",
+          "httpMethod": "GET",
+          "url": "/api/inventory/updatedProductInfo"
+        },
+        {
+          "code": "updateFinalPayEndDate",
+          "name": "采购下单完成时间更新合同",
+          "httpMethod": "GET",
+          "url": "/api/purchase/updateFinalPayEndDate"
+        },
+        {
+          "code": "updateDataChannelRecipient",
+          "name": "根据合同单据类型回写开票信息",
+          "httpMethod": "GET",
+          "url": "/api/salesContract/updateDataClientRecipientEmaril"
+        }
+      ]
+    }
+  ],
+  "rawExtractedText": "服务编码\n显示名称\n适配器\n更新时间\n操作\nconsign\t交付管理\tRESTFUL\t2026-08-10 15:46:05\n序号\n方法编码\n方法名称\nHTTP连接方法\nURL\n操作\n1\twriteBackTestState\t项目交付完成状态回写销售项目\tGet\t/api/deliver/writeBackTestState\n2\tupdateStakeholder\t提交更新项目干系人\tGet\t/api/deliver/updateStakeholder\necp_share_public\t公共接口\tRESTFUL\t2026-08-10 15:46:09\n序号\n方法编码\n方法名称\nHTTP连接方法\nURL\n操作\n1\tsubmitVerify\t提交校验\tPost\t/api/ecp_share_public/submitVerify\n2\tplanIndicatorAction\t工作计划9向指标\tGet\t/api/WorkPlan/planIndicatorAction\nbasics\t基础档案\tRESTFUL\t2026-08-10 15:46:14\n序号\n方法编码\n方法名称\nHTTP连接方法\nURL\n操作\n1\tupDataClientByOwner\t客户申请修改客户信息\tGet\t/api/client/upDataClientByOwner\n2\tupDataChannelByOwner\t渠道申请修改渠道信息\tGet\t/api/channel/upDataChannelByOwner\n3\tstageRollback\t日报触发销售项目回滚\tGet\t/api/workReport/stageRollback\nsynergy\t协同办公\tRESTFUL\t2026-08-10 15:46:16\n序号\n方法编码\n方法名称\nHTTP连接方法\nURL\n操作\n1\treportGenerateExpense\t日报生成费用报销\tGet\t/api/expense/reportGenerateExpense\n2\tpriceApprovalExpense\t价格审批核销\tGet\t/api/expense/priceApprovalExpense2\n3\tsynergyWorkReport\t同步生成对应协同人的工作计划\tGet\t/api/workReport/synergyWorkReport\n4\tsetLeader\t日报设置上级领导\tGet\t/api/workReport/setLeader\nsales\t销售管理\tRESTFUL\t2026-08-10 15:46:20\n序号\n方法编码\n方法名称\nHTTP连接方法\nURL\n操作\n1\tprojectFileUpDataProject\t需求文档重新上传回退销售项目阶段\tGet\t/api/projectList/projectFileUpDataProject\ncommerce\t商务管理\tRESTFUL\t2026-08-10 15:46:24\n序号\n方法编码\n方法名称\nHTTP连接方法\nURL\n操作\n1\tupdatedProductInfo\t入库更新SN,网关ID\tGet\t/api/inventory/updatedProductInfo\n2\tupdateFinalPayEndDate\t采购下单完成时间更新合同\tGet\t/api/purchase/updateFinalPayEndDate\n3\tupdateDataChannelRecipient\t根据合同单据类型回写开票信息\tGet\t/api/salesContract/updateDataClientRecipientEmaril"
+}

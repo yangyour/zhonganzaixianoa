@@ -1,0 +1,245 @@
+{
+  "appCode": "test",
+  "schemaCode": "test_ceshi23",
+  "name": "请假单-测试流程",
+  "dataTitleRule": "[创建人][创建时间]",
+  "fieldCount": 21,
+  "subTableCount": 1,
+  "fields": [
+    {
+      "code": "creater",
+      "name": "创建人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdDeptId",
+      "name": "创建人部门",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "owner",
+      "name": "拥有者",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "createdTime",
+      "name": "创建时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "modifier",
+      "name": "修改人",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    },
+    {
+      "code": "modifiedTime",
+      "name": "修改时间",
+      "dataType": "日期",
+      "attribute": "默认格式",
+      "published": true
+    },
+    {
+      "code": "sequenceNo",
+      "name": "单据号",
+      "dataType": "短文本",
+      "attribute": "单据号设置",
+      "published": true
+    },
+    {
+      "code": "ShortText1774432562830",
+      "name": "姓名",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "ShortText1774432564894",
+      "name": "身份证",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "LongText1774432603647",
+      "name": "备注",
+      "dataType": "长文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "DropdownMulti1774432610455",
+      "name": "部门",
+      "dataType": "下拉多选框",
+      "attribute": "选项设置",
+      "published": true
+    },
+    {
+      "code": "Sheet1774432673234",
+      "name": "子表",
+      "dataType": "子表",
+      "attribute": null,
+      "published": true,
+      "subTableFields": [
+        {
+          "code": "Date1774432701155",
+          "name": "日期",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "Number1774432706308",
+          "name": "数值",
+          "dataType": "数值",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "Date1784620021122",
+          "name": "结束时间",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "ShortText1784620107909",
+          "name": "请假事由",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        },
+        {
+          "code": "Dropdown1784620125688",
+          "name": "请假类型",
+          "dataType": "下拉单选框",
+          "attribute": "选项设置",
+          "published": true
+        },
+        {
+          "code": "Date1784625871817",
+          "name": "日期",
+          "dataType": "日期",
+          "attribute": "默认格式",
+          "published": true
+        },
+        {
+          "code": "ShortText1784626220131",
+          "name": "时长",
+          "dataType": "短文本",
+          "attribute": "数据字典",
+          "published": true
+        }
+      ]
+    },
+    {
+      "code": "ShortText1774432787079",
+      "name": "SN码输入",
+      "dataType": "短文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "ShortText1774432875145",
+      "name": "单行文本",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "Attachment1774432885266",
+      "name": "附件",
+      "dataType": "附件",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "ShortText1774433001663",
+      "name": "资产档案",
+      "dataType": "短文本",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "ShortText1774433020359",
+      "name": "查询子表",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "ShortText1774496646298",
+      "name": "测试表格1",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "ShortText1774496702683",
+      "name": "测试2",
+      "dataType": "短文本",
+      "attribute": "数据字典",
+      "published": true
+    },
+    {
+      "code": "DeptSingle1784619878852",
+      "name": "部门单选",
+      "dataType": "部门单选",
+      "attribute": null,
+      "published": true
+    },
+    {
+      "code": "StaffSingle1784619910524",
+      "name": "人员单选",
+      "dataType": "人员单选",
+      "attribute": "映射",
+      "published": true
+    }
+  ],
+  "viewDesign": {
+    "queryConditions": [
+      "数据标题",
+      "部门"
+    ],
+    "displayColumns": [
+      "标题",
+      "创建人",
+      "创建人部门",
+      "创建时间",
+      "单据号"
+    ],
+    "sortFields": [
+      "创建时间"
+    ],
+    "actions": [
+      "新增",
+      "删除",
+      "导入",
+      "导出",
+      "打印二维码",
+      "修改拥有者",
+      "批量打印",
+      "批量修改"
+    ],
+    "raw": "视图配置 | 视图属性 | 查询条件 | 未设置 | 数据标题 | 部门 | 展示字段 | 未设置 | 标题 | 创建人 | 创建人部门 | 创建时间 | 单据号 | 排序字段 | 未设置 | 创建时间 | 列表操作 | 新增 | 删除 | 导入 | 导出 | 打印二维码 | 修改拥有者 | 批量打印 | 批量修改"
+  },
+  "workflow": {
+    "workflowCode": "test_start",
+    "version": null,
+    "activities": [
+      "开始",
+      "填写申请单",
+      "审批",
+      "结束"
+    ]
+  }
+}

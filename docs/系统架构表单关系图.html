@@ -1,0 +1,1671 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>系统架构表单关系图</title>
+<style>
+  :root {
+    --bg: #F7F9FC;
+    --surface: #FFFFFF;
+    --nav: #F3F6FA;
+    --border: #E2E8F0;
+    --border-strong: #CBD5E1;
+    --text: #0F172A;
+    --text-2: #475569;
+    --text-3: #64748B;
+    --primary: #2356D8;
+    --primary-hover: #1B44B0;
+    --primary-soft: #EEF3FF;
+    --primary-border: #C7D8FE;
+    --green: #0F8A5F;
+    --amber: #D97706;
+    --red: #DC2626;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.08);
+    --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.14);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Layout */
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* Single-row top toolbar */
+  .topbar {
+    flex: 0 0 54px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 16px;
+    background: var(--nav);
+    border-bottom: 1px solid var(--border);
+    z-index: 30;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+    margin-right: 4px;
+  }
+  .brand-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--primary);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .brand-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: -0.01em;
+  }
+  .stat-pill {
+    font-size: 11px;
+    color: var(--text-2);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px 8px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sep {
+    width: 1px;
+    height: 20px;
+    background: var(--border-strong);
+    margin: 0 2px;
+    flex-shrink: 0;
+  }
+
+  .search-wrap {
+    position: relative;
+    flex: 1 1 220px;
+    max-width: 340px;
+    min-width: 140px;
+  }
+  .search-wrap svg {
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-3);
+    pointer-events: none;
+  }
+  .search-input {
+    width: 100%;
+    height: 32px;
+    padding: 0 28px 0 32px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--surface);
+    font-size: 12.5px;
+    color: var(--text);
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .search-input:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(35, 86, 216, 0.12);
+  }
+  .search-clear {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 18px;
+    height: 18px;
+    border: none;
+    background: #E2E8F0;
+    color: var(--text-2);
+    border-radius: 999px;
+    cursor: pointer;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    line-height: 1;
+    padding: 0;
+  }
+  .search-clear.visible { display: flex; }
+
+  .segmented {
+    display: inline-flex;
+    background: #E8EDF4;
+    padding: 3px;
+    border-radius: 8px;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all .12s;
+  }
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.active {
+    background: var(--surface);
+    color: var(--primary);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .btn {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: all .12s;
+  }
+  .btn:hover {
+    border-color: var(--primary-border);
+    color: var(--primary);
+    background: var(--primary-soft);
+  }
+  .btn.active {
+    border-color: var(--primary-border);
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+
+  /* Module filter bar */
+  .module-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .mod-pill {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-2);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all .12s;
+  }
+  .mod-pill:hover { border-color: var(--border-strong); color: var(--text); }
+  .mod-pill.active {
+    background: var(--primary-soft);
+    border-color: var(--primary-border);
+    color: var(--primary);
+    font-weight: 500;
+  }
+  .mod-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
+  .mod-count {
+    font-size: 11px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Workspace */
+  .main {
+    flex: 1 1 auto;
+    position: relative;
+    overflow: hidden;
+  }
+  .view {
+    display: none;
+    width: 100%;
+    height: 100%;
+  }
+  .view.active { display: block; }
+
+  /* ---------- VIEW 1: Mind Map ---------- */
+  #mindmap-view {
+    position: relative;
+    overflow: hidden;
+    cursor: grab;
+    background:
+      radial-gradient(#CBD5E1 0.85px, transparent 0.85px);
+    background-size: 20px 20px;
+    background-color: var(--bg);
+    user-select: none;
+  }
+  #mindmap-view.panning { cursor: grabbing; }
+  #mindmap-stage {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
+    will-change: transform;
+  }
+  #mindmap-svg {
+    display: block;
+    overflow: visible;
+  }
+  .mm-node-group { cursor: pointer; }
+  .mm-node-group:hover .mm-card { filter: brightness(0.985); }
+  .mm-card-selected {
+    stroke: var(--primary) !important;
+    stroke-width: 2.2px !important;
+  }
+  .mm-toggle { cursor: pointer; }
+  .mm-toggle circle { transition: fill .12s, stroke .12s; }
+  .mm-toggle:hover circle { fill: var(--primary-soft); stroke: var(--primary); }
+
+  .mm-controls {
+    position: absolute;
+    right: 16px;
+    bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 4px;
+    box-shadow: var(--shadow-md);
+    z-index: 10;
+  }
+  .mm-zoom-btn {
+    width: 28px;
+    height: 28px;
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 15px;
+    display: grid;
+    place-items: center;
+  }
+  .mm-zoom-btn:hover { background: var(--nav); color: var(--text); }
+  .mm-zoom-label {
+    font-size: 11.5px;
+    color: var(--text-2);
+    min-width: 44px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mm-hint {
+    position: absolute;
+    left: 16px;
+    bottom: 16px;
+    font-size: 11.5px;
+    color: var(--text-3);
+    background: rgba(255,255,255,0.88);
+    backdrop-filter: blur(6px);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 5px 10px;
+    pointer-events: none;
+  }
+
+  /* ---------- VIEW 2: Cards ---------- */
+  #cards-view {
+    overflow-y: auto;
+    padding: 18px 20px 48px;
+  }
+  .mod-section {
+    margin-bottom: 24px;
+  }
+  .mod-section-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .mod-section-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .mod-badge {
+    font-size: 11.5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 500;
+  }
+  .cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+    gap: 12px;
+  }
+  .t-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .t-card:hover {
+    border-color: var(--primary-border);
+    box-shadow: var(--shadow-sm);
+  }
+  .t-card-head {
+    padding: 10px 12px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    background: #FAFBFD;
+    cursor: pointer;
+  }
+  .t-card-name {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.35;
+  }
+  .t-card-code {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--primary);
+    margin-top: 2px;
+    word-break: break-all;
+  }
+  .t-card-count {
+    font-size: 11px;
+    color: var(--text-2);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .t-card-fields {
+    padding: 6px 12px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 240px;
+    overflow-y: auto;
+  }
+  .t-card.expanded .t-card-fields { max-height: none; }
+  .f-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 3px 4px;
+    border-radius: 4px;
+    font-size: 12px;
+  }
+  .f-row:hover { background: #F1F5F9; }
+  .f-row.audit { opacity: 0.72; }
+  .f-name {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .f-comment {
+    color: var(--text-3);
+    font-size: 11.5px;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tag-pk {
+    font-family: var(--sans);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--amber);
+    background: #FFFBEB;
+    border: 1px solid #FDE68A;
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+  .tag-fk {
+    font-family: var(--sans);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--primary);
+    background: var(--primary-soft);
+    border: 1px solid var(--primary-border);
+    border-radius: 4px;
+    padding: 0 4px;
+    cursor: pointer;
+  }
+  .t-card-foot {
+    padding: 6px 12px;
+    border-top: 1px dashed var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--primary);
+    cursor: pointer;
+    background: #FFFFFF;
+  }
+  .t-card-foot:hover { background: var(--primary-soft); }
+
+  /* ---------- VIEW 3: Flat Table ---------- */
+  #table-view {
+    overflow: auto;
+    padding: 16px 20px 40px;
+  }
+  .data-table-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: var(--shadow-sm);
+  }
+  table.data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  table.data-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--nav);
+    color: var(--text-2);
+    font-weight: 600;
+    text-align: left;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  table.data-table tbody td {
+    padding: 7px 12px;
+    border-bottom: 1px solid #F1F5F9;
+    vertical-align: middle;
+  }
+  table.data-table tbody tr:hover td { background: #F8FAFC; }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .link-table {
+    color: var(--primary);
+    cursor: pointer;
+    font-weight: 500;
+    text-decoration: none;
+  }
+  .link-table:hover { text-decoration: underline; }
+  .table-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    font-size: 12.5px;
+    color: var(--text-2);
+  }
+
+  /* Drawer */
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.18);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .18s;
+    z-index: 50;
+  }
+  .drawer-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    width: min(500px, 94vw);
+    height: 100vh;
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    box-shadow: var(--shadow-lg);
+    transform: translateX(100%);
+    transition: transform .22s cubic-bezier(.22, 1, .36, 1);
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer-head {
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    background: #FAFBFD;
+  }
+  .drawer-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.3;
+  }
+  .drawer-sub {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .code-copy {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--primary);
+    background: var(--primary-soft);
+    border: 1px solid var(--primary-border);
+    border-radius: 6px;
+    padding: 2px 8px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .code-copy:hover { background: #DCE7FF; }
+  .drawer-close {
+    width: 30px;
+    height: 30px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 7px;
+    cursor: pointer;
+    color: var(--text-2);
+    font-size: 18px;
+    line-height: 1;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .drawer-close:hover { background: var(--nav); color: var(--text); }
+  .drawer-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 14px 18px 28px;
+  }
+  .drawer-group {
+    margin-bottom: 18px;
+  }
+  .drawer-group-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .drawer-field-table {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    font-size: 12.5px;
+  }
+  .drawer-field-table td {
+    padding: 7px 10px;
+    border-bottom: 1px solid #F1F5F9;
+    vertical-align: top;
+  }
+  .drawer-field-table tr:last-child td { border-bottom: none; }
+  .rel-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .rel-chip {
+    font-size: 12px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--primary-border);
+    background: var(--primary-soft);
+    color: var(--primary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .rel-chip:hover { background: #DCE7FF; }
+  .rel-note {
+    font-size: 11px;
+    color: var(--text-3);
+    font-weight: 400;
+  }
+
+  mark.hl {
+    background: #FEF08A;
+    color: #0F172A;
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+
+  .empty {
+    text-align: center;
+    padding: 60px 20px;
+    color: var(--text-3);
+    font-size: 13.5px;
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%) translateY(16px);
+    background: #0F172A;
+    color: #fff;
+    font-size: 12.5px;
+    padding: 7px 14px;
+    border-radius: 8px;
+    opacity: 0;
+    pointer-events: none;
+    transition: all .18s;
+    z-index: 100;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 900px) {
+    .stat-pill, .sep { display: none; }
+    .topbar { flex-wrap: wrap; height: auto; padding: 8px 12px; gap: 8px; }
+    .actions { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">ER</div>
+      <span class="brand-title">系统架构表单关系图</span>
+    </div>
+    <span class="stat-pill" id="stat-pill"></span>
+    <div class="sep"></div>
+
+    <div class="search-wrap">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path>
+      </svg>
+      <input id="search-input" class="search-input" type="text" placeholder="搜索表名、表编码或字段名 / 注释…" autocomplete="off" />
+      <button id="search-clear" class="search-clear" type="button" title="清空">×</button>
+    </div>
+
+    <div class="segmented" role="tablist" aria-label="视图切换">
+      <button class="seg-btn active" data-view="mindmap" type="button">思维导图</button>
+      <button class="seg-btn" data-view="cards" type="button">表结构卡片</button>
+      <button class="seg-btn" data-view="table" type="button">字段检索表</button>
+    </div>
+
+    <div class="actions">
+      <button class="btn" id="btn-audit" type="button" title="隐藏 creator/createTime/modifier/modifyTime/deleted/remark/extend1-5/tenantId">隐藏通用字段</button>
+      <button class="btn" id="btn-expand" type="button">展开全部</button>
+      <button class="btn" id="btn-collapse" type="button">折叠字段</button>
+      <button class="btn" id="btn-fit" type="button">适应视图</button>
+    </div>
+  </header>
+
+  <nav class="module-bar" id="module-bar" aria-label="模块筛选"></nav>
+
+  <main class="main">
+    <section id="mindmap-view" class="view active">
+      <div id="mindmap-stage">
+        <svg id="mindmap-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+      <div class="mm-hint">拖拽画布平移 · 滚轮缩放 · 点击节点圆点展开/收起 · 点击表名查看详情</div>
+      <div class="mm-controls">
+        <button class="mm-zoom-btn" id="zoom-out" type="button" title="缩小">−</button>
+        <span class="mm-zoom-label" id="zoom-label">100%</span>
+        <button class="mm-zoom-btn" id="zoom-in" type="button" title="放大">+</button>
+        <button class="mm-zoom-btn" id="zoom-reset" type="button" title="100%" style="font-size:11px;width:auto;padding:0 6px;">1:1</button>
+      </div>
+    </section>
+
+    <section id="cards-view" class="view"></section>
+    <section id="table-view" class="view"></section>
+  </main>
+</div>
+
+<div class="drawer-backdrop" id="drawer-backdrop"></div>
+<aside class="drawer" id="drawer" aria-label="表结构详情">
+  <div class="drawer-head">
+    <div style="min-width:0">
+      <div class="drawer-title" id="drawer-title"></div>
+      <div class="drawer-sub" id="drawer-sub"></div>
+    </div>
+    <button class="drawer-close" id="drawer-close" type="button" title="关闭">×</button>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+</aside>
+
+<div class="toast" id="toast"></div>
+
+<script id="xmind-data" type="application/json">{"title":"系统表单关系图","source":"系统架构表单关系图.xmind","modules":[{"id":"t139","name":"组织与用户","color":"#2356D8","bg":"#EEF3FF","border":"#C7D8FE","tables":[{"id":"t28","name":"部门表","code":"h_org_department","rawTitle":"部门表  [h_org_department]","fields":[{"id":"t1","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t2","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t3","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t4","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t5","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t6","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t7","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t8","name":"extend1","comment":"扩展字段1","isPk":false,"isAudit":true},{"id":"t9","name":"extend2","comment":"扩展字段2","isPk":false,"isAudit":true},{"id":"t10","name":"extend3","comment":"扩展字段3","isPk":false,"isAudit":true},{"id":"t11","name":"extend4","comment":"扩展字段4","isPk":false,"isAudit":true},{"id":"t12","name":"extend5","comment":"扩展字段5","isPk":false,"isAudit":true},{"id":"t13","name":"tenantId","comment":"租户id","isPk":false,"isAudit":true},{"id":"t14","name":"name","comment":"部门名称","isPk":false,"isAudit":false},{"id":"t15","name":"employeeNum","comment":"员工数量","isPk":false,"isAudit":false},{"id":"t16","name":"leaf","comment":"是否叶子节点","isPk":false,"isAudit":false},{"id":"t17","name":"managerId","comment":"部门主管id","isPk":false,"isAudit":false},{"id":"t18","name":"parentId","comment":"父级部门id","isPk":false,"isAudit":false},{"id":"t19","name":"queryCode","comment":"查询编码","isPk":false,"isAudit":false},{"id":"t20","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t21","name":"sourceId","comment":"来源id(钉钉的部门id)","isPk":false,"isAudit":false},{"id":"t22","name":"calendarId","comment":"工作日历","isPk":false,"isAudit":false},{"id":"t23","name":"targetParentId","comment":"调整后的上级组织id","isPk":false,"isAudit":false},{"id":"t24","name":"targetQueryCode","comment":"调整后的上级queryCode","isPk":false,"isAudit":false},{"id":"t25","name":"changeTime","comment":"变更时间","isPk":false,"isAudit":false},{"id":"t26","name":"version","comment":"版本号","isPk":false,"isAudit":false},{"id":"t27","name":"changeAction","comment":"变更动作(新增/删除/修改)","isPk":false,"isAudit":false}]},{"id":"t42","name":"部门历史表(保存组织迁移的数据)","code":"h_org_department_history","rawTitle":"部门历史表(保存组织迁移的数据)  [h_org_department_history]","fields":[{"id":"t29","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t30","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t31","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t32","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t33","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t34","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t35","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t36","name":"extend1","comment":"扩展字段1","isPk":false,"isAudit":true},{"id":"t37","name":"extend2","comment":"扩展字段2","isPk":false,"isAudit":true},{"id":"t38","name":"extend3","comment":"扩展字段3","isPk":false,"isAudit":true},{"id":"t39","name":"extend4","comment":"扩展字段4","isPk":false,"isAudit":true},{"id":"t40","name":"extend5","comment":"扩展字段5","isPk":false,"isAudit":true},{"id":"t41","name":"tenantId","comment":"租户id","isPk":false,"isAudit":true}]},{"id":"t55","name":"部门-用户关系表","code":"h_org_dept_user","rawTitle":"部门-用户关系表  [h_org_dept_user]","fields":[{"id":"t43","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t44","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t45","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t46","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t47","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t48","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t49","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t50","name":"deptId","comment":"部门id","isPk":false,"isAudit":false},{"id":"t51","name":"main","comment":"是否主部门","isPk":false,"isAudit":false},{"id":"t52","name":"userId","comment":"用户id","isPk":false,"isAudit":false},{"id":"t53","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t54","name":"leader","comment":"是否部门主管","isPk":false,"isAudit":false}]},{"id":"t97","name":"用户表","code":"h_org_user","rawTitle":"用户表  [h_org_user]","fields":[{"id":"t56","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t57","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t58","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t59","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t60","name":"extend1","comment":"扩展字段1","isPk":false,"isAudit":true},{"id":"t61","name":"extend2","comment":"扩展字段2","isPk":false,"isAudit":true},{"id":"t62","name":"extend3","comment":"扩展字段3","isPk":false,"isAudit":true},{"id":"t63","name":"extend4","comment":"扩展字段4","isPk":false,"isAudit":true},{"id":"t64","name":"extend5","comment":"扩展字段5","isPk":false,"isAudit":true},{"id":"t65","name":"tenantId","comment":"租户id","isPk":false,"isAudit":true},{"id":"t66","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t67","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t68","name":"active","comment":"是否激活","isPk":false,"isAudit":false},{"id":"t69","name":"admin","comment":"是否管理员","isPk":false,"isAudit":false},{"id":"t70","name":"application","comment":"称谓","isPk":false,"isAudit":false},{"id":"t71","name":"birthday","comment":"出生日期","isPk":false,"isAudit":false},{"id":"t72","name":"boss","comment":"是否企业老板","isPk":false,"isAudit":false},{"id":"t73","name":"departmentId","comment":"部门id","isPk":false,"isAudit":false},{"id":"t74","name":"departureDate","comment":"离职日期","isPk":false,"isAudit":false},{"id":"t75","name":"dingtalkId","comment":"钉钉id","isPk":false,"isAudit":false},{"id":"t76","name":"email","comment":"邮箱","isPk":false,"isAudit":false},{"id":"t77","name":"employeeNo","comment":"员工编号","isPk":false,"isAudit":false},{"id":"t78","name":"employeeRank","comment":"员工职级","isPk":false,"isAudit":false},{"id":"t79","name":"entryDate","comment":"入职日期","isPk":false,"isAudit":false},{"id":"t80","name":"gender","comment":"性别","isPk":false,"isAudit":false},{"id":"t81","name":"identityNo","comment":"身份证号","isPk":false,"isAudit":false},{"id":"t82","name":"leader","comment":"是否部门主管","isPk":false,"isAudit":false},{"id":"t83","name":"managerId","comment":"上级主管id","isPk":false,"isAudit":false},{"id":"t84","name":"mobile","comment":"手机号码","isPk":false,"isAudit":false},{"id":"t85","name":"name","comment":"员工姓名","isPk":false,"isAudit":false},{"id":"t86","name":"officePhone","comment":"办公电话","isPk":false,"isAudit":false},{"id":"t87","name":"password","comment":"密码(加密)","isPk":false,"isAudit":false},{"id":"t88","name":"username","comment":"用户名","isPk":false,"isAudit":false},{"id":"t89","name":"privacyLevel","comment":"隐私级别","isPk":false,"isAudit":false},{"id":"t90","name":"secretaryId","comment":"秘书id","isPk":false,"isAudit":false},{"id":"t91","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t92","name":"sourceId","comment":"来源id(钉钉unionid)","isPk":false,"isAudit":false},{"id":"t93","name":"status","comment":"状态(禁用/启用/锁定)","isPk":false,"isAudit":false},{"id":"t94","name":"typeId","comment":"用户类型id","isPk":false,"isAudit":false},{"id":"t95","name":"pin","comment":"钉钉pin","isPk":false,"isAudit":false},{"id":"t96","name":"shortPinPin","comment":"姓名拼音","isPk":false,"isAudit":false}]},{"id":"t113","name":"角色表","code":"h_org_role","rawTitle":"角色表  [h_org_role]","fields":[{"id":"t98","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t99","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t100","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t101","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t102","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t103","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t104","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t105","name":"extend1","comment":"扩展字段1","isPk":false,"isAudit":true},{"id":"t106","name":"extend2","comment":"扩展字段2","isPk":false,"isAudit":true},{"id":"t107","name":"extend3","comment":"扩展字段3","isPk":false,"isAudit":true},{"id":"t108","name":"code","comment":"角色码","isPk":false,"isAudit":false},{"id":"t109","name":"group1Id","comment":"角色组id","isPk":false,"isAudit":false},{"id":"t110","name":"name","comment":"角色名称","isPk":false,"isAudit":false},{"id":"t111","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t112","name":"sourceId","comment":"来源id(钉钉角色id)","isPk":false,"isAudit":false}]},{"id":"t124","name":"角色-用户关系表","code":"h_org_role_user","rawTitle":"角色-用户关系表  [h_org_role_user]","fields":[{"id":"t114","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t115","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t116","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t117","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t118","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t119","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t120","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t121","name":"onScope","comment":"管理范围(部门id,json数组)","isPk":false,"isAudit":false},{"id":"t122","name":"roleId","comment":"角色id","isPk":false,"isAudit":false},{"id":"t123","name":"userId","comment":"用户id","isPk":false,"isAudit":false}]},{"id":"t138","name":"角色组表","code":"h_org_role_group","rawTitle":"角色组表  [h_org_role_group]","fields":[{"id":"t125","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t126","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t127","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t128","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t129","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t130","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t131","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t132","name":"code","comment":"角色组编码","isPk":false,"isAudit":false},{"id":"t133","name":"defaultGroup","comment":"是否默认组","isPk":false,"isAudit":false},{"id":"t134","name":"name","comment":"角色组名称","isPk":false,"isAudit":false},{"id":"t135","name":"roleId","comment":"角色组id","isPk":false,"isAudit":false},{"id":"t136","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t137","name":"sourceId","comment":"来源id(钉钉角色组id)","isPk":false,"isAudit":false}]}]},{"id":"t189","name":"应用管理","color":"#0E7490","bg":"#ECFEFF","border":"#A5F3FC","tables":[{"id":"t158","name":"应用表","code":"h_app_package","rawTitle":"应用表  [h_app_package]","fields":[{"id":"t140","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t141","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t142","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t143","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t144","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t145","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t146","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t147","name":"appId","comment":"前端应用唯一标识","isPk":false,"isAudit":false},{"id":"t148","name":"appKey","comment":"应用Key","isPk":false,"isAudit":false},{"id":"t149","name":"appSecret","comment":"应用Secret","isPk":false,"isAudit":false},{"id":"t150","name":"code","comment":"应用编码","isPk":false,"isAudit":false},{"id":"t151","name":"enabled","comment":"是否启用","isPk":false,"isAudit":false},{"id":"t152","name":"logoWxId","comment":"logo图片附件id","isPk":false,"isAudit":false},{"id":"t153","name":"logoWxUrl","comment":"logo图片url","isPk":false,"isAudit":false},{"id":"t154","name":"name","comment":"应用名称","isPk":false,"isAudit":false},{"id":"t155","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t156","name":"name_i18n","comment":"国际化字段","isPk":false,"isAudit":false},{"id":"t157","name":"appNameSpace","comment":"应用命名空间","isPk":false,"isAudit":false}]},{"id":"t173","name":"应用功能表(分组/业务模型/自定义页面)","code":"h_app_function","rawTitle":"应用功能表(分组/业务模型/自定义页面)  [h_app_function]","fields":[{"id":"t159","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t160","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t161","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t162","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t163","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t164","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t165","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t166","name":"appCode","comment":"应用编码","isPk":false,"isAudit":false},{"id":"t167","name":"type","comment":"功能类型","isPk":false,"isAudit":false},{"id":"t168","name":"icon","comment":"图标","isPk":false,"isAudit":false},{"id":"t169","name":"name","comment":"名称","isPk":false,"isAudit":false},{"id":"t170","name":"parentId","comment":"父级目录id","isPk":false,"isAudit":false},{"id":"t171","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t172","name":"name_i18n","comment":"国际化字段","isPk":false,"isAudit":false}]},{"id":"t188","name":"自定义页面","code":"h_custom_page","rawTitle":"自定义页面  [h_custom_page]","fields":[{"id":"t174","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t175","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t176","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t177","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t178","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t179","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t180","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t181","name":"icon","comment":"图标","isPk":false,"isAudit":false},{"id":"t182","name":"mobileUrl","comment":"移动端url","isPk":false,"isAudit":false},{"id":"t183","name":"name","comment":"自定义页面名称","isPk":false,"isAudit":false},{"id":"t184","name":"openMode","comment":"打开模式","isPk":false,"isAudit":false},{"id":"t185","name":"pcUrl","comment":"pc端url","isPk":false,"isAudit":false},{"id":"t186","name":"type","comment":"页面类型","isPk":false,"isAudit":false},{"id":"t187","name":"name_i18n","comment":"国际化字段","isPk":false,"isAudit":false}]}]},{"id":"t319","name":"业务建模","color":"#4338CA","bg":"#EEF2FF","border":"#C7D2FE","tables":[{"id":"t202","name":"数据模型","code":"h_biz_schema","rawTitle":"数据模型  [h_biz_schema]","fields":[{"id":"t190","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t191","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t192","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t193","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t194","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t195","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t196","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t197","name":"code","comment":"数据模型编码","isPk":false,"isAudit":false},{"id":"t198","name":"name","comment":"数据模型名称","isPk":false,"isAudit":false},{"id":"t199","name":"published","comment":"是否发布","isPk":false,"isAudit":false},{"id":"t200","name":"summary","comment":"标签","isPk":false,"isAudit":false},{"id":"t201","name":"name_i18n","comment":"国际化字段","isPk":false,"isAudit":false}]},{"id":"t223","name":"数据项表","code":"h_biz_property","rawTitle":"数据项表  [h_biz_property]","fields":[{"id":"t203","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t204","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t205","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t206","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t207","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t208","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t209","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t210","name":"code","comment":"数据项编码","isPk":false,"isAudit":false},{"id":"t211","name":"defaultProperty","comment":"系统默认数据项","isPk":false,"isAudit":false},{"id":"t212","name":"defaultValue","comment":"默认值","isPk":false,"isAudit":false},{"id":"t213","name":"name","comment":"数据项名称","isPk":false,"isAudit":false},{"id":"t214","name":"propertyEmpty","comment":"是否可为空","isPk":false,"isAudit":false},{"id":"t215","name":"propertyIndex","comment":"是否创建索引","isPk":false,"isAudit":false},{"id":"t216","name":"propertyLength","comment":"数据项长度","isPk":false,"isAudit":false},{"id":"t217","name":"propertyType","comment":"数据项类型","isPk":false,"isAudit":false},{"id":"t218","name":"published","comment":"是否发布","isPk":false,"isAudit":false},{"id":"t219","name":"relativeCode","comment":"关联模型编码","isPk":false,"isAudit":false},{"id":"t220","name":"schemaCode","comment":"数据模型编码","isPk":false,"isAudit":false},{"id":"t221","name":"name_i18n","comment":"国际化字段","isPk":false,"isAudit":false},{"id":"t222","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false}]},{"id":"t254","name":"业务表单表","code":"h_biz_sheet","rawTitle":"业务表单表  [h_biz_sheet]","fields":[{"id":"t224","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t225","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t226","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t227","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t228","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t229","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t230","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t231","name":"code","comment":"表单编码","isPk":false,"isAudit":false},{"id":"t232","name":"draftAttributesJson","comment":"草稿控件属性json","isPk":false,"isAudit":false},{"id":"t233","name":"draftViewJson","comment":"草稿表单视图json","isPk":false,"isAudit":false},{"id":"t234","name":"icon","comment":"图标","isPk":false,"isAudit":false},{"id":"t235","name":"mobileUrl","comment":"移动端url","isPk":false,"isAudit":false},{"id":"t236","name":"name","comment":"表单名称","isPk":false,"isAudit":false},{"id":"t237","name":"pcUrl","comment":"pc端url","isPk":false,"isAudit":false},{"id":"t238","name":"printUrl","comment":"打印url","isPk":false,"isAudit":false},{"id":"t239","name":"publishVersion","comment":"发布版本","isPk":false,"isAudit":false},{"id":"t240","name":"publishSheetAttributesJson","comment":"发布表单属性json","isPk":false,"isAudit":false},{"id":"t241","name":"publishSheetViewJson","comment":"发布表单视图json","isPk":false,"isAudit":false},{"id":"t242","name":"publishSheetDraftJson","comment":"发布草稿表单设计与编辑json","isPk":false,"isAudit":false},{"id":"t243","name":"publishSheetPrintJson","comment":"发布表单打印设计与编辑json","isPk":false,"isAudit":false},{"id":"t244","name":"draftMainJson","comment":"草稿主表设计与编辑json","isPk":false,"isAudit":false},{"id":"t245","name":"schemaCode","comment":"业务表单编码","isPk":false,"isAudit":false},{"id":"t246","name":"sheetType","comment":"表单类型","isPk":false,"isAudit":false},{"id":"t247","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t248","name":"subSchemaCode","comment":"关联子表编码","isPk":false,"isAudit":false},{"id":"t249","name":"extListKeyType","comment":"单据主键数据编码","isPk":true,"isAudit":false},{"id":"t250","name":"externalLinkAble","comment":"是否外链打开","isPk":false,"isAudit":false},{"id":"t251","name":"showCode","comment":"表单编码打印码","isPk":false,"isAudit":false},{"id":"t252","name":"printTemplateJson","comment":"关联的打印模板","isPk":false,"isAudit":false},{"id":"t253","name":"name_i18n","comment":"国际化字段","isPk":false,"isAudit":false}]},{"id":"t268","name":"业务方法表","code":"h_biz_method","rawTitle":"业务方法表  [h_biz_method]","fields":[{"id":"t255","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t256","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t257","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t258","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t259","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t260","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t261","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t262","name":"code","comment":"方法编码","isPk":false,"isAudit":false},{"id":"t263","name":"defaultMethod","comment":"是否系统默认方法","isPk":false,"isAudit":false},{"id":"t264","name":"description","comment":"方法描述","isPk":false,"isAudit":false},{"id":"t265","name":"methodType","comment":"方法类型","isPk":false,"isAudit":false},{"id":"t266","name":"name","comment":"方法名称","isPk":false,"isAudit":false},{"id":"t267","name":"schemaCode","comment":"数据模型编码","isPk":false,"isAudit":false}]},{"id":"t283","name":"业务方法映射表","code":"h_biz_method_mapping","rawTitle":"业务方法映射表  [h_biz_method_mapping]","fields":[{"id":"t269","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t270","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t271","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t272","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t273","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t274","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t275","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t276","name":"bizMethodId","comment":"业务方法id","isPk":false,"isAudit":false},{"id":"t277","name":"inputMappingsJson","comment":"输入参数json","isPk":false,"isAudit":false},{"id":"t278","name":"outputMappingsJson","comment":"输出参数json","isPk":false,"isAudit":false},{"id":"t279","name":"schemaCode","comment":"业务模型编码","isPk":false,"isAudit":false},{"id":"t280","name":"serviceCode","comment":"业务服务编码","isPk":false,"isAudit":false},{"id":"t281","name":"serviceMethodCode","comment":"业务服务方法编码","isPk":false,"isAudit":false},{"id":"t282","name":"methodCode","comment":"方法编码","isPk":false,"isAudit":false}]},{"id":"t288","name":"业务类目录表","code":"h_biz_service_category","rawTitle":"业务类目录表  [h_biz_service_category]","fields":[{"id":"t284","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t285","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t286","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t287","name":"name","comment":"目录名称","isPk":false,"isAudit":false}]},{"id":"t302","name":"业务服务表","code":"h_biz_service","rawTitle":"业务服务表  [h_biz_service]","fields":[{"id":"t289","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t290","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t291","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t292","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t293","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t294","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t295","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t296","name":"code","comment":"业务服务编码","isPk":false,"isAudit":false},{"id":"t297","name":"configJSON","comment":"接入json","isPk":false,"isAudit":false},{"id":"t298","name":"description","comment":"描述","isPk":false,"isAudit":false},{"id":"t299","name":"name","comment":"业务服务名称","isPk":false,"isAudit":false},{"id":"t300","name":"serviceCategoryId","comment":"业务服务目录id","isPk":false,"isAudit":false},{"id":"t301","name":"adapterCode","comment":"适配器编码","isPk":false,"isAudit":false}]},{"id":"t318","name":"业务服务方法表","code":"h_biz_service_method","rawTitle":"业务服务方法表  [h_biz_service_method]","fields":[{"id":"t303","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t304","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t305","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t306","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t307","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t308","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t309","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t310","name":"code","comment":"业务方法编码","isPk":false,"isAudit":false},{"id":"t311","name":"configJSON","comment":"HTTP方式配置参数json","isPk":false,"isAudit":false},{"id":"t312","name":"description","comment":"描述","isPk":false,"isAudit":false},{"id":"t313","name":"inputParametersJson","comment":"输入参数","isPk":false,"isAudit":false},{"id":"t314","name":"name","comment":"业务方法名称","isPk":false,"isAudit":false},{"id":"t315","name":"outputParametersJson","comment":"输出参数","isPk":false,"isAudit":false},{"id":"t316","name":"protocolAdapterType","comment":"协议适配器类型","isPk":false,"isAudit":false},{"id":"t317","name":"serviceCode","comment":"业务服务编码","isPk":false,"isAudit":false}]}]},{"id":"t422","name":"列表设计","color":"#0F8A5F","bg":"#ECFDF5","border":"#A7F3D0","tables":[{"id":"t332","name":"列表设计表","code":"h_biz_query","rawTitle":"列表设计表  [h_biz_query]","fields":[{"id":"t320","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t321","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t322","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t323","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t324","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t325","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t326","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t327","name":"code","comment":"列表编码","isPk":false,"isAudit":false},{"id":"t328","name":"name","comment":"列表名称","isPk":false,"isAudit":false},{"id":"t329","name":"schemaCode","comment":"业务表单编码","isPk":false,"isAudit":false},{"id":"t330","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t331","name":"name_i18n","comment":"国际化字段","isPk":false,"isAudit":false}]},{"id":"t354","name":"列表显示字段表","code":"h_biz_query_column","rawTitle":"列表显示字段表  [h_biz_query_column]","fields":[{"id":"t333","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t334","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t335","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t336","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t337","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t338","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t339","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t340","name":"isDefault","comment":"是否默认字段","isPk":false,"isAudit":false},{"id":"t341","name":"isDisplay","comment":"是否显示","isPk":false,"isAudit":false},{"id":"t342","name":"format","comment":"展示格式","isPk":false,"isAudit":false},{"id":"t343","name":"isListField","comment":"是否列表字段","isPk":false,"isAudit":false},{"id":"t344","name":"name","comment":"字段名称","isPk":false,"isAudit":false},{"id":"t345","name":"propertyCode","comment":"字段编码","isPk":false,"isAudit":false},{"id":"t346","name":"propertyType","comment":"字段类型","isPk":false,"isAudit":false},{"id":"t347","name":"queryId","comment":"列表id","isPk":false,"isAudit":false},{"id":"t348","name":"schemaCode","comment":"关联业务编码","isPk":false,"isAudit":false},{"id":"t349","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t350","name":"sumType","comment":"数据汇总类型","isPk":false,"isAudit":false},{"id":"t351","name":"unit","comment":"单位(0px,1%)","isPk":false,"isAudit":false},{"id":"t352","name":"width","comment":"宽度","isPk":false,"isAudit":false},{"id":"t353","name":"name_i18n","comment":"国际化字段","isPk":false,"isAudit":false}]},{"id":"t382","name":"列表设计条件表","code":"h_biz_query_condition","rawTitle":"列表设计条件表  [h_biz_query_condition]","fields":[{"id":"t355","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t356","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t357","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t358","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t359","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t360","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t361","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t362","name":"choiceType","comment":"选择类型","isPk":false,"isAudit":false},{"id":"t363","name":"dataState","comment":"单据状态","isPk":false,"isAudit":false},{"id":"t364","name":"defaultState","comment":"默认状态","isPk":false,"isAudit":false},{"id":"t365","name":"displayValue","comment":"显示值","isPk":false,"isAudit":false},{"id":"t366","name":"endValue","comment":"查询范围结束值","isPk":false,"isAudit":false},{"id":"t367","name":"isSystem","comment":"是否系统字段","isPk":false,"isAudit":false},{"id":"t368","name":"name","comment":"字段名称","isPk":false,"isAudit":false},{"id":"t369","name":"options","comment":"下拉选项json","isPk":false,"isAudit":false},{"id":"t370","name":"propertyCode","comment":"字段编码","isPk":false,"isAudit":false},{"id":"t371","name":"propertyType","comment":"字段类型","isPk":false,"isAudit":false},{"id":"t372","name":"queryId","comment":"列表id","isPk":false,"isAudit":false},{"id":"t373","name":"schemaCode","comment":"业务逻辑编码","isPk":false,"isAudit":false},{"id":"t374","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t375","name":"startValue","comment":"查询范围起始值","isPk":false,"isAudit":false},{"id":"t376","name":"userOptionType","comment":"人员配置条件类型","isPk":false,"isAudit":false},{"id":"t377","name":"visible","comment":"是否可见","isPk":false,"isAudit":false},{"id":"t378","name":"relativeQueryCode","comment":"关联的列表编码","isPk":false,"isAudit":false},{"id":"t379","name":"accurateSearch","comment":"精确查询","isPk":false,"isAudit":false},{"id":"t380","name":"displayFormat","comment":"显示格式","isPk":false,"isAudit":false},{"id":"t381","name":"name_i18n","comment":"国际化","isPk":false,"isAudit":false}]},{"id":"t404","name":"列表设计动作表","code":"h_biz_query_action","rawTitle":"列表设计动作表  [h_biz_query_action]","fields":[{"id":"t383","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t384","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t385","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t386","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t387","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t388","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t389","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t390","name":"actionCode","comment":"动作编码","isPk":false,"isAudit":false},{"id":"t391","name":"associationSchemaCode","comment":"关联数据表单编码","isPk":false,"isAudit":false},{"id":"t392","name":"associationType","comment":"关联类型","isPk":false,"isAudit":false},{"id":"t393","name":"customService","comment":"自定义方法","isPk":false,"isAudit":false},{"id":"t394","name":"icon","comment":"图标","isPk":false,"isAudit":false},{"id":"t395","name":"name","comment":"名称","isPk":false,"isAudit":false},{"id":"t396","name":"queryActionType","comment":"动作类型","isPk":false,"isAudit":false},{"id":"t397","name":"queryId","comment":"列表id","isPk":false,"isAudit":false},{"id":"t398","name":"schemaCode","comment":"业务逻辑编码","isPk":false,"isAudit":false},{"id":"t399","name":"serviceCode","comment":"业务方法编码","isPk":false,"isAudit":false},{"id":"t400","name":"serviceMethod","comment":"自定义方法","isPk":false,"isAudit":false},{"id":"t401","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t402","name":"type","comment":"联动动作","isPk":false,"isAudit":false},{"id":"t403","name":"name_i18n","comment":"国际化字段","isPk":false,"isAudit":false}]},{"id":"t421","name":"列表查询排序表","code":"h_biz_query_sorter","rawTitle":"列表查询排序表  [h_biz_query_sorter]","fields":[{"id":"t405","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t406","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t407","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t408","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t409","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t410","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t411","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t412","name":"direction","comment":"排序方式","isPk":false,"isAudit":false},{"id":"t413","name":"isSystem","comment":"是否系统字段","isPk":false,"isAudit":false},{"id":"t414","name":"name","comment":"字段名称","isPk":false,"isAudit":false},{"id":"t415","name":"propertyCode","comment":"字段编码","isPk":false,"isAudit":false},{"id":"t416","name":"propertyType","comment":"字段类型","isPk":false,"isAudit":false},{"id":"t417","name":"queryId","comment":"列表id","isPk":false,"isAudit":false},{"id":"t418","name":"schemaCode","comment":"业务逻辑编码","isPk":false,"isAudit":false},{"id":"t419","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t420","name":"name_i18n","comment":"国际化","isPk":false,"isAudit":false}]}]},{"id":"t653","name":"流程引擎","color":"#B45309","bg":"#FFFBEB","border":"#FDE68A","tables":[{"id":"t439","name":"流程头表","code":"h_workflow_header","rawTitle":"流程头表  [h_workflow_header]","fields":[{"id":"t423","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t424","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t425","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t426","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t427","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t428","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t429","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t430","name":"icon","comment":"图标","isPk":false,"isAudit":false},{"id":"t431","name":"mobileOriginate","comment":"移动端发起","isPk":false,"isAudit":false},{"id":"t432","name":"pcOriginate","comment":"PC端发起","isPk":false,"isAudit":false},{"id":"t433","name":"published","comment":"是否发布","isPk":false,"isAudit":false},{"id":"t434","name":"schemaCode","comment":"业务表单编码","isPk":false,"isAudit":false},{"id":"t435","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t436","name":"workflowCode","comment":"流程编码","isPk":false,"isAudit":false},{"id":"t437","name":"workflowName","comment":"流程名称","isPk":false,"isAudit":false},{"id":"t438","name":"name_i18n","comment":"国际化字段","isPk":false,"isAudit":false}]},{"id":"t451","name":"流程模板","code":"h_workflow_template","rawTitle":"流程模板  [h_workflow_template]","fields":[{"id":"t440","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t441","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t442","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t443","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t444","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t445","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t446","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t447","name":"content","comment":"流程模板内容","isPk":false,"isAudit":false},{"id":"t448","name":"templateType","comment":"模板类型","isPk":false,"isAudit":false},{"id":"t449","name":"workflowCode","comment":"流程编码","isPk":false,"isAudit":false},{"id":"t450","name":"workflowVersion","comment":"流程版本号","isPk":false,"isAudit":false}]},{"id":"t462","name":"流程发起权限表","code":"h_workflow_permission","rawTitle":"流程发起权限表  [h_workflow_permission]","fields":[{"id":"t452","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t453","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t454","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t455","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t456","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t457","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t458","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t459","name":"unitId","comment":"组织id","isPk":false,"isAudit":false},{"id":"t460","name":"unitType","comment":"组织类型","isPk":false,"isAudit":false},{"id":"t461","name":"workflowCode","comment":"流程编码","isPk":false,"isAudit":false}]},{"id":"t473","name":"流程关联业务方法","code":"h_workflow_relative_event","rawTitle":"流程关联业务方法  [h_workflow_relative_event]","fields":[{"id":"t463","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t464","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t465","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t466","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t467","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t468","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t469","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t470","name":"schemaCode","comment":"业务模型编码","isPk":false,"isAudit":false},{"id":"t471","name":"workflowCode","comment":"流程编码","isPk":false,"isAudit":false},{"id":"t472","name":"bizMethodCode","comment":"业务方法编码","isPk":false,"isAudit":false}]},{"id":"t478","name":"流程-表单关系表","code":"h_workflow_relative_object","rawTitle":"流程-表单关系表  [h_workflow_relative_object]","fields":[{"id":"t474","name":"relativeCode","comment":"关联的编码","isPk":false,"isAudit":false},{"id":"t475","name":"relativeType","comment":"关联编码类型","isPk":false,"isAudit":false},{"id":"t476","name":"workflowCode","comment":"流程编码","isPk":false,"isAudit":false},{"id":"t477","name":"workflowVersion","comment":"流程版本号","isPk":false,"isAudit":false}]},{"id":"t501","name":"流程实例表","code":"biz_workflow_instance","rawTitle":"流程实例表  [biz_workflow_instance]","fields":[{"id":"t479","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t480","name":"finishTime","comment":"结束时间","isPk":false,"isAudit":false},{"id":"t481","name":"receiveTime","comment":"接收时间","isPk":false,"isAudit":false},{"id":"t482","name":"startTime","comment":"开始时间","isPk":false,"isAudit":false},{"id":"t483","name":"appCode","comment":"应用编码","isPk":false,"isAudit":false},{"id":"t484","name":"bizObjectId","comment":"业务对象id","isPk":false,"isAudit":false},{"id":"t485","name":"departmentId","comment":"部门id","isPk":false,"isAudit":false},{"id":"t486","name":"departmentName","comment":"部门名称","isPk":false,"isAudit":false},{"id":"t487","name":"instanceName","comment":"流程实例名称","isPk":false,"isAudit":false},{"id":"t488","name":"originator","comment":"发起人id","isPk":false,"isAudit":false},{"id":"t489","name":"originatorName","comment":"发起人名称","isPk":false,"isAudit":false},{"id":"t490","name":"parentId","comment":"父节点id(子流程才有)","isPk":false,"isAudit":false},{"id":"t491","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t492","name":"state","comment":"状态","isPk":false,"isAudit":false},{"id":"t493","name":"stateValue","comment":"状态值","isPk":false,"isAudit":false},{"id":"t494","name":"usedTime","comment":"耗时","isPk":false,"isAudit":false},{"id":"t495","name":"waitTime","comment":"等待时间","isPk":false,"isAudit":false},{"id":"t496","name":"workflowCode","comment":"流程编码","isPk":false,"isAudit":false},{"id":"t497","name":"workflowTokenId","comment":"流程token.id","isPk":false,"isAudit":false},{"id":"t498","name":"workflowVersion","comment":"流程版本号","isPk":false,"isAudit":false},{"id":"t499","name":"sheetId","comment":"业务数据id","isPk":false,"isAudit":false},{"id":"t500","name":"sheetSchemaCode","comment":"子表数据编码","isPk":false,"isAudit":false}]},{"id":"t522","name":"流程token表","code":"biz_workflow_token","rawTitle":"流程token表  [biz_workflow_token]","fields":[{"id":"t502","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t503","name":"finishTime","comment":"结束时间","isPk":false,"isAudit":false},{"id":"t504","name":"receiveTime","comment":"接收时间","isPk":false,"isAudit":false},{"id":"t505","name":"startTime","comment":"开始时间","isPk":false,"isAudit":false},{"id":"t506","name":"activityCode","comment":"节点编码","isPk":false,"isAudit":false},{"id":"t507","name":"activityType","comment":"节点类型","isPk":false,"isAudit":false},{"id":"t508","name":"approvalCount","comment":"任务同意总数","isPk":false,"isAudit":false},{"id":"t509","name":"approvalExit","comment":"审批结果","isPk":false,"isAudit":false},{"id":"t510","name":"disapprovalCount","comment":"任务不同意总数","isPk":false,"isAudit":false},{"id":"t511","name":"exceptional","comment":"是否异常","isPk":false,"isAudit":false},{"id":"t512","name":"instanceId","comment":"流程实例id","isPk":false,"isAudit":false},{"id":"t513","name":"instanceState","comment":"流程实例状态","isPk":false,"isAudit":false},{"id":"t514","name":"isAbleBack","comment":"是否可以回退到指定节点","isPk":false,"isAudit":false},{"id":"t515","name":"isRetrievable","comment":"是否可以撤回","isPk":false,"isAudit":false},{"id":"t516","name":"itemCount","comment":"任务总数","isPk":false,"isAudit":false},{"id":"t517","name":"sourceActivityCode","comment":"来源活动节点编码","isPk":false,"isAudit":false},{"id":"t518","name":"state","comment":"token状态","isPk":false,"isAudit":false},{"id":"t519","name":"stateValue","comment":"token状态值","isPk":false,"isAudit":false},{"id":"t520","name":"tokenId","comment":"token id(整数值)","isPk":false,"isAudit":false},{"id":"t521","name":"usedTime","comment":"耗时","isPk":false,"isAudit":false}]},{"id":"t556","name":"待办任务表","code":"biz_workitem","rawTitle":"待办任务表  [biz_workitem]","fields":[{"id":"t523","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t524","name":"finishTime","comment":"结束时间","isPk":false,"isAudit":false},{"id":"t525","name":"receiveTime","comment":"接收时间","isPk":false,"isAudit":false},{"id":"t526","name":"startTime","comment":"开始时间","isPk":false,"isAudit":false},{"id":"t527","name":"activityTime","comment":"节点时间","isPk":false,"isAudit":false},{"id":"t528","name":"activityCode","comment":"节点编码","isPk":false,"isAudit":false},{"id":"t529","name":"activityName","comment":"节点名称","isPk":false,"isAudit":false},{"id":"t530","name":"allowOverTime","comment":"允许超时","isPk":false,"isAudit":false},{"id":"t531","name":"appName","comment":"应用名称","isPk":false,"isAudit":false},{"id":"t532","name":"appCode","comment":"应用编码","isPk":false,"isAudit":false},{"id":"t533","name":"departmentId","comment":"部门id","isPk":false,"isAudit":false},{"id":"t534","name":"departmentName","comment":"部门名称","isPk":false,"isAudit":false},{"id":"t535","name":"instanceId","comment":"流程实例id","isPk":false,"isAudit":false},{"id":"t536","name":"instanceName","comment":"流程实例名称","isPk":false,"isAudit":false},{"id":"t537","name":"originator","comment":"发起人id","isPk":false,"isAudit":false},{"id":"t538","name":"originatorName","comment":"发起人名称","isPk":false,"isAudit":false},{"id":"t539","name":"participant","comment":"参与者id","isPk":false,"isAudit":false},{"id":"t540","name":"participantName","comment":"参与者名称","isPk":false,"isAudit":false},{"id":"t541","name":"schemaCode","comment":"业务编码","isPk":false,"isAudit":false},{"id":"t542","name":"sourceId","comment":"来源id","isPk":false,"isAudit":false},{"id":"t543","name":"sourceName","comment":"来源名称","isPk":false,"isAudit":false},{"id":"t544","name":"state","comment":"状态","isPk":false,"isAudit":false},{"id":"t545","name":"stateValue","comment":"状态值","isPk":false,"isAudit":false},{"id":"t546","name":"timeoutStrategy","comment":"超时策略","isPk":false,"isAudit":false},{"id":"t547","name":"timeoutWarn1","comment":"超时警告1","isPk":false,"isAudit":false},{"id":"t548","name":"timeoutWarn2","comment":"超时警告2","isPk":false,"isAudit":false},{"id":"t549","name":"unitTime","comment":"时限","isPk":false,"isAudit":false},{"id":"t550","name":"workItemType","comment":"任务类型","isPk":false,"isAudit":false},{"id":"t551","name":"workItemTypeValue","comment":"任务类型值","isPk":false,"isAudit":false},{"id":"t552","name":"workItemCode","comment":"任务编码","isPk":false,"isAudit":false},{"id":"t553","name":"workflowJobId","comment":"流程jobid","isPk":false,"isAudit":false},{"id":"t554","name":"workflowVersion","comment":"流程版本号","isPk":false,"isAudit":false},{"id":"t555","name":"approvalValue","comment":"任务审批结果值","isPk":false,"isAudit":false}]},{"id":"t590","name":"已办任务表","code":"biz_workitem_finished","rawTitle":"已办任务表  [biz_workitem_finished]","fields":[{"id":"t557","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t558","name":"finishTime","comment":"结束时间","isPk":false,"isAudit":false},{"id":"t559","name":"receiveTime","comment":"接收时间","isPk":false,"isAudit":false},{"id":"t560","name":"startTime","comment":"开始时间","isPk":false,"isAudit":false},{"id":"t561","name":"activityTime","comment":"节点时间","isPk":false,"isAudit":false},{"id":"t562","name":"activityCode","comment":"节点编码","isPk":false,"isAudit":false},{"id":"t563","name":"activityName","comment":"节点名称","isPk":false,"isAudit":false},{"id":"t564","name":"allowOverTime","comment":"允许超时","isPk":false,"isAudit":false},{"id":"t565","name":"appName","comment":"应用名称","isPk":false,"isAudit":false},{"id":"t566","name":"appCode","comment":"应用编码","isPk":false,"isAudit":false},{"id":"t567","name":"departmentId","comment":"部门id","isPk":false,"isAudit":false},{"id":"t568","name":"departmentName","comment":"部门名称","isPk":false,"isAudit":false},{"id":"t569","name":"instanceId","comment":"流程实例id","isPk":false,"isAudit":false},{"id":"t570","name":"instanceName","comment":"流程实例名称","isPk":false,"isAudit":false},{"id":"t571","name":"originator","comment":"发起人id","isPk":false,"isAudit":false},{"id":"t572","name":"originatorName","comment":"发起人名称","isPk":false,"isAudit":false},{"id":"t573","name":"participant","comment":"参与者id","isPk":false,"isAudit":false},{"id":"t574","name":"participantName","comment":"参与者名称","isPk":false,"isAudit":false},{"id":"t575","name":"schemaCode","comment":"业务编码","isPk":false,"isAudit":false},{"id":"t576","name":"sourceId","comment":"来源id","isPk":false,"isAudit":false},{"id":"t577","name":"sourceName","comment":"来源名称","isPk":false,"isAudit":false},{"id":"t578","name":"state","comment":"状态","isPk":false,"isAudit":false},{"id":"t579","name":"stateValue","comment":"状态值","isPk":false,"isAudit":false},{"id":"t580","name":"timeoutStrategy","comment":"超时策略","isPk":false,"isAudit":false},{"id":"t581","name":"timeoutWarn1","comment":"超时警告1","isPk":false,"isAudit":false},{"id":"t582","name":"timeoutWarn2","comment":"超时警告2","isPk":false,"isAudit":false},{"id":"t583","name":"unitTime","comment":"时限","isPk":false,"isAudit":false},{"id":"t584","name":"workItemType","comment":"任务类型","isPk":false,"isAudit":false},{"id":"t585","name":"workItemTypeValue","comment":"任务类型值","isPk":false,"isAudit":false},{"id":"t586","name":"workItemCode","comment":"任务编码","isPk":false,"isAudit":false},{"id":"t587","name":"workflowJobId","comment":"流程jobid","isPk":false,"isAudit":false},{"id":"t588","name":"workflowVersion","comment":"流程版本号","isPk":false,"isAudit":false},{"id":"t589","name":"approvalValue","comment":"任务审批结果值","isPk":false,"isAudit":false}]},{"id":"t621","name":"待阅任务表","code":"biz_circulateitem","rawTitle":"待阅任务表  [biz_circulateitem]","fields":[{"id":"t591","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t592","name":"finishTime","comment":"结束时间","isPk":false,"isAudit":false},{"id":"t593","name":"receiveTime","comment":"接收时间","isPk":false,"isAudit":false},{"id":"t594","name":"startTime","comment":"开始时间","isPk":false,"isAudit":false},{"id":"t595","name":"activityCode","comment":"节点编码","isPk":false,"isAudit":false},{"id":"t596","name":"activityName","comment":"节点名称","isPk":false,"isAudit":false},{"id":"t597","name":"appName","comment":"应用名称","isPk":false,"isAudit":false},{"id":"t598","name":"appCode","comment":"应用编码","isPk":false,"isAudit":false},{"id":"t599","name":"departmentId","comment":"部门id","isPk":false,"isAudit":false},{"id":"t600","name":"departmentName","comment":"部门名称","isPk":false,"isAudit":false},{"id":"t601","name":"instanceId","comment":"流程实例id","isPk":false,"isAudit":false},{"id":"t602","name":"instanceName","comment":"流程实例名称","isPk":false,"isAudit":false},{"id":"t603","name":"originator","comment":"发起人id","isPk":false,"isAudit":false},{"id":"t604","name":"originatorName","comment":"发起人名称","isPk":false,"isAudit":false},{"id":"t605","name":"participant","comment":"参与者id","isPk":false,"isAudit":false},{"id":"t606","name":"participantName","comment":"参与者名称","isPk":false,"isAudit":false},{"id":"t607","name":"schemaCode","comment":"业务编码","isPk":false,"isAudit":false},{"id":"t608","name":"sourceId","comment":"来源id","isPk":false,"isAudit":false},{"id":"t609","name":"sourceName","comment":"来源名称","isPk":false,"isAudit":false},{"id":"t610","name":"state","comment":"状态","isPk":false,"isAudit":false},{"id":"t611","name":"stateValue","comment":"状态值","isPk":false,"isAudit":false},{"id":"t612","name":"timeoutStrategy","comment":"超时策略","isPk":false,"isAudit":false},{"id":"t613","name":"timeoutWarn1","comment":"超时警告1","isPk":false,"isAudit":false},{"id":"t614","name":"timeoutWarn2","comment":"超时警告2","isPk":false,"isAudit":false},{"id":"t615","name":"unitTime","comment":"时限","isPk":false,"isAudit":false},{"id":"t616","name":"workItemType","comment":"任务类型","isPk":false,"isAudit":false},{"id":"t617","name":"workItemTypeValue","comment":"任务类型值","isPk":false,"isAudit":false},{"id":"t618","name":"workItemCode","comment":"任务编码","isPk":false,"isAudit":false},{"id":"t619","name":"workflowJobId","comment":"流程jobid","isPk":false,"isAudit":false},{"id":"t620","name":"workflowVersion","comment":"流程版本号","isPk":false,"isAudit":false}]},{"id":"t652","name":"已阅任务表","code":"biz_circulateitem_finished","rawTitle":"已阅任务表  [biz_circulateitem_finished]","fields":[{"id":"t622","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t623","name":"finishTime","comment":"结束时间","isPk":false,"isAudit":false},{"id":"t624","name":"receiveTime","comment":"接收时间","isPk":false,"isAudit":false},{"id":"t625","name":"startTime","comment":"开始时间","isPk":false,"isAudit":false},{"id":"t626","name":"activityCode","comment":"节点编码","isPk":false,"isAudit":false},{"id":"t627","name":"activityName","comment":"节点名称","isPk":false,"isAudit":false},{"id":"t628","name":"appName","comment":"应用名称","isPk":false,"isAudit":false},{"id":"t629","name":"appCode","comment":"应用编码","isPk":false,"isAudit":false},{"id":"t630","name":"departmentId","comment":"部门id","isPk":false,"isAudit":false},{"id":"t631","name":"departmentName","comment":"部门名称","isPk":false,"isAudit":false},{"id":"t632","name":"instanceId","comment":"流程实例id","isPk":false,"isAudit":false},{"id":"t633","name":"instanceName","comment":"流程实例名称","isPk":false,"isAudit":false},{"id":"t634","name":"originator","comment":"发起人id","isPk":false,"isAudit":false},{"id":"t635","name":"originatorName","comment":"发起人名称","isPk":false,"isAudit":false},{"id":"t636","name":"participant","comment":"参与者id","isPk":false,"isAudit":false},{"id":"t637","name":"participantName","comment":"参与者名称","isPk":false,"isAudit":false},{"id":"t638","name":"schemaCode","comment":"业务编码","isPk":false,"isAudit":false},{"id":"t639","name":"sourceId","comment":"来源id","isPk":false,"isAudit":false},{"id":"t640","name":"sourceName","comment":"来源名称","isPk":false,"isAudit":false},{"id":"t641","name":"state","comment":"状态","isPk":false,"isAudit":false},{"id":"t642","name":"stateValue","comment":"状态值","isPk":false,"isAudit":false},{"id":"t643","name":"timeoutStrategy","comment":"超时策略","isPk":false,"isAudit":false},{"id":"t644","name":"timeoutWarn1","comment":"超时警告1","isPk":false,"isAudit":false},{"id":"t645","name":"timeoutWarn2","comment":"超时警告2","isPk":false,"isAudit":false},{"id":"t646","name":"unitTime","comment":"时限","isPk":false,"isAudit":false},{"id":"t647","name":"workItemType","comment":"任务类型","isPk":false,"isAudit":false},{"id":"t648","name":"workItemTypeValue","comment":"任务类型值","isPk":false,"isAudit":false},{"id":"t649","name":"workItemCode","comment":"任务编码","isPk":false,"isAudit":false},{"id":"t650","name":"workflowJobId","comment":"流程jobid","isPk":false,"isAudit":false},{"id":"t651","name":"workflowVersion","comment":"流程版本号","isPk":false,"isAudit":false}]}]},{"id":"t760","name":"业务数据与规则","color":"#7C3AED","bg":"#F5F3FF","border":"#DDD6FE","tables":[{"id":"t672","name":"审批意见表","code":"h_biz_comment","rawTitle":"审批意见表  [h_biz_comment]","fields":[{"id":"t654","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t655","name":"actionType","comment":"操作类型","isPk":false,"isAudit":false},{"id":"t656","name":"activityCode","comment":"流程节点编码","isPk":false,"isAudit":false},{"id":"t657","name":"activityName","comment":"流程节点名称","isPk":false,"isAudit":false},{"id":"t658","name":"bizObjectId","comment":"业务对象id","isPk":false,"isAudit":false},{"id":"t659","name":"bizPropertyCode","comment":"审批意见数据项编码","isPk":false,"isAudit":false},{"id":"t660","name":"content","comment":"意见内容","isPk":false,"isAudit":false},{"id":"t661","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t662","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t663","name":"deleted","comment":"删除标记","isPk":false,"isAudit":true},{"id":"t664","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t665","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t666","name":"relUsers","comment":"协同人、加签关联用户","isPk":false,"isAudit":false},{"id":"t667","name":"result","comment":"审批结果","isPk":false,"isAudit":false},{"id":"t668","name":"schemaCode","comment":"业务模型编码","isPk":false,"isAudit":false},{"id":"t669","name":"tokenId","comment":"tokenid(鉴权值)","isPk":false,"isAudit":false},{"id":"t670","name":"workItemId","comment":"任务id","isPk":false,"isAudit":false},{"id":"t671","name":"workflowInstanceId","comment":"流程实例id","isPk":false,"isAudit":false}]},{"id":"t686","name":"附件表","code":"h_biz_attachment","rawTitle":"附件表  [h_biz_attachment]","fields":[{"id":"t673","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t674","name":"bizObjectId","comment":"关联业务对象id","isPk":false,"isAudit":false},{"id":"t675","name":"bizPropertyCode","comment":"数据项编码","isPk":false,"isAudit":false},{"id":"t676","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t677","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t678","name":"fileExtension","comment":"文件扩展名","isPk":false,"isAudit":false},{"id":"t679","name":"fileSize","comment":"文件大小","isPk":false,"isAudit":false},{"id":"t680","name":"mimeType","comment":"资源文件mime type","isPk":false,"isAudit":false},{"id":"t681","name":"name","comment":"文件名称","isPk":false,"isAudit":false},{"id":"t682","name":"parentBizObjectId","comment":"业务对象主表id","isPk":false,"isAudit":false},{"id":"t683","name":"parentSchemaCode","comment":"业务模型编码","isPk":false,"isAudit":false},{"id":"t684","name":"refId","comment":"资源存储url","isPk":false,"isAudit":false},{"id":"t685","name":"schemaCode","comment":"所属业务模型编码","isPk":false,"isAudit":false}]},{"id":"t710","name":"数据规则表","code":"h_biz_rule","rawTitle":"数据规则表  [h_biz_rule]","fields":[{"id":"t687","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t688","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t689","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t690","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t691","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t692","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t693","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t694","name":"conditionJoinType","comment":"条件连接类型","isPk":false,"isAudit":false},{"id":"t695","name":"enabled","comment":"是否启用","isPk":false,"isAudit":false},{"id":"t696","name":"name","comment":"数据规则名称","isPk":false,"isAudit":false},{"id":"t697","name":"ruleActionJson","comment":"执行动作","isPk":false,"isAudit":false},{"id":"t698","name":"ruleScopeJson","comment":"管辖范围","isPk":false,"isAudit":false},{"id":"t699","name":"sourceSchemaCode","comment":"规则所属模型编码","isPk":false,"isAudit":false},{"id":"t700","name":"targetSchemaCode","comment":"目标模型编码","isPk":false,"isAudit":false},{"id":"t701","name":"triggerActionType","comment":"触发动作类型","isPk":false,"isAudit":false},{"id":"t702","name":"triggerConditionType","comment":"触发条件类型","isPk":false,"isAudit":false},{"id":"t703","name":"triggerSchemaCode","comment":"触发模型编码","isPk":false,"isAudit":false},{"id":"t704","name":"choiceAction","comment":"目标模型客户端编码","isPk":false,"isAudit":false},{"id":"t705","name":"dataConditionJoinType","comment":"链接数据条件连接类型","isPk":false,"isAudit":false},{"id":"t706","name":"dataConditionJson","comment":"条件json","isPk":false,"isAudit":false},{"id":"t707","name":"targetTableCode","comment":"目标对象编码","isPk":false,"isAudit":false},{"id":"t708","name":"mobileQueryJoinType","comment":"列表动作栏过滤条件json","isPk":false,"isAudit":false},{"id":"t709","name":"insertConditionJoinType","comment":"条件连接类型","isPk":false,"isAudit":false}]},{"id":"t729","name":"数据规则触发记录","code":"h_biz_rule_trigger","rawTitle":"数据规则触发记录  [h_biz_rule_trigger]","fields":[{"id":"t711","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t712","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t713","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t714","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t715","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t716","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t717","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t718","name":"actionType","comment":"动作类型","isPk":false,"isAudit":false},{"id":"t719","name":"actionValue","comment":"动作值","isPk":false,"isAudit":false},{"id":"t720","name":"lastValue","comment":"规则执行前数据","isPk":false,"isAudit":false},{"id":"t721","name":"setValue","comment":"规则执行后数据","isPk":false,"isAudit":false},{"id":"t722","name":"targetObjectId","comment":"目标对象id","isPk":false,"isAudit":false},{"id":"t723","name":"targetPropertyCode","comment":"目标属性","isPk":false,"isAudit":false},{"id":"t724","name":"targetSchemaCode","comment":"目标模型编码","isPk":false,"isAudit":false},{"id":"t725","name":"triggerActionType","comment":"触发动作类型","isPk":false,"isAudit":false},{"id":"t726","name":"triggerId","comment":"规则触发id","isPk":false,"isAudit":false},{"id":"t727","name":"triggerObjectId","comment":"触发对象id","isPk":false,"isAudit":false},{"id":"t728","name":"triggerSchemaCode","comment":"触发对象模型编码","isPk":false,"isAudit":false}]},{"id":"t736","name":"数据规则执行影响数据记录表","code":"h_biz_rule_effect","rawTitle":"数据规则执行影响数据记录表  [h_biz_rule_effect]","fields":[{"id":"t730","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t731","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t732","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t733","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t734","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t735","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true}]},{"id":"t759","name":"表单消息提醒表","code":"h_biz_remind","rawTitle":"表单消息提醒表  [h_biz_remind]","fields":[{"id":"t737","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t738","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t739","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t740","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t741","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t742","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t743","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t744","name":"conditionType","comment":"提醒条件类型","isPk":false,"isAudit":false},{"id":"t745","name":"dateOption","comment":"时间控件id","isPk":false,"isAudit":false},{"id":"t746","name":"dateType","comment":"时间提醒类型","isPk":false,"isAudit":false},{"id":"t747","name":"deptIds","comment":"部门id","isPk":false,"isAudit":false},{"id":"t748","name":"enabled","comment":"是否开启","isPk":false,"isAudit":false},{"id":"t749","name":"filterType","comment":"筛选条件类型","isPk":false,"isAudit":false},{"id":"t750","name":"intervalTime","comment":"时间间隔","isPk":false,"isAudit":false},{"id":"t751","name":"msgTemplate","comment":"消息中手动输入提示信息与占位符","isPk":false,"isAudit":false},{"id":"t752","name":"remindingType","comment":"消息提醒类型","isPk":false,"isAudit":false},{"id":"t753","name":"roleCondition","comment":"过滤条件前端控件json","isPk":false,"isAudit":false},{"id":"t754","name":"roleIds","comment":"角色id","isPk":false,"isAudit":false},{"id":"t755","name":"schemaCode","comment":"数据模型编码","isPk":false,"isAudit":false},{"id":"t756","name":"sheetCode","comment":"表单编码","isPk":false,"isAudit":false},{"id":"t757","name":"userDataOptions","comment":"提醒人中系统数据项选择的控件id","isPk":false,"isAudit":false},{"id":"t758","name":"userIds","comment":"用户id","isPk":false,"isAudit":false}]}]},{"id":"t887","name":"权限管理","color":"#BE123C","bg":"#FFF1F2","border":"#FECDD3","tables":[{"id":"t773","name":"应用权限组表","code":"h_perm_group","rawTitle":"应用权限组表  [h_perm_group]","fields":[{"id":"t761","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t762","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t763","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t764","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t765","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t766","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t767","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t768","name":"appCode","comment":"应用编码","isPk":false,"isAudit":false},{"id":"t769","name":"departments","comment":"组织范围","isPk":false,"isAudit":false},{"id":"t770","name":"name","comment":"权限组名称","isPk":false,"isAudit":false},{"id":"t771","name":"roles","comment":"角色","isPk":false,"isAudit":false},{"id":"t772","name":"authorType","comment":"授权类型","isPk":false,"isAudit":false}]},{"id":"t785","name":"应用权限表","code":"h_perm_app_package","rawTitle":"应用权限表  [h_perm_app_package]","fields":[{"id":"t774","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t775","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t776","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t777","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t778","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t779","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t780","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t781","name":"appCode","comment":"应用编码","isPk":false,"isAudit":false},{"id":"t782","name":"departments","comment":"组织范围","isPk":false,"isAudit":false},{"id":"t783","name":"roles","comment":"角色","isPk":false,"isAudit":false},{"id":"t784","name":"visibleType","comment":"可见类型","isPk":false,"isAudit":false}]},{"id":"t806","name":"新增权限表","code":"h_perm_biz_function","rawTitle":"新增权限表  [h_perm_biz_function]","fields":[{"id":"t786","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t787","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t788","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t789","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t790","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t791","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t792","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t793","name":"creatable","comment":"新增","isPk":false,"isAudit":false},{"id":"t794","name":"dataPermissionType","comment":"数据权限类型","isPk":false,"isAudit":false},{"id":"t795","name":"deletable","comment":"删除","isPk":false,"isAudit":false},{"id":"t796","name":"editable","comment":"编辑","isPk":false,"isAudit":false},{"id":"t797","name":"exportable","comment":"导出","isPk":false,"isAudit":false},{"id":"t798","name":"filterType","comment":"筛选过滤条件类型","isPk":false,"isAudit":false},{"id":"t799","name":"importable","comment":"导入","isPk":false,"isAudit":false},{"id":"t800","name":"viewable","comment":"查看","isPk":false,"isAudit":false},{"id":"t801","name":"permissionGroupId","comment":"权限组id","isPk":false,"isAudit":false},{"id":"t802","name":"schemaCode","comment":"业务表单编码","isPk":false,"isAudit":false},{"id":"t803","name":"visible","comment":"可见","isPk":false,"isAudit":false},{"id":"t804","name":"nodeType","comment":"节点类型","isPk":false,"isAudit":false},{"id":"t805","name":"printAble","comment":"打印","isPk":false,"isAudit":false}]},{"id":"t819","name":"新增权限限定条件","code":"h_perm_function_conditions","rawTitle":"新增权限限定条件  [h_perm_function_conditions]","fields":[{"id":"t807","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t808","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t809","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t810","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t811","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t812","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t813","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t814","name":"operationType","comment":"数据权限操作类型","isPk":false,"isAudit":false},{"id":"t815","name":"propertySchemaCode","comment":"数据项编码","isPk":false,"isAudit":false},{"id":"t816","name":"schemaCode","comment":"关联的业务编码","isPk":false,"isAudit":false},{"id":"t817","name":"value","comment":"过滤值","isPk":false,"isAudit":false},{"id":"t818","name":"functionId","comment":"权限表id","isPk":false,"isAudit":false}]},{"id":"t837","name":"数据权限表","code":"h_perm_property","rawTitle":"数据权限表  [h_perm_property]","fields":[{"id":"t820","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t821","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t822","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t823","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t824","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t825","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t826","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t827","name":"filterType","comment":"权限类型","isPk":false,"isAudit":false},{"id":"t828","name":"groupId","comment":"数据权限权限组id","isPk":false,"isAudit":false},{"id":"t829","name":"name","comment":"权限名称","isPk":false,"isAudit":false},{"id":"t830","name":"name_i18n","comment":"国际化","isPk":false,"isAudit":false},{"id":"t831","name":"propertyCode","comment":"数据项编码","isPk":false,"isAudit":false},{"id":"t832","name":"propertyType","comment":"数据项类型","isPk":false,"isAudit":false},{"id":"t833","name":"required","comment":"是否必填","isPk":false,"isAudit":false},{"id":"t834","name":"visible","comment":"是否可见","isPk":false,"isAudit":false},{"id":"t835","name":"writeAble","comment":"是否可写","isPk":false,"isAudit":false},{"id":"t836","name":"schemaCode","comment":"业务模型编码","isPk":false,"isAudit":false}]},{"id":"t850","name":"数据模型权限表","code":"h_biz_perm_group","rawTitle":"数据模型权限表  [h_biz_perm_group]","fields":[{"id":"t838","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t839","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t840","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t841","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t842","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t843","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t844","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t845","name":"enabled","comment":"是否启用","isPk":false,"isAudit":false},{"id":"t846","name":"name","comment":"权限组名称","isPk":false,"isAudit":false},{"id":"t847","name":"name_i18n","comment":"国际化","isPk":false,"isAudit":false},{"id":"t848","name":"roles","comment":"关联的角色","isPk":false,"isAudit":false},{"id":"t849","name":"schemaCode","comment":"数据模型编码","isPk":false,"isAudit":false}]},{"id":"t862","name":"管理员权限表(系统/应用/数据管理员)","code":"h_perm_admin","rawTitle":"管理员权限表(系统/应用/数据管理员)  [h_perm_admin]","fields":[{"id":"t851","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t852","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t853","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t854","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t855","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t856","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t857","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t858","name":"adminType","comment":"管理员类型","isPk":false,"isAudit":false},{"id":"t859","name":"dataManage","comment":"是否可以管理数据","isPk":false,"isAudit":false},{"id":"t860","name":"dataQuery","comment":"是否可以查看数据","isPk":false,"isAudit":false},{"id":"t861","name":"userId","comment":"关联用户id","isPk":false,"isAudit":false}]},{"id":"t873","name":"管理员权限应用范围表","code":"h_perm_apppackage_scope","rawTitle":"管理员权限应用范围表  [h_perm_apppackage_scope]","fields":[{"id":"t863","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t864","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t865","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t866","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t867","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t868","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t869","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t870","name":"adminId","comment":"管理员id","isPk":false,"isAudit":false},{"id":"t871","name":"code","comment":"应用编码","isPk":false,"isAudit":false},{"id":"t872","name":"name","comment":"应用名称","isPk":false,"isAudit":false}]},{"id":"t886","name":"管理员权限组织范围表","code":"h_perm_department_scope","rawTitle":"管理员权限组织范围表  [h_perm_department_scope]","fields":[{"id":"t874","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t875","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t876","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t877","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t878","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t879","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t880","name":"remarks","comment":"备注","isPk":false,"isAudit":false},{"id":"t881","name":"adminId","comment":"管理员id","isPk":false,"isAudit":false},{"id":"t882","name":"name","comment":"部门名称","isPk":false,"isAudit":false},{"id":"t883","name":"queryCode","comment":"数据查询编码","isPk":false,"isAudit":false},{"id":"t884","name":"unitId","comment":"组织id","isPk":false,"isAudit":false},{"id":"t885","name":"unitType","comment":"组织类型","isPk":false,"isAudit":false}]}]},{"id":"t922","name":"用户相关","color":"#0369A1","bg":"#F0F9FF","border":"#BAE6FD","tables":[{"id":"t898","name":"用户向导表","code":"h_user_guide","rawTitle":"用户向导表  [h_user_guide]","fields":[{"id":"t888","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t889","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t890","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t891","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t892","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t893","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t894","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t895","name":"display","comment":"是否显示弹窗","isPk":false,"isAudit":false},{"id":"t896","name":"pageType","comment":"页面类型","isPk":false,"isAudit":false},{"id":"t897","name":"userId","comment":"用户id","isPk":false,"isAudit":false}]},{"id":"t909","name":"用户意见表","code":"h_user_comment","rawTitle":"用户意见表  [h_user_comment]","fields":[{"id":"t899","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t900","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t901","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t902","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t903","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t904","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t905","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t906","name":"content","comment":"意见内容","isPk":false,"isAudit":false},{"id":"t907","name":"sortKey","comment":"排序字段","isPk":false,"isAudit":false},{"id":"t908","name":"userId","comment":"用户id","isPk":false,"isAudit":false}]},{"id":"t921","name":"用户收藏关系表","code":"h_user_favorites","rawTitle":"用户收藏关系表  [h_user_favorites]","fields":[{"id":"t910","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t911","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t912","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t913","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t914","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t915","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t916","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t917","name":"bizObjectKey","comment":"业务对象编码或id","isPk":false,"isAudit":false},{"id":"t918","name":"bizObjectType","comment":"业务对象类型","isPk":false,"isAudit":false},{"id":"t919","name":"userId","comment":"用户id","isPk":false,"isAudit":false},{"id":"t920","name":"appCode","comment":"应用编码","isPk":false,"isAudit":false}]}]},{"id":"t990","name":"系统配置","color":"#475569","bg":"#F1F5F9","border":"#CBD5E1","tables":[{"id":"t926","name":"系统键值对表","code":"h_system_pair","rawTitle":"系统键值对表  [h_system_pair]","fields":[{"id":"t923","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t924","name":"paramCode","comment":"参数编码","isPk":false,"isAudit":false},{"id":"t925","name":"pairValue","comment":"参数值","isPk":false,"isAudit":false}]},{"id":"t933","name":"系统参数设置表","code":"h_system_setting","rawTitle":"系统参数设置表  [h_system_setting]","fields":[{"id":"t927","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t928","name":"paramCode","comment":"参数编码","isPk":false,"isAudit":false},{"id":"t929","name":"paramValue","comment":"参数值","isPk":false,"isAudit":false},{"id":"t930","name":"settingType","comment":"系统参数类型","isPk":false,"isAudit":false},{"id":"t931","name":"checked","comment":"是否选中","isPk":false,"isAudit":false},{"id":"t932","name":"fileUploadType","comment":"文件上传类型","isPk":false,"isAudit":false}]},{"id":"t940","name":"表单单据编号表","code":"h_system_sequence_no","rawTitle":"表单单据编号表  [h_system_sequence_no]","fields":[{"id":"t934","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t935","name":"code","comment":"单据编号配置的编码","isPk":false,"isAudit":false},{"id":"t936","name":"maxLength","comment":"单据编号最大长度","isPk":false,"isAudit":false},{"id":"t937","name":"baseDate","comment":"重置时间","isPk":false,"isAudit":false},{"id":"t938","name":"resetType","comment":"单据编号重置策略","isPk":false,"isAudit":false},{"id":"t939","name":"serialNo","comment":"流水号","isPk":false,"isAudit":false}]},{"id":"t946","name":"access token表","code":"h_access_token","rawTitle":"access token表  [h_access_token]","fields":[{"id":"t941","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t942","name":"userId","comment":"用户id","isPk":false,"isAudit":false},{"id":"t943","name":"leastUse","comment":"是否最近使用","isPk":false,"isAudit":false},{"id":"t944","name":"accessToken","comment":"token值","isPk":false,"isAudit":false},{"id":"t945","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true}]},{"id":"t953","name":"开放api事件表","code":"h_open_api_event","rawTitle":"开放api事件表  [h_open_api_event]","fields":[{"id":"t947","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t948","name":"callback","comment":"回调地址","isPk":false,"isAudit":false},{"id":"t949","name":"clientId","comment":"客户端编号","isPk":false,"isAudit":false},{"id":"t950","name":"eventTarget","comment":"事件对象","isPk":false,"isAudit":false},{"id":"t951","name":"eventTargetType","comment":"事件对象类型","isPk":false,"isAudit":false},{"id":"t952","name":"eventType","comment":"事件触发类型","isPk":false,"isAudit":false}]},{"id":"t978","name":"授权客户端表","code":"base_security_client","rawTitle":"授权客户端表  [base_security_client]","fields":[{"id":"t954","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t955","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t956","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t957","name":"deleted","comment":"是否删除","isPk":false,"isAudit":true},{"id":"t958","name":"extend1","comment":"扩展字段1","isPk":false,"isAudit":true},{"id":"t959","name":"extend2","comment":"扩展字段2","isPk":false,"isAudit":true},{"id":"t960","name":"extend3","comment":"扩展字段3","isPk":false,"isAudit":true},{"id":"t961","name":"extend4","comment":"扩展字段4","isPk":false,"isAudit":true},{"id":"t962","name":"extend5","comment":"扩展字段5","isPk":false,"isAudit":true},{"id":"t963","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t964","name":"modifier","comment":"修改人","isPk":false,"isAudit":true},{"id":"t965","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t966","name":"accessTokenValiditySeconds","comment":"access token有效期","isPk":false,"isAudit":false},{"id":"t967","name":"additionalInformation","comment":"附加信息","isPk":false,"isAudit":false},{"id":"t968","name":"authorities","comment":"客户端权限","isPk":false,"isAudit":false},{"id":"t969","name":"authorizedGrantTypes","comment":"授权类型","isPk":false,"isAudit":false},{"id":"t970","name":"autoApproveScopes","comment":"自动通过范围","isPk":false,"isAudit":false},{"id":"t971","name":"clientId","comment":"客户端id","isPk":false,"isAudit":false},{"id":"t972","name":"clientSecret","comment":"客户端secret","isPk":false,"isAudit":false},{"id":"t973","name":"refreshTokenValiditySeconds","comment":"token刷新时间","isPk":false,"isAudit":false},{"id":"t974","name":"registeredRedirectUris","comment":"重定向地址","isPk":false,"isAudit":false},{"id":"t975","name":"resourceId","comment":"资源id","isPk":false,"isAudit":false},{"id":"t976","name":"scopes","comment":"权限类型","isPk":false,"isAudit":false},{"id":"t977","name":"type","comment":"客户端类型","isPk":false,"isAudit":false}]},{"id":"t989","name":"Flyway版本记录信息表","code":"flyway_schema_history","rawTitle":"Flyway版本记录信息表  [flyway_schema_history]","fields":[{"id":"t979","name":"installed_rank","comment":"序号","isPk":false,"isAudit":false},{"id":"t980","name":"version","comment":"版本","isPk":false,"isAudit":false},{"id":"t981","name":"description","comment":"描述","isPk":false,"isAudit":false},{"id":"t982","name":"type","comment":"类型","isPk":false,"isAudit":false},{"id":"t983","name":"script","comment":"脚本","isPk":false,"isAudit":false},{"id":"t984","name":"checksum","comment":"校验","isPk":false,"isAudit":false},{"id":"t985","name":"installed_by","comment":"执行用户","isPk":false,"isAudit":false},{"id":"t986","name":"installed_on","comment":"执行时间","isPk":false,"isAudit":false},{"id":"t987","name":"execution_time","comment":"执行耗时","isPk":false,"isAudit":false},{"id":"t988","name":"success","comment":"状态","isPk":false,"isAudit":false}]}]},{"id":"t1054","name":"日志","color":"#57534E","bg":"#F5F5F4","border":"#D6D3D1","tables":[{"id":"t1000","name":"登录日志表","code":"h_log_login","rawTitle":"登录日志表  [h_log_login]","fields":[{"id":"t991","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t992","name":"browser","comment":"浏览器","isPk":false,"isAudit":false},{"id":"t993","name":"clientAgent","comment":"客户端平台","isPk":false,"isAudit":false},{"id":"t994","name":"ipAddress","comment":"IP地址","isPk":false,"isAudit":false},{"id":"t995","name":"loginSourceType","comment":"登录来源","isPk":false,"isAudit":false},{"id":"t996","name":"loginTime","comment":"登录时间","isPk":false,"isAudit":false},{"id":"t997","name":"name","comment":"用户姓名","isPk":false,"isAudit":false},{"id":"t998","name":"userId","comment":"用户id","isPk":false,"isAudit":false},{"id":"t999","name":"username","comment":"用户名","isPk":false,"isAudit":false}]},{"id":"t1009","name":"元数据日志表","code":"h_log_metadata","rawTitle":"元数据日志表  [h_log_metadata]","fields":[{"id":"t1001","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1002","name":"bizKey","comment":"元数据键字段","isPk":false,"isAudit":false},{"id":"t1003","name":"metaData","comment":"业务数据json","isPk":false,"isAudit":false},{"id":"t1004","name":"moduleName","comment":"模块名称","isPk":false,"isAudit":false},{"id":"t1005","name":"objId","comment":"元数据对象id","isPk":false,"isAudit":false},{"id":"t1006","name":"operateTime","comment":"操作时间","isPk":false,"isAudit":false},{"id":"t1007","name":"operateType","comment":"操作类型","isPk":false,"isAudit":false},{"id":"t1008","name":"operator","comment":"操作人","isPk":false,"isAudit":false}]},{"id":"t1025","name":"业务服务运行日志表","code":"h_log_biz_service","rawTitle":"业务服务运行日志表  [h_log_biz_service]","fields":[{"id":"t1010","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1011","name":"bizServiceStatus","comment":"是否成功","isPk":false,"isAudit":false},{"id":"t1012","name":"code","comment":"业务服务编码","isPk":false,"isAudit":false},{"id":"t1013","name":"createTime","comment":"开始时间","isPk":false,"isAudit":true},{"id":"t1014","name":"endTime","comment":"结束时间","isPk":false,"isAudit":false},{"id":"t1015","name":"exception","comment":"异常信息","isPk":false,"isAudit":false},{"id":"t1016","name":"methodName","comment":"方法名称","isPk":false,"isAudit":false},{"id":"t1017","name":"options","comment":"业务服务配置信息","isPk":false,"isAudit":false},{"id":"t1018","name":"params","comment":"输入参数","isPk":false,"isAudit":false},{"id":"t1019","name":"result","comment":"输出数据","isPk":false,"isAudit":false},{"id":"t1020","name":"server","comment":"运行的服务器","isPk":false,"isAudit":false},{"id":"t1021","name":"startTime","comment":"开始时间","isPk":false,"isAudit":false},{"id":"t1022","name":"usedTime","comment":"运行耗时","isPk":false,"isAudit":false},{"id":"t1023","name":"schemaCode","comment":"业务模型编码","isPk":false,"isAudit":false},{"id":"t1024","name":"bizObjectId","comment":"业务对象ID","isPk":false,"isAudit":false}]},{"id":"t1035","name":"表单操作日志表","code":"h_log_biz_object","rawTitle":"表单操作日志表  [h_log_biz_object]","fields":[{"id":"t1026","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1027","name":"client","comment":"客户端","isPk":false,"isAudit":false},{"id":"t1028","name":"detail","comment":"详细","isPk":false,"isAudit":false},{"id":"t1029","name":"ip","comment":"IP地址","isPk":false,"isAudit":false},{"id":"t1030","name":"operateNode","comment":"操作节点","isPk":false,"isAudit":false},{"id":"t1031","name":"operationType","comment":"操作类型","isPk":false,"isAudit":false},{"id":"t1032","name":"time","comment":"操作时间","isPk":false,"isAudit":false},{"id":"t1033","name":"username","comment":"用户名","isPk":false,"isAudit":false},{"id":"t1034","name":"workflowInstanceId","comment":"流程实例id","isPk":false,"isAudit":false}]},{"id":"t1053","name":"流程运行异常日志表","code":"h_log_workflow_exception","rawTitle":"流程运行异常日志表  [h_log_workflow_exception]","fields":[{"id":"t1036","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1037","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t1038","name":"creator","comment":"创建人","isPk":false,"isAudit":true},{"id":"t1039","name":"creatorName","comment":"创建人名称","isPk":false,"isAudit":false},{"id":"t1040","name":"detail","comment":"异常详细内容","isPk":false,"isAudit":false},{"id":"t1041","name":"extData","comment":"异常相关的扩展数据","isPk":false,"isAudit":false},{"id":"t1042","name":"fixNotes","comment":"修复说明","isPk":false,"isAudit":false},{"id":"t1043","name":"fixTime","comment":"修复时间","isPk":false,"isAudit":false},{"id":"t1044","name":"fixer","comment":"修复人","isPk":false,"isAudit":false},{"id":"t1045","name":"fixerName","comment":"修复人名称","isPk":false,"isAudit":false},{"id":"t1046","name":"status","comment":"异常修复状态","isPk":false,"isAudit":false},{"id":"t1047","name":"summary","comment":"异常概要信息","isPk":false,"isAudit":false},{"id":"t1048","name":"workflowCode","comment":"流程编码","isPk":false,"isAudit":false},{"id":"t1049","name":"workflowInstanceId","comment":"流程实例id","isPk":false,"isAudit":false},{"id":"t1050","name":"workflowInstanceName","comment":"流程实例名称","isPk":false,"isAudit":false},{"id":"t1051","name":"workflowName","comment":"流程名称","isPk":false,"isAudit":false},{"id":"t1052","name":"workflowVersion","comment":"流程版本号","isPk":false,"isAudit":false}]}]},{"id":"t1141","name":"消息与待办","color":"#C2410C","bg":"#FFF7ED","border":"#FED7AA","tables":[{"id":"t1068","name":"重试/待发送消息表","code":"h_im_message","rawTitle":"重试/待发送消息表  [h_im_message]","fields":[{"id":"t1055","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1056","name":"bizParams","comment":"业务参数json","isPk":false,"isAudit":false},{"id":"t1057","name":"channel","comment":"消息管道","isPk":false,"isAudit":false},{"id":"t1058","name":"content","comment":"消息内容","isPk":false,"isAudit":false},{"id":"t1059","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t1060","name":"failRetry","comment":"推送失败是否重试","isPk":false,"isAudit":false},{"id":"t1061","name":"failUserRetry","comment":"发送失败用户是否重发","isPk":false,"isAudit":false},{"id":"t1062","name":"messageType","comment":"消息类型","isPk":false,"isAudit":false},{"id":"t1063","name":"modifiedTime","comment":"更新时间","isPk":false,"isAudit":true},{"id":"t1064","name":"receivers","comment":"接收人","isPk":false,"isAudit":false},{"id":"t1065","name":"title","comment":"消息标题","isPk":false,"isAudit":false},{"id":"t1066","name":"tryTimes","comment":"尝试发送次数","isPk":false,"isAudit":false},{"id":"t1067","name":"url","comment":"跳转url","isPk":false,"isAudit":false}]},{"id":"t1085","name":"已发送的消息表","code":"h_im_message_history","rawTitle":"已发送的消息表  [h_im_message_history]","fields":[{"id":"t1069","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1070","name":"bizParams","comment":"业务参数json","isPk":false,"isAudit":false},{"id":"t1071","name":"channel","comment":"消息管道","isPk":false,"isAudit":false},{"id":"t1072","name":"content","comment":"消息内容","isPk":false,"isAudit":false},{"id":"t1073","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t1074","name":"failRetry","comment":"推送失败是否重试","isPk":false,"isAudit":false},{"id":"t1075","name":"failUserRetry","comment":"发送失败用户是否重发","isPk":false,"isAudit":false},{"id":"t1076","name":"messageType","comment":"消息类型","isPk":false,"isAudit":false},{"id":"t1077","name":"modifiedTime","comment":"更新时间","isPk":false,"isAudit":true},{"id":"t1078","name":"receivers","comment":"接收人","isPk":false,"isAudit":false},{"id":"t1079","name":"title","comment":"消息标题","isPk":false,"isAudit":false},{"id":"t1080","name":"tryTimes","comment":"尝试发送次数","isPk":false,"isAudit":false},{"id":"t1081","name":"url","comment":"跳转url","isPk":false,"isAudit":false},{"id":"t1082","name":"sendFailUserIds","comment":"钉钉推送失败用户ids","isPk":false,"isAudit":false},{"id":"t1083","name":"status","comment":"消息发送状态","isPk":false,"isAudit":false},{"id":"t1084","name":"taskId","comment":"钉钉消息任务id","isPk":false,"isAudit":false}]},{"id":"t1104","name":"待发送待办事项表","code":"h_im_work_record","rawTitle":"待发送待办事项表  [h_im_work_record]","fields":[{"id":"t1086","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1087","name":"workitemId","comment":"待办事项id","isPk":false,"isAudit":false},{"id":"t1088","name":"recordId","comment":"待办事项对象id","isPk":false,"isAudit":false},{"id":"t1089","name":"receiveId","comment":"钉钉receiveid","isPk":false,"isAudit":false},{"id":"t1090","name":"receivers","comment":"接收人","isPk":false,"isAudit":false},{"id":"t1091","name":"title","comment":"待办事项标题","isPk":false,"isAudit":false},{"id":"t1092","name":"content","comment":"待办事项内容","isPk":false,"isAudit":false},{"id":"t1093","name":"url","comment":"跳转url","isPk":false,"isAudit":false},{"id":"t1094","name":"receiveTime","comment":"接收时间","isPk":false,"isAudit":false},{"id":"t1095","name":"tryTimes","comment":"尝试发送次数","isPk":false,"isAudit":false},{"id":"t1096","name":"failRetry","comment":"推送失败是否重试","isPk":false,"isAudit":false},{"id":"t1097","name":"messageType","comment":"待办事项类型","isPk":false,"isAudit":false},{"id":"t1098","name":"failUserRetry","comment":"发送失败用户是否重发","isPk":false,"isAudit":false},{"id":"t1099","name":"workRecordStatus","comment":"待办事项状态","isPk":false,"isAudit":false},{"id":"t1100","name":"channel","comment":"消息管道","isPk":false,"isAudit":false},{"id":"t1101","name":"bizParams","comment":"业务参数json","isPk":false,"isAudit":false},{"id":"t1102","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t1103","name":"modifiedTime","comment":"更新时间","isPk":false,"isAudit":true}]},{"id":"t1125","name":"待办事项历史记录表","code":"h_im_work_record_history","rawTitle":"待办事项历史记录表  [h_im_work_record_history]","fields":[{"id":"t1105","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1106","name":"workitemId","comment":"待办事项id","isPk":false,"isAudit":false},{"id":"t1107","name":"recordId","comment":"待办事项对象id","isPk":false,"isAudit":false},{"id":"t1108","name":"receiveId","comment":"钉钉receiveid","isPk":false,"isAudit":false},{"id":"t1109","name":"receivers","comment":"接收人","isPk":false,"isAudit":false},{"id":"t1110","name":"title","comment":"待办事项标题","isPk":false,"isAudit":false},{"id":"t1111","name":"content","comment":"待办事项内容","isPk":false,"isAudit":false},{"id":"t1112","name":"url","comment":"跳转url","isPk":false,"isAudit":false},{"id":"t1113","name":"receiveTime","comment":"接收时间","isPk":false,"isAudit":false},{"id":"t1114","name":"tryTimes","comment":"尝试发送次数","isPk":false,"isAudit":false},{"id":"t1115","name":"failRetry","comment":"推送失败是否重试","isPk":false,"isAudit":false},{"id":"t1116","name":"messageType","comment":"待办事项类型","isPk":false,"isAudit":false},{"id":"t1117","name":"failUserRetry","comment":"发送失败用户是否重发","isPk":false,"isAudit":false},{"id":"t1118","name":"workRecordStatus","comment":"待办事项状态","isPk":false,"isAudit":false},{"id":"t1119","name":"status","comment":"消息发送状态","isPk":false,"isAudit":false},{"id":"t1120","name":"channel","comment":"消息管道","isPk":false,"isAudit":false},{"id":"t1121","name":"bizParams","comment":"业务参数json","isPk":false,"isAudit":false},{"id":"t1122","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t1123","name":"modifiedTime","comment":"更新时间","isPk":false,"isAudit":true},{"id":"t1124","name":"taskId","comment":"钉钉消息任务id","isPk":false,"isAudit":false}]},{"id":"t1133","name":"催办表","code":"h_im_urge_task","rawTitle":"催办表  [h_im_urge_task]","fields":[{"id":"t1126","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1127","name":"instanceId","comment":"流程实例id","isPk":false,"isAudit":false},{"id":"t1128","name":"text","comment":"催办内容","isPk":false,"isAudit":false},{"id":"t1129","name":"userId","comment":"催办用户id","isPk":false,"isAudit":false},{"id":"t1130","name":"time","comment":"催办时间","isPk":false,"isAudit":false},{"id":"t1131","name":"urgeType","comment":"催办类型","isPk":false,"isAudit":false},{"id":"t1132","name":"messageId","comment":"钉钉消息id","isPk":false,"isAudit":false}]},{"id":"t1140","name":"催办代办","code":"h_im_urge_workitem","rawTitle":"催办代办  [h_im_urge_workitem]","fields":[{"id":"t1134","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1135","name":"workitemId","comment":"待办id","isPk":false,"isAudit":false},{"id":"t1136","name":"userId","comment":"催办用户id","isPk":false,"isAudit":false},{"id":"t1137","name":"createTime","comment":"催办时间","isPk":false,"isAudit":true},{"id":"t1138","name":"modifyTime","comment":"修改时间","isPk":false,"isAudit":true},{"id":"t1139","name":"urgeCount","comment":"催办次数","isPk":false,"isAudit":false}]}]},{"id":"t1168","name":"定时任务","color":"#0F766E","bg":"#F0FDFA","border":"#99F6E4","tables":[{"id":"t1155","name":"定时任务表","code":"h_timer_job","rawTitle":"定时任务表  [h_timer_job]","fields":[{"id":"t1142","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1143","name":"jobName","comment":"任务名称","isPk":false,"isAudit":false},{"id":"t1144","name":"beanName","comment":"bean名称","isPk":false,"isAudit":false},{"id":"t1145","name":"methodName","comment":"方法名称","isPk":false,"isAudit":false},{"id":"t1146","name":"methodParams","comment":"方法参数","isPk":false,"isAudit":false},{"id":"t1147","name":"year","comment":"年","isPk":false,"isAudit":false},{"id":"t1148","name":"cronExpression","comment":"cron表达式","isPk":false,"isAudit":false},{"id":"t1149","name":"status","comment":"状态","isPk":false,"isAudit":false},{"id":"t1150","name":"jobRunType","comment":"任务运行类型","isPk":false,"isAudit":false},{"id":"t1151","name":"remark","comment":"备注","isPk":false,"isAudit":true},{"id":"t1152","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t1153","name":"updateTime","comment":"更新时间","isPk":false,"isAudit":false},{"id":"t1154","name":"taskId","comment":"任务id","isPk":false,"isAudit":false}]},{"id":"t1167","name":"定时任务执行结果表","code":"h_job_result","rawTitle":"定时任务执行结果表  [h_job_result]","fields":[{"id":"t1156","name":"id","comment":"主键","isPk":true,"isAudit":false},{"id":"t1157","name":"jobName","comment":"任务名称","isPk":false,"isAudit":false},{"id":"t1158","name":"beanName","comment":"bean名称","isPk":false,"isAudit":false},{"id":"t1159","name":"methodName","comment":"方法名称","isPk":false,"isAudit":false},{"id":"t1160","name":"methodParams","comment":"方法参数","isPk":false,"isAudit":false},{"id":"t1161","name":"year","comment":"年","isPk":false,"isAudit":false},{"id":"t1162","name":"cronExpression","comment":"cron表达式","isPk":false,"isAudit":false},{"id":"t1163","name":"jobRunType","comment":"任务运行类型","isPk":false,"isAudit":false},{"id":"t1164","name":"createTime","comment":"创建时间","isPk":false,"isAudit":true},{"id":"t1165","name":"executeStatus","comment":"执行状态","isPk":false,"isAudit":false},{"id":"t1166","name":"taskId","comment":"任务id","isPk":false,"isAudit":false}]}]}]}</script>
+<script>
+(() => {
+  const DATA = JSON.parse(document.getElementById('xmind-data').textContent);
+  const modules = DATA.modules;
+
+  // Build quick indexes
+  const tableById = new Map();
+  const tableByCode = new Map();
+  const allTables = [];
+  const allFields = [];
+
+  for (const m of modules) {
+    for (const t of m.tables) {
+      t.module = m;
+      tableById.set(t.id, t);
+      if (t.code) tableByCode.set(t.code.toLowerCase(), t);
+      allTables.push(t);
+      for (const f of t.fields) {
+        f.table = t;
+        f.module = m;
+        allFields.push(f);
+      }
+    }
+  }
+
+  // Heuristic FK / reference rules (clearly tagged as 字段推断)
+  const REF_RULES = [
+    { match: /^(deptid|departmentid|parentid|targetparentid|orgid|department_id)$/i, target: 'h_org_department' },
+    { match: /^(userid|user_id|managerid|ownerid|creator|modifier|participant|receiver|originator|trustee|trustor|clientid)$/i, target: 'h_org_user' },
+    { match: /^(roleid|role_id)$/i, target: 'h_org_role' },
+    { match: /^(rolegroupid|group_id)$/i, target: 'h_org_role_group' },
+    { match: /^(appcode|app_code|apppackagecode)$/i, target: 'h_app_package' },
+    { match: /^(schemacode|schema_code|targetschemacode|relativeschemacode|modelcode)$/i, target: 'h_biz_schema' },
+    { match: /^(sheetcode|sheet_code|bizsheetcode)$/i, target: 'h_biz_sheet' },
+    { match: /^(workflowcode|workflow_code)$/i, target: 'h_workflow_header' },
+    { match: /^(instanceid|workflowinstanceid|parentinstanceid)$/i, target: 'biz_workflow_instance' },
+    { match: /^(tokenid)$/i, target: 'biz_workflow_token' },
+    { match: /^(workitemid|workitem_id)$/i, target: 'biz_workitem' },
+    { match: /^(querycode|query_code)$/i, target: 'h_biz_query' },
+    { match: /^(servicecode|service_code)$/i, target: 'h_biz_service' },
+    { match: /^(permgroupid|permgroud_id|functionid)$/i, target: 'h_perm_group' },
+    { match: /^(ruleid)$/i, target: 'h_biz_rule' },
+    { match: /^(jobid|timerjobid)$/i, target: 'h_timer_job' },
+    { match: /^(adminid)$/i, target: 'h_perm_admin' },
+  ];
+
+  function inferTarget(table, field) {
+    if (field.isPk || field.isAudit) return null;
+    for (const r of REF_RULES) {
+      if (r.match.test(field.name) && table.code !== r.target && tableByCode.has(r.target)) {
+        return tableByCode.get(r.target);
+      }
+    }
+    return null;
+  }
+
+  for (const t of allTables) {
+    t.refs = [];
+    const seen = new Set();
+    for (const f of t.fields) {
+      const target = inferTarget(t, f);
+      f.refTarget = target;
+      if (target && !seen.has(target.code)) {
+        seen.add(target.code);
+        t.refs.push({ field: f.name, target });
+      }
+    }
+  }
+
+  // State
+  const state = {
+    view: 'mindmap',
+    search: '',
+    activeModule: 'all',
+    hideAudit: false,
+    selectedTableId: null,
+    // Mind map expanded nodes (modules start expanded; tables start collapsed for crisp overview)
+    expandedModules: new Set(modules.map(m => m.id)),
+    expandedTables: new Set(),
+    // Pan / zoom
+    scale: 1,
+    tx: 40,
+    ty: 40,
+  };
+
+  // DOM refs
+  const statPill = document.getElementById('stat-pill');
+  const searchInput = document.getElementById('search-input');
+  const searchClear = document.getElementById('search-clear');
+  const moduleBar = document.getElementById('module-bar');
+  const btnAudit = document.getElementById('btn-audit');
+  const btnExpand = document.getElementById('btn-expand');
+  const btnCollapse = document.getElementById('btn-collapse');
+  const btnFit = document.getElementById('btn-fit');
+  const mmView = document.getElementById('mindmap-view');
+  const mmStage = document.getElementById('mindmap-stage');
+  const mmSvg = document.getElementById('mindmap-svg');
+  const zoomLabel = document.getElementById('zoom-label');
+  const cardsView = document.getElementById('cards-view');
+  const tableView = document.getElementById('table-view');
+  const drawer = document.getElementById('drawer');
+  const drawerBackdrop = document.getElementById('drawer-backdrop');
+  const drawerTitle = document.getElementById('drawer-title');
+  const drawerSub = document.getElementById('drawer-sub');
+  const drawerBody = document.getElementById('drawer-body');
+  const toastEl = document.getElementById('toast');
+
+  statPill.textContent = modules.length + ' 模块 · ' + allTables.length + ' 张表 · ' + allFields.length.toLocaleString() + ' 字段';
+
+  function esc(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function highlight(text, q) {
+    const safe = esc(text);
+    if (!q) return safe;
+    const escapedQ = q.replace(/[.*+?^${}()|[]\]/g, '\$&');
+    return safe.replace(new RegExp('(' + escapedQ + ')', 'ig'), '<mark class="hl">$1</mark>');
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast('已复制：' + text)).catch(() => fallbackCopy(text));
+    } else {
+      fallbackCopy(text);
+    }
+  }
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    showToast('已复制：' + text);
+  }
+
+  function getFilteredData() {
+    const q = state.search.trim().toLowerCase();
+    const out = [];
+    for (const m of modules) {
+      if (state.activeModule !== 'all' && m.id !== state.activeModule) continue;
+      const matchedTables = [];
+      for (const t of m.tables) {
+        const visibleFields = state.hideAudit ? t.fields.filter(f => !f.isAudit) : t.fields;
+        if (!q) {
+          matchedTables.push({ table: t, fields: visibleFields, fieldMatchCount: 0, tableMatched: true });
+          continue;
+        }
+        const tableMatch =
+          t.name.toLowerCase().includes(q) ||
+          t.code.toLowerCase().includes(q) ||
+          m.name.toLowerCase().includes(q);
+        const fMatches = visibleFields.filter(f =>
+          f.name.toLowerCase().includes(q) || (f.comment && f.comment.toLowerCase().includes(q))
+        );
+        if (tableMatch || fMatches.length > 0) {
+          matchedTables.push({
+            table: t,
+            fields: tableMatch && fMatches.length === 0 ? visibleFields : fMatches,
+            fieldMatchCount: fMatches.length,
+            tableMatched: tableMatch,
+          });
+        }
+      }
+      if (matchedTables.length > 0) {
+        out.push({ module: m, tables: matchedTables });
+      }
+    }
+    return out;
+  }
+
+  function renderModuleBar() {
+    const parts = [
+      '<button class="mod-pill ' + (state.activeModule === 'all' ? 'active' : '') + '" data-mod="all" type="button">' +
+      '全部模块 <span class="mod-count">' + allTables.length + '</span></button>'
+    ];
+    for (const m of modules) {
+      parts.push(
+        '<button class="mod-pill ' + (state.activeModule === m.id ? 'active' : '') + '" data-mod="' + m.id + '" type="button">' +
+        '<span class="mod-dot" style="background:' + m.color + '"></span>' +
+        esc(m.name) + ' <span class="mod-count">' + m.tables.length + '</span></button>'
+      );
+    }
+    moduleBar.innerHTML = parts.join('');
+    moduleBar.querySelectorAll('.mod-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.activeModule = btn.dataset.mod;
+        renderModuleBar();
+        renderCurrentView(true);
+      });
+    });
+  }
+
+  // ---------- Mind Map Renderer (pure SVG tree with Bezier curves) ----------
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function svgEl(tag, attrs = {}, parent = null) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    if (parent) parent.appendChild(el);
+    return el;
+  }
+
+  function truncate(str, max) {
+    if (!str) return '';
+    return str.length > max ? str.slice(0, max - 1) + '…' : str;
+  }
+
+  // Measure helper using canvas for accurate box widths
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  function textWidth(text, font) {
+    ctx.font = font;
+    return ctx.measureText(text).width;
+  }
+
+  function renderMindMap(autoFit = false) {
+    const filtered = getFilteredData();
+    const q = state.search.trim().toLowerCase();
+
+    while (mmSvg.firstChild) mmSvg.removeChild(mmSvg.firstChild);
+
+    if (filtered.length === 0) {
+      mmSvg.setAttribute('width', 400);
+      mmSvg.setAttribute('height', 120);
+      const t = svgEl('text', { x: 200, y: 65, 'text-anchor': 'middle', fill: '#64748B', 'font-size': 14 }, mmSvg);
+      t.textContent = '未找到匹配的模块、表或字段';
+      if (autoFit) fitMindMap();
+      return;
+    }
+
+    // Build layout tree
+    const ROOT_W = 190, ROOT_H = 54;
+    const MOD_H = 38;
+    const TBL_H = 44;
+    const FLD_H = 26;
+    const COL_GAP_1 = 76;
+    const COL_GAP_2 = 70;
+    const COL_GAP_3 = 58;
+    const V_GAP_FIELD = 6;
+    const V_GAP_TABLE = 12;
+    const V_GAP_MOD = 24;
+
+    const nodes = [];
+    const links = [];
+
+    const xRoot = 20;
+    const xMod = xRoot + ROOT_W + COL_GAP_1;
+
+    let cursorY = 24;
+    const modNodes = [];
+
+    for (const group of filtered) {
+      const m = group.module;
+      const modTitle = m.name + ' (' + group.tables.length + ')';
+      const modW = Math.max(150, Math.ceil(textWidth(modTitle, '600 13.5px "Microsoft YaHei", sans-serif') + 38));
+      const modExpanded = q ? true : state.expandedModules.has(m.id);
+
+      const modStartY = cursorY;
+      const tableNodes = [];
+
+      if (modExpanded) {
+        for (const item of group.tables) {
+          const t = item.table;
+          const tblExpanded = q ? (item.fieldMatchCount > 0 || state.expandedTables.has(t.id)) : state.expandedTables.has(t.id);
+          const nameW = textWidth(truncate(t.name, 22), '600 12.5px "Microsoft YaHei", sans-serif');
+          const codeW = textWidth(t.code || '', '11px ui-monospace, Consolas, monospace');
+          const tblW = Math.max(210, Math.min(340, Math.ceil(Math.max(nameW, codeW) + 64)));
+          const xTbl = xMod + modW + COL_GAP_2;
+
+          const tblStartY = cursorY;
+          const fieldNodes = [];
+
+          if (tblExpanded && item.fields.length > 0) {
+            const xFld = xTbl + tblW + COL_GAP_3;
+            for (const f of item.fields) {
+              const label = f.name + (f.comment ? '  (' + truncate(f.comment, 26) + ')' : '');
+              const fldW = Math.max(190, Math.min(420, Math.ceil(textWidth(label, '11.5px ui-monospace, Consolas, monospace') + 36)));
+              fieldNodes.push({
+                kind: 'field',
+                data: f,
+                module: m,
+                x: xFld,
+                y: cursorY,
+                w: fldW,
+                h: FLD_H,
+                label,
+              });
+              cursorY += FLD_H + V_GAP_FIELD;
+            }
+            cursorY -= V_GAP_FIELD;
+          }
+
+          const tblEndY = fieldNodes.length ? cursorY : tblStartY + TBL_H;
+          const tblY = fieldNodes.length ? (tblStartY + tblEndY - TBL_H) / 2 : tblStartY;
+
+          const tNode = {
+            kind: 'table',
+            data: t,
+            module: m,
+            fieldCount: item.fields.length,
+            expanded: tblExpanded,
+            x: xTbl,
+            y: tblY,
+            w: tblW,
+            h: TBL_H,
+            children: fieldNodes,
+          };
+          tableNodes.push(tNode);
+
+          for (const fn of fieldNodes) {
+            links.push({ from: tNode, to: fn, color: m.border, width: 1.3 });
+          }
+
+          cursorY = Math.max(tblEndY, tblY + TBL_H) + V_GAP_TABLE;
+        }
+        if (tableNodes.length) cursorY -= V_GAP_TABLE;
+      }
+
+      const modEndY = tableNodes.length ? cursorY : modStartY + MOD_H;
+      const modY = tableNodes.length ? (modStartY + modEndY - MOD_H) / 2 : modStartY;
+
+      const mNode = {
+        kind: 'module',
+        data: m,
+        tableCount: group.tables.length,
+        expanded: modExpanded,
+        x: xMod,
+        y: modY,
+        w: modW,
+        h: MOD_H,
+        children: tableNodes,
+      };
+      modNodes.push(mNode);
+
+      for (const tn of tableNodes) {
+        links.push({ from: mNode, to: tn, color: m.color, width: 1.6, opacity: 0.45 });
+      }
+
+      cursorY = Math.max(modEndY, modY + MOD_H) + V_GAP_MOD;
+    }
+
+    const totalH = Math.max(240, cursorY + 20);
+    const rootY = modNodes.length
+      ? (modNodes[0].y + modNodes[modNodes.length - 1].y + MOD_H - ROOT_H) / 2
+      : 60;
+    const rootNode = {
+      kind: 'root',
+      x: xRoot,
+      y: rootY,
+      w: ROOT_W,
+      h: ROOT_H,
+      label: DATA.title,
+      sub: filtered.length + ' 模块 · ' + filtered.reduce((s, g) => s + g.tables.length, 0) + ' 表',
+    };
+
+    for (const mn of modNodes) {
+      links.push({ from: rootNode, to: mn, color: mn.data.color, width: 2.2, opacity: 0.65 });
+    }
+
+    let maxX = rootNode.x + rootNode.w;
+    function collect(n) {
+      nodes.push(n);
+      if (n.x + n.w > maxX) maxX = n.x + n.w;
+      if (n.children) n.children.forEach(collect);
+    }
+    collect(rootNode);
+    modNodes.forEach(collect);
+
+    const totalW = maxX + 80;
+    mmSvg.setAttribute('width', totalW);
+    mmSvg.setAttribute('height', totalH);
+    mmSvg.setAttribute('viewBox', '0 0 ' + totalW + ' ' + totalH);
+
+    const linkLayer = svgEl('g', {}, mmSvg);
+    const nodeLayer = svgEl('g', {}, mmSvg);
+
+    // Draw smooth cubic bezier connectors
+    for (const l of links) {
+      const x1 = l.from.x + l.from.w;
+      const y1 = l.from.y + l.from.h / 2;
+      const x2 = l.to.x;
+      const y2 = l.to.y + l.to.h / 2;
+      const cx = (x1 + x2) / 2;
+      svgEl('path', {
+        d: 'M ' + x1 + ' ' + y1 + ' C ' + cx + ' ' + y1 + ', ' + cx + ' ' + y2 + ', ' + x2 + ' ' + y2,
+        fill: 'none',
+        stroke: l.color,
+        'stroke-width': l.width,
+        'stroke-opacity': l.opacity ?? 1,
+      }, linkLayer);
+    }
+
+    // Draw nodes
+    for (const n of nodes) {
+      if (n.kind === 'root') {
+        const g = svgEl('g', {}, nodeLayer);
+        svgEl('rect', {
+          x: n.x, y: n.y, width: n.w, height: n.h, rx: 12,
+          fill: '#2356D8',
+          filter: 'drop-shadow(0 4px 12px rgba(35,86,216,0.22))',
+        }, g);
+        const t1 = svgEl('text', {
+          x: n.x + n.w / 2, y: n.y + 24, 'text-anchor': 'middle',
+          fill: '#FFFFFF', 'font-size': 15, 'font-weight': 600,
+        }, g);
+        t1.textContent = n.label;
+        const t2 = svgEl('text', {
+          x: n.x + n.w / 2, y: n.y + 42, 'text-anchor': 'middle',
+          fill: '#DBEAFE', 'font-size': 11,
+        }, g);
+        t2.textContent = n.sub;
+      } else if (n.kind === 'module') {
+        const m = n.data;
+        const g = svgEl('g', { class: 'mm-node-group' }, nodeLayer);
+        svgEl('rect', {
+          class: 'mm-card',
+          x: n.x, y: n.y, width: n.w, height: n.h, rx: 9,
+          fill: m.bg, stroke: m.border, 'stroke-width': 1.5,
+        }, g);
+        svgEl('rect', {
+          x: n.x, y: n.y + 6, width: 4, height: n.h - 12, rx: 2,
+          fill: m.color,
+        }, g);
+        const t = svgEl('text', {
+          x: n.x + 14, y: n.y + 23.5,
+          fill: '#0F172A', 'font-size': 13.5, 'font-weight': 600,
+        }, g);
+        t.textContent = m.name;
+        const c = svgEl('text', {
+          x: n.x + n.w - 14, y: n.y + 23, 'text-anchor': 'end',
+          fill: m.color, 'font-size': 11.5, 'font-weight': 600,
+        }, g);
+        c.textContent = n.tableCount + ' 表';
+
+        g.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (state.expandedModules.has(m.id)) state.expandedModules.delete(m.id);
+          else state.expandedModules.add(m.id);
+          renderMindMap(false);
+        });
+
+        // Toggle dot
+        const tg = svgEl('g', { class: 'mm-toggle' }, nodeLayer);
+        svgEl('circle', {
+          cx: n.x + n.w + 9, cy: n.y + n.h / 2, r: 7,
+          fill: '#FFFFFF', stroke: m.color, 'stroke-width': 1.4,
+        }, tg);
+        const sym = svgEl('text', {
+          x: n.x + n.w + 9, y: n.y + n.h / 2 + 3.5, 'text-anchor': 'middle',
+          fill: m.color, 'font-size': 12, 'font-weight': 700,
+        }, tg);
+        sym.textContent = n.expanded ? '−' : '+';
+        tg.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (state.expandedModules.has(m.id)) state.expandedModules.delete(m.id);
+          else state.expandedModules.add(m.id);
+          renderMindMap(false);
+        });
+      } else if (n.kind === 'table') {
+        const t = n.data;
+        const m = n.module;
+        const isSel = state.selectedTableId === t.id;
+        const g = svgEl('g', { class: 'mm-node-group' }, nodeLayer);
+        svgEl('rect', {
+          class: 'mm-card ' + (isSel ? 'mm-card-selected' : ''),
+          x: n.x, y: n.y, width: n.w, height: n.h, rx: 8,
+          fill: isSel ? '#EEF3FF' : '#FFFFFF',
+          stroke: isSel ? '#2356D8' : '#CBD5E1',
+          'stroke-width': isSel ? 2 : 1.2,
+        }, g);
+        const t1 = svgEl('text', {
+          x: n.x + 12, y: n.y + 18,
+          fill: '#0F172A', 'font-size': 12.5, 'font-weight': 600,
+        }, g);
+        t1.textContent = truncate(t.name, 22);
+        const t2 = svgEl('text', {
+          x: n.x + 12, y: n.y + 34,
+          fill: m.color, 'font-size': 11, 'font-family': 'ui-monospace, Consolas, monospace',
+        }, g);
+        t2.textContent = t.code;
+        const cnt = svgEl('text', {
+          x: n.x + n.w - 10, y: n.y + 18, 'text-anchor': 'end',
+          fill: '#64748B', 'font-size': 10.5,
+        }, g);
+        cnt.textContent = n.fieldCount;
+
+        g.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openDrawer(t);
+        });
+
+        // Toggle expand fields
+        const tg = svgEl('g', { class: 'mm-toggle' }, nodeLayer);
+        svgEl('circle', {
+          cx: n.x + n.w + 9, cy: n.y + n.h / 2, r: 7,
+          fill: '#FFFFFF', stroke: '#94A3B8', 'stroke-width': 1.2,
+        }, tg);
+        const sym = svgEl('text', {
+          x: n.x + n.w + 9, y: n.y + n.h / 2 + 3.5, 'text-anchor': 'middle',
+          fill: '#475569', 'font-size': 11.5, 'font-weight': 700,
+        }, tg);
+        sym.textContent = n.expanded ? '−' : '+';
+        tg.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (state.expandedTables.has(t.id)) state.expandedTables.delete(t.id);
+          else state.expandedTables.add(t.id);
+          renderMindMap(false);
+        });
+      } else if (n.kind === 'field') {
+        const f = n.data;
+        const g = svgEl('g', { class: 'mm-node-group' }, nodeLayer);
+        svgEl('rect', {
+          x: n.x, y: n.y, width: n.w, height: n.h, rx: 5,
+          fill: f.isPk ? '#FFFBEB' : (f.isAudit ? '#F8FAFC' : '#FFFFFF'),
+          stroke: f.isPk ? '#FDE68A' : (f.refTarget ? '#C7D8FE' : '#E2E8F0'),
+          'stroke-width': 1,
+        }, g);
+        const tx = svgEl('text', {
+          x: n.x + 10, y: n.y + 17,
+          fill: f.isAudit ? '#64748B' : '#0F172A',
+          'font-size': 11.5,
+          'font-family': 'ui-monospace, Consolas, monospace',
+        }, g);
+        tx.textContent = f.name + (f.comment ? '  (' + truncate(f.comment, 26) + ')' : '');
+
+        if (f.isPk || f.refTarget) {
+          g.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (f.refTarget) openDrawer(f.refTarget);
+            else openDrawer(f.table);
+          });
+        }
+      }
+    }
+
+    if (autoFit) fitMindMap();
+    else applyTransform();
+  }
+
+  function applyTransform() {
+    mmStage.style.transform = 'translate(' + state.tx + 'px,' + state.ty + 'px) scale(' + state.scale + ')';
+    zoomLabel.textContent = Math.round(state.scale * 100) + '%';
+  }
+
+  function fitMindMap() {
+    const vw = mmView.clientWidth || 1200;
+    const vh = mmView.clientHeight || 700;
+    const sw = Number(mmSvg.getAttribute('width')) || 800;
+    const sh = Number(mmSvg.getAttribute('height')) || 600;
+    const pad = 36;
+    const s = Math.min(1.05, Math.max(0.22, Math.min((vw - pad * 2) / sw, (vh - pad * 2) / sh)));
+    state.scale = s;
+    state.tx = Math.max(20, (vw - sw * s) / 2);
+    state.ty = Math.max(16, (vh - sh * s) / 2);
+    applyTransform();
+  }
+
+  // Pan & Zoom interactions
+  let isPanning = false, startX = 0, startY = 0, startTx = 0, startTy = 0;
+  mmView.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.mm-node-group') || e.target.closest('.mm-toggle') || e.target.closest('.mm-controls')) return;
+    isPanning = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    startTx = state.tx;
+    startTy = state.ty;
+    mmView.classList.add('panning');
+    mmView.setPointerCapture(e.pointerId);
+  });
+  mmView.addEventListener('pointermove', (e) => {
+    if (!isPanning) return;
+    state.tx = startTx + (e.clientX - startX);
+    state.ty = startTy + (e.clientY - startY);
+    applyTransform();
+  });
+  mmView.addEventListener('pointerup', () => {
+    isPanning = false;
+    mmView.classList.remove('panning');
+  });
+  mmView.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const rect = mmView.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    const newScale = Math.min(2.4, Math.max(0.18, state.scale * factor));
+    const ratio = newScale / state.scale;
+    state.tx = mx - (mx - state.tx) * ratio;
+    state.ty = my - (my - state.ty) * ratio;
+    state.scale = newScale;
+    applyTransform();
+  }, { passive: false });
+
+  document.getElementById('zoom-in').addEventListener('click', () => {
+    state.scale = Math.min(2.4, state.scale * 1.2);
+    applyTransform();
+  });
+  document.getElementById('zoom-out').addEventListener('click', () => {
+    state.scale = Math.max(0.18, state.scale / 1.2);
+    applyTransform();
+  });
+  document.getElementById('zoom-reset').addEventListener('click', () => {
+    state.scale = 1;
+    state.tx = 28;
+    state.ty = 24;
+    applyTransform();
+  });
+
+  // ---------- Cards Renderer ----------
+  function renderCards() {
+    const filtered = getFilteredData();
+    const q = state.search.trim();
+    if (filtered.length === 0) {
+      cardsView.innerHTML = '<div class="empty">未找到匹配的模块、表或字段</div>';
+      return;
+    }
+
+    const html = filtered.map(({ module: m, tables }) => {
+      const cardsHtml = tables.map(({ table: t, fields }) => {
+        const rows = fields.map(f => {
+          const pkTag = f.isPk ? '<span class="tag-pk">PK</span>' : '';
+          const fkTag = f.refTarget ? '<span class="tag-fk" data-jump="' + f.refTarget.id + '" title="字段推断关联: ' + esc(f.refTarget.code) + '">→</span>' : '';
+          return '<div class="f-row ' + (f.isAudit ? 'audit' : '') + '">' +
+            '<span class="f-name">' + highlight(f.name, q) + pkTag + fkTag + '</span>' +
+            '<span class="f-comment" title="' + esc(f.comment) + '">' + highlight(f.comment, q) + '</span>' +
+            '</div>';
+        }).join('');
+        return '<div class="t-card" data-table="' + t.id + '">' +
+          '<div class="t-card-head" data-open="' + t.id + '">' +
+            '<div style="min-width:0">' +
+              '<div class="t-card-name">' + highlight(t.name, q) + '</div>' +
+              '<div class="t-card-code">' + highlight(t.code, q) + '</div>' +
+            '</div>' +
+            '<span class="t-card-count">' + fields.length + ' 字段</span>' +
+          '</div>' +
+          '<div class="t-card-fields">' + rows + '</div>' +
+          '<div class="t-card-foot" data-open="' + t.id + '">' +
+            '<span>' + (t.refs.length ? '推断关联 ' + t.refs.length + ' 张表' : '查看完整结构') + '</span>' +
+            '<span>详情 →</span>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      return '<section class="mod-section">' +
+        '<div class="mod-section-head">' +
+          '<span class="mod-dot" style="width:10px;height:10px;background:' + m.color + '"></span>' +
+          '<span class="mod-section-title">' + esc(m.name) + '</span>' +
+          '<span class="mod-badge" style="color:' + m.color + ';background:' + m.bg + ';border:1px solid ' + m.border + '">' + tables.length + ' 张表</span>' +
+        '</div>' +
+        '<div class="cards-grid">' + cardsHtml + '</div>' +
+      '</section>';
+    }).join('');
+
+    cardsView.innerHTML = html;
+    cardsView.querySelectorAll('[data-open]').forEach(el => {
+      el.addEventListener('click', () => openDrawer(tableById.get(el.dataset.open)));
+    });
+    cardsView.querySelectorAll('[data-jump]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openDrawer(tableById.get(el.dataset.jump));
+      });
+    });
+  }
+
+  // ---------- Flat Table Renderer ----------
+  function renderTable() {
+    const filtered = getFilteredData();
+    const q = state.search.trim();
+    const rows = [];
+    for (const { module: m, tables } of filtered) {
+      for (const { table: t, fields } of tables) {
+        for (const f of fields) {
+          rows.push({ m, t, f });
+        }
+      }
+    }
+    if (rows.length === 0) {
+      tableView.innerHTML = '<div class="empty">未找到匹配的字段记录</div>';
+      return;
+    }
+
+    const bodyHtml = rows.map(({ m, t, f }) => {
+      const typeTag = f.isPk
+        ? '<span class="tag-pk">主键</span>'
+        : (f.isAudit
+            ? '<span style="font-size:11px;color:#64748B">通用/审计</span>'
+            : (f.refTarget
+                ? '<span class="tag-fk" data-jump="' + f.refTarget.id + '">推断关联 → ' + esc(f.refTarget.code) + '</span>'
+                : '<span style="font-size:11px;color:#0F8A5F">业务字段</span>'));
+      return '<tr>' +
+        '<td><span class="mod-badge" style="color:' + m.color + ';background:' + m.bg + ';border:1px solid ' + m.border + '">' + esc(m.name) + '</span></td>' +
+        '<td><a class="link-table" data-open="' + t.id + '">' + highlight(t.name, q) + '</a></td>' +
+        '<td class="mono" style="color:' + m.color + '">' + highlight(t.code, q) + '</td>' +
+        '<td class="mono" style="font-weight:500">' + highlight(f.name, q) + '</td>' +
+        '<td>' + highlight(f.comment, q) + '</td>' +
+        '<td>' + typeTag + '</td>' +
+      '</tr>';
+    }).join('');
+
+    tableView.innerHTML =
+      '<div class="table-meta"><span>共 <strong>' + rows.length.toLocaleString() + '</strong> 条字段记录</span></div>' +
+      '<div class="data-table-wrap"><table class="data-table">' +
+        '<thead><tr><th>模块</th><th>表单/表名称</th><th>物理表名</th><th>字段名</th><th>中文说明</th><th>属性 / 推断关联</th></tr></thead>' +
+        '<tbody>' + bodyHtml + '</tbody>' +
+      '</table></div>';
+
+    tableView.querySelectorAll('[data-open]').forEach(el => {
+      el.addEventListener('click', () => openDrawer(tableById.get(el.dataset.open)));
+    });
+    tableView.querySelectorAll('[data-jump]').forEach(el => {
+      el.addEventListener('click', () => openDrawer(tableById.get(el.dataset.jump)));
+    });
+  }
+
+  // ---------- Drawer ----------
+  function openDrawer(t) {
+    if (!t) return;
+    state.selectedTableId = t.id;
+    const m = t.module;
+    drawerTitle.textContent = t.name;
+    drawerSub.innerHTML =
+      '<span class="mod-badge" style="color:' + m.color + ';background:' + m.bg + ';border:1px solid ' + m.border + '">' + esc(m.name) + '</span>' +
+      '<button class="code-copy" type="button" id="copy-code-btn">' + esc(t.code) + ' · 复制</button>' +
+      '<span class="stat-pill">' + t.fields.length + ' 个字段</span>';
+
+    document.getElementById('copy-code-btn').addEventListener('click', () => copyText(t.code));
+
+    const pkFields = t.fields.filter(f => f.isPk);
+    const bizFields = t.fields.filter(f => !f.isPk && !f.isAudit);
+    const auditFields = t.fields.filter(f => !f.isPk && f.isAudit);
+
+    const sections = [];
+    if (t.refs.length > 0) {
+      sections.push(
+        '<div class="drawer-group">' +
+          '<div class="drawer-group-title">可能关联的表单 <span class="rel-note">（基于字段命名推断，非原文件显式连线）</span></div>' +
+          '<div class="rel-chips">' +
+            t.refs.map(r =>
+              '<button class="rel-chip" type="button" data-jump="' + r.target.id + '">' +
+                esc(r.field) + ' → ' + esc(r.target.name) + ' <span class="mono" style="font-size:11px;opacity:.8">[' + esc(r.target.code) + ']</span>' +
+              '</button>'
+            ).join('') +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    function renderGroup(title, list) {
+      if (!list.length) return '';
+      return '<div class="drawer-group">' +
+        '<div class="drawer-group-title">' + title + ' (' + list.length + ')</div>' +
+        '<table class="drawer-field-table"><tbody>' +
+          list.map(f => {
+            const jump = f.refTarget
+              ? '<div style="margin-top:3px"><span class="tag-fk" data-jump="' + f.refTarget.id + '">→ ' + esc(f.refTarget.code) + '</span></div>'
+              : '';
+            return '<tr>' +
+              '<td class="mono" style="width:42%;font-weight:' + (f.isPk ? 600 : 500) + '">' + esc(f.name) + (f.isPk ? ' <span class="tag-pk">PK</span>' : '') + '</td>' +
+              '<td style="color:#475569">' + esc(f.comment || '—') + jump + '</td>' +
+            '</tr>';
+          }).join('') +
+        '</tbody></table>' +
+      '</div>';
+    }
+
+    sections.push(renderGroup('主键字段', pkFields));
+    sections.push(renderGroup('业务字段', bizFields));
+    if (!state.hideAudit) sections.push(renderGroup('通用审计 / 扩展字段', auditFields));
+
+    drawerBody.innerHTML = sections.join('');
+    drawerBody.querySelectorAll('[data-jump]').forEach(el => {
+      el.addEventListener('click', () => openDrawer(tableById.get(el.dataset.jump)));
+    });
+
+    drawer.classList.add('open');
+    drawerBackdrop.classList.add('open');
+    if (state.view === 'mindmap') renderMindMap(false);
+  }
+
+  function closeDrawer() {
+    drawer.classList.remove('open');
+    drawerBackdrop.classList.remove('open');
+    state.selectedTableId = null;
+    if (state.view === 'mindmap') renderMindMap(false);
+  }
+  document.getElementById('drawer-close').addEventListener('click', closeDrawer);
+  drawerBackdrop.addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeDrawer();
+  });
+
+  // ---------- View switching & Controls ----------
+  function renderCurrentView(autoFit = false) {
+    if (state.view === 'mindmap') renderMindMap(autoFit);
+    else if (state.view === 'cards') renderCards();
+    else renderTable();
+  }
+
+  document.querySelectorAll('.seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.view = btn.dataset.view;
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.getElementById(state.view + '-view').classList.add('active');
+      const isMM = state.view === 'mindmap';
+      btnExpand.style.display = isMM ? '' : 'none';
+      btnCollapse.style.display = isMM ? '' : 'none';
+      btnFit.style.display = isMM ? '' : 'none';
+      renderCurrentView(isMM);
+    });
+  });
+
+  let searchTimer = null;
+  searchInput.addEventListener('input', () => {
+    state.search = searchInput.value;
+    searchClear.classList.toggle('visible', state.search.length > 0);
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => renderCurrentView(state.view === 'mindmap'), 120);
+  });
+  searchClear.addEventListener('click', () => {
+    searchInput.value = '';
+    state.search = '';
+    searchClear.classList.remove('visible');
+    renderCurrentView(state.view === 'mindmap');
+  });
+
+  btnAudit.addEventListener('click', () => {
+    state.hideAudit = !state.hideAudit;
+    btnAudit.classList.toggle('active', state.hideAudit);
+    renderCurrentView(false);
+  });
+  btnExpand.addEventListener('click', () => {
+    modules.forEach(m => state.expandedModules.add(m.id));
+    allTables.forEach(t => state.expandedTables.add(t.id));
+    renderMindMap(true);
+  });
+  btnCollapse.addEventListener('click', () => {
+    state.expandedTables.clear();
+    modules.forEach(m => state.expandedModules.add(m.id));
+    renderMindMap(true);
+  });
+  btnFit.addEventListener('click', fitMindMap);
+
+  window.addEventListener('resize', () => {
+    if (state.view === 'mindmap') renderMindMap(false);
+  });
+
+  // Boot
+  renderModuleBar();
+  renderMindMap(true);
+})();
+</script>
+</body>
+</html>

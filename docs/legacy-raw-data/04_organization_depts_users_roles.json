@@ -1,0 +1,1151 @@
+{
+  "exportedAt": "2026-12-22",
+  "departmentTreeOrder": [
+    "龙讯智算 (54)",
+    "软件开发部",
+    "财务部",
+    "职能中心",
+    "售后部",
+    "商务部",
+    "采购",
+    "销售部",
+    "销售三部",
+    "大客户商业部",
+    "品牌事业部",
+    "销售一部",
+    "销售二部",
+    "销售四部",
+    "售前部"
+  ],
+  "departmentCount": 15,
+  "roleCount": 20,
+  "resignedUserCount": 15,
+  "departments": [
+    {
+      "departmentName": "售后部",
+      "memberCount": 5,
+      "employees": [
+        {
+          "name": "蒋发明",
+          "username": "jiangfaming",
+          "roles": [
+            "续费专员",
+            "售后经理",
+            "售后职员"
+          ],
+          "phone": "18675511441",
+          "email": "tangwt@all-online.com.cn"
+        },
+        {
+          "name": "魏建",
+          "username": "WeiJian",
+          "roles": [
+            "售后职员"
+          ],
+          "phone": "13750580024",
+          "email": "weij@all-online.com.cn"
+        },
+        {
+          "name": "黄晓杰",
+          "username": "ZiZaiXian",
+          "roles": [
+            "售后职员"
+          ],
+          "phone": "13502709110",
+          "email": "huangxj@all-oline.com.cn"
+        },
+        {
+          "name": "陆志华",
+          "username": "luzhihua",
+          "roles": [
+            "售后组长"
+          ],
+          "phone": "17688920423",
+          "email": "tangwt@all-online.com.cn"
+        },
+        {
+          "name": "唐小婷",
+          "username": "tangxiaoting",
+          "roles": [
+            "售后职员"
+          ],
+          "phone": "19572990701",
+          "email": "tangwt@all-online.com.cn"
+        }
+      ]
+    },
+    {
+      "departmentName": "商务部",
+      "memberCount": 3,
+      "employees": [
+        {
+          "name": "魏丽诗",
+          "username": "weilishi",
+          "roles": [
+            "商务职员",
+            "商务经理"
+          ],
+          "phone": "15913102835",
+          "email": "tangwt@all-online.com.cn"
+        },
+        {
+          "name": "朱琴",
+          "username": "zhuqing",
+          "roles": [
+            "商务职员"
+          ],
+          "phone": "19986266123",
+          "email": "tangwt@all-online.com.cn"
+        },
+        {
+          "name": "邹鹏",
+          "username": "zoupeng",
+          "roles": [
+            "采购职员"
+          ],
+          "phone": "15286719590",
+          "email": "tangwt@all-online.com.cn"
+        }
+      ]
+    },
+    {
+      "departmentName": "职能中心",
+      "memberCount": 1,
+      "employees": [
+        {
+          "name": "邹惠婵",
+          "username": "zuohuichan",
+          "roles": [],
+          "phone": "15574593229",
+          "email": "tangwt@all-online.com.cn"
+        }
+      ]
+    },
+    {
+      "departmentName": "财务部",
+      "memberCount": 4,
+      "employees": [
+        {
+          "name": "赖柳珊",
+          "username": "LaiLiuShan",
+          "roles": [
+            "出纳职员"
+          ],
+          "phone": "15710838086",
+          "email": null
+        },
+        {
+          "name": "李翠蛾",
+          "username": "licuie",
+          "roles": [
+            "财务组长"
+          ],
+          "phone": "15012777859",
+          "email": "tangwt@all-online.com.cn"
+        },
+        {
+          "name": "李春林",
+          "username": "licl",
+          "roles": [
+            "财务经理"
+          ],
+          "phone": "13424253937",
+          "email": "tangwt@all-online.com.cn"
+        },
+        {
+          "name": "周远清",
+          "username": "zhuoyuanqing",
+          "roles": [
+            "财务职员"
+          ],
+          "phone": "15813702676",
+          "email": "tangwt@all-online.com.cn"
+        }
+      ]
+    },
+    {
+      "departmentName": "软件开发部",
+      "memberCount": 3,
+      "employees": [
+        {
+          "name": "唐文亭",
+          "username": "13265821866",
+          "roles": [
+            "技术开发"
+          ],
+          "phone": "13265821888",
+          "email": "tangwt@all-online.com.cn"
+        },
+        {
+          "name": "刘文波",
+          "username": "liuwenbo",
+          "roles": [
+            "技术开发"
+          ],
+          "phone": "17521696288",
+          "email": "liuwb@lonsyn.com.cn"
+        },
+        {
+          "name": "陈万万",
+          "username": "chenwanwan",
+          "roles": [
+            "技术开发"
+          ],
+          "phone": "15808190070",
+          "email": "chenwanwan@lonsyn.com.cn"
+        }
+      ]
+    },
+    {
+      "departmentName": "采购",
+      "memberCount": 1,
+      "employees": [
+        {
+          "name": "邹鹏",
+          "username": "zoupeng",
+          "roles": [
+            "采购职员"
+          ],
+          "phone": "15286719590",
+          "email": "tangwt@all-online.com.cn"
+        }
+      ]
+    },
+    {
+      "departmentName": "龙讯智算",
+      "memberCount": 5,
+      "employees": [
+        {
+          "name": "王明建",
+          "username": "18033050666",
+          "roles": [
+            "总经理"
+          ],
+          "phone": "18033050666",
+          "email": "tangwt@all-online.com.cn"
+        },
+        {
+          "name": "longxun",
+          "username": "longxun",
+          "roles": [
+            "销售总监"
+          ],
+          "phone": "15300085161",
+          "email": null
+        },
+        {
+          "name": "zhongan",
+          "username": "zhongan",
+          "roles": [],
+          "phone": "13265821899",
+          "email": null
+        },
+        {
+          "name": "fahong",
+          "username": "fahong",
+          "roles": [],
+          "phone": "13265821877",
+          "email": null
+        },
+        {
+          "name": "向望俊",
+          "username": "xiangwangjun",
+          "roles": [],
+          "phone": "13925270062",
+          "email": "tangwt@all-online.com.cn"
+        }
+      ]
+    },
+    {
+      "departmentName": "品牌事业部",
+      "memberCount": 1,
+      "employees": [
+        {
+          "name": "刘志豪",
+          "username": "liuzhihan",
+          "roles": [
+            "销售职员",
+            "销售经理"
+          ],
+          "phone": "13189716577",
+          "email": "tangwt@all-online.com.cn"
+        }
+      ]
+    },
+    {
+      "departmentName": "售前部",
+      "memberCount": 5,
+      "employees": [
+        {
+          "name": "张涛",
+          "username": "zhangtao",
+          "roles": [
+            "售前经理"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "吴旭",
+          "username": "WuXu",
+          "roles": [
+            "售前职员"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "吴涛",
+          "username": "WuTao",
+          "roles": [
+            "售后职员"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "张汝聪",
+          "username": "zhangruchong",
+          "roles": [
+            "售前组长"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "王培忠",
+          "username": "wangpeizhong",
+          "roles": [
+            "售前职员"
+          ],
+          "phone": null,
+          "email": null
+        }
+      ]
+    },
+    {
+      "departmentName": "大客户商业部",
+      "memberCount": 2,
+      "employees": [
+        {
+          "name": "卢威聪",
+          "username": "LuWeiCong",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "刘均富",
+          "username": "liujunfu",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": null,
+          "email": null
+        }
+      ]
+    },
+    {
+      "departmentName": "销售一部",
+      "memberCount": 2,
+      "employees": [
+        {
+          "name": "汪洋",
+          "username": "wangyang",
+          "roles": [
+            "销售职员",
+            "销售组长"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "黄才毅",
+          "username": "13544084660",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": null,
+          "email": null
+        }
+      ]
+    },
+    {
+      "departmentName": "销售三部",
+      "memberCount": 1,
+      "employees": [
+        {
+          "name": "李超前",
+          "username": "lichaoqian",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": "13714226968",
+          "email": "tangwt@all-online.com.cn"
+        }
+      ]
+    },
+    {
+      "departmentName": "销售二部",
+      "memberCount": 2,
+      "employees": [
+        {
+          "name": "覃赛",
+          "username": "tansai",
+          "roles": [
+            "销售职员",
+            "销售组长"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "李东",
+          "username": "lidong",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": null,
+          "email": null
+        }
+      ]
+    },
+    {
+      "departmentName": "销售四部",
+      "memberCount": 5,
+      "employees": [
+        {
+          "name": "余翱翔",
+          "username": "15629470112",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "李昊源",
+          "username": "lihaoyuan",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "杨振驰",
+          "username": "yangzhenchi",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "曾锐龙",
+          "username": "15013992478",
+          "roles": [
+            "销售组长"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "姚晓格",
+          "username": "13285891898",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": null,
+          "email": null
+        }
+      ]
+    },
+    {
+      "departmentName": "销售部",
+      "memberCount": 16,
+      "employees": [
+        {
+          "name": "梁原想",
+          "username": "lianyuanxiang",
+          "roles": [
+            "销售职员",
+            "销售总监"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "王明建",
+          "username": "18033050666",
+          "roles": [
+            "总经理"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "岺有孟",
+          "username": "CenYouMeng",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "李振塘",
+          "username": "lizhentang",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "深圳幻真科技",
+          "username": "13725535573",
+          "roles": [
+            "销售总监"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "深圳云科信",
+          "username": null,
+          "roles": [],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "深圳欧克",
+          "username": "13631599767",
+          "roles": [
+            "销售总监"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "顺盈信息",
+          "username": "15986813786",
+          "roles": [
+            "销售总监"
+          ],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "杰科创想",
+          "username": null,
+          "roles": [],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "四维创新",
+          "username": null,
+          "roles": [],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "珠海亿网通",
+          "username": null,
+          "roles": [],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "鹊晢科技",
+          "username": null,
+          "roles": [],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "深圳鹊晢科技",
+          "username": null,
+          "roles": [],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "网鸿信息",
+          "username": null,
+          "roles": [],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "网鸿",
+          "username": null,
+          "roles": [],
+          "phone": null,
+          "email": null
+        },
+        {
+          "name": "迅鸽信息",
+          "username": "18126495349",
+          "roles": [
+            "销售职员"
+          ],
+          "phone": null,
+          "email": null
+        }
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "roleId": "SYS260311113151789",
+      "roleName": "总经理",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "王明建",
+          "username": "18033050666",
+          "department": "龙讯智算,销售部",
+          "manageScope": null
+        }
+      ]
+    },
+    {
+      "roleId": "SYS260311113944039",
+      "roleName": "出纳职员",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "赖柳珊",
+          "username": "LaiLiuShan",
+          "department": "财务部",
+          "manageScope": "龙讯智算"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094036366",
+      "roleName": "技术开发",
+      "groupName": "龙讯智数",
+      "memberCount": 3,
+      "members": [
+        {
+          "name": "刘文波",
+          "username": "liuwenbo",
+          "department": "软件开发部",
+          "manageScope": null
+        },
+        {
+          "name": "陈万万",
+          "username": "chenwanwan",
+          "department": "软件开发部",
+          "manageScope": null
+        },
+        {
+          "name": "唐文亭",
+          "username": "13265821866",
+          "department": "软件开发部",
+          "manageScope": null
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094245263",
+      "roleName": "销售职员",
+      "groupName": "龙讯智数",
+      "memberCount": 16,
+      "members": [
+        {
+          "name": "余翱翔",
+          "username": "15629470112",
+          "department": "销售四部",
+          "manageScope": null
+        },
+        {
+          "name": "卢威聪",
+          "username": "LuWeiCong",
+          "department": "大客户商业部",
+          "manageScope": null
+        },
+        {
+          "name": "李昊源",
+          "username": "lihaoyuan",
+          "department": "销售四部",
+          "manageScope": null
+        },
+        {
+          "name": "杨振驰",
+          "username": "yangzhenchi",
+          "department": "销售四部",
+          "manageScope": null
+        },
+        {
+          "name": "岺有孟",
+          "username": "CenYouMeng",
+          "department": "销售部",
+          "manageScope": null
+        },
+        {
+          "name": "李振塘",
+          "username": "lizhentang",
+          "department": "销售部",
+          "manageScope": null
+        },
+        {
+          "name": "姚晓格",
+          "username": "13285891898",
+          "department": "销售四部",
+          "manageScope": null
+        },
+        {
+          "name": "黄才毅",
+          "username": "13544084660",
+          "department": "销售一部",
+          "manageScope": null
+        },
+        {
+          "name": "李东",
+          "username": "lidong",
+          "department": "销售二部",
+          "manageScope": null
+        },
+        {
+          "name": "李超前",
+          "username": "lichaoqian",
+          "department": "销售三部",
+          "manageScope": "销售三部"
+        },
+        {
+          "name": "刘均富",
+          "username": "liujunfu",
+          "department": "大客户商业部",
+          "manageScope": "大客户商业部"
+        },
+        {
+          "name": "刘志豪",
+          "username": "liuzhihan",
+          "department": "品牌事业部",
+          "manageScope": "品牌事业部"
+        },
+        {
+          "name": "梁原想",
+          "username": "lianyuanxiang",
+          "department": "销售部",
+          "manageScope": "销售部"
+        },
+        {
+          "name": "汪洋",
+          "username": "wangyang",
+          "department": "销售一部",
+          "manageScope": "销售一部"
+        },
+        {
+          "name": "覃赛",
+          "username": "tansai",
+          "department": "销售二部",
+          "manageScope": "销售二部"
+        },
+        {
+          "name": "迅鸽信息",
+          "username": "18126495349",
+          "department": "销售部",
+          "manageScope": null
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094309375",
+      "roleName": "售后职员",
+      "groupName": "龙讯智数",
+      "memberCount": 5,
+      "members": [
+        {
+          "name": "魏建",
+          "username": "WeiJian",
+          "department": "售后部",
+          "manageScope": null
+        },
+        {
+          "name": "吴涛",
+          "username": "WuTao",
+          "department": "售前部",
+          "manageScope": null
+        },
+        {
+          "name": "黄晓杰",
+          "username": "ZiZaiXian",
+          "department": "售后部",
+          "manageScope": null
+        },
+        {
+          "name": "蒋发明",
+          "username": "jiangfaming",
+          "department": "售后部",
+          "manageScope": "售后部"
+        },
+        {
+          "name": "唐小婷",
+          "username": "tangxiaoting",
+          "department": "售后部",
+          "manageScope": "唐小婷"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094329422",
+      "roleName": "售前职员",
+      "groupName": "龙讯智数",
+      "memberCount": 2,
+      "members": [
+        {
+          "name": "吴旭",
+          "username": "WuXu",
+          "department": "售前部",
+          "manageScope": null
+        },
+        {
+          "name": "王培忠",
+          "username": "wangpeizhong",
+          "department": "售前部",
+          "manageScope": "王培忠"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094341309",
+      "roleName": "商务职员",
+      "groupName": "龙讯智数",
+      "memberCount": 2,
+      "members": [
+        {
+          "name": "魏丽诗",
+          "username": "weilishi",
+          "department": "商务部",
+          "manageScope": "龙讯智算"
+        },
+        {
+          "name": "朱琴",
+          "username": "zhuqing",
+          "department": "商务部",
+          "manageScope": "龙讯智算"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094351813",
+      "roleName": "财务职员",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "周远清",
+          "username": "zhuoyuanqing",
+          "department": "财务部",
+          "manageScope": "龙讯智算"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094405243",
+      "roleName": "采购职员",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "邹鹏",
+          "username": "zoupeng",
+          "department": "商务部,采购",
+          "manageScope": "龙讯智算"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094535017",
+      "roleName": "销售组长",
+      "groupName": "龙讯智数",
+      "memberCount": 3,
+      "members": [
+        {
+          "name": "曾锐龙",
+          "username": "15013992478",
+          "department": "销售四部",
+          "manageScope": "龙讯智算"
+        },
+        {
+          "name": "汪洋",
+          "username": "wangyang",
+          "department": "销售一部",
+          "manageScope": "龙讯智算"
+        },
+        {
+          "name": "覃赛",
+          "username": "tansai",
+          "department": "销售二部",
+          "manageScope": "龙讯智算"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094557197",
+      "roleName": "销售经理",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "刘志豪",
+          "username": "liuzhihan",
+          "department": "品牌事业部",
+          "manageScope": "品牌事业部"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094609408",
+      "roleName": "销售总监",
+      "groupName": "龙讯智数",
+      "memberCount": 5,
+      "members": [
+        {
+          "name": "longxun",
+          "username": "longxun",
+          "department": "龙讯智算",
+          "manageScope": null
+        },
+        {
+          "name": "深圳幻真科技",
+          "username": "13725535573",
+          "department": "销售部",
+          "manageScope": null
+        },
+        {
+          "name": "深圳欧克",
+          "username": "13631599767",
+          "department": "销售部",
+          "manageScope": null
+        },
+        {
+          "name": "顺盈信息",
+          "username": "15986813786",
+          "department": "销售部",
+          "manageScope": null
+        },
+        {
+          "name": "梁原想",
+          "username": "lianyuanxiang",
+          "department": "销售部",
+          "manageScope": "销售部"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094630307",
+      "roleName": "售前组长",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "张汝聪",
+          "username": "zhangruchong",
+          "department": "售前部",
+          "manageScope": "售前部"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094645828",
+      "roleName": "售前经理",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "张涛",
+          "username": "zhangtao",
+          "department": "售前部",
+          "manageScope": "售前部"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094708954",
+      "roleName": "售后组长",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "陆志华",
+          "username": "luzhihua",
+          "department": "售后部",
+          "manageScope": "售后部"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094723585",
+      "roleName": "售后经理",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "蒋发明",
+          "username": "jiangfaming",
+          "department": "售后部",
+          "manageScope": "售后部"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094735785",
+      "roleName": "续费专员",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "蒋发明",
+          "username": "jiangfaming",
+          "department": "售后部",
+          "manageScope": "龙讯智算"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094802332",
+      "roleName": "商务经理",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "魏丽诗",
+          "username": "weilishi",
+          "department": "商务部",
+          "manageScope": "龙讯智算"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094838133",
+      "roleName": "财务组长",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "李翠蛾",
+          "username": "licuie",
+          "department": "财务部",
+          "manageScope": "龙讯智算"
+        }
+      ]
+    },
+    {
+      "roleId": "SYS251229094846850",
+      "roleName": "财务经理",
+      "groupName": "龙讯智数",
+      "memberCount": 1,
+      "members": [
+        {
+          "name": "李春林",
+          "username": "licl",
+          "department": "财务部",
+          "manageScope": "龙讯智算"
+        }
+      ]
+    }
+  ],
+  "resignedUsers": [
+    {
+      "name": "肖日凰",
+      "username": "xiaorihuang",
+      "phone": "15273906655",
+      "status": "离职"
+    },
+    {
+      "name": "周静",
+      "username": "zhoujing",
+      "phone": "15891311998",
+      "status": "离职"
+    },
+    {
+      "name": "蒙天财",
+      "username": "mengtiancai",
+      "phone": "19113135069",
+      "status": "离职"
+    },
+    {
+      "name": "王仕健",
+      "username": "wangshijian",
+      "phone": "18682150074",
+      "status": "离职"
+    },
+    {
+      "name": "李益平",
+      "username": "15377377267",
+      "phone": "15377377267",
+      "status": "离职"
+    },
+    {
+      "name": "梁彦秋",
+      "username": "liangyanqiu",
+      "phone": "18378000887",
+      "status": "离职"
+    },
+    {
+      "name": "lwb-测试",
+      "username": "1351351351",
+      "phone": "17521696289",
+      "status": "离职"
+    },
+    {
+      "name": "李翔",
+      "username": "15021381689",
+      "phone": "15021381689",
+      "status": "离职"
+    },
+    {
+      "name": "周义",
+      "username": "18507958713",
+      "phone": "18507958713",
+      "status": "离职"
+    },
+    {
+      "name": "刘淑娟",
+      "username": "16675154325",
+      "phone": "16675154325",
+      "status": "离职"
+    },
+    {
+      "name": "林世勇",
+      "username": "15521154859",
+      "phone": "15521154859",
+      "status": "离职"
+    },
+    {
+      "name": "李碧霞",
+      "username": "18804638556",
+      "phone": "18804638556",
+      "status": "离职"
+    },
+    {
+      "name": "蒋艾佳",
+      "username": "15575137542",
+      "phone": "15575137542",
+      "status": "离职"
+    },
+    {
+      "name": "吴嘉炜",
+      "username": "15270077290",
+      "phone": "15270077290",
+      "status": "离职"
+    },
+    {
+      "name": "黄源俊",
+      "username": "13530860478",
+      "phone": "13530860478",
+      "status": "离职"
+    }
+  ],
+  "userExtensionFields": []
+}
