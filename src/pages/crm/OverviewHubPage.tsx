@@ -1,6 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Check, FileText, Plus, TrendingUp, Wallet } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Banknote,
+  Check,
+  CheckCircle2,
+  FileText,
+  Plus,
+  Send,
+  ShieldCheck,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { Drawer } from '@/components/common/Drawer';
 import {
@@ -28,37 +40,14 @@ import {
   type SortState,
   type TableDensity,
 } from '@/components/ui/TableKit';
+import { DELIVERY_CHECK_LABELS, RENEWAL_CHECK_LABELS } from '@/mock/hubSeedData';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
+import type { HubRow, OverviewHubType } from '@/types/oa';
 
-export type OverviewHubType =
-  | 'priceApproval'
-  | 'salesContracts'
-  | 'purchaseContracts'
-  | 'loanContracts'
-  | 'projectTest'
-  | 'projectDelivery'
-  | 'serviceManage'
-  | 'renewProject'
-  | 'customerOp'
-  | 'productOp';
+export type { OverviewHubType };
 
 interface OverviewHubPageProps {
   hub: OverviewHubType;
-}
-
-interface HubRow {
-  id: string;
-  code: string;
-  title: string;
-  customer: string;
-  owner: string;
-  amount?: number;
-  status: string;
-  subGroup?: string;
-  brand?: string;
-  progress?: number;
-  date: string;
-  extra?: string;
 }
 
 const HUB_CONFIG: Record<
@@ -70,7 +59,6 @@ const HUB_CONFIG: Record<
     topTabs?: string[];
     stageTabs: string[];
     brandChips?: boolean;
-    rows: HubRow[];
   }
 > = {
   priceApproval: {
@@ -78,12 +66,6 @@ const HUB_CONFIG: Record<
     ctaLabel: '发起审批',
     templateCode: 'wf_price_approval',
     stageTabs: ['全部', '审批草稿', '审批中', '审批完成', '已作废'],
-    rows: [
-      { id: 'pa1', code: 'JGSP-202612-0182', title: '比亚迪精密制造终端加密特价', customer: '比亚迪精密制造有限公司', owner: '王海洋', amount: 928000, status: '审批中', date: '2026-12-20', extra: '折扣 75.0%' },
-      { id: 'pa2', code: 'JGSP-202612-0179', title: '华强智造核心交换机特价', customer: '深圳华强智造集团有限公司', owner: '陈志远', amount: 1865000, status: '审批完成', date: '2026-12-16', extra: '折扣 78.5%' },
-      { id: 'pa3', code: 'JGSP-202612-0175', title: '南方电网态势感知探针扩容', customer: '南方电网数字研究院', owner: '陈志远', amount: 1450000, status: '审批完成', date: '2026-12-14', extra: '折扣 82.0%' },
-      { id: 'pa4', code: 'JGSP-202612-0171', title: '招商局港口超融合底座特价', customer: '招商局港口控股有限公司', owner: '刘思远', amount: 3120000, status: '审批中', date: '2026-12-18', extra: '折扣 76.2%' },
-    ],
   },
   salesContracts: {
     title: '销售合同总览',
@@ -91,44 +73,24 @@ const HUB_CONFIG: Record<
     templateCode: 'wf_sales_contract',
     topTabs: ['总览', '账期合同', '7天临期/超期预警'],
     stageTabs: ['全部', '未启动', '进行中', '已完成', '已作废'],
-    rows: [
-      { id: 'sc1', code: 'XSHT-202612-0194', title: '华强智造总部核心网络扩容合同', customer: '深圳华强智造集团有限公司', owner: '陈志远', amount: 1865000, status: '进行中', subGroup: '7天临期/超期预警', progress: 30, date: '2026-12-26', extra: '首付款 3 天后到期' },
-      { id: 'sc2', code: 'XSHT-202612-0188', title: '欣旺达园区 Wi-Fi 7 覆盖合同', customer: '欣旺达电子股份有限公司', owner: '王海洋', amount: 1120000, status: '已完成', subGroup: '总览', progress: 100, date: '2026-12-08', extra: '已全额核销' },
-      { id: 'sc3', code: 'XSHT-202612-0181', title: '迈瑞医疗安全态势感知平台合同', customer: '深圳迈瑞生物医疗电子股份有限公司', owner: '王海洋', amount: 2180000, status: '进行中', subGroup: '7天临期/超期预警', progress: 90, date: '2026-12-19', extra: '尾款逾期 4 天（¥21.8万）' },
-      { id: 'sc4', code: 'XSHT-202612-0195', title: '大族激光数据防泄密二期合同', customer: '大族激光科技产业集团股份有限公司', owner: '刘思远', amount: 890000, status: '未启动', subGroup: '账期合同', progress: 10, date: '2026-12-22', extra: '待法务盖章' },
-    ],
   },
   purchaseContracts: {
     title: '采购合同总览',
     ctaLabel: '新增采购',
     templateCode: 'wf_purchase_contract',
     stageTabs: ['全部', '草稿', '进行中', '已取消', '已完成', '已作废'],
-    rows: [
-      { id: 'pc1', code: 'CGHT-202612-0068', title: '深信服 AF-2800 采购订单', customer: '深信服科技股份有限公司', owner: '张敏', amount: 486000, status: '进行中', progress: 45, date: '2026-12-19', extra: '货期 7 天' },
-      { id: 'pc2', code: 'CGHT-202612-0065', title: '华为无线设备采购合同', customer: '神州数码（深圳）有限公司', owner: '张敏', amount: 814000, status: '已完成', progress: 100, date: '2026-12-09', extra: '已入库付清' },
-      { id: 'pc3', code: 'CGHT-202611-0061', title: 'IP-Guard 终端加密授权采购', customer: '溢信科技', owner: '张敏', amount: 692000, status: '已完成', progress: 100, date: '2026-11-06', extra: '授权已交付' },
-    ],
   },
   loanContracts: {
     title: '销售借测总览',
     ctaLabel: '新增借测',
     templateCode: 'wf_sales_loan',
     stageTabs: ['全部', '待执行', '设备准备', '收款核销', '到货确认', '项目测试', '设备退库', '完成', '作废'],
-    rows: [
-      { id: 'lc1', code: 'XSJC-202612-0044', title: '招商局港口超融合 3 节点借测', customer: '招商局港口控股有限公司', owner: '刘思远', amount: 380000, status: '设备准备', progress: 35, date: '2026-12-18', extra: '预计 1 月归还' },
-      { id: 'lc2', code: 'XSJC-202612-0041', title: '迈瑞医疗零信任网关压测', customer: '深圳迈瑞生物医疗电子股份有限公司', owner: '王海洋', amount: 215000, status: '项目测试', progress: 70, date: '2026-12-10', extra: '现场联调中' },
-      { id: 'lc3', code: 'XSJC-202611-0038', title: '比亚迪 IPG 评估服务器借测', customer: '比亚迪精密制造有限公司', owner: '王海洋', amount: 95000, status: '完成', progress: 100, date: '2026-11-20', extra: '已退库转单' },
-    ],
   },
   projectTest: {
     title: '项目测试总览',
     ctaLabel: '新增测试',
     templateCode: 'wf_test',
     stageTabs: ['全部', '启动', '执行', '复核', '完成'],
-    rows: [
-      { id: 'pt1', code: 'CS-202612-048', title: '招商局港口超融合双活压测', customer: '招商局港口控股有限公司', owner: '李嘉豪', status: '执行', progress: 60, date: '2026-12-20', extra: '深信服 HCI' },
-      { id: 'pt2', code: 'CS-202612-045', title: '比亚迪 CAD 图纸加密验证', customer: '比亚迪精密制造有限公司', owner: '周宇航', status: '完成', progress: 100, date: '2026-12-12', extra: '已签收报告' },
-    ],
   },
   projectDelivery: {
     title: '项目交付总览',
@@ -136,12 +98,6 @@ const HUB_CONFIG: Record<
     templateCode: 'wf_delivery',
     topTabs: ['总览', '原厂服务', '我司服务', '第三方服务'],
     stageTabs: ['全部', '启动', '执行', '收尾', '复核', '评价', '完成', '作废'],
-    rows: [
-      { id: 'pd1', code: 'JF-202612-136', title: '迈瑞医疗零信任 SDP 交付', customer: '深圳迈瑞生物医疗电子股份有限公司', owner: '赵建国', status: '复核', subGroup: '我司服务', progress: 92, date: '2026-12-25', extra: '终验已签' },
-      { id: 'pd2', code: 'JF-202612-134', title: '欣旺达园区无线覆盖实施', customer: '欣旺达电子股份有限公司', owner: '孙立峰', status: '执行', subGroup: '原厂服务', progress: 65, date: '2027-01-10', extra: '安装 78%' },
-      { id: 'pd3', code: 'JF-202611-129', title: '南方电网态势感知探针扩容', customer: '南方电网数字研究院', owner: '赵建国', status: '完成', subGroup: '我司服务', progress: 100, date: '2026-12-08', extra: '评分 4.8' },
-      { id: 'pd4', code: 'JF-202611-125', title: '大族激光数据防泄密一期', customer: '大族激光科技产业集团股份有限公司', owner: '孙立峰', status: '评价', subGroup: '第三方服务', progress: 98, date: '2026-12-15', extra: '待客户评价' },
-    ],
   },
   serviceManage: {
     title: '服务管理总览',
@@ -149,34 +105,18 @@ const HUB_CONFIG: Record<
     templateCode: 'wf_400',
     topTabs: ['400工单问题', '客户巡检'],
     stageTabs: ['全部', '启动', '执行', '复核', '评价', '完成', '作废'],
-    rows: [
-      { id: 'sm1', code: 'GD400-202612-108', title: '广发证券防火墙 HA 切换异常', customer: '广发证券股份有限公司', owner: '何志伟', status: '执行', subGroup: '400工单问题', progress: 75, date: '2026-12-22', extra: 'P1 · 响应 12m' },
-      { id: 'sm2', code: 'GD400-202612-105', title: '华强智造交换机风扇模块更换', customer: '深圳华强智造集团有限公司', owner: '陈小龙', status: '复核', subGroup: '400工单问题', progress: 90, date: '2026-12-20', extra: '已恢复' },
-      { id: 'sm3', code: 'XJ-202612-061', title: '平安科技 Q4 现场健康巡检', customer: '平安科技（深圳）有限公司', owner: '何志伟', status: '完成', subGroup: '客户巡检', progress: 100, date: '2026-12-20', extra: '健康 92 分' },
-    ],
   },
   renewProject: {
     title: '续费项目总览',
     ctaLabel: '发起续费',
     templateCode: 'wf_renew',
     stageTabs: ['全部', '必签', '可控', '参与'],
-    rows: [
-      { id: 'rp1', code: 'XF-202612-051', title: '中集集团 2027 年度安全维保', customer: '中国国际海运集装箱(集团)股份有限公司', owner: '吴思琪', amount: 312000, status: '必签', progress: 85, date: '2027-01-31', extra: '12 台设备' },
-      { id: 'rp2', code: 'XF-202612-048', title: '迈瑞医疗 IPG 年度订阅续费', customer: '深圳迈瑞生物医疗电子股份有限公司', owner: '吴思琪', amount: 468000, status: '必签', progress: 75, date: '2027-02-28', extra: '8000 点授权' },
-      { id: 'rp3', code: 'XF-202612-044', title: '广发证券核心交换机三年续保', customer: '广发证券股份有限公司', owner: '林小燕', amount: 285000, status: '可控', progress: 50, date: '2027-03-15', extra: '华为金牌维保' },
-    ],
   },
   customerOp: {
     title: '客户经营管理',
     ctaLabel: '发起经营',
     templateCode: 'wf_client_op',
     stageTabs: ['全部', '机会分析', '机会验证', '机会跟进', '机会成交', '机会丢单'],
-    rows: [
-      { id: 'co1', code: 'JY-202612-122', title: '华强智造产线终端文档加密', customer: '深圳华强智造集团有限公司', owner: '吴思琪', amount: 420000, status: '机会验证', progress: 55, date: '2026-12-20', extra: 'IPG' },
-      { id: 'co2', code: 'JY-202612-119', title: '欣旺达工控网络态势感知', customer: '欣旺达电子股份有限公司', owner: '吴思琪', amount: 560000, status: '机会跟进', progress: 70, date: '2026-12-18', extra: '文亭' },
-      { id: 'co3', code: 'JY-202612-115', title: '顺丰科技零信任远程运维扩容', customer: '顺丰科技有限公司', owner: '吴思琪', amount: 780000, status: '机会成交', progress: 100, date: '2026-12-14', extra: '深信服' },
-      { id: 'co4', code: 'JY-202612-112', title: '立讯精密分支无线升级', customer: '立讯精密工业股份有限公司', owner: '林小燕', amount: 350000, status: '机会分析', progress: 25, date: '2026-12-11', extra: '华为' },
-    ],
   },
   productOp: {
     title: '产品经营管理',
@@ -184,37 +124,47 @@ const HUB_CONFIG: Record<
     templateCode: 'wf_task',
     stageTabs: ['全部', '已渗透', '待挖掘'],
     brandChips: true,
-    rows: [
-      { id: 'pop1', code: 'PO-HW-026', title: '华为数据中心核心网扩容', customer: '深圳华强智造集团有限公司', owner: '陈志远', brand: '华为', status: '已渗透', date: '2026-12-20', extra: '在网 8 台' },
-      { id: 'pop2', code: 'PO-SF-019', title: '深信服零信任与超融合渗透', customer: '招商局港口控股有限公司', owner: '刘思远', brand: '深信服', status: '待挖掘', date: '2026-12-19', extra: 'POC 推进中' },
-      { id: 'pop3', code: 'PO-IPG-016', title: 'IPG 制造业图纸防泄密', customer: '大族激光科技产业集团股份有限公司', owner: '王海洋', brand: 'IPG', status: '已渗透', date: '2026-12-17', extra: '二期扩容' },
-      { id: 'pop4', code: 'PO-WT-004', title: '文亭态势感知关键基础设施', customer: '深圳市地铁集团有限公司', owner: '向望俊', brand: '文亭', status: '待挖掘', date: '2026-12-15', extra: '护网合规' },
-    ],
   },
 };
 
 export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   const navigate = useNavigate();
-  const { openStartWorkflow, pushToast } = useOAStore();
+  const {
+    hubData,
+    openStartWorkflow,
+    updateHubRow,
+    advanceHubStage,
+    toggleDeliveryCheck,
+    toggleRenewalCheck,
+    confirmRenewalWin,
+    recordContractPayment,
+    convertOpToLead,
+    pushToast,
+  } = useOAStore();
+
   const cfg = HUB_CONFIG[hub];
-  const [rows, setRows] = useState<HubRow[]>(cfg.rows);
+  const rows = hubData[hub] || [];
+
   const [topTab, setTopTab] = useState(cfg.topTabs?.[0] || '');
   const [stageTab, setStageTab] = useState('全部');
   const [brandChip, setBrandChip] = useState('全部');
   const [keyword, setKeyword] = useState('');
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
   const [remarkDraft, setRemarkDraft] = useState('');
+  const [payAmountInput, setPayAmountInput] = useState('');
+  const [payRemarkInput, setPayRemarkInput] = useState('');
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density, setDensity] = useState<TableDensity>('comfortable');
 
   useEffect(() => {
-    setRows(cfg.rows);
     setTopTab(cfg.topTabs?.[0] || '');
     setStageTab('全部');
     setBrandChip('全部');
     setKeyword('');
     setSortState(null);
     setActiveRowId(null);
+    setPayAmountInput('');
+    setPayRemarkInput('');
   }, [hub, cfg]);
 
   const filtered = useMemo(() => {
@@ -257,26 +207,28 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     [cfg.stageTabs]
   );
 
-  const launchTemplate = () => {
+  const launchTemplate = (row?: HubRow) => {
     const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === cfg.templateCode) || WORKFLOW_TEMPLATES[0];
-    openStartWorkflow(tpl);
-  };
-
-  const advanceStage = (row: HubRow) => {
-    const idx = linearStages.indexOf(row.status);
-    if (idx < 0 || idx >= linearStages.length - 1) return;
-    const nextStatus = linearStages[idx + 1];
-    const isFinal = idx + 1 === linearStages.length - 1;
-    const computedPct = Math.round(((idx + 2) / linearStages.length) * 100);
-    const nextProgress = isFinal ? 100 : Math.min(95, Math.max((row.progress ?? 0) + 10, computedPct));
-    setRows((prev) =>
-      prev.map((r) => (r.id === row.id ? { ...r, status: nextStatus, progress: nextProgress } : r))
+    openStartWorkflow(
+      tpl,
+      row
+        ? {
+            title: row.title,
+            customerName: row.customer,
+            amount: row.amount,
+            linkedProjectId: row.linkedProjectId,
+            remark: row.extra || '',
+          }
+        : undefined
     );
-    pushToast(`已推进至「${nextStatus}」`, 'success');
   };
 
   const summaryStats = useMemo(() => {
     const totalAmount = filtered.reduce((acc, r) => acc + (r.amount || 0), 0);
+    const totalReceived = filtered.reduce(
+      (acc, r) => acc + (r.receivedAmount ?? Math.round(((r.amount || 0) * (r.progress || 0)) / 100)),
+      0
+    );
     const withProgress = filtered.filter((r) => r.progress !== undefined);
     const avgProgress = withProgress.length
       ? Math.round(withProgress.reduce((acc, r) => acc + (r.progress || 0), 0) / withProgress.length)
@@ -284,15 +236,26 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     const completedCount = filtered.filter((r) =>
       ['已完成', '完成', '审批完成', '已渗透', '机会成交'].includes(r.status)
     ).length;
-    return { totalAmount, avgProgress, completedCount };
+    return { totalAmount, totalReceived, avgProgress, completedCount };
   }, [filtered]);
 
   const progressMetric =
-    summaryStats.avgProgress !== null
+    hub === 'salesContracts' && summaryStats.totalAmount > 0
+      ? Math.round((summaryStats.totalReceived / summaryStats.totalAmount) * 100)
+      : summaryStats.avgProgress !== null
       ? summaryStats.avgProgress
       : filtered.length
       ? Math.round((summaryStats.completedCount / filtered.length) * 100)
       : 0;
+
+  const activeReceived = activeRow
+    ? activeRow.receivedAmount ?? Math.round(((activeRow.amount || 0) * (activeRow.progress || 0)) / 100)
+    : 0;
+  const activeRemaining = activeRow ? Math.max(0, (activeRow.amount || 0) - activeReceived) : 0;
+  const deliveryChecks = activeRow?.deliveryChecks || [false, false, false, false];
+  const deliveryCheckedCount = deliveryChecks.filter(Boolean).length;
+  const renewalChecks = activeRow?.renewalChecks || [false, false];
+  const renewalCheckedAll = renewalChecks.every(Boolean);
 
   return (
     <PageShell>
@@ -307,20 +270,32 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
           sparkline={[Math.max(1, rows.length - 2), Math.max(1, rows.length - 1), rows.length, Math.max(1, filtered.length)]}
         />
         <MetricTile
-          label={summaryStats.totalAmount > 0 ? '涉及汇总金额' : '已完成 / 达标单据'}
+          label={
+            hub === 'salesContracts'
+              ? '累计签约 / 已回款'
+              : summaryStats.totalAmount > 0
+              ? '涉及汇总金额'
+              : '已完成 / 达标单据'
+          }
           value={
             summaryStats.totalAmount > 0
               ? `¥${(summaryStats.totalAmount / 10000).toFixed(1)}`
               : summaryStats.completedCount
           }
-          unit={summaryStats.totalAmount > 0 ? '万元' : '项已达标'}
+          unit={
+            hub === 'salesContracts'
+              ? `万 · 已收 ¥${(summaryStats.totalReceived / 10000).toFixed(1)}万`
+              : summaryStats.totalAmount > 0
+              ? '万元'
+              : '项已达标'
+          }
           icon={<Wallet className="h-3.5 w-3.5" />}
           tone="emerald"
           sparkline={[38, 49, 44, 62, 58, 76]}
           highlight
         />
         <MetricTile
-          label={summaryStats.avgProgress !== null ? '平均推进进度' : '整体完成占比'}
+          label={hub === 'salesContracts' ? '综合回款核销率' : summaryStats.avgProgress !== null ? '平均推进进度' : '整体完成占比'}
           value={`${progressMetric}%`}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="amber"
@@ -388,7 +363,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                 </button>
               </>
             )}
-            <button type="button" onClick={launchTemplate} className="oa-btn-brand h-8 px-3.5 text-xs">
+            <button type="button" onClick={() => launchTemplate()} className="oa-btn-brand h-8 px-3.5 text-xs">
               <Plus className="h-3.5 w-3.5" />
               {cfg.ctaLabel}
             </button>
@@ -465,6 +440,8 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                     onClick={() => {
                       setActiveRowId(row.id);
                       setRemarkDraft(row.extra || '');
+                      setPayAmountInput('');
+                      setPayRemarkInput('');
                     }}
                     className="oa-row group cursor-pointer"
                   >
@@ -472,8 +449,19 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                       <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
                         {row.title}
                       </div>
-                      <div className="mt-1">
+                      <div className="mt-1 flex items-center gap-1.5">
                         <CodeChip value={row.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                        {hub === 'projectDelivery' && row.deliveryChecks && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                              row.deliveryChecks.every(Boolean)
+                                ? 'bg-emerald-50 text-[#0F8A5F]'
+                                : 'bg-amber-50 text-[#B45309]'
+                            }`}
+                          >
+                            文档 {row.deliveryChecks.filter(Boolean).length}/4
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className={`max-w-[220px] px-3 ${cellPy} text-xs text-slate-600`}>
@@ -511,9 +499,11 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                           onClick={() => {
                             setActiveRowId(row.id);
                             setRemarkDraft(row.extra || '');
+                            setPayAmountInput('');
+                            setPayRemarkInput('');
                           }}
                         >
-                          详情
+                          {hub === 'salesContracts' ? '核销/详情' : '详情'}
                         </ActionPill>
                       </div>
                     </td>
@@ -535,7 +525,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                     tone: 'brand',
                   },
                   {
-                    label: '平均进度',
+                    label: hub === 'salesContracts' ? '回款率' : '平均进度',
                     value: `${progressMetric}%`,
                     tone: 'emerald',
                   },
@@ -551,7 +541,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
         />
       </DataTableCard>
 
-      {/* 真实专属单据流转抽屉 */}
+      {/* 真实专属单据流转与门禁核销抽屉 */}
       <Drawer
         open={Boolean(activeRow)}
         onClose={() => setActiveRowId(null)}
@@ -560,35 +550,54 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
         widthClass="max-w-xl"
         footer={
           activeRow ? (
-            <div className="flex w-full items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveRowId(null);
-                  launchTemplate();
-                }}
-                className="oa-btn-ghost text-xs"
-              >
-                发起关联流程
-              </button>
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
-                    setRows((prev) =>
-                      prev.map((r) => (r.id === activeRow.id ? { ...r, extra: remarkDraft } : r))
-                    );
-                    pushToast('说明已保存', 'success');
+                    const rowCopy = activeRow;
+                    setActiveRowId(null);
+                    launchTemplate(rowCopy);
                   }}
+                  className="oa-btn-ghost text-xs"
+                >
+                  发起关联流程
+                </button>
+                {hub === 'customerOp' && !activeRow.extra?.includes('已转销售线索') && (
+                  <button
+                    type="button"
+                    onClick={() => convertOpToLead(activeRow.id)}
+                    className="oa-btn-subtle text-xs"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    一键转销售线索
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => updateHubRow(hub, activeRow.id, { extra: remarkDraft })}
                   className="oa-btn-ghost text-xs"
                 >
                   保存说明
                 </button>
-                {linearStages.indexOf(activeRow.status) >= 0 &&
+                {hub === 'renewProject' && (activeRow.progress || 0) < 100 && (
+                  <button
+                    type="button"
+                    onClick={() => confirmRenewalWin(activeRow.id)}
+                    className="oa-btn-brand text-xs"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    核验续约赢单
+                  </button>
+                )}
+                {hub !== 'renewProject' &&
+                  linearStages.indexOf(activeRow.status) >= 0 &&
                   linearStages.indexOf(activeRow.status) < linearStages.length - 1 && (
                     <button
                       type="button"
-                      onClick={() => advanceStage(activeRow)}
+                      onClick={() => advanceHubStage(hub, activeRow.id, linearStages)}
                       className="oa-btn-brand text-xs"
                     >
                       <span>推进至「{linearStages[linearStages.indexOf(activeRow.status) + 1]}」</span>
@@ -655,54 +664,172 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
               </div>
             </div>
 
+            {/* 受控项目交付 4 项验收文档门禁 */}
             {hub === 'projectDelivery' && (
               <div className="rounded-xl border border-[#DCE3EE] bg-[#F8FAFC] p-3.5">
-                <div className="mb-2 font-semibold text-slate-800">阶段验收文档核对清单（终验齐备方可结项）</div>
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="font-semibold text-slate-800">阶段验收文档核对清单（4项齐备方可结项）</span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                      deliveryCheckedCount === 4
+                        ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
+                        : 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                    }`}
+                  >
+                    {deliveryCheckedCount === 4 ? (
+                      <CheckCircle2 className="h-3 w-3" />
+                    ) : (
+                      <AlertTriangle className="h-3 w-3" />
+                    )}
+                    已核验 {deliveryCheckedCount}/4
+                  </span>
+                </div>
                 <div className="grid grid-cols-2 gap-2">
-                  {['项目开工确认单', '设备到货签收单', '安装调试测试报告', '客户终验签字盖章件'].map((doc, idx) => (
-                    <label key={doc} className="flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-slate-700">
-                      <input type="checkbox" defaultChecked={idx < 3 || (activeRow.progress || 0) >= 95} />
-                      <span>{doc}</span>
+                  {DELIVERY_CHECK_LABELS.map((doc, idx) => (
+                    <label
+                      key={doc}
+                      className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 transition ${
+                        deliveryChecks[idx]
+                          ? 'border-emerald-200 bg-emerald-50/50 text-[#0F8A5F]'
+                          : 'border-[#E2E8F0] bg-white text-slate-700 hover:border-[#C7D8FE]'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(deliveryChecks[idx])}
+                        onChange={() => toggleDeliveryCheck(activeRow.id, idx)}
+                        className="accent-[#0F8A5F]"
+                      />
+                      <span className="font-medium">{doc}</span>
                     </label>
                   ))}
                 </div>
+                {deliveryCheckedCount < 4 && (
+                  <p className="mt-2 text-[11px] text-[#B45309]">
+                    门禁规则：未勾选全部 4 项验收件前，系统将自动拦截「完成」结项流转。
+                  </p>
+                )}
               </div>
             )}
 
+            {/* 受控续费防虚报核定项 */}
             {hub === 'renewProject' && (
               <div className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3.5">
-                <div className="mb-2 font-semibold text-amber-900">续费赢单防虚报核定项</div>
-                <div className="space-y-1.5 text-[11.5px] text-amber-900/90">
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" defaultChecked />
-                    <span>已覆盖原在保核心设备整单续约（非部分零星配件下单）</span>
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" defaultChecked={activeRow.status === '必签'} />
-                    <span>客户年度维保预算与采购框架已确认</span>
-                  </label>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-semibold text-amber-900">续费赢单防虚报核定项（双项齐备方可确认转合同）</span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[10.5px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                    {renewalChecks.filter(Boolean).length}/2 已核定
+                  </span>
                 </div>
+                <div className="space-y-2 text-[11.5px] text-amber-900/90">
+                  {RENEWAL_CHECK_LABELS.map((label, idx) => (
+                    <label
+                      key={label}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg border border-amber-200/70 bg-white/90 px-2.5 py-2"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(renewalChecks[idx])}
+                        onChange={() => toggleRenewalCheck(activeRow.id, idx)}
+                        className="accent-[#D97706]"
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+                {!renewalCheckedAll && (
+                  <p className="mt-2 text-[11px] text-amber-800">
+                    门禁规则：点击「核验续约赢单」须勾选以上两项，核验通过后自动生成续约合同。
+                  </p>
+                )}
               </div>
             )}
 
+            {/* 销售合同实时回款核销与财务自动记账面板 */}
             {hub === 'salesContracts' && (
-              <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/60 p-3.5">
-                <div>
-                  <div className="text-[11px] text-slate-500">已核销回款</div>
-                  <div className="mt-0.5 font-bold tabular-nums text-[#0F8A5F]">
-                    ¥{Math.round(((activeRow.amount || 0) * (activeRow.progress || 0)) / 100).toLocaleString('zh-CN')}
+              <div className="space-y-3 rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/50 p-3.5">
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="rounded-lg bg-white/90 px-3 py-2">
+                    <div className="text-[11px] text-slate-500">已核销回款</div>
+                    <div className="mt-0.5 font-bold tabular-nums text-[#0F8A5F]">
+                      ¥{activeReceived.toLocaleString('zh-CN')}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-white/90 px-3 py-2">
+                    <div className="text-[11px] text-slate-500">待收余额</div>
+                    <div className="mt-0.5 font-bold tabular-nums text-[#DC2626]">
+                      ¥{activeRemaining.toLocaleString('zh-CN')}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-white/90 px-3 py-2">
+                    <div className="text-[11px] text-slate-500">回款比例</div>
+                    <div className="mt-0.5 font-bold tabular-nums text-[#1D46B8]">
+                      {activeRow.progress ?? 0}%
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <div className="text-[11px] text-slate-500">待收余额</div>
-                  <div className="mt-0.5 font-bold tabular-nums text-[#DC2626]">
-                    ¥{Math.round(((activeRow.amount || 0) * (100 - (activeRow.progress || 0))) / 100).toLocaleString('zh-CN')}
+
+                {activeRemaining > 0 ? (
+                  <div className="rounded-lg border border-[#DCE3EE] bg-white p-3">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 font-semibold text-slate-800">
+                        <Banknote className="h-3.5 w-3.5 text-[#0F8A5F]" />
+                        登记本次回款核销（同步生成财务流水与核销单）
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPayAmountInput(String(Math.min(activeRemaining, Math.round((activeRow.amount || 0) * 0.3))))
+                          }
+                          className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D46B8] hover:bg-[#E0E9FF]"
+                        >
+                          30% 节点款
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPayAmountInput(String(activeRemaining))}
+                          className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-medium text-[#0F8A5F] hover:bg-emerald-100"
+                        >
+                          结清尾款
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                      <input
+                        type="number"
+                        value={payAmountInput}
+                        onChange={(e) => setPayAmountInput(e.target.value)}
+                        placeholder={`最高可核销 ¥${activeRemaining.toLocaleString('zh-CN')}`}
+                        className="oa-input h-8 py-1 text-xs tabular-nums sm:col-span-5"
+                      />
+                      <input
+                        value={payRemarkInput}
+                        onChange={(e) => setPayRemarkInput(e.target.value)}
+                        placeholder="摘要备注（如：到货款60%对公入账）"
+                        className="oa-input h-8 py-1 text-xs sm:col-span-4"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ok = recordContractPayment(activeRow.id, Number(payAmountInput), payRemarkInput);
+                          if (ok) {
+                            setPayAmountInput('');
+                            setPayRemarkInput('');
+                          }
+                        }}
+                        className="oa-btn-brand h-8 justify-center px-3 text-xs sm:col-span-3"
+                      >
+                        核销入账
+                      </button>
+                    </div>
                   </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-slate-500">账期预警</div>
-                  <div className="mt-0.5 font-semibold text-[#1D46B8]">{activeRow.extra || '正常履约'}</div>
-                </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-2 font-medium text-[#0F8A5F]">
+                    <CheckCircle2 className="h-4 w-4" />
+                    该合同应收款已 100% 核销闭环，相关凭证已归档至财务中心。
+                  </div>
+                )}
               </div>
             )}
 

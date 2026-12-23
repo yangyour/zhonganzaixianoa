@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, MessageSquare, Plus, Sparkles, UserPlus } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowUpRight, CheckCircle2, MessageSquare, Plus, Sparkles, UserPlus } from 'lucide-react';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { Modal } from '@/components/common/Modal';
 import {
@@ -22,44 +23,38 @@ import {
   type SortState,
 } from '@/components/ui/TableKit';
 import { useOAStore } from '@/store/OAStoreContext';
-
-interface LeadItem {
-  id: string;
-  code: string;
-  customer: string;
-  source: string;
-  status: '待认领' | '跟进中' | '已转项目';
-  owner: string;
-  salesOwner: string;
-  createdAt: string;
-  claimedAt: string;
-  comments: string[];
-}
-
-const INITIAL_LEADS: LeadItem[] = [
-  { id: 'ld-1', code: 'XS-202612-181', customer: '深圳市大疆创新科技有限公司', source: '400咨询', status: '待认领', owner: '-', salesOwner: '-', createdAt: '2026-12-21', claimedAt: '-', comments: ['咨询 100G 数据中心交换机与终端加密选型'] },
-  { id: 'ld-2', code: 'XS-202612-180', customer: '深圳市汇川技术股份有限公司', source: '市场活动', status: '跟进中', owner: '向望俊', salesOwner: '陈志远', createdAt: '2026-12-18', claimedAt: '2026-12-18', comments: ['CIO 闭门会互换名片，已约下周二拜访'] },
-  { id: 'ld-3', code: 'XS-202612-179', customer: '蓝思科技股份有限公司', source: '原厂生态', status: '已转项目', owner: '向望俊', salesOwner: '王海洋', createdAt: '2026-12-14', claimedAt: '2026-12-14', comments: ['深信服原厂协同报备，已立项'] },
-  { id: 'ld-4', code: 'XS-202612-178', customer: '珠海格力电器股份有限公司', source: '老客转介绍', status: '待认领', owner: '-', salesOwner: '-', createdAt: '2026-12-19', claimedAt: '-', comments: ['工业互联网车间安全隔离需求'] },
-  { id: 'ld-5', code: 'XS-202612-177', customer: '深圳传音控股股份有限公司', source: '自主拓展', status: '跟进中', owner: '向望俊', salesOwner: '向望俊', createdAt: '2026-12-12', claimedAt: '2026-12-13', comments: ['海外分支 SD-WAN 组网初步沟通'] },
-];
+import type { LeadItem } from '@/types/oa';
 
 export const SalesLeadsPage: React.FC = () => {
-  const { user, addProject, pushToast } = useOAStore();
-  const [leads, setLeads] = useState<LeadItem[]>(INITIAL_LEADS);
+  const navigate = useNavigate();
+  const {
+    user,
+    leads,
+    addLead,
+    claimLead,
+    commentLead,
+    convertLeadToProject,
+    pushToast,
+  } = useOAStore();
   const [tab, setTab] = useState<'pool' | 'mine'>('pool');
   const [keyword, setKeyword] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [newCustomer, setNewCustomer] = useState('');
   const [newSource, setNewSource] = useState('原厂生态');
-  const [commentTarget, setCommentTarget] = useState<LeadItem | null>(null);
+  const [newNote, setNewNote] = useState('');
+  const [commentTargetId, setCommentTargetId] = useState<string | null>(null);
   const [commentInput, setCommentInput] = useState('');
   const [convertTarget, setConvertTarget] = useState<LeadItem | null>(null);
   const [projName, setProjName] = useState('');
   const [projBrand, setProjBrand] = useState<'华为' | '深信服' | 'IPG' | '文亭'>('华为');
   const [projAmount, setProjAmount] = useState('680000');
   const [sortState, setSortState] = useState<SortState | null>(null);
+
+  const commentTarget = useMemo(
+    () => leads.find((l) => l.id === commentTargetId) || null,
+    [leads, commentTargetId]
+  );
 
   const filtered = useMemo(() => {
     const base = leads.filter((l) => {
@@ -78,16 +73,6 @@ export const SalesLeadsPage: React.FC = () => {
         : String(b[key as keyof LeadItem] ?? '').localeCompare(String(a[key as keyof LeadItem] ?? ''), 'zh-CN')
     );
   }, [leads, tab, keyword, sourceFilter, user, sortState]);
-
-  const claimLead = (id: string) => {
-    const me = user?.name || '向望俊';
-    setLeads((prev) =>
-      prev.map((l) =>
-        l.id === id ? { ...l, status: '跟进中', owner: me, salesOwner: me, claimedAt: '2026-12-22' } : l
-      )
-    );
-    pushToast('已认领线索', 'success');
-  };
 
   const pendingCount = leads.filter((l) => l.status === '待认领').length;
   const convertedCount = leads.filter((l) => l.status === '已转项目').length;
@@ -233,7 +218,7 @@ export const SalesLeadsPage: React.FC = () => {
                         <div className="inline-flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setCommentTarget(item)}
+                            onClick={() => setCommentTargetId(item.id)}
                             className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-slate-500 transition hover:bg-[#EDF2F7] hover:text-slate-900"
                           >
                             <MessageSquare className="h-3.5 w-3.5" />
@@ -257,7 +242,16 @@ export const SalesLeadsPage: React.FC = () => {
                               转立项
                             </ActionPill>
                           ) : (
-                            <span className="text-xs text-slate-400">已立项</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate(`/application/sales/projectManage?q=${encodeURIComponent(item.customer.slice(0, 6))}`)
+                              }
+                              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200 transition hover:bg-emerald-100"
+                            >
+                              <span>{item.linkedProjectCode || '查看项目'}</span>
+                              <ArrowUpRight className="h-3 w-3" />
+                            </button>
                           )}
                         </div>
                       </td>
@@ -287,24 +281,10 @@ export const SalesLeadsPage: React.FC = () => {
             type="button"
             onClick={() => {
               if (!newCustomer.trim()) return;
-              setLeads((prev) => [
-                {
-                  id: `ld-${Date.now()}`,
-                  code: `XS-202612-${Math.floor(Math.random() * 100 + 185)}`,
-                  customer: newCustomer.trim(),
-                  source: newSource,
-                  status: '待认领',
-                  owner: '-',
-                  salesOwner: '-',
-                  createdAt: '2026-12-22',
-                  claimedAt: '-',
-                  comments: [],
-                },
-                ...prev,
-              ]);
+              addLead(newCustomer.trim(), newSource, newNote);
               setNewCustomer('');
+              setNewNote('');
               setCreateOpen(false);
-              pushToast('已添加线索', 'success');
             }}
             className="oa-btn-brand text-xs"
           >
@@ -327,24 +307,31 @@ export const SalesLeadsPage: React.FC = () => {
               <option>自主拓展</option>
             </select>
           </div>
+          <div>
+            <label className="mb-1.5 block font-medium text-slate-600">初步需求说明</label>
+            <textarea
+              rows={2}
+              value={newNote}
+              onChange={(e) => setNewNote(e.target.value)}
+              placeholder="选填客户痛点、预算规模或关键联系人"
+              className="oa-input"
+            />
+          </div>
         </div>
       </Modal>
 
       <Modal
         open={Boolean(commentTarget)}
-        onClose={() => setCommentTarget(null)}
+        onClose={() => setCommentTargetId(null)}
         title={`跟进记录 · ${commentTarget?.customer || ''}`}
         footer={
           <button
             type="button"
             onClick={() => {
               if (!commentTarget || !commentInput.trim()) return;
-              const entry = `${user?.name || '向望俊'}：${commentInput.trim()}`;
-              setLeads((prev) =>
-                prev.map((l) => (l.id === commentTarget.id ? { ...l, comments: [...l.comments, entry] } : l))
-              );
-              setCommentTarget((prev) => (prev ? { ...prev, comments: [...prev.comments, entry] } : null));
+              commentLead(commentTarget.id, commentInput);
               setCommentInput('');
+              pushToast('跟进记录已持久化保存', 'success');
             }}
             className="oa-btn-brand text-xs"
           >
@@ -354,9 +341,13 @@ export const SalesLeadsPage: React.FC = () => {
       >
         <div className="space-y-3 text-xs">
           <div className="divide-y divide-[#EDF2F7]">
-            {commentTarget?.comments.map((c, idx) => (
-              <div key={idx} className="py-2.5 text-slate-700">{c}</div>
-            ))}
+            {commentTarget?.comments.length ? (
+              commentTarget.comments.map((c, idx) => (
+                <div key={idx} className="py-2.5 text-slate-700">{c}</div>
+              ))
+            ) : (
+              <div className="py-4 text-center text-slate-400">暂无跟进记录</div>
+            )}
           </div>
           <textarea
             rows={3}
@@ -368,7 +359,7 @@ export const SalesLeadsPage: React.FC = () => {
         </div>
       </Modal>
 
-      {/* 线索转立项弹窗 */}
+      {/* 线索转立项弹窗（自动写入项目看板、客户档案与实时大屏） */}
       <Modal
         open={Boolean(convertTarget)}
         onClose={() => setConvertTarget(null)}
@@ -379,31 +370,11 @@ export const SalesLeadsPage: React.FC = () => {
             type="button"
             onClick={() => {
               if (!convertTarget || !projName.trim()) return;
-              addProject({
-                name: projName.trim(),
-                customerName: convertTarget.customer,
+              convertLeadToProject(convertTarget.id, {
+                projectName: projName.trim(),
                 brand: projBrand,
-                winStatus: '可控',
-                projectStatus: '跟单中',
-                riskType: '无风险',
-                projectType: '自产',
-                followMode: '主导项目',
-                expectedSignDate: '2027-03-30',
                 expectedAmount: Number(projAmount) || 500000,
-                salesOwner: convertTarget.owner !== '-' ? convertTarget.owner : user?.name || '向望俊',
-                preSalesOwner: '李嘉豪',
-                stage: '需求挖掘',
-                loanStatus: '无借测',
-                source: convertTarget.source,
-                driver: '线索转化',
-                followCount: 1,
-                lastFollowAt: '2026-12-22',
-                stagnantDays: 0,
-                strategyPlan: convertTarget.comments[0] || '由线索转化立项，安排首次需求调研。',
               });
-              setLeads((prev) =>
-                prev.map((l) => (l.id === convertTarget.id ? { ...l, status: '已转项目' } : l))
-              );
               setConvertTarget(null);
             }}
             className="oa-btn-brand text-xs"

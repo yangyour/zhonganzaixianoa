@@ -25,27 +25,17 @@ import { BRAND_CONFIG } from '@/config/brand';
 import { useOAStore } from '@/store/OAStoreContext';
 import { getNowDateTimeStr } from '@/utils/date';
 
-const LIVE_EVENTS = [
-  { time: '11:08:42', tag: '签约', region: '华南大区', text: '深圳华强智造核心网扩容合同通过商务复核 · ¥186.5万', tone: 'emerald' },
-  { time: '11:06:15', tag: '回款', region: '华南大区', text: '欣旺达电子 Wi-Fi 7 尾款到账自动核销完成 · ¥33.6万', tone: 'sky' },
-  { time: '11:02:50', tag: '渠道', region: '华南大区', text: '神州数码（深圳）提交华为核心交换机渠道备案 · ¥128.0万', tone: 'indigo' },
-  { time: '10:57:19', tag: '交付', region: '华南大区', text: '迈瑞医疗零信任 SDP 终验签收完成，客户评分 5.0', tone: 'emerald' },
-  { time: '10:51:04', tag: '预警', region: '华南大区', text: '迈瑞医疗态势感知尾款超期 4 天，已推送联合催收', tone: 'amber' },
-  { time: '10:44:33', tag: '续费', region: '华东大区', text: '上海华信智联联合推进中集年度维保续约 · ¥31.2万', tone: 'sky' },
-  { time: '10:38:11', tag: '渠道', region: '华北大区', text: '北京中科安盾零信任二期能源央企方案过审 · ¥96.0万', tone: 'indigo' },
-];
-
-const REGION_FACTOR: Record<string, { direct: number; target: number; collectRate: string; trendScale: number }> = {
-  全部大区: { direct: 6928, target: 11800, collectRate: '88.4%', trendScale: 1 },
-  华南大区: { direct: 3120, target: 5200, collectRate: '91.2%', trendScale: 0.44 },
-  华东大区: { direct: 1980, target: 3500, collectRate: '87.6%', trendScale: 0.29 },
-  华北大区: { direct: 1190, target: 2000, collectRate: '85.1%', trendScale: 0.17 },
-  西南大区: { direct: 638, target: 1100, collectRate: '82.8%', trendScale: 0.1 },
+const REGION_FACTOR: Record<string, { baseDirect: number; target: number; trendScale: number }> = {
+  全部大区: { baseDirect: 6322, target: 11800, trendScale: 1 },
+  华南大区: { baseDirect: 2514, target: 5200, trendScale: 0.44 },
+  华东大区: { baseDirect: 1980, target: 3500, trendScale: 0.29 },
+  华北大区: { baseDirect: 1190, target: 2000, trendScale: 0.17 },
+  西南大区: { baseDirect: 638, target: 1100, trendScale: 0.1 },
 };
 
 export const CommandScreenPage: React.FC = () => {
   const navigate = useNavigate();
-  const { channels, projects, todoCount } = useOAStore();
+  const { channels, projects, hubData, liveEvents, todoCount } = useOAStore();
   const [nowText, setNowText] = useState(() => getNowDateTimeStr());
   const [darkMode, setDarkMode] = useState(true);
   const [liveOn, setLiveOn] = useState(true);
@@ -79,15 +69,74 @@ export const CommandScreenPage: React.FC = () => {
     [channels, activeRegion]
   );
 
+  // 实时汇总在手销售合同签约额与已回款额（单位：万元）
+  const liveContractStats = useMemo(() => {
+    const contracts = hubData.salesContracts || [];
+    const signedWan = contracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000;
+    const receivedWan =
+      contracts.reduce(
+        (s, c) => s + (c.receivedAmount ?? Math.round(((c.amount || 0) * (c.progress || 0)) / 100)),
+        0
+      ) / 10000;
+    const uncollectedWan = Math.max(0, signedWan - receivedWan);
+    return { signedWan, receivedWan, uncollectedWan };
+  }, [hubData.salesContracts]);
+
   const channelTotal = useMemo(
     () => scopedChannels.reduce((s, c) => s + c.actualAmount, 0),
     [scopedChannels]
   );
-  const directTotal = regionConf.direct + Math.round(pulseDelta * 1.5 * regionConf.trendScale);
+  const liveDirectAdd = Math.round(liveContractStats.signedWan * regionConf.trendScale);
+  const directTotal = regionConf.baseDirect + liveDirectAdd;
   const grandTotal = directTotal + channelTotal;
   const targetTotal = regionConf.target;
   const achieveRate = Number(((grandTotal / Math.max(1, targetTotal)) * 100).toFixed(1));
   const directRatio = grandTotal > 0 ? Math.round((directTotal / grandTotal) * 100) : 50;
+
+  // 实时回款达成率（结合历史已结基础盘与在手合同实收回款）
+  const collectRateNum = useMemo(() => {
+    const baseSigned = regionConf.baseDirect;
+    const baseCollected = regionConf.baseDirect * 0.905;
+    const totalS = baseSigned + liveContractStats.signedWan * regionConf.trendScale;
+    const totalR = baseCollected + liveContractStats.receivedWan * regionConf.trendScale;
+    return Number(((totalR / Math.max(1, totalS)) * 100).toFixed(1));
+  }, [regionConf, liveContractStats]);
+
+  // 动态风险预警雷达（直连合同待收、渠道超期未访、交付缺失验收件）
+  const liveRiskAlerts = useMemo(() => {
+    const alerts: { name: string; status: string; cls: string }[] = [];
+    (hubData.salesContracts || []).forEach((sc) => {
+      const rec = sc.receivedAmount ?? Math.round(((sc.amount || 0) * (sc.progress || 0)) / 100);
+      const rem = Math.max(0, (sc.amount || 0) - rec);
+      if (rem > 0 && (sc.extra?.includes('逾期') || sc.subGroup?.includes('预警'))) {
+        alerts.push({
+          name: `${sc.customer.slice(0, 6)}待收尾款`,
+          status: `待收 ¥${(rem / 10000).toFixed(1)}万`,
+          cls: 'bg-rose-500/15 text-rose-400',
+        });
+      }
+    });
+    channels
+      .filter((c) => c.overdueFollowDays > 14)
+      .forEach((c) => {
+        alerts.push({
+          name: `${c.name.slice(0, 8)}渠道跟进`,
+          status: `超 ${c.overdueFollowDays} 天未访`,
+          cls: 'bg-amber-500/15 text-amber-300',
+        });
+      });
+    (hubData.projectDelivery || [])
+      .filter((d) => d.status !== '完成' && d.deliveryChecks && !d.deliveryChecks.every(Boolean))
+      .forEach((d) => {
+        const doneDocs = d.deliveryChecks!.filter(Boolean).length;
+        alerts.push({
+          name: `${d.title.slice(0, 9)}`,
+          status: `验收件 ${doneDocs}/4`,
+          cls: 'bg-sky-500/15 text-sky-300',
+        });
+      });
+    return alerts.slice(0, 4);
+  }, [hubData.salesContracts, hubData.projectDelivery, channels]);
 
   const inkPrimary = darkMode ? '#F8FAFC' : '#0F172A';
   const inkMuted = darkMode ? '#94A3B8' : '#64748B';
@@ -290,8 +339,8 @@ export const CommandScreenPage: React.FC = () => {
   );
 
   const visibleEvents = useMemo(
-    () => (activeRegion === '全部大区' ? LIVE_EVENTS : LIVE_EVENTS.filter((e) => e.region === activeRegion)),
-    [activeRegion]
+    () => (activeRegion === '全部大区' ? liveEvents : liveEvents.filter((e) => e.region === activeRegion)),
+    [activeRegion, liveEvents]
   );
 
   const panelShell = (extra = '') =>
@@ -472,10 +521,10 @@ export const CommandScreenPage: React.FC = () => {
           },
           {
             label: '合同回款达成率',
-            val: regionConf.collectRate,
+            val: `${collectRateNum}%`,
             trend: '+3.8%',
-            sub: '7天临期应收 ¥241万',
-            pct: parseFloat(regionConf.collectRate),
+            sub: `在手合同待收 ¥${liveContractStats.uncollectedWan.toFixed(1)}万`,
+            pct: collectRateNum,
             accent: 'text-amber-300',
             bar: 'from-[#D97706] to-[#FBBF24]',
           },
@@ -640,7 +689,7 @@ export const CommandScreenPage: React.FC = () => {
                 const highlight = idx === pulseDelta % Math.max(1, Math.min(6, visibleEvents.length));
                 return (
                   <div
-                    key={ev.time}
+                    key={ev.id}
                     className={`rounded-xl border p-2.5 transition-all duration-300 ${
                       darkMode
                         ? highlight
@@ -691,11 +740,10 @@ export const CommandScreenPage: React.FC = () => {
               </span>
             </div>
             <div className="space-y-2 text-[11.5px]">
-              {[
-                { name: '迈瑞医疗态势感知尾款', status: '超期 4 天', cls: 'bg-rose-500/15 text-rose-400' },
-                { name: '成都锦程渠道伙伴跟进', status: '超 34 天未访', cls: 'bg-amber-500/15 text-amber-300' },
-                { name: '欣旺达无线实施初验', status: '进度 78%', cls: 'bg-sky-500/15 text-sky-300' },
-              ].map((item) => (
+              {(liveRiskAlerts.length > 0
+                ? liveRiskAlerts
+                : [{ name: '全链路经营风控状态', status: '无异常预警', cls: 'bg-emerald-500/15 text-emerald-400' }]
+              ).map((item) => (
                 <div
                   key={item.name}
                   className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${

@@ -26,9 +26,11 @@ const QUICK_COMMENTS = ['同意', '价格与毛利已核对，同意用印', '�
 
 export const WorkflowDetailDrawer: React.FC = () => {
   const {
+    user,
     activeTaskModal,
     openTaskDetail,
     handleTaskAction,
+    forceCompleteWorkflow,
     addSignTask,
     urgeTask,
     withdrawTask,
@@ -91,6 +93,14 @@ export const WorkflowDetailDrawer: React.FC = () => {
   const equipmentTotal = contract
     ? contract.items.reduce((acc, item) => acc + item.qty * item.unitPrice, 0)
     : 0;
+  const computedMarginRate = (() => {
+    if (task?.marginRate !== undefined) return task.marginRate;
+    if (contract && contract.items.some((it) => it.costPrice !== undefined)) {
+      const costSum = contract.items.reduce((acc, it) => acc + it.qty * (it.costPrice ?? it.unitPrice * 0.74), 0);
+      return equipmentTotal > 0 ? Number((((equipmentTotal - costSum) / equipmentTotal) * 100).toFixed(1)) : 0;
+    }
+    return 26.4;
+  })();
 
   return (
     <Drawer
@@ -307,6 +317,15 @@ export const WorkflowDetailDrawer: React.FC = () => {
               </button>
               {task.workflowStatus === '进行中' && (
                 <>
+                  {(user?.isAdmin || user?.personaId === 'director') && (
+                    <button
+                      type="button"
+                      onClick={() => forceCompleteWorkflow(task.id, comment || '管理终审放行，自动回写业务台账。')}
+                      className="oa-btn-brand py-1 text-xs"
+                    >
+                      终审放行并回写
+                    </button>
+                  )}
                   <button type="button" onClick={() => urgeTask(task.id)} className="oa-btn-ghost py-1 text-xs">
                     <BellRing className="h-3.5 w-3.5" />
                     催办
@@ -592,8 +611,15 @@ export const WorkflowDetailDrawer: React.FC = () => {
                           <div className="mt-1 font-semibold text-slate-900">{contract.needInvoice}</div>
                         </div>
                         <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-                          <div className="text-slate-400">预估毛利率</div>
-                          <div className="mt-1 font-bold tabular-nums text-[#0F8A5F]">26.4%</div>
+                          <div className="text-slate-400">测算毛利率</div>
+                          <div
+                            className={`mt-1 font-bold tabular-nums ${
+                              computedMarginRate < 18 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'
+                            }`}
+                          >
+                            {computedMarginRate.toFixed(1)}%
+                            {computedMarginRate < 18 && <span className="ml-1 text-[10px]">（低于18%红线）</span>}
+                          </div>
                         </div>
                         <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
                           <div className="text-slate-400">尾款到期</div>

@@ -8,21 +8,34 @@ import {
   type DailyReportRow,
 } from '@/mock/businessData';
 import { INITIAL_CHANNELS } from '@/mock/channelData';
+import {
+  DELIVERY_CHECK_LABELS,
+  INITIAL_HUB_DATA,
+  INITIAL_LEADS,
+  INITIAL_LIVE_EVENTS,
+  RENEWAL_CHECK_LABELS,
+} from '@/mock/hubSeedData';
 import { MODULE_SCHEMAS } from '@/mock/schemas';
 import {
   INITIAL_DELEGATIONS,
   INITIAL_WORKFLOW_TASKS,
   WORKFLOW_TEMPLATES,
 } from '@/mock/workflows';
-import { getNowMinuteStr, getTodayStr } from '@/utils/date';
+import { getNowDateTimeStr, getNowMinuteStr, getTodayStr } from '@/utils/date';
 import type {
   ChannelPartnerRecord,
   CustomerRecord,
+  EquipmentLineItem,
   GenericRow,
+  HubRow,
   InfoArticle,
+  LeadItem,
+  LiveActivityEvent,
+  OverviewHubType,
   PermissionCode,
   ProjectRecord,
   RolePersonaId,
+  StartWorkflowPreset,
   UserProfile,
   WorkflowDelegation,
   WorkflowTaskItem,
@@ -42,6 +55,12 @@ export interface TargetRatioState {
   q4: number;
 }
 
+export interface StageGateResult {
+  ok: boolean;
+  reason?: 'NEED_STRATEGY' | 'NEED_PRICE_APPROVAL';
+  message?: string;
+}
+
 interface PersistedState {
   schemaVersion?: number;
   user: UserProfile | null;
@@ -51,16 +70,29 @@ interface PersistedState {
   customers: CustomerRecord[];
   channels: ChannelPartnerRecord[];
   projects: ProjectRecord[];
+  leads: LeadItem[];
+  hubData: Record<OverviewHubType, HubRow[]>;
+  liveEvents: LiveActivityEvent[];
   articles: InfoArticle[];
   dailyReports: DailyReportRow[];
   genericData: Record<string, GenericRow[]>;
   targetRatios: TargetRatioState;
 }
 
-const STORAGE_KEY = 'zhonganoa_refined_state_v3';
-const SCHEMA_VERSION = 3;
+const STORAGE_KEY = 'zhonganoa_refined_state_v4';
+const SCHEMA_VERSION = 4;
 
 const DEFAULT_PERSONA = BRAND_CONFIG.demoPersonas[0];
+
+const PROJECT_STAGE_ORDER: ProjectRecord['stage'][] = [
+  '线索挖掘',
+  '需求挖掘',
+  '方案评估',
+  '标书评审',
+  '商务谈判',
+  '合同签约',
+  '赢单交付',
+];
 
 function buildUserFromPersona(
   personaId: RolePersonaId,
@@ -101,6 +133,9 @@ function getDefaultState(): PersistedState {
     customers: INITIAL_CUSTOMERS,
     channels: INITIAL_CHANNELS,
     projects: INITIAL_PROJECTS,
+    leads: INITIAL_LEADS,
+    hubData: INITIAL_HUB_DATA,
+    liveEvents: INITIAL_LIVE_EVENTS,
     articles: INITIAL_INFO_ARTICLES,
     dailyReports: INITIAL_DAILY_REPORTS,
     genericData: buildInitialGenericData(),
@@ -119,6 +154,12 @@ function loadState(): PersistedState {
       ...parsed,
       schemaVersion: SCHEMA_VERSION,
       channels: parsed.channels && parsed.channels.length ? parsed.channels : defaults.channels,
+      leads: parsed.leads && parsed.leads.length ? parsed.leads : defaults.leads,
+      liveEvents: parsed.liveEvents && parsed.liveEvents.length ? parsed.liveEvents : defaults.liveEvents,
+      hubData: {
+        ...defaults.hubData,
+        ...(parsed.hubData || {}),
+      },
       genericData: {
         ...defaults.genericData,
         ...(parsed.genericData || {}),
@@ -129,6 +170,326 @@ function loadState(): PersistedState {
   }
 }
 
+function prependLiveEvent(
+  events: LiveActivityEvent[],
+  tag: LiveActivityEvent['tag'],
+  text: string,
+  tone: LiveActivityEvent['tone'],
+  region: LiveActivityEvent['region'] = '华南大区'
+): LiveActivityEvent[] {
+  const ev: LiveActivityEvent = {
+    id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    time: getNowDateTimeStr().slice(11),
+    tag,
+    region,
+    text,
+    tone,
+  };
+  return [ev, ...events].slice(0, 30);
+}
+
+function mapTemplateToHub(templateCode: string, templateName: string): OverviewHubType | null {
+  if (templateCode === 'wf_price_approval' || templateName.includes('价格审批')) return 'priceApproval';
+  if (templateCode === 'wf_sales_contract' || templateName.includes('销售合同')) return 'salesContracts';
+  if (templateCode === 'wf_purchase_contract' || templateName.includes('采购合同')) return 'purchaseContracts';
+  if (templateCode === 'wf_sales_loan' || templateName.includes('借测')) return 'loanContracts';
+  if (templateCode === 'wf_test' || templateName.includes('测试')) return 'projectTest';
+  if (templateCode === 'wf_delivery' || templateName.includes('交付')) return 'projectDelivery';
+  if (templateCode === 'wf_400' || templateCode === 'wf_inspection' || templateName.includes('400') || templateName.includes('巡检')) {
+    return 'serviceManage';
+  }
+  if (templateCode === 'wf_renew' || templateName.includes('续费')) return 'renewProject';
+  if (templateCode === 'wf_client_op' || templateName.includes('客户经营')) return 'customerOp';
+  return null;
+}
+
+function checkProjectPriceApproved(
+  project: ProjectRecord,
+  hubData: Record<OverviewHubType, HubRow[]>,
+  tasks: WorkflowTaskItem[]
+): boolean {
+  const hubMatch = (hubData.priceApproval || []).some(
+    (row) =>
+      row.status === '审批完成' &&
+      (row.linkedProjectId === project.id ||
+        row.customer === project.customerName ||
+        (project.customerName && row.customer.includes(project.customerName.slice(0, 4))))
+  );
+  if (hubMatch) return true;
+  return tasks.some(
+    (t) =>
+      t.templateName.includes('价格审批') &&
+      t.workflowStatus === '已完成' &&
+      (t.linkedProjectId === project.id || t.customerName === project.customerName)
+  );
+}
+
+/**
+ * 审批流终审通过后，自动回写关联业务台账、项目状态、客户档案与大屏实时播报流
+ */
+function applyWorkflowWriteBack(
+  prev: PersistedState,
+  task: WorkflowTaskItem
+): { nextState: PersistedState; notice?: string } {
+  const today = getTodayStr();
+  const targetHub = task.linkedHub?.hub || mapTemplateToHub('', task.templateName);
+  if (!targetHub) {
+    return {
+      nextState: {
+        ...prev,
+        liveEvents: prependLiveEvent(
+          prev.liveEvents,
+          '审批',
+          `「${task.templateName}」${task.title} 终审通过归档`,
+          'sky'
+        ),
+      },
+    };
+  }
+
+  let nextHubData = { ...prev.hubData };
+  let nextProjects = prev.projects;
+  let nextCustomers = prev.customers;
+  let nextEvents = prev.liveEvents;
+  let notice: string | undefined;
+
+  const list = [...(nextHubData[targetHub] || [])];
+  const matchIdx = list.findIndex(
+    (r) =>
+      (task.linkedHub?.rowId && r.id === task.linkedHub.rowId) ||
+      r.code === task.docNo ||
+      (task.customerName && r.customer === task.customerName && r.status !== '审批完成' && r.status !== '已完成')
+  );
+
+  if (targetHub === 'priceApproval') {
+    if (matchIdx >= 0) {
+      list[matchIdx] = {
+        ...list[matchIdx],
+        status: '审批完成',
+        progress: 100,
+        marginRate: task.marginRate ?? list[matchIdx].marginRate,
+        extra: `终审通过${task.marginRate !== undefined ? ` · 毛利率 ${task.marginRate.toFixed(1)}%` : ''} · 已解锁签约门禁`,
+      };
+    } else {
+      list.unshift({
+        id: `pa-${Date.now()}`,
+        code: task.docNo,
+        title: task.title,
+        customer: task.customerName || '关联客户',
+        owner: task.initiator,
+        amount: task.summaryAmount,
+        marginRate: task.marginRate ?? 24.5,
+        status: '审批完成',
+        progress: 100,
+        date: today,
+        linkedProjectId: task.linkedProjectId,
+        extra: `终审通过${task.marginRate !== undefined ? ` · 毛利率 ${task.marginRate.toFixed(1)}%` : ''} · 已解锁签约门禁`,
+      });
+    }
+    nextHubData = { ...nextHubData, priceApproval: list };
+    nextEvents = prependLiveEvent(
+      nextEvents,
+      '审批',
+      `${task.customerName || task.title} 价格审批终审通过${task.summaryAmount ? ` · ¥${(task.summaryAmount / 10000).toFixed(1)}万` : ''}`,
+      'emerald'
+    );
+    notice = '价格审批单已回写「审批完成」，关联项目签约门禁已自动解锁';
+  } else if (targetHub === 'salesContracts') {
+    const amount = task.summaryAmount || (matchIdx >= 0 ? list[matchIdx].amount || 0 : 0);
+    let contractCode = task.docNo;
+    if (matchIdx >= 0) {
+      const existing = list[matchIdx];
+      contractCode = existing.code;
+      const received = existing.receivedAmount ?? Math.round(((existing.amount || 0) * (existing.progress || 0)) / 100);
+      const pct = existing.amount ? Math.min(100, Math.round((received / existing.amount) * 100)) : existing.progress || 15;
+      list[matchIdx] = {
+        ...existing,
+        status: pct >= 100 ? '已完成' : '进行中',
+        progress: Math.max(pct, 15),
+        extra: pct >= 100 ? '已全额核销' : '审批用印生效 · 待履约回款',
+      };
+    } else {
+      list.unshift({
+        id: `sc-${Date.now()}`,
+        code: task.docNo,
+        title: task.title,
+        customer: task.customerName || '签约客户',
+        owner: task.initiator,
+        amount,
+        receivedAmount: 0,
+        invoiceAmount: 0,
+        status: '进行中',
+        subGroup: '总览',
+        progress: 15,
+        date: today,
+        linkedProjectId: task.linkedProjectId,
+        extra: '审批用印生效 · 待首付回款',
+      });
+    }
+
+    // 自动联动生成项目交付任务（若尚未存在）
+    const deliveryList = [...(nextHubData.projectDelivery || [])];
+    const hasDelivery = deliveryList.some(
+      (d) => d.linkedContractCode === contractCode || (task.customerName && d.title.includes(task.title.slice(0, 6)))
+    );
+    if (!hasDelivery) {
+      deliveryList.unshift({
+        id: `pd-${Date.now()}`,
+        code: `JF-${today.replace(/-/g, '').slice(0, 6)}-${Math.floor(Math.random() * 700 + 200)}`,
+        title: `${task.title.replace(/销售合同|合同/g, '')}项目交付`,
+        customer: task.customerName || '签约客户',
+        owner: '赵建国',
+        amount,
+        status: '启动',
+        subGroup: '我司服务',
+        progress: 15,
+        date: today,
+        linkedProjectId: task.linkedProjectId,
+        linkedContractCode: contractCode,
+        deliveryChecks: [false, false, false, false],
+        extra: `由销售合同 ${contractCode} 终审自动派发交付`,
+      });
+    }
+    nextHubData = { ...nextHubData, salesContracts: list, projectDelivery: deliveryList };
+
+    // 同步推进关联销售项目进入「合同签约」
+    nextProjects = prev.projects.map((p) => {
+      if (
+        (task.linkedProjectId && p.id === task.linkedProjectId) ||
+        (task.customerName && p.customerName === task.customerName && p.stage !== '赢单交付')
+      ) {
+        return { ...p, stage: '合同签约', projectStatus: '签约', winStatus: '必签', lastFollowAt: today, stagnantDays: 0 };
+      }
+      return p;
+    });
+
+    // 同步增加客户累计合作额与合作次数
+    if (task.customerName && matchIdx < 0) {
+      nextCustomers = prev.customers.map((c) =>
+        c.name === task.customerName
+          ? { ...c, coopCount: c.coopCount + 1, totalAmount: (c.totalAmount || 0) + amount }
+          : c
+      );
+    }
+
+    nextEvents = prependLiveEvent(
+      nextEvents,
+      '签约',
+      `${task.customerName || task.title} 销售合同终审生效并自动派发交付 · ¥${(amount / 10000).toFixed(1)}万`,
+      'emerald'
+    );
+    notice = '销售合同已生效入账，同步更新项目阶段并自动生成项目交付单';
+  } else if (targetHub === 'purchaseContracts') {
+    if (matchIdx >= 0) {
+      list[matchIdx] = { ...list[matchIdx], status: '进行中', progress: Math.max(list[matchIdx].progress || 0, 50), extra: '审批通过 · 已下发供应商备货' };
+    } else {
+      list.unshift({
+        id: `pc-${Date.now()}`,
+        code: task.docNo,
+        title: task.title,
+        customer: task.customerName || '上游供应商',
+        owner: task.initiator,
+        amount: task.summaryAmount,
+        status: '进行中',
+        progress: 50,
+        date: today,
+        extra: '审批通过 · 已下发备货',
+      });
+    }
+    nextHubData = { ...nextHubData, purchaseContracts: list };
+    nextEvents = prependLiveEvent(nextEvents, '审批', `采购合同 ${task.docNo} 审批通过并进入备货`, 'sky');
+    notice = '采购合同台账已同步更新为「进行中」';
+  } else if (targetHub === 'loanContracts') {
+    if (matchIdx >= 0) {
+      list[matchIdx] = { ...list[matchIdx], status: '设备准备', progress: Math.max(list[matchIdx].progress || 0, 35), extra: '审批通过 · 仓库备货中' };
+    } else {
+      list.unshift({
+        id: `lc-${Date.now()}`,
+        code: task.docNo,
+        title: task.title,
+        customer: task.customerName || '借测客户',
+        owner: task.initiator,
+        amount: task.summaryAmount,
+        status: '设备准备',
+        progress: 35,
+        date: today,
+        linkedProjectId: task.linkedProjectId,
+        extra: '审批通过 · 仓库备货中',
+      });
+    }
+    nextHubData = { ...nextHubData, loanContracts: list };
+    if (task.linkedProjectId || task.customerName) {
+      nextProjects = prev.projects.map((p) =>
+        (task.linkedProjectId && p.id === task.linkedProjectId) || (task.customerName && p.customerName === task.customerName)
+          ? { ...p, loanStatus: '借测中' }
+          : p
+      );
+    }
+    nextEvents = prependLiveEvent(nextEvents, '审批', `借测申请 ${task.docNo} 过审，项目已标记为借测中`, 'indigo');
+    notice = '销售借测单已进入「设备准备」，关联项目借测状态已联动更新';
+  } else if (targetHub === 'projectDelivery') {
+    if (matchIdx >= 0) {
+      list[matchIdx] = { ...list[matchIdx], status: '执行', progress: Math.max(list[matchIdx].progress || 0, 40), extra: '交付派单已审批，现场实施中' };
+    } else {
+      list.unshift({
+        id: `pd-${Date.now()}`,
+        code: task.docNo,
+        title: task.title,
+        customer: task.customerName || '交付客户',
+        owner: task.initiator,
+        amount: task.summaryAmount,
+        status: '执行',
+        subGroup: '我司服务',
+        progress: 40,
+        date: today,
+        deliveryChecks: [true, false, false, false],
+        extra: '交付派单过审，开工确认已归档',
+      });
+    }
+    nextHubData = { ...nextHubData, projectDelivery: list };
+    nextEvents = prependLiveEvent(nextEvents, '交付', `${task.title} 交付派单审批通过，已转入现场执行`, 'sky');
+    notice = '项目交付总览已同步推进至「执行」';
+  } else if (targetHub === 'renewProject') {
+    if (matchIdx >= 0) {
+      list[matchIdx] = { ...list[matchIdx], status: '必签', progress: Math.max(list[matchIdx].progress || 0, 80), extra: '续费审批通过 · 待终签' };
+    } else {
+      list.unshift({
+        id: `rp-${Date.now()}`,
+        code: task.docNo,
+        title: task.title,
+        customer: task.customerName || '续费客户',
+        owner: task.initiator,
+        amount: task.summaryAmount,
+        status: '必签',
+        progress: 80,
+        date: today,
+        renewalChecks: [true, false],
+        extra: '续费立项审批通过',
+      });
+    }
+    nextHubData = { ...nextHubData, renewProject: list };
+    nextEvents = prependLiveEvent(nextEvents, '续费', `${task.customerName || task.title} 续费审批通过 · ¥${((task.summaryAmount || 0) / 10000).toFixed(1)}万`, 'sky');
+    notice = '续费项目总览已同步更新';
+  } else {
+    if (matchIdx >= 0) {
+      list[matchIdx] = { ...list[matchIdx], status: '执行', progress: Math.max(list[matchIdx].progress || 0, 50) };
+      nextHubData = { ...nextHubData, [targetHub]: list };
+    }
+    nextEvents = prependLiveEvent(nextEvents, '审批', `「${task.templateName}」${task.title} 终审通过`, 'sky');
+  }
+
+  return {
+    nextState: {
+      ...prev,
+      hubData: nextHubData,
+      projects: nextProjects,
+      customers: nextCustomers,
+      liveEvents: nextEvents,
+    },
+    notice,
+  };
+}
+
 interface OAStoreValue {
   user: UserProfile | null;
   watermarkEnabled: boolean;
@@ -137,12 +498,16 @@ interface OAStoreValue {
   onboardingOpen: boolean;
   activeTaskModal: WorkflowTaskItem | null;
   startTemplateModal: WorkflowTemplate | null;
+  startWorkflowPreset: StartWorkflowPreset | null;
   toasts: ToastMessage[];
   tasks: WorkflowTaskItem[];
   delegations: WorkflowDelegation[];
   customers: CustomerRecord[];
   channels: ChannelPartnerRecord[];
   projects: ProjectRecord[];
+  leads: LeadItem[];
+  hubData: Record<OverviewHubType, HubRow[]>;
+  liveEvents: LiveActivityEvent[];
   articles: InfoArticle[];
   dailyReports: DailyReportRow[];
   genericData: Record<string, GenericRow[]>;
@@ -160,7 +525,7 @@ interface OAStoreValue {
   setCommandOpen: (v: boolean) => void;
   setOnboardingOpen: (v: boolean) => void;
   openTaskDetail: (task: WorkflowTaskItem | null) => void;
-  openStartWorkflow: (template: WorkflowTemplate | null) => void;
+  openStartWorkflow: (template: WorkflowTemplate | null, preset?: StartWorkflowPreset | null) => void;
   pushToast: (text: string, type?: ToastMessage['type']) => void;
   dismissToast: (id: string) => void;
   resetDemoData: () => void;
@@ -173,6 +538,7 @@ interface OAStoreValue {
     transferTo?: string,
     rejectNodeName?: string
   ) => void;
+  forceCompleteWorkflow: (taskId: string, comment?: string) => void;
   batchApproveTasks: (taskIds: string[], action: '同意' | '转办', transferTo?: string) => void;
   addSignTask: (taskId: string, signer: string, comment: string) => void;
   urgeTask: (taskId: string) => void;
@@ -184,10 +550,47 @@ interface OAStoreValue {
     title: string;
     customerName?: string;
     amount?: number;
+    linkedProjectId?: string;
+    marginRate?: number;
+    items?: EquipmentLineItem[];
     remark: string;
   }) => void;
   addDelegation: (item: Omit<WorkflowDelegation, 'id'>) => void;
   deleteDelegation: (id: string) => void;
+
+  // Lead mutations (persisted in store)
+  addLead: (customer: string, source: string, note?: string) => void;
+  claimLead: (id: string) => void;
+  commentLead: (id: string, comment: string) => void;
+  convertLeadToProject: (
+    leadId: string,
+    payload: {
+      projectName: string;
+      brand: ProjectRecord['brand'];
+      expectedAmount: number;
+    }
+  ) => void;
+
+  // Project mutations & 7-step stage gate
+  addProject: (project: Omit<ProjectRecord, 'id' | 'code'>) => void;
+  updateProject: (id: string, patch: Partial<ProjectRecord>) => void;
+  updateProjectStrategy: (id: string, strategyPlan: string) => void;
+  advanceProjectStage: (projectId: string, nextStage: ProjectRecord['stage']) => StageGateResult;
+  isProjectPriceApproved: (projectId: string) => boolean;
+
+  // Hub mutations (persisted across routes + real gates + financial write-back)
+  updateHubRow: (hub: OverviewHubType, rowId: string, patch: Partial<HubRow>) => void;
+  advanceHubStage: (hub: OverviewHubType, rowId: string, linearStages: string[]) => boolean;
+  toggleDeliveryCheck: (rowId: string, index: number) => void;
+  toggleRenewalCheck: (rowId: string, index: number) => void;
+  confirmRenewalWin: (rowId: string) => boolean;
+  recordContractPayment: (contractId: string, payAmount: number, remark?: string) => boolean;
+  convertOpToLead: (opRowId: string) => void;
+  advanceRealtimeProgress: (
+    sourceType: 'project' | 'delivery' | 'contract' | 'channel',
+    sourceId: string,
+    delta: number
+  ) => void;
 
   // Channel mutations
   addChannel: (channel: Omit<ChannelPartnerRecord, 'id' | 'code' | 'followLogs'>) => void;
@@ -195,13 +598,10 @@ interface OAStoreValue {
   handoverChannels: (ids: string[], newOwner: string) => void;
   addChannelFollowUp: (id: string, content: string) => void;
 
-  // Business mutations
+  // Customer / Info / Daily Report / Generic mutations
   addCustomer: (customer: Omit<CustomerRecord, 'id'>) => void;
   updateCustomer: (id: string, patch: Partial<CustomerRecord>) => void;
   deleteCustomers: (ids: string[]) => void;
-  addProject: (project: Omit<ProjectRecord, 'id' | 'code'>) => void;
-  updateProject: (id: string, patch: Partial<ProjectRecord>) => void;
-  updateProjectStrategy: (id: string, strategyPlan: string) => void;
   addArticle: (article: Omit<InfoArticle, 'id' | 'views'>) => void;
   markArticleRead: (id: string) => void;
   addDailyReport: (row: Omit<DailyReportRow, 'id' | 'code'>) => void;
@@ -222,16 +622,16 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [activeTaskModal, setActiveTaskModal] = useState<WorkflowTaskItem | null>(null);
   const [startTemplateModal, setStartTemplateModal] = useState<WorkflowTemplate | null>(null);
+  const [startWorkflowPreset, setStartWorkflowPreset] = useState<StartWorkflowPreset | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
 
-  // 节流异步持久化，避免高频点击阻塞主线程，捕获存储配额异常
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       } catch {
-        // 配额满时静默降级至内存态，不中断当前会话
+        // 存储配额满时静默降级至内存态
       }
     }, 260);
     return () => window.clearTimeout(timer);
@@ -268,9 +668,17 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const handle = window.setTimeout(() => {
       toastTimersRef.current.delete(id);
       setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3200);
+    }, 3600);
     toastTimersRef.current.set(id, handle);
   }, []);
+
+  const openStartWorkflow = useCallback(
+    (template: WorkflowTemplate | null, preset?: StartWorkflowPreset | null) => {
+      setStartTemplateModal(template);
+      setStartWorkflowPreset(template ? preset || null : null);
+    },
+    []
+  );
 
   const login = useCallback(
     (username: string, password: string): boolean => {
@@ -356,73 +764,200 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return;
       }
 
-      setState((prev) => ({
-        ...prev,
-        tasks: prev.tasks.map((task) => {
-          if (task.id !== taskId) return task;
-          const nextLogs = [
-            ...task.logs,
-            {
-              id: `log-${Date.now()}`,
-              nodeName: task.currentNode,
-              operator: prev.user?.name || '向望俊',
-              department: prev.user?.department || '总经办',
-              action,
-              comment:
-                comment.trim() ||
-                (action === '同意'
-                  ? '同意，按流程进入下一环节。'
-                  : action === '驳回'
-                  ? `已退回至「${rejectNodeName || '发起节点'}」，请核实后重新提报。`
-                  : `转交 ${transferTo || '周明辉'} 继续处理。`),
-              timestamp: ts,
-            },
-          ];
+      let feedbackMsg = '';
+      let feedbackType: ToastMessage['type'] = action === '驳回' ? 'warning' : 'success';
 
-          if (action === '转办') {
-            return {
-              ...task,
-              assignee: transferTo || '周明辉',
-              source: '系统转办',
-              logs: nextLogs,
-            };
-          }
+      setState((prev) => {
+        const target = prev.tasks.find((t) => t.id === taskId);
+        if (!target) return prev;
 
-          const nextNodes = task.nodes.map((node, idx, arr) => {
-            if (action === '驳回' && rejectNodeName && node.label === rejectNodeName) {
-              return { ...node, status: 'active' as const };
+        const nextLogs = [
+          ...target.logs,
+          {
+            id: `log-${Date.now()}`,
+            nodeName: target.currentNode,
+            operator: prev.user?.name || '向望俊',
+            department: prev.user?.department || '总经办',
+            action,
+            comment:
+              comment.trim() ||
+              (action === '同意'
+                ? '同意，已核验条款与毛利，准予推进。'
+                : action === '驳回'
+                ? `已退回至「${rejectNodeName || '发起节点'}」，请补充核实后重新提报。`
+                : `转交 ${transferTo || '周明辉'} 继续办理。`),
+            timestamp: ts,
+          },
+        ];
+
+        if (action === '转办') {
+          feedbackMsg = `已成功转办给 ${transferTo || '周明辉'}`;
+          return {
+            ...prev,
+            tasks: prev.tasks.map((t) =>
+              t.id === taskId
+                ? { ...t, assignee: transferTo || '周明辉', source: '系统转办', logs: nextLogs }
+                : t
+            ),
+          };
+        }
+
+        if (action === '驳回') {
+          const targetIdx = rejectNodeName
+            ? target.nodes.findIndex((n) => n.label === rejectNodeName)
+            : -1;
+          const nextNodes = target.nodes.map((node, idx) => {
+            if (targetIdx >= 0) {
+              if (idx < targetIdx) return { ...node, status: 'done' as const };
+              if (idx === targetIdx) return { ...node, status: 'active' as const };
+              return { ...node, status: 'pending' as const };
             }
-            if (node.status === 'active') {
-              return { ...node, status: action === '同意' ? ('done' as const) : ('error' as const), completedAt: ts };
-            }
-            if (action === '同意' && idx > 0 && arr[idx - 1].status === 'active') {
-              return { ...node, status: 'active' as const };
-            }
+            if (node.status === 'active') return { ...node, status: 'error' as const, completedAt: ts };
             return node;
           });
 
-          return {
-            ...task,
-            currentNode: action === '驳回' && rejectNodeName ? rejectNodeName : task.currentNode,
-            result: action,
+          const updatedTask: WorkflowTaskItem = {
+            ...target,
+            currentNode: rejectNodeName || target.currentNode,
+            result: '驳回',
             handledAt: ts,
-            workflowStatus: action === '驳回' && !rejectNodeName ? '已作废' : '进行中',
+            workflowStatus: rejectNodeName ? '进行中' : '已作废',
             taskState: '已完成',
             nodes: nextNodes,
             logs: nextLogs,
           };
-        }),
-      }));
+
+          // 若为价格审批被退回，同步将价格审批台账置为草稿避免误放行
+          let nextHubData = prev.hubData;
+          if (target.templateName.includes('价格审批')) {
+            nextHubData = {
+              ...prev.hubData,
+              priceApproval: prev.hubData.priceApproval.map((r) =>
+                r.code === target.docNo || (target.linkedHub?.rowId && r.id === target.linkedHub.rowId)
+                  ? { ...r, status: '审批草稿', extra: `已退回至「${rejectNodeName || '发起节点'}」修订` }
+                  : r
+              ),
+            };
+          }
+
+          feedbackMsg = `已退回至「${rejectNodeName || '发起节点'}」并同步更新关联单据`;
+          return {
+            ...prev,
+            hubData: nextHubData,
+            tasks: prev.tasks.map((t) => (t.id === taskId ? updatedTask : t)),
+          };
+        }
+
+        // action === '同意'
+        const activeIdx = target.nodes.findIndex((n) => n.status === 'active');
+        const nextIdx = activeIdx >= 0 ? activeIdx + 1 : -1;
+        const nextNode = nextIdx >= 0 && nextIdx < target.nodes.length ? target.nodes[nextIdx] : null;
+        const isTerminalNext =
+          !nextNode ||
+          nextIdx === target.nodes.length - 1 ||
+          nextNode.role === '系统' ||
+          nextNode.label.includes('结束') ||
+          nextNode.label.includes('归档');
+        // 管理员或业务总监具备终审放行权限；普通角色流转至下一节点
+        const canExecutiveFinish =
+          isTerminalNext || prev.user?.isAdmin || prev.user?.personaId === 'director';
+
+        let updatedTask: WorkflowTaskItem;
+        if (canExecutiveFinish) {
+          const completedNodes = target.nodes.map((node) => ({
+            ...node,
+            status: 'done' as const,
+            completedAt: node.completedAt || ts,
+          }));
+          updatedTask = {
+            ...target,
+            currentNode: '已归档完成',
+            result: '同意',
+            handledAt: ts,
+            workflowStatus: '已完成',
+            taskState: '已完成',
+            nodes: completedNodes,
+            logs: nextLogs,
+          };
+          const intermediateState: PersistedState = {
+            ...prev,
+            tasks: prev.tasks.map((t) => (t.id === taskId ? updatedTask : t)),
+          };
+          const { nextState, notice } = applyWorkflowWriteBack(intermediateState, updatedTask);
+          feedbackMsg = notice || '流程已终审归档，关联业务状态已自动同步';
+          return nextState;
+        }
+
+        // 中间节点正常流转
+        const nextNodes = target.nodes.map((node, idx) => {
+          if (idx === activeIdx) return { ...node, status: 'done' as const, completedAt: ts };
+          if (idx === nextIdx) return { ...node, status: 'active' as const };
+          return node;
+        });
+        updatedTask = {
+          ...target,
+          currentNode: nextNode?.label || target.currentNode,
+          assignee: nextNode?.assignee || target.assignee,
+          result: '同意',
+          handledAt: ts,
+          workflowStatus: '进行中',
+          taskState: '已完成',
+          nodes: nextNodes,
+          logs: nextLogs,
+        };
+        feedbackMsg = `节点已同意，流转至下一节点「${updatedTask.currentNode}」（${updatedTask.assignee}）`;
+        return {
+          ...prev,
+          tasks: prev.tasks.map((t) => (t.id === taskId ? updatedTask : t)),
+        };
+      });
 
       setActiveTaskModal(null);
-      pushToast(
-        action === '同意'
-          ? '审批已通过，已自动流转至下一节点'
-          : action === '驳回'
-          ? `已退回至「${rejectNodeName || '发起节点'}」并通知相关人员`
-          : `已成功转办给 ${transferTo || '周明辉'}`,
-        action === '驳回' ? 'warning' : 'success'
-      );
+      if (feedbackMsg) {
+        pushToast(feedbackMsg, feedbackType);
+      }
+    },
+    [pushToast]
+  );
+
+  const forceCompleteWorkflow = useCallback(
+    (taskId: string, comment = '管理终审放行，归档生效。') => {
+      const ts = getNowMinuteStr();
+      let noticeText = '已完成终审归档并同步关联单据';
+      setState((prev) => {
+        const target = prev.tasks.find((t) => t.id === taskId);
+        if (!target || target.workflowStatus === '已完成') return prev;
+        const updatedTask: WorkflowTaskItem = {
+          ...target,
+          currentNode: '已归档完成',
+          result: '同意',
+          handledAt: ts,
+          workflowStatus: '已完成',
+          taskState: '已完成',
+          nodes: target.nodes.map((n) => ({ ...n, status: 'done' as const, completedAt: n.completedAt || ts })),
+          logs: [
+            ...target.logs,
+            {
+              id: `log-fin-${Date.now()}`,
+              nodeName: target.currentNode,
+              operator: prev.user?.name || '向望俊',
+              department: prev.user?.department || '总经办',
+              action: '同意',
+              comment,
+              timestamp: ts,
+            },
+          ],
+        };
+        const base: PersistedState = {
+          ...prev,
+          tasks: prev.tasks.map((t) => (t.id === taskId ? updatedTask : t)),
+        };
+        const res = applyWorkflowWriteBack(base, updatedTask);
+        if (res.notice) noticeText = res.notice;
+        return res.nextState;
+      });
+      setActiveTaskModal(null);
+      pushToast(noticeText, 'success');
     },
     [pushToast]
   );
@@ -431,9 +966,9 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (taskIds: string[], action: '同意' | '转办', transferTo?: string) => {
       if (!taskIds.length) return;
       const ts = getNowMinuteStr();
-      setState((prev) => ({
-        ...prev,
-        tasks: prev.tasks.map((task) => {
+      setState((prev) => {
+        let working = { ...prev };
+        working.tasks = prev.tasks.map((task) => {
           if (!taskIds.includes(task.id)) return task;
           const entry = {
             id: `log-batch-${Date.now()}-${task.id}`,
@@ -443,7 +978,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
             action: action === '同意' ? ('批量同意' as const) : ('转办' as const),
             comment:
               action === '同意'
-                ? '批量审批同意，按既定流程推进。'
+                ? '批量审批终审同意，业务台账同步归档。'
                 : `批量转办至 ${transferTo || '周明辉'} 办理。`,
             timestamp: ts,
           };
@@ -452,16 +987,27 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }
           return {
             ...task,
+            currentNode: '已归档完成',
             result: '同意',
             handledAt: ts,
+            workflowStatus: '已完成',
             taskState: '已完成',
+            nodes: task.nodes.map((n) => ({ ...n, status: 'done' as const, completedAt: n.completedAt || ts })),
             logs: [...task.logs, entry],
           };
-        }),
-      }));
+        });
+
+        if (action === '同意') {
+          const completed = working.tasks.filter((t) => taskIds.includes(t.id) && t.workflowStatus === '已完成');
+          for (const task of completed) {
+            working = applyWorkflowWriteBack(working, task).nextState;
+          }
+        }
+        return working;
+      });
       pushToast(
         action === '同意'
-          ? `已批量审批通过 ${taskIds.length} 条待办`
+          ? `已批量终审通过 ${taskIds.length} 条待办并自动回写业务台账`
           : `已批量转办 ${taskIds.length} 条待办给 ${transferTo || '周明辉'}`,
         'success'
       );
@@ -614,49 +1160,110 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       title: string;
       customerName?: string;
       amount?: number;
+      linkedProjectId?: string;
+      marginRate?: number;
+      items?: EquipmentLineItem[];
       remark: string;
     }) => {
-      const now = new Date();
-      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
-      const ts = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-        now.getDate()
-      ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
-        now.getMinutes()
-      ).padStart(2, '0')}`;
+      const today = getTodayStr();
+      const stamp = today.slice(0, 7).replace('-', '');
+      const ts = getNowMinuteStr();
       const seq = String(Math.floor(Math.random() * 900) + 100);
+      const docNo = `${payload.template.code.slice(3, 7).toUpperCase()}-${stamp}-0${seq}`;
+      const me = state.user?.name || '向望俊';
+      const targetHub = mapTemplateToHub(payload.template.code, payload.template.name);
+      const linkedRowId = targetHub ? `${targetHub}-${Date.now()}` : undefined;
+
+      const items = payload.items && payload.items.length > 0 ? payload.items : undefined;
+      const computedAmount =
+        items && items.length > 0
+          ? items.reduce((s, it) => s + it.qty * it.unitPrice, 0)
+          : payload.amount;
+
       const newTask: WorkflowTaskItem = {
         id: `wf-new-${Date.now()}`,
         instanceId: `INS-${stamp}-${seq}`,
-        docNo: `${payload.template.code.slice(3, 7).toUpperCase()}-${stamp}-0${seq}`,
+        docNo,
         title: payload.title,
         templateName: payload.template.name,
         category: payload.template.category,
         currentNode: '部门/商务审核',
         stayDuration: '刚刚发起',
         isOverdue: false,
-        dueDate: '2026-12-25 18:00',
-        initiator: state.user?.name || '向望俊',
+        dueDate: `${today} 18:00`,
+        initiator: me,
         initiatorOrg: state.user?.department || '总经办',
-        assignee: state.user?.name || '向望俊',
+        assignee: me,
         source: '正常流转',
         receivedAt: ts,
         result: '待处理',
         workflowStatus: '进行中',
         taskState: '处理中',
         isMyInitiated: true,
-        summaryAmount: payload.amount,
+        summaryAmount: computedAmount,
         customerName: payload.customerName,
+        linkedProjectId: payload.linkedProjectId,
+        linkedHub: targetHub && linkedRowId ? { hub: targetHub, rowId: linkedRowId } : undefined,
+        marginRate: payload.marginRate,
+        contractDetails:
+          items && items.length > 0
+            ? {
+                salesType: '新购扩容',
+                contractType: payload.template.name,
+                projectType: '自产',
+                projectName: payload.title,
+                customerName: payload.customerName || '关联客户',
+                contactName: '信息部负责人',
+                contactPhone: '13800138000',
+                specialPrice: payload.marginRate !== undefined && payload.marginRate < 22 ? '是（特价报备）' : '标准目录价',
+                discountRate: payload.marginRate !== undefined ? `毛利 ${payload.marginRate.toFixed(1)}%` : '标准折扣',
+                salesAmount: computedAmount || 0,
+                hasCreditTerm: '有账期',
+                paymentCycle: '3-6-1（预付30% / 到货60% / 质保10%）',
+                signDate: today,
+                serviceType: '原厂+我司联合服务（3年）',
+                needVendorApproval: '是',
+                customContractNo: docNo,
+                needPurchase: '是',
+                needOutbound: '是',
+                needInvoice: '专票（13%设备 + 6%服务）',
+                businessOwner: '林婉晴',
+                salesOwner: me,
+                preSalesOwner: '李嘉豪',
+                operationOwner: '吴思琪',
+                purchaseOwner: '张敏',
+                serviceEndDate: `${Number(today.slice(0, 4)) + 3}${today.slice(4)}`,
+                downPayment: Math.round((computedAmount || 0) * 0.3),
+                balancePayment: Math.round((computedAmount || 0) * 0.7),
+                balanceDueDate: today,
+                receivedAmount: 0,
+                unreceivedAmount: computedAmount || 0,
+                overdueDays: 0,
+                contractRemark: payload.remark || '通过标准产品设备算价子表自动生成单据明细。',
+                approvalRemark:
+                  payload.marginRate !== undefined
+                    ? `系统测算综合毛利率 ${payload.marginRate.toFixed(1)}%${payload.marginRate < 18 ? '（低于 18% 红线，请重点复核）' : '（符合毛利红线）'}`
+                    : '按流程节点核验审批。',
+                items,
+                paymentPlan: [
+                  { stage: '合同预付款（30%）', ratio: '30%', amount: Math.round((computedAmount || 0) * 0.3), dueDate: today, status: '待核销' },
+                  { stage: '到货初验款（60%）', ratio: '60%', amount: Math.round((computedAmount || 0) * 0.6), dueDate: today, status: '未到期' },
+                  { stage: '质保尾款（10%）', ratio: '10%', amount: Math.round((computedAmount || 0) * 0.1), dueDate: today, status: '未到期' },
+                ],
+                attachments: [{ name: `${docNo}_设备配置报价清单.xlsx`, size: '148 KB', uploadedAt: today }],
+              }
+            : undefined,
         nodes: [
           { id: 'n-1', label: '开始', role: '系统', status: 'done', completedAt: ts },
-          { id: 'n-2', label: '提交申请', role: '发起人', assignee: state.user?.name || '向望俊', status: 'done', completedAt: ts },
-          { id: 'n-3', label: '部门/商务审核', role: '审批节点', assignee: '向望俊, 周明辉', status: 'active' },
+          { id: 'n-2', label: '提交申请', role: '发起人', assignee: me, status: 'done', completedAt: ts },
+          { id: 'n-3', label: '部门/商务审核', role: '审批节点', assignee: `${me}, 周明辉`, status: 'active' },
           { id: 'n-4', label: '归档结束', role: '系统', status: 'pending' },
         ],
         logs: [
           {
             id: `log-${Date.now()}`,
             nodeName: '提交申请',
-            operator: state.user?.name || '向望俊',
+            operator: me,
             department: state.user?.department || '总经办',
             action: '发起申请',
             comment: payload.remark || '新建业务流程审批单，请相关负责人及时处理。',
@@ -665,9 +1272,68 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ],
       };
 
-      setState((prev) => ({ ...prev, tasks: [newTask, ...prev.tasks] }));
+      setState((prev) => {
+        let nextHubData = prev.hubData;
+        if (targetHub && linkedRowId) {
+          const initialStatusMap: Record<OverviewHubType, string> = {
+            priceApproval: '审批中',
+            salesContracts: '未启动',
+            purchaseContracts: '草稿',
+            loanContracts: '待执行',
+            projectTest: '启动',
+            projectDelivery: '启动',
+            serviceManage: '启动',
+            renewProject: '可控',
+            customerOp: '机会分析',
+            productOp: '待挖掘',
+          };
+          const newHubRow: HubRow = {
+            id: linkedRowId,
+            code: docNo,
+            title: payload.title,
+            customer: payload.customerName || '内部关联事项',
+            owner: me,
+            amount: computedAmount,
+            receivedAmount: targetHub === 'salesContracts' ? 0 : undefined,
+            invoiceAmount: targetHub === 'salesContracts' ? 0 : undefined,
+            marginRate: payload.marginRate,
+            status: initialStatusMap[targetHub],
+            subGroup: targetHub === 'salesContracts' ? '总览' : targetHub === 'projectDelivery' ? '我司服务' : undefined,
+            progress: targetHub === 'priceApproval' ? 50 : 10,
+            date: today,
+            linkedProjectId: payload.linkedProjectId,
+            deliveryChecks: targetHub === 'projectDelivery' ? [false, false, false, false] : undefined,
+            renewalChecks: targetHub === 'renewProject' ? [false, false] : undefined,
+            extra:
+              payload.marginRate !== undefined
+                ? `审批中 · 毛利率 ${payload.marginRate.toFixed(1)}%`
+                : `关联审批单 ${docNo} 待审核`,
+          };
+          nextHubData = {
+            ...prev.hubData,
+            [targetHub]: [newHubRow, ...(prev.hubData[targetHub] || [])],
+          };
+        }
+
+        return {
+          ...prev,
+          tasks: [newTask, ...prev.tasks],
+          hubData: nextHubData,
+          liveEvents: prependLiveEvent(
+            prev.liveEvents,
+            '审批',
+            `${me} 发起「${payload.template.name}」${payload.title}${computedAmount ? ` · ¥${(computedAmount / 10000).toFixed(1)}万` : ''}`,
+            'sky'
+          ),
+        };
+      });
+
       setStartTemplateModal(null);
-      pushToast(`已成功发起「${payload.template.name}」，单据号 ${newTask.docNo}`, 'success');
+      setStartWorkflowPreset(null);
+      pushToast(
+        `已发起「${payload.template.name}」(${docNo})${targetHub ? '，已同步写入对应业务台账' : ''}`,
+        'success'
+      );
     },
     [pushToast, state.user]
   );
@@ -694,6 +1360,702 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [pushToast]
   );
 
+  // ================= 线索生命周期（持久化 + 自动立项联动） =================
+  const addLead = useCallback(
+    (customer: string, source: string, note?: string) => {
+      const today = getTodayStr();
+      const code = `XS-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 800 + 185)}`;
+      const item: LeadItem = {
+        id: `ld-${Date.now()}`,
+        code,
+        customer: customer.trim(),
+        source,
+        status: '待认领',
+        owner: '-',
+        salesOwner: '-',
+        createdAt: today,
+        claimedAt: '-',
+        comments: note?.trim() ? [note.trim()] : [],
+      };
+      setState((prev) => ({ ...prev, leads: [item, ...prev.leads] }));
+      pushToast(`已新增线索 ${code}`, 'success');
+    },
+    [pushToast]
+  );
+
+  const claimLead = useCallback(
+    (id: string) => {
+      const me = state.user?.name || '向望俊';
+      const today = getTodayStr();
+      setState((prev) => ({
+        ...prev,
+        leads: prev.leads.map((l) =>
+          l.id === id ? { ...l, status: '跟进中', owner: me, salesOwner: me, claimedAt: today } : l
+        ),
+      }));
+      pushToast('已认领线索，进入跟进中', 'success');
+    },
+    [pushToast, state.user]
+  );
+
+  const commentLead = useCallback((id: string, comment: string) => {
+    if (!comment.trim()) return;
+    setState((prev) => {
+      const me = prev.user?.name || '向望俊';
+      const entry = `${me}（${getTodayStr()}）：${comment.trim()}`;
+      return {
+        ...prev,
+        leads: prev.leads.map((l) => (l.id === id ? { ...l, comments: [...l.comments, entry] } : l)),
+      };
+    });
+  }, []);
+
+  const convertLeadToProject = useCallback(
+    (
+      leadId: string,
+      payload: {
+        projectName: string;
+        brand: ProjectRecord['brand'];
+        expectedAmount: number;
+      }
+    ) => {
+      const today = getTodayStr();
+      const code = `PRJ-${today.slice(0, 4)}-0${Math.floor(Math.random() * 700 + 260)}`;
+      setState((prev) => {
+        const lead = prev.leads.find((l) => l.id === leadId);
+        if (!lead) return prev;
+        const owner = lead.owner !== '-' ? lead.owner : prev.user?.name || '向望俊';
+        const newProject: ProjectRecord = {
+          id: `prj-${Date.now()}`,
+          code,
+          name: payload.projectName.trim(),
+          customerName: lead.customer,
+          brand: payload.brand,
+          winStatus: '可控',
+          projectStatus: '跟单中',
+          riskType: '无风险',
+          projectType: '自产',
+          followMode: '主导项目',
+          expectedSignDate: `${Number(today.slice(0, 4)) + 1}-03-30`,
+          expectedAmount: payload.expectedAmount || 500000,
+          salesOwner: owner,
+          preSalesOwner: '李嘉豪',
+          stage: '需求挖掘',
+          loanStatus: '无借测',
+          source: lead.source,
+          driver: '线索转化',
+          followCount: 1,
+          lastFollowAt: today,
+          stagnantDays: 0,
+          strategyPlan: lead.comments[0] || '由线索转化立项，安排首次需求调研与架构梳理。',
+        };
+
+        const existingCus = prev.customers.find((c) => c.name === lead.customer);
+        const nextCustomers = existingCus
+          ? prev.customers.map((c) =>
+              c.id === existingCus.id ? { ...c, projectCount: c.projectCount + 1, lastVisitAt: today } : c
+            )
+          : [
+              {
+                id: `cus-${Date.now()}`,
+                name: lead.customer,
+                tier: '潜力客户' as const,
+                industry1: '高新技术',
+                industry2: '政企客户',
+                salesOwner: owner,
+                projectOwner: owner,
+                preSalesOwner: '李嘉豪',
+                afterSalesOwner: '赵建国',
+                operationOwner: '吴思琪',
+                coopCount: 0,
+                visitCount: 1,
+                deliveryCount: 0,
+                operationStatus: '经营中' as const,
+                satisfaction: 4.8,
+                isListed: '否' as const,
+                lastVisitAt: today,
+                projectCount: 1,
+                source: lead.source,
+                address: '深圳市南山区高新科技园',
+                totalAmount: 0,
+              },
+              ...prev.customers,
+            ];
+
+        return {
+          ...prev,
+          leads: prev.leads.map((l) =>
+            l.id === leadId ? { ...l, status: '已转项目', linkedProjectCode: code } : l
+          ),
+          projects: [newProject, ...prev.projects],
+          customers: nextCustomers,
+          liveEvents: prependLiveEvent(
+            prev.liveEvents,
+            '立项',
+            `${lead.customer} 线索转立项「${newProject.name}」· 预签 ¥${(newProject.expectedAmount / 10000).toFixed(1)}万`,
+            'indigo'
+          ),
+        };
+      });
+      pushToast(`已转立项 ${code}，同步写入项目看板与实时进度报表`, 'success');
+    },
+    [pushToast]
+  );
+
+  // ================= 销售项目 7 步法阶段门禁 =================
+  const isProjectPriceApproved = useCallback(
+    (projectId: string): boolean => {
+      const project = state.projects.find((p) => p.id === projectId);
+      if (!project) return false;
+      return checkProjectPriceApproved(project, state.hubData, state.tasks);
+    },
+    [state.projects, state.hubData, state.tasks]
+  );
+
+  const advanceProjectStage = useCallback(
+    (projectId: string, nextStage: ProjectRecord['stage']): StageGateResult => {
+      const project = state.projects.find((p) => p.id === projectId);
+      if (!project) return { ok: false };
+
+      const curIdx = PROJECT_STAGE_ORDER.indexOf(project.stage);
+      const nextIdx = PROJECT_STAGE_ORDER.indexOf(nextStage);
+      if (nextIdx <= curIdx) {
+        setState((prev) => ({
+          ...prev,
+          projects: prev.projects.map((p) =>
+            p.id === projectId ? { ...p, stage: nextStage, lastFollowAt: getTodayStr() } : p
+          ),
+        }));
+        pushToast(`项目阶段已调整为「${nextStage}」`, 'info');
+        return { ok: true };
+      }
+
+      // 门禁 1：进入「方案评估」及之后必须具备预签金额与推进策略计划
+      if (nextIdx >= 2 && (!project.strategyPlan?.trim() || project.expectedAmount <= 0)) {
+        const msg = '阶段门禁拦截：进入「方案评估」及后续阶段前，请先完善项目推进策略计划与预签金额！';
+        pushToast(msg, 'warning');
+        return { ok: false, reason: 'NEED_STRATEGY', message: msg };
+      }
+
+      // 门禁 2：进入「合同签约」或「赢单交付」必须先通过「项目价格审批」
+      if (nextIdx >= 5 && !checkProjectPriceApproved(project, state.hubData, state.tasks)) {
+        const msg = '签约门禁拦截：该项目尚未完成「项目价格审批」，请先发起并通过价格审批后再推进签约！';
+        pushToast(msg, 'warning');
+        return { ok: false, reason: 'NEED_PRICE_APPROVAL', message: msg };
+      }
+
+      const today = getTodayStr();
+      setState((prev) => {
+        let nextHubData = { ...prev.hubData };
+        let nextEvents = prev.liveEvents;
+        let nextCustomers = prev.customers;
+
+        const nextProjects = prev.projects.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                stage: nextStage,
+                projectStatus: nextIdx >= 5 ? ('签约' as const) : p.projectStatus,
+                winStatus: nextIdx >= 5 ? ('必签' as const) : p.winStatus,
+                lastFollowAt: today,
+                stagnantDays: 0,
+              }
+            : p
+        );
+
+        if (nextStage === '合同签约') {
+          const contracts = [...(nextHubData.salesContracts || [])];
+          const exists = contracts.some(
+            (c) => c.linkedProjectId === projectId || (c.customer === project.customerName && c.title.includes(project.name.slice(0, 6)))
+          );
+          if (!exists) {
+            const cCode = `XSHT-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 210)}`;
+            contracts.unshift({
+              id: `sc-${Date.now()}`,
+              code: cCode,
+              title: `${project.name}销售合同`,
+              customer: project.customerName,
+              owner: project.salesOwner,
+              amount: project.expectedAmount,
+              receivedAmount: 0,
+              invoiceAmount: 0,
+              status: '进行中',
+              subGroup: '总览',
+              progress: 10,
+              date: today,
+              linkedProjectId: projectId,
+              extra: '由项目签约门禁自动生成 · 待首付核销',
+            });
+            nextHubData = { ...nextHubData, salesContracts: contracts };
+            nextEvents = prependLiveEvent(
+              nextEvents,
+              '签约',
+              `${project.customerName}「${project.name}」进入合同签约 · ¥${(project.expectedAmount / 10000).toFixed(1)}万`,
+              'emerald'
+            );
+          }
+        } else if (nextStage === '赢单交付') {
+          const deliveries = [...(nextHubData.projectDelivery || [])];
+          const exists = deliveries.some(
+            (d) => d.linkedProjectId === projectId || d.title.includes(project.name.slice(0, 6))
+          );
+          if (!exists) {
+            deliveries.unshift({
+              id: `pd-${Date.now()}`,
+              code: `JF-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 210)}`,
+              title: `${project.name}实施交付`,
+              customer: project.customerName,
+              owner: '赵建国',
+              amount: project.expectedAmount,
+              status: '启动',
+              subGroup: '我司服务',
+              progress: 20,
+              date: today,
+              linkedProjectId: projectId,
+              deliveryChecks: [true, false, false, false],
+              extra: '已转入赢单交付阶段，开工确认已建立',
+            });
+            nextHubData = { ...nextHubData, projectDelivery: deliveries };
+          }
+          nextCustomers = prev.customers.map((c) =>
+            c.name === project.customerName
+              ? { ...c, coopCount: c.coopCount + 1, totalAmount: (c.totalAmount || 0) + project.expectedAmount }
+              : c
+          );
+          nextEvents = prependLiveEvent(
+            nextEvents,
+            '交付',
+            `${project.customerName}「${project.name}」赢单转交付，已自动创建实施交付任务`,
+            'emerald'
+          );
+        }
+
+        return {
+          ...prev,
+          projects: nextProjects,
+          hubData: nextHubData,
+          customers: nextCustomers,
+          liveEvents: nextEvents,
+        };
+      });
+
+      pushToast(
+        nextStage === '合同签约'
+          ? '价格门禁校验通过！已进入「合同签约」并自动生成销售合同台账'
+          : nextStage === '赢单交付'
+          ? '已进入「赢单交付」并自动派发项目交付任务'
+          : `项目已推进至「${nextStage}」`,
+        'success'
+      );
+      return { ok: true };
+    },
+    [pushToast, state.projects, state.hubData, state.tasks]
+  );
+
+  // ================= 总览业务台账（持久化 + 验收门禁 + 回款核销联动） =================
+  const updateHubRow = useCallback(
+    (hub: OverviewHubType, rowId: string, patch: Partial<HubRow>) => {
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          [hub]: (prev.hubData[hub] || []).map((r) => (r.id === rowId ? { ...r, ...patch } : r)),
+        },
+      }));
+      pushToast('单据进展已保存', 'success');
+    },
+    [pushToast]
+  );
+
+  const toggleDeliveryCheck = useCallback((rowId: string, index: number) => {
+    setState((prev) => ({
+      ...prev,
+      hubData: {
+        ...prev.hubData,
+        projectDelivery: prev.hubData.projectDelivery.map((row) => {
+          if (row.id !== rowId) return row;
+          const checks = [...(row.deliveryChecks || [false, false, false, false])];
+          checks[index] = !checks[index];
+          const checkedCount = checks.filter(Boolean).length;
+          const nextPct = row.status === '完成' ? 100 : Math.min(98, 20 + checkedCount * 19);
+          return {
+            ...row,
+            deliveryChecks: checks,
+            progress: nextPct,
+            extra:
+              checkedCount === DELIVERY_CHECK_LABELS.length
+                ? '4 项阶段验收文档已全部核验齐备，可结项归档'
+                : `已完成 ${checkedCount}/${DELIVERY_CHECK_LABELS.length} 项验收文档核对`,
+          };
+        }),
+      },
+    }));
+  }, []);
+
+  const toggleRenewalCheck = useCallback((rowId: string, index: number) => {
+    setState((prev) => ({
+      ...prev,
+      hubData: {
+        ...prev.hubData,
+        renewProject: prev.hubData.renewProject.map((row) => {
+          if (row.id !== rowId) return row;
+          const checks = [...(row.renewalChecks || [false, false])];
+          checks[index] = !checks[index];
+          return { ...row, renewalChecks: checks };
+        }),
+      },
+    }));
+  }, []);
+
+  const confirmRenewalWin = useCallback(
+    (rowId: string): boolean => {
+      const row = state.hubData.renewProject.find((r) => r.id === rowId);
+      if (!row) return false;
+      const checks = row.renewalChecks || [false, false];
+      if (!checks.every(Boolean)) {
+        const missing = RENEWAL_CHECK_LABELS.filter((_, i) => !checks[i]);
+        pushToast(`防虚报门禁拦截：请先核实「${missing[0]}」后再确认续费赢单！`, 'warning');
+        return false;
+      }
+      const today = getTodayStr();
+      setState((prev) => {
+        const nextRenew = prev.hubData.renewProject.map((r) =>
+          r.id === rowId
+            ? { ...r, status: '必签', progress: 100, extra: '防虚报双项核验通过 · 已确认续约成单' }
+            : r
+        );
+        const cCode = `XSHT-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 600 + 300)}`;
+        const hasContract = prev.hubData.salesContracts.some((c) => c.title.includes(row.title));
+        const nextContracts = hasContract
+          ? prev.hubData.salesContracts
+          : [
+              {
+                id: `sc-rn-${Date.now()}`,
+                code: cCode,
+                title: `${row.title}续约合同`,
+                customer: row.customer,
+                owner: row.owner,
+                amount: row.amount || 0,
+                receivedAmount: 0,
+                invoiceAmount: 0,
+                status: '进行中',
+                subGroup: '总览',
+                progress: 15,
+                date: today,
+                extra: `由续费单 ${row.code} 核验赢单自动生成`,
+              },
+              ...prev.hubData.salesContracts,
+            ];
+        return {
+          ...prev,
+          hubData: { ...prev.hubData, renewProject: nextRenew, salesContracts: nextContracts },
+          liveEvents: prependLiveEvent(
+            prev.liveEvents,
+            '续费',
+            `${row.customer} 续费项目核验赢单并转入续约合同 · ¥${((row.amount || 0) / 10000).toFixed(1)}万`,
+            'emerald'
+          ),
+        };
+      });
+      pushToast('续费防虚报核验通过，已自动生成对应续约销售合同！', 'success');
+      return true;
+    },
+    [pushToast, state.hubData.renewProject]
+  );
+
+  const advanceHubStage = useCallback(
+    (hub: OverviewHubType, rowId: string, linearStages: string[]): boolean => {
+      const row = (state.hubData[hub] || []).find((r) => r.id === rowId);
+      if (!row) return false;
+      const idx = linearStages.indexOf(row.status);
+      if (idx < 0 || idx >= linearStages.length - 1) return false;
+      const nextStatus = linearStages[idx + 1];
+      const isFinal = idx + 1 === linearStages.length - 1;
+
+      // 项目交付终验结项门禁：必须勾选全部 4 项验收文档
+      if (hub === 'projectDelivery' && nextStatus === '完成') {
+        const checks = row.deliveryChecks || [false, false, false, false];
+        if (!checks.every(Boolean)) {
+          const missing = DELIVERY_CHECK_LABELS.filter((_, i) => !checks[i]);
+          pushToast(`终验门禁拦截：缺失「${missing.join('、')}」，请核验齐备后再结项！`, 'warning');
+          return false;
+        }
+      }
+
+      // 销售合同完成门禁：存在未收回余额时引导使用回款核销
+      if (hub === 'salesContracts' && nextStatus === '已完成') {
+        const total = row.amount || 0;
+        const received = row.receivedAmount ?? Math.round((total * (row.progress || 0)) / 100);
+        if (total > 0 && received < total) {
+          pushToast(
+            `回款门禁提示：尚有待收余额 ¥${(total - received).toLocaleString('zh-CN')}，请通过下方「登记回款核销」入账结清！`,
+            'warning'
+          );
+          return false;
+        }
+      }
+
+      const computedPct = Math.round(((idx + 2) / linearStages.length) * 100);
+      const nextProgress = isFinal ? 100 : Math.min(95, Math.max((row.progress ?? 0) + 10, computedPct));
+
+      setState((prev) => {
+        let nextEvents = prev.liveEvents;
+        let nextCustomers = prev.customers;
+        let nextHubData = {
+          ...prev.hubData,
+          [hub]: prev.hubData[hub].map((r) =>
+            r.id === rowId
+              ? {
+                  ...r,
+                  status: nextStatus,
+                  progress: nextProgress,
+                  extra:
+                    hub === 'projectDelivery' && nextStatus === '完成'
+                      ? '4 项终验文档已齐备归档 · 已触发合同尾款催收提醒'
+                      : hub === 'priceApproval' && nextStatus === '审批完成'
+                      ? `${r.extra || ''} · 已解锁签约门禁`.replace(/^ · /, '')
+                      : r.extra,
+                }
+              : r
+          ),
+        };
+
+        if (hub === 'projectDelivery' && nextStatus === '完成') {
+          nextCustomers = prev.customers.map((c) =>
+            c.name === row.customer ? { ...c, deliveryCount: c.deliveryCount + 1 } : c
+          );
+          if (row.linkedContractCode) {
+            nextHubData = {
+              ...nextHubData,
+              salesContracts: nextHubData.salesContracts.map((sc) =>
+                sc.code === row.linkedContractCode && sc.status !== '已完成'
+                  ? { ...sc, extra: '项目已终验闭环 · 请及时跟进尾款核销' }
+                  : sc
+              ),
+            };
+          }
+          nextEvents = prependLiveEvent(
+            nextEvents,
+            '交付',
+            `${row.customer}「${row.title}」4 项验收齐备结项，已同步触发回款提醒`,
+            'emerald'
+          );
+        } else if (hub === 'priceApproval' && nextStatus === '审批完成') {
+          nextEvents = prependLiveEvent(
+            nextEvents,
+            '审批',
+            `${row.customer} 价格审批单 ${row.code} 已完成，项目签约门禁已解锁`,
+            'emerald'
+          );
+        }
+
+        return {
+          ...prev,
+          hubData: nextHubData,
+          customers: nextCustomers,
+          liveEvents: nextEvents,
+        };
+      });
+
+      pushToast(
+        hub === 'projectDelivery' && nextStatus === '完成'
+          ? '终验结项成功！已同步更新客户交付次数并提醒财务跟进尾款'
+          : `已推进至「${nextStatus}」`,
+        'success'
+      );
+      return true;
+    },
+    [pushToast, state.hubData]
+  );
+
+  const recordContractPayment = useCallback(
+    (contractId: string, payAmount: number, remark?: string): boolean => {
+      const contract = state.hubData.salesContracts.find((c) => c.id === contractId);
+      if (!contract) return false;
+      const total = contract.amount || 0;
+      const currentReceived = contract.receivedAmount ?? Math.round((total * (contract.progress || 0)) / 100);
+      const remaining = Math.max(0, total - currentReceived);
+      if (!Number.isFinite(payAmount) || payAmount <= 0) {
+        pushToast('请输入大于 0 的本次回款核销金额', 'warning');
+        return false;
+      }
+      if (remaining <= 0) {
+        pushToast('该合同已全额回款核销完毕', 'info');
+        return false;
+      }
+      const actualPay = Math.min(payAmount, remaining);
+      const nextReceived = currentReceived + actualPay;
+      const nextProgress = total > 0 ? Math.min(100, Math.round((nextReceived / total) * 100)) : 100;
+      const isFullyPaid = nextReceived >= total;
+      const today = getTodayStr();
+      const me = state.user?.name || '孙晓梅';
+      const checkDocNo = `SKHX-${today.slice(0, 7).replace('-', '')}-${String(Math.floor(Math.random() * 890 + 100))}`;
+
+      setState((prev) => {
+        const nextContracts = prev.hubData.salesContracts.map((c) =>
+          c.id === contractId
+            ? {
+                ...c,
+                receivedAmount: nextReceived,
+                invoiceAmount: Math.max(c.invoiceAmount || 0, nextReceived),
+                progress: nextProgress,
+                status: isFullyPaid ? '已完成' : '进行中',
+                subGroup: isFullyPaid ? '总览' : c.subGroup,
+                extra: isFullyPaid
+                  ? '已全额核销'
+                  : `已回款 ${nextProgress}% · 待收 ¥${(total - nextReceived).toLocaleString('zh-CN')}`,
+              }
+            : c
+        );
+
+        const newReceiptRow: GenericRow = {
+          id: `rcp-${Date.now()}`,
+          accountName: '企业基本户（招行深圳）',
+          counterparty: contract.customer,
+          contractNo: contract.code,
+          tradeDate: today,
+          credit: actualPay,
+          debit: 0,
+          verifier: me,
+          summary: remark?.trim() || `${contract.title} 回款核销入账`,
+        };
+
+        const newCheckRow: GenericRow = {
+          id: `rch-${Date.now()}`,
+          docNo: checkDocNo,
+          title: `${contract.title} 收款核销单`,
+          amount: actualPay,
+          creator: me,
+          createdAt: today,
+          status: '已完成',
+        };
+
+        return {
+          ...prev,
+          hubData: { ...prev.hubData, salesContracts: nextContracts },
+          genericData: {
+            ...prev.genericData,
+            lx_receipt_list: [newReceiptRow, ...(prev.genericData.lx_receipt_list || [])],
+            lx_receipt_check_list: [newCheckRow, ...(prev.genericData.lx_receipt_check_list || [])],
+          },
+          liveEvents: prependLiveEvent(
+            prev.liveEvents,
+            '回款',
+            `${contract.customer} 回款核销入账 ¥${(actualPay / 10000).toFixed(2)}万（累计回款率 ${nextProgress}%）`,
+            'sky'
+          ),
+        };
+      });
+
+      pushToast(
+        `回款核销成功 ¥${actualPay.toLocaleString('zh-CN')}！已自动生成收款流水与核销凭证 ${checkDocNo}`,
+        'success'
+      );
+      return true;
+    },
+    [pushToast, state.hubData.salesContracts, state.user]
+  );
+
+  const convertOpToLead = useCallback(
+    (opRowId: string) => {
+      const op = state.hubData.customerOp.find((r) => r.id === opRowId);
+      if (!op) return;
+      const today = getTodayStr();
+      const leadCode = `XS-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 220)}`;
+      setState((prev) => ({
+        ...prev,
+        leads: [
+          {
+            id: `ld-op-${Date.now()}`,
+            code: leadCode,
+            customer: op.customer,
+            source: '老客转介绍',
+            status: '跟进中',
+            owner: prev.user?.name || op.owner,
+            salesOwner: op.owner,
+            createdAt: today,
+            claimedAt: today,
+            comments: [`由存量客户经营机会「${op.title}」(${op.code}) 一键转化，预估 ¥${((op.amount || 0) / 10000).toFixed(1)}万`],
+          },
+          ...prev.leads,
+        ],
+        hubData: {
+          ...prev.hubData,
+          customerOp: prev.hubData.customerOp.map((r) =>
+            r.id === opRowId ? { ...r, status: '机会跟进', progress: Math.max(r.progress || 0, 70), extra: `已转销售线索 ${leadCode}` } : r
+          ),
+        },
+        liveEvents: prependLiveEvent(
+          prev.liveEvents,
+          '立项',
+          `存量客户「${op.customer}」二次商机转为销售线索 ${leadCode}`,
+          'indigo'
+        ),
+      }));
+      pushToast(`已转入销售线索池（${leadCode}），可直接进入线索池转立项！`, 'success');
+    },
+    [pushToast, state.hubData.customerOp]
+  );
+
+  const advanceRealtimeProgress = useCallback(
+    (sourceType: 'project' | 'delivery' | 'contract' | 'channel', sourceId: string, delta: number) => {
+      if (sourceType === 'project') {
+        const prj = state.projects.find((p) => p.id === sourceId);
+        if (!prj) return;
+        const curIdx = PROJECT_STAGE_ORDER.indexOf(prj.stage);
+        const targetIdx = delta >= 100 ? PROJECT_STAGE_ORDER.length - 1 : Math.min(PROJECT_STAGE_ORDER.length - 1, curIdx + 1);
+        advanceProjectStage(sourceId, PROJECT_STAGE_ORDER[targetIdx]);
+        return;
+      }
+
+      if (sourceType === 'delivery') {
+        const row = state.hubData.projectDelivery.find((r) => r.id === sourceId);
+        if (!row) return;
+        if (delta >= 100) {
+          const checks = row.deliveryChecks || [false, false, false, false];
+          if (!checks.every(Boolean)) {
+            pushToast('终验门禁拦截：请先在「项目交付总览」勾选核验全部 4 项验收文档后再结项！', 'warning');
+            return;
+          }
+          advanceHubStage('projectDelivery', sourceId, ['启动', '执行', '收尾', '复核', '评价', '完成']);
+          return;
+        }
+        const nextPct = Math.min(95, (row.progress || 0) + delta);
+        updateHubRow('projectDelivery', sourceId, { progress: nextPct });
+        return;
+      }
+
+      if (sourceType === 'contract') {
+        const sc = state.hubData.salesContracts.find((c) => c.id === sourceId);
+        if (!sc) return;
+        const total = sc.amount || 0;
+        const currentRec = sc.receivedAmount ?? Math.round((total * (sc.progress || 0)) / 100);
+        const remaining = Math.max(0, total - currentRec);
+        const pay = delta >= 100 ? remaining : Math.min(remaining, Math.round(total * (delta / 100)));
+        if (pay > 0) {
+          recordContractPayment(sourceId, pay, '通过实时进度报表快捷登记回款核销');
+        }
+        return;
+      }
+
+      if (sourceType === 'channel') {
+        const ch = state.channels.find((c) => c.id === sourceId);
+        if (!ch) return;
+        const bump = delta >= 100 ? Math.max(0, ch.annualTarget - ch.actualAmount) : Math.round(ch.annualTarget * 0.1);
+        setState((prev) => ({
+          ...prev,
+          channels: prev.channels.map((c) =>
+            c.id === sourceId ? { ...c, actualAmount: c.actualAmount + bump, overdueFollowDays: 0, lastFollowAt: getTodayStr() } : c
+          ),
+          liveEvents: prependLiveEvent(prev.liveEvents, '渠道', `渠道伙伴「${ch.name}」业绩新增入账 ¥${bump}万`, 'indigo'),
+        }));
+        pushToast(`已同步更新渠道「${ch.name}」签约进度 (+¥${bump}万)`, 'success');
+      }
+    },
+    [state.projects, state.hubData, state.channels, advanceProjectStage, advanceHubStage, updateHubRow, recordContractPayment, pushToast]
+  );
+
+  // ================= 客户 / 项目 / 资讯 / 日报 / 渠道 / 通用 =================
   const addCustomer = useCallback(
     (customer: Omit<CustomerRecord, 'id'>) => {
       setState((prev) => ({
@@ -729,10 +2091,20 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const addProject = useCallback(
     (project: Omit<ProjectRecord, 'id' | 'code'>) => {
-      const code = `PRJ-2026-0${Math.floor(Math.random() * 700 + 260)}`;
+      const today = getTodayStr();
+      const code = `PRJ-${today.slice(0, 4)}-0${Math.floor(Math.random() * 700 + 260)}`;
       setState((prev) => ({
         ...prev,
         projects: [{ ...project, id: `prj-${Date.now()}`, code }, ...prev.projects],
+        customers: prev.customers.map((c) =>
+          c.name === project.customerName ? { ...c, projectCount: c.projectCount + 1 } : c
+        ),
+        liveEvents: prependLiveEvent(
+          prev.liveEvents,
+          '立项',
+          `${project.customerName} 新建商机项目「${project.name}」· ¥${(project.expectedAmount / 10000).toFixed(1)}万`,
+          'indigo'
+        ),
       }));
       pushToast(`已成功新建项目「${project.name}」(${code})`, 'success');
     },
@@ -754,7 +2126,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (id: string, strategyPlan: string) => {
       setState((prev) => ({
         ...prev,
-        projects: prev.projects.map((p) => (p.id === id ? { ...p, strategyPlan } : p)),
+        projects: prev.projects.map((p) => (p.id === id ? { ...p, strategyPlan, lastFollowAt: getTodayStr() } : p)),
       }));
       pushToast('项目策略计划已更新', 'success');
     },
@@ -782,11 +2154,22 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const addDailyReport = useCallback(
     (row: Omit<DailyReportRow, 'id' | 'code'>) => {
       const code = `RB-${row.date.replace(/-/g, '')}-${String(Math.floor(Math.random() * 89 + 10))}`;
-      setState((prev) => ({
-        ...prev,
-        dailyReports: [{ ...row, id: `dr-${Date.now()}`, code }, ...prev.dailyReports],
-      }));
-      pushToast('日报已提交', 'success');
+      setState((prev) => {
+        const kw = row.customerShort?.trim();
+        const nextCustomers = kw
+          ? prev.customers.map((c) =>
+              c.name.includes(kw) || kw.includes(c.name.slice(0, 4))
+                ? { ...c, visitCount: c.visitCount + 1, lastVisitAt: row.date }
+                : c
+            )
+          : prev.customers;
+        return {
+          ...prev,
+          dailyReports: [{ ...row, id: `dr-${Date.now()}`, code }, ...prev.dailyReports],
+          customers: nextCustomers,
+        };
+      });
+      pushToast('日报已提交，关联客户拜访次数与最近拜访日期已自动同步', 'success');
     },
     [pushToast]
   );
@@ -834,7 +2217,17 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           },
         ],
       };
-      setState((prev) => ({ ...prev, channels: [created, ...prev.channels] }));
+      setState((prev) => ({
+        ...prev,
+        channels: [created, ...prev.channels],
+        liveEvents: prependLiveEvent(
+          prev.liveEvents,
+          '渠道',
+          `新签${channel.tier}渠道伙伴「${channel.name}」（年度目标 ¥${channel.annualTarget}万）`,
+          'indigo',
+          channel.region
+        ),
+      }));
       pushToast(`已新增渠道伙伴「${channel.name}」`, 'success');
     },
     [pushToast, state.channels.length, state.user]
@@ -884,29 +2277,35 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (id: string, content: string) => {
       if (!content.trim()) return;
       const today = getTodayStr();
-      setState((prev) => ({
-        ...prev,
-        channels: prev.channels.map((c) =>
-          c.id === id
-            ? {
-                ...c,
-                lastFollowAt: today,
-                overdueFollowDays: 0,
-                status: c.status === '预警跟进' ? '合作中' : c.status,
-                followLogs: [
-                  {
-                    id: `fl-${Date.now()}`,
-                    date: today,
-                    operator: prev.user?.name || '向望俊',
-                    content: content.trim(),
-                  },
-                  ...c.followLogs,
-                ],
-              }
-            : c
-        ),
-      }));
-      pushToast('渠道跟进记录已保存，超期状态已自动更新', 'success');
+      setState((prev) => {
+        const ch = prev.channels.find((c) => c.id === id);
+        return {
+          ...prev,
+          channels: prev.channels.map((c) =>
+            c.id === id
+              ? {
+                  ...c,
+                  lastFollowAt: today,
+                  overdueFollowDays: 0,
+                  status: c.status === '预警跟进' ? '合作中' : c.status,
+                  followLogs: [
+                    {
+                      id: `fl-${Date.now()}`,
+                      date: today,
+                      operator: prev.user?.name || '向望俊',
+                      content: content.trim(),
+                    },
+                    ...c.followLogs,
+                  ],
+                }
+              : c
+          ),
+          liveEvents: ch
+            ? prependLiveEvent(prev.liveEvents, '渠道', `${ch.name} 跟进更新：${content.trim().slice(0, 32)}`, 'indigo', ch.region)
+            : prev.liveEvents,
+        };
+      });
+      pushToast('渠道跟进记录已保存，超期预警已自动消除并同步大屏', 'success');
     },
     [pushToast]
   );
@@ -992,12 +2391,16 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onboardingOpen,
       activeTaskModal,
       startTemplateModal,
+      startWorkflowPreset,
       toasts,
       tasks: state.tasks,
       delegations: state.delegations,
       customers: state.customers,
       channels: state.channels,
       projects: state.projects,
+      leads: state.leads,
+      hubData: state.hubData,
+      liveEvents: state.liveEvents,
       articles: state.articles,
       dailyReports: state.dailyReports,
       genericData: state.genericData,
@@ -1014,11 +2417,12 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setCommandOpen,
       setOnboardingOpen,
       openTaskDetail: setActiveTaskModal,
-      openStartWorkflow: setStartTemplateModal,
+      openStartWorkflow,
       pushToast,
       dismissToast,
       resetDemoData,
       handleTaskAction,
+      forceCompleteWorkflow,
       batchApproveTasks,
       addSignTask,
       urgeTask,
@@ -1028,6 +2432,23 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       startNewWorkflow,
       addDelegation,
       deleteDelegation,
+      addLead,
+      claimLead,
+      commentLead,
+      convertLeadToProject,
+      addProject,
+      updateProject,
+      updateProjectStrategy,
+      advanceProjectStage,
+      isProjectPriceApproved,
+      updateHubRow,
+      advanceHubStage,
+      toggleDeliveryCheck,
+      toggleRenewalCheck,
+      confirmRenewalWin,
+      recordContractPayment,
+      convertOpToLead,
+      advanceRealtimeProgress,
       addChannel,
       updateChannel,
       handoverChannels,
@@ -1035,9 +2456,6 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addCustomer,
       updateCustomer,
       deleteCustomers,
-      addProject,
-      updateProject,
-      updateProjectStrategy,
       addArticle,
       markArticleRead,
       addDailyReport,
@@ -1055,6 +2473,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onboardingOpen,
       activeTaskModal,
       startTemplateModal,
+      startWorkflowPreset,
       toasts,
       todoCount,
       unreadCount,
@@ -1064,10 +2483,12 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       hasPermission,
       logout,
       toggleWatermark,
+      openStartWorkflow,
       pushToast,
       dismissToast,
       resetDemoData,
       handleTaskAction,
+      forceCompleteWorkflow,
       batchApproveTasks,
       addSignTask,
       urgeTask,
@@ -1077,6 +2498,23 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       startNewWorkflow,
       addDelegation,
       deleteDelegation,
+      addLead,
+      claimLead,
+      commentLead,
+      convertLeadToProject,
+      addProject,
+      updateProject,
+      updateProjectStrategy,
+      advanceProjectStage,
+      isProjectPriceApproved,
+      updateHubRow,
+      advanceHubStage,
+      toggleDeliveryCheck,
+      toggleRenewalCheck,
+      confirmRenewalWin,
+      recordContractPayment,
+      convertOpToLead,
+      advanceRealtimeProgress,
       addChannel,
       updateChannel,
       handoverChannels,
@@ -1084,9 +2522,6 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addCustomer,
       updateCustomer,
       deleteCustomers,
-      addProject,
-      updateProject,
-      updateProjectStrategy,
       addArticle,
       markArticleRead,
       addDailyReport,

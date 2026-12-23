@@ -42,24 +42,41 @@ const PORTAL_INFO_TABS: InfoArticle['category'][] = [
 
 export const EnterprisePortalPage: React.FC = () => {
   const navigate = useNavigate();
-  const { todoCount, unreadCount, articles, markArticleRead, pushToast } = useOAStore();
+  const { todoCount, unreadCount, articles, hubData, channels, markArticleRead, pushToast } = useOAStore();
   const [period, setPeriod] = useState<'year' | 'quarter'>('year');
   const [rankTab, setRankTab] = useState<'personal' | 'team'>('personal');
   const [infoTab, setInfoTab] = useState<InfoArticle['category']>('公司公告');
   const [readingArticleId, setReadingArticleId] = useState<string | null>(null);
 
   const metrics = useMemo(() => {
+    const contracts = hubData.salesContracts || [];
+    const liveSignedWan = contracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000;
+    const liveReceivedWan =
+      contracts.reduce(
+        (s, c) => s + (c.receivedAmount ?? Math.round(((c.amount || 0) * (c.progress || 0)) / 100)),
+        0
+      ) / 10000;
+    const channelWan = channels.reduce((s, c) => s + c.actualAmount, 0);
+
+    // 动态联动销售签约达成率与回款达成率（新增合同或回款核销后门户实时跃动）
+    const yearSalesRate = Number((((6322 + liveSignedWan + channelWan) / 11800) * 100).toFixed(2));
+    const yearCollectRate = Number(
+      (((3900 + liveReceivedWan) / (5600 + liveSignedWan)) * 100).toFixed(2)
+    );
+    const quarterSalesRate = Number((yearSalesRate * 1.09).toFixed(2));
+    const quarterCollectRate = Number(Math.min(100, yearCollectRate + 5.3).toFixed(2));
+
     if (period === 'year') {
       return [
         {
           title: '销售目标完成率',
-          value: 111.74,
+          value: yearSalesRate,
           hex: '#2356D8',
           color: 'bg-[#2356D8]',
           valueColor: 'text-[#2356D8]',
           yoy: '+18.4%',
           mom: '+6.2%',
-          sparkline: [68, 76, 84, 92, 104, 111.7],
+          sparkline: [68, 76, 84, 92, 104, yearSalesRate],
           to: '/application/analysis/salesBoardQuarterlyStatistics',
         },
         {
@@ -75,13 +92,13 @@ export const EnterprisePortalPage: React.FC = () => {
         },
         {
           title: '回款目标完成率',
-          value: 69.28,
+          value: yearCollectRate,
           hex: '#D97706',
           color: 'bg-[#D97706]',
           valueColor: 'text-[#B45309]',
           yoy: '+9.3%',
           mom: '+4.1%',
-          sparkline: [42, 48, 53, 59, 64, 69.3],
+          sparkline: [42, 48, 53, 59, 64, yearCollectRate],
           to: '/application/commerce/contractsOverview',
         },
       ];
@@ -89,13 +106,13 @@ export const EnterprisePortalPage: React.FC = () => {
     return [
       {
         title: '季度销售完成率',
-        value: 124.5,
+        value: quarterSalesRate,
         hex: '#2356D8',
         color: 'bg-[#2356D8]',
         valueColor: 'text-[#2356D8]',
         yoy: '+22.1%',
         mom: '+9.4%',
-        sparkline: [82, 91, 99, 108, 116, 124.5],
+        sparkline: [82, 91, 99, 108, 116, quarterSalesRate],
         to: '/application/analysis/salesBoardQuarterlyStatistics',
       },
       {
@@ -111,17 +128,17 @@ export const EnterprisePortalPage: React.FC = () => {
       },
       {
         title: '季度回款完成率',
-        value: 74.6,
+        value: quarterCollectRate,
         hex: '#D97706',
         color: 'bg-[#D97706]',
         valueColor: 'text-[#B45309]',
         yoy: '+12.4%',
         mom: '+5.8%',
-        sparkline: [49, 54, 60, 65, 70, 74.6],
+        sparkline: [49, 54, 60, 65, 70, quarterCollectRate],
         to: '/application/commerce/contractsOverview',
       },
     ];
-  }, [period]);
+  }, [period, hubData.salesContracts, channels]);
 
   const rankingOption: EChartsOption = useMemo(() => {
     const names =

@@ -76,6 +76,7 @@ export interface EquipmentLineItem {
   unit: string;
   qty: number;
   ownQty?: number;
+  costPrice?: number;
   unitPrice: number;
   taxRate: number;
   isStrategic: boolean;
@@ -109,6 +110,9 @@ export interface WorkflowTaskItem {
   isMyInitiated?: boolean;
   summaryAmount?: number;
   customerName?: string;
+  linkedProjectId?: string;
+  linkedHub?: { hub: OverviewHubType; rowId: string };
+  marginRate?: number;
   version?: string;
   contractDetails?: {
     salesType: string;
@@ -282,6 +286,71 @@ export interface ChannelPartnerRecord {
   contactPhone: string;
   creditLevel: 'AAA' | 'AA' | 'A';
   followLogs: { id: string; date: string; operator: string; content: string }[];
+}
+
+export type OverviewHubType =
+  | 'priceApproval'
+  | 'salesContracts'
+  | 'purchaseContracts'
+  | 'loanContracts'
+  | 'projectTest'
+  | 'projectDelivery'
+  | 'serviceManage'
+  | 'renewProject'
+  | 'customerOp'
+  | 'productOp';
+
+export interface LeadItem {
+  id: string;
+  code: string;
+  customer: string;
+  source: string;
+  status: '待认领' | '跟进中' | '已转项目';
+  owner: string;
+  salesOwner: string;
+  createdAt: string;
+  claimedAt: string;
+  linkedProjectCode?: string;
+  comments: string[];
+}
+
+export interface HubRow {
+  id: string;
+  code: string;
+  title: string;
+  customer: string;
+  owner: string;
+  amount?: number;
+  receivedAmount?: number;
+  invoiceAmount?: number;
+  marginRate?: number;
+  status: string;
+  subGroup?: string;
+  brand?: string;
+  progress?: number;
+  date: string;
+  extra?: string;
+  linkedProjectId?: string;
+  linkedContractCode?: string;
+  deliveryChecks?: boolean[];
+  renewalChecks?: boolean[];
+}
+
+export interface LiveActivityEvent {
+  id: string;
+  time: string;
+  tag: '签约' | '回款' | '渠道' | '交付' | '预警' | '续费' | '审批' | '立项';
+  region: '华南大区' | '华东大区' | '华北大区' | '西南大区';
+  text: string;
+  tone: 'emerald' | 'sky' | 'indigo' | 'amber';
+}
+
+export interface StartWorkflowPreset {
+  title?: string;
+  customerName?: string;
+  amount?: number;
+  linkedProjectId?: string;
+  remark?: string;
 }
 
 export interface GenericRow {

@@ -38,19 +38,41 @@ interface RoleDashboardPageProps {
 
 export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) => {
   const navigate = useNavigate();
-  const { projects, customers, openStartWorkflow } = useOAStore();
+  const { projects, customers, leads, hubData, openStartWorkflow } = useOAStore();
   const [inspectProject, setInspectProject] = useState<ProjectRecord | null>(null);
   const [inspectCustomer, setInspectCustomer] = useState<CustomerRecord | null>(null);
 
+  const liveCounts = useMemo(() => {
+    const activeDeliveries = (hubData.projectDelivery || []).filter((d) => d.status !== '完成').length;
+    const active400 = (hubData.serviceManage || []).filter((s) => s.status !== '完成').length;
+    const activeTests = (hubData.projectTest || []).filter((t) => t.status !== '完成').length;
+    const activeLoans = (hubData.loanContracts || []).filter((l) => l.status !== '完成').length;
+    const activeContracts = (hubData.salesContracts || []).filter((c) => c.status !== '已完成');
+    const activeContractsWan = Math.round(activeContracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000);
+    const activePurchases = (hubData.purchaseContracts || []).filter((p) => p.status !== '已完成').length;
+    return {
+      activeDeliveries,
+      active400,
+      activeTests,
+      activeLoans,
+      activeContractsCount: activeContracts.length,
+      activeContractsWan,
+      activePurchases,
+    };
+  }, [hubData]);
+
   const salesFunnelOption: EChartsOption = useMemo(() => {
+    const stageOrder = ['线索挖掘', '需求挖掘', '方案评估', '标书评审', '商务谈判', '合同签约', '赢单交付'] as const;
+    const stageCountAtLeast = (idx: number) =>
+      projects.filter((p) => stageOrder.indexOf(p.stage) >= idx).length;
     const stages = [
-      { value: 86, name: '线索挖掘', c1: '#5382F3', c2: '#3B6BE6' },
-      { value: 64, name: '需求挖掘', c1: '#4474EE', c2: '#2F60E0' },
-      { value: 48, name: '方案评估', c1: '#3565E6', c2: '#2356D8' },
-      { value: 34, name: '标书评审', c1: '#2658D9', c2: '#1B44B0' },
-      { value: 24, name: '商务谈判', c1: '#1E4DC2', c2: '#163D9E' },
-      { value: 18, name: '合同签约', c1: '#146B8C', c2: '#0E7490' },
-      { value: 14, name: '赢单交付', c1: '#129A6A', c2: '#0F8A5F' },
+      { value: leads.length + projects.length, name: '线索挖掘', c1: '#5382F3', c2: '#3B6BE6' },
+      { value: Math.max(stageCountAtLeast(1), 1), name: '需求挖掘', c1: '#4474EE', c2: '#2F60E0' },
+      { value: Math.max(stageCountAtLeast(2), 1), name: '方案评估', c1: '#3565E6', c2: '#2356D8' },
+      { value: Math.max(stageCountAtLeast(3), 1), name: '标书评审', c1: '#2658D9', c2: '#1B44B0' },
+      { value: Math.max(stageCountAtLeast(4), 1), name: '商务谈判', c1: '#1E4DC2', c2: '#163D9E' },
+      { value: Math.max(stageCountAtLeast(5), 1), name: '合同签约', c1: '#146B8C', c2: '#0E7490' },
+      { value: Math.max(stageCountAtLeast(6), 1), name: '赢单交付', c1: '#129A6A', c2: '#0F8A5F' },
     ];
     const totalTop = stages[0].value;
     const prevMap = new Map<string, number>();
@@ -133,7 +155,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         },
       ],
     };
-  }, []);
+  }, [leads.length, projects]);
 
   const afterSalesRadarOption: EChartsOption = useMemo(() => {
     const scores = [4.85, 4.92, 4.95, 4.9, 4.88];
@@ -467,10 +489,10 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       {role === 'aftersales' && (
         <>
           <div className="grid grid-cols-2 gap-3.5 px-6 pt-4 md:grid-cols-5">
-            <KpiCard label="在手交付" value={6} unit="个" accent="blue" onClick={() => navigate('/application/consign/projectDeliveryOverview')} />
-            <KpiCard label="待处理 400" value={3} unit="单" accent="rose" onClick={() => navigate('/application/consign/serviceManagementOverview')} />
-            <KpiCard label="本月待巡检" value={8} unit="家" accent="amber" onClick={() => navigate('/application/consign/application-list/lx_project_inspection')} />
-            <KpiCard label="POC 测试" value={2} unit="项" accent="violet" onClick={() => navigate('/application/consign/projectTestOverview')} />
+            <KpiCard label="在手交付" value={liveCounts.activeDeliveries} unit="个" accent="blue" onClick={() => navigate('/application/consign/projectDeliveryOverview')} />
+            <KpiCard label="待处理 400" value={liveCounts.active400} unit="单" accent="rose" onClick={() => navigate('/application/consign/serviceManagementOverview')} />
+            <KpiCard label="本月待巡检" value={customers.length} unit="家" accent="amber" onClick={() => navigate('/application/consign/application-list/lx_project_inspection')} />
+            <KpiCard label="POC 测试" value={liveCounts.activeTests} unit="项" accent="violet" onClick={() => navigate('/application/consign/projectTestOverview')} />
             <KpiCard label="客户满意度" value="4.90" unit="/ 5.0" trend="团队 #1" accent="emerald" />
           </div>
           <div className="grid grid-cols-1 gap-4 p-6 pt-4 lg:grid-cols-12">
@@ -527,9 +549,9 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       {role === 'business' && (
         <>
           <div className="grid grid-cols-1 gap-3.5 px-6 pt-4 sm:grid-cols-3">
-            <KpiCard label="待处理借测" value={3} unit="单" subLabel="1 单临期" accent="amber" onClick={() => navigate('/application/commerce/loanContractsOverview')} />
-            <KpiCard label="待审销售合同" value={7} unit="份" subLabel="合计 842 万" accent="blue" onClick={() => navigate('/application/commerce/contractsOverview')} />
-            <KpiCard label="待执行采购" value={5} unit="单" subLabel="准确率 99.4%" accent="emerald" onClick={() => navigate('/application/commerce/purchaseContractsOverview')} />
+            <KpiCard label="待处理借测" value={liveCounts.activeLoans} unit="单" subLabel="在途样机跟踪" accent="amber" onClick={() => navigate('/application/commerce/loanContractsOverview')} />
+            <KpiCard label="在履约销售合同" value={liveCounts.activeContractsCount} unit="份" subLabel={`合计 ${liveCounts.activeContractsWan} 万`} accent="blue" onClick={() => navigate('/application/commerce/contractsOverview')} />
+            <KpiCard label="待执行采购" value={liveCounts.activePurchases} unit="单" subLabel="准确率 99.4%" accent="emerald" onClick={() => navigate('/application/commerce/purchaseContractsOverview')} />
           </div>
           <div className="grid grid-cols-1 gap-4 p-6 pt-4 lg:grid-cols-12">
             <SurfaceCard

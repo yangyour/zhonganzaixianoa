@@ -32,7 +32,7 @@ import {
 import type { CustomerRecord } from '@/types/oa';
 
 export const CustomerOperationPage: React.FC = () => {
-  const { customers, projects, updateCustomer, hasPermission, pushToast } = useOAStore();
+  const { customers, projects, hubData, dailyReports, updateCustomer, hasPermission, pushToast } = useOAStore();
   const canUnmaskPhone = hasPermission('field:unmaskPhone');
   const canUnmaskAmount = hasPermission('field:unmaskAmount');
   const [period, setPeriod] = useState<'year' | 'quarter' | 'month'>('year');
@@ -54,13 +54,41 @@ export const CustomerOperationPage: React.FC = () => {
     return projects.filter((p) => p.customerName === activeCustomer.name);
   }, [projects, activeCustomer]);
 
-  const tierStats = [
-    { label: '明星客户', count: 6, perfPct: 118, oppPct: 142, bar: 'bg-[#D97706]' },
-    { label: '金牛客户', count: 5, perfPct: 104, oppPct: 112, bar: 'bg-[#2356D8]' },
-    { label: '潜力客户', count: 22, perfPct: 86, oppPct: 128, bar: 'bg-[#0E7490]' },
-    { label: '常规客户', count: 46, perfPct: 72, oppPct: 84, bar: 'bg-slate-400' },
-    { label: '一般客户', count: 0, perfPct: 0, oppPct: 0, bar: 'bg-slate-200' },
-  ];
+  const relatedContracts = useMemo(() => {
+    if (!activeCustomer) return [];
+    return (hubData.salesContracts || []).filter((c) => c.customer === activeCustomer.name);
+  }, [hubData.salesContracts, activeCustomer]);
+
+  const relatedVisits = useMemo(() => {
+    if (!activeCustomer) return [];
+    const shortKey = activeCustomer.name.slice(0, 4);
+    return dailyReports.filter(
+      (r) =>
+        activeCustomer.name.includes(r.customerShort) ||
+        r.customerShort.includes(shortKey)
+    );
+  }, [dailyReports, activeCustomer]);
+
+  const billingSummary = useMemo(() => {
+    const signed = relatedContracts.reduce((s, c) => s + (c.amount || 0), 0);
+    const received = relatedContracts.reduce(
+      (s, c) => s + (c.receivedAmount ?? Math.round(((c.amount || 0) * (c.progress || 0)) / 100)),
+      0
+    );
+    const rate = signed > 0 ? Number(((received / signed) * 100).toFixed(1)) : 91.5;
+    return { signed, received, unreceived: Math.max(0, signed - received), rate };
+  }, [relatedContracts]);
+
+  const tierStats = useMemo(() => {
+    const countOf = (tier: CustomerRecord['tier']) => customers.filter((c) => c.tier === tier).length;
+    return [
+      { label: '明星客户', count: countOf('明星客户'), perfPct: 118, oppPct: 142, bar: 'bg-[#D97706]' },
+      { label: '金牛客户', count: countOf('金牛客户'), perfPct: 104, oppPct: 112, bar: 'bg-[#2356D8]' },
+      { label: '潜力客户', count: countOf('潜力客户'), perfPct: 86, oppPct: 128, bar: 'bg-[#0E7490]' },
+      { label: '常规客户', count: countOf('常规客户'), perfPct: 72, oppPct: 84, bar: 'bg-slate-400' },
+      { label: '一般客户', count: countOf('一般客户'), perfPct: 0, oppPct: 0, bar: 'bg-slate-200' },
+    ];
+  }, [customers]);
 
   const chartOption: EChartsOption = useMemo(() => {
     const scale = period === 'year' ? 1 : period === 'quarter' ? 0.85 : 0.72;
@@ -149,17 +177,17 @@ export const CustomerOperationPage: React.FC = () => {
     }
 
     return createDonutOption({
-      centerValue: 79,
-      centerLabel: '总客户数',
+      centerValue: customers.length,
+      centerLabel: '建档客户',
       unit: '家',
       data: [
-        { value: 6, name: '明星客户', color: OA_CHART_COLORS.amber },
-        { value: 5, name: '金牛客户', color: OA_CHART_COLORS.cobalt },
-        { value: 22, name: '潜力客户', color: OA_CHART_COLORS.emerald },
-        { value: 46, name: '常规客户', color: OA_CHART_COLORS.slateLight },
+        { value: tierStats[0].count, name: '明星客户', color: OA_CHART_COLORS.amber },
+        { value: tierStats[1].count, name: '金牛客户', color: OA_CHART_COLORS.cobalt },
+        { value: tierStats[2].count, name: '潜力客户', color: OA_CHART_COLORS.emerald },
+        { value: tierStats[3].count + tierStats[4].count, name: '常规客户', color: OA_CHART_COLORS.slateLight },
       ],
     });
-  }, [chartMode, period]);
+  }, [chartMode, period, customers.length, tierStats]);
 
   const filtered = useMemo(() => {
     const base = activeTier === '全部' ? customers : customers.filter((c) => c.tier === activeTier);
@@ -634,25 +662,74 @@ export const CustomerOperationPage: React.FC = () => {
             )}
 
             {drawerTab === 'billing' && (
-              <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4">
-                <div>
-                  <div className="text-slate-400">历史签约总额</div>
-                  <div className="mt-1 font-bold tabular-nums text-slate-900">
-                    {maskAmount(activeCustomer.totalAmount || 0, canUnmaskAmount)}
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4">
+                  <div>
+                    <div className="text-slate-400">累计历史合作总额</div>
+                    <div className="mt-1 font-bold tabular-nums text-slate-900">
+                      {maskAmount(activeCustomer.totalAmount || 0, canUnmaskAmount)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">在手合同实收回款率</div>
+                    <div className="mt-1 font-semibold tabular-nums text-[#0F8A5F]">
+                      {relatedContracts.length > 0
+                        ? `已核销 ${billingSummary.rate}%（待收 ${maskAmount(billingSummary.unreceived, canUnmaskAmount)}）`
+                        : '暂无在手未结合同 · 信用良好'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">历史交付 / 拜访次数</div>
+                    <div className="mt-1 font-semibold tabular-nums text-slate-800">
+                      {activeCustomer.deliveryCount} 次交付 · {activeCustomer.visitCount} 次拜访
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">发票抬头与税号</div>
+                    <div className="mt-1 font-mono text-[11px] text-slate-600">91440300MA5D88219X</div>
                   </div>
                 </div>
-                <div>
-                  <div className="text-slate-400">开票与回款状态</div>
-                  <div className="mt-1 font-semibold text-[#0F8A5F]">已核销 91.5% · 信用良好</div>
-                </div>
-                <div>
-                  <div className="text-slate-400">历史交付次数</div>
-                  <div className="mt-1 font-semibold tabular-nums text-slate-800">{activeCustomer.deliveryCount} 次</div>
-                </div>
-                <div>
-                  <div className="text-slate-400">发票抬头与税号</div>
-                  <div className="mt-1 font-mono text-[11px] text-slate-600">91440300MA5D88219X</div>
-                </div>
+
+                {relatedContracts.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="font-semibold text-slate-700">关联销售合同实时核销明细（{relatedContracts.length} 份）</div>
+                    {relatedContracts.map((sc) => {
+                      const rec = sc.receivedAmount ?? Math.round(((sc.amount || 0) * (sc.progress || 0)) / 100);
+                      return (
+                        <div key={sc.id} className="rounded-xl border border-[#E2E8F0] bg-white p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900">{sc.title}</span>
+                            <StatusBadge value={sc.status} />
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
+                            <span>合同号：{sc.code}</span>
+                            <span>
+                              签约 {maskAmount(sc.amount || 0, canUnmaskAmount)} · 已收{' '}
+                              <strong className="text-[#0F8A5F]">{maskAmount(rec, canUnmaskAmount)}</strong> ({sc.progress || 0}%)
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {relatedVisits.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="font-semibold text-slate-700">关联工作日报与拜访记录（{relatedVisits.length} 条）</div>
+                    {relatedVisits.slice(0, 4).map((dr) => (
+                      <div key={dr.id} className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3">
+                        <div className="flex items-center justify-between text-[11px] text-slate-400">
+                          <span className="font-semibold text-slate-700">
+                            {dr.owner} · {dr.workType}（{dr.workMode}）
+                          </span>
+                          <span className="tabular-nums">{dr.date}</span>
+                        </div>
+                        <p className="mt-1 text-slate-600">{dr.result || dr.plan}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

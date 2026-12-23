@@ -45,6 +45,8 @@ import { maskAmount } from '@/components/common/PermissionGuard';
 
 interface ProgressRow {
   id: string;
+  sourceType: 'project' | 'delivery' | 'contract' | 'channel';
+  sourceId: string;
   code: string;
   title: string;
   category: '销售商机' | '项目交付' | '合同回款' | '渠道合作';
@@ -73,7 +75,7 @@ function computeDueBadge(dueDate: string, done: boolean): { text: string; cls: s
 }
 
 export const RealtimeProgressReportPage: React.FC = () => {
-  const { projects, channels, hasPermission, pushToast } = useOAStore();
+  const { projects, channels, hubData, advanceRealtimeProgress, hasPermission, pushToast } = useOAStore();
   const canUnmaskAmount = hasPermission('field:unmaskAmount');
   const canExport = hasPermission('data:export');
 
@@ -83,38 +85,30 @@ export const RealtimeProgressReportPage: React.FC = () => {
   const [keyword, setKeyword] = useState('');
   const debouncedKw = useDebouncedValue(keyword, 180);
   const [liveMode, setLiveMode] = useState(true);
-  const [tick, setTick] = useState(0);
   const [lastSynced, setLastSynced] = useState(() => getNowDateTimeStr());
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
-  const [progressOverrides, setProgressOverrides] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (!liveMode) return;
     const timer = window.setInterval(() => {
-      setTick((t) => t + 1);
       setLastSynced(getNowDateTimeStr());
     }, 5000);
     return () => window.clearInterval(timer);
   }, [liveMode]);
 
   const rows: ProgressRow[] = useMemo(() => {
-    const jitter = (idx: number) => (tick === 0 ? 0 : ((tick + idx) % 3) - 1);
-    const projectRows: ProgressRow[] = projects.slice(0, 6).map((p, idx) => {
+    const todayMs = new Date(getTodayStr()).getTime();
+    const projectRows: ProgressRow[] = projects.slice(0, 8).map((p, idx) => {
       const stageMap: Record<string, number> = {
-        线索挖掘: 18,
-        需求挖掘: 32,
+        线索挖掘: 15,
+        需求挖掘: 30,
         方案评估: 48,
-        商务谈判: 66,
-        标书评审: 78,
+        标书评审: 62,
+        商务谈判: 76,
         合同签约: 90,
         赢单交付: 100,
       };
-      const id = `rp-prj-${p.id}`;
-      const base = stageMap[p.stage] ?? 50;
-      const pct =
-        progressOverrides[id] !== undefined
-          ? progressOverrides[id]
-          : Math.min(100, Math.max(8, base + (base < 100 ? jitter(idx) : 0)));
+      const pct = stageMap[p.stage] ?? 50;
       const health: ProgressRow['health'] =
         pct >= 100
           ? '已完成'
@@ -124,92 +118,93 @@ export const RealtimeProgressReportPage: React.FC = () => {
           ? '临期关注'
           : '正常推进';
       return {
-        id,
+        id: `rp-prj-${p.id}`,
+        sourceType: 'project',
+        sourceId: p.id,
         code: p.code,
         title: p.name,
         category: '销售商机',
         department: idx % 2 === 0 ? '大客户销售部' : '销售一部',
         owner: p.salesOwner,
-        stage: pct >= 100 ? '赢单交付' : p.stage,
+        stage: p.stage,
         progress: pct,
         amount: p.expectedAmount,
         health,
         dueDate: p.expectedSignDate,
         updatedAt: lastSynced.slice(11),
-        milestoneNote: p.strategyPlan || '正在按七步法推进方案评审与报价确认。',
+        milestoneNote: p.strategyPlan || '按七步法推进方案评审与报价确认。',
       };
     });
 
-    const staticEntries: Omit<ProgressRow, 'updatedAt'>[] = [
-      {
-        id: 'rp-del-1',
-        code: 'JF-202612-136',
-        title: '迈瑞医疗零信任 SDP 交付验收',
-        category: '项目交付',
-        department: '交付实施部',
-        owner: '赵建国',
-        stage: '终验复核',
-        progress: progressOverrides['rp-del-1'] ?? Math.min(100, 92 + (tick % 2)),
-        amount: 2180000,
-        health: (progressOverrides['rp-del-1'] ?? 92) >= 100 ? '已完成' : '正常推进',
-        dueDate: '2026-12-28',
-        milestoneNote: '现场功能验收单已签字，待上传终验扫描件归档。',
-      },
-      {
-        id: 'rp-del-2',
-        code: 'JF-202612-134',
-        title: '欣旺达园区 Wi-Fi 7 全网实施',
-        category: '项目交付',
-        department: '交付实施部',
-        owner: '孙立峰',
-        stage: '安装调试',
-        progress: progressOverrides['rp-del-2'] ?? Math.min(99, 66 + (tick % 3)),
-        amount: 1120000,
-        health: (progressOverrides['rp-del-2'] ?? 66) >= 100 ? '已完成' : '临期关注',
-        dueDate: '2026-12-29',
-        milestoneNote: '核心机房割接已完成 78%，需加派 1 名工程师确保年前初验。',
-      },
-      {
-        id: 'rp-con-1',
-        code: 'XSHT-202612-0194',
-        title: '华强智造核心网络扩容回款追踪',
-        category: '合同回款',
-        department: '商务与财务中心',
-        owner: '孙晓梅',
-        stage: '首付款待核销',
-        progress: progressOverrides['rp-con-1'] ?? 35,
-        amount: 1865000,
-        health: (progressOverrides['rp-con-1'] ?? 35) >= 100 ? '已完成' : '临期关注',
-        dueDate: '2026-12-26',
-        milestoneNote: '30% 首付款发票已开出，距合同账期到期剩余 3 天。',
-      },
-      {
-        id: 'rp-con-2',
-        code: 'XSHT-202611-0181',
-        title: '迈瑞医疗安全态势感知尾款催收',
-        category: '合同回款',
-        department: '商务与财务中心',
-        owner: '孙晓梅',
-        stage: '尾款逾期催收',
-        progress: progressOverrides['rp-con-2'] ?? 90,
-        amount: 2180000,
-        health: (progressOverrides['rp-con-2'] ?? 90) >= 100 ? '已完成' : '风险预警',
-        dueDate: '2026-12-19',
-        milestoneNote: '客户财务审批流程卡在用印环节，销售与商务已联合催款。',
-      },
-    ];
-
-    const deliveryAndContractRows: ProgressRow[] = staticEntries.map((r) => ({
-      ...r,
-      updatedAt: lastSynced.slice(11),
-    }));
-
-    const channelRows: ProgressRow[] = channels.slice(0, 3).map((ch) => {
-      const id = `rp-ch-${ch.id}`;
-      const basePct = Math.min(100, Math.round((ch.actualAmount / Math.max(1, ch.annualTarget)) * 100));
-      const pct = progressOverrides[id] ?? basePct;
+    const deliveryRows: ProgressRow[] = (hubData.projectDelivery || []).map((d) => {
+      const pct = d.progress ?? 0;
+      const done = d.status === '完成' || pct >= 100;
+      const checked = (d.deliveryChecks || []).filter(Boolean).length;
+      const dueDiff = Math.round((new Date(d.date).getTime() - todayMs) / (1000 * 60 * 60 * 24));
+      const health: ProgressRow['health'] = done
+        ? '已完成'
+        : dueDiff < 0
+        ? '风险预警'
+        : dueDiff <= 7 || checked < 3
+        ? '临期关注'
+        : '正常推进';
       return {
-        id,
+        id: `rp-del-${d.id}`,
+        sourceType: 'delivery',
+        sourceId: d.id,
+        code: d.code,
+        title: d.title,
+        category: '项目交付',
+        department: '交付实施部',
+        owner: d.owner,
+        stage: `${d.status}（验收件 ${checked}/4）`,
+        progress: done ? 100 : pct,
+        amount: d.amount || 0,
+        health,
+        dueDate: d.date,
+        updatedAt: lastSynced.slice(11),
+        milestoneNote: d.extra || '按交付验收清单推进现场实施与终验签收。',
+      };
+    });
+
+    const contractRows: ProgressRow[] = (hubData.salesContracts || []).map((sc) => {
+      const total = sc.amount || 0;
+      const received = sc.receivedAmount ?? Math.round((total * (sc.progress || 0)) / 100);
+      const pct = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : sc.progress ?? 0;
+      const done = sc.status === '已完成' || pct >= 100;
+      const dueDiff = Math.round((new Date(sc.date).getTime() - todayMs) / (1000 * 60 * 60 * 24));
+      const health: ProgressRow['health'] = done
+        ? '已完成'
+        : dueDiff < 0 || sc.extra?.includes('逾期')
+        ? '风险预警'
+        : dueDiff <= 7 || sc.subGroup?.includes('预警')
+        ? '临期关注'
+        : '正常推进';
+      return {
+        id: `rp-con-${sc.id}`,
+        sourceType: 'contract',
+        sourceId: sc.id,
+        code: sc.code,
+        title: `${sc.title}（回款追踪）`,
+        category: '合同回款',
+        department: '商务与财务中心',
+        owner: sc.owner,
+        stage: done ? '全额核销' : `已收 ¥${(received / 10000).toFixed(1)}万`,
+        progress: pct,
+        amount: total,
+        health,
+        dueDate: sc.date,
+        updatedAt: lastSynced.slice(11),
+        milestoneNote: sc.extra || `合同总额 ¥${total.toLocaleString('zh-CN')}，尚待核销 ¥${Math.max(0, total - received).toLocaleString('zh-CN')}。`,
+      };
+    });
+
+    const channelRows: ProgressRow[] = channels.slice(0, 4).map((ch) => {
+      const pct = Math.min(100, Math.round((ch.actualAmount / Math.max(1, ch.annualTarget)) * 100));
+      return {
+        id: `rp-ch-${ch.id}`,
+        sourceType: 'channel',
+        sourceId: ch.id,
         code: ch.code,
         title: `${ch.name} 年度签约进度`,
         category: '渠道合作',
@@ -225,8 +220,8 @@ export const RealtimeProgressReportPage: React.FC = () => {
       };
     });
 
-    return [...projectRows, ...deliveryAndContractRows, ...channelRows];
-  }, [projects, channels, tick, lastSynced, progressOverrides]);
+    return [...projectRows, ...deliveryRows, ...contractRows, ...channelRows];
+  }, [projects, hubData.projectDelivery, hubData.salesContracts, channels, lastSynced]);
 
   const activeRow = useMemo(
     () => rows.find((r) => r.id === activeRowId) || null,
@@ -331,10 +326,8 @@ export const RealtimeProgressReportPage: React.FC = () => {
   );
 
   const advanceProgress = (row: ProgressRow, delta: number) => {
-    const next = Math.min(100, row.progress + delta);
-    setProgressOverrides((prev) => ({ ...prev, [row.id]: next }));
+    advanceRealtimeProgress(row.sourceType, row.sourceId, delta);
     setLastSynced(getNowDateTimeStr());
-    pushToast(next >= 100 ? `「${row.title}」已标记为验收闭环` : `已实时更新进度至 ${next}%`, 'success');
   };
 
   const handleExport = () => {
@@ -402,9 +395,8 @@ export const RealtimeProgressReportPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                setTick((t) => t + 1);
                 setLastSynced(getNowDateTimeStr());
-                pushToast('已拉取最新实时进度数据', 'info');
+                pushToast('已与全局业务台账同步最新进度', 'info');
               }}
               className="oa-btn-ghost h-8 px-2.5 text-xs"
             >
