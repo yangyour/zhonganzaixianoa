@@ -44,8 +44,8 @@ func (m module) contracts(db *gorm.DB, u *shared.AuthUser, f features) *gorm.DB 
 	}
 	return q.Select(cols).Joins(`LEFT JOIN LATERAL (
  SELECT min(order_no) AS linked_purchase_code,
- count(*) FILTER (WHERE status='待入库') AS pending_inbound,
- count(*) FILTER (WHERE status<>'已出库') AS pending_outbound` + amount + `
+ count(*) FILTER (WHERE status NOT IN ('已入库','待出库','已出库','已完成')) AS pending_inbound,
+ count(*) FILTER (WHERE status NOT IN ('已出库','已完成')) AS pending_outbound` + amount + `
  FROM com_purchase_orders WHERE contract_id=c.id
  ) p ON true`)
 }
@@ -53,7 +53,7 @@ func (m module) contracts(db *gorm.DB, u *shared.AuthUser, f features) *gorm.DB 
 func (s *contract) advance(f features) {
 	i := 6
 	switch {
-	case s.Status == "待审批":
+	case !s.approved():
 		i = 0
 	case f.purchase && s.LinkedPurchaseCode == "":
 		i = 1
@@ -148,12 +148,18 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 	if err != nil {
 		return nil, err
 	}
+	if !s.approved() {
+		return nil, badRequest("请先完成合同审批")
+	}
 	total, used, direction := s.TotalAmount, s.ReceivedAmount, "收款"
 	table, col, key, next := "fin_receipt_verifications", "received_amount", "contract_id", "nextReceivedAmount"
 	target := s.ID
 	if kind == "付款核销" || purchaseInvoice {
 		if err = tx.Table("com_purchase_orders").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND contract_id=?", in.PurchaseOrderID, s.ID).Take(&po).Error; err != nil {
 			return nil, err
+		}
+		if !po.approved() {
+			return nil, badRequest("请先完成采购审批")
 		}
 		total, used, direction = po.TotalAmount, po.PaidAmount, "付款"
 		table, col, key, next, target = "fin_payment_verifications", "paid_amount", "purchase_order_id", "nextPaidAmount", po.ID
@@ -242,8 +248,14 @@ func (m module) createPurchase(tx *gorm.DB, u *shared.AuthUser, f features, in p
 	if err != nil {
 		return p, err
 	}
-	if s.Status == "待审批" || s.Status == "已完成" {
+	if err := checkSaleApproval(tx, s); err != nil {
+		return p, err
+	}
+	if s.Status == "已完成" {
 		return p, badRequest("当前合同不能下发采购")
+	}
+	if err = verifyPrice(tx, s, f); err != nil {
+		return p, err
 	}
 	if in.Amount <= 0 || strings.TrimSpace(in.SupplierName) == "" {
 		return p, badRequest("请填写供应商和采购金额")
@@ -262,7 +274,7 @@ func (m module) createPurchase(tx *gorm.DB, u *shared.AuthUser, f features, in p
 	}
 	now := time.Now()
 	orderNo := "ZA-CG-" + now.In(beijing).Format("20060102") + "-" + strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:6])
-	p = purchase{ID: uuid.NewString(), OrderNo: orderNo, ContractID: s.ID, Title: in.Title, SupplierName: in.SupplierName, Brand: in.Brand, Remark: in.Remark, TotalAmount: in.Amount, Status: "待入库", CreatedAt: now}
+	p = purchase{ID: uuid.NewString(), OrderNo: orderNo, ContractID: s.ID, Title: in.Title, SupplierName: in.SupplierName, Brand: in.Brand, Remark: in.Remark, TotalAmount: in.Amount, Status: "待审批", CreatedAt: now}
 	if err = tx.Table("com_purchase_orders").Omit("LinkedContractCode", "OwnerName", "InboundBatches", "InboundSnCount", "OutboundBatches").Create(&p).Error; err != nil {
 		return p, err
 	}
@@ -294,6 +306,9 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 	s, err := m.lock(tx, u, in.ContractID, "")
 	if err != nil {
 		return nil, err
+	}
+	if !s.approved() {
+		return nil, badRequest("请先完成合同审批")
 	}
 	if len(in.SNCodes) == 0 {
 		return nil, badRequest("请填写设备 SN 码")
@@ -407,8 +422,11 @@ func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features, in
 	if s.Sealed {
 		return s, nil
 	}
-	if s.Status == "待审批" {
-		return s, badRequest("请先完成合同审批")
+	if err := checkSaleApproval(tx, s); err != nil {
+		return s, err
+	}
+	if err := verifyPrice(tx, s, f); err != nil {
+		return s, err
 	}
 	now := time.Now().In(beijing)
 	s.Sealed, s.SealedAt, s.SealedBy, s.SignerName = true, &now, u.ID, u.Name
@@ -426,6 +444,9 @@ func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features, in
 	}
 	var lines []item
 	if err := tx.Table("com_sales_contract_items").Where("contract_id=?", s.ID).Order("id").Find(&lines).Error; err != nil {
+		return s, err
+	}
+	if err := validateLines(lines, s.TotalAmount); err != nil {
 		return s, err
 	}
 	pdf := contractPDF(s, lines)

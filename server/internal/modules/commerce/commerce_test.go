@@ -210,6 +210,12 @@ func TestCommercePostgres(t *testing.T) {
 	}
 	exec(string(change))
 	exec(string(change))
+	exec(`CREATE TABLE sal_projects(id text PRIMARY KEY,owner_id text);
+ CREATE TABLE sal_price_approvals(id text PRIMARY KEY,project_id text,approval_no text,status text,sales_total numeric(18,2),below_redline boolean,is_special boolean,workflow_id text,created_at timestamptz);
+ CREATE TABLE wf_instances(id text PRIMARY KEY,template_code text,related_biz_type text,related_biz_id text,status text,amount numeric(18,2) DEFAULT 96000,created_at timestamptz DEFAULT now());
+ INSERT INTO sal_projects VALUES ('pr10-2','user:other'),('pr10-3','user:other');
+ INSERT INTO sal_price_approvals VALUES ('p','pr10-2','PENDING','approved',96000,true,false,'wf1',now()),('q','pr10-3','OUT-OF-SCOPE','approved',135800,false,false,NULL,now());
+ INSERT INTO wf_instances VALUES ('wf1','wf_price_approval','priceApproval','p','RUNNING');`)
 	f := testFeatures{"commerce.salesContract": true, "commerce.purchase": true, "commerce.finance": true, "sales.priceApproval": true, "consign.pmpDelivery": true}
 	audit := &testAudit{}
 	deps := &shared.Deps{DB: db, Perm: testPerm{}, Features: f, Audit: audit}
@@ -256,7 +262,7 @@ func TestCommercePostgres(t *testing.T) {
 	if w := call(sales+"?contractMode=自产", "", true); w.Code != 200 || !strings.Contains(w.Body.String(), `"total":3`) || strings.Contains(w.Body.String(), "purchaseAmount") {
 		t.Fatal(w.Body)
 	}
-	if w := call("/finance/invoices", `{"contractId":"sc10-2","amount":0.01}`, true); w.Code != 404 {
+	if w := call("/finance/invoices", `{"contractId":"sc10-2","amount":0.01}`, true); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
 	if w := call(sales+"/sc10-2/fulfillment", "", true); w.Code != 404 {
@@ -266,6 +272,35 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 	want(sales+"/sc10-1/seal", "{}", 400)
+	if w := call(sales+"/sc10-3/fulfillment", "", true); w.Code != 200 || strings.Contains(w.Body.String(), "OUT-OF-SCOPE") {
+		t.Fatal("project approval exposed")
+	}
+	if w := call(sales+"/sc10-3/seal", "{}", true); w.Code != 403 {
+		t.Fatal("seal permission")
+	}
+	if w := call("/commerce/purchase-orders", `{"contractId":"sc10-3","supplierName":"原厂","amount":1}`, true); w.Code != 403 {
+		t.Fatal("purchase amount permission")
+	}
+	want(sales+"/sc10-2/seal", "{}", 400)
+	if got := want(sales+"/sc10-2/fulfillment", "", 200); !strings.Contains(got, `"status":"pending"`) {
+		t.Fatal("stale approval status")
+	}
+	exec("UPDATE wf_instances SET status='REJECTED' WHERE id='wf1'")
+	want(sales+"/sc10-2/seal", "{}", 400)
+	exec("UPDATE wf_instances SET status='APPROVED' WHERE id='wf1'")
+	exec("UPDATE com_sales_contracts SET status='审批中' WHERE id='sc10-2'")
+	want(sales+"/sc10-2/seal", "{}", 400)
+	want("/finance/invoices", `{"contractId":"sc10-2","amount":1}`, 400)
+	want("/commerce/purchase-orders", `{"contractId":"sc10-2","supplierName":"原厂","amount":1}`, 400)
+	if !strings.Contains(want(sales+"/sc10-2/fulfillment", "", 200), `"contractStageNode":"待审批"`) {
+		t.Fatal("advanced pending sale")
+	}
+	exec("UPDATE com_sales_contracts SET status='履约中' WHERE id='sc10-2'")
+	exec("INSERT INTO wf_instances VALUES('sale','wf_sales_contract','salesContract','sc10-2','RUNNING')")
+	want(sales+"/sc10-2/seal", "{}", 400)
+	exec("UPDATE wf_instances SET status='APPROVED',amount=1 WHERE id='sale'")
+	want(sales+"/sc10-2/seal", "{}", 400)
+	exec("UPDATE wf_instances SET amount=96000 WHERE id='sale'")
 	want(sales+"/sc10-2/urge", `{"node":"下发采购"}`, 200)
 	realStorage := deps.MinIO != nil
 	if !realStorage {
@@ -319,6 +354,13 @@ func TestCommercePostgres(t *testing.T) {
 	want(sales+"/sc10-2/fulfillment", "", 200)
 	want("/commerce/purchase-orders", `{"contractId":"sc10-2","supplierName":"原厂","amount":555.55}`, 200)
 	want(sales+"/sc10-2/urge", `{"node":"下发采购"}`, 400)
+	want("/commerce/inbound", `{"contractId":"sc10-2","snCodes":["ABC","DEF"]}`, 400)
+	var poID string
+	if err := db.Raw("SELECT id FROM com_purchase_orders WHERE contract_id='sc10-2' AND status='待审批'").Row().Scan(&poID); err != nil {
+		t.Fatal(err)
+	}
+	want("/finance/payment-verifications", fmt.Sprintf(`{"purchaseOrderId":%q,"amount":1}`, poID), 400)
+	exec("UPDATE com_purchase_orders SET status='待入库' WHERE contract_id='sc10-2' AND status='待审批'")
 	want("/commerce/inbound", `{"contractId":"sc10-2","snCodes":["ABC","DEF"]}`, 200)
 	assetsMigration, err := os.ReadFile("../../../migrations/007_assets_channels_master.sql")
 	if err != nil {
@@ -388,6 +430,13 @@ func TestCommercePostgres(t *testing.T) {
 	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-2'", "已完成")
 	check("SELECT received_amount+invoiced_amount FROM com_sales_contracts WHERE id='sc10-2'", "192000.00")
 	check("SELECT paid_amount FROM com_purchase_orders WHERE id='po10-3'", "97776.00")
+	f["consign.pmpDelivery"] = true
+	exec("UPDATE com_sales_contracts SET received_amount=total_amount WHERE id='sc10-5'")
+	if err := db.Transaction(func(tx *gorm.DB) error { return CompleteDelivery(tx, deps, "sc10-5", "crm:002085") }); err != nil {
+		t.Fatal(err)
+	}
+	check("SELECT status||progress_pct FROM com_sales_contracts WHERE id='sc10-5' AND delivered_at IS NOT NULL", "已完成100")
+	f["consign.pmpDelivery"] = false
 	detail := sales + "/sc10-2/fulfillment"
 	got := want(detail, "", 200)
 	if !strings.Contains(got, `"snCodes"`) || !strings.Contains(got, `"invoiceRecords":[{`) {
@@ -407,6 +456,12 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 	check("SELECT unit_price FROM com_sales_contract_items WHERE contract_id='"+created.Data.ID+"'", "123.40")
+	exec("INSERT INTO wf_instances VALUES ('wf2','wf_sales_contract','salesContract','" + created.Data.ID + "','RUNNING')")
+	pendingEdit := httptest.NewRecorder()
+	router.ServeHTTP(pendingEdit, httptest.NewRequest("PUT", sales+"/"+created.Data.ID, strings.NewReader(`{"amount":120}`)))
+	if pendingEdit.Code != 400 {
+		t.Fatal("changed contract under review")
+	}
 	want("/commerce/purchase-orders/po10-3/returns", `{"amount":100}`, 200)
 	want("/commerce/purchase-orders/po10-3/returns", `{"amount":97700}`, 400)
 	want("/commerce/sales-contracts/sc10-2/returns", `{"amount":101}`, 200)

@@ -293,6 +293,9 @@ func (m module) addFlow(c *gin.Context) {
 		if err != nil {
 			return err
 		}
+		if !s.approved() {
+			return badRequest("请先完成合同审批")
+		}
 		return tx.Table("fin_cash_flows").Create(map[string]any{"id": id, "flow_no": in.FlowNo, "contract_id": s.ID, "direction": in.Direction, "account_name": in.AccountName, "counterparty": in.Counterparty, "amount": in.Amount, "trade_date": in.TradeDate, "summary": in.Summary, "operator_name": u.Name}).Error
 	})
 	reply(c, gin.H{"id": id, "flowNo": in.FlowNo}, err)
@@ -490,7 +493,8 @@ func (m module) fulfillment(c *gin.Context) {
 				return err
 			}
 			if ok {
-				err = tx.Table("sal_price_approvals").Select("id, approval_no, status, sales_total").Where("project_id=?", s.ProjectID).Order("created_at DESC,id DESC").Find(&price).Error
+				projects := m.deps.Perm.ApplyDataScope(tx.Table("sal_projects AS sp"), u, shared.ScopeColumns{OwnerCol: "sp.owner_id", DeptCol: "sp.dept_id", SalesCol: "sp.owner_id", PreSalesCol: "sp.pre_sales_owner_id", AfterSalesCol: "sp.delivery_owner_id", CollabArrayCol: "sp.collaborators"})
+				err = priceQuery(tx, s.ProjectID).Select("a.id,a.approval_no,"+priceStatus+" AS status,a.sales_total").Where("a.project_id IN (?)", projects.Select("sp.id")).Find(&price).Error
 				if err != nil {
 					return err
 				}
@@ -580,10 +584,17 @@ func (m module) fulfillment(c *gin.Context) {
 		tabs = append(tabs, gin.H{"id": key, "label": label})
 		checks = append(checks, gin.H{"key": key, "label": label, "done": done, "owner": s.OwnerName})
 	}
-	tab("main", "主信息", true, true)
+	tab("main", "主信息", true, s.approved())
 	tab("price", "价格审批", f.price, len(price) > 0 && price[0].Status == "approved")
 	tab("payment", "收款核销", f.finance, s.ReceivedAmount == s.TotalAmount)
-	tab("purchase", "采购订单", f.purchase, len(orders) > 0)
+	purchaseApproved := len(orders) > 0
+	for _, po := range orders {
+		if !po.approved() {
+			purchaseApproved = false
+			break
+		}
+	}
+	tab("purchase", "采购订单", f.purchase, purchaseApproved)
 	tab("inbound", "入库单", f.purchase, len(orders) > 0 && s.PendingInbound == 0)
 	tab("outbound", "出库单", f.purchase, len(orders) > 0 && s.PendingOutbound == 0)
 	tab("invoice", "开票信息", f.finance, s.InvoicedAmount == s.TotalAmount)

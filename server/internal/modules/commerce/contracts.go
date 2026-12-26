@@ -36,6 +36,11 @@ func (m module) saveSale(c *gin.Context) {
 			if old.Sealed || old.Status != "待审批" {
 				return badRequest("仅可修改待审批的未签章合同")
 			}
+			if active, err := runningContract(tx, id); err != nil {
+				return err
+			} else if active {
+				return badRequest("审批中的合同不能修改")
+			}
 			in = salesInput{Title: old.Title, Customer: old.CustomerName, CustomerID: old.CustomerID, LinkedProjectID: old.ProjectID, Brand: old.Brand, BusinessType: old.ContractMode, PaymentTermDays: old.PaymentTermDays, Amount: old.TotalAmount, ExpiryDate: old.DueDate}
 			if len(in.ExpiryDate) > 10 {
 				in.ExpiryDate = in.ExpiryDate[:10]
@@ -203,7 +208,7 @@ func (m module) addReturn(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		if s.Status == "待审批" {
+		if !s.approved() {
 			return badRequest("请先完成合同审批")
 		}
 		total := s.TotalAmount
@@ -213,6 +218,9 @@ func (m module) addReturn(c *gin.Context) {
 			var po purchase
 			if err := tx.Table("com_purchase_orders").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND contract_id=?", in.PurchaseOrderID, s.ID).Take(&po).Error; err != nil {
 				return err
+			}
+			if !po.approved() {
+				return badRequest("请先完成采购审批")
 			}
 			row["purchase_order_id"] = po.ID
 			total = po.TotalAmount
