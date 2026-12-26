@@ -16,11 +16,14 @@ import {
   Clock3,
   MessageSquareText,
   Plus,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
+import { useViewport } from '@/hooks/useViewport';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
+import { DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
 import {
   ActionPill,
   AvatarChip,
@@ -29,6 +32,7 @@ import {
   MetricTile,
   EmptyState,
   PageShell,
+  PageSkeleton,
   ProgressBar,
   SegmentedTabs,
   SurfaceCard,
@@ -409,11 +413,27 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
   onSelectDay,
   onQuickFill,
 }) => {
-  const [rangeMode, setRangeMode] = useState<'month' | 'recent14'>('month');
+  const { isMobile, isTouch, width } = useViewport();
+  const isXlDesktop = width >= 1280;
+  const isMedium = !isMobile && !isXlDesktop;
+  const viewportTier = isMobile ? 'mobile' : isXlDesktop ? 'xl' : 'medium';
+  const [rangeMode, setRangeMode] = useState<'thisWeek' | 'lastWeek' | 'recent14' | 'month'>(() =>
+    isMobile ? 'thisWeek' : isXlDesktop ? 'month' : 'recent14'
+  );
+  const prevTierRef = useRef(viewportTier);
+  useEffect(() => {
+    if (prevTierRef.current !== viewportTier) {
+      prevTierRef.current = viewportTier;
+      setRangeMode(
+        viewportTier === 'mobile' ? 'thisWeek' : viewportTier === 'xl' ? 'month' : 'recent14'
+      );
+    }
+  }, [viewportTier]);
   const [collapsedDepts, setCollapsedDepts] = useState<Record<string, boolean>>({});
   const [hoveredRow, setHoveredRow] = useState<string | null>(null);
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
   const [tip, setTip] = useState<MatrixHoverTip | null>(null);
+  const matrixScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const clearTip = () => setTip(null);
@@ -460,14 +480,25 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
   }, [reports]);
 
   const visibleDays = useMemo(() => {
-    if (rangeMode === 'month' || days.length <= 14) return days;
+    if (rangeMode === 'month' || days.length <= 7) return days;
     const todayIdx = days.findIndex((d) => d.isToday);
-    let endIdx = todayIdx >= 0 ? todayIdx : days.length - 1;
+    let anchorIdx = todayIdx >= 0 ? todayIdx : days.length - 1;
     if (todayIdx < 0 && reports.length > 0) {
       const latestReportDay = Math.max(...reports.map((r) => r.day));
       const repIdx = days.findIndex((d) => d.day === latestReportDay);
-      if (repIdx >= 0) endIdx = Math.min(days.length - 1, repIdx + 1);
+      if (repIdx >= 0) anchorIdx = repIdx;
     }
+
+    if (rangeMode === 'thisWeek' || rangeMode === 'lastWeek') {
+      const anchorWeekday = days[anchorIdx]?.weekday ?? 1;
+      const monOffset = anchorWeekday === 0 ? 6 : anchorWeekday - 1;
+      let startIdx = anchorIdx - monOffset + (rangeMode === 'lastWeek' ? -7 : 0);
+      startIdx = Math.max(0, Math.min(days.length - 7, startIdx));
+      return days.slice(startIdx, startIdx + 7);
+    }
+
+    if (days.length <= 14) return days;
+    const endIdx = Math.min(days.length - 1, anchorIdx + (todayIdx < 0 ? 1 : 0));
     const startIdx = Math.max(0, endIdx - 13);
     const sliceEnd = Math.min(days.length, startIdx + 14);
     return days.slice(sliceEnd - 14, sliceEnd);
@@ -506,10 +537,92 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
     onSpotlightChange(spotlight === target ? 'all' : target);
   };
 
-  // 加宽左侧部门与成员固定列（216px）及右侧汇总列（104px），显著减少名称截断
-  const dayMinWidth = rangeMode === 'recent14' ? '44px' : '24px';
-  const gridTemplate = `216px repeat(${visibleDays.length}, minmax(${dayMinWidth}, 1fr)) 104px`;
-  const tileBoxCls = rangeMode === 'recent14' ? 'h-[26px] w-[32px]' : 'h-[20px] w-[20px]';
+  const isWeekSlice = rangeMode === 'thisWeek' || rangeMode === 'lastWeek';
+  const dayMinWidth = isMobile
+    ? isWeekSlice
+      ? '34px'
+      : '32px'
+    : isMedium
+    ? isWeekSlice
+      ? '44px'
+      : rangeMode === 'recent14'
+      ? '28px'
+      : '26px'
+    : rangeMode === 'recent14' || isWeekSlice
+    ? '38px'
+    : '24px';
+  const gridTemplate = isMobile
+    ? `92px repeat(${visibleDays.length}, minmax(${dayMinWidth}, 1fr))`
+    : isMedium
+    ? `136px repeat(${visibleDays.length}, minmax(${dayMinWidth}, 1fr)) 98px`
+    : `216px repeat(${visibleDays.length}, minmax(${dayMinWidth}, 1fr)) 104px`;
+  const tileBoxCls = isMobile
+    ? isWeekSlice
+      ? 'h-[28px] w-[28px]'
+      : 'h-[24px] w-[24px]'
+    : isMedium
+    ? rangeMode === 'recent14'
+      ? 'h-[24px] w-[24px]'
+      : isWeekSlice
+      ? 'h-[26px] w-[30px]'
+      : 'h-[20px] w-[20px]'
+    : rangeMode === 'recent14' || isWeekSlice
+    ? 'h-[26px] w-[28px]'
+    : 'h-[20px] w-[20px]';
+  const rangeOptions = isMobile
+    ? ([
+        { value: 'thisWeek', label: '本周' },
+        { value: 'lastWeek', label: '上周' },
+        { value: 'month', label: '全月' },
+      ] as const)
+    : isMedium
+    ? ([
+        { value: 'thisWeek', label: '本周' },
+        { value: 'recent14', label: '近14天' },
+        { value: 'month', label: '全月' },
+      ] as const)
+    : ([
+        { value: 'month', label: '全月' },
+        { value: 'recent14', label: '近14天' },
+      ] as const);
+
+  // 切至全月/近14天或切月时自动滚至最近有日报的活跃日期，并按日期列边缘精确对齐，避免左列裁切半列
+  useEffect(() => {
+    const el = matrixScrollRef.current;
+    if (!el || isWeekSlice) return;
+    const targetDay =
+      selectedCell?.day ??
+      selectedDay ??
+      (days.find((d) => d.isToday)?.day ??
+        (reports.length > 0 ? Math.max(...reports.map((r) => r.day)) : days.length));
+    const idx = visibleDays.findIndex((d) => d.day === targetDay);
+    if (idx < 0) return;
+    window.requestAnimationFrame(() => {
+      const box = matrixScrollRef.current;
+      if (!box) return;
+      const maxScroll = box.scrollWidth - box.clientWidth;
+      if (maxScroll <= 0) return;
+      const dayBtns = Array.from(box.querySelectorAll<HTMLElement>('[data-day-col]'));
+      const targetBtn = dayBtns[idx];
+      if (!targetBtn) {
+        box.scrollLeft = maxScroll;
+        return;
+      }
+      const stickyLeftW = box.querySelector<HTMLElement>('[data-sticky-left]')?.offsetWidth ?? 0;
+      const stickyRightW = box.querySelector<HTMLElement>('[data-sticky-right]')?.offsetWidth ?? 0;
+      const availW = Math.max(80, box.clientWidth - stickyLeftW - stickyRightW);
+      const targetRight = targetBtn.offsetLeft + targetBtn.offsetWidth;
+      let snapBtn = dayBtns[0];
+      for (let i = 0; i <= idx; i += 1) {
+        if (targetRight - dayBtns[i].offsetLeft <= availW + 2) {
+          snapBtn = dayBtns[i];
+          break;
+        }
+      }
+      const desired = Math.max(0, snapBtn.offsetLeft - stickyLeftW);
+      box.scrollLeft = Math.min(maxScroll, desired);
+    });
+  }, [rangeMode, month, isWeekSlice, visibleDays.length]);
 
   const getCellInfo = (owner: string, dayObj: MatrixDay) => {
     const items = byOwnerDay.get(`${owner}::${dayObj.day}`) || [];
@@ -567,13 +680,13 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
   return (
     <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
       {/* 卡片顶栏：标题 + 交互式状态图例 + 视图聚焦切换 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/70">
             <CalendarDays className="h-3.5 w-3.5" />
           </span>
           <h2 className="text-[13.5px] font-semibold text-slate-900">团队日报月历</h2>
-          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/70">
+          <span className="hidden rounded-full bg-[#EEF3FF] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/70 sm:inline-flex">
             {month}
           </span>
           {spotlightChipLabel && (
@@ -607,13 +720,13 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
           {/* 可点击聚焦的状态图例 */}
-          <div className="flex flex-wrap items-center gap-1 text-[11px]">
+          <div className="no-scrollbar flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto text-[11px] sm:flex-wrap">
             <button
               type="button"
               onClick={() => toggleSpotlight('unreviewed')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 font-medium transition sm:px-2.5 ${
                 spotlight === 'unreviewed'
                   ? 'bg-rose-50 text-[#BE123C] ring-1 ring-inset ring-rose-300'
                   : 'text-slate-600 hover:bg-slate-100'
@@ -627,25 +740,25 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
             <button
               type="button"
               onClick={() => toggleSpotlight('reviewed')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 font-medium transition sm:px-2.5 ${
                 spotlight === 'reviewed'
                   ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-300'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <span className="h-2.5 w-2.5 rounded-[3px] bg-[#E6F6EF] ring-1 ring-inset ring-[#7DD3B0]" />
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-[#0F8A5F]" />
               <span>已批复</span>
               <span className="font-semibold tabular-nums text-[#0F8A5F]">{totalReviewed}</span>
             </button>
 
-            <span className="inline-flex items-center gap-1.5 px-2 py-1 text-slate-500">
+            <span className="inline-flex shrink-0 items-center gap-1.5 px-2 py-1 text-slate-500">
               <span className="h-2.5 w-2.5 rounded-[3px] bg-[#2356D8]" />
               跟进中
             </span>
             <button
               type="button"
               onClick={() => toggleSpotlight('missing')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 font-medium transition sm:px-2.5 ${
                 spotlight === 'missing'
                   ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#93B4FD]'
                   : 'text-slate-500 hover:bg-slate-100'
@@ -663,59 +776,58 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
 
           <span className="hidden h-4 w-px bg-[#E2E8F0] sm:inline-block" aria-hidden="true" />
 
-          {/* 全月 / 近14天 范围切换 */}
-          <div className="inline-flex items-center rounded-lg bg-[#EEF2F7] p-0.5 text-[11px]">
-            {(
-              [
-                { value: 'month', label: '全月' },
-                { value: 'recent14', label: '近14天' },
-              ] as const
-            ).map((opt) => {
-              const active = rangeMode === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setRangeMode(opt.value)}
-                  className={`relative rounded-[6px] px-2.5 py-1 transition ${
-                    active
-                      ? 'font-semibold text-[#1D46B8]'
-                      : 'font-medium text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="team-matrix-range"
-                      transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                      className="absolute inset-0 rounded-[6px] bg-white shadow-sm ring-1 ring-[#C7D8FE]"
-                    />
-                  )}
-                  <span className="relative z-10">{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <div className="flex items-center gap-1.5">
+            {/* 本周 / 上周 / 近14天 / 全月 切片切换 */}
+            <div className="inline-flex items-center rounded-lg bg-[#EEF2F7] p-0.5 text-[11px]">
+              {rangeOptions.map((opt) => {
+                const active = rangeMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setRangeMode(opt.value)}
+                    className={`relative min-h-[28px] whitespace-nowrap rounded-[6px] px-2.5 py-1 transition sm:min-h-0 ${
+                      active
+                        ? 'font-semibold text-[#1D46B8]'
+                        : 'font-medium text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="team-matrix-range"
+                        transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                        className="absolute inset-0 rounded-[6px] bg-white shadow-sm ring-1 ring-[#C7D8FE]"
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-          {/* 展开/收起全部部门 */}
-          {groups.length > 1 && (
-            <button
-              type="button"
-              onClick={toggleAllDepts}
-              title={allCollapsed ? '展开全部部门' : '收起全部部门'}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-500 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-800"
-            >
-              {allCollapsed ? (
-                <ChevronsUpDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronsDownUp className="h-3.5 w-3.5" />
-              )}
-            </button>
-          )}
+            {/* 展开/收起全部部门 */}
+            {groups.length > 1 && (
+              <button
+                type="button"
+                onClick={toggleAllDepts}
+                title={allCollapsed ? '展开全部部门' : '收起全部部门'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-500 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-800 sm:h-7 sm:w-7"
+              >
+                {allCollapsed ? (
+                  <ChevronsUpDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronsDownUp className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
       {/* 矩阵主体 */}
+      <div className="relative">
       <div
+        ref={matrixScrollRef}
         className="overflow-x-auto"
         onScroll={() => setTip(null)}
         onMouseLeave={() => {
@@ -730,9 +842,14 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
             className="grid border-b border-[#E2E8F0] bg-[#F8FAFC]"
             style={{ gridTemplateColumns: gridTemplate }}
           >
-            <div className="sticky left-0 z-20 flex items-end justify-between border-r border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5">
-              <span className="text-[11px] font-semibold text-slate-500">部门 / 成员</span>
-              <span className="text-[10.5px] font-medium tabular-nums text-slate-400">
+            <div
+              data-sticky-left="true"
+              className="sticky left-0 z-20 flex items-end justify-between border-r border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-2.5 shadow-[4px_0_10px_-4px_rgba(15,23,42,0.09)] sm:px-4"
+            >
+              <span className="truncate text-[11px] font-semibold text-slate-500">
+                {isMobile ? '成员' : '部门 / 成员'}
+              </span>
+              <span className="shrink-0 text-[10.5px] font-medium tabular-nums text-slate-400">
                 {totalMembers} 人
               </span>
             </div>
@@ -756,12 +873,14 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
               return (
                 <button
                   key={d.day}
+                  data-day-col={d.day}
                   type="button"
                   onClick={() => {
                     onSelectCell(null);
                     onSelectDay(isColSelected ? null : d.day);
                   }}
                   onMouseEnter={(e) => {
+                    if (isTouch || isMobile) return;
                     setHoveredDay(d.day);
                     setHoveredRow(null);
                     setTip({
@@ -821,9 +940,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                           />
                         )}
                       </div>
-                    ) : (
-                      <span className="h-[2px] w-[5px] rounded-full bg-slate-200/80" />
-                    )}
+                    ) : null}
                   </div>
 
                   {/* 日期与星期紧凑分组 */}
@@ -859,9 +976,14 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
               );
             })}
 
-            <div className="sticky right-0 z-20 flex items-end justify-end border-l border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5">
-              <span className="text-[11px] font-semibold text-slate-500">本月统计</span>
-            </div>
+            {!isMobile && (
+              <div
+                data-sticky-right="true"
+                className="sticky right-0 z-20 flex items-end justify-end border-l border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 shadow-[-4px_0_10px_-4px_rgba(15,23,42,0.06)]"
+              >
+                <span className="text-[11px] font-semibold text-slate-500">本月统计</span>
+              </div>
+            )}
           </div>
 
           {/* 部门分组 + 成员行 */}
@@ -875,116 +997,142 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
 
               return (
                 <div key={group.deptName} className="border-b border-[#EDF2F7] last:border-b-0">
-                  <div
-                    className="grid border-b border-[#EDF2F7] bg-[#F8FAFC]/85 transition-colors hover:bg-[#F3F6FA]"
-                    style={{ gridTemplateColumns: gridTemplate }}
-                  >
-                    <button
-                      type="button"
-                      title={group.deptName}
-                      onClick={() =>
-                        setCollapsedDepts((prev) => ({
-                          ...prev,
-                          [group.deptName]: !prev[group.deptName],
-                        }))
-                      }
-                      className="sticky left-0 z-20 flex h-[34px] items-center gap-1.5 border-r border-[#EDF2F7] bg-[#F8FAFC] px-3 text-left transition-colors hover:bg-[#F1F5F9]"
+                  {!isCollapsed ? (
+                    <div className="flex h-[34px] items-center justify-between border-b border-[#EDF2F7] bg-[#F8FAFC]/90 transition-colors hover:bg-[#F3F6FA]">
+                      <button
+                        type="button"
+                        title={group.deptName}
+                        onClick={() =>
+                          setCollapsedDepts((prev) => ({
+                            ...prev,
+                            [group.deptName]: true,
+                          }))
+                        }
+                        className="sticky left-0 z-20 inline-flex h-full items-center gap-1.5 bg-[#F8FAFC] px-2.5 pr-4 text-left sm:px-3.5"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 rotate-90 text-slate-600 transition-transform duration-200" />
+                        <span className="whitespace-nowrap text-[12px] font-semibold text-slate-700">
+                          {isMobile ? shortDept : group.deptName}
+                        </span>
+                        <span className="shrink-0 text-[10.5px] font-medium tabular-nums text-slate-400">
+                          · {group.members.length} 人
+                        </span>
+                      </button>
+                      {!isMobile && (
+                        <div className="sticky right-0 z-20 flex h-full items-center justify-end gap-1.5 border-l border-[#EDF2F7] bg-[#F8FAFC] px-3 text-[10.5px] tabular-nums shadow-[-4px_0_10px_-4px_rgba(15,23,42,0.06)]">
+                          {group.unreviewedCount > 0 ? (
+                            <span className="rounded-full bg-rose-50 px-1.5 py-0.5 font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
+                              {group.unreviewedCount} 待批
+                            </span>
+                          ) : group.totalCount > 0 ? (
+                            <span className="font-medium text-[#0F8A5F]">
+                              已批 {group.reviewedCount}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className="grid border-b border-[#EDF2F7] bg-[#F8FAFC]/85 transition-colors hover:bg-[#F3F6FA]"
+                      style={{ gridTemplateColumns: gridTemplate }}
                     >
-                      <ChevronRight
-                        className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
-                          isCollapsed ? '' : 'rotate-90 text-slate-600'
-                        }`}
-                      />
-                      <span className="truncate text-[12px] font-semibold text-slate-700">
-                        {shortDept}
-                      </span>
-                      <span className="ml-auto shrink-0 text-[10.5px] font-medium tabular-nums text-slate-400">
-                        {group.members.length}人
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        title={group.deptName}
+                        onClick={() =>
+                          setCollapsedDepts((prev) => ({
+                            ...prev,
+                            [group.deptName]: false,
+                          }))
+                        }
+                        className="sticky left-0 z-20 flex h-[34px] items-center gap-1.5 border-r border-[#EDF2F7] bg-[#F8FAFC] px-2.5 text-left shadow-[4px_0_10px_-4px_rgba(15,23,42,0.08)] transition-colors hover:bg-[#F1F5F9] sm:px-3"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200" />
+                        <span className="truncate text-[12px] font-semibold text-slate-700">
+                          {shortDept}
+                        </span>
+                        <span className="ml-auto shrink-0 text-[10.5px] font-medium tabular-nums text-slate-400">
+                          {group.members.length}人
+                        </span>
+                      </button>
 
-                    {visibleDays.map((d, idx) => {
-                      const isWeekStart = d.weekday === 1 && idx > 0;
-                      const bgBase = d.isToday
-                        ? 'bg-[#2356D8]/[0.03]'
-                        : d.isWeekend
-                        ? 'bg-[#F1F5F9]/55'
-                        : '';
+                      {visibleDays.map((d, idx) => {
+                        const isWeekStart = d.weekday === 1 && idx > 0;
+                        const bgBase = d.isToday
+                          ? 'bg-[#2356D8]/[0.03]'
+                          : d.isWeekend
+                          ? 'bg-[#F1F5F9]/55'
+                          : '';
 
-                      if (!isCollapsed) {
+                        const deptMeta = getDeptDayInfo(memberNames, d);
+                        const dimmed = spotlight !== 'all' && deptMeta.state !== spotlight;
+
                         return (
                           <div
                             key={d.day}
-                            className={`h-[34px] ${
+                            className={`flex h-[34px] items-center justify-center ${
                               isWeekStart ? 'border-l border-[#EDF2F7]' : ''
                             } ${bgBase}`}
-                          />
+                          >
+                            {deptMeta.count > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCollapsedDepts((prev) => ({
+                                    ...prev,
+                                    [group.deptName]: false,
+                                  }));
+                                  onSelectCell(null);
+                                  onSelectDay(d.day);
+                                }}
+                                onMouseEnter={(e) => {
+                                  setHoveredDay(d.day);
+                                  setTip({
+                                    kind: 'day',
+                                    day: d.day,
+                                    dateStr: d.dateStr,
+                                    weekdayLabel: d.weekdayLabel,
+                                    items: deptMeta.items,
+                                    isWeekend: d.isWeekend,
+                                    isFuture: d.isFuture,
+                                    isToday: d.isToday,
+                                    rect: e.currentTarget.getBoundingClientRect(),
+                                  });
+                                }}
+                                onMouseLeave={() => setTip(null)}
+                                className={`flex h-[20px] min-w-[20px] items-center justify-center rounded-[5px] px-1 text-[10.5px] font-semibold tabular-nums transition-all duration-150 hover:scale-110 ${
+                                  deptMeta.state === 'unreviewed'
+                                    ? 'bg-[#E11D48] text-white shadow-sm'
+                                    : 'bg-[#E6F6EF] text-[#0F8A5F] ring-1 ring-inset ring-[#99DEC2]'
+                                } ${dimmed ? 'opacity-15 scale-90' : 'opacity-100'}`}
+                              >
+                                {deptMeta.count}
+                              </button>
+                            ) : null}
+                          </div>
                         );
-                      }
+                      })}
 
-                      const deptMeta = getDeptDayInfo(memberNames, d);
-                      const dimmed = spotlight !== 'all' && deptMeta.state !== spotlight;
-
-                      return (
-                        <div
-                          key={d.day}
-                          className={`flex h-[34px] items-center justify-center ${
-                            isWeekStart ? 'border-l border-[#EDF2F7]' : ''
-                          } ${bgBase}`}
-                        >
-                          {deptMeta.count > 0 ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCollapsedDepts((prev) => ({
-                                  ...prev,
-                                  [group.deptName]: false,
-                                }));
-                                onSelectCell(null);
-                                onSelectDay(d.day);
-                              }}
-                              onMouseEnter={(e) => {
-                                setHoveredDay(d.day);
-                                setTip({
-                                  kind: 'day',
-                                  day: d.day,
-                                  dateStr: d.dateStr,
-                                  weekdayLabel: d.weekdayLabel,
-                                  items: deptMeta.items,
-                                  isWeekend: d.isWeekend,
-                                  isFuture: d.isFuture,
-                                  isToday: d.isToday,
-                                  rect: e.currentTarget.getBoundingClientRect(),
-                                });
-                              }}
-                              onMouseLeave={() => setTip(null)}
-                              className={`flex h-[20px] min-w-[20px] items-center justify-center rounded-[5px] px-1 text-[10.5px] font-semibold tabular-nums transition-all duration-150 hover:scale-110 ${
-                                deptMeta.state === 'unreviewed'
-                                  ? 'bg-[#E11D48] text-white shadow-sm'
-                                  : 'bg-[#E6F6EF] text-[#0F8A5F] ring-1 ring-inset ring-[#99DEC2]'
-                              } ${dimmed ? 'opacity-15 scale-90' : 'opacity-100'}`}
-                            >
-                              {deptMeta.count}
-                            </button>
-                          ) : null}
+                      {!isMobile && (
+                        <div className="sticky right-0 z-20 flex h-[34px] items-center justify-end gap-1.5 border-l border-[#EDF2F7] bg-[#F8FAFC] px-3 text-[10.5px] tabular-nums shadow-[-4px_0_10px_-4px_rgba(15,23,42,0.06)]">
+                          {group.unreviewedCount > 0 ? (
+                            <span className="rounded-full bg-rose-50 px-1.5 py-0.5 font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
+                              {group.unreviewedCount} 待批
+                            </span>
+                          ) : group.totalCount > 0 ? (
+                            <span className="font-medium text-[#0F8A5F]">
+                              已批 {group.reviewedCount}
+                            </span>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
                         </div>
-                      );
-                    })}
-
-                    <div className="sticky right-0 z-20 flex h-[34px] items-center justify-end gap-1.5 border-l border-[#EDF2F7] bg-[#F8FAFC] px-3 text-[10.5px] tabular-nums">
-                      {group.unreviewedCount > 0 ? (
-                        <span className="rounded-full bg-rose-50 px-1.5 py-0.5 font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
-                          {group.unreviewedCount} 待批
-                        </span>
-                      ) : group.totalCount > 0 ? (
-                        <span className="font-medium text-[#0F8A5F]">
-                          已批 {group.reviewedCount}
-                        </span>
-                      ) : (
-                        <span className="text-slate-300">—</span>
                       )}
                     </div>
-                  </div>
+                  )}
 
                   <AnimatePresence initial={false}>
                     {!isCollapsed && (
@@ -1031,15 +1179,17 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                               style={{ gridTemplateColumns: gridTemplate }}
                               onMouseEnter={() => setHoveredRow(key)}
                             >
-                              {/* 加宽后的成员固定列 */}
+                              {/* 冻结左侧成员列（手机端紧凑高可读 + 右缘柔和阴影） */}
                               <div
-                                className={`sticky left-0 z-10 flex h-[40px] items-center gap-2 border-r border-[#EDF2F7] pl-4 pr-3 transition-all ${stickyBg} ${
+                                className={`sticky left-0 z-10 flex h-[46px] items-center gap-1.5 border-r border-[#EDF2F7] pl-2.5 pr-2 shadow-[4px_0_10px_-4px_rgba(15,23,42,0.10)] transition-all sm:h-[40px] sm:gap-2 sm:pl-4 sm:pr-3 ${stickyBg} ${
                                   rowDimmed ? 'opacity-45' : 'opacity-100'
                                 }`}
                               >
-                                <AvatarChip name={emp.name} size="sm" />
+                                <span className="hidden shrink-0 sm:inline-flex">
+                                  <AvatarChip name={emp.name} size="sm" />
+                                </span>
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex items-center gap-1">
                                     <span
                                       className={`truncate text-[12px] transition-colors ${
                                         isRowSelected || isRowHovered
@@ -1055,10 +1205,27 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                                       </span>
                                     )}
                                   </div>
-                                  {emp.title && (
-                                    <div className="truncate text-[10px] leading-tight text-slate-400">
-                                      {emp.title}
+                                  {isMobile ? (
+                                    <div className="truncate text-[9.5px] leading-tight tabular-nums text-slate-400">
+                                      {empStat.total > 0 ? (
+                                        <>
+                                          {empStat.total}篇
+                                          {empStat.unreviewed > 0 && (
+                                            <span className="ml-1 font-semibold text-[#DC2626]">
+                                              {empStat.unreviewed}待批
+                                            </span>
+                                          )}
+                                        </>
+                                      ) : (
+                                        '本月未填'
+                                      )}
                                     </div>
+                                  ) : (
+                                    emp.title && (
+                                      <div className="truncate text-[10px] leading-tight text-slate-400">
+                                        {emp.title}
+                                      </div>
+                                    )
                                   )}
                                 </div>
                               </div>
@@ -1085,7 +1252,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                                 return (
                                   <div
                                     key={d.day}
-                                    className={`flex h-[40px] items-center justify-center transition-colors ${
+                                    className={`flex h-[46px] items-center justify-center transition-colors sm:h-[40px] ${
                                       isWeekStart ? 'border-l border-[#EDF2F7]' : ''
                                     } ${colBg}`}
                                   >
@@ -1099,16 +1266,17 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                                       aria-pressed={isSelected}
                                       onClick={() => {
                                         onSelectDay(null);
-                                        if (isSelected) {
+                                        if (isSelected && !isMobile) {
                                           onSelectCell(null);
                                         } else {
                                           onSelectCell({ owner: emp.name, ownerId: key, day: d.day });
-                                          if (meta.state === 'missing' && isSelf) {
+                                          if (!isMobile && meta.state === 'missing' && isSelf) {
                                             onQuickFill(d.day);
                                           }
                                         }
                                       }}
                                       onMouseEnter={(e) => {
+                                        if (isTouch || isMobile) return;
                                         setHoveredRow(key);
                                         setHoveredDay(d.day);
                                         setTip({
@@ -1192,34 +1360,36 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                               })}
 
                               {/* 右侧个人月度汇总 */}
-                              <div
-                                className={`sticky right-0 z-10 flex h-[40px] items-center justify-end gap-1 border-l border-[#EDF2F7] px-3 text-[11px] tabular-nums transition-all ${stickyBg} ${
-                                  rowDimmed ? 'opacity-45' : 'opacity-100'
-                                }`}
-                              >
-                                {empStat.total === 0 ? (
-                                  <span className="text-slate-300">—</span>
-                                ) : (
-                                  <>
-                                    <span className="font-semibold text-slate-700">
-                                      {empStat.total}
-                                      <span className="ml-0.5 text-[10px] font-normal text-slate-400">
-                                        篇
+                              {!isMobile && (
+                                <div
+                                  className={`sticky right-0 z-10 flex h-[40px] items-center justify-end gap-1 whitespace-nowrap border-l border-[#EDF2F7] px-2 text-[11px] tabular-nums shadow-[-4px_0_10px_-4px_rgba(15,23,42,0.06)] transition-all xl:px-3 ${stickyBg} ${
+                                    rowDimmed ? 'opacity-45' : 'opacity-100'
+                                  }`}
+                                >
+                                  {empStat.total === 0 ? (
+                                    <span className="text-slate-300">—</span>
+                                  ) : (
+                                    <>
+                                      <span className="shrink-0 whitespace-nowrap font-semibold text-slate-700">
+                                        {empStat.total}
+                                        <span className="ml-0.5 text-[10px] font-normal text-slate-400">
+                                          篇
+                                        </span>
                                       </span>
-                                    </span>
-                                    {empStat.unreviewed > 0 ? (
-                                      <span className="rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
-                                        {empStat.unreviewed}待批
-                                      </span>
-                                    ) : (
-                                      <CheckCircle2
-                                        className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]"
-                                        aria-label="已全部批复"
-                                      />
-                                    )}
-                                  </>
-                                )}
-                              </div>
+                                      {empStat.unreviewed > 0 ? (
+                                        <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
+                                          {empStat.unreviewed}待批
+                                        </span>
+                                      ) : (
+                                        <CheckCircle2
+                                          className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]"
+                                          aria-label="已全部批复"
+                                        />
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -1231,6 +1401,14 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
             })
           )}
         </div>
+      </div>
+
+      {isMobile && !isWeekSlice && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 z-20 w-6 bg-gradient-to-l from-white/95 to-transparent"
+        />
+      )}
       </div>
 
       <AnimatePresence>{tip && <MatrixFloatingTooltip tip={tip} />}</AnimatePresence>
@@ -1284,7 +1462,12 @@ export const WorkReportDashboardPage: React.FC = () => {
     pushToast,
   } = useOAStore();
 
+  const { isMobile } = useViewport();
   const [viewMode, setViewMode] = useState<'matrix' | 'plan'>('matrix');
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [sheetReviewRowId, setSheetReviewRowId] = useState<string | null>(null);
+  const [sheetReviewText, setSheetReviewText] = useState('');
   const remote = API_MODE === 'remote';
   const [selectedMonth, setSelectedMonth] = useState(() => remote ? getTodayStr().slice(0, 7) : '2026-12');
   const [retry, setRetry] = useState(0);
@@ -1483,17 +1666,31 @@ export const WorkReportDashboardPage: React.FC = () => {
   const handleSelectCell = useCallback(
     (cell: ReportCell | null) => {
       setSelectedCell(cell);
-      if (cell) scrollToDetail();
+      setSheetReviewRowId(null);
+      setSheetReviewText('');
+      if (cell) {
+        if (isMobile) setMobileSheetOpen(true);
+        else scrollToDetail();
+      } else {
+        setMobileSheetOpen(false);
+      }
     },
-    [scrollToDetail]
+    [isMobile, scrollToDetail]
   );
 
   const handleSelectDay = useCallback(
     (day: number | null) => {
       setSelectedDay(day);
-      if (day !== null) scrollToDetail();
+      setSheetReviewRowId(null);
+      setSheetReviewText('');
+      if (day !== null) {
+        if (isMobile) setMobileSheetOpen(true);
+        else scrollToDetail();
+      } else if (!selectedCell) {
+        setMobileSheetOpen(false);
+      }
     },
-    [scrollToDetail]
+    [isMobile, scrollToDetail, selectedCell]
   );
 
   // 仅上级主管或管理员可批复下属日报，禁止本人自批
@@ -1692,27 +1889,40 @@ export const WorkReportDashboardPage: React.FC = () => {
 
   const activeFillDay = selectedCell?.day ?? selectedDay ?? Math.min(new Date().getDate(), monthDays.length);
   const canFill = !selectedCell || reportKey(selectedCell) === (remote ? user?.id : user?.name);
+  const activeFilterCount =
+    (selectedDept !== '全部部门' ? 1 : 0) + (selectedOwner !== '全部成员' ? 1 : 0);
+  const activeMobileDayObj = useMemo(() => {
+    const dayNum = selectedCell?.day ?? selectedDay;
+    if (dayNum == null) return null;
+    return monthDays.find((d) => d.day === dayNum) || null;
+  }, [monthDays, selectedCell?.day, selectedDay]);
 
   if (remote && !remoteReports) {
     return (
       <PageShell>
-        <EmptyState
-          title={loadFailed ? '日报加载失败' : '加载中…'}
-          action={loadFailed && (
-            <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
-              重试
-            </button>
-          )}
-        />
+        {loadFailed ? (
+          <EmptyState
+            icon={<CalendarDays className="h-5 w-5" />}
+            title="日报加载失败"
+            action={
+              <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
+                重试
+              </button>
+            }
+          />
+        ) : (
+          <PageSkeleton variant="dashboard" />
+        )}
       </PageShell>
     );
   }
 
   return (
     <PageShell>
-      {/* 单行筛选与快捷填报工具栏 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* 响应式单行/黄金双行筛选与快捷填报工具栏 */}
+      <FilterToolbar className="flex flex-col gap-2.5 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">
+        {/* 手机/平板第一行：视图切换 + 新增操作 */}
+        <div className="flex w-full items-center justify-between gap-2 xl:w-auto xl:justify-start">
           <SegmentedTabs
             layoutId="daily-report-mode"
             value={viewMode}
@@ -1727,17 +1937,46 @@ export const WorkReportDashboardPage: React.FC = () => {
             ]}
           />
 
+          <div className="flex shrink-0 items-center gap-2 xl:hidden">
+            {viewMode === 'plan' ? (
+              <button
+                type="button"
+                onClick={() => setPlanCreateOpen(true)}
+                className="oa-btn-create min-h-[36px] text-xs"
+              >
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
+                新建计划
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openQuickFill(activeFillDay)}
+                className="oa-btn-create min-h-[36px] text-xs"
+              >
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
+                新增日报
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 手机第二行：月份切换 + 筛选抽屉开关；平板/桌面 inline 展示 */}
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 md:justify-start xl:w-auto xl:flex-1">
           {/* 成熟 antd 月份选择器 + 前后月快速翻切 */}
-          <div className="inline-flex h-8 items-center rounded-lg border border-[#CBD5E1] bg-white">
+          <div className="inline-flex h-9 items-center rounded-lg border border-[#CBD5E1] bg-white xl:h-8">
             <button
               type="button"
               onClick={() => shiftMonth(-1)}
               aria-label="上一月"
-              className="flex h-full w-7 items-center justify-center rounded-l-lg text-slate-400 transition hover:bg-[#F8FAFC] hover:text-slate-700"
+              className="flex h-full w-8 items-center justify-center rounded-l-lg text-slate-400 transition hover:bg-[#F8FAFC] hover:text-slate-700 xl:w-7"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <div className="border-x border-[#EDF2F7] px-0.5">
+            <div className="border-x border-[#EDF2F7] px-1">
               <NativeDatePicker
                 picker="month"
                 size="small"
@@ -1752,118 +1991,239 @@ export const WorkReportDashboardPage: React.FC = () => {
                   setSelectedCell(null);
                   setSelectedDay(null);
                 }}
-                style={{ width: 108, fontSize: 12 }}
+                style={{ width: 92, fontSize: 12 }}
               />
             </div>
             <button
               type="button"
               onClick={() => shiftMonth(1)}
               aria-label="下一月"
-              className="flex h-full w-7 items-center justify-center rounded-r-lg text-slate-400 transition hover:bg-[#F8FAFC] hover:text-slate-700"
+              className="flex h-full w-8 items-center justify-center rounded-r-lg text-slate-400 transition hover:bg-[#F8FAFC] hover:text-slate-700 xl:w-7"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {/* 成熟 antd 部门搜索选择 */}
-          <Select
-            size="small"
-            showSearch
-            optionFilterProp="label"
-            value={selectedDept}
-            options={allDeptOptions}
-            onChange={(val) => {
-              setSelectedDept(val);
-              setSelectedOwner('全部成员');
-              setSelectedCell(null);
-            }}
-            style={{ minWidth: 162, height: 32 }}
-          />
+          {/* 手机端折叠筛选开关 */}
+          <button
+            type="button"
+            onClick={() => setMobileFilterOpen((v) => !v)}
+            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition md:hidden ${
+              mobileFilterOpen || activeFilterCount > 0
+                ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]'
+                : 'border-[#DCE3EE] bg-white text-slate-600'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>部门/成员</span>
+            {activeFilterCount > 0 && (
+              <span className="rounded-full bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums text-white">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
 
-          {/* 成熟 antd 成员搜索选择 */}
-          <Select
-            size="small"
-            showSearch
-            optionFilterProp="label"
-            value={selectedOwner}
-            options={ownerSelectOptions}
-            onChange={(val) => {
-              setSelectedOwner(val);
-              setSelectedCell(null);
-            }}
-            style={{ minWidth: 146, height: 32 }}
-          />
+          {/* 平板/桌面端常驻部门与成员选择 */}
+          <div className="hidden items-center gap-2 md:flex">
+            <Select
+              size="small"
+              showSearch
+              optionFilterProp="label"
+              value={selectedDept}
+              options={allDeptOptions}
+              onChange={(val) => {
+                setSelectedDept(val);
+                setSelectedOwner('全部成员');
+                setSelectedCell(null);
+              }}
+              style={{ minWidth: 152, height: 32 }}
+            />
+            <Select
+              size="small"
+              showSearch
+              optionFilterProp="label"
+              value={selectedOwner}
+              options={ownerSelectOptions}
+              onChange={(val) => {
+                setSelectedOwner(val);
+                setSelectedCell(null);
+              }}
+              style={{ minWidth: 136, height: 32 }}
+            />
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* 手机端按需展开的部门/成员筛选面板 */}
+        <AnimatePresence initial={false}>
+          {mobileFilterOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="w-full overflow-hidden md:hidden"
+            >
+              <div className="grid grid-cols-2 gap-2 border-t border-[#EDF2F7] pt-2.5">
+                <Select
+                  size="middle"
+                  showSearch
+                  optionFilterProp="label"
+                  value={selectedDept}
+                  options={allDeptOptions}
+                  onChange={(val) => {
+                    setSelectedDept(val);
+                    setSelectedOwner('全部成员');
+                    setSelectedCell(null);
+                  }}
+                  style={{ width: '100%' }}
+                />
+                <Select
+                  size="middle"
+                  showSearch
+                  optionFilterProp="label"
+                  value={selectedOwner}
+                  options={ownerSelectOptions}
+                  onChange={(val) => {
+                    setSelectedOwner(val);
+                    setSelectedCell(null);
+                  }}
+                  style={{ width: '100%' }}
+                />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* 宽屏桌面端右侧新增按钮 */}
+        <div className="hidden shrink-0 items-center gap-2 xl:flex">
           {viewMode === 'plan' ? (
             <button
               type="button"
               onClick={() => setPlanCreateOpen(true)}
-              className="oa-btn-brand h-8 px-3 text-xs"
+              className="oa-btn-create h-8 text-xs"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <span className="oa-btn-orb">
+                <DuoPlusStarIcon className="h-3 w-3" />
+              </span>
               新建计划
             </button>
           ) : (
             <button
               type="button"
               onClick={() => openQuickFill(activeFillDay)}
-              className="oa-btn-brand h-8 px-3 text-xs"
+              className="oa-btn-create h-8 text-xs"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <span className="oa-btn-orb">
+                <DuoPlusStarIcon className="h-3 w-3" />
+              </span>
               新增日报
             </button>
           )}
         </div>
       </FilterToolbar>
 
-      <MetricBand cols={4}>
-        <MetricTile
-          label="当月累计日报"
-          value={monthScopedReports.length}
-          unit="条"
-          subLabel={`覆盖 ${deptGroups.reduce((s, g) => s + g.members.length, 0)} 名成员`}
-          icon={<CalendarDays className="h-3.5 w-3.5" />}
-          tone="brand"
-        />
-        <MetricTile
-          label="待批复日报"
-          value={unreviewedTotal}
-          unit="条"
-          subLabel={
-            spotlight === 'unreviewed'
-              ? '已聚焦待批复'
-              : unreviewedTotal > 0
-              ? `占当月日报 ${Math.round((unreviewedTotal / Math.max(monthScopedReports.length, 1)) * 100)}%`
-              : '当月已全部批复'
-          }
-          icon={<MessageSquareText className="h-3.5 w-3.5" />}
-          tone={unreviewedTotal > 0 ? 'rose' : 'emerald'}
-          highlight={spotlight === 'unreviewed'}
-          onClick={() => {
-            setSelectedCell(null);
-            setSelectedDay(null);
-            setSpotlight((prev) => (prev === 'unreviewed' ? 'all' : 'unreviewed'));
-          }}
-        />
-        <MetricTile
-          label="批复覆盖率"
-          value={`${reviewRate}%`}
-          progress={reviewRate}
-          subLabel={`已批复 ${reviewedTotal} 条`}
-          icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-          tone="emerald"
-        />
-        <MetricTile
-          label="现场上门拜访"
-          value={onsiteTotal}
-          unit="次"
-          subLabel={monthScopedReports.length ? `占当月日报 ${onsitePct}%` : '当月暂无记录'}
-          icon={<ClipboardList className="h-3.5 w-3.5" />}
-          tone="amber"
-        />
-      </MetricBand>
+      {viewMode === 'plan' ? (
+        <MetricBand cols={4} className="[&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4">
+          <MetricTile
+            label="月度重点计划"
+            value={filteredPlans.length}
+            unit="项"
+            subLabel={`${selectedMonth} 计划清单`}
+            icon={<ClipboardList className="h-3.5 w-3.5" />}
+            tone="brand"
+          />
+          <MetricTile
+            label="平均完成进度"
+            value={`${
+              filteredPlans.length
+                ? Math.round(
+                    filteredPlans.reduce((acc, p) => acc + (p.progress || 0), 0) /
+                      filteredPlans.length
+                  )
+                : 0
+            }%`}
+            progress={
+              filteredPlans.length
+                ? Math.round(
+                    filteredPlans.reduce((acc, p) => acc + (p.progress || 0), 0) /
+                      filteredPlans.length
+                  )
+                : 0
+            }
+            subLabel="重点计划综合达成"
+            icon={<Activity className="h-3.5 w-3.5" />}
+            tone="emerald"
+          />
+          <MetricTile
+            label="已完成计划"
+            value={filteredPlans.filter((p) => p.status === '已完成' || p.progress >= 100).length}
+            unit="项"
+            subLabel={`共 ${filteredPlans.length} 项重点目标`}
+            icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+            tone="emerald"
+          />
+          <MetricTile
+            label="进行中计划"
+            value={filteredPlans.filter((p) => p.status !== '已完成' && (p.progress || 0) < 100).length}
+            unit="项"
+            subLabel={
+              ongoingFollowups.length > 0
+                ? `另有日报跟进 ${ongoingFollowups.length} 项`
+                : '当前均按计划推进'
+            }
+            icon={<Clock3 className="h-3.5 w-3.5" />}
+            tone="amber"
+          />
+        </MetricBand>
+      ) : (
+        <MetricBand cols={4} className="[&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4">
+          <MetricTile
+            label="当月累计日报"
+            value={monthScopedReports.length}
+            unit="条"
+            subLabel={`覆盖 ${deptGroups.reduce((s, g) => s + g.members.length, 0)} 名成员`}
+            icon={<CalendarDays className="h-3.5 w-3.5" />}
+            tone="brand"
+          />
+          <MetricTile
+            label="待批复日报"
+            value={unreviewedTotal}
+            unit="条"
+            subLabel={
+              spotlight === 'unreviewed'
+                ? '已聚焦待批复'
+                : unreviewedTotal > 0
+                ? `占当月日报 ${Math.round((unreviewedTotal / Math.max(monthScopedReports.length, 1)) * 100)}%`
+                : '当月已全部批复'
+            }
+            icon={<MessageSquareText className="h-3.5 w-3.5" />}
+            tone={unreviewedTotal > 0 ? 'rose' : 'emerald'}
+            highlight={unreviewedTotal > 0}
+            active={spotlight === 'unreviewed'}
+            onClick={() => {
+              setSelectedCell(null);
+              setSelectedDay(null);
+              setSpotlight((prev) => (prev === 'unreviewed' ? 'all' : 'unreviewed'));
+            }}
+          />
+          <MetricTile
+            label="批复覆盖率"
+            value={`${reviewRate}%`}
+            progress={reviewRate}
+            subLabel={`已批复 ${reviewedTotal} 条`}
+            icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+            tone="emerald"
+          />
+          <MetricTile
+            label="现场上门拜访"
+            value={onsiteTotal}
+            unit="次"
+            subLabel={monthScopedReports.length ? `占当月日报 ${onsitePct}%` : '当月暂无记录'}
+            icon={<ClipboardList className="h-3.5 w-3.5" />}
+            tone="amber"
+          />
+        </MetricBand>
+      )}
 
       {viewMode === 'matrix' && (
         <div className="space-y-4 px-4 pb-6 lg:px-6">
@@ -1945,20 +2305,149 @@ export const WorkReportDashboardPage: React.FC = () => {
             }
             noPadding
           >
-            <div className="overflow-x-auto">
-              <table className="oa-table min-w-[880px] text-xs">
+            {/* 手机端（<768px）精工日报商业卡片流 */}
+            <div className="divide-y divide-[#EDF2F7] md:hidden">
+              {activeDetailRows.length === 0 ? (
+                <div className="flex flex-col items-center gap-2.5 px-4 py-10 text-center">
+                  <ReportStatusBadge value="未填" />
+                  <div className="text-xs text-slate-500">
+                    {selectedCell
+                      ? `${selectedCell.owner} 在 ${selectedMonth}-${String(selectedCell.day).padStart(2, '0')} 暂无日报记录`
+                      : '当前筛选条件下暂无日报记录'}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canFill}
+                    onClick={() => openQuickFill(activeFillDay)}
+                    className="oa-btn-brand min-h-[38px] px-3.5 text-xs disabled:opacity-45"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    补填 {selectedMonth}-{String(activeFillDay).padStart(2, '0')} 日报
+                  </button>
+                </div>
+              ) : (
+                activeDetailRows.map((row) => {
+                  const allowReview = canReviewRow(row);
+                  const isOwnRow = reportKey(row) === (remote ? user?.id : user?.name);
+                  return (
+                    <div key={row.id} className="space-y-2.5 bg-white px-3.5 py-3.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-[13.5px] text-slate-900">
+                              {row.customerShort}
+                            </span>
+                            <span
+                              className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-medium ring-1 ring-inset ${
+                                WORK_TYPE_STYLE[row.workType] || WORK_TYPE_STYLE['内部协同']
+                              }`}
+                            >
+                              {row.workType}
+                            </span>
+                            <span className="text-[11px] text-slate-400">{row.workMode}</span>
+                          </div>
+                          <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-slate-400">
+                            {row.date} · {row.code}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <ReportStatusBadge value={row.reviewed ? '已批复' : '待批复'} />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 rounded-lg bg-[#F8FAFC] px-3 py-2 text-[12px] leading-relaxed">
+                        <div className="text-slate-600">
+                          <span className="font-semibold text-slate-500">计划：</span>
+                          {row.plan}
+                        </div>
+                        <div className="text-slate-800">
+                          <span className="font-semibold text-slate-500">结果：</span>
+                          {row.result}
+                        </div>
+                      </div>
+
+                      {row.reviewComment && (
+                        <div className="rounded-lg bg-emerald-50/80 px-3 py-2 text-[11.5px] text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/70">
+                          {row.reviewer || '主管'}批复：{row.reviewComment}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div className="flex items-center gap-2">
+                          <AvatarChip name={row.owner} showName size="sm" />
+                          <button
+                            type="button"
+                            disabled={saving || !canChangeStatus(row)}
+                            onClick={() => handleToggleStatus(row)}
+                          >
+                            <ReportStatusBadge
+                              value={row.status === '已闭环' ? '已完成' : '跟进中'}
+                            />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {allowReview ? (
+                            row.reviewed ? (
+                              <span className="text-[11px] text-slate-400">已批复</span>
+                            ) : (
+                              <>
+                                <ActionPill
+                                  variant="brand"
+                                  disabled={saving}
+                                  onClick={() => handleQuickInlineReview(row)}
+                                  className="min-h-[34px] shrink-0 whitespace-nowrap"
+                                >
+                                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                    <Check className="h-3 w-3 shrink-0" />
+                                    <span>一键批复</span>
+                                  </span>
+                                </ActionPill>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setReviewTarget(row);
+                                    setReviewDraft(row.reviewComment || '');
+                                  }}
+                                  className="inline-flex min-h-[34px] items-center rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-600"
+                                >
+                                  写评语
+                                </button>
+                              </>
+                            )
+                          ) : isOwnRow && row.reviewed && !row.readByOwner ? (
+                            <ActionPill
+                              variant="brand"
+                              disabled={saving}
+                              onClick={() => handleConfirmRead(row)}
+                              className="min-h-[34px]"
+                            >
+                              确认已阅
+                            </ActionPill>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* 平板与桌面端（>=768px）优先级列分层明细表格 */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="oa-table w-full text-xs">
                 <thead>
                   <tr>
-                    <th className="pl-5 pr-3 py-2.5">编码</th>
-                    <th className="px-3 py-2.5">执行人</th>
-                    <th className="px-3 py-2.5">工作类型</th>
-                    <th className="px-3 py-2.5">工作方式</th>
-                    <th className="px-3 py-2.5">客户简称</th>
-                    <th className="px-3 py-2.5">工作计划</th>
-                    <th className="px-3 py-2.5">工作结果与批复意见</th>
-                    <th className="px-3 py-2.5">完成状态</th>
-                    <th className="px-3 py-2.5">批复状态</th>
-                    <th className="pl-3 pr-5 py-2.5 text-right">操作</th>
+                    <th className="hidden whitespace-nowrap pl-5 pr-3 py-2.5 xl:table-cell">编码</th>
+                    <th className="whitespace-nowrap pl-4 pr-2.5 py-2.5 xl:pl-3">执行人</th>
+                    <th className="whitespace-nowrap px-2.5 py-2.5">工作类型</th>
+                    <th className="hidden whitespace-nowrap px-2.5 py-2.5 xl:table-cell">工作方式</th>
+                    <th className="whitespace-nowrap px-2.5 py-2.5">客户简称</th>
+                    <th className="hidden whitespace-nowrap px-2.5 py-2.5 xl:table-cell">工作计划</th>
+                    <th className="whitespace-nowrap px-2.5 py-2.5">工作结果与批复意见</th>
+                    <th className="hidden whitespace-nowrap px-2.5 py-2.5 lg:table-cell">完成状态</th>
+                    <th className="whitespace-nowrap px-2.5 py-2.5">批复状态</th>
+                    <th className="whitespace-nowrap pl-2.5 pr-4 py-2.5 text-right xl:pr-5">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1990,13 +2479,13 @@ export const WorkReportDashboardPage: React.FC = () => {
                       const isOwnRow = reportKey(row) === (remote ? user?.id : user?.name);
                       return (
                         <tr key={row.id} className="oa-row">
-                          <td className="whitespace-nowrap pl-5 pr-3 py-3 font-mono text-[11px] text-[#1D46B8]">
+                          <td className="hidden whitespace-nowrap pl-5 pr-3 py-3 font-mono text-[11px] text-[#1D46B8] xl:table-cell">
                             {row.code}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3">
+                          <td className="whitespace-nowrap pl-4 pr-2.5 py-3 xl:pl-3">
                             <AvatarChip name={row.owner} showName size="sm" />
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3">
+                          <td className="whitespace-nowrap px-2.5 py-3">
                             <span
                               className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${
                                 WORK_TYPE_STYLE[row.workType] || WORK_TYPE_STYLE['内部协同']
@@ -2005,12 +2494,19 @@ export const WorkReportDashboardPage: React.FC = () => {
                               {row.workType}
                             </span>
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-slate-600">{row.workMode}</td>
-                          <td className="whitespace-nowrap px-3 py-3 font-semibold text-slate-900">
+                          <td className="hidden whitespace-nowrap px-2.5 py-3 text-slate-600 xl:table-cell">
+                            {row.workMode}
+                          </td>
+                          <td className="whitespace-nowrap px-2.5 py-3 font-semibold text-slate-900">
                             {row.customerShort}
                           </td>
-                          <td className="max-w-[195px] px-3 py-3 text-slate-600">{row.plan}</td>
-                          <td className="max-w-[260px] px-3 py-3">
+                          <td className="hidden max-w-[195px] px-2.5 py-3 text-slate-600 xl:table-cell">
+                            {row.plan}
+                          </td>
+                          <td className="min-w-[140px] max-w-[260px] px-2 py-3 xl:px-2.5">
+                            <div className="mb-0.5 line-clamp-1 text-[11px] text-slate-400 xl:hidden">
+                              计划：{row.plan}
+                            </div>
                             <div className="text-slate-800">{row.result}</div>
                             {row.reviewComment && (
                               <div className="mt-1 rounded bg-emerald-50/80 px-2 py-1 text-[11px] text-[#0F8A5F] ring-1 ring-emerald-200/70">
@@ -2018,7 +2514,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                               </div>
                             )}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3">
+                          <td className="hidden whitespace-nowrap px-2 py-3 lg:table-cell xl:px-2.5">
                             <button
                               type="button"
                               disabled={saving || !canChangeStatus(row)}
@@ -2030,7 +2526,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                               />
                             </button>
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3">
+                          <td className="whitespace-nowrap px-2 py-3 xl:px-2.5">
                             <div className="flex flex-col items-start gap-1">
                               <ReportStatusBadge value={row.reviewed ? '已批复' : '待批复'} />
                               {row.reviewed &&
@@ -2045,19 +2541,22 @@ export const WorkReportDashboardPage: React.FC = () => {
                                 ))}
                             </div>
                           </td>
-                          <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right">
+                          <td className="whitespace-nowrap pl-2 pr-4 py-3 text-right xl:pl-2.5 xl:pr-5">
                             {allowReview ? (
                               row.reviewed ? (
                                 <span className="text-xs text-slate-400">已批复</span>
                               ) : (
-                                <div className="inline-flex items-center gap-1.5">
+                                <div className="inline-flex flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
                                   <ActionPill
                                     variant="brand"
                                     disabled={saving}
                                     onClick={() => handleQuickInlineReview(row)}
+                                    className="shrink-0 whitespace-nowrap"
                                   >
-                                    <Check className="h-3 w-3" />
-                                    一键批复
+                                    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                      <Check className="h-3 w-3 shrink-0" />
+                                      <span>一键批复</span>
+                                    </span>
                                   </ActionPill>
                                   <button
                                     type="button"
@@ -2066,14 +2565,19 @@ export const WorkReportDashboardPage: React.FC = () => {
                                       setReviewDraft(row.reviewComment || '');
                                     }}
                                     title="填写详细批复意见"
-                                    className="inline-flex h-7 items-center rounded-lg border border-[#DCE3EE] bg-white px-2 text-[11px] font-medium text-slate-600 transition hover:border-[#93B4FD] hover:text-[#2356D8]"
+                                    className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-lg border border-[#DCE3EE] bg-white px-2 text-[11px] font-medium text-slate-600 transition hover:border-[#93B4FD] hover:text-[#2356D8]"
                                   >
                                     写评语
                                   </button>
                                 </div>
                               )
                             ) : isOwnRow && row.reviewed && !row.readByOwner ? (
-                              <ActionPill variant="brand" disabled={saving} onClick={() => handleConfirmRead(row)}>
+                              <ActionPill
+                                variant="brand"
+                                disabled={saving}
+                                onClick={() => handleConfirmRead(row)}
+                                className="shrink-0 whitespace-nowrap"
+                              >
                                 确认已阅
                               </ActionPill>
                             ) : (
@@ -2096,7 +2600,7 @@ export const WorkReportDashboardPage: React.FC = () => {
       )}
 
       {viewMode === 'plan' && (
-        <div className="space-y-4 px-4 pb-6 lg:px-6">
+        <div className="space-y-4 px-3.5 pb-6 sm:px-4 lg:px-6">
           {/* 月度重点工作计划 */}
           <SurfaceCard
             title="月度重点工作计划"
@@ -2106,17 +2610,80 @@ export const WorkReportDashboardPage: React.FC = () => {
             noPadding
             className="isolate"
           >
-            <div className="overflow-x-auto">
-              <table className="oa-table text-xs">
+            {/* 手机端计划卡片流 */}
+            <div className="divide-y divide-[#EDF2F7] md:hidden">
+              {planFailed ? (
+                <div className="flex flex-col items-center gap-2 py-8 text-xs text-slate-500">
+                  <span>计划加载失败</span>
+                  <button
+                    type="button"
+                    onClick={() => setRetry((n) => n + 1)}
+                    className="oa-btn-ghost min-h-[34px] text-xs"
+                  >
+                    重试
+                  </button>
+                </div>
+              ) : filteredPlans.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">当月暂无重点工作计划</div>
+              ) : (
+                filteredPlans.map((wp) => (
+                  <div key={wp.id} className="space-y-2.5 bg-white px-3.5 py-3.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-[13.5px] leading-snug text-slate-900">
+                          {wp.title}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#1D46B8]">
+                          {wp.docNo}
+                        </div>
+                      </div>
+                      <ReportStatusBadge value={wp.status} />
+                    </div>
+                    <div className="pt-0.5">
+                      <div className="mb-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                        <span>完成进度</span>
+                        <span
+                          className={`font-semibold tabular-nums ${
+                            wp.progress >= 100 ? 'text-[#0F8A5F]' : 'text-[#2356D8]'
+                          }`}
+                        >
+                          {wp.progress}%
+                        </span>
+                      </div>
+                      <div className="h-[6px] w-full overflow-hidden rounded-full bg-[#E8EEF6]">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            wp.progress >= 100 ? 'bg-[#0F8A5F]' : 'bg-[#2356D8]'
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, wp.progress))}%` }}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between text-[11.5px] text-slate-400">
+                      <div className="flex items-center gap-2">
+                        <AvatarChip name={wp.owner} showName size="sm" />
+                        <span className="truncate">{wp.dept.split('（')[0]}</span>
+                      </div>
+                      <span className="tabular-nums">
+                        {wp.createdAt ? String(wp.createdAt).slice(0, 10) : '—'}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="oa-table w-full text-xs">
                 <thead>
                   <tr>
-                    <th className="pl-5 pr-3 py-2.5">编号</th>
-                    <th className="px-3 py-2.5">计划标题</th>
-                    <th className="px-3 py-2.5">负责人</th>
-                    <th className="px-3 py-2.5">部门</th>
-                    <th className="px-3 py-2.5">完成进度</th>
-                    <th className="px-3 py-2.5">状态</th>
-                    <th className="pl-3 pr-5 py-2.5 text-right">创建日期</th>
+                    <th className="hidden whitespace-nowrap pl-5 pr-3 py-2.5 xl:table-cell">编号</th>
+                    <th className="whitespace-nowrap pl-4 pr-3 py-2.5 xl:pl-3">计划标题</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">负责人</th>
+                    <th className="hidden whitespace-nowrap px-3 py-2.5 xl:table-cell">部门</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">完成进度</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">状态</th>
+                    <th className="whitespace-nowrap pl-3 pr-5 py-2.5 text-right">创建日期</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2130,14 +2697,16 @@ export const WorkReportDashboardPage: React.FC = () => {
                         key={wp.id}
                         className="transition-colors duration-100 hover:bg-[#F5F8FF]"
                       >
-                        <td className="whitespace-nowrap pl-5 pr-3 py-3 font-mono text-[11px] text-[#1D46B8]">
+                        <td className="hidden whitespace-nowrap pl-5 pr-3 py-3 font-mono text-[11px] text-[#1D46B8] xl:table-cell">
                           {wp.docNo}
                         </td>
-                        <td className="px-3 py-3 font-semibold text-slate-900">{wp.title}</td>
+                        <td className="pl-4 pr-3 py-3 font-semibold text-slate-900 xl:pl-3">{wp.title}</td>
                         <td className="whitespace-nowrap px-3 py-3">
                           <AvatarChip name={wp.owner} showName size="sm" />
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3 text-slate-600">{wp.dept}</td>
+                        <td className="hidden whitespace-nowrap px-3 py-3 text-slate-600 xl:table-cell">
+                          {wp.dept}
+                        </td>
                         <td className="w-40 px-3 py-3">
                           <ProgressBar
                             value={wp.progress}
@@ -2168,17 +2737,58 @@ export const WorkReportDashboardPage: React.FC = () => {
             noPadding
             className="isolate"
           >
-            <div className="overflow-x-auto">
-              <table className="oa-table text-xs">
+            {/* 手机端跟进中事项卡片流 */}
+            <div className="divide-y divide-[#EDF2F7] md:hidden">
+              {ongoingFollowups.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">当前筛选下暂无跟进中事项</div>
+              ) : (
+                ongoingFollowups.map((r) => (
+                  <div key={r.id} className="space-y-2 bg-white px-3.5 py-3.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-[13.5px] text-slate-900">
+                          {r.customerShort}
+                        </div>
+                        <div className="mt-0.5 text-[11px] tabular-nums text-slate-400">{r.date}</div>
+                      </div>
+                      <ReportStatusBadge value="跟进中" />
+                    </div>
+                    <div className="space-y-1 rounded-lg bg-[#F8FAFC] px-3 py-2 text-[12px] leading-relaxed">
+                      <div className="text-slate-700">{r.plan}</div>
+                      <div className="text-slate-500">{r.result}</div>
+                    </div>
+                    <div className="flex items-center justify-between pt-0.5">
+                      <AvatarChip name={r.owner} showName size="sm" />
+                      {canChangeStatus(r) && (
+                        <ActionPill
+                          variant="brand"
+                          disabled={saving}
+                          onClick={() => handleToggleStatus(r)}
+                          className="min-h-[34px] shrink-0 whitespace-nowrap"
+                        >
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                            <Check className="h-3 w-3 shrink-0" />
+                            <span>标记完成</span>
+                          </span>
+                        </ActionPill>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="oa-table w-full text-xs">
                 <thead>
                   <tr>
-                    <th className="pl-5 pr-3 py-2.5">日期</th>
-                    <th className="px-3 py-2.5">负责人</th>
-                    <th className="px-3 py-2.5">客户</th>
-                    <th className="px-3 py-2.5">计划内容</th>
-                    <th className="px-3 py-2.5">当前进展</th>
-                    <th className="px-3 py-2.5">状态</th>
-                    <th className="pl-3 pr-5 py-2.5 text-right">操作</th>
+                    <th className="whitespace-nowrap pl-5 pr-3 py-2.5">日期</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">负责人</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">客户</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">计划内容</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">当前进展</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">状态</th>
+                    <th className="whitespace-nowrap pl-3 pr-5 py-2.5 text-right">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2205,9 +2815,11 @@ export const WorkReportDashboardPage: React.FC = () => {
                           <ReportStatusBadge value="跟进中" />
                         </td>
                         <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right">
-                          {canChangeStatus(r) && <ActionPill variant="brand" disabled={saving} onClick={() => handleToggleStatus(r)}>
-                            <Check className="h-3 w-3" />
-                            标记完成
+                          {canChangeStatus(r) && <ActionPill variant="brand" disabled={saving} onClick={() => handleToggleStatus(r)} className="shrink-0 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                              <Check className="h-3 w-3 shrink-0" />
+                              <span>标记完成</span>
+                            </span>
                           </ActionPill>}
                         </td>
                       </tr>
@@ -2220,6 +2832,299 @@ export const WorkReportDashboardPage: React.FC = () => {
           </SurfaceCard>
         </div>
       )}
+
+      {/* 手机端点击矩阵单元格滑出：日报详情与行内批复底部抽屉 */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {isMobile && mobileSheetOpen && (selectedCell || selectedDay !== null) && (
+              <div className="fixed inset-0 z-[72] flex items-end justify-center md:hidden">
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                  onClick={() => setMobileSheetOpen(false)}
+                  className="fixed inset-0 bg-slate-900/35 backdrop-blur-[2px]"
+                />
+                <motion.div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="日报详情与行内批复"
+                  initial={{ y: '100%' }}
+                  animate={{ y: 0 }}
+                  exit={{ y: '100%' }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 38 }}
+                  className="relative z-10 flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[#DCE3EE] bg-[#F7F9FC] shadow-[0_-16px_44px_rgba(15,23,42,0.18)]"
+                >
+                  {/* 顶部拖拽指示条 */}
+                  <div className="flex justify-center bg-white pt-2 pb-1">
+                    <span className="h-1 w-9 rounded-full bg-slate-200" aria-hidden="true" />
+                  </div>
+
+                  {/* 抽屉顶栏 */}
+                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] bg-white px-4 pb-3 pt-1">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {selectedCell ? (
+                        <AvatarChip name={selectedCell.owner} size="md" />
+                      ) : (
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EEF3FF] text-[#2356D8]">
+                          <CalendarDays className="h-4 w-4" />
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <div className="truncate text-[14px] font-bold text-slate-900">
+                          {selectedCell ? selectedCell.owner : '团队全员日报'}
+                        </div>
+                        <div className="text-[11px] tabular-nums text-slate-400">
+                          {selectedMonth}-{String(activeFillDay).padStart(2, '0')}
+                          {activeMobileDayObj ? ` · 周${activeMobileDayObj.weekdayLabel}` : ''}
+                          {' · '}
+                          {activeDetailRows.length} 条记录
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => shiftActiveDay(-1)}
+                        aria-label="上一天"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-slate-600 active:scale-95"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shiftActiveDay(1)}
+                        aria-label="下一天"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-slate-600 active:scale-95"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMobileSheetOpen(false)}
+                        aria-label="关闭日报抽屉"
+                        className="ml-1 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-[#F3F6FA] hover:text-slate-700"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 日报卡片流与行内批复 */}
+                  <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3.5">
+                    {activeDetailRows.length === 0 ? (
+                      <div className="flex flex-col items-center gap-2.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-8 text-center">
+                        <ReportStatusBadge value="未填" />
+                        <div className="text-xs text-slate-500">
+                          {selectedCell
+                            ? `${selectedCell.owner} 在当日暂无日报记录`
+                            : '当日暂无团队日报记录'}
+                        </div>
+                        {canFill && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobileSheetOpen(false);
+                              openQuickFill(activeFillDay);
+                            }}
+                            className="oa-btn-brand min-h-[38px] px-4 text-xs"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            立即补填当日日报
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      activeDetailRows.map((row) => {
+                        const allowReview = canReviewRow(row);
+                        const isOwnRow = reportKey(row) === (remote ? user?.id : user?.name);
+                        const editingInline = sheetReviewRowId === row.id;
+                        return (
+                          <div
+                            key={row.id}
+                            className="space-y-2.5 rounded-xl border border-[#DCE4F0] bg-white p-3.5 text-xs shadow-[0_1px_3px_rgba(15,23,42,0.04)]"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {!selectedCell && (
+                                    <span className="font-semibold text-[#1D46B8]">
+                                      {row.owner}
+                                    </span>
+                                  )}
+                                  <span className="text-[13.5px] font-bold text-slate-900">
+                                    {row.customerShort}
+                                  </span>
+                                  <span
+                                    className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-medium ring-1 ring-inset ${
+                                      WORK_TYPE_STYLE[row.workType] || WORK_TYPE_STYLE['内部协同']
+                                    }`}
+                                  >
+                                    {row.workType}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 text-[11px] text-slate-400">
+                                  {row.workMode} · <span className="font-mono">{row.code}</span>
+                                </div>
+                              </div>
+                              <ReportStatusBadge value={row.reviewed ? '已批复' : '待批复'} />
+                            </div>
+
+                            <div className="space-y-1.5 border-t border-[#EDF2F7] pt-2.5 text-[12.5px] leading-relaxed">
+                              <div className="text-slate-600">
+                                <span className="font-semibold text-slate-500">计划：</span>
+                                {row.plan}
+                              </div>
+                              <div className="text-slate-800">
+                                <span className="font-semibold text-slate-500">结果：</span>
+                                {row.result}
+                              </div>
+                            </div>
+
+                            {row.reviewComment && (
+                              <div className="rounded-r-lg border-l-[3px] border-[#0F8A5F] bg-emerald-50/75 px-3 py-2 text-[12px] text-[#0F8A5F]">
+                                {row.reviewer || '主管'}批复：{row.reviewComment}
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5">
+                              <button
+                                type="button"
+                                disabled={saving || !canChangeStatus(row)}
+                                onClick={() => handleToggleStatus(row)}
+                              >
+                                <ReportStatusBadge
+                                  value={row.status === '已闭环' ? '已完成' : '跟进中'}
+                                />
+                              </button>
+
+                              {allowReview && !row.reviewed ? (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() => handleQuickInlineReview(row)}
+                                    className="oa-btn-brand min-h-[36px] px-3 text-xs"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                    一键批复
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSheetReviewRowId(editingInline ? null : row.id);
+                                      setSheetReviewText(row.reviewComment || '');
+                                    }}
+                                    className="oa-btn-ghost min-h-[36px] px-2.5 text-xs"
+                                  >
+                                    {editingInline ? '收起' : '写评语'}
+                                  </button>
+                                </div>
+                              ) : isOwnRow && row.reviewed && !row.readByOwner ? (
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => handleConfirmRead(row)}
+                                  className="oa-btn-brand min-h-[36px] px-3 text-xs"
+                                >
+                                  确认已阅
+                                </button>
+                              ) : row.reviewed && row.readByOwner ? (
+                                <span className="text-[11px] text-slate-400">已阅回执</span>
+                              ) : !row.reviewed && isOwnRow ? (
+                                <span className="text-[11px] text-slate-400">待主管批复</span>
+                              ) : null}
+                            </div>
+
+                            {/* 底部抽屉内联自定义批复展开区 */}
+                            <AnimatePresence initial={false}>
+                              {editingInline && (
+                                <motion.div
+                                  initial={{ height: 0, opacity: 0 }}
+                                  animate={{ height: 'auto', opacity: 1 }}
+                                  exit={{ height: 0, opacity: 0 }}
+                                  transition={{ duration: 0.18 }}
+                                  className="overflow-hidden"
+                                >
+                                  <div className="space-y-2 border-t border-[#EDF2F7] pt-2.5">
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {QUICK_REVIEW_PRESETS.map((preset) => (
+                                        <button
+                                          key={preset}
+                                          type="button"
+                                          onClick={() => setSheetReviewText(preset)}
+                                          className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]"
+                                        >
+                                          {preset}
+                                        </button>
+                                      ))}
+                                    </div>
+                                    <textarea
+                                      rows={2}
+                                      value={sheetReviewText}
+                                      onChange={(e) => setSheetReviewText(e.target.value)}
+                                      placeholder="输入主管指导意见..."
+                                      className="oa-input text-[13px]"
+                                    />
+                                    <div className="flex justify-end gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setSheetReviewRowId(null)}
+                                        className="oa-btn-ghost min-h-[36px] text-xs"
+                                      >
+                                        取消
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={saving}
+                                        onClick={() => {
+                                          handleQuickInlineReview(
+                                            row,
+                                            sheetReviewText.trim() || '已阅，按计划推进。'
+                                          );
+                                          setSheetReviewRowId(null);
+                                          setSheetReviewText('');
+                                        }}
+                                        className="oa-btn-brand min-h-[36px] px-3.5 text-xs"
+                                      >
+                                        提交批复
+                                      </button>
+                                    </div>
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* 底栏安全区 + 当日补填入口 */}
+                  {canFill && activeDetailRows.length > 0 && (
+                    <div className="shrink-0 border-t border-[#E2E8F0] bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileSheetOpen(false);
+                          openQuickFill(activeFillDay);
+                        }}
+                        className="oa-btn-brand min-h-[40px] w-full justify-center text-xs"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        新增 {selectedMonth}-{String(activeFillDay).padStart(2, '0')} 日报
+                      </button>
+                    </div>
+                  )}
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
 
       {/* 主管批复意见弹窗 */}
       <Modal
@@ -2327,7 +3232,7 @@ export const WorkReportDashboardPage: React.FC = () => {
           tone="brand"
         >
           <div className="space-y-4 text-xs">
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">填报日期</label>
                 <select
@@ -2371,7 +3276,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                 </select>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">关联客户简称</label>
                 <input

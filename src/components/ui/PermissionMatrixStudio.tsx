@@ -36,8 +36,10 @@ import { getModuleAccent, getNavIcon } from '@/config/navIcons';
 import { APP_MODULES, isNavGroup } from '@/config/navigation';
 import { INITIAL_ADMIN_ROLES } from '@/mock/adminData';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
+import { Drawer } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { RailCollapseButton } from '@/components/admin/AdminMobilePrimitives';
 import { AvatarChip, EmptyState, SegmentedTabs } from '@/components/ui/StripeKit';
 import {
   getRoleMenuGrants,
@@ -1009,6 +1011,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
   // 左栏角色搜索与选中状态
   const [roleKeyword, setRoleKeyword] = useState('');
   const [selectedRoleId, setSelectedRoleId] = useState<string>('');
+  const [mobileRoleDrawerOpen, setMobileRoleDrawerOpen] = useState(false);
+  const [roleRailCollapsed, setRoleRailCollapsed] = useState(false);
 
   // 右栏内部 3 个页签
   const [activeSubTab, setActiveSubTab] = useState<'menus' | 'scope' | 'overrides'>('menus');
@@ -1686,14 +1690,14 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
     return (
       <div
         key={page.menuKey}
-        className={`grid grid-cols-1 border-b border-[#EDF2F7] bg-white transition-colors hover:bg-[#F8FAFC] md:grid-cols-[260px_minmax(0,1fr)] ${
+        className={`grid grid-cols-1 border-b border-[#EDF2F7] bg-white transition-colors hover:bg-[#F8FAFC] md:grid-cols-[204px_minmax(0,1fr)] lg:grid-cols-[232px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)] ${
           disabledByEdition ? 'opacity-65' : ''
         }`}
       >
         {/* 左列：页面勾选与名称 */}
         <div
           onClick={() => togglePage(page)}
-          className={`flex cursor-pointer items-center gap-2 border-b border-[#EDF2F7] py-2.5 pr-3 md:border-b-0 md:border-r ${indentClass} ${
+          className={`flex min-h-[42px] cursor-pointer items-center gap-2 border-b border-[#EDF2F7] py-2 pr-3 md:min-h-0 md:border-b-0 md:border-r md:py-2.5 ${indentClass} ${
             selectedIsSuperAdmin ? 'cursor-default' : ''
           }`}
         >
@@ -1723,8 +1727,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
           )}
         </div>
 
-        {/* 右列：横向操作与字段权限复选框胶囊组 */}
-        <div className="flex flex-wrap items-center gap-1.5 px-4 py-2 md:px-5">
+        {/* 右列：横向操作与字段权限复选框胶囊组（手机端 >=36px 触控热区） */}
+        <div className="flex flex-wrap items-center gap-1.5 px-3.5 py-2.5 md:px-5 md:py-2">
           {page.actions.length === 0 ? (
             <span className="text-[11.5px] text-slate-400">仅页面访问</span>
           ) : (
@@ -1736,7 +1740,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                   type="button"
                   disabled={selectedIsSuperAdmin}
                   onClick={() => toggleAction(page, action)}
-                  className={`inline-flex h-[26px] items-center gap-1.5 rounded-md border px-2 text-[11.5px] transition-all select-none ${
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-all select-none active:scale-[0.98] md:h-[26px] md:min-h-0 md:rounded-md md:px-2 md:text-[11.5px] ${
                     checked
                       ? 'border-[#C7D8FE] bg-[#EEF3FF]/85 font-medium text-[#1D46B8]'
                       : 'border-[#E2E8F0] bg-white text-slate-600 hover:border-[#93B4FD] hover:bg-[#F8FAFF] hover:text-slate-900'
@@ -1769,146 +1773,193 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
     );
   };
 
+  const renderRoleDirectoryContent = (isDrawer = false) => (
+    <>
+      <div className="shrink-0 border-b border-[#EDF2F7] p-3">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={roleKeyword}
+            onChange={(e) => setRoleKeyword(e.target.value)}
+            placeholder="搜角色名"
+            className="h-9 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15 md:h-8"
+          />
+          {roleKeyword && (
+            <button
+              type="button"
+              onClick={() => setRoleKeyword('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+              aria-label="清空搜索"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto py-1.5 pb-6">
+        {bootLoading ? (
+          <div className="space-y-2 px-3 py-3">
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div key={idx} className="h-8 animate-pulse rounded-md bg-[#F3F6FA]" />
+            ))}
+          </div>
+        ) : groupedRoles.length === 0 ? (
+          <div className="px-4 py-10 text-center text-xs text-slate-400">未找到匹配角色</div>
+        ) : (
+          groupedRoles.map(([groupName, items]) => (
+            <div key={groupName} className="mb-1.5">
+              <div className="flex items-center justify-between px-3.5 pb-1 pt-2 text-[11px] font-semibold text-slate-400">
+                <span>{groupName}</span>
+                <span className="px-1.5 tabular-nums">{items.length}</span>
+              </div>
+              <div>
+                {items.map((role) => {
+                  const active = selectedRole?.id === role.id;
+                  const scopeMeta =
+                    DATA_SCOPE_CARD_MAP.get(role.dataScope) || DATA_SCOPE_CARDS[3];
+                  const roleSuper = isSuperAdminRole(role);
+                  const liveMemberCount = getRoleMembers(role).length || role.memberCount;
+
+                  return (
+                    <button
+                      key={role.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedRoleId(role.id);
+                        if (isDrawer) setMobileRoleDrawerOpen(false);
+                      }}
+                      className={`group relative flex w-full items-center justify-between gap-2 px-3.5 text-left transition-colors ${
+                        isDrawer ? 'min-h-[44px]' : 'h-9'
+                      } ${
+                        active
+                          ? 'bg-[#EEF3FF]/75 font-semibold text-[#1D46B8]'
+                          : 'text-slate-700 hover:bg-[#F8FAFC] hover:text-slate-900'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId={isDrawer ? 'perm-role-active-bar-m' : 'perm-role-active-bar'}
+                          transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                          className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r-full bg-[#2356D8]"
+                        />
+                      )}
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Tooltip title={scopeMeta.label} placement="right">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: scopeMeta.dotColor }}
+                          />
+                        </Tooltip>
+                        <span className="truncate text-[12.5px]">{role.name}</span>
+                        {roleSuper && (
+                          <ShieldCheck className="h-3 w-3 shrink-0 text-[#2356D8]" />
+                        )}
+                      </span>
+                      <span
+                        className={`inline-flex shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-[10.5px] font-medium leading-none tabular-nums ${
+                          active
+                            ? 'bg-white text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {liveMemberCount}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="relative z-10 shrink-0 space-y-1.5 border-t border-[#E2E8F0] bg-[#FAFBFD] px-3.5 py-2 text-[10.5px] text-slate-500 shadow-[0_-6px_14px_-6px_rgba(15,23,42,0.08)]">
+        <div className="flex items-center justify-between text-slate-400">
+          <span className="tabular-nums">共 {roles.length} 个角色</span>
+          <span>数据范围</span>
+        </div>
+        <div className="flex items-center justify-between gap-1.5">
+          {DATA_SCOPE_CARDS.map((item) => (
+            <Tooltip key={item.value} title={item.label}>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: item.dotColor }}
+                />
+                <span>{item.shortLabel}</span>
+              </span>
+            </Tooltip>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+
   /* ============================================================================
    * 主体渲染
    * ========================================================================== */
 
   return (
-    <div className="flex min-h-[600px] flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] lg:h-[calc(100vh-132px)] lg:max-h-[880px] lg:flex-row">
-      {/* ======================== 左栏：角色目录（固定宽 244px） ======================== */}
-      <aside className="flex w-full shrink-0 flex-col border-b border-[#EDF2F7] bg-white lg:w-[244px] lg:border-b-0 lg:border-r">
-        {/* 顶部紧凑搜索框 */}
-        <div className="shrink-0 border-b border-[#EDF2F7] p-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={roleKeyword}
-              onChange={(e) => setRoleKeyword(e.target.value)}
-              placeholder="搜角色名"
-              className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
+    <div className="flex min-h-[540px] flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] md:h-[calc(100vh-140px)] md:max-h-[880px] md:flex-row">
+      {/* ======================== 手机端顶部当前角色选择栏 (<768px) ======================== */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3 py-2.5 md:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileRoleDrawerOpen(true)}
+          className="flex min-h-[42px] min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-[#DCE3EE] bg-white px-3 py-1.5 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition active:scale-[0.99]"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full"
+              style={{ backgroundColor: activeScopeMeta.dotColor }}
             />
-            {roleKeyword && (
-              <button
-                type="button"
-                onClick={() => setRoleKeyword('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                aria-label="清空搜索"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
+            <span className="min-w-0">
+              <span className="flex items-center gap-1.5 truncate text-[13px] font-semibold text-slate-900">
+                <span className="truncate">{selectedRole?.name || '请选择角色'}</span>
+                {selectedIsSuperAdmin && (
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                )}
+              </span>
+              <span className="block truncate text-[10.5px] tabular-nums text-slate-400">
+                {activeScopeMeta.label} · {selectedRoleMembers.length} 人 · 共 {roles.length} 个角色
+              </span>
+            </span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-[#2356D8]">
+            <span>切换</span>
+            <ChevronDown className="h-3.5 w-3.5" />
+          </span>
+        </button>
+      </div>
 
-        {/* 分组角色列表（独立滚动） */}
-        <div className="max-h-60 flex-1 overflow-y-auto py-1.5 lg:max-h-none">
-          {bootLoading ? (
-            <div className="space-y-2 px-3 py-3">
-              {Array.from({ length: 8 }).map((_, idx) => (
-                <div key={idx} className="h-8 animate-pulse rounded-md bg-[#F3F6FA]" />
-              ))}
-            </div>
-          ) : groupedRoles.length === 0 ? (
-            <div className="px-4 py-10 text-center text-xs text-slate-400">未找到匹配角色</div>
-          ) : (
-            groupedRoles.map(([groupName, items]) => (
-              <div key={groupName} className="mb-1.5">
-                <div className="flex items-center justify-between px-3.5 pb-1 pt-2 text-[11px] font-semibold text-slate-400">
-                  <span>{groupName}</span>
-                  <span className="px-1.5 tabular-nums">{items.length}</span>
-                </div>
-                <div>
-                  {items.map((role) => {
-                    const active = selectedRole?.id === role.id;
-                    const scopeMeta =
-                      DATA_SCOPE_CARD_MAP.get(role.dataScope) || DATA_SCOPE_CARDS[3];
-                    const roleSuper = isSuperAdminRole(role);
-                    const liveMemberCount = getRoleMembers(role).length || role.memberCount;
-
-                    return (
-                      <button
-                        key={role.id}
-                        type="button"
-                        onClick={() => setSelectedRoleId(role.id)}
-                        className={`group relative flex h-9 w-full items-center justify-between gap-2 px-3.5 text-left transition-colors ${
-                          active
-                            ? 'bg-[#EEF3FF]/75 font-semibold text-[#1D46B8]'
-                            : 'text-slate-700 hover:bg-[#F8FAFC] hover:text-slate-900'
-                        }`}
-                      >
-                        {active && (
-                          <motion.span
-                            layoutId="perm-role-active-bar"
-                            transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                            className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r-full bg-[#2356D8]"
-                          />
-                        )}
-                        <span className="flex min-w-0 items-center gap-2">
-                          <Tooltip title={scopeMeta.label} placement="right">
-                            <span
-                              className="h-2 w-2 shrink-0 rounded-full"
-                              style={{ backgroundColor: scopeMeta.dotColor }}
-                            />
-                          </Tooltip>
-                          <span className="truncate text-[12.5px]">{role.name}</span>
-                          {roleSuper && (
-                            <ShieldCheck className="h-3 w-3 shrink-0 text-[#2356D8]" />
-                          )}
-                        </span>
-                        <span
-                          className={`inline-flex shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-[10.5px] font-medium leading-none tabular-nums ${
-                            active
-                              ? 'bg-white text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
-                              : 'text-slate-400'
-                          }`}
-                        >
-                          {liveMemberCount}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-
-        {/* 底部角色总数与数据范围图例 */}
-        <div className="shrink-0 space-y-1.5 border-t border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2 text-[10.5px] text-slate-500">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="tabular-nums">共 {roles.length} 个角色</span>
-            <span>数据范围</span>
-          </div>
-          <div className="flex items-center justify-between gap-1.5">
-            {DATA_SCOPE_CARDS.map((item) => (
-              <Tooltip key={item.value} title={item.label}>
-                <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: item.dotColor }}
-                  />
-                  <span>{item.shortLabel}</span>
-                </span>
-              </Tooltip>
-            ))}
-          </div>
-        </div>
-      </aside>
+      {/* ======================== 左栏：角色目录（平板 208px 可折叠 / 桌面 244px） ======================== */}
+      {!roleRailCollapsed && (
+        <aside className="hidden shrink-0 flex-col border-r border-[#EDF2F7] bg-white md:flex md:w-[208px] lg:w-[224px] xl:w-[244px]">
+          {renderRoleDirectoryContent(false)}
+        </aside>
+      )}
 
       {/* ======================== 右栏：单层白卡主工作区 ======================== */}
       <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
         {!selectedRole ? (
           <div className="flex flex-1 items-center justify-center">
-            <EmptyState icon={<ShieldCheck className="h-5 w-5" />} title="请选择左侧角色" />
+            <EmptyState icon={<ShieldCheck className="h-5 w-5" />} title="请选择角色" />
           </div>
         ) : (
           <>
-            {/* 1. 顶部角色操作条（单行 h-12 + 底部分割线） */}
-            <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] bg-white px-5 py-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            {/* 1. 顶部角色操作条 */}
+            <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-white px-3.5 py-2 md:px-5">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <RailCollapseButton
+                  collapsed={roleRailCollapsed}
+                  onToggle={() => setRoleRailCollapsed((v) => !v)}
+                  label="角色目录"
+                  className="hidden md:inline-flex"
+                />
                 <span
-                  className="truncate text-[14px] font-semibold text-slate-900"
+                  className="hidden truncate text-[14px] font-semibold text-slate-900 md:inline"
                   title={
                     selectedRole.code
                       ? `${selectedRole.name}（${selectedRole.code}）`
@@ -1917,14 +1968,14 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                 >
                   {selectedRole.name}
                 </span>
-                <span className="inline-flex items-center gap-1 text-xs tabular-nums text-slate-500">
+                <span className="hidden items-center gap-1 text-xs tabular-nums text-slate-500 md:inline-flex">
                   <Users className="h-3.5 w-3.5 text-slate-400" />
                   {selectedRoleMembers.length} 人
                 </span>
                 {selectedIsSuperAdmin ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
                     <ShieldCheck className="h-3 w-3 text-[#2356D8]" />
-                    内置超级管理员 · 拥有全部权限
+                    <span>内置超管 · 全部权限</span>
                   </span>
                 ) : (
                   <span
@@ -1940,9 +1991,9 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
               </div>
 
               {activeSubTab !== 'overrides' ? (
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
                   {isDirty && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
                       <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" />
                       未保存
                     </span>
@@ -1951,7 +2002,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                     type="button"
                     disabled={!isDirty || saving || selectedIsSuperAdmin}
                     onClick={handleResetDraft}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-xs font-medium text-slate-600 transition hover:border-[#E2E8F0] hover:bg-[#F3F6FA] hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-transparent px-2.5 text-xs font-medium text-slate-600 transition hover:border-[#E2E8F0] hover:bg-[#F3F6FA] hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40 md:h-8"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     重置
@@ -1960,14 +2011,14 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                     type="button"
                     disabled={!canSaveGrants}
                     onClick={() => void handleSaveGrants()}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2356D8] px-3.5 text-xs font-semibold text-white shadow-[0_1px_2px_rgba(35,86,216,0.22)] transition hover:bg-[#1B44B0] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-slate-400 disabled:ring-1 disabled:ring-inset disabled:ring-[#E2E8F0] disabled:shadow-none"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#2356D8] px-3.5 text-xs font-semibold text-white shadow-[0_1px_2px_rgba(35,86,216,0.22)] transition hover:bg-[#1B44B0] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-slate-400 disabled:ring-1 disabled:ring-inset disabled:ring-[#E2E8F0] disabled:shadow-none md:h-8"
                   >
                     {saving ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Save className="h-3.5 w-3.5" />
                     )}
-                    保存权限配置
+                    <span>保存配置</span>
                   </button>
                 </div>
               ) : (
@@ -1984,26 +2035,37 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
               )}
             </header>
 
-            {/* 2. 内部 3 个分段页签条 */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] bg-[#FAFBFD]/80 px-5 py-2">
-              <SegmentedTabs
-                layoutId="perm-studio-subtabs"
-                value={activeSubTab}
-                onChange={(v) => setActiveSubTab(v as typeof activeSubTab)}
-                options={[
-                  { value: 'menus', label: '菜单与操作权限' },
-                  {
-                    value: 'scope',
-                    label: '数据范围与成员',
-                    count: selectedRoleMembers.length,
-                  },
-                  {
-                    value: 'overrides',
-                    label: '个人特例（全公司生效）',
-                    count: userActionOverrides.length,
-                  },
-                ]}
-              />
+            {/* 2. 内部 3 个分段页签条（单行横滑无折行） */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD]/80 px-3.5 py-1.5 md:px-5 md:py-2">
+              <div
+                style={{
+                  maskImage:
+                    'linear-gradient(to right, black 0%, black calc(100% - 14px), transparent 100%)',
+                  WebkitMaskImage:
+                    'linear-gradient(to right, black 0%, black calc(100% - 14px), transparent 100%)',
+                }}
+                className="no-scrollbar max-w-full overflow-x-auto pr-3"
+              >
+                <SegmentedTabs
+                  layoutId="perm-studio-subtabs"
+                  className="!flex-nowrap shrink-0"
+                  value={activeSubTab}
+                  onChange={(v) => setActiveSubTab(v as typeof activeSubTab)}
+                  options={[
+                    { value: 'menus', label: '菜单与操作权限' },
+                    {
+                      value: 'scope',
+                      label: '数据范围与成员',
+                      count: selectedRoleMembers.length,
+                    },
+                    {
+                      value: 'overrides',
+                      label: '个人特例',
+                      count: userActionOverrides.length,
+                    },
+                  ]}
+                />
+              </div>
 
               {activeSubTab === 'menus' && (
                 <div className="flex items-center gap-2 text-[11.5px] tabular-nums text-slate-500">
@@ -2029,7 +2091,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                 <button
                   type="button"
                   onClick={openAddOverrideModal}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2356D8] px-3 text-xs font-semibold text-white transition hover:bg-[#1B44B0]"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#2356D8] px-3 text-xs font-semibold text-white transition hover:bg-[#1B44B0] md:h-8"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   添加个人特例
@@ -2049,15 +2111,15 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
               {activeSubTab === 'menus' && (
                 <>
                   {/* 精简控制行 */}
-                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-white px-5 py-2.5">
-                    <div className="relative w-60">
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-white px-3.5 py-2.5 md:px-5">
+                    <div className="relative w-full sm:w-60">
                       <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                       <input
                         type="text"
                         value={menuKeyword}
                         onChange={(e) => setMenuKeyword(e.target.value)}
                         placeholder="搜索菜单或操作权限"
-                        className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
+                        className="h-9 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15 md:h-8"
                       />
                       {menuKeyword && (
                         <button
@@ -2129,7 +2191,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                     )}
 
                     {/* 固定表头 */}
-                    <div className="sticky top-0 z-10 hidden grid-cols-[260px_minmax(0,1fr)] border-b border-[#E2E8F0] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500 md:grid">
+                    <div className="sticky top-0 z-10 hidden grid-cols-[204px_minmax(0,1fr)] border-b border-[#E2E8F0] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500 md:grid lg:grid-cols-[232px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)]">
                       <div className="border-r border-[#EDF2F7] px-5 py-2">菜单模块</div>
                       <div className="px-5 py-2">操作与字段权限</div>
                     </div>
@@ -2178,11 +2240,11 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                             <React.Fragment key={mod.menuKey}>
                               {/* 一级模块目录行 */}
                               <div
-                                className={`grid grid-cols-1 border-b border-[#EDF2F7] bg-[#F8FAFC]/85 transition-colors hover:bg-[#F3F6FA] md:grid-cols-[260px_minmax(0,1fr)] ${
+                                className={`grid grid-cols-1 border-b border-[#EDF2F7] bg-[#F8FAFC]/85 transition-colors hover:bg-[#F3F6FA] md:grid-cols-[204px_minmax(0,1fr)] lg:grid-cols-[232px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)] ${
                                   modDisabled ? 'opacity-65' : ''
                                 }`}
                               >
-                                <div className="flex items-center gap-2 border-b border-[#EDF2F7] px-3.5 py-2.5 md:border-b-0 md:border-r">
+                                <div className="flex min-h-[44px] items-center gap-2 border-b border-[#EDF2F7] px-3.5 py-2 md:min-h-0 md:border-b-0 md:border-r md:py-2.5">
                                   <button
                                     type="button"
                                     onClick={() => handleToggleCollapse(modCollapseKey)}
@@ -2241,7 +2303,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                               {!isModCollapsed && (
                                 <>
                                   {mod.directPages.map((page) =>
-                                    renderPageRow(page, 'pl-10')
+                                    renderPageRow(page, 'pl-4 md:pl-10')
                                   )}
 
                                   {mod.groups.map((grp) => {
@@ -2254,11 +2316,11 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                                     return (
                                       <React.Fragment key={grp.menuKey}>
                                         <div
-                                          className={`grid grid-cols-1 border-b border-[#EDF2F7] bg-[#FCFDFE] transition-colors hover:bg-[#F8FAFC] md:grid-cols-[260px_minmax(0,1fr)] ${
+                                          className={`grid grid-cols-1 border-b border-[#EDF2F7] bg-[#FCFDFE] transition-colors hover:bg-[#F8FAFC] md:grid-cols-[204px_minmax(0,1fr)] lg:grid-cols-[232px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)] ${
                                             grpDisabled ? 'opacity-65' : ''
                                           }`}
                                         >
-                                          <div className="flex items-center gap-2 border-b border-[#EDF2F7] py-2 pl-7 pr-3 md:border-b-0 md:border-r">
+                                          <div className="flex min-h-[40px] items-center gap-2 border-b border-[#EDF2F7] py-2 pl-4 pr-3 md:min-h-0 md:border-b-0 md:border-r md:pl-7">
                                             <button
                                               type="button"
                                               onClick={() => handleToggleCollapse(grpCollapseKey)}
@@ -2314,7 +2376,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
 
                                         {!isGrpCollapsed &&
                                           grp.pages.map((page) =>
-                                            renderPageRow(page, 'pl-12')
+                                            renderPageRow(page, 'pl-5 md:pl-12')
                                           )}
                                       </React.Fragment>
                                     );
@@ -2332,8 +2394,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
 
               {/* ======================== 页签 2：数据范围与成员 ======================== */}
               {activeSubTab === 'scope' && (
-                <div className="flex-1 overflow-y-auto px-5 py-4">
-                  {/* 上半区：4 格单行数据权限范围选择器 */}
+                <div className="flex-1 overflow-y-auto px-3.5 py-4 md:px-5">
+                  {/* 上半区：4 格数据权限范围选择器（手机 2x2，桌面 4 列） */}
                   <div>
                     <div className="mb-2.5 flex items-center justify-between">
                       <span className="text-xs font-semibold text-slate-700">数据权限范围</span>
@@ -2344,7 +2406,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
                       {DATA_SCOPE_CARDS.map((opt) => {
                         const selected = draft.dataScope === opt.value;
                         return (
@@ -2395,15 +2457,15 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                         </span>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="relative w-52">
+                      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                        <div className="relative min-w-0 flex-1 sm:w-52 sm:flex-none">
                           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                           <input
                             type="text"
                             value={memberKeyword}
                             onChange={(e) => setMemberKeyword(e.target.value)}
                             placeholder="搜姓名、部门或职务"
-                            className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
+                            className="h-9 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15 md:h-8"
                           />
                           {memberKeyword && (
                             <button
@@ -2420,7 +2482,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                         <button
                           type="button"
                           onClick={openMemberModal}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-3 text-xs font-semibold text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white"
+                          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-3 text-xs font-semibold text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white md:h-8"
                         >
                           <UserPlus className="h-3.5 w-3.5" />
                           管理成员
@@ -2448,7 +2510,41 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                         />
                       </div>
                     ) : (
-                      <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                      <>
+                        {/* 手机端角色成员卡片列表 (<768px) */}
+                        <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#EDF2F7] bg-white md:hidden">
+                          {filteredRoleMembers.map((member) => (
+                            <div
+                              key={member.id}
+                              className="flex items-center justify-between gap-2.5 px-3.5 py-3"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <AvatarChip name={member.name} size="sm" />
+                                <div className="min-w-0 leading-tight">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="truncate text-[13px] font-semibold text-slate-900">
+                                      {member.name}
+                                    </span>
+                                    <span className="truncate font-mono text-[10.5px] text-slate-400">
+                                      @{member.username}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                                    {[member.deptName, member.title || member.primaryRole]
+                                      .filter(Boolean)
+                                      .join(' · ') || '-'}
+                                  </div>
+                                </div>
+                              </div>
+                              <StatusBadge
+                                value={member.status === 'disabled' ? '已停用' : '在职'}
+                              />
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* 平板与桌面端成员表 (>=768px) */}
+                        <div className="hidden overflow-x-auto rounded-lg border border-[#EDF2F7] md:block">
                         <table className="w-full min-w-[560px] border-collapse text-left text-xs">
                           <thead>
                             <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500">
@@ -2493,6 +2589,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                           </tbody>
                         </table>
                       </div>
+                      </>
                     )}
                   </div>
                 </div>
@@ -2501,15 +2598,15 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
               {/* ======================== 页签 3：个人特例授权 ======================== */}
               {activeSubTab === 'overrides' && (
                 <>
-                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-white px-5 py-2.5">
-                    <div className="relative w-60">
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-white px-3.5 py-2.5 md:px-5">
+                    <div className="relative w-full sm:w-60">
                       <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                       <input
                         type="text"
                         value={overrideKeyword}
                         onChange={(e) => setOverrideKeyword(e.target.value)}
                         placeholder={API_MODE === 'mock' ? '搜员工、权限或原因' : '搜员工或权限'}
-                        className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
+                        className="h-9 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15 md:h-8"
                       />
                       {overrideKeyword && (
                         <button
@@ -2570,7 +2667,88 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                         }
                       />
                     ) : (
-                      <div className="overflow-x-auto">
+                      <>
+                        {/* 手机端个人特例操作卡片流 (<768px) */}
+                        <div className="divide-y divide-[#EDF2F7] md:hidden">
+                          {filteredOverrides.map((item) => {
+                            const meta = ACTION_OVERRIDE_MAP.get(item.permission);
+                            const userObj =
+                              userMapById.get(item.userId) || userMapByName.get(item.userName);
+                            const isAllow = item.effect === 'ALLOW';
+                            return (
+                              <div
+                                key={`${item.userId}-${item.permission}`}
+                                className="space-y-2.5 px-3.5 py-3.5"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <AvatarChip name={item.userName} size="sm" />
+                                    <div className="min-w-0 leading-tight">
+                                      <div className="truncate text-[13px] font-semibold text-slate-900">
+                                        {item.userName}
+                                      </div>
+                                      <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                                        {[userObj?.deptName, userObj?.title]
+                                          .filter(Boolean)
+                                          .join(' · ') || '-'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  {isAllow ? (
+                                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                                      <CheckCircle2 className="h-3 w-3" />
+                                      特例允许
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#BE123C] ring-1 ring-inset ring-rose-200/80">
+                                      <Ban className="h-3 w-3" />
+                                      特例禁止
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs">
+                                  <div className="flex items-center gap-1.5 font-medium text-slate-800">
+                                    {meta?.icon}
+                                    <span>{meta?.label || item.permission}</span>
+                                  </div>
+                                  {API_MODE === 'mock' && item.reason && (
+                                    <div className="mt-1 text-[11px] text-slate-500">
+                                      {item.reason}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="flex justify-end">
+                                  <Popconfirm
+                                    title={`恢复 ${item.userName} 的默认角色权限？`}
+                                    okText="确认恢复"
+                                    cancelText="取消"
+                                    onConfirm={() =>
+                                      onSetUserActionOverride(
+                                        item.userId,
+                                        item.userName,
+                                        item.permission,
+                                        'CLEAR'
+                                      )
+                                    }
+                                  >
+                                    <button
+                                      type="button"
+                                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#DCE3EE] bg-white px-3 text-xs font-medium text-slate-700 transition hover:border-[#93B4FD] hover:text-[#2356D8]"
+                                    >
+                                      <RotateCcw className="h-3.5 w-3.5" />
+                                      <span>恢复继承</span>
+                                    </button>
+                                  </Popconfirm>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* 平板与桌面端个人特例表 (>=768px) */}
+                        <div className="hidden overflow-x-auto md:block">
                         <table className="w-full min-w-[680px] border-collapse text-left text-xs">
                           <thead className="sticky top-0 z-10 border-b border-[#E2E8F0] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500">
                             <tr>
@@ -2662,6 +2840,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                           </tbody>
                         </table>
                       </div>
+                      </>
                     )}
                   </div>
                 </>
@@ -2670,6 +2849,19 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
           </>
         )}
       </section>
+
+      {/* ======================== 手机端角色目录滑出抽屉 ======================== */}
+      <Drawer
+        open={mobileRoleDrawerOpen}
+        onClose={() => setMobileRoleDrawerOpen(false)}
+        title="选择角色"
+        subtitle={`共 ${roles.length} 个角色`}
+        widthClass="max-w-sm"
+        allowFullscreen={false}
+        bodyClassName="!flex !flex-col !p-0"
+      >
+        {renderRoleDirectoryContent(true)}
+      </Drawer>
 
       {/* ======================== 弹窗 1：添加个人特例 ======================== */}
       <Modal

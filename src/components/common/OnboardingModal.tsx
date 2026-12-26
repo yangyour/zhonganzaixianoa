@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Check, Command, TrendingUp, X } from 'lucide-react';
+import { useViewport } from '@/hooks/useViewport';
 
 interface OnboardingModalProps {
   open: boolean;
@@ -9,6 +10,7 @@ interface OnboardingModalProps {
 }
 
 export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose }) => {
+  const { isMobile } = useViewport();
   const [stepIndex, setStepIndex] = useState(0);
   const [direction, setDirection] = useState(1);
 
@@ -63,8 +65,90 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
     {
       id: 'workspace',
       title: '一切井然有序',
-      desc: '顶部切业务域，左侧聚焦当前工作，点一下试试。',
-      visual: (
+      desc: isMobile
+        ? '底部直达高频业务，左上角展开当前模块全部菜单。'
+        : '顶部切业务域，左侧聚焦当前工作，点一下试试。',
+      visual: isMobile ? (
+        <div className="mx-auto flex w-full max-w-[236px] flex-col overflow-hidden rounded-[18px] border border-[#CBD5E1] bg-[#F7F9FC] shadow-[0_8px_24px_-8px_rgba(15,23,42,0.14)]">
+          {/* 移动顶栏微缩 */}
+          <div className="flex h-8 items-center justify-between border-b border-[#E2E8F0] bg-[#F3F6FA] px-2.5">
+            <div className="flex items-center gap-1.5">
+              <span className="flex h-4 w-4 items-center justify-center rounded-[5px] border border-[#DCE3EE] bg-white text-[9px] text-slate-600">
+                ≡
+              </span>
+              <span className="text-[10.5px] font-semibold text-slate-800">
+                {miniNav === 'portal' ? '企业门户' : miniNav === 'todo' ? '我的待办' : '项目管理'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <span className="h-3.5 w-3.5 rounded-full bg-[#EEF3FF] ring-1 ring-[#C7D8FE]" />
+              <span className="h-3.5 w-3.5 rounded-full bg-[#2356D8]" />
+            </div>
+          </div>
+          {/* 移动核心指标双列 + 业务卡片微缩 */}
+          <div className="space-y-2 p-2.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5">
+                <div className="text-[8.5px] text-slate-400">
+                  {miniNav === 'portal' ? '年度目标' : miniNav === 'todo' ? '待我审批' : '加权商机'}
+                </div>
+                <div className="mt-0.5 text-[11px] font-bold tabular-nums text-[#1D46B8]">
+                  {miniNav === 'portal' ? '111.7%' : miniNav === 'todo' ? '9 项' : '¥2,320万'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5">
+                <div className="text-[8.5px] text-slate-400">
+                  {miniNav === 'portal' ? '本月签约' : miniNav === 'todo' ? '超时预警' : '必签池'}
+                </div>
+                <div className="mt-0.5 text-[11px] font-bold tabular-nums text-[#0F8A5F]">
+                  {miniNav === 'portal' ? '¥533万' : miniNav === 'todo' ? '2 项' : '6 单'}
+                </div>
+              </div>
+            </div>
+            <div className="space-y-1.5 rounded-lg border border-[#E2E8F0] bg-white p-2">
+              {[1, 2].map((i) => (
+                <div key={i} className="flex items-center justify-between border-b border-[#EDF2F7] pb-1 last:border-b-0 last:pb-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className={`h-1.5 w-1.5 rounded-full ${i === 1 ? 'bg-[#2356D8]' : 'bg-[#0F8A5F]'}`} />
+                    <span className="h-1.5 w-20 rounded bg-[#DCE3EE]" />
+                  </div>
+                  <span className="h-1.5 w-7 rounded bg-[#EDF2F7]" />
+                </div>
+              ))}
+            </div>
+          </div>
+          {/* 底部 TabBar 交互微缩 */}
+          <div className="grid grid-cols-3 gap-1 border-t border-[#E2E8F0] bg-white/95 px-2 py-1.5">
+            {(
+              [
+                ['portal', '门户'],
+                ['todo', '待办'],
+                ['sales', '项目'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setMiniNav(id)}
+                className={`relative rounded-md py-1 text-[9.5px] transition-colors ${
+                  miniNav === id
+                    ? 'font-semibold text-[#1D46B8]'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {miniNav === id && (
+                  <motion.span
+                    layoutId="onboarding-mini-nav"
+                    transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+                    className="absolute inset-0 rounded-md bg-[#EEF3FF] ring-1 ring-[#C7D8FE]"
+                  />
+                )}
+                <span className="relative z-10">{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
         <div className="mx-auto w-full max-w-[332px] overflow-hidden rounded-xl border border-[#DCE3EE] bg-white shadow-sm">
           <div className="flex h-8 items-center justify-between border-b border-[#E2E8F0] bg-[#F3F6FA] px-3">
             <div className="flex items-center gap-2 text-[10px]">
@@ -82,20 +166,27 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
                   key={id}
                   type="button"
                   onClick={() => setMiniNav(id)}
-                  className={`relative rounded-md px-1.5 py-0.5 transition ${
+                  className={`relative rounded-md px-1.5 py-0.5 transition-colors ${
                     miniNav === id
-                      ? 'bg-white font-semibold text-[#1D46B8] shadow-sm ring-1 ring-[#C7D8FE]'
+                      ? 'font-semibold text-[#1D46B8]'
                       : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
-                  {label}
+                  {miniNav === id && (
+                    <motion.span
+                      layoutId="onboarding-mini-nav"
+                      transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+                      className="absolute inset-0 rounded-md bg-white shadow-sm ring-1 ring-[#C7D8FE]"
+                    />
+                  )}
+                  <span className="relative z-10">{label}</span>
                 </button>
               ))}
             </div>
             <span className="h-3.5 w-3.5 rounded-full bg-[#2356D8]" />
           </div>
           <div className="flex h-36">
-            <div className="w-24 space-y-1 border-r border-[#E2E8F0] bg-[#F3F6FA] p-2 text-[10px]">
+            <div className="w-20 shrink-0 space-y-1 border-r border-[#E2E8F0] bg-[#F3F6FA] p-1.5 text-[10px] sm:w-24 sm:p-2">
               {(miniNav === 'portal'
                 ? ['企业门户', '工作日报', '个人看板']
                 : miniNav === 'todo'
@@ -152,7 +243,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
               K
             </kbd>
           </div>
-          <div className="mt-3.5 w-72 overflow-hidden rounded-xl border border-[#DCE3EE] bg-white text-left shadow-sm">
+          <div className="mt-3.5 w-full max-w-[288px] overflow-hidden rounded-xl border border-[#DCE3EE] bg-white text-left shadow-sm">
             <div className="flex items-center gap-2 border-b border-[#EDF2F7] px-3 py-2 text-xs">
               <Command className="h-3.5 w-3.5 text-[#2356D8]" />
               <input
@@ -261,11 +352,18 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
                     key={q}
                     type="button"
                     onClick={() => setMiniQuarter(q)}
-                    className={`rounded-md px-1.5 py-0.5 font-medium transition ${
-                      miniQuarter === q ? 'bg-[#2356D8] text-white' : 'text-slate-400 hover:text-slate-700'
+                    className={`relative rounded-md px-1.5 py-0.5 font-medium transition-colors ${
+                      miniQuarter === q ? 'text-white' : 'text-slate-400 hover:text-slate-700'
                     }`}
                   >
-                    {q}
+                    {miniQuarter === q && (
+                      <motion.span
+                        layoutId="onboarding-mini-quarter"
+                        transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+                        className="absolute inset-0 rounded-md bg-gradient-to-br from-[#2B6CF6] to-[#1D4ED8] shadow-xs"
+                      />
+                    )}
+                    <span className="relative z-10">{q}</span>
                   </button>
                 ))}
               </div>
@@ -306,7 +404,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
   return createPortal(
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-[75] flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[75] flex items-end justify-center p-0 sm:items-center sm:p-4">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -315,27 +413,45 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
             onClick={onClose}
           />
           <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="新手指引"
+            initial={{ opacity: 0, scale: 0.96, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            exit={{ opacity: 0, scale: 0.97, y: 16 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-[#DCE3EE] bg-white shadow-[0_24px_80px_rgba(15,23,42,0.16)]"
+            className="relative z-10 flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-b-0 border-[#DCE3EE] bg-white shadow-[0_24px_80px_rgba(15,23,42,0.16)] sm:rounded-2xl sm:border-b"
           >
+            <div className="flex shrink-0 justify-center bg-[#F3F6FA] pb-1 pt-2.5 sm:hidden" aria-hidden="true">
+              <span className="h-1 w-10 rounded-full bg-slate-300/85" />
+            </div>
             <div className="absolute left-4 right-4 top-3.5 z-20 flex items-center justify-between">
-              <span className="rounded-full border border-[#DCE3EE] bg-white/90 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-slate-500 backdrop-blur">
+              <span className="rounded-full border border-[#D4DFEE] bg-white/90 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600 shadow-[0_1px_3px_rgba(15,23,42,0.05),inset_0_1px_0_#FFFFFF] backdrop-blur">
                 {stepIndex + 1} / {totalSteps}
               </span>
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-slate-700"
+                className="oa-close-key !h-8 !w-8 bg-white/85 backdrop-blur sm:!h-7 sm:!w-7"
                 title="关闭"
+                aria-label="关闭引导"
               >
-                <X className="h-4 w-4" />
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
 
-            <div className="relative flex h-56 items-center justify-center overflow-hidden border-b border-[#E2E8F0] bg-[#F3F6FA] px-5 pt-4">
+            <div className="relative flex min-h-[218px] shrink-0 items-center justify-center overflow-hidden border-b border-[#E2E8F0] bg-[#F3F6FA] px-3.5 pb-4 pt-12 sm:h-56 sm:min-h-0 sm:px-5 sm:pb-0 sm:pt-4">
+              <div
+                aria-hidden="true"
+                className="oa-blueprint-grid pointer-events-none absolute inset-0 opacity-75"
+              />
+              <div
+                aria-hidden="true"
+                className="oa-halo-breathe pointer-events-none absolute left-1/2 top-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full blur-2xl"
+                style={{
+                  background: 'radial-gradient(circle, rgba(35,86,216,0.14), transparent 72%)',
+                }}
+              />
               <AnimatePresence mode="wait" custom={direction}>
                 <motion.div
                   key={current.id}
@@ -344,14 +460,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: direction * -36 }}
                   transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                  className="w-full"
+                  className="relative z-10 w-full"
                 >
                   {current.visual}
                 </motion.div>
               </AnimatePresence>
             </div>
 
-            <div className="px-7 py-6">
+            <div className="overflow-y-auto px-5 pb-[calc(1.35rem+env(safe-area-inset-bottom,0px))] pt-5 sm:px-7 sm:py-6">
               <AnimatePresence mode="wait" custom={direction}>
                 <motion.div
                   key={current.id}
@@ -367,26 +483,26 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
                 </motion.div>
               </AnimatePresence>
 
-              <div className="mt-5 flex items-center justify-center gap-1.5">
+              <div className="mt-5 flex items-center justify-center gap-2">
                 {steps.map((s, idx) => (
                   <button
                     key={s.id}
                     type="button"
                     onClick={() => go(idx)}
                     aria-label={`第 ${idx + 1} 步`}
-                    className={`h-1.5 rounded-full transition-all duration-200 ${
-                      idx === stepIndex ? 'w-6 bg-[#2356D8]' : 'w-1.5 bg-[#D8E0EB] hover:bg-slate-300'
+                    className={`h-2 rounded-full transition-all duration-200 sm:h-1.5 ${
+                      idx === stepIndex ? 'w-6 bg-[#2356D8]' : 'w-2 bg-[#D8E0EB] hover:bg-slate-300 sm:w-1.5'
                     }`}
                   />
                 ))}
               </div>
 
-              <div className="mt-6 flex items-center justify-between">
+              <div className="mt-6 flex items-center justify-between gap-3">
                 {stepIndex > 0 ? (
                   <button
                     type="button"
                     onClick={() => go(stepIndex - 1)}
-                    className="text-xs font-medium text-slate-500 transition hover:text-slate-900"
+                    className="min-h-[38px] rounded-lg px-2 text-xs font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
                   >
                     上一步
                   </button>
@@ -394,7 +510,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
                   <button
                     type="button"
                     onClick={onClose}
-                    className="text-xs font-medium text-slate-400 transition hover:text-slate-700"
+                    className="min-h-[38px] rounded-lg px-2 text-xs font-medium text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
                   >
                     跳过
                   </button>
@@ -403,7 +519,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
                 <button
                   type="button"
                   onClick={() => (isLast ? onClose() : go(stepIndex + 1))}
-                  className="oa-btn-primary px-4 py-2 text-xs"
+                  className="oa-btn-primary min-h-[38px] px-4 py-2 text-xs"
                 >
                   <span>{isLast ? '开始使用' : '下一步'}</span>
                   {!isLast && <ArrowRight className="h-3.5 w-3.5" />}

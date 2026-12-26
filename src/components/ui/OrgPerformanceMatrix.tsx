@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -10,6 +10,7 @@ import {
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { BulletBar } from '@/components/ui/DataVizKit';
 import { AvatarChip } from '@/components/ui/StripeKit';
+import { useViewport } from '@/hooks/useViewport';
 
 export interface OrgPivotCell {
   t: number;
@@ -107,8 +108,8 @@ function getAttainmentTone(actual: number, target: number) {
 }
 
 const MatrixHoverTip: React.FC<{ tip: TipState }> = ({ tip }) => {
-  const width = 240;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const width = Math.min(240, vw - 24);
   const left = Math.max(
     12,
     Math.min(vw - width - 12, tip.rect.left + tip.rect.width / 2 - width / 2)
@@ -193,14 +194,35 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
   onToggleExpandAll,
   headerActions,
 }) => {
+  const { isMobile, isTablet, isTouch } = useViewport();
   const [viewMode, setViewMode] = useState<MatrixViewMode>('heat');
   const [tip, setTip] = useState<TipState | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [scrollHints, setScrollHints] = useState({ left: false, right: false });
+
+  const syncScrollHints = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setScrollHints({
+      left: el.scrollLeft > 4,
+      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
+    });
+  }, []);
 
   useEffect(() => {
     const clear = () => setTip(null);
     window.addEventListener('scroll', clear, true);
     return () => window.removeEventListener('scroll', clear, true);
   }, []);
+
+  useEffect(() => {
+    syncScrollHints();
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => syncScrollHints());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [brands.length, nodes.length, syncScrollHints]);
 
   const allExpandableIds = useMemo(() => {
     const ids: string[] = [];
@@ -221,7 +243,11 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
     [allExpandableIds, expandedNodes]
   );
 
-  const gridTemplate = `minmax(224px, 1.4fr) minmax(144px, 1fr) repeat(${brands.length}, minmax(132px, 1fr))`;
+  const gridTemplate = isMobile
+    ? `minmax(136px, 148px) minmax(106px, 1fr) repeat(${brands.length}, minmax(100px, 1fr))`
+    : isTablet
+    ? `minmax(184px, 1.2fr) minmax(126px, 1fr) repeat(${brands.length}, minmax(114px, 1fr))`
+    : `minmax(224px, 1.4fr) minmax(144px, 1fr) repeat(${brands.length}, minmax(132px, 1fr))`;
 
   const companyTotals = useMemo(() => {
     const perBrand: Record<string, OrgPivotCell> = {};
@@ -259,7 +285,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
     return (
       <div
         onMouseEnter={(e) => {
-          if (isEmpty) return;
+          if (isEmpty || isTouch) return;
           setTip({
             nodeName: opts.nodeName,
             nodeLevel: opts.nodeLevel,
@@ -272,7 +298,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
           });
         }}
         onMouseLeave={() => setTip(null)}
-        className={`flex items-center justify-end border-r border-[#F1F5F9] px-3 py-2 last:border-r-0 transition-colors ${
+        className={`flex items-center justify-end border-r border-[#F1F5F9] px-2 py-2 sm:px-3 last:border-r-0 transition-colors ${
           opts.isTotalCol
             ? opts.isFooter
               ? 'border-r-[#DCE3EE] bg-[#EAF0FF]'
@@ -284,30 +310,30 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
           <span className="text-xs tabular-nums text-slate-300">—</span>
         ) : viewMode === 'heat' ? (
           <div
-            className={`flex w-full items-center justify-end gap-2 rounded-lg px-2.5 py-1.5 text-right tabular-nums transition-colors ${tone.bg}`}
+            className={`flex w-full items-center justify-end gap-1 sm:gap-2 rounded-lg px-1.5 py-1.5 sm:px-2.5 text-right tabular-nums transition-colors ${tone.bg}`}
           >
             <span
-              className={`text-[12.5px] font-bold ${
+              className={`text-[11.5px] sm:text-[12.5px] font-bold ${
                 opts.emphasize ? 'text-[#1D46B8]' : 'text-slate-900'
               }`}
             >
               {cell.a.toLocaleString('zh-CN')}
             </span>
             <span
-              className={`min-w-[40px] rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold leading-none ring-1 ring-inset ${tone.pill}`}
+              className={`min-w-[34px] sm:min-w-[40px] rounded-full px-1 sm:px-1.5 py-0.5 text-center text-[9.5px] sm:text-[10px] font-semibold leading-none ring-1 ring-inset ${tone.pill}`}
             >
               {pct.toFixed(0)}%
             </span>
           </div>
         ) : viewMode === 'bullet' ? (
           <div className="w-full space-y-1.5 text-right tabular-nums">
-            <div className="flex items-baseline justify-end gap-1 text-[11.5px]">
+            <div className="flex items-baseline justify-end gap-1 text-[11px] sm:text-[11.5px]">
               <span
                 className={`font-bold ${opts.emphasize ? 'text-[#2356D8]' : 'text-slate-900'}`}
               >
                 {cell.a.toLocaleString('zh-CN')}
               </span>
-              <span className="text-[10.5px] text-slate-400">
+              <span className="text-[10px] sm:text-[10.5px] text-slate-400">
                 / {cell.t.toLocaleString('zh-CN')}
               </span>
             </div>
@@ -316,7 +342,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
         ) : (
           <div className="flex flex-col items-end text-right tabular-nums">
             <span
-              className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ring-inset ${
+              className={`inline-flex rounded-full px-1.5 sm:px-2 py-0.5 text-[10.5px] sm:text-[11px] font-bold ring-1 ring-inset ${
                 gap >= 0
                   ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
                   : 'bg-rose-50 text-[#DC2626] ring-rose-200/80'
@@ -325,7 +351,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
               {gap >= 0 ? '+' : ''}
               {gap.toLocaleString('zh-CN')}
             </span>
-            <span className="mt-0.5 text-[10px] text-slate-400">
+            <span className="mt-0.5 text-[9.5px] sm:text-[10px] text-slate-400">
               实 {cell.a.toLocaleString('zh-CN')} / 标 {cell.t.toLocaleString('zh-CN')}
             </span>
           </div>
@@ -361,15 +387,21 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
       >
         <div
           onClick={() => hasChildren && onToggleNode(node.id)}
-          className={`group/row grid border-b border-[#F1F5F9] transition-colors ${
+          className={`group/row grid min-h-[44px] border-b border-[#F1F5F9] transition-colors md:min-h-0 ${
             hasChildren ? 'cursor-pointer' : ''
           } ${rowBg}`}
           style={{ gridTemplateColumns: gridTemplate }}
         >
           {/* 组织 / 成员层级左列（吸左固定） */}
           <div
-            className={`sticky left-0 z-10 flex items-center gap-2 border-r border-[#E2E8F0] py-2.5 pr-3 transition-colors ${stickyBg} ${
-              node.level === 'dept' ? 'pl-4' : node.level === 'team' ? 'pl-8' : 'pl-12'
+            className={`sticky left-0 z-10 flex items-center gap-1.5 sm:gap-2 border-r border-[#E2E8F0] py-2.5 pr-2 sm:pr-3 transition-colors ${
+              scrollHints.left ? 'shadow-[4px_0_10px_-4px_rgba(15,23,42,0.12)]' : ''
+            } ${stickyBg} ${
+              node.level === 'dept'
+                ? 'pl-3 md:pl-4'
+                : node.level === 'team'
+                ? 'pl-5 md:pl-8'
+                : 'pl-7 md:pl-12'
             }`}
           >
             {node.level === 'team' && (
@@ -380,13 +412,15 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
             )}
 
             {hasChildren ? (
-              <ChevronRight
-                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
-                  isOpen
-                    ? 'rotate-90 text-[#2356D8]'
-                    : 'text-slate-400 group-hover/row:text-slate-700'
-                }`}
-              />
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition group-hover/row:bg-slate-100 md:h-4 md:w-4">
+                <ChevronRight
+                  className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                    isOpen
+                      ? 'rotate-90 text-[#2356D8]'
+                      : 'text-slate-400 group-hover/row:text-slate-700'
+                  }`}
+                />
+              </span>
             ) : (
               <AvatarChip name={node.name} size="sm" />
             )}
@@ -471,15 +505,20 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
   return (
     <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
       {/* 矩阵顶栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#FAFBFD] px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E2E8F0] bg-[#FAFBFD] px-3.5 py-2.5 sm:px-5 sm:py-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]">
             <Layers className="h-3.5 w-3.5" />
           </span>
-          <h2 className="text-[13.5px] font-semibold text-slate-900">{title}</h2>
-          <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-500">
+          <h2 className="text-[13px] font-semibold text-slate-900 sm:text-[13.5px]">{title}</h2>
+          <span className="hidden rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-500 sm:inline-flex">
             万元 · 部门 / 小组 / 个人
           </span>
+          {scrollHints.right && (
+            <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10px] font-medium text-[#1D46B8] md:hidden">
+              左右滑看品牌 →
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -542,7 +581,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
             <button
               type="button"
               onClick={() => onToggleExpandAll(!isAllExpanded)}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2 text-[11px] font-medium text-slate-600 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-900"
+              className="inline-flex h-8 sm:h-7 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 sm:px-2 text-[11px] font-medium text-slate-600 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-900"
             >
               {isAllExpanded ? (
                 <>
@@ -562,22 +601,37 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
         </div>
       </div>
 
-      {/* 金融报表级滚动网格：吸顶表头 + 吸左组织列 + 吸底全司合计行 */}
+      {/* 金融报表级滚动网格：吸顶表头 + 吸左组织列 + 吸底全司合计行 + 右缘滑出渐变提示 */}
+      <div className="relative">
+        {scrollHints.right && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-7 bg-gradient-to-l from-white via-white/75 to-transparent"
+          />
+        )}
       <div
+        ref={scrollRef}
         className="max-h-[540px] overflow-auto"
-        onScroll={() => setTip(null)}
+        onScroll={() => {
+          setTip(null);
+          syncScrollHints();
+        }}
         onMouseLeave={() => setTip(null)}
       >
         <div className="min-w-fit w-full">
           {/* 吸顶表头（商务蓝铂冷灰，零高饱和黄蓝拼色） */}
           <div
-            className="sticky top-0 z-30 grid border-b border-[#CBD5E1] bg-[#F3F6FA] text-[11.5px] font-semibold text-slate-600 shadow-[0_1px_0_rgba(203,213,225,0.7)]"
+            className="sticky top-0 z-30 grid border-b border-[#CBD5E1] bg-[#F3F6FA] text-[11px] sm:text-[11.5px] font-semibold text-slate-600 shadow-[0_1px_0_rgba(203,213,225,0.7)]"
             style={{ gridTemplateColumns: gridTemplate }}
           >
-            <div className="sticky left-0 z-40 flex items-center border-r border-[#DCE3EE] bg-[#F3F6FA] px-4 py-2.5 text-slate-700">
-              组织层级 / 业务员
+            <div
+              className={`sticky left-0 z-40 flex items-center border-r border-[#DCE3EE] bg-[#F3F6FA] px-3 py-2.5 text-slate-700 md:px-4 ${
+                scrollHints.left ? 'shadow-[4px_0_10px_-4px_rgba(15,23,42,0.12)]' : ''
+              }`}
+            >
+              组织 / 业务员
             </div>
-            <div className="flex items-center justify-end border-r border-[#DCE3EE] bg-[#EEF3FF] px-3 py-2.5 text-[#1D46B8]">
+            <div className="flex items-center justify-end border-r border-[#DCE3EE] bg-[#EEF3FF] px-2 py-2.5 text-[#1D46B8] sm:px-3">
               {brandFilterLabel && brandFilterLabel !== '全部品牌'
                 ? `${brandFilterLabel}小计`
                 : '全品牌合计'}
@@ -585,10 +639,10 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
             {brands.map((b) => (
               <div
                 key={b.key}
-                className="flex items-center justify-end gap-1.5 border-r border-[#E2E8F0] px-3 py-2.5 last:border-r-0"
+                className="flex items-center justify-end gap-1 sm:gap-1.5 border-r border-[#E2E8F0] px-2 py-2.5 sm:px-3 last:border-r-0"
               >
                 <VendorLogo brand={b.label} size="xs" />
-                <span>{b.label}</span>
+                <span className="truncate">{b.label}</span>
               </div>
             ))}
           </div>
@@ -608,9 +662,13 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
               className="sticky bottom-0 z-20 grid border-t-2 border-[#CBD5E1] bg-[#F3F6FA] shadow-[0_-4px_12px_rgba(15,23,42,0.06)]"
               style={{ gridTemplateColumns: gridTemplate }}
             >
-              <div className="sticky left-0 z-30 flex items-center justify-between border-r border-[#DCE3EE] bg-[#F3F6FA] px-4 py-2.5 text-xs font-bold text-slate-900">
-                <span>全司合计</span>
-                <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-[#C7D8FE]">
+              <div
+                className={`sticky left-0 z-30 flex items-center justify-between gap-1 border-r border-[#DCE3EE] bg-[#F3F6FA] px-3 py-2.5 text-xs font-bold text-slate-900 md:px-4 ${
+                  scrollHints.left ? 'shadow-[4px_0_10px_-4px_rgba(15,23,42,0.12)]' : ''
+                }`}
+              >
+                <span className="truncate">全司合计</span>
+                <span className="shrink-0 rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-[#C7D8FE]">
                   {safeRate(companyTotals.total.a, companyTotals.total.t).toFixed(1)}%
                 </span>
               </div>
@@ -638,6 +696,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
             </div>
           )}
         </div>
+      </div>
       </div>
 
       <AnimatePresence>{tip && <MatrixHoverTip tip={tip} />}</AnimatePresence>

@@ -77,7 +77,7 @@ func (p *period) resolve(r ratios) {
 func tables(db *gorm.DB) (map[string]bool, error) {
 	var names []string
 	err := db.Raw(`SELECT relname FROM pg_class WHERE relkind IN ('r','v','p','m') AND pg_table_is_visible(oid)
- AND relname ~ '^(com_|fin_|chn_|crm_|sal_|syn_|del_|srv_|op_|tgt_|v_ka_)'`).Scan(&names).Error
+ AND relname ~ '^(com_|fin_|chn_|crm_|sal_|syn_|del_|srv_|op_|tgt_|v_ka_|wf_)'`).Scan(&names).Error
 	result := map[string]bool{}
 	for _, name := range names {
 		result[name] = true
@@ -683,75 +683,7 @@ func (m module) respond(c *gin.Context, key string, data any) {
 	response.OK(c, data)
 }
 
-func (m module) command(c *gin.Context) {
-	b, ok := m.prepare(c)
-	if !ok {
-		return
-	}
-	ctx := c.Request.Context()
-	finance := b.Contracts && m.enabled(ctx, "commerce.finance")
-	region := strings.TrimSpace(c.Query("region"))
-	if region == "全部大区" {
-		region = ""
-	}
-	channel := b.Period == "YEAR" && b.Year == defaultYear(0) && b.Available["chn_partners"] && m.enabled(ctx, "basics.channel")
-	key, hit := m.cached(c, b, fmt.Sprintf("screen:%t:%t:%t:%q", b.Projects, finance, channel, region))
-	if hit {
-		return
-	}
-	target, projects, partners := "0", "0", "0"
-	if b.Targets {
-		target = `(SELECT sum(product_target_wan+renew_target_wan+strategic_target_wan)*factor FROM tgt_sales_targets t JOIN people p ON t.owner_id=p.id WHERE t.year=yr)`
-	}
-	if b.Projects {
-		projects = `(SELECT count(*) FROM sal_projects x JOIN people p ON p.id=x.owner_id WHERE x.stage_active AND x.stage NOT IN ('4-1','lost'))`
-	}
-	if channel {
-		partners = `(SELECT sum(annual_output)/10000 FROM chn_partners x JOIN people p ON p.id=x.owner_id WHERE x.status='合作中' AND (region_filter='' OR x.region=region_filter))`
-	}
-	contracts := `SELECT 0 mon,0 amount,0 paid WHERE false`
-	if b.Contracts {
-		paid := "0"
-		if finance {
-			paid = "sum(received_amount)/10000"
-		}
-		contracts = `SELECT extract(month FROM coalesce(sealed_at,c.created_at) AT TIME ZONE 'Asia/Shanghai')::int mon,
-  sum(total_amount)/10000 amount,` + paid + ` paid FROM com_sales_contracts c JOIN people p ON p.id=c.owner_id,cfg
-  WHERE ` + signed + ` AND coalesce(sealed_at,c.created_at)>=lo AND coalesce(sealed_at,c.created_at)<hi GROUP BY 1`
-	}
-	sql := `WITH people AS (?),cfg AS (SELECT ?::int yr,?::numeric factor,?::timestamptz lo,?::timestamptz hi,?::text region_filter),
- sales AS (` + contracts + `), overview AS (SELECT ` + target + ` target,` + projects + ` projects,` + partners + ` channel FROM cfg)
- SELECT * FROM overview LEFT JOIN sales ON true`
-	var rows []struct {
-		Target, Channel, Amount, Paid float64
-		Projects, Mon                 int
-	}
-	if err := m.db(c).Raw(sql, b.People, b.Year, b.Factor, b.Start, b.End, region).Scan(&rows).Error; err != nil {
-		fail(c, err)
-		return
-	}
-	var monthly, received [12]float64
-	var direct, paid float64
-	for _, r := range rows {
-		if r.Mon > 0 {
-			monthly[r.Mon-1], received[r.Mon-1] = r.Amount, r.Paid
-			direct += r.Amount
-			paid += r.Paid
-		}
-	}
-	r := rows[0]
-	grand := roundWan(direct + r.Channel)
-	result := gin.H{"asOf": time.Now(), "contractEnabled": b.Contracts, "channelEnabled": channel,
-		"isEmptyData": grand == 0 && r.Projects == 0 && r.Target == 0, "grandTotalWan": grand, "targetTotalWan": roundWan(r.Target),
-		"directTotalWan": roundWan(direct), "channelTotalWan": r.Channel, "achieveRate": 100 * divide(grand, r.Target),
-		"directRatio": 100 * divide(direct, grand), "channelRatio": 100 * divide(r.Channel, grand),
-		"projectCount": r.Projects, "monthlySigned": monthly, "monthlyCollected": received}
-	if finance {
-		result["collectRate"] = 100 * divide(paid, direct)
-		result["uncollectedWan"] = roundWan(direct - paid)
-	}
-	m.respond(c, key, result)
-}
+// m.command 实现位于 command_screen.go（企业经营指挥大屏 2.0 真数聚合接口）。
 
 type progressRecord struct {
 	ID         string    `json:"id"`

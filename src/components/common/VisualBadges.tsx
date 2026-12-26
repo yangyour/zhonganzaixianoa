@@ -1,20 +1,28 @@
 import React from 'react';
 import {
-  AlertTriangle,
   Award,
   Check,
   CheckCircle2,
-  CircleDashed,
-  Clock3,
-  Cloud,
   FileCheck2,
   PackageCheck,
   Rocket,
   Send,
-  ShieldCheck,
   Star,
   Wrench,
 } from 'lucide-react';
+import {
+  DuoDiamondCrestIcon,
+  DuoMiniClockIcon,
+  DuoMspCloudIcon,
+  DuoShieldOkIcon,
+  DuoSlaAlertIcon,
+  DuoSlaBoltIcon,
+  DuoSlaClockBlueIcon,
+  DuoSlaDoneIcon,
+  DuoSlaHourglassIcon,
+  DuoStatusDraftIcon,
+  DuoTriangleCrestIcon,
+} from './ArtisanIcons';
 
 /**
  * 铁三角协同专属几何矢量图标（三顶点协同闭环：销售 / 售前 / 交付）
@@ -52,7 +60,7 @@ export const KeyCrestGlyph: React.FC<{ className?: string }> = ({ className = 'h
 );
 
 /**
- * 重点项目精致徽章（替代原始 "★重点" 实色块）
+ * 重点项目双色琉璃勋章
  */
 export const KeyProjectBadge: React.FC<{
   label?: string;
@@ -63,21 +71,21 @@ export const KeyProjectBadge: React.FC<{
 }> = ({ label = '重点', compact = false, iron = false, title = '重点项目', className = '' }) => (
   <span
     title={title}
-    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-[#EEF3FF] font-semibold leading-none text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] ${
-      compact ? 'px-1.5 py-[3px] text-[10px]' : 'px-2 py-1 text-[11px]'
+    className={`oa-gb oa-gb-sky ${
+      compact ? '!h-[20px] !px-1.5 !text-[10.5px]' : ''
     } ${className}`}
   >
     {iron ? (
-      <IronTriangleGlyph className={compact ? 'h-2.5 w-2.5 text-[#2356D8]' : 'h-3 w-3 text-[#2356D8]'} />
+      <DuoTriangleCrestIcon className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
     ) : (
-      <KeyCrestGlyph className={compact ? 'h-2.5 w-2.5 text-[#2356D8]' : 'h-3 w-3 text-[#2356D8]'} />
+      <DuoDiamondCrestIcon className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
     )}
     <span>{label}</span>
   </span>
 );
 
 /**
- * KA 铁三角徽章（替代纯文字 "铁三角" / "★ KA 铁三角运营"）
+ * KA 铁三角双色琉璃勋章
  */
 export const IronTriangleBadge: React.FC<{
   label?: string;
@@ -87,17 +95,17 @@ export const IronTriangleBadge: React.FC<{
 }> = ({ label = '铁三角', compact = false, title = 'KA 铁三角协同', className = '' }) => (
   <span
     title={title}
-    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-indigo-50 font-semibold leading-none text-[#3730A3] ring-1 ring-inset ring-indigo-200/90 ${
-      compact ? 'px-1.5 py-[3px] text-[10px]' : 'px-2.5 py-1 text-[11px]'
+    className={`oa-gb oa-gb-violet ${
+      compact ? '!h-[20px] !px-1.5 !text-[10.5px]' : ''
     } ${className}`}
   >
-    <IronTriangleGlyph className={compact ? 'h-2.5 w-2.5 text-[#4338CA]' : 'h-3 w-3 text-[#4338CA]'} />
+    <DuoTriangleCrestIcon className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
     <span>{label}</span>
   </span>
 );
 
 /**
- * MSP 托管客户徽章（替代纯文字 "MSP"）
+ * MSP 托管客户双色琉璃勋章
  */
 export const MspBadge: React.FC<{
   tenantCode?: string;
@@ -106,14 +114,74 @@ export const MspBadge: React.FC<{
 }> = ({ tenantCode, compact = false, className = '' }) => (
   <span
     title={tenantCode ? `MSP 托管 · ${tenantCode}` : 'MSP 托管'}
-    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-cyan-50 font-semibold leading-none text-[#0E7490] ring-1 ring-inset ring-cyan-200/90 ${
-      compact ? 'px-1.5 py-[3px] text-[10px]' : 'px-2.5 py-1 text-[11px]'
+    className={`oa-gb oa-gb-cyan ${
+      compact ? '!h-[20px] !px-1.5 !text-[10.5px]' : ''
     } ${className}`}
   >
-    <Cloud className={compact ? 'h-2.5 w-2.5 shrink-0' : 'h-3 w-3 shrink-0'} />
+    <DuoMspCloudIcon className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
     <span>{tenantCode ? `MSP · ${tenantCode}` : 'MSP'}</span>
   </span>
 );
+
+/**
+ * 双舱精雕 SLA 时效预警标（已超时 / 即将超时 / 办理中 / 停滞升级 / 按期闭环）
+ */
+export type SlaBadgeTone = 'overdue' | 'soon' | 'normal' | 'stall' | 'done';
+
+export const SlaBadge: React.FC<{
+  tone: SlaBadgeTone;
+  label: string;
+  value?: string;
+  dueLabel?: string;
+  dueText?: string;
+  compact?: boolean;
+  className?: string;
+}> = ({ tone, label, value, dueLabel = '截止', dueText, compact = false, className = '' }) => {
+  const toneCls =
+    tone === 'soon'
+      ? 's-soon'
+      : tone === 'normal'
+      ? 's-normal'
+      : tone === 'stall'
+      ? 's-stall'
+      : tone === 'done'
+      ? 's-done'
+      : '';
+  const iconCls = compact ? 'h-3 w-3' : 'h-3.5 w-3.5';
+  const icon =
+    tone === 'overdue' ? (
+      <DuoSlaAlertIcon className={iconCls} />
+    ) : tone === 'soon' ? (
+      <DuoSlaHourglassIcon className={iconCls} />
+    ) : tone === 'stall' ? (
+      <DuoSlaBoltIcon className={iconCls} />
+    ) : tone === 'done' ? (
+      <DuoSlaDoneIcon className={iconCls} />
+    ) : (
+      <DuoSlaClockBlueIcon className={iconCls} />
+    );
+
+  return (
+    <div className={`inline-flex flex-col items-start gap-1 ${className}`}>
+      <span className={`oa-sla-gem ${toneCls} ${compact ? '!h-[22px] !rounded-[6.5px]' : ''}`}>
+        <span className={`oa-sla-gem-h ${compact ? '!px-1.5 !text-[10.5px]' : ''}`}>
+          {icon}
+          <span>{label}</span>
+        </span>
+        {value && (
+          <span className={`oa-sla-gem-v ${compact ? '!px-2 !text-[10.5px]' : ''}`}>{value}</span>
+        )}
+      </span>
+      {dueText && dueText !== '-' && (
+        <div className="inline-flex items-center gap-1 pl-0.5 text-[11px] tabular-nums">
+          <DuoMiniClockIcon className="h-3 w-3" />
+          <span className="text-slate-400">{dueLabel}</span>
+          <span className="font-medium text-slate-600">{dueText}</span>
+        </div>
+      )}
+    </div>
+  );
+};
 
 /**
  * PMP 交付七步法图标轨迹条（替代生硬单字 "[启][执][收][复][推][评][完]"）
@@ -158,10 +226,10 @@ export const PmpStepTrack: React.FC<{ status: string }> = ({ status }) => {
             {active ? (
               <span
                 title={`${idx + 1}. ${step.key}（${isAllDone ? '已完成' : '当前阶段'}）`}
-                className={`inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full px-2 text-[10.5px] font-semibold leading-none transition-all ${
+                className={`inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[6.5px] px-2 text-[10.5px] font-semibold leading-none transition-all ${
                   isAllDone
-                    ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/90'
-                    : 'bg-[#2356D8] text-white shadow-[0_1px_4px_rgba(35,86,216,0.28)]'
+                    ? 'border border-[#8CE0CF] bg-gradient-to-br from-[#F0FDF9] to-[#D1FAE5] text-[#065F46] shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(15,138,95,0.12)]'
+                    : 'border border-[#1D4ED8] bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] text-white shadow-[0_2px_7px_-1px_rgba(37,99,235,0.42),inset_0_1px_0_rgba(255,255,255,0.34),inset_0_-1.5px_0_rgba(30,58,138,0.30)]'
                 }`}
               >
                 <StepIcon className="h-3 w-3 shrink-0" />
@@ -170,14 +238,14 @@ export const PmpStepTrack: React.FC<{ status: string }> = ({ status }) => {
             ) : done ? (
               <span
                 title={`${idx + 1}. ${step.key}（已完成）`}
-                className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/90"
+                className="inline-flex h-[19px] w-[19px] shrink-0 items-center justify-center rounded-[6px] border border-[#96E0C3] bg-gradient-to-br from-[#F0FDF9] to-[#D1FAE5] text-[#047857] shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1px_0_rgba(15,138,95,0.10)]"
               >
                 <Check className="h-2.5 w-2.5 stroke-[2.8]" />
               </span>
             ) : (
               <span
                 title={`${idx + 1}. ${step.key}（待进入）`}
-                className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[#F8FAFC] text-slate-400 ring-1 ring-inset ring-[#E2E8F0]"
+                className="inline-flex h-[19px] w-[19px] shrink-0 items-center justify-center rounded-[6px] border border-[#DCE3EE] bg-gradient-to-b from-white to-[#F3F6FA] text-slate-400 shadow-[inset_0_1px_0_#FFFFFF]"
               >
                 <StepIcon className="h-2.5 w-2.5" />
               </span>
@@ -197,13 +265,9 @@ export const DeliveryGradeBadge: React.FC<{ grade: string }> = ({ grade }) => {
   return (
     <span
       title={isPmo ? `${grade}级 · 纳入客服 PMO 专项保障` : `${grade}级标准交付`}
-      className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
-        isPmo
-          ? 'bg-indigo-50 text-[#3730A3] ring-indigo-200/90'
-          : 'bg-slate-50 text-slate-600 ring-slate-200/90'
-      }`}
+      className={`oa-gb !h-[21px] !px-2 !text-[10.5px] ${isPmo ? 'oa-gb-violet' : 'oa-gb-silver'}`}
     >
-      <Award className="h-2.5 w-2.5 shrink-0" />
+      <Award className="h-3 w-3 shrink-0" />
       <span>{grade}{isPmo ? '·PMO' : '级'}</span>
     </span>
   );
@@ -214,36 +278,35 @@ export const KcpProgressBadge: React.FC<{ done: number; total?: number }> = ({ d
   return (
     <span
       title={`交付关卡已完成 ${done}/${total}`}
-      className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold ring-1 ring-inset ${
-        full
-          ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/90'
-          : 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+      className={`oa-gb !h-[21px] !px-2 font-mono !text-[10.5px] tabular-nums ${
+        full ? 'oa-gb-emerald' : 'oa-gb-sky'
       }`}
     >
-      <ShieldCheck className="h-2.5 w-2.5 shrink-0" />
+      <DuoShieldOkIcon className="h-3 w-3" />
       <span>KCP {done}/{total}</span>
     </span>
   );
 };
 
 /**
- * 阶段停滞预警微章
+ * 阶段停滞预警双舱微标
  */
 export const EscalationBadge: React.FC<{ days: number; level: 'platform' | 'analysis' }> = ({ days, level }) => (
   <span
     title={level === 'platform' ? `当前阶段停留 ${days} 天，需上升区域管理平台会` : `当前阶段停留 ${days} 天，需召开项目分析会`}
-    className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold tabular-nums ring-1 ring-inset ${
-      level === 'platform'
-        ? 'bg-rose-50 text-[#DC2626] ring-rose-200/90'
-        : 'bg-amber-50 text-[#B45309] ring-amber-200/90'
-    }`}
+    className={`oa-sla-gem !h-[21px] !rounded-[6px] ${level === 'platform' ? 's-stall' : 's-soon'}`}
   >
-    {level === 'platform' ? (
-      <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-    ) : (
-      <Clock3 className="h-2.5 w-2.5 shrink-0" />
-    )}
-    <span>停{days}天·{level === 'platform' ? '平台会' : '分析会'}</span>
+    <span className="oa-sla-gem-h !px-1.5 !text-[10px]">
+      {level === 'platform' ? (
+        <DuoSlaBoltIcon className="h-2.5 w-2.5" />
+      ) : (
+        <DuoSlaHourglassIcon className="h-2.5 w-2.5" />
+      )}
+      <span>停{days}天</span>
+    </span>
+    <span className="oa-sla-gem-v !px-1.5 !text-[10px]">
+      {level === 'platform' ? '平台会' : '分析会'}
+    </span>
   </span>
 );
 
@@ -256,18 +319,14 @@ export const GateCheckChip: React.FC<{
   tone?: 'emerald' | 'indigo';
 }> = ({ label, passed, tone = 'emerald' }) => (
   <span
-    className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
-      passed
-        ? tone === 'indigo'
-          ? 'bg-indigo-50 text-[#3730A3] ring-indigo-200/90'
-          : 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/90'
-        : 'bg-slate-50 text-slate-400 ring-slate-200/80'
+    className={`oa-gb !h-[21px] !px-2 !text-[10.5px] ${
+      passed ? (tone === 'indigo' ? 'oa-gb-violet' : 'oa-gb-emerald') : 'oa-gb-silver text-slate-400'
     }`}
   >
     {passed ? (
-      <CheckCircle2 className="h-2.5 w-2.5 shrink-0" />
+      <DuoShieldOkIcon className="h-3 w-3" />
     ) : (
-      <CircleDashed className="h-2.5 w-2.5 shrink-0" />
+      <DuoStatusDraftIcon className="h-3 w-3" />
     )}
     <span>{label}</span>
   </span>

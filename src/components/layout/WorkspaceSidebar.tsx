@@ -27,6 +27,9 @@ interface WorkspaceSidebarProps {
   unreadCount: number;
   isAdmin?: boolean;
   onOpenCommand: () => void;
+  mobileMode?: boolean;
+  onNavigate?: () => void;
+  onCloseMobile?: () => void;
 }
 
 function countLeaves(nodes: SidebarNode[]): number {
@@ -83,7 +86,14 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   unreadCount,
   isAdmin = true,
   onOpenCommand,
+  mobileMode = false,
+  onNavigate,
+  onCloseMobile,
 }) => {
+  const effectiveCollapsed = mobileMode ? false : collapsed;
+  const activeCardLayoutId = mobileMode
+    ? 'stripe-sidebar-active-card-mobile'
+    : 'stripe-sidebar-active-card';
   const location = useLocation();
   const navigate = useNavigate();
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() =>
@@ -134,7 +144,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   }, [filterOpen]);
 
   const totalLeaves = useMemo(() => countLeaves(activeModule.sidebar), [activeModule.sidebar]);
-  const canFilter = !collapsed && totalLeaves >= 7;
+  const canFilter = !effectiveCollapsed && totalLeaves >= 7;
   const activeAccent = getModuleAccent(activeModule.id);
 
   const query = filterText.trim().toLowerCase();
@@ -173,7 +183,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     const isTodo = leaf.badgeKey === 'todoCount';
     const chipCls = getLeafChipStyle(leaf.key);
 
-    if (collapsed) {
+    if (effectiveCollapsed) {
       return (
         <NavTooltip
           key={leaf.key}
@@ -183,28 +193,33 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         >
           <Link
             to={leaf.path}
+            onClick={() => onNavigate?.()}
             aria-label={leaf.label}
             aria-current={active ? 'page' : undefined}
-            className={`group relative flex h-9 w-9 items-center justify-center rounded-[8px] transition-all duration-150 ${
+            className={`group relative flex h-9 w-9 items-center justify-center rounded-[9px] transition-all duration-150 ${
               active
-                ? 'bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)] ring-1 ring-[#C7D8FE]'
-                : 'hover:bg-white/80'
+                ? 'border border-[#B8D0FE] bg-gradient-to-b from-white to-[#F5F9FF] shadow-[0_1px_3px_rgba(15,23,42,0.08),inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(37,99,235,0.12)]'
+                : 'hover:bg-white/85'
             }`}
           >
             {active && (
-              <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#2356D8]" />
+              <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-gradient-to-b from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]" />
             )}
             <span
-              className={`flex h-6 w-6 items-center justify-center rounded-[6px] transition-colors ${
-                active ? 'bg-[#2356D8] text-white' : chipCls
+              className={`flex h-6 w-6 items-center justify-center rounded-[6.5px] transition-colors ${
+                active
+                  ? 'bg-gradient-to-br from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] text-white shadow-[0_1.5px_4px_rgba(37,99,235,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
+                  : chipCls
               }`}
             >
               <LeafIcon className="h-[14px] w-[14px]" strokeWidth={active ? 2.1 : 1.9} />
             </span>
             {badgeVal > 0 && (
               <span
-                className={`absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[9px] font-bold leading-none text-white ring-2 ring-[#F3F6FA] tabular-nums ${
-                  isTodo ? 'bg-[#DC2626]' : 'bg-[#2356D8]'
+                className={`absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-[5px] px-1 text-[9px] font-bold leading-none text-white ring-2 ring-[#F3F6FA] tabular-nums ${
+                  isTodo
+                    ? 'bg-gradient-to-br from-[#F43F5E] to-[#BE123C]'
+                    : 'bg-gradient-to-br from-[#0EA5E9] to-[#2563EB]'
                 }`}
               >
                 {badgeVal > 99 ? '99+' : badgeVal}
@@ -219,8 +234,11 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
       <Link
         key={leaf.key}
         to={leaf.path}
+        onClick={() => onNavigate?.()}
         aria-current={active ? 'page' : undefined}
-        className={`group relative flex h-[34px] items-center justify-between gap-2 rounded-[8px] pl-2.5 pr-2 text-[12.5px] transition-colors duration-150 ${
+        className={`group relative flex items-center justify-between gap-2 rounded-[8px] pl-2.5 pr-2 transition-colors duration-150 ${
+          mobileMode ? 'h-10 text-[13.5px]' : 'h-[34px] text-[12.5px]'
+        } ${
           active
             ? 'font-semibold text-[#1D46B8]'
             : 'font-medium text-slate-600 hover:bg-white/80 hover:text-slate-900'
@@ -228,18 +246,20 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
       >
         {active && (
           <motion.span
-            layoutId="stripe-sidebar-active-card"
+            layoutId={activeCardLayoutId}
             transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-            className="absolute inset-0 rounded-[8px] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-1 ring-[#C7D8FE]/90"
+            className="absolute inset-0 rounded-[8.5px] border border-[#B8D0FE] bg-gradient-to-b from-white to-[#F6FAFF] shadow-[0_1px_3px_rgba(15,23,42,0.07),inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(37,99,235,0.11)]"
           >
-            <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#2356D8]" />
+            <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-gradient-to-b from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]" />
           </motion.span>
         )}
 
         <span className="relative z-10 flex min-w-0 items-center gap-2">
           <span
-            className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] transition-colors duration-150 ${
-              active ? 'bg-[#2356D8] text-white shadow-[0_1px_2px_rgba(35,86,216,0.28)]' : chipCls
+            className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6.5px] transition-colors duration-150 ${
+              active
+                ? 'bg-gradient-to-br from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] text-white shadow-[0_1.5px_4px_rgba(37,99,235,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
+                : chipCls
             }`}
           >
             <LeafIcon className="h-[13px] w-[13px]" strokeWidth={active ? 2.15 : 1.9} />
@@ -249,18 +269,20 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
         {badgeVal > 0 ? (
           <span
-            className={`relative z-10 inline-flex h-[17px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] font-semibold leading-none tabular-nums ${
+            className={`relative z-10 inline-flex h-[17px] min-w-[18px] shrink-0 items-center justify-center rounded-[5.5px] px-1.5 text-[10px] font-bold leading-none tabular-nums shadow-[inset_0_1px_0_#FFFFFF] ${
               isTodo
-                ? 'bg-rose-50 text-[#BE123C] ring-1 ring-inset ring-rose-200/80'
-                : 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                ? 'border border-[#F9B5C4] bg-gradient-to-br from-[#FFF5F7] to-[#FFE4E6] text-[#BE123C]'
+                : 'border border-[#B6CEFE] bg-gradient-to-br from-[#F0F7FF] to-[#DBEAFE] text-[#1D4ED8]'
             }`}
           >
             {badgeVal > 99 ? '99+' : badgeVal}
           </span>
         ) : leaf.tag ? (
           <span
-            className={`relative z-10 inline-flex h-[17px] shrink-0 items-center justify-center rounded-md px-1.5 text-[10px] font-medium leading-none tabular-nums ${
-              active ? 'bg-[#EEF3FF] text-[#1D46B8]' : 'bg-[#E5EBF3] text-slate-500'
+            className={`relative z-10 inline-flex h-[17px] shrink-0 items-center justify-center rounded-[5.5px] px-1.5 text-[10px] font-semibold leading-none tabular-nums ${
+              active
+                ? 'border border-[#B6CEFE] bg-[#EEF3FF] text-[#1D46B8]'
+                : 'border border-[#DCE3EE] bg-[#EDF2F8] text-slate-500'
             }`}
           >
             {leaf.tag}
@@ -272,17 +294,25 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
   return (
     <aside
-      className={`relative flex shrink-0 flex-col border-r border-[#E2E8F0] bg-[#F3F6FA] transition-[width] duration-200 ease-out select-none ${
-        collapsed ? 'w-[58px] min-w-[58px]' : 'w-[216px] min-w-[216px]'
+      className={`relative flex shrink-0 flex-col bg-[#F3F6FA] select-none ${
+        mobileMode
+          ? 'min-h-0 flex-1 w-full'
+          : `border-r border-[#E2E8F0] transition-[width] duration-200 ease-out ${
+              effectiveCollapsed ? 'w-[58px] min-w-[58px]' : 'w-[216px] min-w-[216px]'
+            }`
       }`}
     >
       {/* 极简 38px 模块标题与工具条（不重复大卡片，首条菜单直接呈现） */}
       <div
-        className={`flex h-[38px] shrink-0 items-center border-b border-[#E5EBF3] ${
-          collapsed ? 'justify-center px-1.5' : 'justify-between gap-1 px-3'
+        className={`flex shrink-0 items-center border-b border-[#E5EBF3] ${
+          mobileMode
+            ? 'h-11 justify-between gap-2 px-3.5'
+            : effectiveCollapsed
+            ? 'h-[38px] justify-center px-1.5'
+            : 'h-[38px] justify-between gap-1 px-3'
         }`}
       >
-        {collapsed ? (
+        {effectiveCollapsed ? (
           <NavTooltip label="展开侧边栏" subtitle={`${activeModule.name} · Ctrl+B`}>
             <button
               type="button"
@@ -297,14 +327,14 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           <>
             <div className="flex min-w-0 items-center gap-1.5">
               <span className={`h-2 w-2 shrink-0 rounded-full ${activeAccent.dot}`} />
-              <span className="truncate text-xs font-semibold text-slate-700">
+              <span className={`truncate font-semibold text-slate-700 ${mobileMode ? 'text-[13px]' : 'text-xs'}`}>
                 {activeModule.name}
               </span>
               <span className="rounded bg-[#E7EDF5] px-1.5 py-0.2 font-mono text-[10px] font-medium tabular-nums text-slate-500">
                 {totalLeaves}
               </span>
             </div>
-            <div className="flex shrink-0 items-center gap-0.5">
+            <div className="flex shrink-0 items-center gap-1">
               {canFilter && (
                 <button
                   type="button"
@@ -316,7 +346,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                       setFilterOpen(true);
                     }
                   }}
-                  className={`flex h-6 w-6 items-center justify-center rounded-md transition ${
+                  className={`flex items-center justify-center rounded-md transition ${
+                    mobileMode ? 'h-8 w-8' : 'h-6 w-6'
+                  } ${
                     filterOpen || filterText
                       ? 'bg-[#2356D8] text-white'
                       : 'text-slate-400 hover:bg-white hover:text-slate-800'
@@ -327,15 +359,28 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                   <Search className="h-3.5 w-3.5" />
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onToggleCollapse}
-                className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-slate-800"
-                title="收起侧边栏 (Ctrl+B)"
-                aria-label="收起侧边栏"
-              >
-                <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.9} />
-              </button>
+              {mobileMode ? (
+                onCloseMobile && (
+                  <button
+                    type="button"
+                    onClick={onCloseMobile}
+                    className="oa-close-key !h-8 !w-8"
+                    aria-label="关闭菜单抽屉"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  onClick={onToggleCollapse}
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-slate-800"
+                  title="收起侧边栏 (Ctrl+B)"
+                  aria-label="收起侧边栏"
+                >
+                  <PanelLeftClose className="h-3.5 w-3.5" strokeWidth={1.9} />
+                </button>
+              )}
             </div>
           </>
         )}
@@ -381,7 +426,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
       <nav
         aria-label={`${activeModule.name} 侧边导航`}
         className={`sidebar-scroll flex-1 overflow-y-auto ${
-          collapsed ? 'space-y-1 px-1.5 py-2' : 'space-y-0.5 px-2 py-2'
+          effectiveCollapsed ? 'space-y-1 px-1.5 py-2' : mobileMode ? 'space-y-1 px-2.5 py-2.5' : 'space-y-0.5 px-2 py-2'
         }`}
       >
         {filteredSidebar.length === 0 ? (
@@ -401,7 +446,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               const isClosed = !query && Boolean(collapsedGroups[node.key]);
               const hasActiveChild = node.children.some((c) => isNavPathActive(location.pathname, c.path));
 
-              if (collapsed) {
+              if (effectiveCollapsed) {
                 return (
                   <div key={node.key} className="space-y-1">
                     {idx > 0 && <div className="mx-2 my-1.5 h-px bg-[#DCE3EE]" />}
@@ -466,13 +511,16 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
       {/* 底部极简快捷条（管理后台仅管理员可见，普通岗位直达全局命令面板） */}
       <div className="shrink-0 border-t border-[#E2E8F0] px-2 py-1.5">
-        {collapsed ? (
+        {effectiveCollapsed ? (
           <div className="flex justify-center">
             {isAdmin ? (
               <NavTooltip label="管理后台" subtitle="组织机构与系统管理">
                 <button
                   type="button"
-                  onClick={() => navigate('/admin/organization/orguser')}
+                  onClick={() => {
+                    onNavigate?.();
+                    navigate('/admin/organization/orguser');
+                  }}
                   className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
                   aria-label="进入管理后台"
                 >
@@ -483,7 +531,10 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               <NavTooltip label="快速搜索跳转" subtitle="⌘K">
                 <button
                   type="button"
-                  onClick={onOpenCommand}
+                  onClick={() => {
+                    onNavigate?.();
+                    onOpenCommand();
+                  }}
                   className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
                   aria-label="打开全局命令面板"
                 >
@@ -498,8 +549,13 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               <>
                 <button
                   type="button"
-                  onClick={() => navigate('/admin/organization/orguser')}
-                  className="group flex flex-1 items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] font-medium text-slate-500 transition hover:bg-white/85 hover:text-[#2356D8]"
+                  onClick={() => {
+                    onNavigate?.();
+                    navigate('/admin/organization/orguser');
+                  }}
+                  className={`group flex flex-1 items-center gap-1.5 rounded-lg px-2 font-medium text-slate-600 transition hover:bg-white/85 hover:text-[#2356D8] ${
+                    mobileMode ? 'min-h-[40px] py-2 text-xs' : 'py-1 text-[11.5px] text-slate-500'
+                  }`}
                 >
                   <Settings
                     className="h-3.5 w-3.5 text-slate-400 transition-transform duration-300 group-hover:rotate-45 group-hover:text-[#2356D8]"
@@ -507,21 +563,31 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                   />
                   <span>管理后台</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={onOpenCommand}
-                  className="flex items-center gap-1 rounded-md border border-[#D8E0EB] bg-white px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 transition hover:border-[#2356D8]/45 hover:text-[#2356D8]"
-                  title="打开全局命令面板"
-                >
-                  <Search className="h-2.5 w-2.5" />
-                  <kbd className="font-sans">⌘K</kbd>
-                </button>
+                {!mobileMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigate?.();
+                      onOpenCommand();
+                    }}
+                    className="flex items-center gap-1 rounded-md border border-[#D8E0EB] bg-white px-2 py-0.5 text-[10.5px] font-medium text-slate-500 transition hover:border-[#2356D8]/45 hover:text-[#2356D8]"
+                    title="打开全局命令面板"
+                  >
+                    <Search className="h-3 w-3" />
+                    <kbd className="font-sans">⌘K</kbd>
+                  </button>
+                )}
               </>
             ) : (
               <button
                 type="button"
-                onClick={onOpenCommand}
-                className="flex flex-1 items-center justify-between rounded-lg border border-[#D8E0EB] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-500 transition hover:border-[#2356D8]/45 hover:text-[#2356D8]"
+                onClick={() => {
+                  onNavigate?.();
+                  onOpenCommand();
+                }}
+                className={`flex flex-1 items-center justify-between rounded-lg border border-[#D8E0EB] bg-white px-2.5 font-medium text-slate-500 transition hover:border-[#2356D8]/45 hover:text-[#2356D8] ${
+                  mobileMode ? 'min-h-[38px] py-2 text-xs' : 'py-1 text-[11px]'
+                }`}
               >
                 <span className="flex items-center gap-1.5">
                   <Search className="h-3 w-3" />

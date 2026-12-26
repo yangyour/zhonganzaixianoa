@@ -11,6 +11,7 @@ import {
   Compass,
   FileCheck2,
   Layers,
+  Minus,
   Plus,
   RotateCcw,
   Save,
@@ -23,10 +24,29 @@ import {
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import {
+  DuoAiStarsIcon,
+  DuoApproveSealIcon,
+  DuoPlusStarIcon,
+} from '@/components/common/ArtisanIcons';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { Employee360Drawer } from '@/components/hr/Employee360Drawer';
 import { PerfNormalDistChart } from '@/components/hr/HrAdvancedCharts';
+import {
+  HR_DRAWER_BODY_CLS,
+  HR_HSCROLL_TABS_CLS,
+  HR_METRIC_BAND_4_CLS,
+  HR_PILL_INLINE_CLS,
+  HrCardMetricStrip,
+  HrCollapsiblePanel,
+  HrFilterToggleButton,
+  HrHScrollFade,
+  HrMobileCard,
+  HrMobileEmptyCard,
+  HrMobilePager,
+} from '@/components/hr/HrMobileKit';
 import { DualPortraitRadar, TrackLevelChip } from '@/components/hr/HrVizWidgets';
+import { useViewport } from '@/hooks/useViewport';
 import { BenchmarkRankChart } from '@/components/ui/BenchmarkRankChart';
 import { BulletBar, RingGauge } from '@/components/ui/DataVizKit';
 import {
@@ -82,6 +102,7 @@ const GRADES: HrPerformanceGrade[] = ['S', 'A', 'B+', 'B', 'C'];
  * ========================================================================== */
 export const HrPerformancePage: React.FC = () => {
   const navigate = useNavigate();
+  const { isMobile } = useViewport();
   const { isFeatureEnabled } = useOAStore();
   const channelEnabled = isFeatureEnabled('basics.channel');
   const formatEvidenceSummary = useCallback(
@@ -109,6 +130,7 @@ export const HrPerformancePage: React.FC = () => {
 
   const [gradeFilter, setGradeFilter] = useState<'全部' | HrPerformanceGrade>('全部');
   const [keyword, setKeyword] = useState('');
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density, setDensity] = useState<TableDensity>('comfortable');
 
@@ -228,7 +250,85 @@ export const HrPerformancePage: React.FC = () => {
 
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
+      {/* 手机端黄金双行工具条 (<768px) */}
+      <FilterToolbar className="md:hidden !px-3 !py-2.5">
+        <div className="flex items-center gap-2">
+          <SearchPillInput
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="搜索姓名、部门"
+            widthClass="w-full"
+            className="min-w-0 flex-1"
+          />
+          <HrFilterToggleButton
+            open={mobileToolsOpen}
+            onClick={() => setMobileToolsOpen((v) => !v)}
+            label="巡检"
+            alertDot={biasCount > 0}
+          />
+          <button
+            type="button"
+            onClick={archiveCyclePerfToFiles}
+            className="oa-btn-approve h-9 shrink-0 whitespace-nowrap px-2.5 text-xs"
+          >
+            <DuoApproveSealIcon className="h-3.5 w-3.5 shrink-0" />
+            归档
+          </button>
+        </div>
+
+        <HrCollapsiblePanel open={mobileToolsOpen}>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileToolsOpen(false);
+                setCalibAuditOpen(true);
+              }}
+              className="oa-btn-ghost h-9 flex-1 justify-center px-2.5 text-xs"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+              <span>实绩巡检</span>
+              {biasCount > 0 && (
+                <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-[#B45309] tabular-nums ring-1 ring-inset ring-amber-200/80">
+                  {biasCount}
+                </span>
+              )}
+            </button>
+            {isFeatureEnabled('kpi.builder') && (
+              <button
+                type="button"
+                onClick={() => navigate('/application/kpi/application-list/lx_performance_protocol')}
+                className="oa-btn-ghost h-9 flex-1 justify-center px-2.5 text-xs"
+              >
+                <Target className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                KPI 指标库
+              </button>
+            )}
+          </div>
+        </HrCollapsiblePanel>
+
+        <div className="mt-2">
+          <HrHScrollFade>
+            <FilterPillGroup
+              layoutId="hr-perf-grade-pills-mobile"
+              value={gradeFilter}
+              onChange={(v) => setGradeFilter(v as typeof gradeFilter)}
+              className={`pr-4 ${HR_HSCROLL_TABS_CLS}`}
+              options={[
+                { value: '全部', label: '全部', count: activeEmployees.length },
+                ...GRADES.map((g) => ({
+                  value: g,
+                  label: g,
+                  count: rated.filter((e) => e.currentPerfGrade === g).length,
+                })),
+              ]}
+            />
+          </HrHScrollFade>
+        </div>
+      </FilterToolbar>
+
+      {/* 平板与桌面单行工具条 (>=768px) */}
+      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2 md:flex">
         <div className="flex flex-wrap items-center gap-2">
           <FilterPillGroup
             layoutId="hr-perf-grade-pills"
@@ -247,11 +347,13 @@ export const HrPerformancePage: React.FC = () => {
             value={keyword}
             onChange={setKeyword}
             placeholder="搜索姓名、部门"
-            widthClass="w-48"
+            widthClass="w-44 lg:w-48"
           />
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <DensityToggle value={density} onChange={setDensity} />
+          <div className="hidden lg:block">
+            <DensityToggle value={density} onChange={setDensity} />
+          </div>
           <button
             type="button"
             onClick={() => setCalibAuditOpen(true)}
@@ -278,15 +380,15 @@ export const HrPerformancePage: React.FC = () => {
           <button
             type="button"
             onClick={archiveCyclePerfToFiles}
-            className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
+            className="oa-btn-approve h-8 whitespace-nowrap px-2.5 text-xs"
           >
-            <FileCheck2 className="h-3.5 w-3.5 shrink-0" />
+            <DuoApproveSealIcon className="h-3.5 w-3.5 shrink-0" />
             归档绩效
           </button>
         </div>
       </FilterToolbar>
 
-      <MetricBand cols={4}>
+      <MetricBand cols={4} className={HR_METRIC_BAND_4_CLS}>
         <MetricTile
           label="本年度已核定人数"
           value={rated.length}
@@ -298,8 +400,7 @@ export const HrPerformancePage: React.FC = () => {
         />
         <MetricTile
           label="S / A 绩优占比"
-          value={highPerfPct}
-          unit="%"
+          value={`${highPerfPct}%`}
           progress={highPerfPct}
           subLabel={`共 ${highPerfCount} 人`}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
@@ -323,13 +424,13 @@ export const HrPerformancePage: React.FC = () => {
         />
       </MetricBand>
 
-      {/* 上半区：左正态分布校准 + 右绩优标杆榜 */}
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 xl:grid-cols-12">
+      {/* 上半区：左正态分布校准 + 右绩优标杆榜（1024px 及以上双栏并排） */}
+      <div className="grid grid-cols-1 gap-3.5 px-3 sm:gap-4 sm:px-4 lg:grid-cols-12 lg:px-6">
         <SurfaceCard
           title="本年度绩效等级分布"
           badge={`${rated.length} 人`}
           icon={<Award className="h-3.5 w-3.5" />}
-          className="xl:col-span-7"
+          className="lg:col-span-7"
         >
           <PerfNormalDistChart
             counts={gradeCounts}
@@ -337,7 +438,7 @@ export const HrPerformancePage: React.FC = () => {
             selectedGrade={gradeFilter}
             onSelectGrade={setGradeFilter}
           />
-          <div className="mt-4 grid grid-cols-2 border-t border-[#EDF2F7] pt-3 sm:grid-cols-4 sm:divide-x sm:divide-[#EDF2F7]">
+          <div className="mt-4 grid grid-cols-2 gap-y-1 border-t border-[#EDF2F7] pt-3 md:grid-cols-4 md:divide-x md:divide-[#EDF2F7] lg:grid-cols-2 lg:divide-x-0 xl:grid-cols-4 xl:divide-x">
             {[
               {
                 key: 'S' as HrPerformanceGrade,
@@ -390,9 +491,9 @@ export const HrPerformancePage: React.FC = () => {
                       : 'hover:bg-[#F8FAFC]'
                   }`}
                 >
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-slate-700">{item.grade}</span>
-                    <span className="text-slate-400">{item.guide}</span>
+                  <div className="flex items-center justify-between gap-1 text-[11px]">
+                    <span className="whitespace-nowrap font-semibold text-slate-700">{item.grade}</span>
+                    <span className="whitespace-nowrap text-slate-400">{item.guide}</span>
                   </div>
                   <div className="mt-1 flex items-baseline justify-between gap-1 tabular-nums">
                     <span className={`text-base font-bold ${item.tone}`}>{item.count} 人</span>
@@ -414,7 +515,7 @@ export const HrPerformancePage: React.FC = () => {
           title="绩效高分标杆榜"
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="emerald"
-          className="xl:col-span-5"
+          className="lg:col-span-5"
         >
           <BenchmarkRankChart
             items={rankItems}
@@ -430,31 +531,165 @@ export const HrPerformancePage: React.FC = () => {
         </SurfaceCard>
       </div>
 
-      <DataTableCard>
+      {/* 手机端精工商业卡片流 (<768px) */}
+      <div className="space-y-2.5 px-3 pb-4 md:hidden">
+        {filtered.length === 0 ? (
+          <HrMobileEmptyCard
+            title="当前筛选下暂无参评人员"
+            onReset={() => {
+              setGradeFilter('全部');
+              setKeyword('');
+            }}
+          />
+        ) : (
+          filtered.map((emp) => {
+            const live = getLiveOaMetrics(emp);
+            const bizChips: { label: string; value: string; tone?: 'brand' | 'emerald' | 'neutral' }[] =
+              emp.track === '销售序列'
+                ? [
+                    { label: '客户', value: `${live.clientCount}家` },
+                    ...(channelEnabled
+                      ? [{ label: '渠道', value: `${live.channelCount}家`, tone: 'brand' as const }]
+                      : []),
+                    { label: '项目', value: `${live.projectCount}个`, tone: 'emerald' as const },
+                  ]
+                : emp.track === '售前方案'
+                ? [
+                    { label: '支撑项目', value: `${live.presalesProjects || live.projectCount}个`, tone: 'brand' },
+                    { label: '贡献值', value: `+${live.contributionPoints}`, tone: 'emerald' },
+                  ]
+                : emp.track === '交付售后'
+                ? [
+                    { label: '交付/工单', value: `${live.deliveryCount + live.ticketCount}单`, tone: 'brand' },
+                    { label: '贡献值', value: `+${live.contributionPoints}`, tone: 'emerald' },
+                  ]
+                : [
+                    { label: '重点贡献', value: `${emp.contributions.length}项`, tone: 'brand' },
+                    { label: '贡献值', value: `+${live.contributionPoints}`, tone: 'emerald' },
+                  ];
+
+            return (
+              <HrMobileCard key={emp.id} onClick={() => openEmployee360(emp.id)}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <AvatarChip name={emp.name} size="md" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[13.5px] font-bold text-slate-900">{emp.name}</span>
+                        <TrackLevelChip track={emp.track} compact />
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                        {emp.title} · {emp.dept.replace(/（.*?）/g, '')}
+                      </div>
+                    </div>
+                  </div>
+                  <StatusBadge value={emp.hasPerformance === false ? '待核定' : emp.currentPerfGrade} />
+                </div>
+
+                <HrCardMetricStrip
+                  cols={2}
+                  className="mt-2.5"
+                  items={[
+                    {
+                      label: '年度绩效分（线 88）',
+                      value: (
+                        <span className={emp.currentPerfScore >= 88 ? 'text-[#0F8A5F]' : 'text-[#2356D8]'}>
+                          {emp.hasPerformance === false ? '—' : `${emp.currentPerfScore.toFixed(1)} 分`}
+                        </span>
+                      ),
+                    },
+                    {
+                      label: '综合能力与贡献',
+                      value: `${live.competencyComposite} 分`,
+                      sub: live.contributionPoints > 0 ? `贡献 +${live.contributionPoints}` : undefined,
+                    },
+                  ]}
+                />
+
+                <div className="mt-2 flex flex-wrap items-center gap-1">
+                  {bizChips.map((chip) => (
+                    <span
+                      key={chip.label}
+                      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums ring-1 ring-inset ${
+                        chip.tone === 'brand'
+                          ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]/70'
+                          : chip.tone === 'emerald'
+                          ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/70'
+                          : 'bg-[#F8FAFC] text-slate-600 ring-[#E2E8F0]'
+                      }`}
+                    >
+                      <span className="opacity-70">{chip.label}</span>
+                      <strong className="font-semibold">{chip.value}</strong>
+                    </span>
+                  ))}
+                </div>
+
+                {emp.evaluatorNote && (
+                  <div className="mt-2 line-clamp-2 text-[11.5px] leading-snug text-slate-500">
+                    {emp.evaluatorNote}
+                  </div>
+                )}
+
+                <div
+                  className="mt-2.5 flex items-center justify-end gap-2 border-t border-[#EDF2F7] pt-2.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <ActionPill
+                    variant="neutral"
+                    className="!h-9 !px-3"
+                    onClick={() => openEmployee360(emp.id)}
+                  >
+                    360° 档案
+                  </ActionPill>
+                  <ActionPill
+                    className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`}
+                    onClick={() => openCalibrate(emp)}
+                  >
+                    <Sliders className="h-3.5 w-3.5" />
+                    等级校准
+                  </ActionPill>
+                </div>
+              </HrMobileCard>
+            );
+          })
+        )}
+
+        <HrMobilePager
+          total={activeEmployees.length}
+          filteredTotal={filtered.length}
+          summaryMetrics={[
+            { label: '均分', value: `${avgScore} 分`, tone: 'brand' },
+            { label: 'S/A 绩优', value: `${highPerfCount} 人`, tone: 'emerald' },
+          ]}
+        />
+      </div>
+
+      {/* 平板优先级列分层 + 桌面完整表 (>=768px) */}
+      <DataTableCard className="hidden md:block">
         <div className="overflow-x-auto">
-          <table className="oa-table min-w-[1000px] text-xs">
+          <table className="oa-table w-full text-xs xl:min-w-[960px]">
             <thead>
               <tr>
-                <th className="whitespace-nowrap py-2.5 pl-5 pr-3">员工</th>
-                <th className="whitespace-nowrap px-3 py-2.5">部门 / 序列</th>
-                <th className="whitespace-nowrap px-3 py-2.5">OA 业务产出摘要</th>
+                <th className="whitespace-nowrap py-2.5 pl-4 pr-2 xl:pl-5 xl:pr-3">员工</th>
+                <th className="whitespace-nowrap px-2 py-2.5 xl:px-3">部门 / 序列</th>
+                <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell xl:px-3">OA 业务产出摘要</th>
                 <SortableTh
                   label="能力与贡献"
                   sortKey="competency"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="px-2 xl:px-3"
                 />
                 <SortableTh
-                  label="年度绩效分（对比 88 分线）"
+                  label="年度绩效分"
                   sortKey="score"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="px-2 xl:px-3"
                 />
-                <th className="whitespace-nowrap px-3 py-2.5">核定等级</th>
-                <th className="whitespace-nowrap px-3 py-2.5">考核评语</th>
-                <th className="whitespace-nowrap py-2.5 pl-3 pr-5 text-right">操作</th>
+                <th className="whitespace-nowrap px-2 py-2.5 xl:px-3">核定等级</th>
+                <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell xl:px-3">考核评语</th>
+                <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right xl:pl-3 xl:pr-5">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -500,17 +735,21 @@ export const HrPerformancePage: React.FC = () => {
                       onClick={() => openEmployee360(emp.id)}
                       className="oa-row cursor-pointer"
                     >
-                      <td className={`pl-5 pr-3 ${cellPy}`}>
+                      <td className={`whitespace-nowrap pl-4 pr-2 xl:pl-5 xl:pr-3 ${cellPy}`}>
                         <AvatarChip name={emp.name} showName />
                       </td>
-                      <td className={`whitespace-nowrap px-3 ${cellPy}`}>
-                        <div className="font-semibold text-slate-800">{emp.title}</div>
+                      <td className={`px-2 xl:px-3 ${cellPy}`}>
+                        <div className="max-w-[120px] truncate font-semibold text-slate-800 lg:max-w-[164px]" title={emp.title}>
+                          {emp.title}
+                        </div>
                         <div className="mt-1 flex items-center gap-1.5">
-                          <span className="text-[11px] text-slate-400">{emp.dept}</span>
+                          <span className="max-w-[74px] truncate text-[11px] text-slate-400 lg:max-w-[116px]" title={emp.dept}>
+                            {emp.dept}
+                          </span>
                           <TrackLevelChip track={emp.track} compact />
                         </div>
                       </td>
-                      <td className={`px-3 ${cellPy}`}>
+                      <td className={`hidden px-2 xl:table-cell xl:px-3 ${cellPy}`}>
                         <div className="flex flex-wrap items-center gap-1">
                           {bizChips.map((chip) => (
                             <span
@@ -529,7 +768,7 @@ export const HrPerformancePage: React.FC = () => {
                           ))}
                         </div>
                       </td>
-                      <td className={`px-3 ${cellPy}`}>
+                      <td className={`px-2 xl:px-3 ${cellPy}`}>
                         <RingGauge
                           value={live.competencyComposite}
                           size={36}
@@ -538,8 +777,8 @@ export const HrPerformancePage: React.FC = () => {
                           label={`${live.competencyComposite}`}
                         />
                       </td>
-                      <td className={`px-3 ${cellPy}`}>
-                        <div className="w-32 space-y-1">
+                      <td className={`px-2 xl:px-3 ${cellPy}`}>
+                        <div className="w-24 space-y-1 lg:w-32">
                           <div className="flex items-center justify-between text-[11px] tabular-nums">
                             <span className="font-bold text-slate-900">
                               {emp.hasPerformance === false ? '—' : emp.currentPerfScore.toFixed(1)} 分
@@ -554,22 +793,22 @@ export const HrPerformancePage: React.FC = () => {
                           />
                         </div>
                       </td>
-                      <td className={`px-3 ${cellPy}`}>
+                      <td className={`whitespace-nowrap px-2 xl:px-3 ${cellPy}`}>
                         <StatusBadge value={emp.hasPerformance === false ? '待核定' : emp.currentPerfGrade} />
                       </td>
-                      <td className={`max-w-[240px] truncate px-3 text-slate-600 ${cellPy}`}>
+                      <td className={`hidden max-w-[240px] truncate px-2 text-slate-600 xl:table-cell xl:px-3 ${cellPy}`}>
                         {emp.evaluatorNote}
                       </td>
                       <td
-                        className={`pl-3 pr-5 text-right ${cellPy}`}
+                        className={`whitespace-nowrap pl-2 pr-4 text-right xl:pl-3 xl:pr-5 ${cellPy}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           openCalibrate(emp);
                         }}
                       >
-                        <ActionPill variant="neutral">
-                          <Sliders className="h-3 w-3" />
-                          等级校准
+                        <ActionPill variant="neutral" className={HR_PILL_INLINE_CLS}>
+                          <Sliders className="h-3 w-3 shrink-0" />
+                          <span className="hidden lg:inline">等级</span>校准
                         </ActionPill>
                       </td>
                     </tr>
@@ -763,18 +1002,17 @@ export const HrPerformancePage: React.FC = () => {
         open={calibAuditOpen}
         onClose={() => setCalibAuditOpen(false)}
         title="绩效与业务实绩对齐巡检"
-        subtitle={`参评 ${calibrationAudits.length} 人 · 实绩吻合 ${calibrationAudits.length - biasCount} 人 · 待复核 ${biasCount} 人（辅助建议 · 人工校准后生效）`}
+        subtitle={`参评 ${calibrationAudits.length} 人 · 实绩吻合 ${calibrationAudits.length - biasCount} 人 · 待复核 ${biasCount} 人`}
         tone={biasCount > 0 ? 'amber' : 'emerald'}
         widthClass="max-w-4xl"
+        allowFullscreen={!isMobile}
+        bodyClassName={HR_DRAWER_BODY_CLS}
         footer={
-          <div className="flex w-full items-center justify-between gap-2">
-            <span className="text-xs text-slate-500 tabular-nums">
-              点击右侧「调整校准」可直接带入实绩参考分
-            </span>
+          <div className="flex w-full items-center justify-end">
             <button
               type="button"
               onClick={() => setCalibAuditOpen(false)}
-              className="oa-btn-ghost h-8 px-3 text-xs"
+              className="oa-btn-ghost h-9 px-3.5 text-xs sm:h-8"
             >
               关闭
             </button>
@@ -790,62 +1028,136 @@ export const HrPerformancePage: React.FC = () => {
           });
           return (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white sm:gap-3 sm:divide-x-0 sm:overflow-visible sm:rounded-none sm:border-0 sm:bg-transparent">
+                <div className="flex items-center justify-between px-3 py-2.5 sm:rounded-xl sm:border sm:border-[#E2E8F0] sm:bg-white sm:px-4 sm:py-3 sm:shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                   <div>
-                    <div className="text-[11px] font-medium text-slate-400">本周期参评人数</div>
-                    <div className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
+                    <div className="text-[10.5px] font-medium text-slate-400 sm:text-[11px]">参评人数</div>
+                    <div className="mt-1 text-base font-bold text-slate-900 tabular-nums sm:text-lg">
                       {calibrationAudits.length}
-                      <span className="ml-1 text-xs font-medium text-slate-400">人</span>
+                      <span className="ml-0.5 text-[11px] font-medium text-slate-400">人</span>
                     </div>
                   </div>
-                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/80">
+                  <span className="hidden h-9 w-9 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/80 sm:flex">
                     <Sliders className="h-4 w-4" />
                   </span>
                 </div>
-                <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between px-3 py-2.5 sm:rounded-xl sm:border sm:border-[#E2E8F0] sm:bg-white sm:px-4 sm:py-3 sm:shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                   <div>
-                    <div className="text-[11px] font-medium text-slate-400">评分与实绩吻合</div>
-                    <div className="mt-1 text-lg font-bold text-[#0F8A5F] tabular-nums">
+                    <div className="text-[10.5px] font-medium text-slate-400 sm:text-[11px]">实绩吻合</div>
+                    <div className="mt-1 text-base font-bold text-[#0F8A5F] tabular-nums sm:text-lg">
                       {okCount}
-                      <span className="ml-1 text-xs font-medium text-slate-400">人</span>
+                      <span className="ml-0.5 text-[11px] font-medium text-slate-400">人</span>
                     </div>
                   </div>
-                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                  <span className="hidden h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80 sm:flex">
                     <CheckCircle2 className="h-4 w-4" />
                   </span>
                 </div>
-                <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between px-3 py-2.5 sm:rounded-xl sm:border sm:border-[#E2E8F0] sm:bg-white sm:px-4 sm:py-3 sm:shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                   <div>
-                    <div className="text-[11px] font-medium text-slate-400">存在偏差待复核</div>
-                    <div className="mt-1 text-lg font-bold text-[#B45309] tabular-nums">
+                    <div className="text-[10.5px] font-medium text-slate-400 sm:text-[11px]">偏差待复核</div>
+                    <div className="mt-1 text-base font-bold text-[#B45309] tabular-nums sm:text-lg">
                       {biasCount}
-                      <span className="ml-1 text-xs font-medium text-slate-400">人</span>
+                      <span className="ml-0.5 text-[11px] font-medium text-slate-400">人</span>
                     </div>
                   </div>
-                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-[#D97706] ring-1 ring-inset ring-amber-200/80">
+                  <span className="hidden h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-[#D97706] ring-1 ring-inset ring-amber-200/80 sm:flex">
                     <AlertTriangle className="h-4 w-4" />
                   </span>
                 </div>
               </div>
 
-              <SegmentedTabs
-                layoutId="hr-perf-audit-tabs"
-                value={auditFilter}
-                onChange={(v) => setAuditFilter(v as typeof auditFilter)}
-                options={[
-                  { value: 'all', label: '全部参评', count: calibrationAudits.length },
-                  { value: 'bias', label: '仅看偏差', count: biasCount },
-                  { value: 'ok', label: '实绩吻合', count: okCount },
-                ]}
-              />
+              <HrHScrollFade>
+                <SegmentedTabs
+                  layoutId="hr-perf-audit-tabs"
+                  value={auditFilter}
+                  onChange={(v) => setAuditFilter(v as typeof auditFilter)}
+                  className={`w-full pr-4 ${HR_HSCROLL_TABS_CLS}`}
+                  options={[
+                    { value: 'all', label: '全部参评', count: calibrationAudits.length },
+                    { value: 'bias', label: '仅看偏差', count: biasCount },
+                    { value: 'ok', label: '实绩吻合', count: okCount },
+                  ]}
+                />
+              </HrHScrollFade>
 
               <DrawerSection
                 title="参评人员实绩参考对照表"
                 icon={<Sliders className="h-3.5 w-3.5" />}
                 noPadding
               >
-                <div className="overflow-x-auto">
+                {/* 手机端扁平细线清单 (<768px，单层白卡零套盒) */}
+                <div className="divide-y divide-[#EDF2F7] md:hidden">
+                  {visibleAudits.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-400">当前筛选条件下暂无记录</div>
+                  ) : (
+                    visibleAudits.map(({ emp, analysis }) => {
+                      const scoreGap = Number(
+                        (emp.currentPerfScore - analysis.recommendedScore).toFixed(1)
+                      );
+                      return (
+                        <div key={emp.id} className="px-3.5 py-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <AvatarChip name={emp.name} size="sm" />
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-bold text-slate-900">{emp.name}</div>
+                                <div className="truncate text-[10.5px] text-slate-400">{emp.dept}</div>
+                              </div>
+                            </div>
+                            {analysis.biasWarning ? (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                                <AlertTriangle className="h-3 w-3 shrink-0" />
+                                {analysis.biasWarning.title}
+                              </span>
+                            ) : (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                                <Check className="h-3 w-3 shrink-0" />
+                                实绩吻合
+                              </span>
+                            )}
+                          </div>
+
+                          <HrCardMetricStrip
+                            cols={2}
+                            className="mt-2.5"
+                            items={[
+                              {
+                                label: '当前核定',
+                                value: `${emp.hasPerformance === false ? '待核定' : emp.currentPerfGrade} · ${emp.hasPerformance === false ? '—' : emp.currentPerfScore.toFixed(1)}分`,
+                              },
+                              {
+                                label: '实绩参考',
+                                value: `${analysis.recommendedGrade} · ${analysis.recommendedScore}分`,
+                                sub: Math.abs(scoreGap) >= 1 ? `差值 ${scoreGap > 0 ? `+${scoreGap}` : scoreGap}` : '偏差极小',
+                              },
+                            ]}
+                          />
+
+                          <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2">
+                            <span className="min-w-0 line-clamp-2 text-[11px] text-slate-500">
+                              {analysis.biasWarning
+                                ? analysis.biasWarning.detail
+                                : formatEvidenceSummary(analysis.evidenceSummary)}
+                            </span>
+                            <ActionPill
+                              className={`!h-9 shrink-0 !px-3 ${HR_PILL_INLINE_CLS}`}
+                              variant={analysis.biasWarning ? 'brand' : 'neutral'}
+                              onClick={() => {
+                                setCalibAuditOpen(false);
+                                openCalibrate(emp);
+                              }}
+                            >
+                              调整校准
+                            </ActionPill>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="hidden overflow-x-auto md:block">
                   <table className="oa-table text-xs">
                     <thead>
                       <tr>
@@ -979,6 +1291,7 @@ const DIMENSION_SUGGESTIONS: Record<HrRoleTrack, string[]> = {
 };
 
 export const CompetencyAssessPage: React.FC = () => {
+  const { isMobile } = useViewport();
   const { pushToast, isFeatureEnabled } = useOAStore();
   const channelEnabled = isFeatureEnabled('basics.channel');
   const formatDimLabel = useCallback(
@@ -1177,59 +1490,145 @@ export const CompetencyAssessPage: React.FC = () => {
   ).length;
   const cellPy = rowPadY(density);
 
+  const focusEmpOnMobile = (empId: string) => {
+    setSelectedId(empId);
+    if (isMobile) {
+      window.setTimeout(() => {
+        document.getElementById('hr-competency-cockpit')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      }, 40);
+    }
+  };
+
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <FilterPillGroup
-            layoutId="hr-comp-track-pills"
-            value={trackTab}
-            onChange={(v) => setTrackTab(v as typeof trackTab)}
-            options={TRACK_FILTERS.map((t) => ({
-              value: t,
-              label: t,
-              count:
-                t === '全部序列'
-                  ? activeList.length
-                  : activeList.filter((e) => e.track === t).length,
-            }))}
-          />
+      {/* 手机端黄金双行工具条 (<768px) */}
+      <FilterToolbar className="md:hidden !px-3 !py-2.5">
+        <div className="flex items-center gap-2">
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜索员工姓名或职位..."
-            widthClass="w-48"
+            placeholder="搜索姓名或职位"
+            widthClass="w-full"
+            className="min-w-0 flex-1"
           />
-        </div>
-        <div className="flex items-center gap-2">
-          <DensityToggle value={density} onChange={setDensity} />
           <button
             type="button"
             onClick={() => setDiscoverOpen(true)}
-            className="oa-btn-ghost h-8 px-3 text-xs"
+            className="oa-btn-ghost h-9 shrink-0 whitespace-nowrap px-2.5 text-xs"
           >
-            <Sparkles className="h-3.5 w-3.5 text-[#0F8A5F]" />
-            <span>待认领实绩贡献</span>
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+            <span>认领</span>
             {discoveredContribs.length > 0 && (
-              <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-bold leading-none text-[#0F8A5F] tabular-nums ring-1 ring-inset ring-emerald-200/80">
+              <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0F8A5F] tabular-nums ring-1 ring-inset ring-emerald-200/80">
                 {discoveredContribs.length}
               </span>
             )}
           </button>
-          <button type="button" onClick={openContribModal} className="oa-btn-brand h-8 px-3 text-xs">
-            <Plus className="h-3.5 w-3.5" />
+          <button
+            type="button"
+            onClick={openContribModal}
+            className="oa-btn-create h-9 shrink-0 whitespace-nowrap text-xs"
+          >
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
+            贡献
+          </button>
+        </div>
+
+        <div className="mt-2">
+          <HrHScrollFade>
+            <FilterPillGroup
+              layoutId="hr-comp-track-pills-mobile"
+              value={trackTab}
+              onChange={(v) => setTrackTab(v as typeof trackTab)}
+              className={`pr-4 ${HR_HSCROLL_TABS_CLS}`}
+              options={TRACK_FILTERS.map((t) => ({
+                value: t,
+                label: t === '全部序列' ? '全部' : t,
+                count:
+                  t === '全部序列'
+                    ? activeList.length
+                    : activeList.filter((e) => e.track === t).length,
+              }))}
+            />
+          </HrHScrollFade>
+        </div>
+      </FilterToolbar>
+
+      {/* 平板单行紧凑 + 桌面完整工具条 (>=768px) */}
+      <FilterToolbar className="hidden items-center justify-between gap-2 md:flex">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <select
+            value={trackTab}
+            onChange={(e) => setTrackTab(e.target.value as typeof trackTab)}
+            aria-label="按岗位序列筛选"
+            className="h-8 rounded-lg border border-[#D8E0EB] bg-[#F8FAFC] px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-[#2356D8] focus:bg-white xl:hidden"
+          >
+            {TRACK_FILTERS.map((t) => (
+              <option key={t} value={t}>
+                {t} ({t === '全部序列' ? activeList.length : activeList.filter((e) => e.track === t).length})
+              </option>
+            ))}
+          </select>
+          <div className="hidden xl:block">
+            <FilterPillGroup
+              layoutId="hr-comp-track-pills"
+              value={trackTab}
+              onChange={(v) => setTrackTab(v as typeof trackTab)}
+              options={TRACK_FILTERS.map((t) => ({
+                value: t,
+                label: t,
+                count:
+                  t === '全部序列'
+                    ? activeList.length
+                    : activeList.filter((e) => e.track === t).length,
+              }))}
+            />
+          </div>
+          <SearchPillInput
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="搜索姓名或职位"
+            widthClass="w-40 lg:w-44"
+          />
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="hidden xl:block">
+            <DensityToggle value={density} onChange={setDensity} />
+          </div>
+          <button
+            type="button"
+            onClick={() => setDiscoverOpen(true)}
+            className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+            <span>待认领实绩贡献</span>
+            {discoveredContribs.length > 0 && (
+              <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#0F8A5F] tabular-nums ring-1 ring-inset ring-emerald-200/80">
+                {discoveredContribs.length}
+              </span>
+            )}
+          </button>
+          <button type="button" onClick={openContribModal} className="oa-btn-create h-8 whitespace-nowrap text-xs">
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
             登记突出贡献
           </button>
         </div>
       </FilterToolbar>
 
-      <MetricBand cols={4}>
+      <MetricBand cols={4} className={HR_METRIC_BAND_4_CLS}>
         <MetricTile
-          label="能力高潜人才（≥88分）"
+          label="能力高潜人才"
           value={highCompCount}
           unit="人"
           progress={Math.round((highCompCount / Math.max(1, activeList.length)) * 100)}
-          subLabel={`占比 ${Math.round((highCompCount / Math.max(1, activeList.length)) * 100)}%`}
+          subLabel="测评 ≥ 88 分"
           icon={<Compass className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -1238,23 +1637,21 @@ export const CompetencyAssessPage: React.FC = () => {
           label="本年价值贡献立项"
           value={totalContribs}
           unit="项"
-          sparkline={[6, 9, 11, 13, totalContribs]}
           subLabel={`累计 +${activeList.reduce((s, e) => s + getLiveOaMetrics(e).contributionPoints, 0)} 贡献值`}
           icon={<Sparkles className="h-3.5 w-3.5" />}
           tone="emerald"
         />
         <MetricTile
-          label="岗位分序列测评模型"
+          label="岗位分序列模型"
           value={5}
           unit="套"
-          subLabel="销售 / 售前 / 售后 / 开发 / 商务"
+          subLabel="覆盖全岗位序列"
           icon={<Layers className="h-3.5 w-3.5" />}
           tone="violet"
         />
         <MetricTile
           label="测评完成覆盖率"
-          value={100}
-          unit="%"
+          value="100%"
           progress={100}
           subLabel={`${activeList.length} / ${activeList.length} 人已完成`}
           icon={<Check className="h-3.5 w-3.5" />}
@@ -1262,16 +1659,140 @@ export const CompetencyAssessPage: React.FC = () => {
         />
       </MetricBand>
 
-      <div className="grid grid-cols-1 gap-4 px-4 pb-6 lg:px-6 xl:grid-cols-12">
-        {/* 左侧：按岗位序列差异化的多维能力与贡献台账 */}
+      <div className="grid grid-cols-1 gap-3.5 px-3 pb-24 sm:gap-4 sm:px-4 sm:pb-8 lg:px-6 xl:grid-cols-12">
+        {/* 左侧：按岗位序列差异化的多维能力与贡献台账（手机端卡片流 + 平板桌面表格） */}
+        <div className="space-y-2.5 md:hidden">
+          {filtered.length === 0 ? (
+            <HrMobileEmptyCard
+              title="当前筛选下暂无员工"
+              onReset={() => {
+                setTrackTab('全部序列');
+                setKeyword('');
+              }}
+            />
+          ) : (
+            filtered.map((emp) => {
+              const active = selectedEmp?.id === emp.id;
+              const live = getLiveOaMetrics(emp);
+              const vendorCerts = emp.certificates.filter(
+                (c) => c.vendor && isKnownVendor(c.vendor)
+              );
+              const contribChips: { label: string; value: string; accent?: boolean }[] =
+                emp.track === '销售序列'
+                  ? [
+                      ...(channelEnabled
+                        ? [{ label: '渠道', value: `${live.channelCount}家`, accent: true }]
+                        : []),
+                      { label: '客户', value: `${live.clientCount}家`, accent: !channelEnabled },
+                      { label: '立项', value: `${live.projectCount}个` },
+                    ]
+                  : emp.track === '售前方案'
+                  ? [
+                      { label: '方案支撑', value: `${live.presalesProjects || live.projectCount}项`, accent: true },
+                      { label: '沉淀', value: `${emp.contributions.length}套` },
+                    ]
+                  : emp.track === '交付售后'
+                  ? [
+                      { label: 'PMP交付', value: `${live.deliveryCount}单`, accent: true },
+                      { label: '技服闭环', value: `${live.ticketCount}单` },
+                    ]
+                  : [
+                      { label: '方案与组件', value: `${emp.contributions.length}项`, accent: true },
+                    ];
+
+              return (
+                <HrMobileCard
+                  key={emp.id}
+                  selected={active}
+                  onClick={() => focusEmpOnMobile(emp.id)}
+                >
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <AvatarChip name={emp.name} size="md" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[13.5px] font-bold text-slate-900">{emp.name}</span>
+                          <TrackLevelChip track={emp.track} compact />
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                          {emp.title}
+                        </div>
+                      </div>
+                    </div>
+                    <RingGauge
+                      value={live.competencyComposite}
+                      size={40}
+                      strokeWidth={3.8}
+                      color={live.competencyComposite >= 88 ? '#0F8A5F' : '#2356D8'}
+                      label={`${live.competencyComposite}`}
+                    />
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center gap-1">
+                    {contribChips.map((chip) => (
+                      <span
+                        key={chip.label}
+                        className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums ring-1 ring-inset ${
+                          chip.accent
+                            ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]/75'
+                            : 'bg-[#F8FAFC] text-slate-600 ring-[#E2E8F0]'
+                        }`}
+                      >
+                        <span className="opacity-70">{chip.label}</span>
+                        <strong className="font-semibold">{chip.value}</strong>
+                      </span>
+                    ))}
+                    {vendorCerts.slice(0, 2).map((vc) => (
+                      <VendorLogo key={vc.id} brand={vc.vendor!} size="xs" variant="pill" />
+                    ))}
+                  </div>
+
+                  <div
+                    className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-[#0F8A5F] tabular-nums">
+                      贡献 +{live.contributionPoints}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <ActionPill
+                        variant="neutral"
+                        className="!h-9 !px-3"
+                        onClick={() => openEmployee360(emp.id)}
+                      >
+                        360°
+                      </ActionPill>
+                      <ActionPill
+                        className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`}
+                        onClick={() => focusEmpOnMobile(emp.id)}
+                      >
+                        <Compass className="h-3.5 w-3.5 shrink-0" />
+                        五维打分
+                      </ActionPill>
+                    </div>
+                  </div>
+                </HrMobileCard>
+              );
+            })
+          )}
+          <HrMobilePager
+            total={activeList.length}
+            filteredTotal={filtered.length}
+            summaryMetrics={[
+              { label: '高潜人才', value: `${highCompCount} 人`, tone: 'emerald' },
+              { label: '贡献立项', value: `${totalContribs} 项`, tone: 'brand' },
+            ]}
+          />
+        </div>
+
         <SurfaceCard
           title="员工多维能力与价值贡献台账"
           badge={`${filtered.length} 人`}
           noPadding
-          className="xl:col-span-7"
+          className="hidden md:block xl:col-span-7"
         >
           <div className="overflow-x-auto">
-            <table className="oa-table w-full min-w-[580px] text-xs">
+            <table className="oa-table w-full text-xs lg:min-w-[580px]">
               <thead>
                 <tr>
                   <th className="py-2.5 pl-4 pr-2">员工 / 序列</th>
@@ -1403,8 +1924,9 @@ export const CompetencyAssessPage: React.FC = () => {
           />
         </SurfaceCard>
 
-        {/* 右侧：冰山五维能力测评与突出贡献打分舱 */}
+        {/* 右侧 / 手机端下方：冰山五维能力测评与突出贡献打分舱 */}
         {selectedEmp && (
+          <div id="hr-competency-cockpit" className="scroll-mt-4 self-start xl:sticky xl:top-4 xl:col-span-5">
           <SurfaceCard
             title={`${selectedEmp.name} · 五维测评`}
             badge={isAssessmentDirty ? '待保存' : undefined}
@@ -1423,7 +1945,7 @@ export const CompetencyAssessPage: React.FC = () => {
                     }}
                     title="撤销未提交修改"
                     aria-label="撤销未提交修改"
-                    className="oa-btn-ghost h-7 shrink-0 px-2 text-xs"
+                    className="oa-btn-ghost h-8 shrink-0 px-2 text-xs sm:h-7"
                   >
                     <RotateCcw className="h-3 w-3 shrink-0" />
                   </button>
@@ -1443,7 +1965,7 @@ export const CompetencyAssessPage: React.FC = () => {
                     pushToast(`已填入 ${selectedEmp.name} 的实绩锚定建议，复核后点击保存生效`, 'info');
                   }}
                   title="按 OA 实绩与在档认证锚定参考分（辅助建议）"
-                  className="oa-btn-ghost h-7 shrink-0 whitespace-nowrap px-2 text-xs"
+                  className="oa-btn-ghost h-8 shrink-0 whitespace-nowrap px-2.5 text-xs sm:h-7 sm:px-2"
                 >
                   <Sparkles className="h-3 w-3 shrink-0 text-[#2356D8]" />
                   实绩锚定
@@ -1459,16 +1981,37 @@ export const CompetencyAssessPage: React.FC = () => {
                     );
                     if (ok) setAnchoredAdvisory(false);
                   }}
-                  className="oa-btn-brand h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
+                  className="oa-btn-brand h-8 shrink-0 whitespace-nowrap px-3 text-xs sm:h-7 sm:px-2.5"
                 >
                   <Save className="h-3.5 w-3.5 shrink-0" />
                   保存
                 </button>
               </div>
             }
-            className="self-start xl:sticky xl:top-4 xl:col-span-5"
           >
             <div className="space-y-4">
+              {/* 手机端打分舱快捷切人横滑条 */}
+              {isMobile && filtered.length > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {filtered.map((emp) => {
+                    const isCur = emp.id === selectedEmp.id;
+                    return (
+                      <button
+                        key={emp.id}
+                        type="button"
+                        onClick={() => setSelectedId(emp.id)}
+                        className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-xs font-medium transition ${
+                          isCur
+                            ? 'bg-[#2356D8] text-white shadow-sm'
+                            : 'bg-[#F3F6FA] text-slate-600'
+                        }`}
+                      >
+                        <span>{emp.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {anchoredAdvisory && (
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF]/70 px-3 py-2 text-[11px] text-[#1D46B8]">
                   <span className="inline-flex items-center gap-1.5 font-medium">
@@ -1515,17 +2058,76 @@ export const CompetencyAssessPage: React.FC = () => {
                 height={212}
               />
 
-              {/* 5 维可实时拖拽评分条（带标杆差值指示） */}
-              <div className="space-y-2.5 border-t border-[#EDF2F7] pt-3">
+              {/* 5 维可实时拖拽评分条（手机端附带 -/+ 精准步进微调，彻底防滑屏误触） */}
+              <div className="space-y-3 border-t border-[#EDF2F7] pt-3 sm:space-y-2.5">
                 {TRACK_DIMENSION_LABELS[selectedEmp.track].map((rawDimName, idx) => {
                   const dimName = formatDimLabel(rawDimName);
                   const key = `d${idx + 1}` as keyof CompetencyFiveScores;
-                  return (
+                  const val = draftScores[key];
+                  const bench = selectedMoldBench[key];
+                  const delta = val - bench;
+                  return isMobile ? (
+                    <div key={dimName} className="flex items-center justify-between gap-2 py-0.5 text-xs">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-semibold text-slate-800">{dimName}</span>
+                          <span
+                            className={`rounded-full px-1.5 py-[1px] font-mono text-[10px] font-bold tabular-nums ${
+                              delta >= 0
+                                ? 'bg-emerald-50 text-[#0F8A5F]'
+                                : 'bg-amber-50 text-[#B45309]'
+                            }`}
+                          >
+                            {delta >= 0 ? `+${delta}` : delta}
+                          </span>
+                        </div>
+                        <div className="mt-1">
+                          <BulletBar
+                            value={val}
+                            target={bench}
+                            color={delta >= 0 ? '#0F8A5F' : '#2356D8'}
+                            height={5}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`减少${dimName}分值`}
+                          onClick={() =>
+                            setDraftScores((prev) => ({
+                              ...prev,
+                              [key]: Math.max(50, prev[key] - 1),
+                            }))
+                          }
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#D2DCE9] bg-white text-slate-600 active:bg-[#EEF3FF] active:text-[#2356D8]"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="w-8 text-center font-mono text-xs font-bold text-slate-900 tabular-nums">
+                          {val}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`增加${dimName}分值`}
+                          onClick={() =>
+                            setDraftScores((prev) => ({
+                              ...prev,
+                              [key]: Math.min(100, prev[key] + 1),
+                            }))
+                          }
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#D2DCE9] bg-white text-slate-600 active:bg-[#EEF3FF] active:text-[#2356D8]"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
                     <MetricSliderRow
                       key={dimName}
                       label={dimName}
-                      value={draftScores[key]}
-                      benchmark={selectedMoldBench[key]}
+                      value={val}
+                      benchmark={bench}
                       onChange={(next) =>
                         setDraftScores((prev) => ({
                           ...prev,
@@ -1609,6 +2211,7 @@ export const CompetencyAssessPage: React.FC = () => {
               </div>
             </div>
           </SurfaceCard>
+          </div>
         )}
       </div>
 
@@ -1730,22 +2333,24 @@ export const CompetencyAssessPage: React.FC = () => {
         )} 贡献值`}
         tone="emerald"
         widthClass="max-w-2xl"
+        allowFullscreen={!isMobile}
+        bodyClassName={HR_DRAWER_BODY_CLS}
         footer={(() => {
           const visibleItems =
             discoverTrack === '全部'
               ? discoveredContribs
               : discoveredContribs.filter((i) => i.track === discoverTrack);
           return (
-            <div className="flex w-full items-center justify-between gap-2">
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <span className="text-xs text-slate-500 tabular-nums">
                 当前显示 {visibleItems.length} 项（+
                 {visibleItems.reduce((s, i) => s + i.points, 0)} 贡献值）
               </span>
-              <div className="flex items-center gap-2">
+              <div className="ml-auto flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setDiscoverOpen(false)}
-                  className="oa-btn-ghost h-8 px-3 text-xs"
+                  className="oa-btn-ghost h-9 px-3 text-xs sm:h-8"
                 >
                   关闭
                 </button>
@@ -1766,10 +2371,10 @@ export const CompetencyAssessPage: React.FC = () => {
                         );
                       }
                     }}
-                    className="oa-btn-brand h-8 px-3 text-xs"
+                    className="oa-btn-brand h-9 px-3 text-xs sm:h-8"
                   >
                     <CheckCheck className="h-3.5 w-3.5 shrink-0" />
-                    全部核验入账 ({visibleItems.length})
+                    全部核验 ({visibleItems.length})
                   </button>
                 )}
               </div>
@@ -1784,48 +2389,48 @@ export const CompetencyAssessPage: React.FC = () => {
               : discoveredContribs.filter((i) => i.track === discoverTrack);
           const totalPts = visibleItems.reduce((s, i) => s + i.points, 0);
           return (
-            <div className="space-y-4">
-              <LivePreviewStrip
-                tone="emerald"
-                icon={<Sparkles className="h-4 w-4" />}
-                title={`已识别 ${discoveredContribs.length} 项高价值业务实绩（辅助建议）`}
-                detail="需人工核验并点击「核验入账」后计入个人贡献积分与综合能力评估分"
-                right={
-                  <div className="text-right tabular-nums">
-                    <div className="text-[10.5px] opacity-75">可计入总分</div>
-                    <div className="text-sm font-bold">+{totalPts} 分</div>
-                  </div>
-                }
-              />
+            <div className="space-y-3.5">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/55 px-3.5 py-2.5 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F8A5F]">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span>待核验 {discoveredContribs.length} 项业务实绩</span>
+                </span>
+                <span className="font-mono font-bold text-[#0F8A5F] tabular-nums">
+                  +{totalPts} 贡献值
+                </span>
+              </div>
 
-              <SegmentedTabs
-                layoutId="hr-discover-track-tabs"
-                value={discoverTrack}
-                onChange={(v) => setDiscoverTrack(v as typeof discoverTrack)}
-                options={[
-                  { value: '全部', label: '全部', count: discoveredContribs.length },
-                  {
-                    value: '销售序列',
-                    label: '销售',
-                    count: discoveredContribs.filter((i) => i.track === '销售序列').length,
-                  },
-                  {
-                    value: '售前方案',
-                    label: '售前',
-                    count: discoveredContribs.filter((i) => i.track === '售前方案').length,
-                  },
-                  {
-                    value: '交付售后',
-                    label: '售后',
-                    count: discoveredContribs.filter((i) => i.track === '交付售后').length,
-                  },
-                  {
-                    value: '技术开发',
-                    label: '开发',
-                    count: discoveredContribs.filter((i) => i.track === '技术开发').length,
-                  },
-                ]}
-              />
+              <HrHScrollFade>
+                <SegmentedTabs
+                  layoutId="hr-discover-track-tabs"
+                  value={discoverTrack}
+                  onChange={(v) => setDiscoverTrack(v as typeof discoverTrack)}
+                  className={`w-full pr-4 ${HR_HSCROLL_TABS_CLS}`}
+                  options={[
+                    { value: '全部', label: '全部', count: discoveredContribs.length },
+                    {
+                      value: '销售序列',
+                      label: '销售',
+                      count: discoveredContribs.filter((i) => i.track === '销售序列').length,
+                    },
+                    {
+                      value: '售前方案',
+                      label: '售前',
+                      count: discoveredContribs.filter((i) => i.track === '售前方案').length,
+                    },
+                    {
+                      value: '交付售后',
+                      label: '售后',
+                      count: discoveredContribs.filter((i) => i.track === '交付售后').length,
+                    },
+                    {
+                      value: '技术开发',
+                      label: '开发',
+                      count: discoveredContribs.filter((i) => i.track === '技术开发').length,
+                    },
+                  ]}
+                />
+              </HrHScrollFade>
 
               <DrawerSection
                 title="待核验实绩清单"
@@ -1875,6 +2480,7 @@ export const CompetencyAssessPage: React.FC = () => {
                             </span>
                             <div className="flex shrink-0 items-center gap-1.5">
                               <ActionPill
+                                className={`!h-9 !px-3 sm:!h-7 sm:!px-2.5 ${HR_PILL_INLINE_CLS}`}
                                 onClick={() =>
                                   addContributionItem(
                                     item.empId,
@@ -1893,6 +2499,7 @@ export const CompetencyAssessPage: React.FC = () => {
                               </ActionPill>
                               <ActionPill
                                 variant="neutral"
+                                className={`!h-9 !px-3 sm:!h-7 sm:!px-2.5 ${HR_PILL_INLINE_CLS}`}
                                 onClick={() => dismissAutoContrib(item.key)}
                               >
                                 <X className="h-3 w-3 shrink-0" />

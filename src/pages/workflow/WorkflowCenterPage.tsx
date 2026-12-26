@@ -5,20 +5,21 @@ import { getTodayStr } from '@/utils/date';
 import { DatePicker, Select } from 'antd';
 import {
   AlertTriangle,
+  BellRing,
   CheckCheck,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   FileCheck2,
-  Filter,
   GitPullRequestArrow,
   Loader2,
-  Plus,
-  RefreshCw,
-  Send,
+  RotateCcw,
   ShieldAlert,
   Trash2,
   Wallet,
   X,
 } from 'lucide-react';
+import { useViewport } from '@/hooks/useViewport';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
 import { BRAND_CONFIG } from '@/config/brand';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
@@ -35,6 +36,14 @@ import {
 } from '@/services/api/workflow.api';
 import type { WorkflowDelegation, WorkflowTaskItem } from '@/types/oa';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { SlaBadge } from '@/components/common/VisualBadges';
+import {
+  DuoApproveSealIcon,
+  DuoOrbitRefreshIcon,
+  DuoPaperJetIcon,
+  DuoPlusStarIcon,
+  DuoSlidersIcon,
+} from '@/components/common/ArtisanIcons';
 import { Modal } from '@/components/common/Modal';
 import {
   EmptyState,
@@ -42,11 +51,15 @@ import {
   AvatarChip,
   DataTableCard,
   FilterToolbar,
+  FormattedMetricValue,
   MetricBand,
   MetricTile,
   PageShell,
+  PageSkeleton,
   SearchPillInput,
   SegmentedTabs,
+  STRIPE_TONE_BAR,
+  STRIPE_TONE_CHIP,
 } from '@/components/ui/StripeKit';
 import {
   AmountCell,
@@ -116,7 +129,7 @@ function formatWorkflowAmountMetric(amount: number): { value: string; unit: stri
         minimumFractionDigits: 1,
         maximumFractionDigits: 1,
       })}`,
-      unit: '万元',
+      unit: '万',
     };
   }
   return {
@@ -127,6 +140,7 @@ function formatWorkflowAmountMetric(amount: number): { value: string; unit: stri
 
 export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) => {
   const navigate = useNavigate();
+  const { isMobile } = useViewport();
   const {
     tasks,
     delegations,
@@ -443,12 +457,26 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   const summary = useMemo(() => {
     const overdueCount = filteredTasks.filter((t) => t.isOverdue).length;
     const totalAmount = filteredTasks.reduce((sum, t) => sum + (t.summaryAmount || 0), 0);
+    const amountTaskCount = filteredTasks.filter((t) => (t.summaryAmount || 0) > 0).length;
     const baseTotalAmount = baseTasks.reduce((sum, t) => sum + (t.summaryAmount || 0), 0);
     const doneCount = filteredTasks.filter((t) => t.workflowStatus === '已完成' || t.result === '同意').length;
+    const runningCount = filteredTasks.filter((t) => t.workflowStatus === '进行中').length;
+    const activeTaskCount = filteredTasks.filter(
+      (t) => t.taskState === '处理中' || t.taskState === '未打开'
+    ).length;
     const selectedAmount = filteredTasks
       .filter((t) => selectedIds.includes(t.id))
       .reduce((sum, t) => sum + (t.summaryAmount || 0), 0);
-    return { overdueCount, totalAmount, baseTotalAmount, doneCount, selectedAmount };
+    return {
+      overdueCount,
+      totalAmount,
+      amountTaskCount,
+      baseTotalAmount,
+      doneCount,
+      runningCount,
+      activeTaskCount,
+      selectedAmount,
+    };
   }, [baseTasks, filteredTasks, selectedIds]);
 
   useEffect(() => {
@@ -724,14 +752,19 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   if (API_MODE === 'remote' && (mode === 'delegation' ? !remoteDelegations : remoteSnapshot?.mode !== mode)) {
     return (
       <PageShell>
-        <EmptyState
-          title={loadFailed ? '流程加载失败' : '加载中…'}
-          action={loadFailed && (
-            <button type="button" className="oa-btn-ghost" onClick={() => void syncRemoteView()}>
-              重试
-            </button>
-          )}
-        />
+        {loadFailed ? (
+          <EmptyState
+            icon={<GitPullRequestArrow className="h-5 w-5" />}
+            title="流程加载失败"
+            action={
+              <button type="button" className="oa-btn-ghost" onClick={() => void syncRemoteView()}>
+                重试
+              </button>
+            }
+          />
+        ) : (
+          <PageSkeleton variant="table" />
+        )}
       </PageShell>
     );
   }
@@ -745,85 +778,319 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
     return (
       <PageShell>
-        <MetricBand cols={3}>
-          <MetricTile
-            label="委托规则总数"
-            value={effectiveDelegations.length}
-            unit="条"
-            icon={<GitPullRequestArrow className="h-3.5 w-3.5" />}
-            tone="brand"
-          />
-          <MetricTile
-            label="生效中规则"
-            value={activeCount}
-            unit="条"
-            icon={<FileCheck2 className="h-3.5 w-3.5" />}
-            tone="emerald"
-            highlight
-            onClick={() => setDelStatusFilter((prev) => (prev === '生效中' ? '全部' : '生效中'))}
-          />
-          <MetricTile
-            label="规则生效占比"
-            value={`${activeRatio}%`}
-            icon={<Clock className="h-3.5 w-3.5" />}
-            tone="amber"
-            progress={activeRatio}
-          />
-        </MetricBand>
+        {/* 手机端紧凑 2 列 + 汇总条 KPI，平板/桌面复用标准 MetricBand */}
+        <div className="px-3 pb-1.5 pt-2.5 sm:hidden">
+          <div className="overflow-hidden rounded-xl border border-[#D8E1EE] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+            <div className="-ml-px -mt-px grid grid-cols-2">
+              <div className="min-w-0 border-l border-t border-[#E8EEF5] px-3 py-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                  <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${STRIPE_TONE_CHIP.brand}`}>
+                    <GitPullRequestArrow className="h-3 w-3" />
+                  </span>
+                  <span className="truncate">委托规则总数</span>
+                </div>
+                <div className="mt-1.5 flex items-baseline gap-1 tabular-nums">
+                  <span className="text-[19px] font-semibold leading-none text-slate-900">
+                    <FormattedMetricValue value={effectiveDelegations.length} />
+                  </span>
+                  <span className="text-[11px] text-slate-400">条</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDelStatusFilter((prev) => (prev === '生效中' ? '全部' : '生效中'))}
+                className={`relative min-w-0 border-l border-t border-[#E8EEF5] px-3 py-2.5 text-left transition ${
+                  delStatusFilter === '生效中' ? 'bg-emerald-50/70' : 'bg-white active:bg-[#F3F6FA]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500">
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${STRIPE_TONE_CHIP.emerald}`}>
+                      <FileCheck2 className="h-3 w-3" />
+                    </span>
+                    <span className="truncate">生效中规则</span>
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-baseline gap-1 tabular-nums">
+                  <span
+                    className={`text-[19px] font-semibold leading-none ${
+                      delStatusFilter === '生效中' ? 'text-[#0F8A5F]' : 'text-slate-900'
+                    }`}
+                  >
+                    <FormattedMetricValue value={activeCount} />
+                  </span>
+                  <span className="text-[11px] text-slate-400">条</span>
+                </div>
+              </button>
+              <div className="relative col-span-2 flex items-center justify-between gap-2 border-l border-t border-[#E8EEF5] px-3 py-2">
+                <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-slate-600">
+                  <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${STRIPE_TONE_CHIP.amber}`}>
+                    <Clock className="h-3 w-3" />
+                  </span>
+                  <span>规则生效占比</span>
+                </div>
+                <span className="text-[15px] font-bold tabular-nums text-[#B45309]">{activeRatio}%</span>
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-[#EDF2F7]">
+                  <div
+                    className={`h-full transition-[width] duration-500 ${STRIPE_TONE_BAR.amber}`}
+                    style={{ width: `${activeRatio}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
 
-        <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-          <SegmentedTabs
-            layoutId="wf-del-status"
-            value={delStatusFilter}
-            onChange={setDelStatusFilter}
-            options={[
-              { value: '全部', label: '全部', count: effectiveDelegations.length },
-              { value: '生效中', label: '生效中', count: activeCount },
-              {
-                value: '已到期',
-                label: '已到期',
-                count: effectiveDelegations.filter((d) => d.status === '已到期').length,
-              },
-            ]}
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <SearchPillInput
-              value={delKeyword}
-              onChange={setDelKeyword}
-              placeholder="搜索委托人、受托人或流程"
-              widthClass="w-64"
+        <div className="hidden sm:block">
+          <MetricBand cols={3}>
+            <MetricTile
+              label="委托规则总数"
+              value={effectiveDelegations.length}
+              unit="条"
+              icon={<GitPullRequestArrow className="h-3.5 w-3.5" />}
+              tone="brand"
             />
-            <button
-              type="button"
-              onClick={() => void syncRemoteView(false)}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-[#D8E0EB] bg-[#F8FAFC] text-slate-600 transition hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#2356D8]"
-              title="刷新"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={openNewDelegationModal}
-              className="oa-btn-primary h-8 px-3.5 text-xs"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              新增委托
-            </button>
+            <MetricTile
+              label="生效中规则"
+              value={activeCount}
+              unit="条"
+              icon={<FileCheck2 className="h-3.5 w-3.5" />}
+              tone="emerald"
+              active={delStatusFilter === '生效中'}
+              onClick={() => setDelStatusFilter((prev) => (prev === '生效中' ? '全部' : '生效中'))}
+            />
+            <MetricTile
+              label="规则生效占比"
+              value={`${activeRatio}%`}
+              icon={<Clock className="h-3.5 w-3.5" />}
+              tone="amber"
+              progress={activeRatio}
+            />
+          </MetricBand>
+        </div>
+
+        {/* 黄金双行工具条：手机端顶行搜索+刷新+新增，二行横滑状态切换 */}
+        <FilterToolbar>
+          <div className="flex flex-col gap-2 md:hidden">
+            <div className="flex items-center gap-2">
+              <SearchPillInput
+                value={delKeyword}
+                onChange={setDelKeyword}
+                placeholder="搜索委托人、受托人或流程"
+                widthClass="w-full h-9"
+                className="min-w-0 flex-1"
+              />
+              <button
+                type="button"
+                onClick={() => void syncRemoteView(false)}
+                className="oa-btn-refresh h-9 w-9 shrink-0 p-0"
+                title="刷新"
+              >
+                <DuoOrbitRefreshIcon spinning={refreshing} className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={openNewDelegationModal}
+                className="oa-btn-create h-9 shrink-0 text-xs"
+              >
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
+                <span>新增</span>
+              </button>
+            </div>
+            <div className="no-scrollbar -mx-1 overflow-x-auto px-1">
+              <SegmentedTabs
+                layoutId="wf-del-status-mobile"
+                value={delStatusFilter}
+                onChange={setDelStatusFilter}
+                className="!flex-nowrap w-max"
+                options={[
+                  { value: '全部', label: '全部', count: effectiveDelegations.length },
+                  { value: '生效中', label: '生效中', count: activeCount },
+                  {
+                    value: '已到期',
+                    label: '已到期',
+                    count: effectiveDelegations.filter((d) => d.status === '已到期').length,
+                  },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="hidden flex-wrap items-center justify-between gap-2.5 md:flex">
+            <SegmentedTabs
+              layoutId="wf-del-status"
+              value={delStatusFilter}
+              onChange={setDelStatusFilter}
+              options={[
+                { value: '全部', label: '全部', count: effectiveDelegations.length },
+                { value: '生效中', label: '生效中', count: activeCount },
+                {
+                  value: '已到期',
+                  label: '已到期',
+                  count: effectiveDelegations.filter((d) => d.status === '已到期').length,
+                },
+              ]}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <SearchPillInput
+                value={delKeyword}
+                onChange={setDelKeyword}
+                placeholder="搜索委托人、受托人或流程"
+                widthClass="w-52 lg:w-64"
+              />
+              <button
+                type="button"
+                onClick={() => void syncRemoteView(false)}
+                className="oa-btn-refresh h-8 w-8 p-0"
+                title="刷新"
+              >
+                <DuoOrbitRefreshIcon spinning={refreshing} className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={openNewDelegationModal}
+                className="oa-btn-create h-8 text-xs"
+              >
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
+                新增委托
+              </button>
+            </div>
           </div>
         </FilterToolbar>
 
-        <DataTableCard>
+        {/* 手机端委托规则卡片流 */}
+        <div className="space-y-2.5 px-3 py-3 md:hidden">
+          {filteredDelegations.length === 0 ? (
+            <div className="rounded-xl border border-[#DCE4F0] bg-white">
+              <EmptyState
+                title="暂无委托规则"
+                action={
+                  delStatusFilter !== '全部' || delKeyword ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDelStatusFilter('全部');
+                        setDelKeyword('');
+                      }}
+                      className="oa-btn-ghost min-h-[36px] text-xs"
+                    >
+                      清空筛选条件
+                    </button>
+                  ) : undefined
+                }
+              />
+            </div>
+          ) : (
+            filteredDelegations.map((d) => {
+              const emp = ACTIVE_EMPLOYEES.find((e) => e.name === d.delegatee);
+              const scopeTokens = (d.scope || '全部业务流程')
+                .split(/[、,，]/)
+                .map((s) => s.trim())
+                .filter(Boolean);
+              const canDel = user?.isAdmin || d.delegator === currentUserName;
+              return (
+                <div
+                  key={d.id}
+                  className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.045)]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <AvatarChip name={d.delegator} size="sm" />
+                      <span className="text-xs font-semibold text-slate-800">{d.delegator}</span>
+                      <span className="text-xs text-slate-300">→</span>
+                      <AvatarChip name={d.delegatee} size="sm" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-[#1D46B8]">{d.delegatee}</div>
+                        {emp && (
+                          <div className="truncate text-[10.5px] text-slate-400">
+                            {shortDept(emp.dept)} · {emp.title}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <StatusBadge value={delegationStatus(d)} />
+                  </div>
+
+                  <div className="mt-2.5 grid grid-cols-2 gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 text-[11px]">
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-slate-400">委托类型</div>
+                      <div className="mt-0.5 truncate font-semibold text-slate-700">{d.type}</div>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <div className="text-[10px] text-slate-400">委托有效期</div>
+                      <div className="mt-0.5 truncate font-medium tabular-nums text-slate-700">
+                        {d.startDate} ~ {d.endDate}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1">
+                    {scopeTokens.slice(0, 4).map((token) => (
+                      <span
+                        key={token}
+                        className="inline-flex whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600"
+                      >
+                        {token}
+                      </span>
+                    ))}
+                    {scopeTokens.length > 4 && (
+                      <span className="inline-flex whitespace-nowrap rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                        +{scopeTokens.length - 4}
+                      </span>
+                    )}
+                  </div>
+
+                  {canDel && (
+                    <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5">
+                      <span className="text-[11px] tabular-nums text-slate-400">
+                        {d.type === '全权代理委托' ? '覆盖全部业务流程' : `适用 ${scopeTokens.length} 项流程`}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!!rowBusyId}
+                        onClick={() => void handleDeleteDelegation(d.id)}
+                        className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50/75 px-3 text-xs font-semibold text-[#BE123C] transition hover:border-rose-300 hover:bg-rose-100/80 disabled:opacity-50"
+                      >
+                        {rowBusyId === d.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>删除规则</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+          <div className="flex items-center justify-between rounded-xl border border-[#DCE4F0] bg-white px-3.5 py-2.5 text-xs tabular-nums text-slate-500">
+            <span>
+              共 <strong className="font-semibold text-slate-900">{filteredDelegations.length}</strong> 条规则
+            </span>
+            <span>
+              生效中 <strong className="font-semibold text-[#0F8A5F]">{activeCount} 条</strong>
+            </span>
+          </div>
+        </div>
+
+        {/* 平板与桌面端委托规则表（平板至 1279px 隐藏委托类型并叠放有效期，彻底杜绝列挤压与按钮折行） */}
+        <DataTableCard className="hidden md:block">
           <div className="overflow-x-auto">
-            <table className="oa-table min-w-[780px] text-[13px]">
+            <table className="oa-table w-full text-[13px]">
               <thead>
                 <tr>
-                  <th className="pl-5 pr-3 py-2.5">委托人</th>
-                  <th className="px-4 py-2.5">受托人</th>
-                  <th className="px-4 py-2.5">委托类型</th>
-                  <th className="px-4 py-2.5">委托有效期</th>
-                  <th className="px-4 py-2.5">适用流程范围</th>
-                  <th className="px-4 py-2.5">状态</th>
-                  <th className="pl-3 pr-5 py-2.5 text-right">操作</th>
+                  <th className="whitespace-nowrap py-2.5 pl-4 pr-2.5 xl:pl-5">委托人</th>
+                  <th className="min-w-[144px] whitespace-nowrap px-2.5 py-2.5 xl:px-4">受托人</th>
+                  <th className="hidden whitespace-nowrap px-4 py-2.5 xl:table-cell">委托类型</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5 xl:px-4">委托有效期</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5 xl:px-4">适用流程范围</th>
+                  <th className="whitespace-nowrap px-2.5 py-2.5 xl:px-4">状态</th>
+                  <th className="w-[88px] whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right xl:pr-5">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -849,32 +1116,45 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                       .filter(Boolean);
                     return (
                       <tr key={d.id} className="oa-row group">
-                        <td className="pl-5 pr-3 py-3">
+                        <td className="whitespace-nowrap py-3 pl-4 pr-2.5 xl:pl-5">
                           <AvatarChip name={d.delegator} showName />
                         </td>
-                        <td className="px-4 py-3">
-                          <div className="inline-flex items-center gap-2">
+                        <td className="min-w-[144px] px-2.5 py-3 xl:px-4">
+                          <div className="inline-flex min-w-0 items-center gap-2">
                             <AvatarChip name={d.delegatee} />
-                            <div>
-                              <div className="text-xs font-semibold text-[#1D46B8]">{d.delegatee}</div>
+                            <div className="min-w-0">
+                              <div className="whitespace-nowrap text-xs font-semibold text-[#1D46B8]">
+                                {d.delegatee}
+                              </div>
                               {emp && (
-                                <div className="text-[11px] text-slate-400">
+                                <div className="max-w-[150px] truncate text-[11px] text-slate-400">
                                   {shortDept(emp.dept)} · {emp.title}
                                 </div>
                               )}
+                              <div className="whitespace-nowrap text-[10.5px] text-slate-400 xl:hidden">
+                                {d.type}
+                              </div>
                             </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-600">{d.type}</td>
-                        <td className="px-4 py-3 text-xs tabular-nums text-slate-600">
-                          {d.startDate} ~ {d.endDate}
+                        <td className="hidden whitespace-nowrap px-4 py-3 text-xs text-slate-600 xl:table-cell">
+                          {d.type}
                         </td>
-                        <td className="max-w-[280px] px-4 py-3">
+                        <td className="whitespace-nowrap px-2.5 py-3 text-xs tabular-nums text-slate-600 xl:px-4">
+                          <div className="xl:hidden">
+                            <div>{d.startDate}</div>
+                            <div className="text-[11px] text-slate-400">至 {d.endDate}</div>
+                          </div>
+                          <span className="hidden xl:inline">
+                            {d.startDate} ~ {d.endDate}
+                          </span>
+                        </td>
+                        <td className="max-w-[190px] px-2.5 py-3 xl:max-w-[280px] xl:px-4">
                           <div className="flex flex-wrap items-center gap-1">
                             {scopeTokens.slice(0, 3).map((token) => (
                               <span
                                 key={token}
-                                className="inline-flex rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-medium text-slate-600"
+                                className="inline-flex whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-medium text-slate-600"
                               >
                                 {token}
                               </span>
@@ -882,29 +1162,32 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                             {scopeTokens.length > 3 && (
                               <span
                                 title={scopeTokens.slice(3).join('、')}
-                                className="inline-flex rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[11px] font-semibold text-[#1D46B8]"
+                                className="inline-flex whitespace-nowrap rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[11px] font-semibold text-[#1D46B8]"
                               >
                                 +{scopeTokens.length - 3}
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="whitespace-nowrap px-2.5 py-3 xl:px-4">
                           <StatusBadge value={delegationStatus(d)} />
                         </td>
-                        <td className="pl-3 pr-5 py-3 text-right">
-                          {(user?.isAdmin || d.delegator === currentUserName) && <ActionPill
-                            disabled={!!rowBusyId}
-                            variant="danger"
-                            onClick={() => void handleDeleteDelegation(d.id)}
-                          >
-                            {rowBusyId === d.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Trash2 className="h-3 w-3" />
-                            )}
-                            删除
-                          </ActionPill>}
+                        <td className="w-[88px] whitespace-nowrap py-3 pl-2.5 pr-4 text-right xl:pr-5">
+                          {(user?.isAdmin || d.delegator === currentUserName) && (
+                            <button
+                              type="button"
+                              disabled={!!rowBusyId}
+                              onClick={() => void handleDeleteDelegation(d.id)}
+                              className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50/75 px-2.5 text-xs font-semibold text-[#BE123C] transition hover:border-rose-300 hover:bg-rose-100/80 disabled:opacity-50"
+                            >
+                              {rowBusyId === d.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Trash2 className="h-3 w-3 shrink-0" />
+                              )}
+                              <span>删除</span>
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -938,7 +1221,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 type="button"
                 disabled={delSaving}
                 onClick={() => setDelModalOpen(false)}
-                className="oa-btn-ghost text-xs"
+                className="oa-btn-ghost h-9 text-xs sm:h-8"
               >
                 取消
               </button>
@@ -947,7 +1230,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 disabled={delSaving || cycleCheck.hasCycle || !delDelegatee || !delStart || !delEnd ||
                   (delType === '指定模板委托' && !delScopeCodes.length)}
                 onClick={() => void handleCreateDelegation()}
-                className="oa-btn-primary text-xs"
+                className="oa-btn-primary h-9 text-xs sm:h-8"
               >
                 {delSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 保存委托
@@ -1007,17 +1290,41 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
             <div>
               <label className="mb-1.5 block font-medium text-slate-700">委托有效期 *</label>
-              <DatePicker.RangePicker
-                className="w-full"
-                format="YYYY-MM-DD"
-                placeholder={['开始日期', '结束日期']}
-                value={delDateRange}
-                onChange={(dates, dateStrings) => {
-                  setDelDateRange(dates);
-                  setDelStart(dateStrings[0] || '');
-                  setDelEnd(dateStrings[1] || '');
-                }}
-              />
+              {isMobile ? (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <span className="mb-1 block text-[10.5px] text-slate-400">开始日期</span>
+                    <input
+                      type="date"
+                      value={delStart}
+                      onChange={(e) => setDelStart(e.target.value)}
+                      className="oa-input h-9 text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <span className="mb-1 block text-[10.5px] text-slate-400">结束日期</span>
+                    <input
+                      type="date"
+                      min={delStart || undefined}
+                      value={delEnd}
+                      onChange={(e) => setDelEnd(e.target.value)}
+                      className="oa-input h-9 text-xs tabular-nums"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <DatePicker.RangePicker
+                  className="w-full"
+                  format="YYYY-MM-DD"
+                  placeholder={['开始日期', '结束日期']}
+                  value={delDateRange}
+                  onChange={(dates, dateStrings) => {
+                    setDelDateRange(dates);
+                    setDelStart(dateStrings[0] || '');
+                    setDelEnd(dateStrings[1] || '');
+                  }}
+                />
+              )}
             </div>
 
             <div>
@@ -1074,57 +1381,386 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     subFilter !== '全部' || keyword.trim() || filterTemplate || filterInitiator
   );
 
+  const thirdMetric = (() => {
+    if (mode === 'todo') {
+      return {
+        label: '超期提醒单据',
+        value: summary.overdueCount,
+        unit: '项' as string | undefined,
+        badge: summary.overdueCount > 0 ? '优先处理' : '全部正常',
+        tone: (summary.overdueCount > 0 ? 'rose' : 'emerald') as 'rose' | 'emerald' | 'brand',
+        progress: overdueRatio,
+        clickable: summary.overdueCount > 0,
+      };
+    }
+    if (mode === 'finished') {
+      const passPct = filteredTasks.length
+        ? Math.round((summary.doneCount / filteredTasks.length) * 100)
+        : 0;
+      return {
+        label: '审批通过率',
+        value: `${passPct}%`,
+        unit: undefined,
+        badge: undefined,
+        tone: 'emerald' as const,
+        progress: passPct,
+        clickable: false,
+      };
+    }
+    if (mode === 'mine' || mode === 'query-instance') {
+      const pct = filteredTasks.length
+        ? Math.round((summary.runningCount / filteredTasks.length) * 100)
+        : 0;
+      return {
+        label: mode === 'mine' ? '审批进行中' : '进行中实例',
+        value: summary.runningCount,
+        unit: '条' as string | undefined,
+        badge: undefined,
+        tone: 'brand' as const,
+        progress: pct,
+        clickable: false,
+      };
+    }
+    if (mode === 'query-task') {
+      const pct = filteredTasks.length
+        ? Math.round((summary.activeTaskCount / filteredTasks.length) * 100)
+        : 0;
+      return {
+        label: '待处理任务',
+        value: summary.activeTaskCount,
+        unit: '项' as string | undefined,
+        badge: undefined,
+        tone: 'brand' as const,
+        progress: pct,
+        clickable: false,
+      };
+    }
+    const pct = filteredTasks.length
+      ? Math.round((summary.amountTaskCount / filteredTasks.length) * 100)
+      : 0;
+    return {
+      label: mode === 'unread' ? '含金额待阅' : '含金额已阅',
+      value: summary.amountTaskCount,
+      unit: '笔' as string | undefined,
+      badge: undefined,
+      tone: 'brand' as const,
+      progress: pct,
+      clickable: false,
+    };
+  })();
+
+  const showMobileThirdMetric = mode === 'todo' || hasActiveFilters;
+
   return (
     <PageShell>
-      {/* 流程概览指标带 */}
-      <MetricBand cols={3}>
-        <MetricTile
-          label={KPI_COUNT_LABEL[mode]}
-          value={filteredTasks.length}
-          unit={`共 ${baseTasks.length} 条`}
-          icon={<GitPullRequestArrow className="h-3.5 w-3.5" />}
-          tone="brand"
-        />
-        <MetricTile
-          label={showAmountMetric ? '涉及审批金额' : '已办结 / 通过'}
-          value={showAmountMetric ? amountMetric.value : summary.doneCount}
-          unit={showAmountMetric ? amountMetric.unit : '条'}
-          icon={<Wallet className="h-3.5 w-3.5" />}
-          tone="emerald"
-          highlight
-        />
-        <MetricTile
-          label={mode === 'todo' ? '超期提醒单据' : '筛选覆盖占比'}
-          value={
-            mode === 'todo'
-              ? summary.overdueCount
-              : `${baseTasks.length ? Math.round((filteredTasks.length / baseTasks.length) * 100) : 0}%`
-          }
-          unit={mode === 'todo' ? '项需优先处理' : undefined}
-          icon={mode === 'todo' ? <AlertTriangle className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
-          tone={mode === 'todo' ? (summary.overdueCount > 0 ? 'rose' : 'emerald') : 'brand'}
-          progress={
-            mode === 'todo'
-              ? overdueRatio
-              : baseTasks.length
-              ? Math.round((filteredTasks.length / baseTasks.length) * 100)
-              : 0
-          }
-          onClick={
-            mode === 'todo' && summary.overdueCount > 0
-              ? () => {
-                  setSubFilter((prev) => (prev === '已超时' ? '全部' : '已超时'));
-                  setPage(1);
-                }
-              : undefined
-          }
-        />
-      </MetricBand>
+      {/* 手机端紧凑 2 列 KPI（仅待办超期或筛选激活时展示第 3 通栏条，绝无冗余占位） */}
+      <div className="px-3 pb-1.5 pt-2.5 sm:hidden">
+        <div className="overflow-hidden rounded-xl border border-[#D8E1EE] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+          <div className="-ml-px -mt-px grid grid-cols-2">
+            {/* KPI 1：条数 */}
+            <div
+              role={subFilter !== '全部' ? 'button' : undefined}
+              onClick={
+                subFilter !== '全部'
+                  ? () => {
+                      setSubFilter('全部');
+                      setPage(1);
+                    }
+                  : undefined
+              }
+              className="min-w-0 border-l border-t border-[#E8EEF5] px-3 py-2.5"
+            >
+              <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-slate-500">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${STRIPE_TONE_CHIP.brand}`}>
+                    <GitPullRequestArrow className="h-3 w-3" />
+                  </span>
+                  <span className="truncate">{KPI_COUNT_LABEL[mode]}</span>
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-baseline justify-between gap-1 tabular-nums">
+                <div className="flex min-w-0 items-baseline gap-1">
+                  <span className="text-[19px] font-semibold leading-none text-slate-900">
+                    <FormattedMetricValue value={filteredTasks.length} />
+                  </span>
+                  <span className="text-[11px] text-slate-400">条</span>
+                </div>
+                {filteredTasks.length !== baseTasks.length && (
+                  <span className="shrink-0 text-[10.5px] text-slate-400">/{baseTasks.length}</span>
+                )}
+              </div>
+            </div>
 
-      {/* 单行筛选与主行动工具条 */}
+            {/* KPI 2：金额或已办结 */}
+            <div className="min-w-0 border-l border-t border-[#E8EEF5] px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${STRIPE_TONE_CHIP.emerald}`}>
+                  <Wallet className="h-3 w-3" />
+                </span>
+                <span className="truncate">{showAmountMetric ? '涉及审批金额' : '已办结 / 通过'}</span>
+              </div>
+              <div className="mt-1.5 flex min-w-0 items-baseline gap-1 tabular-nums">
+                <span className="truncate text-[19px] font-semibold leading-none text-slate-900">
+                  <FormattedMetricValue value={showAmountMetric ? amountMetric.value : summary.doneCount} />
+                </span>
+                <span className="shrink-0 text-[11px] text-slate-400">
+                  {showAmountMetric ? amountMetric.unit : '条'}
+                </span>
+              </div>
+            </div>
+
+            {/* KPI 3：仅待办超期预警或筛选激活时展示，纯商务蓝铂实色进度轨 */}
+            {showMobileThirdMetric && (
+              <div
+                role={mode === 'todo' && summary.overdueCount > 0 ? 'button' : undefined}
+                onClick={
+                  mode === 'todo' && summary.overdueCount > 0
+                    ? () => {
+                        setSubFilter((prev) => (prev === '已超时' ? '全部' : '已超时'));
+                        setPage(1);
+                      }
+                    : undefined
+                }
+                className={`relative col-span-2 flex items-center justify-between gap-2 border-l border-t border-[#E8EEF5] px-3 py-2 transition ${
+                  mode === 'todo' && subFilter === '已超时'
+                    ? 'bg-rose-50/75'
+                    : mode === 'todo' && summary.overdueCount > 0
+                    ? 'cursor-pointer active:bg-rose-50/40'
+                    : ''
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium text-slate-600">
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${
+                      mode === 'todo'
+                        ? summary.overdueCount > 0
+                          ? STRIPE_TONE_CHIP.rose
+                          : STRIPE_TONE_CHIP.emerald
+                        : STRIPE_TONE_CHIP.brand
+                    }`}
+                  >
+                    {mode === 'todo' ? (
+                      <AlertTriangle className="h-3 w-3" />
+                    ) : (
+                      <Clock className="h-3 w-3" />
+                    )}
+                  </span>
+                  <span className="truncate">
+                    {mode === 'todo' ? '超期提醒单据' : `已筛选 ${filteredTasks.length} / ${baseTasks.length} 条`}
+                  </span>
+                  {mode === 'todo' && (
+                    <span
+                      className={`shrink-0 rounded-[5px] px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
+                        summary.overdueCount > 0 ? STRIPE_TONE_CHIP.rose : STRIPE_TONE_CHIP.emerald
+                      }`}
+                    >
+                      {summary.overdueCount > 0 ? '优先处理' : '全部正常'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-baseline gap-1 tabular-nums">
+                  {mode === 'todo' ? (
+                    <>
+                      <span
+                        className={`text-[15px] font-bold leading-none ${
+                          summary.overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'
+                        }`}
+                      >
+                        {summary.overdueCount}
+                      </span>
+                      <span className="text-[11px] text-slate-400">项</span>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubFilter('全部');
+                        setKeyword('');
+                        setFilterTemplate('');
+                        setFilterInitiator('');
+                        setPage(1);
+                      }}
+                      className="text-[11.5px] font-semibold text-[#2356D8]"
+                    >
+                      重置
+                    </button>
+                  )}
+                </div>
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-[#EDF2F7]">
+                  <div
+                    className={`h-full transition-[width] duration-500 ${
+                      mode === 'todo'
+                        ? summary.overdueCount > 0
+                          ? 'bg-[#DC2626]'
+                          : 'bg-[#0F8A5F]'
+                        : 'bg-[#2356D8]'
+                    }`}
+                    style={{
+                      width: `${
+                        mode === 'todo'
+                          ? overdueRatio
+                          : baseTasks.length
+                          ? Math.round((filteredTasks.length / baseTasks.length) * 100)
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 平板与桌面端：标准 3 列业务指标带 */}
+      <div className="hidden sm:block">
+        <MetricBand cols={3}>
+          <MetricTile
+            label={KPI_COUNT_LABEL[mode]}
+            value={filteredTasks.length}
+            unit="条"
+            badge={selectedIds.length > 0 ? `已选 ${selectedIds.length} 条` : undefined}
+            meta={
+              filteredTasks.length !== baseTasks.length
+                ? `全量 ${baseTasks.length} 条`
+                : undefined
+            }
+            icon={<GitPullRequestArrow className="h-3.5 w-3.5" />}
+            tone="brand"
+            onClick={
+              subFilter !== '全部'
+                ? () => {
+                    setSubFilter('全部');
+                    setPage(1);
+                  }
+                : undefined
+            }
+          />
+          <MetricTile
+            label={showAmountMetric ? '涉及审批金额' : '已办结 / 通过'}
+            value={showAmountMetric ? amountMetric.value : summary.doneCount}
+            unit={showAmountMetric ? amountMetric.unit : '条'}
+            badge={
+              showAmountMetric && summary.selectedAmount > 0
+                ? `已选 ${formatWorkflowAmountMetric(summary.selectedAmount).value}${formatWorkflowAmountMetric(summary.selectedAmount).unit}`
+                : undefined
+            }
+            meta={
+              showAmountMetric && summary.amountTaskCount > 0
+                ? `含金额 ${summary.amountTaskCount} 笔`
+                : undefined
+            }
+            icon={<Wallet className="h-3.5 w-3.5" />}
+            tone="emerald"
+          />
+          <MetricTile
+            label={thirdMetric.label}
+            value={thirdMetric.value}
+            unit={thirdMetric.unit}
+            badge={thirdMetric.badge}
+            icon={mode === 'todo' ? <AlertTriangle className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
+            tone={thirdMetric.tone}
+            highlight={mode === 'todo' && summary.overdueCount > 0}
+            active={mode === 'todo' && subFilter === '已超时'}
+            progress={thirdMetric.progress}
+            onClick={
+              thirdMetric.clickable
+                ? () => {
+                    setSubFilter((prev) => (prev === '已超时' ? '全部' : '已超时'));
+                    setPage(1);
+                  }
+                : undefined
+            }
+          />
+        </MetricBand>
+      </div>
+
+      {/* 黄金双行筛选与主行动工具条 */}
       <FilterToolbar className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* 手机端黄金双行法则：首行搜索+筛选+发起（无子标签视图零冗余二行）；有子标签视图二行带柔边淡出横滑 */}
+        <div className="flex flex-col gap-2 md:hidden">
+          <div className="flex items-center gap-2">
+            <SearchPillInput
+              value={keyword}
+              onChange={(v) => {
+                setKeyword(v);
+                setPage(1);
+              }}
+              placeholder="搜索标题或单号"
+              widthClass="w-full h-9"
+              className="min-w-0 flex-1"
+            />
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className={`oa-btn-filter h-9 shrink-0 px-2.5 text-xs ${
+                showAdvanced || activeAdvancedCount > 0 ? 'is-on' : ''
+              }`}
+            >
+              <DuoSlidersIcon className="h-3.5 w-3.5" />
+              <span>筛选</span>
+              {activeAdvancedCount > 0 && (
+                <span className="oa-filter-cnt">{activeAdvancedCount}</span>
+              )}
+            </button>
+            {tabOptions.length === 0 && (
+              <button
+                type="button"
+                onClick={() => void syncRemoteView(false)}
+                className="oa-btn-refresh h-9 w-9 shrink-0 p-0"
+                title="刷新"
+              >
+                <DuoOrbitRefreshIcon spinning={refreshing} className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate('/workflow-center/start-workflow')}
+              className="oa-btn-create h-9 shrink-0 text-xs"
+            >
+              <span className="oa-btn-orb">
+                <DuoPlusStarIcon className="h-3 w-3" />
+              </span>
+              <span className="min-[410px]:hidden">发起</span>
+              <span className="hidden min-[410px]:inline">发起流程</span>
+            </button>
+          </div>
+
+          {tabOptions.length > 0 && (
+            <div className="flex items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <div className="no-scrollbar -mx-1 overflow-x-auto px-1 pr-7">
+                  <SegmentedTabs
+                    layoutId={`wf-subtab-mobile-${mode}`}
+                    value={subFilter}
+                    onChange={(v) => {
+                      setSubFilter(v);
+                      setPage(1);
+                    }}
+                    className="!flex-nowrap w-max"
+                    options={tabOptions}
+                  />
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white via-white/85 to-transparent"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => void syncRemoteView(false)}
+                className="oa-btn-refresh h-8 w-8 shrink-0 p-0"
+                title="刷新"
+              >
+                <DuoOrbitRefreshIcon spinning={refreshing} className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 平板与桌面端均衡工具条（右组不折行原子换排，绝不出现阶梯式散落按钮） */}
+        <div className="hidden flex-wrap items-center justify-between gap-2.5 md:flex">
+          <div className="no-scrollbar flex max-w-full shrink-0 items-center gap-2 overflow-x-auto">
             {tabOptions.length > 0 ? (
               <SegmentedTabs
                 layoutId={`wf-subtab-${mode}`}
@@ -1133,41 +1769,39 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                   setSubFilter(v);
                   setPage(1);
                 }}
+                className="!flex-nowrap w-max"
                 options={tabOptions}
               />
             ) : (
-              <span className="text-xs font-medium tabular-nums text-slate-500">
-                共 {filteredTasks.length} 条{VIEW_TITLE[mode]}
+              <span className="whitespace-nowrap text-xs font-medium tabular-nums text-slate-500">
+                共 {filteredTasks.length} 条
               </span>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="ml-auto flex min-w-[395px] flex-1 flex-nowrap items-center justify-end gap-2 xl:min-w-0 xl:flex-none">
             <SearchPillInput
               value={keyword}
               onChange={(v) => {
                 setKeyword(v);
                 setPage(1);
               }}
-              placeholder="搜索标题、单号、客户或发起人"
-              widthClass="w-64 sm:w-72"
+              placeholder="搜索标题、单号或客户"
+              widthClass="w-full xl:w-64"
+              className="min-w-[160px] max-w-[260px] flex-1 xl:flex-none"
             />
-            <DensityToggle value={density} onChange={setDensity} />
+            <DensityToggle value={density} onChange={setDensity} className="hidden shrink-0 xl:inline-flex" />
             <button
               type="button"
               onClick={() => setShowAdvanced((v) => !v)}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${
-                showAdvanced || activeAdvancedCount > 0
-                  ? 'border-[#2356D8] bg-[#2356D8] text-white shadow-sm'
-                  : 'border-[#D8E0EB] bg-[#F8FAFC] text-slate-700 hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
+              className={`oa-btn-filter h-8 shrink-0 px-3 text-xs ${
+                showAdvanced || activeAdvancedCount > 0 ? 'is-on' : ''
               }`}
             >
-              <Filter className="h-3 w-3" />
-              筛选
+              <DuoSlidersIcon className="h-3.5 w-3.5" />
+              <span>筛选</span>
               {activeAdvancedCount > 0 && (
-                <span className="rounded-full bg-white/20 px-1.5 text-[10.5px] font-semibold tabular-nums">
-                  {activeAdvancedCount}
-                </span>
+                <span className="oa-filter-cnt">{activeAdvancedCount}</span>
               )}
             </button>
             {mode === 'unread' && filteredTasks.length > 0 && selectedIds.length === 0 && (
@@ -1175,12 +1809,12 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 type="button"
                 disabled={batchBusy !== null}
                 onClick={() => void handleBatchRead(filteredTasks.map((t) => t.id))}
-                className="oa-btn-ghost h-8 text-xs"
+                className="oa-btn-approve h-8 shrink-0 px-3 text-xs"
               >
                 {batchBusy === 'read' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <CheckCheck className="h-3.5 w-3.5" />
+                  <DuoApproveSealIcon className="h-3.5 w-3.5" />
                 )}
                 全部已阅
               </button>
@@ -1188,17 +1822,19 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             <button
               type="button"
               onClick={() => void syncRemoteView(false)}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-[#D8E0EB] bg-[#F8FAFC] text-slate-600 transition hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+              className="oa-btn-refresh shrink-0"
               title="刷新"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <DuoOrbitRefreshIcon spinning={refreshing} className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={() => navigate('/workflow-center/start-workflow')}
-              className="oa-btn-primary h-8 px-3.5 text-xs"
+              className="oa-btn-create h-8 shrink-0 text-xs"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <span className="oa-btn-orb">
+                <DuoPlusStarIcon className="h-3 w-3" />
+              </span>
               发起流程
             </button>
           </div>
@@ -1299,14 +1935,459 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
         )}
       </AnimatePresence>
 
-      {/* 主审批表格浮卡 */}
-      <DataTableCard>
+      {/* 手机端（<768px）：掌上审批动作卡流（整卡点开抽屉 + 右下角高触控商务蓝铂动作键） */}
+      <div className="space-y-2 px-3 py-2.5 md:hidden">
+        {showSelectionCol && pagedTasks.length > 0 && (
+          <div className="flex items-center justify-between gap-2 px-0.5 text-xs text-slate-500">
+            <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={pagedTasks.length > 0 && pagedTasks.every((t) => selectedIds.includes(t.id))}
+                onChange={() => {
+                  const pageIds = pagedTasks.map((t) => t.id);
+                  const allOnPage = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
+                  setSelectedIds((prev) =>
+                    allOnPage
+                      ? prev.filter((id) => !pageIds.includes(id))
+                      : Array.from(new Set([...prev, ...pageIds]))
+                  );
+                }}
+                className="h-4 w-4 rounded border-[#CBD5E1]"
+              />
+              <span className="font-medium text-slate-600">全选本页</span>
+            </label>
+            <div className="flex items-center gap-2">
+              {mode === 'unread' && filteredTasks.length > 0 && selectedIds.length === 0 ? (
+                <button
+                  type="button"
+                  disabled={batchBusy !== null}
+                  onClick={() => void handleBatchRead(filteredTasks.map((t) => t.id))}
+                  className="oa-btn-approve h-9 px-3 text-xs"
+                >
+                  {batchBusy === 'read' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCheck className="h-3.5 w-3.5" />
+                  )}
+                  全部已阅
+                </button>
+              ) : (
+                <span className="tabular-nums text-[11.5px] text-slate-400">
+                  {selectedIds.length > 0
+                    ? `已选 ${selectedIds.length} 条`
+                    : `第 ${safePage}/${totalPages} 页 · 共 ${filteredTasks.length} 条`}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {pagedTasks.length === 0 ? (
+          <div className="rounded-xl border border-[#DCE4F0] bg-white">
+            <EmptyState
+              icon={<FileCheck2 className="h-5 w-5" />}
+              title={hasActiveFilters ? '暂无匹配流程' : EMPTY_LIST_TITLE[mode]}
+              action={
+                hasActiveFilters ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubFilter('全部');
+                      setKeyword('');
+                      setFilterTemplate('');
+                      setFilterInitiator('');
+                      setPage(1);
+                    }}
+                    className="oa-btn-ghost min-h-[36px] text-xs"
+                  >
+                    清空筛选条件
+                  </button>
+                ) : undefined
+              }
+            />
+          </div>
+        ) : (
+          pagedTasks.map((task) => {
+            const highlightOverdue = mode === 'todo' && task.isOverdue;
+            const selected = selectedIds.includes(task.id);
+            const cleanTitle = task.title.replace(/POC(?:\s+POC)+/gi, 'POC');
+            const isMineRunning = mode === 'mine' && task.workflowStatus === '进行中';
+
+            return (
+              <div
+                key={task.id}
+                onClick={() => openTaskDetail(task)}
+                className={`relative overflow-hidden rounded-xl border bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.045)] transition active:scale-[0.992] ${
+                  selected
+                    ? 'border-[#2356D8] ring-1 ring-[#C7D8FE]'
+                    : highlightOverdue
+                    ? 'border-rose-200/90'
+                    : 'border-[#DCE4F0]'
+                }`}
+              >
+                {highlightOverdue && (
+                  <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-[#DC2626]" />
+                )}
+
+                {/* 顶行：勾选 + 流程标题 + 紧急/SLA/状态徽标 */}
+                <div className="flex items-start gap-2.5">
+                  {showSelectionCol && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="-ml-1 -mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        aria-label={`选择 ${cleanTitle}`}
+                        onChange={() =>
+                          setSelectedIds((prev) =>
+                            prev.includes(task.id)
+                              ? prev.filter((id) => id !== task.id)
+                              : [...prev, task.id]
+                          )
+                        }
+                        className="h-4 w-4 rounded border-[#CBD5E1]"
+                      />
+                    </div>
+                  )}
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="line-clamp-2 min-w-0 flex-1 text-[13.5px] font-semibold leading-snug text-slate-900 [text-wrap:balance]">
+                        {cleanTitle}
+                      </h3>
+                      <div className="shrink-0">
+                        {mode === 'finished' ? (
+                          <StatusBadge value={task.result} />
+                        ) : mode === 'mine' || mode === 'query-instance' ? (
+                          <StatusBadge value={task.workflowStatus} />
+                        ) : mode === 'query-task' ? (
+                          <StatusBadge value={task.taskState} />
+                        ) : task.isOverdue ? (
+                          <SlaBadge tone="overdue" label="已超时" compact />
+                        ) : (
+                          <SlaBadge tone="normal" label="办理中" compact />
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 次行：模板标签 + 完整单据编号（无悬浮遮字） + 转办标记 */}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="rounded bg-[#F3F6FA] px-1.5 py-0.5 font-medium text-slate-600">
+                        {task.templateName}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigator.clipboard?.writeText(task.docNo).catch(() => {});
+                          pushToast(`已复制 ${task.docNo}`, 'info');
+                        }}
+                        className="inline-flex shrink-0 items-center whitespace-nowrap rounded-[6px] border border-[#DCE3EE] bg-[#FAFBFD] px-1.5 py-[2px] font-mono text-[11px] font-medium tabular-nums text-slate-600 active:border-[#93B4FD] active:bg-[#EEF3FF] active:text-[#1D46B8]"
+                      >
+                        {task.docNo}
+                      </button>
+                      {mode === 'todo' && task.source === '系统转办' && (
+                        <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                          转办
+                        </span>
+                      )}
+                      {mode === 'query-task' && task.isOverdue && task.taskState !== '已完成' && (
+                        <SlaBadge tone="overdue" label="已超时" compact />
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 中区：2 格核心数据微条（节点/来源 + 核心金额/时效） */}
+                <div className="mt-2.5 rounded-lg bg-[#F8FAFC] px-2.5 py-2">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-slate-400">
+                        {mode === 'unread' || mode === 'read' ? '来源' : '当前节点'}
+                      </div>
+                      <div className="mt-0.5 truncate text-xs font-semibold text-slate-800">
+                        {mode === 'unread' || mode === 'read' ? task.source || '传阅' : task.currentNode}
+                      </div>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      {task.summaryAmount !== undefined ? (
+                        <>
+                          <div className="text-[10px] text-slate-400">涉及金额</div>
+                          <div className="mt-0.5">
+                            <AmountCell value={task.summaryAmount} tone="brand" className="text-[13px]" />
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-[10px] text-slate-400">停留时长</div>
+                          <div
+                            className={`mt-0.5 truncate text-xs font-semibold tabular-nums ${
+                              task.isOverdue ? 'text-[#DC2626]' : 'text-slate-700'
+                            }`}
+                          >
+                            {task.stayDuration}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {(task.customerName ||
+                    (task.summaryAmount !== undefined && (mode === 'todo' || task.isOverdue))) && (
+                    <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-[#E8EEF5] pt-1.5 text-[10.5px] tabular-nums">
+                      <span className="min-w-0 truncate text-slate-500">
+                        {task.customerName || `${task.initiatorOrg}`}
+                      </span>
+                      {(mode === 'todo' || task.isOverdue) && (
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 font-medium ${
+                            task.isOverdue ? 'text-[#DC2626]' : 'text-slate-500'
+                          }`}
+                        >
+                          <Clock className="h-3 w-3" />
+                          {task.stayDuration}
+                          {task.dueDate && task.dueDate !== '-' ? ` · 止 ${task.dueDate.slice(5, 10)}` : ''}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 底行：左侧发起人头像 + 右下角主次分明商务蓝铂高触控动作键 */}
+                <div
+                  className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <AvatarChip name={task.initiator} size="sm" />
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium text-slate-900">{task.initiator}</div>
+                      {!isMineRunning && (
+                        <div className="truncate text-[10.5px] text-slate-400">{task.initiatorOrg}</div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {isMineRunning && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={!!rowBusyId}
+                          onClick={() => void handleUrge(task.id)}
+                          className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 text-xs font-semibold text-[#B45309] transition active:bg-amber-100/80 disabled:opacity-50"
+                        >
+                          <BellRing className="h-3.5 w-3.5 shrink-0" />
+                          <span>催办</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!!rowBusyId}
+                          onClick={() => void handleWithdraw(task.id)}
+                          className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 text-xs font-semibold text-[#BE123C] transition active:bg-rose-100/80 disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                          <span>撤回</span>
+                        </button>
+                      </>
+                    )}
+                    {mode === 'unread' && (
+                      <button
+                        type="button"
+                        disabled={batchBusy !== null}
+                        onClick={() => void handleBatchRead([task.id])}
+                        className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-3 text-xs font-semibold text-[#1D46B8] transition active:bg-[#DCE7FE] disabled:opacity-50"
+                      >
+                        <CheckCheck className="h-3.5 w-3.5 shrink-0" />
+                        <span>已阅</span>
+                      </button>
+                    )}
+                    {mode === 'todo' ? (
+                      <ActionPill
+                        variant="approve"
+                        className="!min-h-[36px] !px-3.5 !text-xs"
+                        onClick={() => openTaskDetail(task)}
+                      >
+                        审批
+                      </ActionPill>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openTaskDetail(task)}
+                        className={`inline-flex min-h-[36px] items-center gap-0.5 whitespace-nowrap rounded-lg border border-[#DCE4F0] bg-white text-xs font-semibold text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition active:border-[#93B4FD] active:bg-[#F5F8FF] active:text-[#1D46B8] ${
+                          isMineRunning ? 'px-2.5' : 'px-3'
+                        }`}
+                      >
+                        <span>查看</span>
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+
+        {/* 手机端批量勾选浮条 */}
+        <AnimatePresence initial={false}>
+          {showSelectionCol && selectedIds.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="rounded-xl border border-[#C7D8FE] bg-[#EEF3FF] p-3 text-xs shadow-[0_6px_20px_-6px_rgba(35,86,216,0.22)]"
+            >
+              <div className="flex items-center justify-between gap-2 tabular-nums">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-[#1D46B8]">已选 {selectedIds.length} 项</span>
+                  {summary.selectedAmount > 0 && (
+                    <span className="font-semibold text-[#2356D8]">
+                      ¥
+                      {(Math.round(summary.selectedAmount * 100) / 100).toLocaleString('zh-CN', {
+                        maximumFractionDigits: 2,
+                      })}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedIds([]);
+                    setBatchTransferOpen(false);
+                  }}
+                  className="text-slate-500 hover:text-slate-800"
+                >
+                  取消选择
+                </button>
+              </div>
+
+              {mode === 'todo' && canBatchApprove && batchTransferOpen && (
+                <div className="mt-2.5 flex flex-col gap-2">
+                  <Select
+                    size="middle"
+                    showSearch
+                    className="w-full"
+                    value={batchTransferTo}
+                    onChange={(val) => setBatchTransferTo(val)}
+                    placeholder="选择转办接收人"
+                    optionFilterProp="searchText"
+                    options={employeeOptions}
+                    optionRender={(oriOption) => {
+                      const data = oriOption.data as (typeof employeeOptions)[number];
+                      return (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-slate-900">{data.label}</span>
+                          <span className="text-[10.5px] text-slate-400">
+                            {data.dept} · {data.title}
+                          </span>
+                        </div>
+                      );
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={batchBusy !== null || !batchTransferTo}
+                    onClick={() => void handleBatchTransfer()}
+                    className="oa-btn-primary h-9 w-full text-xs"
+                  >
+                    {batchBusy === 'transfer' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    确认批量转办
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-2.5 flex items-center gap-2">
+                {mode === 'todo' && canBatchApprove && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={batchBusy !== null}
+                      onClick={() => setBatchTransferOpen((v) => !v)}
+                      className="oa-btn-transfer h-9 flex-1 text-xs"
+                    >
+                      <DuoPaperJetIcon className="h-3.5 w-3.5" />
+                      {batchTransferOpen ? '收起转办' : '批量转办'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchBusy !== null}
+                      onClick={() => void handleBatchApprove()}
+                      className="oa-btn-approve h-9 flex-[1.3] text-xs"
+                    >
+                      {batchBusy === 'approve' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <DuoApproveSealIcon className="h-3.5 w-3.5" />
+                      )}
+                      批量同意 ({selectedIds.length})
+                    </button>
+                  </>
+                )}
+                {mode === 'unread' && (
+                  <button
+                    type="button"
+                    disabled={batchBusy !== null}
+                    onClick={() => void handleBatchRead(selectedIds)}
+                    className="oa-btn-primary h-9 w-full text-xs"
+                  >
+                    {batchBusy === 'read' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCheck className="h-3.5 w-3.5" />
+                    )}
+                    批量标记已阅 ({selectedIds.length})
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* 手机端精简分页器 */}
+        {filteredTasks.length > 0 && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#DCE4F0] bg-white px-3.5 py-2.5 text-xs tabular-nums text-slate-500">
+            <span>
+              共 <strong className="font-semibold text-slate-900">{filteredTasks.length}</strong> 条
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="oa-btn-ghost h-9 w-9 !rounded-lg !p-0"
+                aria-label="上一页"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="inline-flex h-9 min-w-[54px] items-center justify-center rounded-lg border border-[#DDE5F0] bg-[#FAFBFD] px-2 font-semibold text-slate-700">
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="oa-btn-ghost h-9 w-9 !rounded-lg !p-0"
+                aria-label="下一页"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 平板与桌面端（>=768px）：侧栏感知优先级列分层（768/1024 零横向溢断，1440 完整 8 列零右缘裁切） */}
+      <DataTableCard className="hidden md:block">
         <div className="overflow-x-auto">
-          <table className="oa-table min-w-[900px] text-[13px]">
+          <table className="oa-table w-full text-[13px]">
             <thead>
               <tr>
                 {showSelectionCol && (
-                  <th className="w-10 pl-5 pr-2 py-2.5">
+                  <th className="w-9 py-2.5 pl-4 pr-1.5 xl:pl-4">
                     <input
                       type="checkbox"
                       checked={pagedTasks.length > 0 && pagedTasks.every((t) => selectedIds.includes(t.id))}
@@ -1328,26 +2409,30 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                   sortKey="amount"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className={showSelectionCol ? 'px-3' : 'pl-5 pr-3'}
+                  className={showSelectionCol ? 'px-2.5' : 'pl-4 pr-2.5 xl:pl-5'}
                 />
                 <SortableTh
                   label="模板"
                   sortKey="templateName"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="hidden px-2.5 xl:table-cell"
                 />
                 <SortableTh
                   label="单据号"
                   sortKey="docNo"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="hidden px-2.5 xl:table-cell"
                 />
-                <th className="whitespace-nowrap px-3 py-2.5">
+                <th
+                  className={`whitespace-nowrap px-2.5 py-2.5 ${
+                    mode === 'unread' || mode === 'read' ? 'hidden xl:table-cell' : ''
+                  }`}
+                >
                   {mode === 'unread' || mode === 'read' ? '来源' : '当前节点'}
                 </th>
-                <th className="whitespace-nowrap px-3 py-2.5">
+                <th className="whitespace-nowrap px-2.5 py-2.5">
                   {mode === 'finished' ? '结果' : '时效 / 状态'}
                 </th>
                 <SortableTh
@@ -1355,9 +2440,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                   sortKey="initiator"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="hidden px-2.5 xl:table-cell"
                 />
-                <th className="whitespace-nowrap pl-3 pr-5 py-2.5 text-right">操作</th>
+                <th className="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right xl:pr-5">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -1390,7 +2475,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                       }`}
                     >
                       {showSelectionCol && (
-                        <td className={`pl-5 pr-2 ${cellPy}`} onClick={(e) => e.stopPropagation()}>
+                        <td className={`w-9 py-2 pl-4 pr-1.5 ${cellPy}`} onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
                             checked={selected}
@@ -1405,100 +2490,112 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                           />
                         </td>
                       )}
-                      <td className={`max-w-[340px] ${showSelectionCol ? 'px-3' : 'pl-5 pr-3'} ${cellPy}`}>
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                            {task.title.replace(/POC(?:\s+POC)+/gi, 'POC')}
-                          </span>
-                          {mode === 'todo' && task.source === '系统转办' && (
-                            <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
-                              转办
+                      <td className={`${showSelectionCol ? 'px-2.5' : 'pl-4 pr-2.5 xl:pl-5'} ${cellPy}`}>
+                        <div className="max-w-[195px] lg:max-w-[255px] xl:max-w-[250px] 2xl:max-w-[330px]">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                              {task.title.replace(/POC(?:\s+POC)+/gi, 'POC')}
                             </span>
-                          )}
-                        </div>
-                        {(task.summaryAmount !== undefined || task.customerName) && (
-                          <div className="mt-0.5 flex items-center gap-2 text-[11px]">
-                            {task.summaryAmount !== undefined && (
-                              <AmountCell value={task.summaryAmount} tone="brand" />
-                            )}
-                            {task.customerName && (
-                              <span className="truncate text-slate-400">{task.customerName}</span>
+                            {mode === 'todo' && task.source === '系统转办' && (
+                              <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                                转办
+                              </span>
                             )}
                           </div>
-                        )}
+                          <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden text-[11px]">
+                            {task.summaryAmount !== undefined && (
+                              <AmountCell value={task.summaryAmount} tone="brand" className="shrink-0" />
+                            )}
+                            <span className="shrink-0 rounded bg-[#F3F6FA] px-1.5 py-px text-[10.5px] font-medium text-slate-500 xl:hidden">
+                              {task.templateName}
+                            </span>
+                            {mode !== 'mine' && (
+                              <span className="shrink-0 text-[10.5px] text-slate-500 xl:hidden">
+                                · {task.initiator}
+                              </span>
+                            )}
+                            <span className="min-w-0 truncate font-mono text-[10.5px] text-slate-400 xl:hidden">
+                              {task.docNo}
+                            </span>
+                            {task.customerName && (
+                              <span className="hidden min-w-0 truncate text-slate-400 xl:inline">
+                                {task.customerName}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </td>
-                      <td className={`whitespace-nowrap px-3 ${cellPy} text-xs text-slate-600`}>
+                      <td className={`hidden whitespace-nowrap px-2.5 ${cellPy} text-xs text-slate-600 xl:table-cell`}>
                         {task.templateName}
                       </td>
-                      <td className={`whitespace-nowrap px-3 ${cellPy}`}>
+                      <td className={`hidden whitespace-nowrap px-2.5 ${cellPy} xl:table-cell`}>
                         <CodeChip value={task.docNo} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
                       </td>
-                      <td className={`whitespace-nowrap px-3 ${cellPy} text-xs text-slate-600`}>
+                      <td
+                        className={`whitespace-nowrap px-2.5 ${cellPy} text-xs text-slate-600 ${
+                          mode === 'unread' || mode === 'read' ? 'hidden xl:table-cell' : ''
+                        }`}
+                      >
                         {mode === 'unread' || mode === 'read' ? task.source || '传阅' : task.currentNode}
                       </td>
-                      <td className={`whitespace-nowrap px-3 ${cellPy}`}>
+                      <td className={`whitespace-nowrap px-2.5 ${cellPy}`}>
                         {mode === 'finished' ? (
                           <StatusBadge value={task.result} />
                         ) : mode === 'mine' || mode === 'query-instance' ? (
                           <StatusBadge value={task.workflowStatus} />
                         ) : mode === 'query-task' ? (
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-col items-start gap-1 xl:flex-row xl:items-center xl:gap-1.5">
                             <StatusBadge value={task.taskState} />
                             {task.isOverdue && task.taskState !== '已完成' && (
-                              <span className="rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#BE123C] ring-1 ring-inset ring-rose-200">
-                                超时
-                              </span>
+                              <SlaBadge tone="overdue" label="已超时" compact />
                             )}
                           </div>
                         ) : task.isOverdue ? (
-                          <div className="space-y-0.5">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-[#BE123C] ring-1 ring-inset ring-rose-200/90 tabular-nums">
-                              <AlertTriangle className="h-3 w-3 shrink-0 text-[#DC2626]" />
-                              已超时 · {task.stayDuration}
-                            </span>
-                            {task.dueDate && task.dueDate !== '-' && (
-                              <div className="text-[10.5px] tabular-nums text-rose-500/80">
-                                截止 {task.dueDate.slice(5)}
-                              </div>
-                            )}
-                          </div>
+                          <SlaBadge
+                            tone="overdue"
+                            label="已超时"
+                            value={task.stayDuration}
+                            dueText={task.dueDate && task.dueDate !== '-' ? task.dueDate.slice(5) : undefined}
+                            compact
+                          />
                         ) : (
-                          <div className="space-y-0.5">
-                            <span className="inline-flex items-center gap-1 text-xs tabular-nums text-slate-600">
-                              <Clock className="h-3 w-3 text-slate-400" />
-                              {task.stayDuration}
-                            </span>
-                            {task.dueDate && task.dueDate !== '-' && (
-                              <div className="text-[10.5px] tabular-nums text-slate-400">
-                                截止 {task.dueDate.slice(5)}
-                              </div>
-                            )}
-                          </div>
+                          <SlaBadge
+                            tone="normal"
+                            label="办理中"
+                            value={task.stayDuration}
+                            dueText={task.dueDate && task.dueDate !== '-' ? task.dueDate.slice(5) : undefined}
+                            compact
+                          />
                         )}
                       </td>
-                      <td className={`whitespace-nowrap px-3 ${cellPy}`}>
-                        <div className="inline-flex items-center gap-2">
+                      <td className={`hidden whitespace-nowrap px-2.5 ${cellPy} xl:table-cell`}>
+                        <div className="inline-flex items-center gap-1.5">
                           <AvatarChip name={task.initiator} />
                           <div>
                             <div className="text-xs font-medium text-slate-900">{task.initiator}</div>
-                            <div className="text-[11px] text-slate-400">{task.initiatorOrg}</div>
+                            <div className="hidden text-[11px] text-slate-400 2xl:block">{task.initiatorOrg}</div>
                           </div>
                         </div>
                       </td>
                       <td
-                        className={`whitespace-nowrap pl-3 pr-5 ${cellPy} text-right`}
+                        className={`whitespace-nowrap pl-2.5 pr-4 xl:pr-5 ${cellPy} text-right`}
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1.5">
                           {mode === 'mine' && task.workflowStatus === '进行中' && (
                             <>
-                              <ActionPill onClick={() => void handleUrge(task.id)}>催办</ActionPill>
-                              <ActionPill variant="danger" onClick={() => void handleWithdraw(task.id)}>
+                              <ActionPill variant="urge" onClick={() => void handleUrge(task.id)}>
+                                催办
+                              </ActionPill>
+                              <ActionPill variant="withdraw" onClick={() => void handleWithdraw(task.id)}>
                                 撤回
                               </ActionPill>
                             </>
                           )}
-                          <ActionPill onClick={() => openTaskDetail(task)}>
+                          <ActionPill
+                            variant={mode === 'todo' ? 'approve' : 'detail'}
+                            onClick={() => openTaskDetail(task)}
+                          >
                             {mode === 'todo' ? '审批' : '查看'}
                           </ActionPill>
                         </div>
@@ -1590,21 +2687,21 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                         type="button"
                         disabled={batchBusy !== null}
                         onClick={() => setBatchTransferOpen((v) => !v)}
-                        className="oa-btn-ghost h-[30px] px-3 text-xs"
+                        className="oa-btn-transfer h-[30px] px-3 text-xs"
                       >
-                        <Send className="h-3.5 w-3.5" />
+                        <DuoPaperJetIcon className="h-3.5 w-3.5" />
                         {batchTransferOpen ? '收起转办' : '批量转办'}
                       </button>
                       <button
                         type="button"
                         disabled={batchBusy !== null}
                         onClick={() => void handleBatchApprove()}
-                        className="oa-btn-primary h-[30px] px-3.5 text-xs"
+                        className="oa-btn-approve h-[30px] px-3.5 text-xs"
                       >
                         {batchBusy === 'approve' ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <CheckCheck className="h-3.5 w-3.5" />
+                          <DuoApproveSealIcon className="h-3.5 w-3.5" />
                         )}
                         批量同意 ({selectedIds.length})
                       </button>

@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import * as echarts from 'echarts/core';
 import {
   BarChart,
+  EffectScatterChart,
   FunnelChart,
   GaugeChart,
   LineChart,
@@ -26,6 +27,7 @@ import type { EChartsOption, TooltipComponentOption } from 'echarts';
 
 echarts.use([
   BarChart,
+  EffectScatterChart,
   LineChart,
   PieChart,
   FunnelChart,
@@ -143,15 +145,23 @@ export function createRichAxisTooltip(opts?: {
   pointerType?: 'shadow' | 'line' | 'none';
   showTotal?: boolean;
   totalLabel?: string;
+  dark?: boolean;
   valueFormatter?: (value: number, seriesName: string) => string;
   footerFormatter?: (items: AxisTooltipItem[]) => string | null;
 }): TooltipComponentOption {
   const unit = opts?.unit ?? '';
   const pointerType = opts?.pointerType ?? 'shadow';
+  const isDark = Boolean(opts?.dark);
   const fmt = (val: number, seriesName: string) =>
     opts?.valueFormatter
       ? opts.valueFormatter(val, seriesName)
       : `${Number.isFinite(val) ? val.toLocaleString('zh-CN') : val}${unit}`;
+
+  const titleColor = isDark ? '#F8FAFC' : '#0F172A';
+  const labelColor = isDark ? '#94A3B8' : '#475569';
+  const valColor = isDark ? '#F8FAFC' : '#0F172A';
+  const divColor = isDark ? 'rgba(148,163,184,0.16)' : '#EDF2F7';
+  const totalColor = isDark ? '#38BDF8' : '#2356D8';
 
   return {
     trigger: 'axis',
@@ -160,20 +170,21 @@ export function createRichAxisTooltip(opts?: {
       pointerType === 'shadow'
         ? {
             type: 'shadow',
-            shadowStyle: { color: 'rgba(35, 86, 216, 0.045)' },
+            shadowStyle: { color: isDark ? 'rgba(56, 189, 248, 0.08)' : 'rgba(35, 86, 216, 0.045)' },
           }
         : pointerType === 'line'
         ? {
             type: 'line',
-            lineStyle: { color: '#94A3B8', width: 1, type: 'dashed' },
+            lineStyle: { color: isDark ? 'rgba(148, 163, 184, 0.45)' : '#94A3B8', width: 1, type: 'dashed' },
           }
         : { type: 'none' },
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
-    borderColor: '#DCE3EE',
+    backgroundColor: isDark ? 'rgba(7, 17, 36, 0.92)' : 'rgba(255, 255, 255, 0.96)',
+    borderColor: isDark ? 'rgba(148, 163, 184, 0.22)' : '#DCE3EE',
     borderWidth: 1,
     padding: [10, 13],
-    extraCssText:
-      'border-radius: 12px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 12px 30px rgba(15, 23, 42, 0.11); min-width: 156px;',
+    extraCssText: isDark
+      ? 'border-radius: 12px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 16px 36px rgba(2, 6, 23, 0.62); min-width: 164px;'
+      : 'border-radius: 12px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 12px 30px rgba(15, 23, 42, 0.11); min-width: 156px;',
     formatter: (raw: unknown) => {
       const items = (Array.isArray(raw) ? raw : [raw]).filter(Boolean) as AxisTooltipItem[];
       if (!items.length) return '';
@@ -188,11 +199,11 @@ export function createRichAxisTooltip(opts?: {
           const sName = escapeHtml(it.seriesName || '');
           const display = escapeHtml(fmt(v, it.seriesName || ''));
           return `<div style="display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:5px;font-size:12px;line-height:1.35;">
-            <span style="display:inline-flex;align-items:center;gap:6px;color:#475569;">
+            <span style="display:inline-flex;align-items:center;gap:6px;color:${labelColor};">
               <span style="width:7px;height:7px;border-radius:999px;background:${dot};flex-shrink:0;"></span>
               <span>${sName}</span>
             </span>
-            <span style="font-weight:600;color:#0F172A;font-variant-numeric:tabular-nums;">${display}</span>
+            <span style="font-weight:600;color:${valColor};font-variant-numeric:tabular-nums;">${display}</span>
           </div>`;
         })
         .join('');
@@ -201,17 +212,17 @@ export function createRichAxisTooltip(opts?: {
       if (opts?.footerFormatter) {
         const custom = opts.footerFormatter(items);
         if (custom) {
-          footerHtml = `<div style="margin-top:7px;padding-top:6px;border-top:1px solid #EDF2F7;font-size:11.5px;color:#475569;">${custom}</div>`;
+          footerHtml = `<div style="margin-top:7px;padding-top:6px;border-top:1px solid ${divColor};font-size:11.5px;color:${labelColor};">${custom}</div>`;
         }
       } else if (opts?.showTotal && items.length > 1) {
-        footerHtml = `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:7px;padding-top:6px;border-top:1px solid #EDF2F7;font-size:11.5px;">
-          <span style="color:#64748B;font-weight:500;">${escapeHtml(opts.totalLabel || '合计')}</span>
-          <span style="font-weight:700;color:#2356D8;font-variant-numeric:tabular-nums;">${escapeHtml(fmt(numericSum, '合计'))}</span>
+        footerHtml = `<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:7px;padding-top:6px;border-top:1px solid ${divColor};font-size:11.5px;">
+          <span style="color:${labelColor};font-weight:500;">${escapeHtml(opts.totalLabel || '合计')}</span>
+          <span style="font-weight:700;color:${totalColor};font-variant-numeric:tabular-nums;">${escapeHtml(fmt(numericSum, '合计'))}</span>
         </div>`;
       }
 
       return `<div style="font-family:Figtree,'PingFang SC',sans-serif;">
-        <div style="font-size:12px;font-weight:600;color:#0F172A;padding-bottom:5px;border-bottom:1px solid #F1F5F9;">${title}</div>
+        <div style="font-size:12px;font-weight:600;color:${titleColor};padding-bottom:5px;border-bottom:1px solid ${divColor};">${title}</div>
         ${rowsHtml}
         ${footerHtml}
       </div>`;
@@ -433,6 +444,71 @@ function ensureCommercialTheme() {
       itemStyle: { borderRadius: [6, 6, 0, 0] },
     },
   });
+
+  echarts.registerTheme('dark-command', {
+    color: [
+      '#38BDF8',
+      '#2356D8',
+      '#10B981',
+      '#F59E0B',
+      '#818CF8',
+      '#06B6D4',
+      '#F43F5E',
+      '#14B8A6',
+    ],
+    backgroundColor: 'transparent',
+    animationDuration: 460,
+    animationEasing: 'cubicOut',
+    textStyle: {
+      fontFamily:
+        'Figtree, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, sans-serif',
+      color: '#CBD5E1',
+    },
+    title: {
+      textStyle: { color: '#F8FAFC', fontWeight: 600, fontSize: 13.5 },
+      subtextStyle: { color: '#8BA3C7', fontSize: 11.5 },
+    },
+    legend: {
+      icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
+      itemGap: 14,
+      textStyle: { color: '#94A3B8', fontSize: 11, fontWeight: 500 },
+    },
+    tooltip: {
+      confine: true,
+      backgroundColor: 'rgba(6, 13, 28, 0.94)',
+      borderColor: 'rgba(148, 163, 184, 0.18)',
+      borderWidth: 1,
+      padding: [10, 14],
+      textStyle: { color: '#F8FAFC', fontSize: 12 },
+      extraCssText:
+        'border-radius: 12px; backdrop-filter: blur(18px); box-shadow: 0 20px 44px rgba(2, 6, 23, 0.72);',
+    },
+    categoryAxis: {
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#8BA3C7', fontSize: 11, margin: 9 },
+      splitLine: { show: false },
+    },
+    valueAxis: {
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: '#8BA3C7', fontSize: 11 },
+      splitLine: { lineStyle: { color: 'rgba(148, 163, 184, 0.11)', type: 'dashed' } },
+    },
+    line: {
+      smooth: 0.34,
+      symbol: 'circle',
+      symbolSize: 5,
+      showSymbol: false,
+      lineStyle: { width: 2.3 },
+    },
+    bar: {
+      barMaxWidth: 24,
+      itemStyle: { borderRadius: [6, 6, 0, 0] },
+    },
+  });
   themeRegistered = true;
 }
 
@@ -449,7 +525,33 @@ interface EChartProps {
 }
 
 /**
- * Apache ECharts 6.1 按需树摇 React 容器（支持 rAF 节流自适应、加载态、空态与事件下钻）。
+ * 深度合并 tooltip.confine = true，防止手机与平板窄屏下浮层被裁切或撑破视口。
+ */
+function withConfinedTooltip(option: EChartsOption): EChartsOption {
+  if (!option || typeof option !== 'object') return option;
+  const rawTooltip = option.tooltip;
+  if (rawTooltip === undefined) {
+    return option;
+  }
+  if (Array.isArray(rawTooltip)) {
+    return {
+      ...option,
+      tooltip: rawTooltip.map((item) =>
+        item && typeof item === 'object' ? { confine: true, ...item } : item
+      ),
+    };
+  }
+  if (typeof rawTooltip === 'object' && rawTooltip !== null) {
+    return {
+      ...option,
+      tooltip: { confine: true, ...rawTooltip },
+    };
+  }
+  return option;
+}
+
+/**
+ * Apache ECharts 6.1 按需树摇 React 容器（支持 rAF 节流自适应、默认 tooltip.confine、加载态、空态与事件下钻）。
  */
 export const EChart: React.FC<EChartProps> = ({
   option,
@@ -474,7 +576,7 @@ export const EChart: React.FC<EChartProps> = ({
     if (!el) return;
 
     ensureCommercialTheme();
-    const instance = echarts.init(el, theme === 'dark-command' ? undefined : 'commercial-oa-2026', {
+    const instance = echarts.init(el, theme === 'dark-command' ? 'dark-command' : 'commercial-oa-2026', {
       renderer: 'canvas',
       devicePixelRatio: Math.min(window.devicePixelRatio || 2, 2),
     });
@@ -482,7 +584,7 @@ export const EChart: React.FC<EChartProps> = ({
     readyRef.current?.(instance);
 
     let rafId: number | null = null;
-    const observer = new ResizeObserver(() => {
+    const scheduleResize = () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       rafId = window.requestAnimationFrame(() => {
         if (chartRef.current && !chartRef.current.isDisposed()) {
@@ -490,12 +592,17 @@ export const EChart: React.FC<EChartProps> = ({
         }
         rafId = null;
       });
-    });
+    };
+
+    const observer = new ResizeObserver(scheduleResize);
     observer.observe(el);
+    window.addEventListener('orientationchange', scheduleResize, { passive: true });
+    scheduleResize();
 
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
+      window.removeEventListener('orientationchange', scheduleResize);
       if (chartRef.current && !chartRef.current.isDisposed()) {
         chartRef.current.dispose();
       }
@@ -507,16 +614,17 @@ export const EChart: React.FC<EChartProps> = ({
     const chart = chartRef.current;
     if (!chart || chart.isDisposed()) return;
     if (loading) {
+      const isDark = theme === 'dark-command';
       chart.showLoading('default', {
         text: '数据加载中...',
-        color: '#2356D8',
-        textColor: '#475569',
-        maskColor: 'rgba(255,255,255,0.72)',
+        color: isDark ? '#38BDF8' : '#2356D8',
+        textColor: isDark ? '#CBD5E1' : '#475569',
+        maskColor: isDark ? 'rgba(4, 11, 23, 0.72)' : 'rgba(255,255,255,0.72)',
       });
     } else {
       chart.hideLoading();
     }
-  }, [loading]);
+  }, [loading, theme]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -524,7 +632,8 @@ export const EChart: React.FC<EChartProps> = ({
     if (empty) {
       chart.clear();
     } else {
-      chart.setOption(option as Parameters<echarts.ECharts['setOption']>[0], { notMerge: true });
+      const mergedOption = withConfinedTooltip(option);
+      chart.setOption(mergedOption as Parameters<echarts.ECharts['setOption']>[0], { notMerge: true });
     }
   }, [option, empty]);
 
@@ -546,12 +655,18 @@ export const EChart: React.FC<EChartProps> = ({
 
   return (
     <div
-      className={`relative w-full ${className}`}
+      className={`relative w-full min-w-0 overflow-hidden ${className}`}
       style={{ height: typeof height === 'number' ? `${height}px` : height }}
     >
       <div ref={containerRef} className="h-full w-full" />
       {empty && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-[#F8FAFC] text-xs text-slate-400">
+        <div
+          className={`absolute inset-0 z-10 flex items-center justify-center rounded-lg text-xs ${
+            theme === 'dark-command'
+              ? 'bg-[#071428]/70 text-slate-400'
+              : 'bg-[#F8FAFC] text-slate-400'
+          }`}
+        >
           {emptyText}
         </div>
       )}

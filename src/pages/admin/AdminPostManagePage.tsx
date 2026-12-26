@@ -20,6 +20,9 @@ import {
 } from '@/services/api/adminFoundation.api';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { DuoOrbitRefreshIcon, DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
+import { MobilePaginationBar } from '@/components/admin/AdminMobilePrimitives';
+import { useViewport } from '@/hooks/useViewport';
 import {
   ActionPill,
   DataTableCard,
@@ -56,6 +59,8 @@ interface AdminPostManagePageProps {
 
 export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCountChange }) => {
   const { pushToast } = useOAStore();
+  const { width: viewportWidth } = useViewport();
+  const isWideDesktop = viewportWidth >= 1280;
 
   const [posts, setPosts] = useState<SysPostItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -63,6 +68,8 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'active' | 'disabled'>('ALL');
   const [keyword, setKeyword] = useState('');
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [mobilePage, setMobilePage] = useState(1);
+  const MOBILE_PAGE_SIZE = 10;
 
   // 新建 / 编辑抽屉状态
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -227,7 +234,8 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
         title: '岗位编码',
         dataIndex: 'code',
         key: 'code',
-        width: 192,
+        width: 164,
+        responsive: ['xl'],
         sorter: (a, b) => a.code.localeCompare(b.code),
         render: (val: string) => (
           <Tooltip title={val}>
@@ -245,10 +253,15 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
         title: '岗位名称',
         dataIndex: 'name',
         key: 'name',
-        width: 158,
+        width: 148,
         sorter: (a, b) => a.name.localeCompare(b.name, 'zh-CN'),
-        render: (val: string) => (
-          <span className="text-[12.5px] font-semibold text-slate-900">{val}</span>
+        render: (val: string, record) => (
+          <div className="min-w-0">
+            <span className="block truncate text-[12.5px] font-semibold text-slate-900">{val}</span>
+            <span className="block truncate font-mono text-[10.5px] text-slate-400 xl:hidden">
+              {record.code}
+            </span>
+          </div>
         ),
       },
       {
@@ -286,7 +299,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
         title: '在岗人数',
         dataIndex: 'memberCount',
         key: 'memberCount',
-        width: 88,
+        width: 98,
         align: 'right',
         sorter: (a, b) => a.memberCount - b.memberCount,
         render: (val: number) => (
@@ -302,6 +315,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
         key: 'sortOrder',
         width: 66,
         align: 'center',
+        responsive: ['xl'],
         sorter: (a, b) => a.sortOrder - b.sortOrder,
         render: (val: number) => (
           <span className="font-mono text-xs tabular-nums text-slate-500">{val}</span>
@@ -329,6 +343,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
         title: '备注',
         dataIndex: 'remark',
         key: 'remark',
+        responsive: ['xl'],
         ellipsis: true,
         render: (val: string) =>
           val ? (
@@ -342,8 +357,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
       {
         title: '操作',
         key: 'actions',
-        width: 132,
-        fixed: 'right',
+        width: 120,
         align: 'right',
         render: (_, record) => (
           <div className="inline-flex items-center justify-end gap-1.5">
@@ -375,14 +389,88 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
         ),
       },
     ],
-    [handleDeletePost, handleToggleStatus, openDrawer, pushToast, togglingId]
+    [handleDeletePost, handleToggleStatus, isWideDesktop, openDrawer, pushToast, togglingId]
   );
 
   const hasFilter = categoryFilter !== 'ALL' || statusFilter !== 'ALL' || keyword.trim().length > 0;
+  const safeMobilePage = Math.min(
+    mobilePage,
+    Math.max(1, Math.ceil(filteredPosts.length / MOBILE_PAGE_SIZE))
+  );
+  const mobilePagedPosts = useMemo(() => {
+    const start = (safeMobilePage - 1) * MOBILE_PAGE_SIZE;
+    return filteredPosts.slice(start, start + MOBILE_PAGE_SIZE);
+  }, [filteredPosts, safeMobilePage]);
 
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5 xl:flex-nowrap">
+      {/* 手机端黄金双行工具条 */}
+      <FilterToolbar className="flex flex-col gap-2 md:hidden">
+        <div className="flex w-full items-center gap-2">
+          <SearchPillInput
+            value={keyword}
+            onChange={(v) => {
+              setKeyword(v);
+              setMobilePage(1);
+            }}
+            placeholder="搜岗位名称或编码"
+            widthClass="flex-1 min-w-0"
+          />
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadPosts()}
+            className="oa-btn-refresh h-9 w-9 shrink-0 p-0"
+            title="刷新岗位列表"
+            aria-label="刷新岗位列表"
+          >
+            <DuoOrbitRefreshIcon spinning={loading} className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => openDrawer(null)}
+            className="oa-btn-create h-9 shrink-0 text-xs"
+          >
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
+            <span>新建</span>
+          </button>
+        </div>
+
+        <div className="no-scrollbar -mx-1 flex w-full items-center gap-2 overflow-x-auto px-1 pb-0.5">
+          <FilterPillGroup
+            layoutId="admin-post-category-m"
+            className="shrink-0 !flex-nowrap"
+            value={categoryFilter}
+            onChange={(v) => {
+              setCategoryFilter(v);
+              setMobilePage(1);
+            }}
+            options={[
+              { value: 'ALL', label: '全部' },
+              ...categoryChoices.map((cat) => ({ value: cat, label: cat })),
+            ]}
+          />
+          <SegmentedTabs
+            layoutId="admin-post-status-m"
+            className="shrink-0 !flex-nowrap"
+            value={statusFilter}
+            onChange={(v) => {
+              setStatusFilter(v as 'ALL' | 'active' | 'disabled');
+              setMobilePage(1);
+            }}
+            options={[
+              { value: 'ALL', label: '全部' },
+              { value: 'active', label: '启用' },
+              { value: 'disabled', label: '停用' },
+            ]}
+          />
+        </div>
+      </FilterToolbar>
+
+      {/* 平板与桌面端单行工具条 */}
+      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2.5 md:flex xl:flex-nowrap">
         <div className="flex min-w-0 flex-wrap items-center gap-2 xl:flex-nowrap">
           <FilterPillGroup
             layoutId="admin-post-category"
@@ -411,39 +499,186 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
             value={keyword}
             onChange={setKeyword}
             placeholder="搜岗位名称或编码"
-            widthClass="w-48"
+            widthClass="w-44 lg:w-48"
           />
 
           <button
             type="button"
             disabled={loading}
             onClick={() => void loadPosts()}
-            className="oa-btn-ghost h-8 px-2.5 text-xs"
+            className="oa-btn-refresh h-8 !w-auto px-2.5 text-xs"
             title="刷新岗位列表"
           >
-            <RefreshCw className={`h-3.5 w-3.5 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
+            <DuoOrbitRefreshIcon spinning={loading} className="h-3.5 w-3.5" />
             <span>刷新</span>
           </button>
 
           <button
             type="button"
             onClick={() => openDrawer(null)}
-            className="oa-btn-brand h-8 px-3.5 text-xs"
+            className="oa-btn-create h-8 text-xs"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
             <span>新建岗位</span>
           </button>
         </div>
       </FilterToolbar>
 
-      <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden [&_.ant-table-cell-fix-right]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-right]:!bg-[#F8FAFC] [&_.ant-table-row:hover>td.ant-table-cell-fix-right]:!bg-[#F8FAFC]">
+      {/* 手机端精工岗位商业卡片流 (<768px) */}
+      <div className="space-y-2.5 p-3 pb-5 md:hidden">
+        {mobilePagedPosts.length === 0 && !loading ? (
+          <div className="rounded-xl border border-[#E2E8F0] bg-white py-10">
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={
+                <div className="space-y-2">
+                  <div className="text-xs text-slate-500">暂无匹配岗位</div>
+                  {hasFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategoryFilter('ALL');
+                        setStatusFilter('ALL');
+                        setKeyword('');
+                        setMobilePage(1);
+                      }}
+                      className="oa-btn-subtle h-8 px-3 text-xs"
+                    >
+                      清空筛选
+                    </button>
+                  )}
+                </div>
+              }
+            />
+          </div>
+        ) : (
+          <>
+            {mobilePagedPosts.map((record) => (
+              <div
+                key={record.id}
+                onClick={() => openDrawer(record)}
+                className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.995]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-[13.5px] font-semibold text-slate-900">
+                        {record.name}
+                      </span>
+                      <span
+                        className={`inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[10.5px] font-medium ${
+                          CATEGORY_PILL_STYLE[record.category] ||
+                          'bg-[#F1F5F9] text-slate-600 ring-1 ring-inset ring-slate-200/80'
+                        }`}
+                      >
+                        {record.category || '—'}
+                      </span>
+                    </div>
+                    <div className="mt-1.5">
+                      <CodeChip
+                        value={record.code}
+                        onCopied={(v) => pushToast(`已复制编码 ${v}`, 'info')}
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex min-h-[36px] shrink-0 items-center gap-2 pl-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <StatusBadge value={record.status === 'active' ? '生效中' : '已停用'} />
+                    <Switch
+                      size="small"
+                      checked={record.status === 'active'}
+                      loading={togglingId === record.id}
+                      onChange={(checked) => void handleToggleStatus(record, checked)}
+                      aria-label={`${record.name}启停开关`}
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] text-slate-400">职级带</div>
+                    <div className="mt-0.5 truncate font-mono font-semibold text-slate-800">
+                      {record.levelBand || '—'}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] text-slate-400">在岗人数</div>
+                    <div className="mt-0.5 font-semibold tabular-nums text-slate-900">
+                      {record.memberCount} <span className="font-normal text-slate-400">人</span>
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] text-slate-400">排序号</div>
+                    <div className="mt-0.5 font-mono tabular-nums text-slate-700">
+                      {record.sortOrder}
+                    </div>
+                  </div>
+                </div>
+
+                {record.remark && (
+                  <p className="mt-2 line-clamp-2 text-[11.5px] leading-relaxed text-slate-500">
+                    {record.remark}
+                  </p>
+                )}
+
+                <div
+                  className="mt-2.5 flex items-center justify-end gap-2 border-t border-[#EDF2F7] pt-2.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <ActionPill
+                    className="min-h-[34px] !px-3.5"
+                    onClick={() => openDrawer(record)}
+                  >
+                    编辑
+                  </ActionPill>
+                  <Popconfirm
+                    title={`确认删除岗位「${record.name}」？`}
+                    description={
+                      record.memberCount > 0
+                        ? `当前有 ${record.memberCount} 名在岗成员关联此岗位`
+                        : undefined
+                    }
+                    okText="删除"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() => handleDeletePost(record)}
+                  >
+                    <span className="inline-flex">
+                      <ActionPill variant="danger" className="min-h-[34px] !px-3.5">
+                        删除
+                      </ActionPill>
+                    </span>
+                  </Popconfirm>
+                </div>
+              </div>
+            ))}
+
+            <MobilePaginationBar
+              className="rounded-xl border border-[#DCE4F0]"
+              page={safeMobilePage}
+              pageSize={MOBILE_PAGE_SIZE}
+              total={filteredPosts.length}
+              unitLabel="个岗位"
+              onChange={setMobilePage}
+            />
+          </>
+        )}
+      </div>
+
+      {/* 平板与桌面端数据表 (>=768px) */}
+      <DataTableCard className="hidden md:block [&_.ant-table-thead_th::before]:!hidden [&_.ant-table-cell-fix-right]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-right]:!bg-[#F8FAFC] [&_.ant-table-row:hover>td.ant-table-cell-fix-right]:!bg-[#F8FAFC]">
         <Table<SysPostItem>
           rowKey="id"
           size="small"
           loading={loading}
           columns={columns}
           dataSource={filteredPosts}
-          scroll={{ x: 1060 }}
+          scroll={undefined}
           pagination={{
             defaultPageSize: 12,
             showSizeChanger: true,
@@ -501,16 +736,16 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
         widthClass="max-w-lg"
         allowFullscreen={false}
         footer={
-          <div className="flex w-full items-center justify-between gap-2">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <span className="text-xs tabular-nums text-slate-400">
               {editingPost ? `当前在岗 ${editingPost.memberCount} 人` : ''}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-2">
               <button
                 type="button"
                 disabled={saving}
                 onClick={() => setDrawerOpen(false)}
-                className="oa-btn-ghost text-xs"
+                className="oa-btn-ghost min-h-[36px] text-xs md:min-h-0"
               >
                 取消
               </button>
@@ -518,7 +753,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
                 type="button"
                 disabled={saving}
                 onClick={() => void handleSavePost()}
-                className="oa-btn-brand text-xs"
+                className="oa-btn-brand min-h-[36px] text-xs md:min-h-0"
               >
                 {saving ? '保存中...' : editingPost ? '保存修改' : '创建岗位'}
               </button>

@@ -376,26 +376,31 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
       }
       tone={operationMode === 'ironTriangle' ? 'indigo' : 'brand'}
       widthClass="max-w-4xl"
+      bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
       footer={
-        <>
+        <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-500">
             <input
               type="checkbox"
               checked={keepAfterSubmit}
               onChange={(e) => setKeepAfterSubmit(e.target.checked)}
-              className="rounded border-[#CBD5E1]"
+              className="h-4 w-4 rounded border-[#CBD5E1]"
             />
             继续创建时保留当前表单
           </label>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => void submit(false, true)} className="oa-btn-ghost text-xs">
+          <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center">
+            <button
+              type="button"
+              onClick={() => void submit(false, true)}
+              className="oa-btn-ghost min-h-[38px] px-2 text-xs sm:min-h-[32px] sm:px-3"
+            >
               暂存草稿
             </button>
             <button
               type="button"
               disabled={submitting}
               onClick={() => void submit(true)}
-              className="oa-btn-ghost text-xs disabled:opacity-50"
+              className="oa-btn-ghost min-h-[38px] px-2 text-xs disabled:opacity-50 sm:min-h-[32px] sm:px-3"
             >
               提交并继续
             </button>
@@ -403,52 +408,52 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
               type="button"
               disabled={submitting}
               onClick={() => void submit(false)}
-              className="oa-btn-brand text-xs disabled:opacity-50"
+              className="oa-btn-brand min-h-[38px] px-2.5 text-xs disabled:opacity-50 sm:min-h-[32px] sm:px-3.5"
             >
               {submitting ? '提交中...' : '提交立项'}
             </button>
           </div>
-        </>
+        </div>
       }
     >
       <div className="space-y-5 text-xs">
         {/* 普通项目 vs 重点项目（铁三角）分流 */}
         {ironTriangleEnabled && (
           <div className="space-y-2.5">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
               <button
                 type="button"
                 onClick={() => handleModeChange('standard')}
-                className={`rounded-xl border p-3.5 text-left transition ${
+                className={`rounded-xl border p-2.5 text-left transition sm:p-3.5 ${
                   operationMode === 'standard'
                     ? 'border-[#2356D8] bg-[#EEF3FF]/60 ring-1 ring-[#2356D8]'
                     : 'border-[#E2E8F0] bg-white hover:border-[#9BB8FD]'
                 }`}
               >
                 <div className="font-bold text-slate-900">普通项目</div>
-                <div className="mt-1 text-[11px] text-slate-500">标准七步法商机跟进</div>
+                <div className="mt-1 text-[11px] leading-snug text-slate-500">标准七步法商机跟进</div>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleModeChange('ironTriangle')}
-                className={`rounded-xl border p-3.5 text-left transition ${
+                className={`rounded-xl border p-2.5 text-left transition sm:p-3.5 ${
                   operationMode === 'ironTriangle'
                     ? 'border-[#4338CA] bg-indigo-50/75 ring-1 ring-[#4338CA]'
                     : 'border-[#E2E8F0] bg-white hover:border-indigo-300'
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 font-bold text-[#3730A3]">
-                    <IronTriangleGlyph className="h-3.5 w-3.5 text-[#4338CA]" />
-                    重点项目（铁三角）
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="flex items-center gap-1 font-bold text-[#3730A3]">
+                    <IronTriangleGlyph className="h-3.5 w-3.5 shrink-0 text-[#4338CA]" />
+                    <span>重点项目</span>
                   </span>
-                  <span className="rounded bg-[#4338CA] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                    三方协同
+                  <span className="rounded bg-[#4338CA] px-1.5 py-0.5 text-[9.5px] font-bold text-white sm:text-[10px]">
+                    铁三角
                   </span>
                 </div>
-                <div className="mt-1 text-[11px] text-slate-600">
-                  销售、售前、交付全程协同与验收把关
+                <div className="mt-1 text-[11px] leading-snug text-slate-600">
+                  销售、售前、交付全程协同
                 </div>
               </button>
             </div>
@@ -475,7 +480,7 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
         {/* 基本信息 */}
         <DrawerSection title="基本信息" icon={<Briefcase className="h-3.5 w-3.5" />} tone="brand">
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-            <div>
+            <div className="sm:col-span-2 lg:col-span-1">
               <label className="mb-1 block font-medium text-slate-600">客户名称 *</label>
               <select
                 value={customerName}
@@ -788,13 +793,136 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
           tone="emerald"
           noPadding
           extra={
-            <button type="button" onClick={addItemRow} className="oa-btn-subtle h-7 px-2.5 text-[11px]">
+            <button type="button" onClick={addItemRow} className="oa-btn-subtle min-h-[32px] px-2.5 text-[11px] sm:h-7 sm:min-h-0">
               <Plus className="h-3 w-3" />
               新增设备行
             </button>
           }
         >
-          <div className="overflow-x-auto">
+          {/* 手机端堆叠式卡片录入（消灭多列表单压扁） */}
+          <div className="divide-y divide-[#EDF2F7] md:hidden">
+            {items.length === 0 ? (
+              <div className="px-4 py-6 text-center text-slate-400">
+                暂无设备行，点击右上角「新增设备行」添加明细
+              </div>
+            ) : (
+              <>
+                {items.map((it, idx) => {
+                  const rowSubtotal = calculateEquipmentTotal([it]);
+                  return (
+                    <div key={it.id} className="space-y-2.5 px-3.5 py-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#EEF3FF] font-mono text-[10.5px] font-bold text-[#1D46B8]">
+                            {idx + 1}
+                          </span>
+                          <span className="font-semibold tabular-nums text-slate-900">
+                            小计 ¥{rowSubtotal.toLocaleString('zh-CN', {
+                              minimumFractionDigits: rowSubtotal % 1 === 0 ? 0 : 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setItems((prev) => prev.filter((x) => x.id !== it.id))}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
+                          title="删除该行"
+                          aria-label="删除设备行"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-slate-500">品牌</label>
+                          <input
+                            value={it.brand}
+                            onChange={(e) =>
+                              setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, brand: e.target.value } : x)))
+                            }
+                            className="oa-input h-9 px-2.5 py-1 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-slate-500">规格型号</label>
+                          <input
+                            value={it.model}
+                            onChange={(e) =>
+                              setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, model: e.target.value } : x)))
+                            }
+                            placeholder="型号"
+                            className="oa-input h-9 px-2.5 py-1 text-xs"
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <label className="mb-1 block text-[11px] font-medium text-slate-500">产品名称</label>
+                          <input
+                            value={it.productName}
+                            onChange={(e) =>
+                              setItems((prev) =>
+                                prev.map((x) => (x.id === it.id ? { ...x, productName: e.target.value } : x))
+                              )
+                            }
+                            placeholder="输入产品名称"
+                            className="oa-input h-9 px-2.5 py-1 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-slate-500">数量</label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={it.qty}
+                            onChange={(e) =>
+                              setItems((prev) =>
+                                prev.map((x) =>
+                                  x.id === it.id ? { ...x, qty: Math.max(1, Number(e.target.value) || 1) } : x
+                                )
+                              )
+                            }
+                            className="oa-input h-9 px-2.5 py-1 text-right text-xs tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-slate-500">含税单价 (元)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={it.unitPrice}
+                            onChange={(e) =>
+                              setItems((prev) =>
+                                prev.map((x) =>
+                                  x.id === it.id
+                                    ? { ...x, unitPrice: Math.max(0, Number(e.target.value) || 0) }
+                                    : x
+                                )
+                              )
+                            }
+                            className="oa-input h-9 px-2.5 py-1 text-right text-xs tabular-nums"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="flex items-center justify-between bg-[#FAFBFD] px-3.5 py-2.5 text-xs">
+                  <span className="font-semibold text-slate-600 tabular-nums">
+                    合计 {items.length} 项 · 共 {totalQty} 台/套
+                  </span>
+                  <span className="font-bold tabular-nums text-[#2356D8]">
+                    ¥{totalAmount.toLocaleString('zh-CN', {
+                      minimumFractionDigits: totalAmount % 1 === 0 ? 0 : 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="oa-table min-w-[640px] text-xs">
               <thead>
                 <tr>

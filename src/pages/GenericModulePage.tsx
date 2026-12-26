@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowRightLeft, Lock } from 'lucide-react';
+import { useParams } from 'react-router-dom';
+import { ArrowRightLeft } from 'lucide-react';
 import { EDITION_PACKAGES, FEATURE_META_LIST, type FeatureKey } from '@/config/editions';
+import { FeatureLockedPage, ForbiddenPage } from '@/components/common/ErrorBoundary';
 import { MODULE_SCHEMAS, type ModuleSchema } from '@/mock/schemas';
 import { useOAStore } from '@/store/OAStoreContext';
 import { API_MODE } from '@/services/http';
@@ -681,7 +682,14 @@ function FinanceContracts({ code }: { code: string }) {
   const [inputInvoice, setInputInvoice] = useState(!sales);
   const usePurchase = code === 'lx_pay_orders' || (invoice && inputInvoice);
   if (usePurchase ? !purchase : !sales) {
-    return <div role="alert" className="p-6 text-sm text-slate-600">当前账号无法查看该台账</div>;
+    return (
+      <ForbiddenPage
+        fullScreen={false}
+        roleAttr="alert"
+        title="当前账号无法查看该台账"
+        description="您当前未获授该财务台账的查看权限，请联系系统管理员开通。"
+      />
+    );
   }
   const props = {
     financeTab: invoice ? 'invoice' as const : 'payment' as const,
@@ -692,7 +700,6 @@ function FinanceContracts({ code }: { code: string }) {
 
 export const GenericModulePage: React.FC = () => {
   const { code = '' } = useParams();
-  const navigate = useNavigate();
   const {
     user,
     editionConfig,
@@ -718,29 +725,11 @@ export const GenericModulePage: React.FC = () => {
     const meta = FEATURE_META_LIST.find((f) => f.key === requiredFeature);
     const ed = EDITION_PACKAGES[editionConfig.editionId];
     return (
-      <div className="flex min-h-[420px] items-center justify-center p-6">
-        <div className="max-w-md rounded-2xl border border-[#DCE3EE] bg-white p-7 text-center shadow-sm">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#2356D8] ring-1 ring-[#C7D8FE]">
-            <Lock className="h-5 w-5" />
-          </div>
-          <h2 className="mt-4 text-base font-bold text-slate-900">
-            {meta?.label || '该业务台账'}在当前版本未启用
-          </h2>
-          <p className="mt-2 text-xs leading-relaxed text-slate-500">
-            当前运行套餐：<strong className="text-slate-800">{ed.name}</strong>。关闭此模块不影响其余已开启业务闭环。
-          </p>
-          <div className="mt-5 flex items-center justify-center gap-2">
-            <button type="button" onClick={() => navigate('/application/synergy/enterprisePortal')} className="oa-btn-ghost text-xs">
-              返回企业门户
-            </button>
-            {user?.isAdmin && (
-              <button type="button" onClick={() => navigate('/admin/system/portal-auth')} className="oa-btn-brand text-xs">
-                前往套餐开关开启
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+      <FeatureLockedPage
+        featureLabel={meta?.label || '该业务台账'}
+        editionName={ed.name}
+        isAdmin={Boolean(user?.isAdmin)}
+      />
     );
   }
 
@@ -807,7 +796,7 @@ export const GenericModulePage: React.FC = () => {
   const schema = MODULE_SCHEMAS[code];
   if (!schema) {
     return (
-      <div className="m-6 rounded-xl border border-[#E2E8F0] bg-white p-12 text-center text-sm text-slate-500 shadow-card">
+      <div className="m-4 rounded-xl border border-[#E2E8F0] bg-white p-8 text-center text-sm text-slate-500 shadow-card sm:m-6 sm:p-12">
         未找到业务模型编码：<code className="rounded bg-[#EEF3FF] px-2 py-0.5 font-mono text-[#1D46B8] ring-1 ring-[#C7D8FE]">{code}</code>
       </div>
     );

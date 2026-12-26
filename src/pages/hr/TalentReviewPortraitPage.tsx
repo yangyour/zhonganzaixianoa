@@ -9,6 +9,7 @@ import {
   GraduationCap,
   Grid3X3,
   History,
+  Minus,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -20,10 +21,25 @@ import {
 } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { DuoSlidersIcon } from '@/components/common/ArtisanIcons';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { Employee360Drawer } from '@/components/hr/Employee360Drawer';
 import { EmployeeIdpDrawer, TalentRoiAnalyticsDrawer } from '@/components/hr/HrAiCopilotDrawers';
+import {
+  HR_DRAWER_BODY_CLS,
+  HR_HSCROLL_TABS_CLS,
+  HR_METRIC_BAND_4_CLS,
+  HR_PILL_INLINE_CLS,
+  HrCardMetricStrip,
+  HrCollapsiblePanel,
+  HrFilterToggleButton,
+  HrHScrollFade,
+  HrMobileCard,
+  HrMobileEmptyCard,
+  HrMobilePager,
+} from '@/components/hr/HrMobileKit';
 import { DualPortraitRadar, TrackLevelChip } from '@/components/hr/HrVizWidgets';
+import { useViewport } from '@/hooks/useViewport';
 import { BulletBar, RingGauge } from '@/components/ui/DataVizKit';
 import {
   FormField,
@@ -192,6 +208,7 @@ const PORTRAIT_TRACKS: { value: PortraitTrackKey; short: string }[] = [
 
 export const TalentReviewPortraitPage: React.FC = () => {
   const navigate = useNavigate();
+  const { isMobile } = useViewport();
   const { isFeatureEnabled, pushToast } = useOAStore();
   const channelEnabled = isFeatureEnabled('basics.channel');
   const formatDimLabel = useCallback(
@@ -229,6 +246,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
   const [activePortraitTrack, setActivePortraitTrack] = useState<PortraitTrackKey>('售前方案');
   const [selectedCellId, setSelectedCellId] = useState<string | null>(null);
   const [includeResignedInBox, setIncludeResignedInBox] = useState(!isRemoteApiMode());
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density, setDensity] = useState<TableDensity>('comfortable');
 
@@ -377,9 +395,122 @@ export const TalentReviewPortraitPage: React.FC = () => {
 
   const cellPy = rowPadY(density);
 
+  const selectedCellMeta = selectedCellId
+    ? NINE_BOX_META.find((c) => c.id === selectedCellId) || null
+    : null;
+
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
+      {/* 手机端黄金双行工具条 (<768px) */}
+      <FilterToolbar className="md:hidden !px-3 !py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setIncludeResignedInBox((v) => !v)}
+            className={`inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[9px] px-2.5 text-xs font-medium ring-1 ring-inset transition ${
+              includeResignedInBox
+                ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+                : 'bg-[#F8FAFC] text-slate-600 ring-[#D2DCE9]'
+            }`}
+          >
+            <History className="h-3.5 w-3.5 shrink-0" />
+            <span>含离职</span>
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            <HrFilterToggleButton
+              open={mobileToolsOpen}
+              onClick={() => setMobileToolsOpen((v) => !v)}
+              label="工具"
+            />
+            <button
+              type="button"
+              onClick={() => syncMoldToRecruitment(activePortraitTrack)}
+              className="oa-btn-save h-9 whitespace-nowrap px-3 text-xs"
+            >
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+              同步招聘
+            </button>
+          </div>
+        </div>
+
+        <HrCollapsiblePanel open={mobileToolsOpen}>
+          <div className="grid grid-cols-3 gap-2">
+            {canViewAllSalaries && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileToolsOpen(false);
+                  setRoiOpen(true);
+                }}
+                className="oa-btn-ghost h-9 justify-center px-2 text-xs"
+              >
+                <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                人效 ROI
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileToolsOpen(false);
+                void handleMine();
+              }}
+              className="oa-btn-ghost h-9 justify-center px-2 text-xs"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+              特征反推
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileToolsOpen(false);
+                openEditMold();
+              }}
+              className="oa-btn-filter h-9 justify-center px-2 text-xs"
+            >
+              <DuoSlidersIcon className="h-3.5 w-3.5 shrink-0" />
+              微调模具
+            </button>
+          </div>
+        </HrCollapsiblePanel>
+
+        <div className="mt-2">
+          <HrHScrollFade>
+            <FilterPillGroup
+              layoutId="hr-review-track-pills-mobile"
+              value={trackFilter}
+              onChange={(v) => handleTrackFilterChange(v as typeof trackFilter)}
+              className={`pr-4 ${HR_HSCROLL_TABS_CLS}`}
+              options={[
+              { value: '全部序列', label: '全员', count: employees.length },
+              {
+                value: '销售序列',
+                label: '销售',
+                count: employees.filter((e) => e.track === '销售序列').length,
+              },
+              {
+                value: '售前方案',
+                label: '售前',
+                count: employees.filter((e) => e.track === '售前方案').length,
+              },
+              {
+                value: '交付售后',
+                label: '售后',
+                count: employees.filter((e) => e.track === '交付售后').length,
+              },
+              {
+                value: '技术开发',
+                label: '开发',
+                count: employees.filter((e) => e.track === '技术开发').length,
+              },
+            ]}
+            />
+          </HrHScrollFade>
+        </div>
+      </FilterToolbar>
+
+      {/* 平板与桌面单行工具条 (>=768px) */}
+      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2 md:flex">
         <div className="flex flex-wrap items-center gap-2">
           <FilterPillGroup
             layoutId="hr-review-track-pills"
@@ -434,8 +565,10 @@ export const TalentReviewPortraitPage: React.FC = () => {
             </button>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <DensityToggle value={density} onChange={setDensity} />
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="hidden lg:block">
+            <DensityToggle value={density} onChange={setDensity} />
+          </div>
           {canViewAllSalaries && (
             <button
               type="button"
@@ -457,15 +590,15 @@ export const TalentReviewPortraitPage: React.FC = () => {
           <button
             type="button"
             onClick={openEditMold}
-            className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+            className="oa-btn-filter h-8 whitespace-nowrap px-2.5 text-xs"
           >
-            <Sliders className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+            <DuoSlidersIcon className="h-3.5 w-3.5 shrink-0" />
             微调模具
           </button>
           <button
             type="button"
             onClick={() => syncMoldToRecruitment(activePortraitTrack)}
-            className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
+            className="oa-btn-save h-8 whitespace-nowrap px-2.5 text-xs"
           >
             <RefreshCw className="h-3.5 w-3.5 shrink-0" />
             同步招聘
@@ -473,7 +606,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
-      <MetricBand cols={4} className="!py-3">
+      <MetricBand cols={4} className={HR_METRIC_BAND_4_CLS}>
         <MetricTile
           label="盘点档案样本库"
           value={activeScopeList.length}
@@ -513,21 +646,21 @@ export const TalentReviewPortraitPage: React.FC = () => {
         />
       </MetricBand>
 
-      {/* 上半区：左扁平化单层九宫格（1440×900 首屏完整呈现 3 行） + 右四大岗位标杆人才画像模具 */}
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 xl:grid-cols-12">
+      {/* 上半区：手机端「3×3 迷你热力矩阵 + 该格人才卡片流 + 标杆画像卡」；平板/1024px 全宽零截断；桌面 1440px 左右 7:5 并排 */}
+      <div className="grid grid-cols-1 gap-3.5 px-3 sm:gap-4 sm:px-4 lg:px-6 xl:grid-cols-12">
         <SurfaceCard
           title="九宫格人才盘点矩阵"
           badge={`${boxScopeList.length} 人`}
           icon={<Grid3X3 className="h-3.5 w-3.5" />}
           noPadding
           extra={
-            selectedCellId ? (
+            selectedCellMeta ? (
               <button
                 type="button"
                 onClick={() => setSelectedCellId(null)}
                 className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FE]"
               >
-                <span>已聚焦：{NINE_BOX_META.find((c) => c.id === selectedCellId)?.title}</span>
+                <span>{selectedCellMeta.title}</span>
                 <X className="h-3 w-3" />
               </button>
             ) : (
@@ -539,7 +672,77 @@ export const TalentReviewPortraitPage: React.FC = () => {
           }
           className="xl:col-span-7"
         >
-          <div className="px-4 py-3.5">
+          {/* 手机端 (<768px)：精致可点击 3×3 迷你热力矩阵 */}
+          <div className="p-3 md:hidden">
+            <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-semibold text-slate-500">
+              <span className="text-[#2356D8]">纵轴：能力（上高潜 · 下待提升）</span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              {NINE_BOX_META.map((cell) => {
+                const members = boxScopeList.filter((i) => i.cellId === cell.id);
+                const sharePct = boxScopeList.length
+                  ? Math.round((members.length / boxScopeList.length) * 100)
+                  : 0;
+                const isSelected = selectedCellId === cell.id;
+                const isDimmed = Boolean(selectedCellId) && !isSelected;
+                const heatBg =
+                  isSelected
+                    ? 'border-[#2356D8] bg-[#EEF3FF] ring-2 ring-[#2356D8]/25'
+                    : members.length === 0
+                    ? 'border-[#E2E8F0] bg-[#FAFBFD]'
+                    : cell.id === 'high-high'
+                    ? 'border-emerald-200 bg-emerald-50/70'
+                    : cell.id === 'mid-high' || cell.id === 'high-mid'
+                    ? 'border-[#C7D8FE] bg-[#F4F7FF]'
+                    : cell.id === 'low-low'
+                    ? 'border-rose-200 bg-rose-50/55'
+                    : 'border-[#DCE4F0] bg-white';
+
+                return (
+                  <button
+                    key={cell.id}
+                    type="button"
+                    onClick={() =>
+                      setSelectedCellId((prev) => (prev === cell.id ? null : cell.id))
+                    }
+                    className={`relative flex min-h-[76px] flex-col justify-between overflow-hidden rounded-lg border p-2 text-left transition active:scale-[0.98] ${heatBg} ${
+                      isDimmed ? 'opacity-50' : 'opacity-100'
+                    }`}
+                  >
+                    <span className={`absolute inset-x-0 top-0 h-[2.5px] ${cell.topAccent}`} />
+                    <div className="truncate pt-0.5 text-[11px] font-bold leading-tight text-slate-900">
+                      {cell.title}
+                    </div>
+                    <div className="mt-1 flex items-baseline justify-between gap-1 tabular-nums">
+                      <span
+                        className={`font-mono text-base font-bold leading-none ${
+                          members.length > 0 ? cell.badgeCls : 'text-slate-400'
+                        }`}
+                      >
+                        {members.length}
+                        <span className="ml-0.5 font-sans text-[10px] font-medium opacity-75">
+                          人
+                        </span>
+                      </span>
+                      {members.length > 0 && (
+                        <span className="font-mono text-[10px] text-slate-400">{sharePct}%</span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-2 grid grid-cols-3 text-center text-[10.5px] font-semibold tabular-nums">
+              <div className="text-slate-400">低绩效 B/C</div>
+              <div className="text-[#2356D8]">中绩效 B+</div>
+              <div className="text-[#0F8A5F]">高绩效 A/S</div>
+            </div>
+          </div>
+
+          {/* 平板与桌面 (>=768px)：完整 3×3 九宫格落位图 */}
+          <div className="hidden px-4 py-3.5 md:block">
             <div className="flex gap-2.5">
               {/* 左侧清晰水平 Y 轴刻度（杜绝挤压扭曲竖排） */}
               <div className="hidden w-[54px] shrink-0 flex-col sm:flex">
@@ -565,7 +768,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
 
               <div className="min-w-0 flex-1">
                 {/* 单层轻网格 3×3（仅外框 + 1px #EDF2F7 分割线，彻底去套盒） */}
-                <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#EDF2F7] sm:grid-cols-3">
+                <div className="grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#EDF2F7]">
                   {NINE_BOX_META.map((cell) => {
                     const members = boxScopeList.filter((i) => i.cellId === cell.id);
                     const sharePct = boxScopeList.length
@@ -619,7 +822,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
                           {members.length === 0 ? (
                             <span className="text-[11px] text-slate-300">暂无落位</span>
                           ) : (
-                            <div className="grid grid-cols-2 gap-1">
+                            <div className="grid grid-cols-1 gap-0.5 xl:grid-cols-2 xl:gap-x-1.5">
                               {visibleMembers.map(({ emp, live }) => {
                                 const resigned = emp.status === '已离职';
                                 return (
@@ -631,24 +834,28 @@ export const TalentReviewPortraitPage: React.FC = () => {
                                       openEmployee360(emp.id);
                                     }}
                                     title={`${emp.name} · ${emp.title}（绩效 ${emp.currentPerfGrade} / 能力 ${live.competencyComposite}）`}
-                                    className={`inline-flex min-w-0 items-center justify-between gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors ${
+                                    className={`inline-flex min-w-0 items-center justify-between gap-1 rounded px-1 py-0.5 text-[11px] font-medium transition-colors ${
                                       resigned
-                                        ? 'bg-slate-100/80 text-slate-400 hover:bg-slate-200/70'
-                                        : 'bg-[#F8FAFC] text-slate-800 hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
+                                        ? 'text-slate-400 hover:bg-slate-100'
+                                        : 'text-slate-800 hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
                                     }`}
                                   >
                                     <span className="truncate">{emp.name}</span>
-                                    <span
-                                      className={`shrink-0 font-mono text-[10px] font-semibold tabular-nums ${
-                                        resigned
-                                          ? 'text-slate-400'
-                                          : emp.currentPerfGrade === 'S'
-                                          ? 'text-[#0F8A5F]'
-                                          : 'text-[#2356D8]'
-                                      }`}
-                                    >
-                                      {resigned ? '离' : live.competencyComposite}
-                                    </span>
+                                    {resigned ? (
+                                      <span className="shrink-0 rounded bg-slate-100 px-1 py-[1px] text-[9.5px] font-medium text-slate-500">
+                                        离职
+                                      </span>
+                                    ) : (
+                                      <span
+                                        className={`shrink-0 font-mono text-[10px] font-semibold tabular-nums ${
+                                          emp.currentPerfGrade === 'S'
+                                            ? 'text-[#0F8A5F]'
+                                            : 'text-[#2356D8]'
+                                        }`}
+                                      >
+                                        {live.competencyComposite}
+                                      </span>
+                                    )}
                                   </button>
                                 );
                               })}
@@ -686,7 +893,146 @@ export const TalentReviewPortraitPage: React.FC = () => {
           </div>
         </SurfaceCard>
 
-        {/* 右侧：岗位标杆人才画像模具 */}
+        {/* 手机端 (<768px)：紧贴九宫格下方的选中格人才详情卡片流 */}
+        <div className="space-y-2.5 md:hidden">
+          <div className="flex items-center justify-between gap-2 px-0.5 text-xs">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {selectedCellMeta ? (
+                <>
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${selectedCellMeta.topAccent}`} />
+                  <span className="truncate font-bold text-slate-900">{selectedCellMeta.title}</span>
+                  <span className="shrink-0 font-mono text-[11px] font-semibold text-[#2356D8] tabular-nums">
+                    {tableRows.length} 人
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="font-bold text-slate-900">盘点落位人才</span>
+                  <span className="font-mono text-[11px] font-semibold text-slate-400 tabular-nums">
+                    {tableRows.length} 人
+                  </span>
+                </>
+              )}
+            </div>
+            {selectedCellMeta ? (
+              <button
+                type="button"
+                onClick={() => setSelectedCellId(null)}
+                className="text-[11px] font-semibold text-[#2356D8]"
+              >
+                取消聚焦 · 全部 {activeScopeList.length} 人
+              </button>
+            ) : (
+              <span className="text-[11px] text-slate-400">按落位展示</span>
+            )}
+          </div>
+
+          {tableRows.length === 0 ? (
+            <HrMobileEmptyCard
+              title="当前宫格暂无落位人员"
+              onReset={() => {
+                setSelectedCellId(null);
+                setTrackFilter('全部序列');
+              }}
+            />
+          ) : (
+            <AnimatePresence mode="popLayout">
+              {tableRows.map(({ emp, live, cellMeta, matchScore }) => (
+                <motion.div
+                  key={emp.id}
+                  layout
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16 }}
+                >
+                  <HrMobileCard
+                    onClick={() => openEmployee360(emp.id)}
+                    dimmed={emp.status === '已离职'}
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <AvatarChip name={emp.name} size="md" />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[13.5px] font-bold text-slate-900">{emp.name}</span>
+                            <StatusBadge value={emp.status} />
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                            {emp.title} · {emp.dept.replace(/（.*?）/g, '')}
+                          </div>
+                        </div>
+                      </div>
+                      <RingGauge
+                        value={matchScore}
+                        size={40}
+                        strokeWidth={3.8}
+                        color={
+                          matchScore >= 88 ? '#0F8A5F' : matchScore >= 78 ? '#2356D8' : '#D97706'
+                        }
+                        label={`${matchScore}%`}
+                      />
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <TrackLevelChip track={emp.track} level={emp.level} compact />
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md bg-[#F8FAFC] px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset ring-[#E2E8F0] ${cellMeta.badgeCls}`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${cellMeta.topAccent}`} />
+                        {cellMeta.title}
+                      </span>
+                    </div>
+
+                    <HrCardMetricStrip
+                      className="mt-2.5"
+                      items={[
+                        {
+                          label: '年度绩效',
+                          value: `${emp.currentPerfGrade} · ${emp.currentPerfScore.toFixed(1)}`,
+                        },
+                        {
+                          label: '能力与贡献',
+                          value: `${live.competencyComposite} 分`,
+                          sub: live.contributionPoints > 0 ? `+${live.contributionPoints} 贡献` : undefined,
+                        },
+                        {
+                          label: '培养计划',
+                          value: emp.developmentAction,
+                          sub: emp.idpPlan ? `导师 ${emp.idpPlan.mentorName}` : undefined,
+                        },
+                      ]}
+                    />
+
+                    <div
+                      className="mt-2.5 flex items-center justify-end gap-2 border-t border-[#EDF2F7] pt-2.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {emp.status !== '已离职' && (
+                        <ActionPill
+                          className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`}
+                          onClick={() => setIdpEmpId(emp.id)}
+                        >
+                          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                          培养方案
+                        </ActionPill>
+                      )}
+                      <ActionPill
+                        variant="neutral"
+                        className="!h-9 !px-3"
+                        onClick={() => openEmployee360(emp.id)}
+                      >
+                        360° 档案
+                      </ActionPill>
+                    </div>
+                  </HrMobileCard>
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          )}
+        </div>
+
+        {/* 右侧 / 手机端下方：岗位标杆人才画像模具 */}
         <SurfaceCard
           title={formatMoldName(activeMold.moldName)}
           icon={<Compass className="h-3.5 w-3.5" />}
@@ -701,7 +1047,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
           }
           className="xl:col-span-5"
         >
-          <div className="px-4 py-3.5">
+          <div className="px-4 py-3">
           <AnimatePresence mode="wait">
             <motion.div
               key={activePortraitTrack}
@@ -709,13 +1055,13 @@ export const TalentReviewPortraitPage: React.FC = () => {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              className="space-y-2.5 text-xs"
+              className="space-y-2 text-xs"
             >
               <DualPortraitRadar
                 axes={portraitRadarAxes}
                 primaryLabel="标杆人才模具"
                 secondaryLabel="在岗团队均值"
-                height={186}
+                height={172}
               />
 
               {/* 5 维达标对照条（零截断维度名 + 差值微标） */}
@@ -795,28 +1141,28 @@ export const TalentReviewPortraitPage: React.FC = () => {
         </SurfaceCard>
       </div>
 
-      {/* 下半区：盘点落位与画像契合度明细表 */}
-      <DataTableCard>
+      {/* 下半区：平板与桌面端盘点落位与画像契合度明细表（平板竖/横屏优先列分层零挤压） */}
+      <DataTableCard className="hidden md:block">
         <div className="overflow-x-auto">
-          <table className="oa-table w-full min-w-[960px] text-xs">
+          <table className="oa-table w-full text-xs xl:min-w-[960px]">
             <thead>
               <tr>
-                <th className="whitespace-nowrap py-2.5 pl-5 pr-3">员工</th>
-                <th className="whitespace-nowrap px-3 py-2.5">岗位序列 / 职位</th>
-                <th className="whitespace-nowrap px-3 py-2.5">九宫格落位</th>
+                <th className="whitespace-nowrap py-2.5 pl-4 pr-2 xl:pl-5 xl:pr-3">员工</th>
+                <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell xl:px-3">岗位序列 / 职位</th>
+                <th className="whitespace-nowrap px-2 py-2.5 xl:px-3">九宫格落位</th>
                 <SortableTh
                   label="年度绩效"
                   sortKey="perf"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="px-2 xl:px-3"
                 />
                 <SortableTh
                   label="能力与贡献"
                   sortKey="comp"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="px-2 xl:px-3"
                 />
                 <SortableTh
                   label="画像契合度"
@@ -824,11 +1170,11 @@ export const TalentReviewPortraitPage: React.FC = () => {
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
                   align="center"
-                  className="px-3"
+                  className="px-2 xl:px-3"
                 />
-                <th className="whitespace-nowrap px-3 py-2.5">任用与培养计划</th>
-                <th className="whitespace-nowrap px-3 py-2.5">状态</th>
-                <th className="whitespace-nowrap py-2.5 pl-3 pr-5 text-right">操作</th>
+                <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell xl:px-3">任用与培养计划</th>
+                <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell xl:px-3">状态</th>
+                <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right xl:pl-3 xl:pr-5">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -850,17 +1196,17 @@ export const TalentReviewPortraitPage: React.FC = () => {
                       emp.status === '已离职' ? 'opacity-75' : ''
                     }`}
                   >
-                    <td className={`whitespace-nowrap pl-5 pr-3 ${cellPy}`}>
+                    <td className={`whitespace-nowrap pl-4 pr-2 xl:pl-5 xl:pr-3 ${cellPy}`}>
                       <AvatarChip name={emp.name} showName />
                     </td>
-                    <td className={`whitespace-nowrap px-3 ${cellPy}`}>
-                      <div className="font-semibold text-slate-800">{emp.title}</div>
+                    <td className={`hidden px-2 xl:table-cell xl:px-3 ${cellPy}`}>
+                      <div className="max-w-[148px] truncate font-semibold text-slate-800" title={emp.title}>{emp.title}</div>
                       <div className="mt-1 flex items-center gap-1.5">
-                        <span className="text-[11px] text-slate-400">{emp.dept}</span>
+                        <span className="max-w-[96px] truncate text-[11px] text-slate-400" title={emp.dept}>{emp.dept}</span>
                         <TrackLevelChip track={emp.track} level={emp.level} compact />
                       </div>
                     </td>
-                    <td className={`whitespace-nowrap px-3 ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 xl:px-3 ${cellPy}`}>
                       <span
                         className={`inline-flex items-center gap-1.5 text-[11.5px] font-semibold ${cellMeta.badgeCls}`}
                       >
@@ -868,7 +1214,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
                         {cellMeta.title}
                       </span>
                     </td>
-                    <td className={`whitespace-nowrap px-3 ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 xl:px-3 ${cellPy}`}>
                       <div className="flex items-center gap-1.5">
                         <StatusBadge value={emp.currentPerfGrade} />
                         <span className="font-medium text-slate-600 tabular-nums">
@@ -876,15 +1222,16 @@ export const TalentReviewPortraitPage: React.FC = () => {
                         </span>
                       </div>
                     </td>
-                    <td className={`whitespace-nowrap px-3 font-semibold text-slate-900 tabular-nums ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 font-semibold text-slate-900 tabular-nums xl:px-3 ${cellPy}`}>
                       {live.competencyComposite} 分
                       {live.contributionPoints > 0 && (
-                        <span className="ml-1.5 text-[11px] text-[#0F8A5F]">
-                          +{live.contributionPoints} 贡献
+                        <span className="ml-1 text-[11px] text-[#0F8A5F]">
+                          +{live.contributionPoints}
+                          <span className="hidden lg:inline"> 贡献</span>
                         </span>
                       )}
                     </td>
-                    <td className={`px-3 text-center ${cellPy}`}>
+                    <td className={`px-2 text-center xl:px-3 ${cellPy}`}>
                       <RingGauge
                         value={matchScore}
                         size={38}
@@ -895,7 +1242,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
                         label={`${matchScore}%`}
                       />
                     </td>
-                    <td className={`whitespace-nowrap px-3 font-medium text-slate-700 ${cellPy}`}>
+                    <td className={`hidden whitespace-nowrap px-2 font-medium text-slate-700 xl:table-cell xl:px-3 ${cellPy}`}>
                       <div>{emp.developmentAction}</div>
                       {emp.idpPlan && (
                         <div className="mt-0.5 text-[11px] text-[#0F8A5F]">
@@ -903,21 +1250,21 @@ export const TalentReviewPortraitPage: React.FC = () => {
                         </div>
                       )}
                     </td>
-                    <td className={`whitespace-nowrap px-3 ${cellPy}`}>
+                    <td className={`hidden whitespace-nowrap px-2 xl:table-cell xl:px-3 ${cellPy}`}>
                       <StatusBadge value={emp.status} />
                     </td>
                     <td
-                      className={`whitespace-nowrap pl-3 pr-5 text-right ${cellPy}`}
+                      className={`whitespace-nowrap pl-2 pr-4 text-right xl:pl-3 xl:pr-5 ${cellPy}`}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="inline-flex items-center justify-end gap-1.5">
                         {emp.status !== '已离职' && (
-                          <ActionPill onClick={() => setIdpEmpId(emp.id)}>
+                          <ActionPill className={HR_PILL_INLINE_CLS} onClick={() => setIdpEmpId(emp.id)}>
                             <Sparkles className="h-3 w-3 shrink-0" />
-                            培养方案
+                            培养<span className="hidden lg:inline">方案</span>
                           </ActionPill>
                         )}
-                        <ActionPill variant="neutral" onClick={() => openEmployee360(emp.id)}>
+                        <ActionPill variant="neutral" className={HR_PILL_INLINE_CLS} onClick={() => openEmployee360(emp.id)}>
                           360°
                         </ActionPill>
                       </div>
@@ -942,7 +1289,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
         open={editMoldOpen}
         onClose={() => setEditMoldOpen(false)}
         title={`微调「${formatMoldName(activeMold.moldName)}」`}
-        subtitle={`保存后实时重算全员契合度与招聘选才匹配标准`}
+        subtitle={`${activePortraitTrack} · 五维标杆基准与原厂资质要求`}
         badge={
           <span className="rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
             {activePortraitTrack}
@@ -950,18 +1297,20 @@ export const TalentReviewPortraitPage: React.FC = () => {
         }
         tone="brand"
         widthClass="max-w-2xl"
+        allowFullscreen={!isMobile}
+        bodyClassName={HR_DRAWER_BODY_CLS}
         footer={
-          <div className="flex w-full items-center justify-between gap-3">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2.5">
             <span className="text-xs text-slate-500 tabular-nums">
               模具五维均分{' '}
               {Math.round((mScores.d1 + mScores.d2 + mScores.d3 + mScores.d4 + mScores.d5) / 5)} 分 · 认证要求{' '}
               {mVendors.length} 家原厂
             </span>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={() => setEditMoldOpen(false)} className="oa-btn-ghost text-xs">
+            <div className="ml-auto flex items-center gap-2">
+              <button type="button" onClick={() => setEditMoldOpen(false)} className="oa-btn-ghost h-9 text-xs sm:h-8">
                 取消
               </button>
-              <button type="button" onClick={handleSaveMold} className="oa-btn-brand text-xs">
+              <button type="button" onClick={handleSaveMold} className="oa-btn-brand h-9 text-xs sm:h-8">
                 保存画像模具
               </button>
             </div>
@@ -969,13 +1318,6 @@ export const TalentReviewPortraitPage: React.FC = () => {
         }
       >
         <div className="space-y-4">
-          <LivePreviewStrip
-            tone="brand"
-            icon={<Compass className="h-4 w-4" />}
-            title="实时对比：新模具基准 vs 当前团队在岗均值"
-            detail="下方拖拽任意滑块，雷达图即时反映当前团队与新招聘模具的能力落差"
-          />
-
           <DrawerSection title="五维能力标杆基准线" icon={<Sliders className="h-3.5 w-3.5" />}>
             <div className="grid grid-cols-1 items-center gap-5 md:grid-cols-12">
               <div className="md:col-span-6">
@@ -997,14 +1339,63 @@ export const TalentReviewPortraitPage: React.FC = () => {
                 {activeMold.dimensionLabels.map((rawLabel, idx) => {
                   const label = formatDimLabel(rawLabel);
                   const key = `d${idx + 1}` as keyof CompetencyFiveScores;
+                  const val = mScores[key];
+                  const teamAvg = portraitRadarAxes[idx]?.secondary ?? 80;
+                  if (isMobile) {
+                    return (
+                      <div key={label} className="space-y-1.5 border-b border-[#EDF2F7] pb-2.5 last:border-b-0 last:pb-0">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <span className="font-semibold text-slate-800">{label}</span>
+                            <span className="ml-1.5 font-mono text-[10.5px] text-slate-400 tabular-nums">
+                              均值 {teamAvg}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={`降低${label}`}
+                              disabled={val <= 65}
+                              onClick={() =>
+                                setMScores((prev) => ({ ...prev, [key]: Math.max(65, prev[key] - 1) }))
+                              }
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#D8E0EB] bg-white text-slate-600 transition active:bg-[#EEF3FF] disabled:opacity-40"
+                            >
+                              <Minus className="h-3.5 w-3.5" />
+                            </button>
+                            <span className="w-11 text-center font-mono text-sm font-bold text-[#1D46B8] tabular-nums">
+                              {val}分
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`提高${label}`}
+                              disabled={val >= 98}
+                              onClick={() =>
+                                setMScores((prev) => ({ ...prev, [key]: Math.min(98, prev[key] + 1) }))
+                              }
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#D8E0EB] bg-white text-slate-600 transition active:bg-[#EEF3FF] disabled:opacity-40"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        <BulletBar
+                          value={val}
+                          target={teamAvg}
+                          color={val >= teamAvg ? '#2356D8' : '#0F8A5F'}
+                          height={5}
+                        />
+                      </div>
+                    );
+                  }
                   return (
                     <MetricSliderRow
                       key={label}
                       label={label}
-                      value={mScores[key]}
+                      value={val}
                       min={65}
                       max={98}
-                      benchmark={portraitRadarAxes[idx]?.secondary}
+                      benchmark={teamAvg}
                       onChange={(next) =>
                         setMScores((prev) => ({ ...prev, [key]: next }))
                       }
@@ -1095,6 +1486,8 @@ export const TalentReviewPortraitPage: React.FC = () => {
         subtitle={`高绩样本：${minedProfile.starNames.join('、')} · 辅助建议（人工采纳后更新模具）`}
         tone="emerald"
         widthClass="max-w-2xl"
+        allowFullscreen={!isMobile}
+        bodyClassName={HR_DRAWER_BODY_CLS}
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-slate-500 tabular-nums">
@@ -1103,11 +1496,11 @@ export const TalentReviewPortraitPage: React.FC = () => {
                 ? ` · 新增 ${minedProfile.newVendorsToInclude.length} 项原厂资质`
                 : ' · 原厂资质已对齐'}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setMinedProfile(null)}
-                className="oa-btn-ghost text-xs"
+                className="oa-btn-ghost h-9 text-xs sm:h-8"
               >
                 关闭
               </button>
@@ -1122,7 +1515,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
                   });
                   if (ok) setMinedProfile(null);
                 }}
-                className="oa-btn-brand text-xs"
+                className="oa-btn-brand h-9 text-xs sm:h-8"
               >
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                 采纳并更新模具

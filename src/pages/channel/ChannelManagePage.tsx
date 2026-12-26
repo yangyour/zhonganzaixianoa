@@ -17,6 +17,7 @@ import {
   MessageSquarePlus,
   Plus,
   ShieldCheck,
+  SlidersHorizontal,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer'
 import { Modal } from '@/components/common/Modal';
 import { maskPhone } from '@/components/common/PermissionGuard';
 import { VENDOR_REGISTRY, VendorLogo } from '@/components/common/VendorLogo';
+import { DuoExportDocIcon, DuoPaperJetIcon, DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
 import { RingGauge } from '@/components/ui/DataVizKit';
 import {
   ActionPill,
@@ -39,6 +41,7 @@ import {
 } from '@/components/ui/StripeKit';
 import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useViewport } from '@/hooks/useViewport';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
 import {
   assetChannelApi,
@@ -413,6 +416,7 @@ const ChannelStatusBadge: React.FC<{ status?: string }> = ({ status }) => {
 };
 
 export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'archive' }) => {
+  const { isMobile } = useViewport();
   const {
     user,
     channels,
@@ -431,6 +435,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
   const [tierTab, setTierTab] = useState<'全部' | ChannelPartnerRecord['tier']>('全部');
   const [regionFilter, setRegionFilter] = useState('全部大区');
   const [onlyOverdue, setOnlyOverdue] = useState(false);
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
   const debouncedKw = useDebouncedValue(keyword, 180);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -442,7 +447,16 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
   const [detailTab, setDetailTab] = useState<
     'overview' | 'performance' | 'brands' | 'follows' | 'contracts' | 'handover' | 'credit'
   >('overview');
+  const drawerTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [followText, setFollowText] = useState('');
+  const mobileActiveFilterCount =
+    (regionFilter !== '全部大区' ? 1 : 0) + (onlyOverdue ? 1 : 0);
+
+  useEffect(() => {
+    if (!detailId) return;
+    const node = drawerTabRefs.current[detailTab];
+    node?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [detailTab, detailId]);
 
   const [handoverOpen, setHandoverOpen] = useState(false);
   const [targetOwner, setTargetOwner] = useState('陈志远');
@@ -741,9 +755,145 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
 
   return (
     <PageShell>
-      {/* 单行工具条：双视图切换 + 等级筛选 + 大区 + 搜索 + 批量交接/导出/新增 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* 工具条：手机端紧凑双行零裁切 / 平板端均衡双行 / 1024px+ 单行全览 */}
+      <FilterToolbar className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+        {/* 手机端第一行：搜索 + 筛选 + 新增 */}
+        <div className="flex items-center gap-1.5 md:hidden">
+          <SearchPillInput
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="搜渠道 / 编码 / 负责人"
+            widthClass="w-full"
+            className="min-w-0 flex-1 [&_input]:!h-9"
+          />
+          <button
+            type="button"
+            onClick={() => setMobileFilterOpen((v) => !v)}
+            aria-label="筛选大区与预警"
+            className={`relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition ${
+              mobileFilterOpen || mobileActiveFilterCount > 0
+                ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]'
+                : 'border-[#D2DCE9] bg-white text-slate-600'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            {mobileActiveFilterCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2356D8] px-1 text-[9.5px] font-bold tabular-nums text-white">
+                {mobileActiveFilterCount}
+              </span>
+            )}
+          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="oa-btn-brand h-9 shrink-0 px-3 text-xs whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>新增</span>
+            </button>
+          )}
+        </div>
+
+        {/* 手机端第二行：紧凑双模 + 紧凑 4 档分层，375px/390px 100% 完整可见零裁切 */}
+        <div className="flex items-center justify-between gap-1.5 md:hidden">
+          <SegmentedTabs
+            layoutId="channel-view-mode-mobile"
+            value={activeMode}
+            onChange={(v) => {
+              setActiveMode(v as 'archive' | 'operation');
+              setSelectedIds([]);
+            }}
+            className="!flex-nowrap shrink-0 [&>button]:!px-2"
+            options={[
+              { value: 'archive', label: '档案' },
+              { value: 'operation', label: '经营' },
+            ]}
+          />
+          <SegmentedTabs
+            layoutId={`channel-tier-m-${activeMode}`}
+            value={tierTab}
+            onChange={(v) => setTierTab(v as '全部' | ChannelPartnerRecord['tier'])}
+            className="min-w-0 flex-1 justify-between !flex-nowrap [&>button]:flex-1 [&>button]:!px-1"
+            options={[
+              { value: '全部', label: '全部' },
+              { value: '金牌总代', label: '金牌' },
+              { value: '核心银牌', label: '银牌' },
+              { value: '认证伙伴', label: '认证' },
+            ]}
+          />
+        </div>
+
+        {/* 手机端折叠扩展筛选与导出 */}
+        <AnimatePresence initial={false}>
+          {mobileFilterOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden md:hidden"
+            >
+              <div className="space-y-2 border-t border-[#EDF2F7] pt-2.5">
+                <div className="flex items-center gap-2">
+                  <Select
+                    value={regionFilter}
+                    onChange={setRegionFilter}
+                    size="small"
+                    className="flex-1"
+                    style={{ height: 34 }}
+                    options={[
+                      { value: '全部大区', label: '全部大区' },
+                      { value: '华南大区', label: '华南大区' },
+                      { value: '华东大区', label: '华东大区' },
+                      { value: '华北大区', label: '华北大区' },
+                      { value: '西南大区', label: '西南大区' },
+                    ]}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setOnlyOverdue((v) => !v)}
+                    className={`inline-flex h-[34px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition ${
+                      onlyOverdue
+                        ? 'border-rose-300 bg-rose-50 text-[#BE123C]'
+                        : 'border-[#D2DCE9] bg-white text-slate-600'
+                    }`}
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    <span>超14天未访</span>
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  {mobileActiveFilterCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegionFilter('全部大区');
+                        setOnlyOverdue(false);
+                      }}
+                      className="text-xs font-medium text-[#2356D8]"
+                    >
+                      重置筛选
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleExport}
+                    className={`oa-btn-ghost h-8 px-3 text-xs ${!canExport ? 'opacity-55' : ''}`}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    导出
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* 平板与桌面端：左侧视图与分层（md 两行均衡，lg/xl 一行不折） */}
+        <div className="hidden min-w-0 items-center gap-1.5 md:flex lg:gap-2">
           <SegmentedTabs
             layoutId="channel-view-mode"
             value={activeMode}
@@ -751,104 +901,118 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
               setActiveMode(v as 'archive' | 'operation');
               setSelectedIds([]);
             }}
+            className="!flex-nowrap shrink-0 [&>button]:!px-2 xl:[&>button]:!px-2.5"
             options={[
-              { value: 'archive', label: '渠道档案', icon: <Building2 className="h-3.5 w-3.5" /> },
-              { value: 'operation', label: '渠道经营', icon: <TrendingUp className="h-3.5 w-3.5" /> },
+              { value: 'archive', label: '渠道档案', icon: <Building2 className="hidden h-3.5 w-3.5 xl:inline" /> },
+              { value: 'operation', label: '渠道经营', icon: <TrendingUp className="hidden h-3.5 w-3.5 xl:inline" /> },
             ]}
           />
 
-          <span className="hidden h-4 w-px bg-[#DCE3EE] md:inline-block" aria-hidden="true" />
+          <span className="hidden h-4 w-px shrink-0 bg-[#DCE3EE] xl:inline-block" aria-hidden="true" />
 
           <SegmentedTabs
             layoutId={`channel-tier-${activeMode}`}
             value={tierTab}
             onChange={(v) => setTierTab(v as '全部' | ChannelPartnerRecord['tier'])}
+            className="!flex-nowrap shrink-0 [&>button]:!px-2"
             options={[
               { value: '全部', label: '全部', count: sourceChannels.length },
-              { value: '金牌总代', label: '金牌总代' },
-              { value: '核心银牌', label: '核心银牌' },
-              { value: '认证伙伴', label: '认证伙伴' },
+              { value: '金牌总代', label: '金牌' },
+              { value: '核心银牌', label: '银牌' },
+              { value: '认证伙伴', label: '认证' },
             ]}
-          />
-
-          <Select
-            value={regionFilter}
-            onChange={setRegionFilter}
-            size="small"
-            className="w-[108px]"
-            style={{ height: 32 }}
-            options={[
-              { value: '全部大区', label: '全部大区' },
-              { value: '华南大区', label: '华南大区' },
-              { value: '华东大区', label: '华东大区' },
-              { value: '华北大区', label: '华北大区' },
-              { value: '西南大区', label: '西南大区' },
-            ]}
-          />
-
-          <SearchPillInput
-            value={keyword}
-            onChange={setKeyword}
-            placeholder="搜索渠道 / 编码 / 负责人"
-            widthClass="w-48"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {selectedIds.length > 0 && canManage && (
+        {/* 平板第二行 / 桌面右侧：大区 + 搜索 + 批量交接 / 导出 / 新增 */}
+        <div className="hidden items-center justify-between gap-1.5 md:flex lg:shrink-0 lg:justify-end lg:gap-2">
+          <div className="flex items-center gap-1.5">
+            <Select
+              value={regionFilter}
+              onChange={setRegionFilter}
+              size="small"
+              className="w-[96px] xl:w-[106px]"
+              style={{ height: 32 }}
+              options={[
+                { value: '全部大区', label: '全部大区' },
+                { value: '华南大区', label: '华南大区' },
+                { value: '华东大区', label: '华东大区' },
+                { value: '华北大区', label: '华北大区' },
+                { value: '西南大区', label: '西南大区' },
+              ]}
+            />
+            <SearchPillInput
+              value={keyword}
+              onChange={setKeyword}
+              placeholder="搜渠道 / 负责人"
+              widthClass="w-36 lg:w-32 xl:w-44"
+            />
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {selectedIds.length > 0 && canManage && (
+              <button
+                type="button"
+                onClick={() => setHandoverOpen(true)}
+                className="oa-btn-ghost h-8 px-2.5 text-xs whitespace-nowrap"
+              >
+                <ArrowRightLeft className="h-3.5 w-3.5 text-[#0E7490]" />
+                <span className="tabular-nums">交接 ({selectedIds.length})</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setHandoverOpen(true)}
-              className="oa-btn-subtle h-8 px-3 text-xs"
+              onClick={handleExport}
+              className={`oa-btn-ghost h-8 px-2.5 text-xs whitespace-nowrap ${!canExport ? 'opacity-55' : ''}`}
             >
-              <ArrowRightLeft className="h-3.5 w-3.5" />
-              <span className="tabular-nums">批量交接 ({selectedIds.length})</span>
+              <Download className="h-3.5 w-3.5" />
+              导出
             </button>
-          )}
-          <button
-            type="button"
-            onClick={handleExport}
-            className={`oa-btn-ghost h-8 px-3 text-xs ${!canExport ? 'opacity-55' : ''}`}
-          >
-            <Download className="h-3.5 w-3.5" />
-            导出
-          </button>
-          {canManage && (
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="oa-btn-primary h-8 px-3.5 text-xs"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              新增渠道
-            </button>
-          )}
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="oa-btn-brand h-8 px-2.5 text-xs whitespace-nowrap xl:px-3"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">新增渠道</span>
+                <span className="xl:hidden">新增</span>
+              </button>
+            )}
+          </div>
         </div>
       </FilterToolbar>
 
-      {/* 随双视图自适应的指标带 */}
+      {/* 随双视图自适应的指标带（手机紧凑 2 列，平板与桌面 4 列一行） */}
       {activeMode === 'archive' ? (
-        <MetricBand cols={4}>
+        <MetricBand
+          cols={4}
+          className="!px-3 sm:!px-4 lg:!px-6 [&>div>div]:!grid-cols-2 md:[&>div>div]:!grid-cols-4 [&>div>div>*]:min-w-0 max-md:[&>div>div>div]:!px-3 max-md:[&>div>div>div]:!py-2.5 md:max-lg:[&>div>div>div]:!px-3 md:max-lg:[&>div>div>div]:!py-2.5"
+        >
           <MetricTile
             label="签约渠道伙伴"
             value={sourceChannels.length}
             unit="家"
+            subLabel="覆盖 4 大区"
             tone="brand"
-            sparkline={[3, 4, 4, 5, 5, sourceChannels.length]}
             icon={<Building2 className="h-3.5 w-3.5" />}
             onClick={() => setOnlyOverdue(false)}
           />
           <MetricTile
             label="渠道总授信额度"
-            value={`¥${metrics.totalCreditLimit.toLocaleString('zh-CN')}万`}
+            value={`¥${metrics.totalCreditLimit.toLocaleString('zh-CN')}`}
+            unit="万"
+            subLabel="综合授信池"
             tone="brand"
             icon={<CreditCard className="h-3.5 w-3.5" />}
           />
           <MetricTile
             label="金牌总代"
             value={metrics.goldCount}
-            unit={`家 · 占比 ${sourceChannels.length ? Math.round((metrics.goldCount / sourceChannels.length) * 100) : 0}%`}
+            unit="家"
+            subLabel={`占总伙伴 ${sourceChannels.length ? Math.round((metrics.goldCount / sourceChannels.length) * 100) : 0}%`}
             tone="amber"
+            active={tierTab === '金牌总代'}
             icon={<Crown className="h-3.5 w-3.5" />}
             onClick={() => setTierTab((prev) => (prev === '金牌总代' ? '全部' : '金牌总代'))}
           />
@@ -856,33 +1020,40 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             label="超14天未访预警"
             value={metrics.overdueCount}
             unit="家"
-            subLabel={onlyOverdue ? '已筛选超期项' : undefined}
+            subLabel={onlyOverdue ? '已筛超期项' : metrics.overdueCount > 0 ? '超14天未跟进' : '跟进正常'}
             tone="rose"
-            highlight={onlyOverdue}
+            highlight={metrics.overdueCount > 0}
+            active={onlyOverdue}
             icon={<AlertTriangle className="h-3.5 w-3.5" />}
             onClick={() => setOnlyOverdue((v) => !v)}
           />
         </MetricBand>
       ) : (
-        <MetricBand cols={4}>
+        <MetricBand
+          cols={4}
+          className="!px-3 sm:!px-4 lg:!px-6 [&>div>div]:!grid-cols-2 md:[&>div>div]:!grid-cols-4 [&>div>div>*]:min-w-0 max-md:[&>div>div>div]:!px-3 max-md:[&>div>div>div]:!py-2.5 md:max-lg:[&>div>div>div]:!px-3 md:max-lg:[&>div>div>div]:!py-2.5"
+        >
           <MetricTile
             label="渠道累计签约额"
-            value={`¥${metrics.totalActual.toLocaleString('zh-CN')}万`}
-            trend="+31.4%"
-            sparkline={[3800, 4200, 4700, 5200, 5750, metrics.totalActual]}
+            value={`¥${metrics.totalActual.toLocaleString('zh-CN')}`}
+            unit="万"
+            subLabel={`共 ${sourceChannels.length} 家伙伴`}
             tone="emerald"
             icon={<TrendingUp className="h-3.5 w-3.5" />}
           />
           <MetricTile
             label="年度渠道达成率"
             value={`${metrics.rate}%`}
+            subLabel={`目标 ¥${metrics.totalTarget.toLocaleString('zh-CN')}万`}
             progress={Math.min(100, Math.round(Number(metrics.rate)))}
-            tone="brand"
+            tone="emerald"
             icon={<Award className="h-3.5 w-3.5" />}
           />
           <MetricTile
             label="预估年度返点"
-            value={`¥${metrics.estRebateWan.toLocaleString('zh-CN')}万`}
+            value={`¥${metrics.estRebateWan.toLocaleString('zh-CN')}`}
+            unit="万"
+            subLabel="按阶梯返点计"
             tone="brand"
             icon={<CreditCard className="h-3.5 w-3.5" />}
           />
@@ -890,17 +1061,44 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             label="超14天未访预警"
             value={metrics.overdueCount}
             unit="家"
-            subLabel={onlyOverdue ? '已筛选超期项' : undefined}
+            subLabel={onlyOverdue ? '已筛超期项' : metrics.overdueCount > 0 ? '超14天未跟进' : '跟进正常'}
             tone="rose"
-            highlight={onlyOverdue}
+            highlight={metrics.overdueCount > 0}
+            active={onlyOverdue}
             icon={<AlertTriangle className="h-3.5 w-3.5" />}
             onClick={() => setOnlyOverdue((v) => !v)}
           />
         </MetricBand>
       )}
 
-      {/* 双视图统一数据表格 */}
-      <DataTableCard>
+      {/* 双视图统一数据列表（手机端商业卡片流 + 平板列分层 + 桌面完整宽表） */}
+      <DataTableCard className="!mx-3 sm:!mx-4 lg:!mx-6">
+        {/* 手机端批量勾选上下文操作条 */}
+        {isMobile && selectedIds.length > 0 && canManage && (
+          <div className="flex items-center justify-between gap-2 border-b border-[#C7D8FE] bg-[#EEF3FF] px-3.5 py-2 text-xs">
+            <span className="font-semibold tabular-nums text-[#1D46B8]">
+              已选 {selectedIds.length} 家渠道
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="text-xs font-medium text-slate-500"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => setHandoverOpen(true)}
+                className="oa-btn-transfer h-8 px-3 text-xs"
+              >
+                <DuoPaperJetIcon className="h-3.5 w-3.5" />
+                批量交接
+              </button>
+            </div>
+          </div>
+        )}
+
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={activeMode}
@@ -908,249 +1106,530 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-            className="overflow-x-auto"
           >
-            <table className="oa-table min-w-[1040px] text-xs">
-              <thead>
-                <tr>
-                  <th className="w-10 py-2.5 pl-5 pr-2">
-                    <input
-                      type="checkbox"
-                      checked={
-                        filtered.length > 0 &&
-                        filtered.every((c) => selectedIds.includes(c.id))
-                      }
-                      onChange={toggleAllCurrent}
-                    />
-                  </th>
-                  <th className="px-3 py-2.5">编码</th>
-                  <th className="px-3 py-2.5">渠道伙伴与授权品牌</th>
-                  <th className="px-3 py-2.5">分层 / 大区</th>
-                  <th className="px-3 py-2.5">状态</th>
-                  <th className="px-3 py-2.5">渠道经理</th>
-                  {activeMode === 'archive' ? (
-                    <>
-                      <th className="w-40 px-3 py-2.5">授信额度</th>
-                      <th className="px-3 py-2.5">履约规模</th>
-                    </>
-                  ) : (
-                    <>
-                      <th className="w-44 px-3 py-2.5">年度业绩达成</th>
-                      <th className="px-3 py-2.5">返点 / 授信</th>
-                    </>
-                  )}
-                  <th className="px-3 py-2.5">未访预警</th>
-                  <th className="px-3 py-2.5">主要联系人</th>
-                  <th className="py-2.5 pl-3 pr-5 text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.length === 0 ? (
-                  <TableEmptyState
-                    colSpan={11}
-                    title="当前条件下暂无渠道伙伴记录"
-                    onReset={() => {
+            {/* 手机端（<768px）：单层白卡商业列表 */}
+            <div className="divide-y divide-[#EDF2F7] md:hidden">
+              {filtered.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2.5 px-4 py-12 text-center text-xs text-slate-400">
+                  <span>当前条件下暂无渠道伙伴记录</span>
+                  <button
+                    type="button"
+                    onClick={() => {
                       setTierTab('全部');
                       setRegionFilter('全部大区');
                       setOnlyOverdue(false);
                       setKeyword('');
                     }}
-                  />
-                ) : (
-                  filtered.map((ch) => {
-                    const pct = Math.min(
-                      100,
-                      Math.round(((ch.actualAmount || 0) / Math.max(1, ch.annualTarget || 1)) * 100)
-                    );
-                    const credit = resolveChannelCredit(ch);
-                    const overdueHigh = (ch.overdueFollowDays || 0) >= 30;
-                    const overdueMed = (ch.overdueFollowDays || 0) > 14 && !overdueHigh;
-                    const estRebate = (
-                      (ch.actualAmount || 0) *
-                      ((parseFloat(ch.rebateRate) || 0) / 100)
-                    ).toFixed(1);
+                    className="oa-btn-subtle h-8 px-3 text-xs"
+                  >
+                    重置筛选条件
+                  </button>
+                </div>
+              ) : (
+                filtered.map((ch) => {
+                  const rawPct = Math.round(
+                    ((ch.actualAmount || 0) / Math.max(1, ch.annualTarget || 1)) * 100
+                  );
+                  const pct = Math.min(100, rawPct);
+                  const credit = resolveChannelCredit(ch);
+                  const overdueHigh = (ch.overdueFollowDays || 0) >= 30;
+                  const overdueMed = (ch.overdueFollowDays || 0) > 14 && !overdueHigh;
+                  const estRebate = (
+                    (ch.actualAmount || 0) *
+                    ((parseFloat(ch.rebateRate) || 0) / 100)
+                  ).toFixed(1);
+                  const isSelected = selectedIds.includes(ch.id);
 
-                    return (
-                      <tr
-                        key={ch.id}
-                        onClick={() => {
-                          setDetailId(ch.id);
-                          setDetailTab('overview');
-                        }}
-                        className={`group cursor-pointer ${
-                          selectedIds.includes(ch.id)
-                            ? 'oa-row-selected'
-                            : overdueHigh
-                            ? 'oa-row-danger'
-                            : 'oa-row'
-                        }`}
-                      >
-                        <td
-                          className="py-3 pl-5 pr-2"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selectedIds.includes(ch.id)}
-                            onChange={(e) =>
-                              setSelectedIds((prev) =>
-                                e.target.checked
-                                  ? [...prev, ch.id]
-                                  : prev.filter((id) => id !== ch.id)
-                              )
-                            }
-                          />
-                        </td>
-                        <td className="px-3 py-3">
-                          <CodeChip value={ch.code} />
-                        </td>
-                        <td className="px-3 py-3 font-semibold text-slate-900">
-                          <div className="flex items-center gap-1.5 group-hover:text-[#2356D8]">
-                            <span>{ch.name}</span>
-                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/70">
-                              <ShieldCheck className="h-2.5 w-2.5" />
-                              {ch.creditLevel}
-                            </span>
+                  return (
+                    <div
+                      key={ch.id}
+                      onClick={() => {
+                        setDetailId(ch.id);
+                        setDetailTab('overview');
+                      }}
+                      className={`cursor-pointer px-3.5 py-3 text-xs transition-colors active:bg-[#F5F8FF] ${
+                        isSelected
+                          ? 'bg-[#EEF3FF]/60'
+                          : overdueHigh
+                          ? 'bg-rose-50/30 shadow-[inset_3px_0_0_#DC2626]'
+                          : 'bg-white'
+                      }`}
+                    >
+                      {/* 顶行：勾选 + 渠道名 + 资信评级 + 合作状态 */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 items-start gap-2">
+                          {canManage && (
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) =>
+                                setSelectedIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, ch.id]
+                                    : prev.filter((id) => id !== ch.id)
+                                )
+                              }
+                              className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CBD5E1]"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-[13.5px] font-bold text-slate-900">
+                                {ch.name}
+                              </span>
+                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/70">
+                                <ShieldCheck className="h-2.5 w-2.5" />
+                                {ch.creditLevel}
+                              </span>
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                              <ChannelTierBadge tier={ch.tier} />
+                              <span>{ch.region}</span>
+                              <span className="font-mono text-[10.5px] text-slate-400">
+                                {ch.code}
+                              </span>
+                            </div>
                           </div>
-                          <div className="mt-1.5 flex flex-wrap gap-1">
-                            {(ch.brands || []).map((b) => (
+                        </div>
+                        <div className="shrink-0">
+                          <ChannelStatusBadge status={ch.status} />
+                        </div>
+                      </div>
+
+                      {/* 授权原厂品牌（统一规范名如 IP-guard） */}
+                      {(ch.brands || []).length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {(ch.brands || []).map((b) => {
+                            const canon = canonicalBrandName(b);
+                            return (
                               <VendorLogo
-                                key={b}
-                                brand={b}
+                                key={canon}
+                                brand={canon}
                                 size="xs"
                                 variant="pill"
                                 className="!px-2 !py-0.5 !text-[10px] !font-medium"
                               />
-                            ))}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3">
-                          <ChannelTierBadge tier={ch.tier} />
-                          <div className="mt-1 text-[11px] text-slate-400">{ch.region}</div>
-                        </td>
-                        <td className="px-3 py-3">
-                          <ChannelStatusBadge status={ch.status} />
-                        </td>
-                        <td className="px-3 py-3">
-                          <AvatarChip name={ch.owner} showName size="sm" />
-                        </td>
+                            );
+                          })}
+                        </div>
+                      )}
 
+                      {/* 核心指标微条（无重复百分比，纯蓝铂克制色阶） */}
+                      <div className="mt-2.5 space-y-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 tabular-nums">
                         {activeMode === 'archive' ? (
                           <>
-                            <td className="px-3 py-3 tabular-nums">
-                              <div className="flex items-center justify-between text-[11px]">
-                                <span className="font-bold text-slate-900">
-                                  ¥{credit.creditLimitWan}万
-                                </span>
-                                <span className="text-slate-400">{credit.termDays}天账期</span>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <div className="min-w-0">
+                                <div className="text-[10px] text-slate-400">授信额度</div>
+                                <div className="mt-0.5 truncate font-bold text-slate-900">
+                                  ¥{credit.creditLimitWan.toLocaleString('zh-CN')}万
+                                </div>
                               </div>
-                              <div className="mt-1">
-                                <ProgressBar
-                                  value={credit.utilizationPct}
-                                  tone={
-                                    credit.utilizationPct >= 80
-                                      ? 'amber'
-                                      : 'brand'
-                                  }
+                              <div className="min-w-0">
+                                <div className="text-[10px] text-slate-400">履约规模</div>
+                                <div className="mt-0.5 truncate font-semibold text-slate-800">
+                                  {ch.contractCount}单 · {ch.activeCustomers}客
+                                </div>
+                              </div>
+                              <div className="min-w-0 text-right">
+                                <div className="text-[10px] text-slate-400">未访预警</div>
+                                <div
+                                  className={`mt-0.5 font-semibold ${
+                                    overdueHigh
+                                      ? 'text-[#DC2626]'
+                                      : overdueMed
+                                      ? 'text-[#B45309]'
+                                      : 'text-[#0F8A5F]'
+                                  }`}
+                                >
+                                  {ch.overdueFollowDays} 天
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="shrink-0 text-[10.5px] text-slate-400">
+                                额度占用 ({credit.termDays}天账期)
+                              </span>
+                              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E8EEF5]">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-300 ${
+                                    credit.utilizationPct >= 80 ? 'bg-[#D97706]' : 'bg-[#2356D8]'
+                                  }`}
+                                  style={{ width: `${credit.utilizationPct}%` }}
                                 />
                               </div>
-                            </td>
-                            <td className="px-3 py-3 tabular-nums">
-                              <div className="font-semibold text-slate-800">
-                                {ch.contractCount} 份合同
-                              </div>
-                              <div className="text-[11px] text-slate-400">
-                                {ch.activeCustomers} 家客户
-                              </div>
-                            </td>
+                              <span className="shrink-0 text-[10.5px] font-semibold text-slate-700">
+                                {credit.utilizationPct}%
+                              </span>
+                            </div>
                           </>
                         ) : (
                           <>
-                            <td className="px-3 py-3">
-                              <div className="flex items-center justify-between text-[11px] tabular-nums">
-                                <span className="font-bold text-slate-900">
-                                  ¥{ch.actualAmount}万
-                                </span>
-                                <span className="text-slate-400">
-                                  目标 {ch.annualTarget}万
-                                </span>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <div className="min-w-0">
+                                <div className="text-[10px] text-slate-400">实际签约</div>
+                                <div className="mt-0.5 truncate font-bold text-[#1D46B8]">
+                                  ¥{(ch.actualAmount || 0).toLocaleString('zh-CN')}万
+                                </div>
                               </div>
-                              <div className="mt-1">
-                                <ProgressBar
-                                  value={pct}
-                                  tone={
-                                    pct >= 100
-                                      ? 'emerald'
-                                      : pct < 65
-                                      ? 'amber'
-                                      : 'brand'
-                                  }
+                              <div className="min-w-0">
+                                <div className="text-[10px] text-slate-400">阶梯返点</div>
+                                <div className="mt-0.5 truncate font-semibold text-[#0F8A5F]">
+                                  {ch.rebateRate} · ¥{estRebate}万
+                                </div>
+                              </div>
+                              <div className="min-w-0 text-right">
+                                <div className="text-[10px] text-slate-400">未访预警</div>
+                                <div
+                                  className={`mt-0.5 font-semibold ${
+                                    overdueHigh
+                                      ? 'text-[#DC2626]'
+                                      : overdueMed
+                                      ? 'text-[#B45309]'
+                                      : 'text-[#0F8A5F]'
+                                  }`}
+                                >
+                                  {ch.overdueFollowDays} 天
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="shrink-0 text-[10.5px] text-slate-400">
+                                目标 {(ch.annualTarget || 0).toLocaleString('zh-CN')}万
+                              </span>
+                              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E8EEF5]">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-300 ${
+                                    rawPct >= 100
+                                      ? 'bg-[#0F8A5F]'
+                                      : rawPct < 65
+                                      ? 'bg-[#D97706]'
+                                      : 'bg-[#2356D8]'
+                                  }`}
+                                  style={{ width: `${pct}%` }}
                                 />
                               </div>
-                            </td>
-                            <td className="px-3 py-3 tabular-nums">
-                              <div className="font-semibold text-[#0F8A5F]">
-                                {ch.rebateRate}{' '}
-                                <span className="font-normal text-slate-400">
-                                  (¥{estRebate}万)
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                授信 ¥{credit.creditLimitWan}万
-                              </div>
-                            </td>
+                              <span
+                                className={`shrink-0 text-[10.5px] font-bold ${
+                                  rawPct >= 100
+                                    ? 'text-[#0F8A5F]'
+                                    : rawPct < 65
+                                    ? 'text-[#B45309]'
+                                    : 'text-[#1D46B8]'
+                                }`}
+                              >
+                                {rawPct}%
+                              </span>
+                            </div>
                           </>
                         )}
+                      </div>
 
-                        <td className="px-3 py-3 tabular-nums">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
-                              overdueHigh
-                                ? 'bg-rose-50 text-[#DC2626] ring-rose-200'
-                                : overdueMed
-                                ? 'bg-amber-50 text-[#B45309] ring-amber-200'
-                                : 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
-                            }`}
-                          >
-                            {(overdueHigh || overdueMed) && (
-                              <AlertTriangle className="h-3 w-3 shrink-0" />
-                            )}
-                            <span>{ch.overdueFollowDays} 天</span>
+                      {/* 底行：负责人与联系人 + 写跟进快捷键 */}
+                      <div
+                        className="mt-2.5 flex items-center justify-between gap-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <AvatarChip name={ch.owner} showName size="sm" />
+                          <span className="truncate text-[11px] text-slate-400">
+                            · {ch.contactName} ({formatSafePhone(ch.contactPhone, canUnmaskPhone)})
                           </span>
-                          <div className="mt-0.5 text-[10.5px] text-slate-400">
-                            {ch.lastFollowAt || '-'}
-                          </div>
-                        </td>
-
-                        <td className="px-3 py-3">
-                          <div className="font-medium text-slate-700">{ch.contactName}</div>
-                          <div className="flex items-center gap-1 font-mono text-[11px] text-slate-400">
-                            <span>{formatSafePhone(ch.contactPhone, canUnmaskPhone)}</span>
-                            {!canUnmaskPhone && ch.contactPhone && (
-                              <Lock className="h-2.5 w-2.5 shrink-0 text-slate-300" />
-                            )}
-                          </div>
-                        </td>
-
-                        <td
-                          className="py-3 pl-3 pr-5 text-right"
-                          onClick={(e) => e.stopPropagation()}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetailId(ch.id);
+                            setDetailTab('follows');
+                          }}
+                          className="inline-flex min-h-[34px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-3 text-[11.5px] font-semibold text-[#1D46B8] active:bg-[#DCE7FF]"
                         >
-                          <ActionPill
-                            onClick={() => {
-                              setDetailId(ch.id);
-                              setDetailTab('follows');
-                            }}
+                          <MessageSquarePlus className="h-3.5 w-3.5" />
+                          写跟进
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* 平板与桌面端（>=768px）：全端精准列分层，768/1024/1440 零裁切、数字永不折断 */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="oa-table w-full text-xs">
+                <thead>
+                  <tr>
+                    <th className="w-8 py-2.5 pl-3.5 pr-1 xl:w-9 xl:pl-4 xl:pr-1.5">
+                      <input
+                        type="checkbox"
+                        checked={
+                          filtered.length > 0 &&
+                          filtered.every((c) => selectedIds.includes(c.id))
+                        }
+                        onChange={toggleAllCurrent}
+                      />
+                    </th>
+                    <th className="hidden whitespace-nowrap px-2.5 py-2.5 2xl:table-cell">编码</th>
+                    <th className="whitespace-nowrap px-2 py-2.5 xl:px-2.5">渠道伙伴与授权品牌</th>
+                    <th className="whitespace-nowrap px-2 py-2.5 xl:px-2.5">分层 / 大区</th>
+                    <th className="whitespace-nowrap px-2 py-2.5 xl:px-2.5">状态</th>
+                    <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell xl:px-2.5">渠道经理</th>
+                    {activeMode === 'archive' ? (
+                      <>
+                        <th className="w-36 whitespace-nowrap px-2 py-2.5 xl:w-40 xl:px-2.5">授信额度</th>
+                        <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell xl:px-2.5">履约规模</th>
+                      </>
+                    ) : (
+                      <>
+                        <th className="w-40 whitespace-nowrap px-2 py-2.5 xl:w-44 xl:px-2.5">年度业绩达成</th>
+                        <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell xl:px-2.5">返点 / 授信</th>
+                      </>
+                    )}
+                    <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">未访预警</th>
+                    <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">主要联系人</th>
+                    <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right xl:pr-5">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.length === 0 ? (
+                    <TableEmptyState
+                      colSpan={11}
+                      title="当前条件下暂无渠道伙伴记录"
+                      onReset={() => {
+                        setTierTab('全部');
+                        setRegionFilter('全部大区');
+                        setOnlyOverdue(false);
+                        setKeyword('');
+                      }}
+                    />
+                  ) : (
+                    filtered.map((ch) => {
+                      const rawPct = Math.round(
+                        ((ch.actualAmount || 0) / Math.max(1, ch.annualTarget || 1)) * 100
+                      );
+                      const pct = Math.min(100, rawPct);
+                      const credit = resolveChannelCredit(ch);
+                      const overdueHigh = (ch.overdueFollowDays || 0) >= 30;
+                      const overdueMed = (ch.overdueFollowDays || 0) > 14 && !overdueHigh;
+                      const estRebate = (
+                        (ch.actualAmount || 0) *
+                        ((parseFloat(ch.rebateRate) || 0) / 100)
+                      ).toFixed(1);
+
+                      return (
+                        <tr
+                          key={ch.id}
+                          onClick={() => {
+                            setDetailId(ch.id);
+                            setDetailTab('overview');
+                          }}
+                          className={`group cursor-pointer ${
+                            selectedIds.includes(ch.id)
+                              ? 'oa-row-selected'
+                              : overdueHigh
+                              ? 'oa-row-danger'
+                              : 'oa-row'
+                          }`}
+                        >
+                          <td
+                            className="py-3 pl-3.5 pr-1 xl:pl-4 xl:pr-1.5"
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            写跟进
-                          </ActionPill>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.includes(ch.id)}
+                              onChange={(e) =>
+                                setSelectedIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, ch.id]
+                                    : prev.filter((id) => id !== ch.id)
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="hidden whitespace-nowrap px-2.5 py-3 2xl:table-cell">
+                            <CodeChip value={ch.code} />
+                          </td>
+                          <td className="max-w-[230px] px-2 py-3 font-semibold text-slate-900 xl:max-w-[250px] xl:px-2.5">
+                            <div className="flex items-center gap-1.5 text-slate-900 group-hover:text-[#2356D8]">
+                              <span className="truncate" title={ch.name}>
+                                {ch.name}
+                              </span>
+                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/70">
+                                <ShieldCheck className="h-2.5 w-2.5" />
+                                {ch.creditLevel}
+                              </span>
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              <span className="mr-0.5 font-mono text-[10px] font-normal text-slate-400 2xl:hidden">
+                                {ch.code}
+                              </span>
+                              {(ch.brands || []).map((b) => {
+                                const canon = canonicalBrandName(b);
+                                return (
+                                  <VendorLogo
+                                    key={canon}
+                                    brand={canon}
+                                    size="xs"
+                                    variant="pill"
+                                    className="!px-1.5 !py-0.5 !text-[10px] !font-medium"
+                                  />
+                                );
+                              })}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-2 py-3 xl:px-2.5">
+                            <ChannelTierBadge tier={ch.tier} />
+                            <div className="mt-1 text-[11px] text-slate-400">{ch.region}</div>
+                          </td>
+                          <td className="whitespace-nowrap px-2 py-3 xl:px-2.5">
+                            <ChannelStatusBadge status={ch.status} />
+                            <div className="mt-1 text-[10.5px] tabular-nums text-slate-400 xl:hidden">
+                              未访 {ch.overdueFollowDays} 天
+                            </div>
+                          </td>
+                          <td className="hidden whitespace-nowrap px-2 py-3 xl:table-cell xl:px-2.5">
+                            <AvatarChip name={ch.owner} showName size="sm" />
+                          </td>
+
+                          {activeMode === 'archive' ? (
+                            <>
+                              <td className="whitespace-nowrap px-2 py-3 tabular-nums xl:px-2.5">
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="font-bold text-slate-900">
+                                    ¥{credit.creditLimitWan.toLocaleString('zh-CN')}万
+                                  </span>
+                                  <span className="text-slate-400">{credit.termDays}天账期</span>
+                                </div>
+                                <div className="mt-1.5 flex items-center gap-2">
+                                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E8EEF5]">
+                                    <div
+                                      className={`h-full rounded-full ${
+                                        credit.utilizationPct >= 80
+                                          ? 'bg-[#D97706]'
+                                          : 'bg-[#2356D8]'
+                                      }`}
+                                      style={{ width: `${credit.utilizationPct}%` }}
+                                    />
+                                  </div>
+                                  <span className="shrink-0 text-[11px] font-semibold text-slate-600">
+                                    {credit.utilizationPct}%
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="hidden whitespace-nowrap px-2 py-3 tabular-nums xl:table-cell xl:px-2.5">
+                                <div className="font-semibold text-slate-800">
+                                  {ch.contractCount} 份合同
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  {ch.activeCustomers} 家客户
+                                </div>
+                              </td>
+                            </>
+                          ) : (
+                            <>
+                              <td className="whitespace-nowrap px-2 py-3 tabular-nums xl:px-2.5">
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="whitespace-nowrap font-bold text-slate-900">
+                                    ¥{(ch.actualAmount || 0).toLocaleString('zh-CN')}万
+                                  </span>
+                                  <span className="whitespace-nowrap text-slate-400">
+                                    目标 {(ch.annualTarget || 0).toLocaleString('zh-CN')}万
+                                  </span>
+                                </div>
+                                <div className="mt-1.5 flex items-center gap-2">
+                                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E8EEF5]">
+                                    <div
+                                      className={`h-full rounded-full ${
+                                        rawPct >= 100
+                                          ? 'bg-[#0F8A5F]'
+                                          : rawPct < 65
+                                          ? 'bg-[#D97706]'
+                                          : 'bg-[#2356D8]'
+                                      }`}
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                  <span
+                                    className={`shrink-0 text-[11px] font-semibold ${
+                                      rawPct >= 100
+                                        ? 'text-[#0F8A5F]'
+                                        : rawPct < 65
+                                        ? 'text-[#B45309]'
+                                        : 'text-slate-700'
+                                    }`}
+                                  >
+                                    {rawPct}%
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="hidden whitespace-nowrap px-2 py-3 tabular-nums xl:table-cell xl:px-2.5">
+                                <div className="font-semibold text-[#0F8A5F]">
+                                  {ch.rebateRate}{' '}
+                                  <span className="font-normal text-slate-400">
+                                    (¥{estRebate}万)
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  授信 ¥{credit.creditLimitWan.toLocaleString('zh-CN')}万
+                                </div>
+                              </td>
+                            </>
+                          )}
+
+                          <td className="hidden whitespace-nowrap px-2 py-3 tabular-nums xl:table-cell">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
+                                overdueHigh
+                                  ? 'bg-rose-50 text-[#DC2626] ring-rose-200'
+                                  : overdueMed
+                                  ? 'bg-amber-50 text-[#B45309] ring-amber-200'
+                                  : 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+                              }`}
+                            >
+                              {(overdueHigh || overdueMed) && (
+                                <AlertTriangle className="h-3 w-3 shrink-0" />
+                              )}
+                              <span>{ch.overdueFollowDays} 天</span>
+                            </span>
+                            <div className="mt-0.5 text-[10.5px] text-slate-400">
+                              {ch.lastFollowAt || '-'}
+                            </div>
+                          </td>
+
+                          <td className="hidden whitespace-nowrap px-2 py-3 xl:table-cell">
+                            <div className="font-medium text-slate-700">{ch.contactName}</div>
+                            <div className="flex items-center gap-1 font-mono text-[11px] text-slate-400">
+                              <span>{formatSafePhone(ch.contactPhone, canUnmaskPhone)}</span>
+                              {!canUnmaskPhone && ch.contactPhone && (
+                                <Lock className="h-2.5 w-2.5 shrink-0 text-slate-300" />
+                              )}
+                            </div>
+                          </td>
+
+                          <td
+                            className="whitespace-nowrap py-3 pl-2 pr-4 text-right xl:pr-5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDetailId(ch.id);
+                                setDetailTab('follows');
+                              }}
+                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#DCE7FF]"
+                            >
+                              <span>写跟进</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </motion.div>
         </AnimatePresence>
         <TableFooter
@@ -1199,6 +1678,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
         }
         tone={activeChannel && activeChannel.overdueFollowDays > 14 ? 'rose' : 'brand'}
         widthClass="max-w-3xl"
+        bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
       >
         {activeChannel &&
           (() => {
@@ -1211,14 +1691,14 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             const safeBrands = activeChannel.brands || [];
             const handoverLogs = safeLogs.filter((l) => l.content.includes('交接'));
             return (
-              <div className="space-y-4 text-xs">
-                {/* 顶部指标速览 */}
+              <div className="space-y-3.5 text-xs">
+                {/* 顶部指标速览（扁平无嵌套：圆环 + 3 列极细分割指标条，彻底消除空洞与盒套盒） */}
                 <DrawerSection>
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                  <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center">
                     <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-5">
                       <RingGauge
                         value={chRate}
-                        size={62}
+                        size={60}
                         strokeWidth={6}
                         color={chRate >= 100 ? '#0F8A5F' : '#2356D8'}
                         subLabel="达成"
@@ -1233,59 +1713,90 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                         </div>
                       </div>
                     </div>
-                    <DrawerKvGrid
-                      cols={3}
-                      className="flex-1"
-                      items={[
-                        {
-                          label: '授信额度',
-                          value: (
-                            <span className="tabular-nums text-[#2356D8]">
-                              ¥{credit.creditLimitWan}万
-                            </span>
-                          ),
-                        },
-                        {
-                          label: '阶梯返点',
-                          value: (
-                            <span className="tabular-nums text-[#0F8A5F]">
-                              {activeChannel.rebateRate}
-                            </span>
-                          ),
-                        },
-                        {
-                          label: '未访天数',
-                          value: (
-                            <span
-                              className={`tabular-nums ${
-                                activeChannel.overdueFollowDays > 14
-                                  ? 'text-[#DC2626]'
-                                  : 'text-slate-900'
-                              }`}
-                            >
-                              {activeChannel.overdueFollowDays} 天
-                            </span>
-                          ),
-                        },
-                      ]}
-                    />
+                    <div className="grid flex-1 grid-cols-3 divide-x divide-[#EDF2F7] border-t border-[#EDF2F7] pt-3 sm:border-t-0 sm:pt-0">
+                      <div className="min-w-0 px-2 first:pl-0">
+                        <div className="text-[11px] text-slate-400">授信额度</div>
+                        <div className="mt-1 truncate text-sm font-bold tabular-nums text-[#2356D8]">
+                          ¥{credit.creditLimitWan}万
+                        </div>
+                      </div>
+                      <div className="min-w-0 px-3">
+                        <div className="text-[11px] text-slate-400">阶梯返点</div>
+                        <div className="mt-1 truncate text-sm font-bold tabular-nums text-[#0F8A5F]">
+                          {activeChannel.rebateRate}
+                        </div>
+                      </div>
+                      <div className="min-w-0 pl-3">
+                        <div className="text-[11px] text-slate-400">未访天数</div>
+                        <div
+                          className={`mt-1 truncate text-sm font-bold tabular-nums ${
+                            activeChannel.overdueFollowDays > 14
+                              ? 'text-[#DC2626]'
+                              : 'text-slate-900'
+                          }`}
+                        >
+                          {activeChannel.overdueFollowDays} 天
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </DrawerSection>
 
-                <SegmentedTabs
-                  layoutId="channel-drawer-tabs"
-                  value={detailTab}
-                  onChange={(v) => setDetailTab(v as typeof detailTab)}
-                  options={[
-                    { value: 'overview', label: '基础档案' },
-                    { value: 'performance', label: '业绩返点' },
-                    { value: 'brands', label: '授权品牌', count: safeBrands.length },
-                    { value: 'follows', label: '跟进时间轴', count: safeLogs.length },
-                    { value: 'contracts', label: '关联履约', count: activeChannel.contractCount },
-                    { value: 'handover', label: '工作交接' },
-                    { value: 'credit', label: '资质信用' },
-                  ]}
-                />
+                {/* 7 页签单行丝滑横滑并居中聚焦（带右侧柔光滑动提示） */}
+                <div className="relative overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                  <div className="flex flex-nowrap items-center gap-1 overflow-x-auto p-1 pr-6 no-scrollbar scroll-smooth md:pr-1">
+                    {(
+                      [
+                        { value: 'overview', label: '基础档案' },
+                        { value: 'performance', label: '业绩返点' },
+                        { value: 'brands', label: '授权品牌', count: safeBrands.length },
+                        { value: 'follows', label: '跟进时间轴', count: safeLogs.length },
+                        { value: 'contracts', label: '关联履约', count: activeChannel.contractCount },
+                        { value: 'handover', label: '工作交接' },
+                        { value: 'credit', label: '资质信用' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = detailTab === tab.value;
+                      return (
+                        <button
+                          key={tab.value}
+                          ref={(el) => {
+                            drawerTabRefs.current[tab.value] = el;
+                          }}
+                          type="button"
+                          onClick={() => setDetailTab(tab.value)}
+                          className={`relative inline-flex min-h-[34px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11.5px] transition sm:min-h-[30px] sm:gap-1.5 sm:px-2.5 sm:text-xs ${
+                            active
+                              ? 'font-semibold text-white'
+                              : 'font-medium text-slate-600 hover:bg-[#F3F6FA] hover:text-slate-900'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="channel-drawer-tabs"
+                              transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                              className="absolute inset-0 rounded-lg bg-[#2356D8] shadow-xs"
+                            />
+                          )}
+                          <span className="relative z-10">{tab.label}</span>
+                          {'count' in tab && tab.count !== undefined && (
+                            <span
+                              className={`relative z-10 rounded-full px-1.5 py-[1px] text-[10px] leading-tight tabular-nums ${
+                                active ? 'bg-white/20 text-white' : 'bg-slate-200/75 text-slate-500'
+                              }`}
+                            >
+                              {tab.count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-0 right-0 top-0 w-7 bg-gradient-to-l from-white via-white/80 to-transparent md:hidden"
+                  />
+                </div>
 
                 {detailTab === 'overview' && (
                   <DrawerSection
@@ -1293,43 +1804,63 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                     icon={<Building2 className="h-3.5 w-3.5" />}
                     tone="brand"
                   >
-                    <DrawerKvGrid
-                      cols={2}
-                      items={[
-                        { label: '渠道编码', value: <CodeChip value={activeChannel.code} /> },
-                        { label: '分层等级', value: <ChannelTierBadge tier={activeChannel.tier} /> },
-                        { label: '归属大区', value: activeChannel.region },
-                        { label: '渠道经理', value: <AvatarChip name={activeChannel.owner} showName size="sm" /> },
-                        { label: '主要联系人', value: activeChannel.contactName },
-                        {
-                          label: '联系电话',
-                          value: (
-                            <span className="inline-flex items-center gap-1.5 font-mono">
-                              <span>
-                                {formatSafePhone(activeChannel.contactPhone, canUnmaskPhone)}
-                              </span>
-                              {!canUnmaskPhone && activeChannel.contactPhone && (
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-sans text-slate-500">
-                                  已脱敏
-                                </span>
-                              )}
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">渠道编码</div>
+                        <div className="mt-1">
+                          <CodeChip value={activeChannel.code} />
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">分层等级</div>
+                        <div className="mt-1">
+                          <ChannelTierBadge tier={activeChannel.tier} />
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">归属大区</div>
+                        <div className="mt-1 font-semibold text-slate-900">
+                          {activeChannel.region}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">渠道经理</div>
+                        <div className="mt-1">
+                          <AvatarChip name={activeChannel.owner} showName size="sm" />
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">主要联系人</div>
+                        <div className="mt-1 font-semibold text-slate-900">
+                          {activeChannel.contactName}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">联系电话</div>
+                        <div className="mt-1 inline-flex flex-wrap items-center gap-1.5 font-mono font-semibold text-slate-900">
+                          <span>
+                            {formatSafePhone(activeChannel.contactPhone, canUnmaskPhone)}
+                          </span>
+                          {!canUnmaskPhone && activeChannel.contactPhone && (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-sans text-[10px] font-medium text-slate-500">
+                              已脱敏
                             </span>
-                          ),
-                        },
-                        {
-                          label: '最近跟进',
-                          value: <span className="tabular-nums">{activeChannel.lastFollowAt || '-'}</span>,
-                        },
-                        {
-                          label: '授信额度',
-                          value: (
-                            <span className="font-semibold tabular-nums text-[#2356D8]">
-                              ¥{credit.creditLimitWan}万（{activeChannel.creditLevel}）
-                            </span>
-                          ),
-                        },
-                      ]}
-                    />
+                          )}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">最近跟进</div>
+                        <div className="mt-1 font-semibold tabular-nums text-slate-900">
+                          {activeChannel.lastFollowAt || '-'}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">授信账期</div>
+                        <div className="mt-1 font-semibold tabular-nums text-[#2356D8]">
+                          {credit.termDays}天 · {activeChannel.creditLevel}
+                        </div>
+                      </div>
+                    </div>
                   </DrawerSection>
                 )}
 
@@ -1340,49 +1871,44 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                     tone="emerald"
                   >
                     <div className="space-y-4">
-                      <DrawerKvGrid
-                        cols={3}
-                        items={[
-                          {
-                            label: '年度签约目标',
-                            value: (
-                              <span className="text-base tabular-nums">
-                                ¥{activeChannel.annualTarget}万
-                              </span>
-                            ),
-                          },
-                          {
-                            label: '累计已完成',
-                            value: (
-                              <span className="text-base tabular-nums text-[#2356D8]">
-                                ¥{activeChannel.actualAmount}万
-                              </span>
-                            ),
-                          },
-                          {
-                            label: '预估年度返点',
-                            value: (
-                              <span className="text-base tabular-nums text-[#0F8A5F]">
-                                ¥
-                                {(
-                                  activeChannel.actualAmount *
-                                  ((parseFloat(activeChannel.rebateRate) || 0) / 100)
-                                ).toFixed(1)}
-                                万
-                              </span>
-                            ),
-                          },
-                        ]}
-                      />
+                      <div className="grid grid-cols-3 divide-x divide-[#EDF2F7]">
+                        <div className="min-w-0 pr-2">
+                          <div className="text-[11px] text-slate-400">年度签约目标</div>
+                          <div className="mt-1 text-base font-bold tabular-nums text-slate-900">
+                            ¥{(activeChannel.annualTarget || 0).toLocaleString('zh-CN')}万
+                          </div>
+                        </div>
+                        <div className="min-w-0 px-3">
+                          <div className="text-[11px] text-slate-400">累计已完成</div>
+                          <div className="mt-1 text-base font-bold tabular-nums text-[#2356D8]">
+                            ¥{(activeChannel.actualAmount || 0).toLocaleString('zh-CN')}万
+                          </div>
+                        </div>
+                        <div className="min-w-0 pl-3">
+                          <div className="text-[11px] text-slate-400">预估年度返点</div>
+                          <div className="mt-1 text-base font-bold tabular-nums text-[#0F8A5F]">
+                            ¥
+                            {(
+                              activeChannel.actualAmount *
+                              ((parseFloat(activeChannel.rebateRate) || 0) / 100)
+                            ).toFixed(1)}
+                            万
+                          </div>
+                        </div>
+                      </div>
                       <div className="border-t border-[#EDF2F7] pt-3">
                         <div className="mb-1.5 flex items-center justify-between text-[11px] tabular-nums">
                           <span className="text-slate-500">目标完成进度</span>
                           <span className="font-semibold text-slate-900">{chRate}%</span>
                         </div>
-                        <ProgressBar
-                          value={Math.min(100, chRate)}
-                          tone={chRate >= 100 ? 'emerald' : 'brand'}
-                        />
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-[#E8EEF5]">
+                          <div
+                            className={`h-full rounded-full ${
+                              chRate >= 100 ? 'bg-[#0F8A5F]' : 'bg-[#2356D8]'
+                            }`}
+                            style={{ width: `${Math.min(100, chRate)}%` }}
+                          />
+                        </div>
                       </div>
                     </div>
                   </DrawerSection>
@@ -1400,18 +1926,21 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                           暂未登记授权原厂品牌
                         </div>
                       ) : (
-                        safeBrands.map((b) => (
-                          <div
-                            key={b}
-                            className="flex items-center justify-between border-b border-[#EDF2F7] py-2.5 last:border-b-0 sm:border-b-0 sm:border-r sm:pr-4 sm:even:border-r-0 sm:even:pr-0"
-                          >
-                            <VendorLogo brand={b} size="md" variant="tile" showName />
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
-                              <ShieldCheck className="h-3 w-3" />
-                              已授牌
-                            </span>
-                          </div>
-                        ))
+                        safeBrands.map((b) => {
+                          const canon = canonicalBrandName(b);
+                          return (
+                            <div
+                              key={canon}
+                              className="flex items-center justify-between border-b border-[#EDF2F7] py-2.5 last:border-b-0 sm:border-b-0 sm:border-r sm:pr-4 sm:even:border-r-0 sm:even:pr-0"
+                            >
+                              <VendorLogo brand={canon} size="md" variant="tile" showName />
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                                <ShieldCheck className="h-3 w-3" />
+                                已授牌
+                              </span>
+                            </div>
+                          );
+                        })
                       )}
                     </div>
                   </DrawerSection>
@@ -1424,7 +1953,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                     tone="brand"
                   >
                     <div className="space-y-4">
-                      <div className="flex gap-2">
+                      <div className="flex flex-col gap-2 sm:flex-row">
                         <input
                           value={followText}
                           onChange={(e) => setFollowText(e.target.value)}
@@ -1435,12 +1964,12 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                             }
                           }}
                           placeholder="输入本次拜访或商务跟进纪要"
-                          className="oa-input flex-1"
+                          className="oa-input min-h-[38px] flex-1 sm:min-h-0"
                         />
                         <button
                           type="button"
                           onClick={() => void handleSubmitFollowUp()}
-                          className="oa-btn-brand shrink-0 text-xs"
+                          className="oa-btn-brand h-9 shrink-0 text-xs sm:h-auto"
                         >
                           <MessageSquarePlus className="h-3.5 w-3.5" />
                           记录跟进
@@ -1481,41 +2010,34 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                     icon={<ShieldCheck className="h-3.5 w-3.5" />}
                     tone="emerald"
                   >
-                    <DrawerKvGrid
-                      cols={2}
-                      items={[
-                        {
-                          label: '年度签约合同',
-                          value: (
-                            <span className="tabular-nums">{activeChannel.contractCount} 份</span>
-                          ),
-                        },
-                        {
-                          label: '覆盖终端客户',
-                          value: (
-                            <span className="tabular-nums">{activeChannel.activeCustomers} 家</span>
-                          ),
-                        },
-                        {
-                          label: '单均合同规模',
-                          value: (
-                            <span className="tabular-nums text-[#2356D8]">
-                              ¥
-                              {activeChannel.contractCount > 0
-                                ? Math.round(
-                                    activeChannel.actualAmount / activeChannel.contractCount
-                                  )
-                                : 0}
-                              万
-                            </span>
-                          ),
-                        },
-                        {
-                          label: '回款履约率',
-                          value: <span className="tabular-nums text-[#0F8A5F]">94.2%</span>,
-                        },
-                      ]}
-                    />
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                      <div>
+                        <div className="text-[11px] text-slate-400">年度签约合同</div>
+                        <div className="mt-1 font-semibold tabular-nums text-slate-900">
+                          {activeChannel.contractCount} 份
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-400">覆盖终端客户</div>
+                        <div className="mt-1 font-semibold tabular-nums text-slate-900">
+                          {activeChannel.activeCustomers} 家
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-400">单均合同规模</div>
+                        <div className="mt-1 font-semibold tabular-nums text-[#2356D8]">
+                          ¥
+                          {activeChannel.contractCount > 0
+                            ? Math.round(activeChannel.actualAmount / activeChannel.contractCount)
+                            : 0}
+                          万
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-400">回款履约率</div>
+                        <div className="mt-1 font-semibold tabular-nums text-[#0F8A5F]">94.2%</div>
+                      </div>
+                    </div>
                   </DrawerSection>
                 )}
 
@@ -1578,45 +2100,45 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                     tone="emerald"
                   >
                     <div className="space-y-4">
-                      <DrawerKvGrid
-                        cols={2}
-                        items={[
-                          {
-                            label: '资信评级',
-                            value: (
-                              <span className="font-bold text-[#0F8A5F]">
-                                {activeChannel.creditLevel}
-                              </span>
-                            ),
-                          },
-                          {
-                            label: '授信总额度',
-                            value: (
-                              <span className="font-bold tabular-nums text-[#2356D8]">
-                                ¥{credit.creditLimitWan}万
-                              </span>
-                            ),
-                          },
-                          {
-                            label: '已用 / 可用额度',
-                            value: (
-                              <span className="tabular-nums">
-                                ¥{credit.creditUsedWan}万 /{' '}
-                                <strong className="text-[#0F8A5F]">¥{credit.availableWan}万</strong>
-                              </span>
-                            ),
-                          },
-                          {
-                            label: '标准授信账期',
-                            value: <span className="tabular-nums">{credit.termDays} 天</span>,
-                          },
-                          {
-                            label: '协议有效期',
-                            value: <span className="tabular-nums">至 {credit.validUntil}</span>,
-                          },
-                          { label: '资质复核状态', value: credit.auditStatus },
-                        ]}
-                      />
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+                        <div>
+                          <div className="text-[11px] text-slate-400">资信评级</div>
+                          <div className="mt-1 font-bold text-[#0F8A5F]">
+                            {activeChannel.creditLevel}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-400">授信总额度</div>
+                          <div className="mt-1 font-bold tabular-nums text-[#2356D8]">
+                            ¥{credit.creditLimitWan}万
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-400">已用 / 可用额度</div>
+                          <div className="mt-1 tabular-nums text-slate-800">
+                            ¥{credit.creditUsedWan}万 /{' '}
+                            <strong className="text-[#0F8A5F]">¥{credit.availableWan}万</strong>
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-400">标准授信账期</div>
+                          <div className="mt-1 font-semibold tabular-nums text-slate-900">
+                            {credit.termDays} 天
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-400">协议有效期</div>
+                          <div className="mt-1 font-semibold tabular-nums text-slate-900">
+                            至 {credit.validUntil}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-400">资质复核状态</div>
+                          <div className="mt-1 font-semibold text-slate-900">
+                            {credit.auditStatus}
+                          </div>
+                        </div>
+                      </div>
                       <div className="border-t border-[#EDF2F7] pt-3">
                         <div className="mb-1.5 flex items-center justify-between text-[11px] tabular-nums">
                           <span className="text-slate-500">授信额度占用率</span>
@@ -1624,10 +2146,14 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                             {credit.utilizationPct}%
                           </span>
                         </div>
-                        <ProgressBar
-                          value={credit.utilizationPct}
-                          tone={credit.utilizationPct >= 80 ? 'amber' : 'brand'}
-                        />
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-[#E8EEF5]">
+                          <div
+                            className={`h-full rounded-full ${
+                              credit.utilizationPct >= 80 ? 'bg-[#D97706]' : 'bg-[#2356D8]'
+                            }`}
+                            style={{ width: `${credit.utilizationPct}%` }}
+                          />
+                        </div>
                       </div>
                     </div>
                   </DrawerSection>
@@ -1761,7 +2287,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
               className="oa-input"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">分层等级</label>
               <Select
@@ -1790,7 +2316,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">渠道经理</label>
               <Select
@@ -1834,7 +2360,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
               }))}
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">年度目标（万元）</label>
               <input

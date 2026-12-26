@@ -33,7 +33,7 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { KeyProjectBadge } from '@/components/common/VisualBadges';
 import { BulletBar, RingGauge } from '@/components/ui/DataVizKit';
-import { AvatarChip, SearchPillInput, SegmentedTabs } from '@/components/ui/StripeKit';
+import { AvatarChip, FormattedMetricValue, SearchPillInput, SegmentedTabs } from '@/components/ui/StripeKit';
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
 import { ProjectAnalysisView } from '@/components/crm/ProjectAnalysisView';
 import {
@@ -91,6 +91,7 @@ import {
 } from '@/services/api/salesProject.api';
 import { getTodayStr } from '@/utils/date';
 import { useOAStore } from '@/store/OAStoreContext';
+import { useViewport } from '@/hooks/useViewport';
 import type {
   EquipmentLineItem,
   HubRow,
@@ -169,8 +170,11 @@ const RemoteThreeRingDiagram: React.FC<{
   const startOffset = segments.length >= 6 ? -30 : 0;
 
   return (
-    <div className="flex flex-col items-center gap-1.5">
-      <svg viewBox={`0 0 ${size} ${size}`} className="h-[184px] w-[184px] shrink-0 select-none">
+    <div className="flex w-full max-w-[228px] flex-col items-center gap-2 lg:w-auto lg:max-w-none lg:gap-1.5">
+      <svg
+        viewBox={`0 0 ${size} ${size}`}
+        className="aspect-square w-full max-w-[172px] shrink-0 select-none sm:max-w-[180px] lg:h-[184px] lg:w-[184px] lg:max-w-none"
+      >
         {segments.map((seg, idx) => {
           const start = startOffset + idx * sliceSpan + gapDeg / 2;
           const end = startOffset + (idx + 1) * sliceSpan - gapDeg / 2;
@@ -265,6 +269,17 @@ const RemoteProjectAnalysisPanel: React.FC<{
   onOpenCustomize,
 }) => {
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [mobileOpenIds, setMobileOpenIds] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {};
+    const seen = new Set<string>();
+    methodologyConfig.analysisItems.forEach((it) => {
+      if (it.enabled && !seen.has(it.section)) {
+        seen.add(it.section);
+        init[it.id] = true;
+      }
+    });
+    return init;
+  });
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const pending = useRef(Promise.resolve());
@@ -356,8 +371,13 @@ const RemoteProjectAnalysisPanel: React.FC<{
 
   const scrollToRow = (id: string) => {
     setHighlightId(id);
-    const el = document.getElementById(`remote-analysis-row-${project.id}-${id}`);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setMobileOpenIds((prev) => ({ ...prev, [id]: true }));
+    window.setTimeout(() => {
+      const mobileEl = document.getElementById(`remote-analysis-card-${project.id}-${id}`);
+      const desktopEl = document.getElementById(`remote-analysis-row-${project.id}-${id}`);
+      const el = mobileEl && mobileEl.offsetParent !== null ? mobileEl : desktopEl;
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
     window.setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 1800);
   };
 
@@ -411,8 +431,132 @@ const RemoteProjectAnalysisPanel: React.FC<{
           </button>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[740px] border-collapse text-xs">
+        {/* 手机端折叠问答编辑卡 */}
+        <div className="divide-y divide-[#EDF2F7] md:hidden">
+          {items.map((item) => {
+            const rec = entries[item.id] || { content: '', achieved: false };
+            const isOpen = Boolean(mobileOpenIds[item.id]);
+            const isPlanRow = item.id === 'an-s-plan' || item.factorName.includes('计划');
+            return (
+              <div
+                key={item.id}
+                id={`remote-analysis-card-${project.id}-${item.id}`}
+                className={highlightId === item.id ? 'bg-[#EEF3FF]/60' : 'bg-white'}
+              >
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setMobileOpenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setMobileOpenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
+                    }
+                  }}
+                  className="flex min-h-[50px] cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-[#1D46B8]">
+                        {item.dimensionCode}
+                      </span>
+                      <span className="truncate text-[12.5px] font-bold text-slate-900">{item.factorName}</span>
+                    </div>
+                    {!isOpen && (
+                      <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                        {rec.content?.trim() || item.guideQuestions[0] || item.placeholder || '点击展开录入'}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      disabled={isClosed}
+                      aria-label={`${item.factorName}是否达成`}
+                      onClick={() => {
+                        const nextEntries: Record<string, ProjectAnalysisEntry> = {
+                          ...entries,
+                          [item.id]: { ...rec, achieved: !rec.achieved, updatedAt: getTodayStr() },
+                        };
+                        onUpdateEntries(nextEntries);
+                        void persistToBackend(nextEntries);
+                      }}
+                      className={`inline-flex min-h-[28px] items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold transition disabled:opacity-40 ${
+                        rec.achieved
+                          ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {rec.achieved && <Check className="h-3 w-3" />}
+                      {rec.achieved ? '已达成' : '未达成'}
+                    </button>
+                    <ChevronDown
+                      className={`h-4 w-4 text-slate-400 transition-transform ${
+                        isOpen ? 'rotate-180 text-[#2356D8]' : ''
+                      }`}
+                    />
+                  </div>
+                </div>
+                <AnimatePresence initial={false}>
+                  {isOpen && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="overflow-hidden"
+                    >
+                      <div className="space-y-2 border-t border-[#F1F5F9] bg-[#FAFBFD]/65 px-3.5 py-3">
+                        <div className="space-y-0.5 text-[11px] leading-relaxed text-slate-500">
+                          {item.guideQuestions.filter(Boolean).map((q, qi) => (
+                            <div key={qi}>{q}</div>
+                          ))}
+                        </div>
+                        {isPlanRow && isFeatureEnabled('synergy.dailyReport') && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={isClosed}
+                              onClick={() => onSyncPlanToDaily(rec.content || project.nextPlan || '')}
+                              className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8]"
+                            >
+                              <CalendarCheck2 className="h-3 w-3" />
+                              同步至日报
+                            </button>
+                          </div>
+                        )}
+                        <textarea
+                          rows={3}
+                          disabled={isClosed}
+                          value={rec.content}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const nextEntries: Record<string, ProjectAnalysisEntry> = {
+                              ...entries,
+                              [item.id]: { ...rec, content: val, updatedAt: getTodayStr() },
+                            };
+                            const extra: Partial<ProjectRecord> = {};
+                            if (item.id === 'an-s-strategy') extra.strategyPlan = val;
+                            if (item.id === 'an-s-plan') extra.nextPlan = val;
+                            if (item.id === 'an-s-risk') extra.riskDetail = val;
+                            Object.assign(changedFields.current, extra);
+                            onUpdateEntries(nextEntries, extra);
+                          }}
+                          onBlur={() => void persistToBackend(entries)}
+                          placeholder={item.placeholder || '请录入分析依据...'}
+                          className="oa-input min-h-[76px] resize-y bg-white py-1.5 text-xs"
+                        />
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="hidden overflow-x-auto md:block">
+          <table className="w-full min-w-[680px] border-collapse text-xs lg:min-w-[740px]">
             <thead>
               <tr className="border-b border-[#E2E8F0] bg-[#FAFBFD] text-left text-[11px] font-semibold text-slate-500">
                 <th className="w-[96px] border-r border-[#EDF2F7] px-3 py-2 text-center">维度</th>
@@ -560,7 +704,7 @@ const RemoteProjectAnalysisPanel: React.FC<{
           </div>
         </div>
 
-        <div className="flex flex-col items-center justify-around gap-3 py-4 lg:flex-row">
+        <div className="grid grid-cols-1 place-items-center gap-4 py-4 sm:grid-cols-3 lg:flex lg:flex-row lg:items-center lg:justify-around lg:gap-3">
           <RemoteThreeRingDiagram
             title={methodologyConfig.elementsSectionTitle}
             doneCount={scoreStats.sectionProgress.elements.done}
@@ -574,7 +718,7 @@ const RemoteProjectAnalysisPanel: React.FC<{
             focusedId={highlightId}
             onSelectId={scrollToRow}
           />
-          <ArrowRight className="h-5 w-5 shrink-0 rotate-90 text-[#93B4FD] lg:rotate-0" />
+          <ArrowRight className="hidden h-5 w-5 shrink-0 text-[#93B4FD] lg:block" />
           <RemoteThreeRingDiagram
             title={methodologyConfig.winForceSectionTitle}
             doneCount={scoreStats.sectionProgress.winForce.done}
@@ -588,7 +732,7 @@ const RemoteProjectAnalysisPanel: React.FC<{
             focusedId={highlightId}
             onSelectId={scrollToRow}
           />
-          <ArrowRight className="h-5 w-5 shrink-0 rotate-90 text-[#93B4FD] lg:rotate-0" />
+          <ArrowRight className="hidden h-5 w-5 shrink-0 text-[#93B4FD] lg:block" />
           <RemoteThreeRingDiagram
             title={methodologyConfig.strategySectionTitle}
             doneCount={scoreStats.sectionProgress.strategy.done}
@@ -663,6 +807,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   } = useOAStore();
 
   const methodologyConfig = methodologyOverride ?? storedConfig;
+  const { isMobile } = useViewport();
+  const stageRailRef = useRef<HTMLDivElement | null>(null);
+  const [railCanScrollRight, setRailCanScrollRight] = useState(false);
   const [viewingId, setViewingId] = useState<string | null>(projectId);
   const [localOverrides, setLocalOverrides] = useState<Record<string, Partial<ProjectRecord>>>({});
 
@@ -910,6 +1057,26 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       }
     );
   }, [project?.id]);
+
+  // 自动将当前选中/所处阶段平滑滚动至七步进度轨可视中心（平板端零半截裁切）
+  useEffect(() => {
+    if (!project || topTab !== 'info') return;
+    const syncScrollHint = () => {
+      const el = stageRailRef.current;
+      if (!el) return;
+      setRailCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    };
+    const timer = window.setTimeout(() => {
+      const container = stageRailRef.current;
+      const activeBtn = container?.querySelector<HTMLElement>('[data-active-stage="true"]');
+      if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+        activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      }
+      window.setTimeout(syncScrollHint, 280);
+    }, 120);
+    syncScrollHint();
+    return () => window.clearTimeout(timer);
+  }, [project?.id, inspectStage, project?.stage, topTab]);
 
   if (!project) return null;
 
@@ -1784,9 +1951,10 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         badge={<StatusBadge value={project.winStatus} />}
         tone={isClosed ? 'rose' : project.isKeyProject || project.operationMode === 'ironTriangle' ? 'indigo' : 'brand'}
         widthClass="max-w-6xl"
+        bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
         footer={
-          <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2.5 text-slate-500">
+          <div className="flex w-full flex-col gap-2 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-slate-500">
               <span>
                 当前阶段：
                 <strong className="text-slate-900">
@@ -1797,7 +1965,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               </span>
               {project.projectStatus === '跟单中' && (
                 <span className="tabular-nums">
-                  · 阶段停留{' '}
+                  · 停留{' '}
                   <strong
                     className={
                       stageStay >= methodologyConfig.stageEscalationDays
@@ -1816,7 +1984,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   重新保存项目信息
                 </button>
               )}
-              <span className="tabular-nums">· 赢单评分 {analysisScoreBadge}</span>
+              <span className="tabular-nums">· 评分 {analysisScoreBadge}</span>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -1828,24 +1996,24 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   setFollowText('');
                   openFollow();
                 }}
-                className="oa-btn-ghost h-8 text-xs disabled:opacity-40"
+                className="oa-btn-ghost min-h-[38px] flex-1 px-2.5 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0 sm:flex-none"
               >
                 <Plus className="h-3.5 w-3.5" />
-                新增跟踪记录
+                新增跟踪
               </button>
               {nextStage && !isClosed ? (
                 <button
                   type="button"
                   disabled={advancingStage}
                   onClick={() => void handleAdvance()}
-                  className="oa-btn-brand h-8 px-3.5 text-xs disabled:opacity-50"
+                  className="oa-btn-brand min-h-[38px] flex-1 px-3 text-xs disabled:opacity-50 sm:h-8 sm:min-h-0 sm:flex-none sm:px-3.5"
                 >
-                  <span>
+                  <span className="truncate">
                     {advancingStage
                       ? '推进中...'
                       : `推进至「${nextCustomStage?.locked ? nextCustomStage.title : `${nextCustomStage?.code || ''} ${nextCustomStage?.title || nextStage}`}」`}
                   </span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0" />
                 </button>
               ) : paused ? (
                 <span className="inline-flex items-center gap-1 font-semibold text-[#DC2626]">
@@ -1862,6 +2030,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
           </div>
         }
         headerExtra={
+          isMobile ? undefined : (
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -1913,63 +2082,124 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               {paused ? '已暂停' : isClosed ? '已丢单' : project.stage === '合同签约' ? '已签约' : '跟进中'}
             </button>
           </div>
+          )
         }
       >
         <div className="space-y-4 text-xs">
-          {/* 顶部一级核心页签（对齐图 5/6/7：项目信息 | 项目分析 | 日报记录 | 历史项目 | 合同与交付） */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2">
-            <div className="flex flex-wrap items-center gap-1">
-              {(
-                [
-                  { key: 'info', label: '项目信息' },
-                  { key: 'analysis', label: `项目分析 (${methodologyConfig.methodologyName})`, badge: analysisScoreBadge },
-                  ...(dailyEnabled ? [{ key: 'reports', label: '日报记录', count: relatedReports.length }] : []),
-                  { key: 'history', label: '历史项目', count: historicalProjects.length },
-                  ...(API_MODE === 'remote'
-                    ? (contractEnabled ? [{ key: 'linkage', label: '销售合同' }] : [])
-                    : [{ key: 'linkage', label: '合同与交付', count: relatedContracts.length + relatedDeliveries.length + relatedTests.length }]),
-                ] as { key: TopDetailTab; label: string; count?: number; badge?: string }[]
-              ).map((t) => {
-                const active = topTab === t.key;
-                return (
-                  <button
-                    key={t.key}
-                    type="button"
-                    onClick={() => setTopTab(t.key)}
-                    className={`relative inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                      active
-                        ? 'bg-[#EEF3FF] text-[#1D46B8]'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    <span>{t.label}</span>
-                    {t.badge && (
-                      <span className="rounded-full bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#2356D8] ring-1 ring-[#C7D8FE]">
-                        {t.badge}
-                      </span>
-                    )}
-                    {t.count !== undefined && (
-                      <span className="rounded-full bg-white px-1.5 py-0.5 text-[10px] tabular-nums text-slate-500 ring-1 ring-[#E2E8F0]">
-                        {t.count}
-                      </span>
-                    )}
-                    {active && (
-                      <motion.span
-                        layoutId="project-drawer-top-tab"
-                        transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                        className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[#2356D8]"
-                      />
-                    )}
-                  </button>
-                );
-              })}
+          {/* 手机端快捷动作条（替代抽屉顶栏多按钮，避免 375px 标题被挤碎） */}
+          <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 md:hidden">
+            <button
+              type="button"
+              onClick={() => openMethodConfig(topTab === 'analysis' ? 'analysis' : 'stages')}
+              className="oa-btn-ghost h-8 shrink-0 px-2.5 text-[11px]"
+            >
+              <Settings2 className="h-3.5 w-3.5 text-[#2356D8]" />
+              自定义配置
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setForecastMonthDraft(project.forecastMonth || '2026-12');
+                setForecastOpen(true);
+              }}
+              className="oa-btn-ghost h-8 shrink-0 px-2.5 text-[11px]"
+            >
+              <TrendingUp className="h-3.5 w-3.5 text-[#0F8A5F]" />
+              销售预测
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                API_MODE === 'remote'
+                  ? pushToast('请到服务工单页面派单', 'warning')
+                  : pushToast(`已向售前 ${project.preSalesOwner} 与交付团队派发项目支持工单`, 'success')
+              }
+              className="oa-btn-brand h-8 shrink-0 px-2.5 text-[11px]"
+            >
+              <Send className="h-3 w-3" />
+              派发工单
+            </button>
+            <button
+              type="button"
+              disabled={switching || (API_MODE === 'remote' && (project.stage === '丢单/取消' || project.stage === '合同签约'))}
+              onClick={() => {
+                if (isClosed) {
+                  void handleToggleStageSwitch(true);
+                } else {
+                  setLossOpen(true);
+                }
+              }}
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition ${
+                isClosed
+                  ? 'border-rose-300 bg-rose-50 text-[#DC2626]'
+                  : 'border-emerald-200 bg-emerald-50 text-[#0F8A5F]'
+              }`}
+            >
+              <Power className="h-3 w-3" />
+              {paused ? '已暂停' : isClosed ? '已丢单' : project.stage === '合同签约' ? '已签约' : '跟进中'}
+            </button>
+          </div>
+
+          {/* 顶部一级核心页签（手机/平板单行横滑 + 柔和右缘渐隐，桌面端同行对齐） */}
+          <div className="flex flex-col gap-2 border-b border-[#E2E8F0] pb-2.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="relative min-w-0">
+              <div className="no-scrollbar -mx-1 flex flex-nowrap items-center gap-1 overflow-x-auto pl-1 pr-10 lg:pr-1">
+                {(
+                  [
+                    { key: 'info', label: '项目信息' },
+                    { key: 'analysis', label: `项目分析 (${methodologyConfig.methodologyName})`, badge: analysisScoreBadge },
+                    ...(dailyEnabled ? [{ key: 'reports', label: '日报记录', count: relatedReports.length }] : []),
+                    { key: 'history', label: '历史项目', count: historicalProjects.length },
+                    ...(API_MODE === 'remote'
+                      ? (contractEnabled ? [{ key: 'linkage', label: '销售合同' }] : [])
+                      : [{ key: 'linkage', label: '合同与交付', count: relatedContracts.length + relatedDeliveries.length + relatedTests.length }]),
+                  ] as { key: TopDetailTab; label: string; count?: number; badge?: string }[]
+                ).map((t) => {
+                  const active = topTab === t.key;
+                  return (
+                    <button
+                      key={t.key}
+                      type="button"
+                      onClick={() => setTopTab(t.key)}
+                      className={`relative inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:min-h-0 sm:px-3.5 sm:py-2 ${
+                        active
+                          ? 'bg-[#EEF3FF] text-[#1D46B8]'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                    >
+                      <span>{t.label}</span>
+                      {t.badge && (
+                        <span className="rounded-full bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#2356D8] ring-1 ring-[#C7D8FE]">
+                          {t.badge}
+                        </span>
+                      )}
+                      {t.count !== undefined && (
+                        <span className="rounded-full bg-white px-1.5 py-0.5 text-[10px] tabular-nums text-slate-500 ring-1 ring-[#E2E8F0]">
+                          {t.count}
+                        </span>
+                      )}
+                      {active && (
+                        <motion.span
+                          layoutId="project-drawer-top-tab"
+                          transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                          className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[#2356D8]"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#F7F9FC] via-[#F7F9FC]/90 to-transparent lg:hidden"
+              />
             </div>
 
-            <div className="flex items-center gap-2 text-[11px] text-slate-500">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 text-[11px] text-slate-500">
               {isIronActive && <KeyProjectBadge label="KA 铁三角" iron />}
               <StatusBadge value={paused ? '已暂停' : project.projectStatus} />
-              <span className="font-bold tabular-nums text-[#2356D8]">
-                ¥{(project.expectedAmount / 10000).toFixed(2)}万
+              <span className="shrink-0 whitespace-nowrap font-bold tabular-nums text-[#2356D8]">
+                ¥{(project.expectedAmount / 10000).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}万
               </span>
             </div>
           </div>
@@ -2117,9 +2347,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   <div className="flex items-center gap-2 text-[11px]">
                     <span className="tabular-nums text-slate-400">未更新天数：{unupdatedDays} 天</span>
                     {isIronActive && (
-                      <div className="flex items-center gap-1.5 border-l border-[#EDF2F7] pl-2.5">
-                        <RingGauge value={evidencePct} size={28} strokeWidth={3.5} color="#2356D8" />
-                        <span className="font-mono text-[11px] font-semibold text-[#1D46B8]">
+                      <div className="flex items-center gap-2 border-l border-[#EDF2F7] pl-2.5">
+                        <RingGauge value={evidencePct} size={38} strokeWidth={3.5} color="#2356D8" />
+                        <span className="font-mono text-[11px] font-semibold tabular-nums text-[#1D46B8]">
                           留证 {archivedEvidencesCount}/{allEvidences.length}
                         </span>
                       </div>
@@ -2153,12 +2383,12 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   {bgExpanded && (
                     <div className="bg-white p-2.5">
                       <textarea
-                        rows={2}
+                        rows={3}
                         disabled={isClosed}
                         {...editText('background')}
 
                         placeholder="请输入项目背景"
-                        className="oa-input border-[#EDF2F7] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
+                        className="oa-input border-[#EDF2F7] bg-[#FAFBFD] py-2 text-xs leading-relaxed focus:bg-white"
                       />
                     </div>
                   )}
@@ -2206,24 +2436,81 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </div>
                 )}
 
-                {/* 贯通式 7 步横向阶梯进度轨（对齐图 4，无多层套盒，完整可读不截断） */}
-                <div className="no-scrollbar overflow-x-auto pb-1">
-                  <div className="grid min-w-[920px] grid-cols-[minmax(122px,1fr)_minmax(122px,1fr)_minmax(122px,1fr)_minmax(144px,1.16fr)_minmax(132px,1.06fr)_minmax(122px,1fr)_minmax(112px,0.92fr)] divide-x divide-[#F1F5F9]">
-                    {methodologyConfig.stages.map((st, idx) => {
-                      const isPassed = !isClosed && idx < currentStageIdx;
-                      const isCurrent = !isClosed && idx === currentStageIdx;
-                      const isViewing = activeStageKey === st.stageKey;
-                      const stageDays = isCurrent ? stageStay : isPassed ? Math.max(2, (idx + 1) * 3) : 0;
-                      const railTitle =
-                        st.title === '引导采购方式及标准' ? '引导采购标准' : st.title;
-                      const fullStageLabel = st.locked ? st.title : `${st.code} ${st.title}`;
-                      const compactStageLabel = st.locked ? railTitle : `${st.code} ${railTitle}`;
+                {/* 手机端七步横滑一键切换胶囊轨道 */}
+                <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 md:hidden">
+                  {methodologyConfig.stages.map((st, idx) => {
+                    const isPassed = !isClosed && idx < currentStageIdx;
+                    const isCurrent = !isClosed && idx === currentStageIdx;
+                    const isViewing = activeStageKey === st.stageKey;
+                    const railTitle = st.title === '引导采购方式及标准' ? '引导采购标准' : st.title;
+                    return (
+                      <button
+                        key={st.stageKey}
+                        type="button"
+                        onClick={() => setInspectStage(st.stageKey)}
+                        className={`flex min-w-[116px] shrink-0 flex-col gap-1 rounded-xl border px-2.5 py-2 text-left transition ${
+                          isViewing
+                            ? 'border-[#2356D8] bg-[#EEF3FF] ring-1 ring-[#C7D8FE]'
+                            : isCurrent
+                            ? 'border-[#93B4FD] bg-white'
+                            : 'border-[#E2E8F0] bg-[#FAFBFD]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className={`inline-flex h-5 items-center rounded-full px-1.5 text-[10px] font-bold ${
+                              isCurrent
+                                ? 'bg-[#2356D8] text-white'
+                                : isPassed
+                                ? 'bg-[#0F8A5F] text-white'
+                                : 'bg-slate-200/80 text-slate-600'
+                            }`}
+                          >
+                            {isPassed ? '✓' : idx + 1} · {st.groupLabel}
+                          </span>
+                          <span className="font-mono text-[10px] font-semibold tabular-nums text-slate-400">
+                            {st.winRate}%
+                          </span>
+                        </div>
+                        <div
+                          className={`truncate text-[11.5px] font-bold ${
+                            isViewing || isCurrent ? 'text-[#1D46B8]' : 'text-slate-800'
+                          }`}
+                        >
+                          {st.locked ? railTitle : `${st.code} ${railTitle}`}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
 
-                      return (
-                        <button
-                          key={st.stageKey}
-                          type="button"
-                          onClick={() => setInspectStage(st.stageKey)}
+                {/* 平板与桌面端：贯通式 7 步横向阶梯进度轨（自动定位当前阶段 + 按需渐隐提示） */}
+                <div className="relative hidden md:block">
+                  <div
+                    ref={stageRailRef}
+                    onScroll={(e) => {
+                      const el = e.currentTarget;
+                      setRailCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+                    }}
+                    className="no-scrollbar overflow-x-auto pb-1"
+                  >
+                    <div className="grid min-w-[860px] grid-cols-[minmax(116px,1fr)_minmax(116px,1fr)_minmax(116px,1fr)_minmax(136px,1.16fr)_minmax(124px,1.06fr)_minmax(116px,1fr)_minmax(108px,0.92fr)] divide-x divide-[#F1F5F9] lg:min-w-[920px]">
+                      {methodologyConfig.stages.map((st, idx) => {
+                        const isPassed = !isClosed && idx < currentStageIdx;
+                        const isCurrent = !isClosed && idx === currentStageIdx;
+                        const isViewing = activeStageKey === st.stageKey;
+                        const stageDays = isCurrent ? stageStay : isPassed ? Math.max(2, (idx + 1) * 3) : 0;
+                        const railTitle =
+                          st.title === '引导采购方式及标准' ? '引导采购标准' : st.title;
+                        const fullStageLabel = st.locked ? st.title : `${st.code} ${st.title}`;
+                        const compactStageLabel = st.locked ? railTitle : `${st.code} ${railTitle}`;
+
+                        return (
+                          <button
+                            key={st.stageKey}
+                            type="button"
+                            data-active-stage={isViewing ? 'true' : undefined}
+                            onClick={() => setInspectStage(st.stageKey)}
                           className={`group relative flex flex-col px-2 py-2.5 text-left transition-colors ${
                             isViewing
                               ? 'bg-[#EEF3FF]/65'
@@ -2265,7 +2552,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 }`}
                               />
                               <span
-                                className={`absolute right-0 -top-2.5 rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums leading-tight ${
+                                className={`absolute -top-2.5 right-0 rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums leading-tight ${
                                   isCurrent && stageStay >= methodologyConfig.stageWarnDays
                                     ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200/80'
                                     : isCurrent
@@ -2325,7 +2612,14 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         </button>
                       );
                     })}
+                    </div>
                   </div>
+                  {railCanScrollRight && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white via-white/80 to-transparent xl:hidden"
+                    />
+                  )}
                 </div>
 
                 {/* 选中阶段操作区 */}
@@ -3100,7 +3394,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
 
                   {/* 下一步计划（带右上角「同步至日报」一键操作！） */}
                   <div>
-                    <div className="flex w-full items-center justify-between gap-2 bg-[#F4F7FE] px-3.5 py-2">
+                    <div className="flex w-full flex-wrap items-center justify-between gap-2 bg-[#F4F7FE] px-3.5 py-2">
                       <button
                         type="button"
                         onClick={() => setPlanExpanded((v) => !v)}
@@ -3194,13 +3488,13 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 </div>
 
                 {addingProductLine && (
-                  <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-[#C7D8FE] bg-[#F8FAFF] p-3 sm:grid-cols-6">
-                    <input className="oa-input h-8 text-xs" aria-label="产品品牌" value={lineDraft.brand || ''}
+                  <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-[#C7D8FE] bg-[#F8FAFF] p-3 sm:grid-cols-2 lg:grid-cols-6">
+                    <input className="oa-input h-9 text-xs sm:h-8" placeholder="产品品牌" aria-label="产品品牌" value={lineDraft.brand || ''}
                       onChange={(e) => setLineDraft((p) => ({ ...p, brand: e.target.value }))} />
                     <select
                       value={lineDraft.ownerGroup}
                       onChange={(e) => setLineDraft((p) => ({ ...p, ownerGroup: e.target.value }))}
-                      className="oa-input h-8 py-1 text-xs"
+                      className="oa-input h-9 py-1 text-xs sm:h-8"
                     >
                       {methodologyConfig.options.productLineGroups.map((g) => (
                         <option key={g} value={g}>
@@ -3212,7 +3506,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       value={lineDraft.productLine}
                       onChange={(e) => setLineDraft((p) => ({ ...p, productLine: e.target.value }))}
                       placeholder="产品线名称 *"
-                      className="oa-input h-8 py-1 text-xs"
+                      className="oa-input h-9 py-1 text-xs sm:h-8"
                     />
                     <input
                       type="number"
@@ -3221,12 +3515,12 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       value={lineDraft.amountWan}
                       onChange={(e) => setLineDraft((p) => ({ ...p, amountWan: Number(e.target.value) }))}
                       placeholder="预签金额(万)"
-                      className="oa-input h-8 py-1 text-xs tabular-nums"
+                      className="oa-input h-9 py-1 text-xs tabular-nums sm:h-8"
                     />
                     <select
                       value={lineDraft.salesScene}
                       onChange={(e) => setLineDraft((p) => ({ ...p, salesScene: e.target.value }))}
-                      className="oa-input h-8 py-1 text-xs"
+                      className="oa-input h-9 py-1 text-xs sm:h-8"
                     >
                       {methodologyConfig.options.salesScenes.map((s) => (
                         <option key={s} value={s}>
@@ -3235,7 +3529,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       ))}
                     </select>
                     <div className="flex items-center gap-1.5">
-                      <button type="button" disabled={savingLines} onClick={() => void saveProductLine()} className="oa-btn-brand h-8 flex-1 text-xs">
+                      <button type="button" disabled={savingLines} onClick={() => void saveProductLine()} className="oa-btn-brand h-9 flex-1 text-xs sm:h-8">
                         保存
                       </button>
                       <button
@@ -3244,7 +3538,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                           setAddingProductLine(false);
                           setEditingLineId(null);
                         }}
-                        className="oa-btn-ghost h-8 px-2 text-xs"
+                        className="oa-btn-ghost h-9 px-2.5 text-xs sm:h-8 sm:px-2"
                       >
                         取消
                       </button>
@@ -3252,7 +3546,59 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </div>
                 )}
 
-                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                {/* 手机端产品线卡片列表 */}
+                <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#EDF2F7] md:hidden">
+                  {productLines.map((line) => (
+                    <div key={line.id} className="space-y-1.5 px-3 py-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-slate-900">{line.productLine}</span>
+                          {line.ownerGroup && (
+                            <span className="ml-1.5 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] text-slate-500">
+                              {line.ownerGroup}
+                            </span>
+                          )}
+                        </div>
+                        <span className="shrink-0 font-bold tabular-nums text-[#2356D8]">
+                          ¥{Number(line.amountWan).toFixed(2)}万
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="truncate text-slate-500">{line.salesScene || '—'}</span>
+                        <div className="flex shrink-0 items-center gap-3">
+                          <button
+                            type="button"
+                            disabled={isClosed}
+                            onClick={() => {
+                              setEditingLineId(line.id);
+                              setLineDraft({
+                                ownerGroup: line.ownerGroup,
+                                productLine: line.productLine,
+                                brand: line.brand,
+                                amountWan: line.amountWan,
+                                salesScene: line.salesScene,
+                              });
+                              setAddingProductLine(true);
+                            }}
+                            className="font-medium text-[#2356D8] disabled:opacity-40"
+                          >
+                            编辑
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingLines || isClosed || productLines.length <= 1}
+                            onClick={() => deleteProductLine(line.id)}
+                            className="font-medium text-[#DC2626] disabled:opacity-30"
+                          >
+                            删除
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="hidden overflow-x-auto rounded-lg border border-[#EDF2F7] md:block">
                   <table className="oa-table w-full text-xs">
                     <thead>
                       <tr>
@@ -3369,7 +3715,40 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </div>
                 </div>
 
-                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                {/* 手机端项目跟踪记录时间轴卡片 */}
+                <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#EDF2F7] md:hidden">
+                  {visibleFollowLogs.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-slate-400">
+                      暂无跟踪记录 · 点击「新增跟踪」记录进展
+                    </div>
+                  ) : (
+                    visibleFollowLogs.map((log) => (
+                      <div key={log.id} className="space-y-1.5 px-3 py-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                            {formatStageLabel(methodologyConfig, log.stage)}
+                          </span>
+                          <span className="text-[11px] tabular-nums text-slate-400">{log.date}</span>
+                        </div>
+                        {log.strategy && (
+                          <div className="text-slate-700">
+                            <span className="font-medium text-slate-400">策略：</span>
+                            {log.strategy}
+                          </div>
+                        )}
+                        <div className="text-slate-600">{log.plan || log.content}</div>
+                        {log.plan && log.content && log.plan !== log.content && (
+                          <div className="text-[11px] text-slate-400">{log.content}</div>
+                        )}
+                        <div className="pt-0.5">
+                          <AvatarChip name={log.operator} showName size="sm" />
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="hidden overflow-x-auto rounded-lg border border-[#EDF2F7] md:block">
                   <table className="oa-table w-full text-xs">
                     <thead>
                       <tr>
@@ -3430,20 +3809,20 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <SearchPillInput
                       value={quoteSearch}
                       onChange={setQuoteSearch}
                       placeholder="请输入报价单号"
-                      widthClass="w-44"
+                      widthClass="w-36 sm:w-44"
                     />
                     {(project.items || []).length > 0 && (
                       <button
                         type="button"
                         onClick={() => setShowQuoteItems((v) => !v)}
-                        className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                        className="oa-btn-ghost h-8 px-2.5 text-[11px] sm:h-7"
                       >
-                        设备配置明细（{(project.items || []).length}）
+                        设备明细（{(project.items || []).length}）
                       </button>
                     )}
                     {priceGateEnabled && (
@@ -3451,7 +3830,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         type="button"
                         onClick={launchPriceApproval}
                         disabled={isClosed || project.stage === '合同签约'}
-                        className="oa-btn-brand h-7 px-2.5 text-[11px]"
+                        className="oa-btn-brand h-8 px-2.5 text-[11px] sm:h-7"
                       >
                         <Plus className="h-3 w-3" />
                         发起报价 / 价审
@@ -3460,7 +3839,39 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </div>
                 </div>
 
-                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                {/* 手机端报价单卡片列表 */}
+                <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#EDF2F7] md:hidden">
+                  {filteredQuotes.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-slate-400">
+                      暂无关联报价审批单 · 点击「发起报价 / 价审」提交
+                    </div>
+                  ) : (
+                    filteredQuotes.map((r) => (
+                      <div key={r.id} className="space-y-1.5 px-3 py-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900">{r.title}</div>
+                            <div className="mt-1 flex items-center gap-2">
+                              <CodeChip value={r.code} copyable={false} />
+                              <span className="text-[11px] tabular-nums text-slate-400">{r.date}</span>
+                            </div>
+                          </div>
+                          <StatusBadge value={r.status} />
+                        </div>
+                        <div className="flex items-center justify-between rounded-lg bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] tabular-nums">
+                          <span>
+                            报价 <strong className="text-slate-900">¥{(r.amount || 0).toLocaleString('zh-CN')}</strong>
+                          </span>
+                          <span className="font-semibold text-[#0F8A5F]">
+                            毛利率 {r.marginRate === undefined ? '已隐藏' : `${r.marginRate}%`}
+                          </span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="hidden overflow-x-auto rounded-lg border border-[#EDF2F7] md:block">
                   <table className="oa-table w-full text-xs">
                     <thead>
                       <tr>
@@ -3696,29 +4107,44 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   }
                 >
                   <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-12">
-                    <div className={`grid grid-cols-2 divide-y divide-[#EDF2F7] sm:grid-cols-4 sm:divide-x sm:divide-y-0 ${kaTargetWan > 0 ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
+                    <div className={`grid grid-cols-2 divide-y divide-[#E8EEF5] sm:grid-cols-4 sm:divide-x sm:divide-y-0 ${kaTargetWan > 0 ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
                       <div className="px-3 py-1 first:pl-0">
-                        <div className="text-[11px] text-slate-400">内部教练</div>
-                        <div className="mt-0.5 text-base font-bold tabular-nums text-[#3730A3]">
-                          {liveCoachCount} <span className="text-[11px] font-normal text-slate-400">位</span>
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#4338CA]" aria-hidden="true" />
+                          内部教练
+                        </div>
+                        <div className="mt-1.5 inline-flex items-baseline gap-1 text-[17px] font-semibold leading-none tabular-nums text-[#3730A3]">
+                          <FormattedMetricValue value={liveCoachCount} />
+                          <span className="text-[11px] font-medium text-slate-400">位</span>
                         </div>
                       </div>
                       <div className="px-3 py-1">
-                        <div className="text-[11px] text-slate-400">品牌线</div>
-                        <div className="mt-0.5 text-base font-bold tabular-nums text-[#2356D8]">
-                          {liveBrandLines} <span className="text-[11px] font-normal text-slate-400">条</span>
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" aria-hidden="true" />
+                          品牌线
+                        </div>
+                        <div className="mt-1.5 inline-flex items-baseline gap-1 text-[17px] font-semibold leading-none tabular-nums text-[#1D46B8]">
+                          <FormattedMetricValue value={liveBrandLines} />
+                          <span className="text-[11px] font-medium text-slate-400">条</span>
                         </div>
                       </div>
                       <div className="px-3 py-1">
-                        <div className="text-[11px] text-slate-400">归档凭证</div>
-                        <div className="mt-0.5 text-base font-bold tabular-nums text-[#0F8A5F]">
-                          {archivedEvidencesCount}/{allEvidences.length}
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#0F8A5F]" aria-hidden="true" />
+                          归档凭证
+                        </div>
+                        <div className="mt-1.5 inline-flex items-baseline text-[17px] font-semibold leading-none tabular-nums text-[#0F8A5F]">
+                          <FormattedMetricValue value={`${archivedEvidencesCount}/${allEvidences.length}`} />
                         </div>
                       </div>
                       <div className="px-3 py-1">
-                        <div className="text-[11px] text-slate-400">POC 会议</div>
-                        <div className="mt-0.5 text-base font-bold tabular-nums text-slate-900">
-                          {pocDoneCount}/3 <span className="text-[11px] font-normal text-slate-400">场</span>
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                          <span className="h-1.5 w-1.5 rounded-full bg-slate-400" aria-hidden="true" />
+                          POC 会议
+                        </div>
+                        <div className="mt-1.5 inline-flex items-baseline gap-1 text-[17px] font-semibold leading-none tabular-nums text-slate-900">
+                          <FormattedMetricValue value={`${pocDoneCount}/3`} />
+                          <span className="text-[11px] font-medium text-slate-400">场</span>
                         </div>
                       </div>
                     </div>
@@ -3832,11 +4258,41 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               {historicalProjects.length === 0 ? (
                 <div className="py-10 text-center text-slate-400">该客户暂无其他历史项目</div>
               ) : (
-                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
-                  <table className="oa-table w-full text-xs">
-                    <thead>
-                      <tr>
-                        <th className="px-3 py-2">项目编号</th>
+                <>
+                  <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#EDF2F7] md:hidden">
+                    {historicalProjects.map((hp) => (
+                      <button
+                        key={hp.id}
+                        type="button"
+                        onClick={() => {
+                          setViewingId(hp.id);
+                          setTopTab('info');
+                        }}
+                        className="flex w-full flex-col gap-1.5 px-3 py-3 text-left transition active:bg-[#F5F8FF]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="font-semibold text-slate-900">{hp.name}</span>
+                          <StatusBadge value={hp.projectStatus} />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
+                          <div className="flex items-center gap-1.5">
+                            <CodeChip value={hp.code} copyable={false} />
+                            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                              {formatStageLabel(methodologyConfig, hp.stage)}
+                            </span>
+                          </div>
+                          <span className="font-bold text-slate-900">
+                            ¥{(hp.expectedAmount / 10000).toFixed(1)}万 · {hp.salesOwner}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="hidden overflow-x-auto rounded-lg border border-[#EDF2F7] md:block">
+                    <table className="oa-table w-full text-xs">
+                      <thead>
+                        <tr>
+                          <th className="px-3 py-2">项目编号</th>
                         <th className="px-3 py-2">项目名称</th>
                         <th className="px-3 py-2">阶段</th>
                         <th className="px-3 py-2 text-right">金额(万)</th>
@@ -3876,7 +4332,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -3903,21 +4360,27 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     }}>发起合同审批</button>
                   )}
                 </div>
-              ) : <SegmentedTabs
-                layoutId="prj-linkage-subtab"
-                value={linkageSubTab}
-                onChange={(v) => setLinkageSubTab(v as LinkageSubTab)}
-                options={[
-                  { value: 'contract', label: '销售合同', count: relatedContracts.length },
-                  { value: 'test', label: '项目测试', count: relatedTests.length },
-                  { value: 'delivery', label: '项目交付', count: relatedDeliveries.length },
-                  { value: 'expense', label: '费用报销', count: relatedExpenses.length },
-                  { value: 'service', label: '服务工单', count: relatedServices.length },
-                ]}
-              />}
+              ) : (
+                <div className="no-scrollbar -mx-1 overflow-x-auto px-1">
+                  <SegmentedTabs
+                    layoutId="prj-linkage-subtab"
+                    value={linkageSubTab}
+                    onChange={(v) => setLinkageSubTab(v as LinkageSubTab)}
+                    className="!flex-nowrap w-max"
+                    options={[
+                      { value: 'contract', label: '销售合同', count: relatedContracts.length },
+                      { value: 'test', label: '项目测试', count: relatedTests.length },
+                      { value: 'delivery', label: '项目交付', count: relatedDeliveries.length },
+                      { value: 'expense', label: '费用报销', count: relatedExpenses.length },
+                      { value: 'service', label: '服务工单', count: relatedServices.length },
+                    ]}
+                  />
+                </div>
+              )}
 
               {linkageSubTab === 'contract' && (
-                <table className="oa-table text-xs">
+                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                <table className="oa-table min-w-[460px] text-xs">
                   <thead>
                     <tr>
                       <th className="px-3 py-2">合同号</th>
@@ -3945,10 +4408,12 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     )}
                   </tbody>
                 </table>
+                </div>
               )}
 
               {linkageSubTab === 'test' && (
-                <table className="oa-table text-xs">
+                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                <table className="oa-table min-w-[460px] text-xs">
                   <thead>
                     <tr>
                       <th className="px-3 py-2">测试单号</th>
@@ -3972,10 +4437,12 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     )}
                   </tbody>
                 </table>
+                </div>
               )}
 
               {linkageSubTab === 'delivery' && (
-                <table className="oa-table text-xs">
+                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                <table className="oa-table min-w-[460px] text-xs">
                   <thead>
                     <tr>
                       <th className="px-3 py-2">交付单号</th>
@@ -3999,10 +4466,12 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     )}
                   </tbody>
                 </table>
+                </div>
               )}
 
               {linkageSubTab === 'expense' && (
-                <table className="oa-table text-xs">
+                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                <table className="oa-table min-w-[460px] text-xs">
                   <thead>
                     <tr>
                       <th className="px-3 py-2">报销单号</th>
@@ -4026,10 +4495,12 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     )}
                   </tbody>
                 </table>
+                </div>
               )}
 
               {linkageSubTab === 'service' && (
-                <table className="oa-table text-xs">
+                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                <table className="oa-table min-w-[460px] text-xs">
                   <thead>
                     <tr>
                       <th className="px-3 py-2">工单号</th>
@@ -4053,6 +4524,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     )}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
           )}
@@ -4329,7 +4801,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               </button>
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block font-medium text-slate-600">预计签约月份</label>
               <input
@@ -4365,48 +4837,54 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         tone="brand"
         maxWidthClass="max-w-4xl"
         footerLeft={
-          !priceDraftPreview ? <span className="text-xs text-slate-500">请填写每项采购成本</span> :
-          <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
-            <span className="text-slate-500">
-              含税总额 <strong className="text-slate-900">¥{priceDraftPreview.salesAmount.toLocaleString('zh-CN')}</strong>
+          !priceDraftPreview ? (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#B45309]">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+              请填写每项含税采购单价以核算毛利
             </span>
-            <span className="text-slate-500">
-              净毛利{' '}
-              <strong
-                className={
-                  priceDraftPreview.grossProfitAmount < 0 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'
-                }
+          ) : (
+            <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums sm:w-auto">
+              <span className="text-slate-500">
+                含税总额 <strong className="text-slate-900">¥{priceDraftPreview.salesAmount.toLocaleString('zh-CN')}</strong>
+              </span>
+              <span className="text-slate-500">
+                净毛利{' '}
+                <strong
+                  className={
+                    priceDraftPreview.grossProfitAmount < 0 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'
+                  }
+                >
+                  ¥{priceDraftPreview.grossProfitAmount.toLocaleString('zh-CN')}
+                </strong>
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 font-bold ${
+                  priceDraftPreview.isHealthy
+                    ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
+                    : 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                }`}
               >
-                ¥{priceDraftPreview.grossProfitAmount.toLocaleString('zh-CN')}
-              </strong>
-            </span>
-            <span
-              className={`rounded-full px-2 py-0.5 font-bold ${
-                priceDraftPreview.isHealthy
-                  ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
-                  : 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
-              }`}
-            >
-              毛利率 {priceDraftPreview.grossMarginRate.toFixed(1)}%
-              {!priceDraftPreview.isHealthy ? `（低于 ${DEFAULT_MARGIN_REDLINE}% 红线）` : ''}
-            </span>
-          </div>
+                毛利率 {priceDraftPreview.grossMarginRate.toFixed(1)}%
+                {!priceDraftPreview.isHealthy ? `（低于 ${DEFAULT_MARGIN_REDLINE}% 红线）` : ''}
+              </span>
+            </div>
+          )
         }
         footer={
-          <div className="flex items-center gap-2">
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
             <button
               type="button"
               disabled={priceSubmitting}
               onClick={() => setPriceModalOpen(false)}
-              className="oa-btn-ghost text-xs"
+              className="oa-btn-ghost min-h-[36px] justify-center text-xs sm:min-h-[32px]"
             >
               取消
             </button>
             <button
               type="button"
-              disabled={priceSubmitting}
+              disabled={priceSubmitting || costMissing}
               onClick={() => void handleSubmitProjectPriceApproval()}
-              className="oa-btn-brand text-xs disabled:opacity-50"
+              className="oa-btn-brand min-h-[36px] justify-center text-xs disabled:opacity-50 sm:min-h-[32px]"
             >
               <Check className="h-3.5 w-3.5" />
               {priceSubmitting ? '提交中...' : '提交价格审批'}
@@ -4424,19 +4902,21 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
             <div className="sm:col-span-8">
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-[11.5px] text-slate-600">
-                <span>
+              <div className="space-y-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-[11.5px] text-slate-600">
+                <div className="truncate">
                   项目：<strong className="text-slate-900">{project.name}</strong>
-                </span>
-                <span>
-                  负责人：<strong className="text-slate-900">{project.salesOwner}</strong>
-                </span>
-                <span>
-                  单据类型：
-                  <strong className={priceDraftPreview?.isSpecialPrice === '特价单' ? 'text-[#B45309]' : 'text-[#0F8A5F]'}>
-                    {priceDraftPreview?.isSpecialPrice || '待核算'}
-                  </strong>
-                </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                  <span>
+                    负责人：<strong className="text-slate-900">{project.salesOwner}</strong>
+                  </span>
+                  <span>
+                    单据类型：
+                    <strong className={priceDraftPreview?.isSpecialPrice === '特价单' ? 'text-[#B45309]' : 'text-[#0F8A5F]'}>
+                      {priceDraftPreview?.isSpecialPrice || '待核算'}
+                    </strong>
+                  </span>
+                </div>
               </div>
             </div>
             <div className="sm:col-span-4">
@@ -4447,7 +4927,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 step="100"
                 value={priceExpenseDraft}
                 onChange={(e) => setPriceExpenseDraft(e.target.value)}
-                className="oa-input h-8 text-xs tabular-nums"
+                className="oa-input h-8 text-right text-xs tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
               />
             </div>
           </div>
@@ -4485,7 +4965,240 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 新增明细行
               </button>
             </div>
-            <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
+            {/* 手机与平板竖屏（<1024px）：堆叠式报价行项编辑卡 */}
+            <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white lg:hidden">
+              {priceDraftItems.map((it, idx) => {
+                const lineTotal = it.isGift ? 0 : (Number(it.qty) || 0) * (Number(it.unitPrice) || 0);
+                return (
+                  <div key={it.id} className="space-y-2.5 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#EEF3FF] font-mono text-[10.5px] font-bold text-[#1D46B8]">
+                          {idx + 1}
+                        </span>
+                        <span className="font-semibold tabular-nums text-slate-800">
+                          ¥{lineTotal.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id ? { ...row, isStrategic: !row.isStrategic } : row
+                              )
+                            )
+                          }
+                          className={`rounded-md px-2 py-1 text-[10.5px] font-semibold transition ${
+                            it.isStrategic
+                              ? 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-[#C7D8FE]'
+                              : 'bg-slate-100 text-slate-400'
+                          }`}
+                        >
+                          战略
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id ? { ...row, isGift: !row.isGift } : row
+                              )
+                            )
+                          }
+                          className={`rounded-md px-2 py-1 text-[10.5px] font-semibold transition ${
+                            it.isGift
+                              ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                              : 'bg-slate-100 text-slate-400'
+                          }`}
+                        >
+                          赠送
+                        </button>
+                        {priceDraftItems.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPriceDraftItems((prev) => prev.filter((row) => row.id !== it.id))
+                            }
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
+                            title="移除该行"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                      <div>
+                        <label className="mb-0.5 block text-[10.5px] text-slate-500">原厂品牌</label>
+                        <select
+                          value={it.brand}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) => (row.id === it.id ? { ...row, brand: e.target.value } : row))
+                            )
+                          }
+                          className="oa-input h-8 py-0 px-2 text-xs leading-normal"
+                        >
+                          {Array.from(
+                            new Set([
+                              it.brand,
+                              '深信服',
+                              '华为',
+                              'IP-guard',
+                              '腾讯云',
+                              '阿里云',
+                              '长亭',
+                              '天融信',
+                              '安恒',
+                              '华三',
+                              '思科',
+                              '文亭',
+                            ].filter(Boolean))
+                          ).map((b) => (
+                            <option key={b} value={b}>
+                              {b}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[10.5px] text-slate-500">税率</label>
+                        <select
+                          value={it.taxRate ?? 13}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id ? { ...row, taxRate: Number(e.target.value) } : row
+                              )
+                            )
+                          }
+                          className="oa-input h-8 py-0 px-2 text-left text-xs leading-normal tabular-nums"
+                        >
+                          <option value={13}>13%</option>
+                          <option value={9}>9%</option>
+                          <option value={6}>6%</option>
+                          <option value={0}>0%</option>
+                        </select>
+                      </div>
+                      <div className="col-span-2">
+                        <label className="mb-0.5 block text-[10.5px] text-slate-500">产品名称</label>
+                        <input
+                          value={it.productName}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id ? { ...row, productName: e.target.value } : row
+                              )
+                            )
+                          }
+                          placeholder="产品名称"
+                          className="oa-input h-8 px-2.5 py-0 text-xs"
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <label className="mb-0.5 block text-[10.5px] text-slate-500">规格型号</label>
+                        <input
+                          value={it.model}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id ? { ...row, model: e.target.value } : row
+                              )
+                            )
+                          }
+                          placeholder="规格型号"
+                          className="oa-input h-8 px-2.5 py-0 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[10.5px] text-slate-500">数量</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={it.qty}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id
+                                  ? { ...row, qty: Math.max(1, Math.round(Number(e.target.value) || 1)) }
+                                  : row
+                              )
+                            )
+                          }
+                          className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-0.5 block text-[10.5px] text-slate-500">目录单价 (元)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={it.listPrice ?? 0}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id
+                                  ? { ...row, listPrice: Math.max(0, Number(e.target.value) || 0) }
+                                  : row
+                              )
+                            )
+                          }
+                          className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="mb-0.5 block text-[10.5px] text-slate-500">含税售单价 (元)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={Boolean(it.isGift)}
+                          value={it.isGift ? 0 : it.unitPrice}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id
+                                  ? { ...row, unitPrice: Math.max(0, Number(e.target.value) || 0) }
+                                  : row
+                              )
+                            )
+                          }
+                          className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums disabled:bg-slate-100"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="mb-0.5 block text-[10.5px] font-medium text-[#B45309]">
+                          含税采单价 (元) *
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          aria-label="采购成本"
+                          placeholder="请填写"
+                          step="0.01"
+                          value={it.costPrice ?? ''}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id
+                                  ? { ...row, costPrice: e.target.value === '' ? undefined : Number(e.target.value) }
+                                  : row
+                              )
+                            )
+                          }
+                          className={`oa-input h-8 px-2 py-0 text-right text-xs tabular-nums ${
+                            it.costPrice == null ? 'border-amber-300 bg-amber-50/40' : ''
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden overflow-x-auto rounded-xl border border-[#E2E8F0] lg:block">
               <table className="oa-table w-full min-w-[700px] text-[11.5px]">
                 <thead>
                   <tr>

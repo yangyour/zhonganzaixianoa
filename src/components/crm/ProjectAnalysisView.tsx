@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowRight,
@@ -6,6 +7,7 @@ import {
   CalendarCheck2,
   Check,
   CheckCircle2,
+  ChevronDown,
   FileText,
   Info,
   Paperclip,
@@ -123,8 +125,11 @@ const SegmentedRingDiagram: React.FC<{
   const centerFocused = Boolean(centerId && focusedId === centerId);
 
   return (
-    <div className="flex flex-col items-center gap-1.5">
-      <svg viewBox={`0 0 ${size} ${size}`} className="h-[192px] w-[192px] shrink-0 select-none">
+    <div className="flex w-full max-w-[232px] flex-col items-center gap-2 lg:w-auto lg:max-w-none lg:gap-1.5">
+      <svg
+        viewBox={`0 0 ${size} ${size}`}
+        className="aspect-square w-full max-w-[176px] shrink-0 select-none sm:max-w-[184px] lg:h-[192px] lg:w-[192px] lg:max-w-none"
+      >
         {segments.map((seg, idx) => {
           const start = startOffset + idx * sliceSpan + gapDeg / 2;
           const end = startOffset + (idx + 1) * sliceSpan - gapDeg / 2;
@@ -241,6 +246,17 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [planSyncedFlash, setPlanSyncedFlash] = useState(false);
+  const [mobileOpenIds, setMobileOpenIds] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {};
+    const firstBySection = new Set<string>();
+    methodologyConfig.analysisItems.forEach((it) => {
+      if (it.enabled && !firstBySection.has(it.section)) {
+        firstBySection.add(it.section);
+        init[it.id] = true;
+      }
+    });
+    return init;
+  });
 
   const enabledItems = useMemo(
     () => methodologyConfig.analysisItems.filter((it) => it.enabled),
@@ -311,10 +327,16 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
 
   const scrollToFactor = (id: string) => {
     setHighlightId(id);
-    const el = document.getElementById(`analysis-row-${project.id}-${id}`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+    setMobileOpenIds((prev) => ({ ...prev, [id]: true }));
+    window.setTimeout(() => {
+      const mobileEl = document.getElementById(`analysis-card-${project.id}-${id}`);
+      const desktopEl = document.getElementById(`analysis-row-${project.id}-${id}`);
+      const targetEl =
+        mobileEl && mobileEl.offsetParent !== null ? mobileEl : desktopEl;
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
     window.setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 2000);
   };
 
@@ -441,14 +463,176 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
           </button>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[780px] border-collapse text-xs">
+        {/* 手机端折叠问答编辑卡（单层白卡 + 细线分隔，零套盒零压扁） */}
+        <div className="divide-y divide-[#EDF2F7] md:hidden">
+          {items.map((item) => {
+            const rec = entries[item.id] || { content: '', achieved: false };
+            const isHighlighted = highlightId === item.id;
+            const isOpen = Boolean(mobileOpenIds[item.id]);
+            const isNextPlanRow = item.id === 'an-s-plan' || item.factorName.includes('计划');
+
+            return (
+              <div
+                key={item.id}
+                id={`analysis-card-${project.id}-${item.id}`}
+                className={`transition-colors ${isHighlighted ? 'bg-[#EEF3FF]/60' : 'bg-white'}`}
+              >
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    setMobileOpenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setMobileOpenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
+                    }
+                  }}
+                  className="flex min-h-[52px] cursor-pointer items-center justify-between gap-2.5 px-3.5 py-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-[#1D46B8]">
+                        {item.dimensionCode}
+                      </span>
+                      <span className="truncate text-[13px] font-bold text-slate-900">
+                        {item.factorName}
+                      </span>
+                    </div>
+                    {!isOpen && (
+                      <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                        {rec.content?.trim() || item.guideQuestions[0] || item.placeholder || '点击展开录入'}
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    className="flex shrink-0 items-center gap-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      disabled={isClosed}
+                      aria-label={`${item.factorName}目标是否达成`}
+                      onClick={() => {
+                        const nextAchieved = !rec.achieved;
+                        updateProjectAnalysisEntry(project.id, item.id, {
+                          achieved: nextAchieved,
+                        });
+                        persistAnalysis({
+                          ...entries,
+                          [item.id]: { ...rec, achieved: nextAchieved },
+                        });
+                      }}
+                      className={`inline-flex min-h-[28px] items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold transition disabled:opacity-40 ${
+                        rec.achieved
+                          ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {rec.achieved && <Check className="h-3 w-3" />}
+                      {rec.achieved ? '已达成' : '未达成'}
+                    </button>
+                    <ChevronDown
+                      className={`h-4 w-4 text-slate-400 transition-transform duration-200 ${
+                        isOpen ? 'rotate-180 text-[#2356D8]' : ''
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <AnimatePresence initial={false}>
+                  {isOpen && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="overflow-hidden"
+                    >
+                      <div className="space-y-2.5 border-t border-[#F1F5F9] bg-[#FAFBFD]/65 px-3.5 py-3">
+                        {item.guideQuestions.filter(Boolean).length > 0 && (
+                          <div className="space-y-1 text-[11px] leading-relaxed text-slate-500">
+                            {item.guideQuestions.filter(Boolean).map((q, qIdx) => (
+                              <div key={qIdx}>{q}</div>
+                            ))}
+                          </div>
+                        )}
+                        {isNextPlanRow && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isClosed}
+                              onClick={() => {
+                                const text = rec.content || project.nextPlan || '';
+                                if (!text.trim()) {
+                                  pushToast('请先填写下一步计划', 'warning');
+                                  return;
+                                }
+                                addProjectFollowLog(project.id, text, false, {
+                                  strategy: project.strategyPlan || '',
+                                  plan: text,
+                                });
+                              }}
+                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 ring-1 ring-[#DCE3EE] transition hover:text-[#1D46B8] disabled:opacity-40"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              同步至跟踪记录
+                            </button>
+                            {isFeatureEnabled('synergy.dailyReport') && (
+                              <button
+                                type="button"
+                                disabled={isClosed}
+                                onClick={() => void handleSyncNextPlan(rec.content || project.nextPlan || '')}
+                                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white disabled:opacity-40"
+                              >
+                                {planSyncedFlash ? (
+                                  <Check className="h-3 w-3" />
+                                ) : (
+                                  <CalendarCheck2 className="h-3 w-3" />
+                                )}
+                                {planSyncedFlash ? '已同步日报' : '同步至日报'}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <textarea
+                          rows={3}
+                          disabled={isClosed}
+                          value={rec.content}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            updateProjectAnalysisEntry(project.id, item.id, { content: val });
+                            if (item.id === 'an-s-strategy') {
+                              updateProject(project.id, { strategyPlan: val });
+                            } else if (item.id === 'an-s-plan') {
+                              updateProject(project.id, { nextPlan: val });
+                            } else if (item.id === 'an-s-risk') {
+                              updateProject(project.id, { riskDetail: val });
+                            }
+                          }}
+                          onBlur={() => persistAnalysis(entries)}
+                          placeholder={item.placeholder || '请录入'}
+                          className="oa-input min-h-[78px] resize-y bg-white py-2 text-xs leading-relaxed"
+                        />
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="hidden overflow-x-auto md:block">
+          <table className="w-full min-w-[650px] border-collapse text-xs lg:min-w-[780px]">
             <thead>
               <tr className="border-b border-[#E2E8F0] bg-[#FAFBFD] text-left text-[11px] font-semibold text-slate-500">
-                <th className="w-[104px] border-r border-[#EDF2F7] px-3 py-2 text-center">分析维度</th>
-                <th className="w-[42%] border-r border-[#EDF2F7] px-3.5 py-2">分析要素</th>
-                <th className="border-r border-[#EDF2F7] px-3.5 py-2">信息录入</th>
-                <th className="w-[104px] px-3 py-2 text-center">目标是否达成</th>
+                <th className="w-[78px] border-r border-[#EDF2F7] px-2.5 py-2 text-center lg:w-[104px] lg:px-3">分析维度</th>
+                <th className="w-[34%] border-r border-[#EDF2F7] px-3 py-2 lg:w-[42%] lg:px-3.5">分析要素</th>
+                <th className="border-r border-[#EDF2F7] px-3 py-2 lg:px-3.5">信息录入</th>
+                <th className="w-[78px] px-2 py-2 text-center lg:w-[104px] lg:px-3">达成状态</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EDF2F7]">
@@ -594,9 +778,9 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
   return (
     <div className="space-y-4 text-xs">
       {/* 顶部三环总览可视化卡片（严格对齐图 7） */}
-      <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
-          <div className="relative flex flex-wrap items-center gap-2">
+      <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:p-4">
+        <div className="flex flex-col gap-2.5 border-b border-[#EDF2F7] pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
+          <div className="relative flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="h-4 w-1 rounded-full bg-[#2356D8]" />
             <span className="text-sm font-bold text-slate-900">
               {methodologyConfig.methodologyName}
@@ -612,14 +796,14 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
               className="inline-flex items-center gap-1 font-mono text-xs font-bold tabular-nums text-slate-700 hover:text-[#2356D8]"
               title="点击查看得分计算说明"
             >
-              <span>得分：{scoreStats.wScore}W{scoreStats.fScore}F</span>
+              <span>得分 {scoreStats.wScore}W{scoreStats.fScore}F</span>
               <Info className="h-3.5 w-3.5 text-slate-400" />
             </button>
-            <span className="text-[11px] tabular-nums text-slate-400">
-              （已达成 {scoreStats.totalDone}/{scoreStats.totalCount} 项）
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-slate-600">
+              已达成 {scoreStats.totalDone}/{scoreStats.totalCount}
             </span>
             {scoreTipOpen && (
-              <div className="absolute left-0 top-full z-20 mt-2 w-80 rounded-xl border border-[#DCE3EE] bg-white p-3 text-[11px] leading-relaxed text-slate-600 shadow-lg">
+              <div className="absolute left-0 top-full z-20 mt-2 w-[min(320px,calc(100vw-48px))] rounded-xl border border-[#DCE3EE] bg-white p-3 text-[11px] leading-relaxed text-slate-600 shadow-lg">
                 <div className="font-semibold text-slate-900">赢率得分与风险规则</div>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4">
                   <li>
@@ -632,11 +816,11 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
             <button
               type="button"
               onClick={() => onOpenCustomize('elements')}
-              className="oa-btn-ghost h-8 px-2.5 text-xs"
+              className="oa-btn-ghost h-9 justify-center px-2.5 text-xs sm:h-8"
             >
               <Settings2 className="h-3.5 w-3.5 text-[#2356D8]" />
               自定义方法论
@@ -644,7 +828,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
             <button
               type="button"
               onClick={() => setAssistantOpen(true)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#2356D8] to-[#4338CA] px-3.5 text-xs font-semibold text-white shadow-[0_2px_8px_rgba(35,86,216,0.28)] transition hover:opacity-95"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#2356D8] to-[#4338CA] px-3.5 text-xs font-semibold text-white shadow-[0_2px_8px_rgba(35,86,216,0.28)] transition hover:opacity-95 sm:h-8"
             >
               <Bot className="h-3.5 w-3.5" />
               <span>项目分析秘书</span>
@@ -653,7 +837,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
         </div>
 
         {/* 三组串联环形图（C+6要素 → 最高决策人+3F → S策略） */}
-        <div className="flex flex-col items-center justify-around gap-3 py-4 lg:flex-row">
+        <div className="grid grid-cols-1 place-items-center gap-4 py-4 sm:grid-cols-3 lg:flex lg:flex-row lg:items-center lg:justify-around lg:gap-3">
           <SegmentedRingDiagram
             title={methodologyConfig.elementsSectionTitle}
             doneCount={scoreStats.sectionProgress.elements.done}
@@ -672,7 +856,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
             onSelectId={scrollToFactor}
           />
 
-          <ArrowRight className="h-6 w-6 shrink-0 rotate-90 text-[#93B4FD] lg:rotate-0" />
+          <ArrowRight className="hidden h-6 w-6 shrink-0 text-[#93B4FD] lg:block" />
 
           <SegmentedRingDiagram
             title={methodologyConfig.winForceSectionTitle}
@@ -692,7 +876,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
             onSelectId={scrollToFactor}
           />
 
-          <ArrowRight className="h-6 w-6 shrink-0 rotate-90 text-[#93B4FD] lg:rotate-0" />
+          <ArrowRight className="hidden h-6 w-6 shrink-0 text-[#93B4FD] lg:block" />
 
           <SegmentedRingDiagram
             title={methodologyConfig.strategySectionTitle}
@@ -713,8 +897,8 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
           />
         </div>
 
-        {/* 底部项目摘要条 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EDF2F7] pt-3">
+        {/* 底部项目摘要条（手机端上下排布，平板/桌面端横向对齐） */}
+        <div className="flex flex-col items-start gap-2.5 border-t border-[#EDF2F7] pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
             <div>
               <span className="text-slate-400">客户：</span>

@@ -1,19 +1,12 @@
 import React from 'react';
 import {
-  Activity,
   AlertCircle,
   AlertTriangle,
   Award,
   BadgeCheck,
-  Ban,
   Building2,
-  CheckCircle2,
-  CircleDashed,
   CircleDot,
-  Clock3,
-  Cloud,
   Compass,
-  Crown,
   FileCheck2,
   FlaskConical,
   Gem,
@@ -23,94 +16,52 @@ import {
   Rocket,
   Send,
   ShieldAlert,
-  ShieldCheck,
   Sparkles,
   Sprout,
   Star,
-  Tag,
   Target,
-  TrendingUp,
   Wrench,
-  XCircle,
 } from 'lucide-react';
 import { isKnownVendor, VendorLogo } from './VendorLogo';
-import { IronTriangleGlyph } from './VisualBadges';
+import {
+  DuoCrownIcon,
+  DuoMspCloudIcon,
+  DuoP1ShieldIcon,
+  DuoPriceTagIcon,
+  DuoShieldOkIcon,
+  DuoStatusDoneIcon,
+  DuoStatusDraftIcon,
+  DuoStatusErrIcon,
+  DuoStatusRunIcon,
+  DuoStatusTrendIcon,
+  DuoStatusVoidIcon,
+  DuoStatusWaitIcon,
+  DuoTriangleCrestIcon,
+} from './ArtisanIcons';
 
 /**
- * 鲜明柔和的语义胶囊（Luminous Semantic Pills）：
+ * 双色琉璃状态徽章（v4 Glazed Duotone Badges）：
  * - 原厂 / 品牌名自动渲染官方矢量 Logo
- * - 状态 / 层级 / 风险 / 把握度 / 来源自动匹配语义图标，告别单一圆点与生硬文字
+ * - 状态 / 层级 / 风险 / 把握度 / 来源匹配多色微釉瓷底 + 14px 双色琉璃矢量图标
  */
 
 interface PillStyle {
-  bg: string;
-  text: string;
+  gbClass: string;
   dot: string;
-  ring: string;
   strike?: boolean;
 }
 
-const SUCCESS: PillStyle = {
-  bg: 'bg-emerald-50',
-  text: 'text-[#0F8A5F]',
-  dot: 'bg-[#0F8A5F]',
-  ring: 'ring-emerald-200/80',
-};
-const INFO: PillStyle = {
-  bg: 'bg-[#EEF3FF]',
-  text: 'text-[#1D46B8]',
-  dot: 'bg-[#2356D8]',
-  ring: 'ring-[#C7D8FE]',
-};
-const WARNING: PillStyle = {
-  bg: 'bg-amber-50',
-  text: 'text-[#B45309]',
-  dot: 'bg-[#D97706]',
-  ring: 'ring-amber-200/80',
-};
-const ERROR: PillStyle = {
-  bg: 'bg-rose-50',
-  text: 'text-[#BE123C]',
-  dot: 'bg-[#DC2626]',
-  ring: 'ring-rose-200/80',
-};
-const PURPLE: PillStyle = {
-  bg: 'bg-indigo-50',
-  text: 'text-[#3730A3]',
-  dot: 'bg-[#4338CA]',
-  ring: 'ring-indigo-200/80',
-};
-const CYAN: PillStyle = {
-  bg: 'bg-cyan-50',
-  text: 'text-[#0E7490]',
-  dot: 'bg-[#0E7490]',
-  ring: 'ring-cyan-200/80',
-};
-const TEAL: PillStyle = {
-  bg: 'bg-teal-50',
-  text: 'text-teal-700',
-  dot: 'bg-teal-600',
-  ring: 'ring-teal-200/80',
-};
-const ORANGE: PillStyle = {
-  bg: 'bg-orange-50',
-  text: 'text-[#C2410C]',
-  dot: 'bg-[#EA580C]',
-  ring: 'ring-orange-200/80',
-};
-const NEUTRAL: PillStyle = {
-  bg: 'bg-[#F1F5F9]',
-  text: 'text-slate-600',
-  dot: 'bg-slate-400',
-  ring: 'ring-slate-200/90',
-};
-const VOID: PillStyle = {
-  bg: 'bg-slate-100/70',
-  text: 'text-slate-400',
-  dot: 'bg-slate-300',
-  ring: 'ring-slate-200/80',
-  strike: true,
-};
+const SUCCESS: PillStyle = { gbClass: 'oa-gb-emerald', dot: 'bg-[#0F8A5F]' };
+const INFO: PillStyle = { gbClass: 'oa-gb-sky', dot: 'bg-[#2356D8]' };
+const WARNING: PillStyle = { gbClass: 'oa-gb-amber', dot: 'bg-[#D97706]' };
+const ERROR: PillStyle = { gbClass: 'oa-gb-rose', dot: 'bg-[#DC2626]' };
+const P1_SOLID: PillStyle = { gbClass: 'oa-gb-p1', dot: 'bg-white' };
+const PURPLE: PillStyle = { gbClass: 'oa-gb-violet', dot: 'bg-[#7C3AED]' };
+const CYAN: PillStyle = { gbClass: 'oa-gb-cyan', dot: 'bg-[#0E7490]' };
+const TEAL: PillStyle = { gbClass: 'oa-gb-emerald', dot: 'bg-teal-600' };
+const ORANGE: PillStyle = { gbClass: 'oa-gb-sunset', dot: 'bg-[#EA580C]' };
+const NEUTRAL: PillStyle = { gbClass: 'oa-gb-silver', dot: 'bg-slate-400' };
+const VOID: PillStyle = { gbClass: 'oa-gb-void', dot: 'bg-slate-300', strike: true };
 
 const STYLE_MAP: Record<string, PillStyle> = {
   已完成: SUCCESS,
@@ -194,7 +145,7 @@ const STYLE_MAP: Record<string, PillStyle> = {
   '金额阈值准入': INFO,
   '战略标杆特批': PURPLE,
   'KA客户主导': SUCCESS,
-  '特价单': WARNING,
+  '特价单': ORANGE,
   '正价单': SUCCESS,
 
   待处理: WARNING,
@@ -233,7 +184,7 @@ const STYLE_MAP: Record<string, PillStyle> = {
   高风险: ERROR,
   紧急: ERROR,
   高危: ERROR,
-  'P1-紧急中断': ERROR,
+  'P1-紧急中断': P1_SOLID,
 
   潜力客户: CYAN,
   华为: ERROR,
@@ -268,11 +219,11 @@ interface StatusBadgeProps {
 }
 
 const getSemanticIcon = (value: string): React.ReactNode | null => {
-  const cls = 'h-3 w-3 shrink-0';
+  const cls = 'h-3.5 w-3.5 shrink-0';
   switch (value) {
     // 客户层级
     case '明星客户':
-      return <Crown className={cls} />;
+      return <DuoCrownIcon className={cls} />;
     case '金牛客户':
       return <Gem className={cls} />;
     case '潜力客户':
@@ -290,12 +241,13 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
 
     // 风险与告警
     case '无风险':
-      return <ShieldCheck className={cls} />;
+      return <DuoShieldOkIcon className={cls} />;
+    case 'P1-紧急中断':
+      return <DuoP1ShieldIcon className={cls} />;
     case '技术风险':
     case '高风险':
     case '紧急':
     case '高危':
-    case 'P1-紧急中断':
       return <ShieldAlert className={cls} />;
     case '商务风险':
     case '客情风险':
@@ -310,7 +262,7 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
 
     // 铁三角 / 准入 / 定级 / 价格属性
     case '重点·铁三角':
-      return <IronTriangleGlyph className={cls} />;
+      return <DuoTriangleCrestIcon className={cls} />;
     case 'SS':
     case 'S':
     case 'A':
@@ -325,7 +277,7 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '晋升调级':
     case '业务一面':
     case '业务二面':
-      return <TrendingUp className={cls} />;
+      return <DuoStatusTrendIcon className={cls} />;
     case '原厂认证':
     case '行业资质':
     case '学历学位':
@@ -335,27 +287,27 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '试用转正':
     case '已入职':
     case '已发放':
-      return <CheckCircle2 className={cls} />;
+      return <DuoStatusDoneIcon className={cls} />;
     case '试用期':
     case '待发放':
     case 'HR沟通':
     case '简历初筛':
-      return <Clock3 className={cls} />;
+      return <DuoStatusWaitIcon className={cls} />;
     case '已离职':
     case '离职归档':
-      return <Ban className={cls} />;
+      return <DuoStatusVoidIcon className={cls} />;
     case '金额阈值准入':
     case '战略标杆特批':
     case 'KA客户主导':
       return <Sparkles className={cls} />;
     case '特价单':
-      return <Tag className={cls} />;
+      return <DuoPriceTagIcon className={cls} />;
     case '正价单':
-      return <BadgeCheck className={cls} />;
+      return <DuoShieldOkIcon className={cls} />;
 
     // 工单来源 / 服务渠道
     case 'MSP平台联动':
-      return <Cloud className={cls} />;
+      return <DuoMspCloudIcon className={cls} />;
     case '企业微信群截图':
       return <MessageSquare className={cls} />;
     case '400热线':
@@ -386,7 +338,7 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '项目立项':
     case '采购准备':
     case '采购执行':
-      return <TrendingUp className={cls} />;
+      return <DuoStatusTrendIcon className={cls} />;
 
     // 达成 / 生效 / 完成
     case '已完成':
@@ -412,7 +364,7 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '已同步':
     case '已化解':
     case '已通过':
-      return <CheckCircle2 className={cls} />;
+      return <DuoStatusDoneIcon className={cls} />;
 
     // 进行中
     case '进行中':
@@ -421,7 +373,7 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '跟单中':
     case '经营中':
     case '已转项目':
-      return <Activity className={cls} />;
+      return <DuoStatusRunIcon className={cls} />;
 
     // 等待
     case '待处理':
@@ -432,7 +384,7 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '待评审':
     case '待挖掘':
     case '设备准备':
-      return <Clock3 className={cls} />;
+      return <DuoStatusWaitIcon className={cls} />;
 
     // 异常 / 驳回 / 丢单
     case '驳回':
@@ -443,7 +395,7 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '丢单':
     case '丢单/取消':
     case '机会丢单':
-      return <XCircle className={cls} />;
+      return <DuoStatusErrIcon className={cls} />;
 
     // 取消 / 作废 / 停用
     case '已取消':
@@ -452,7 +404,7 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '被取消':
     case '已停用':
     case '已到期':
-      return <Ban className={cls} />;
+      return <DuoStatusVoidIcon className={cls} />;
 
     // 未启动 / 草稿
     case '未启动':
@@ -462,7 +414,7 @@ const getSemanticIcon = (value: string): React.ReactNode | null => {
     case '未触发':
     case '需求挖掘':
     case '标准':
-      return <CircleDashed className={cls} />;
+      return <DuoStatusDraftIcon className={cls} />;
 
     default:
       return null;
@@ -479,11 +431,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ value, className = '' 
   const icon = getSemanticIcon(value);
 
   return (
-    <span
-      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11.5px] font-medium leading-tight ring-1 ring-inset ${style.bg} ${style.text} ${style.ring} ${
-        style.strike ? 'line-through' : ''
-      } ${className}`}
-    >
+    <span className={`oa-gb ${style.gbClass} ${style.strike ? 'line-through' : ''} ${className}`}>
       {icon || <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${style.dot}`} />}
       <span>{value}</span>
     </span>

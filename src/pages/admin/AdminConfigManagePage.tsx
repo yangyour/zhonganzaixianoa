@@ -27,6 +27,8 @@ import {
   type UpsertSysConfigPayload,
 } from '@/services/api/adminFoundation.api';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { DuoOrbitRefreshIcon, DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
+import { MobilePaginationBar } from '@/components/admin/AdminMobilePrimitives';
 import {
   ActionPill,
   DataTableCard,
@@ -37,9 +39,110 @@ import {
   SegmentedTabs,
 } from '@/components/ui/StripeKit';
 import { CodeChip } from '@/components/ui/TableKit';
+import { useViewport } from '@/hooks/useViewport';
+import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 
 const PREFERRED_CONFIG_GROUPS = ['业务红线', '安全策略', '合同与流程', 'AI 与集成'] as const;
+
+const MOCK_INITIAL_CONFIGS: SysConfigItem[] = [
+  {
+    id: 'cfg-1',
+    configKey: 'sales.margin.redline_pct',
+    configName: '销售报价毛利红线阈值',
+    configGroup: '业务红线',
+    configValue: '18',
+    valueType: 'number',
+    isBuiltin: true,
+    remark: '低于该毛利率自动触发总监加签',
+    updatedAt: '2026-12-20 14:30',
+    updatedBy: '系统管理员',
+  },
+  {
+    id: 'cfg-2',
+    configKey: 'sales.discount.max_pct',
+    configName: '商机最大自主折扣上限',
+    configGroup: '业务红线',
+    configValue: '15',
+    valueType: 'number',
+    isBuiltin: true,
+    remark: '销售代表单笔报价可自主批复的最大折扣比例',
+    updatedAt: '2026-12-19 11:20',
+    updatedBy: '系统管理员',
+  },
+  {
+    id: 'cfg-3',
+    configKey: 'security.watermark.enabled',
+    configName: '全局页面防泄密暗水印',
+    configGroup: '安全策略',
+    configValue: 'true',
+    valueType: 'boolean',
+    isBuiltin: true,
+    remark: '页面叠加当前员工姓名与日期水印',
+    updatedAt: '2026-12-22 09:15',
+    updatedBy: '系统管理员',
+  },
+  {
+    id: 'cfg-4',
+    configKey: 'security.session.timeout_min',
+    configName: '登录会话无操作超时（分）',
+    configGroup: '安全策略',
+    configValue: '120',
+    valueType: 'number',
+    isBuiltin: true,
+    remark: '超过设定时长未交互自动失效登录态',
+    updatedAt: '2026-12-18 16:40',
+    updatedBy: '安全审计员',
+  },
+  {
+    id: 'cfg-5',
+    configKey: 'security.export.mask_phone',
+    configName: '报表导出默认脱敏手机号',
+    configGroup: '安全策略',
+    configValue: 'true',
+    valueType: 'boolean',
+    isBuiltin: false,
+    remark: '未授予明文特例的成员导出自动隐藏中间四位',
+    updatedAt: '2026-12-21 10:05',
+    updatedBy: '系统管理员',
+  },
+  {
+    id: 'cfg-6',
+    configKey: 'contract.seal.auto_archive',
+    configName: '制式合同签章后自动归档',
+    configGroup: '合同与流程',
+    configValue: 'true',
+    valueType: 'boolean',
+    isBuiltin: true,
+    remark: '电子签章完成后同步写入客户资产台账',
+    updatedAt: '2026-12-17 17:50',
+    updatedBy: '商务主管',
+  },
+  {
+    id: 'cfg-7',
+    configKey: 'workflow.approval.sla_hours',
+    configName: '审批节点超时提醒阈值（小时）',
+    configGroup: '合同与流程',
+    configValue: '24',
+    valueType: 'number',
+    isBuiltin: false,
+    remark: '待办停留超时自动发送站内与企微提醒',
+    updatedAt: '2026-12-16 13:10',
+    updatedBy: '流程管理员',
+  },
+  {
+    id: 'cfg-8',
+    configKey: 'ai.agent.rag_policy',
+    configName: '知识库向量检索默认策略',
+    configGroup: 'AI 与集成',
+    configValue: '{"topK":6,"minScore":0.72}',
+    valueType: 'json',
+    isBuiltin: false,
+    remark: '本地知识检索返回条数与相似度下限',
+    updatedAt: '2026-12-23 15:00',
+    updatedBy: '系统管理员',
+  },
+];
 
 const GROUP_PILL_STYLE: Record<string, string> = {
   业务红线: 'bg-rose-50 text-[#BE123C] ring-1 ring-inset ring-rose-200/80',
@@ -86,11 +189,17 @@ function tryFormatJson(raw: string): { valid: boolean; pretty: string } {
 
 export const AdminConfigManagePage: React.FC = () => {
   const { pushToast, setWatermarkEnabled } = useOAStore();
+  const { width: viewportWidth } = useViewport();
+  const isWideDesktop = viewportWidth >= 1280;
 
-  const [configs, setConfigs] = useState<SysConfigItem[]>([]);
+  const [configs, setConfigs] = useState<SysConfigItem[]>(() =>
+    API_MODE === 'mock' ? MOCK_INITIAL_CONFIGS : []
+  );
   const [loading, setLoading] = useState(false);
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
   const [keyword, setKeyword] = useState('');
+  const [mobilePage, setMobilePage] = useState(1);
+  const MOBILE_PAGE_SIZE = 10;
 
   // 新建 / 编辑抽屉状态
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -104,6 +213,10 @@ export const AdminConfigManagePage: React.FC = () => {
   const [formRemark, setFormRemark] = useState('');
 
   const loadConfigs = useCallback(async () => {
+    if (API_MODE === 'mock') {
+      setConfigs((prev) => (prev.length > 0 ? prev : MOCK_INITIAL_CONFIGS));
+      return;
+    }
     setLoading(true);
     try {
       const items = await listAdminConfigs();
@@ -198,6 +311,11 @@ export const AdminConfigManagePage: React.FC = () => {
 
   const handleDeleteConfig = useCallback(
     async (item: SysConfigItem) => {
+      if (API_MODE === 'mock') {
+        setConfigs((prev) => prev.filter((c) => c.id !== item.id));
+        pushToast(`已删除参数「${item.configName}」`, 'success');
+        return;
+      }
       try {
         await deleteAdminConfig(item.id);
         pushToast(`已删除参数「${item.configName}」`, 'success');
@@ -251,6 +369,48 @@ export const AdminConfigManagePage: React.FC = () => {
 
     setSaving(true);
     try {
+      if (API_MODE === 'mock') {
+        const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+        if (editingConfig) {
+          setConfigs((prev) =>
+            prev.map((c) =>
+              c.id === editingConfig.id
+                ? {
+                    ...c,
+                    ...payload,
+                    valueType: formValueType,
+                    remark: formRemark.trim(),
+                    updatedAt: nowStr,
+                    updatedBy: '系统管理员',
+                  }
+                : c
+            )
+          );
+          pushToast(`已保存参数「${payload.configName}」`, 'success');
+        } else {
+          setConfigs((prev) => [
+            {
+              id: `cfg-${Date.now()}`,
+              configKey: payload.configKey,
+              configName: payload.configName,
+              configGroup: payload.configGroup,
+              configValue: payload.configValue,
+              valueType: formValueType,
+              remark: formRemark.trim(),
+              isBuiltin: false,
+              updatedAt: nowStr,
+              updatedBy: '系统管理员',
+            },
+            ...prev,
+          ]);
+          pushToast(`已创建参数「${payload.configName}」`, 'success');
+        }
+        if (payload.configKey === 'security.watermark.enabled') {
+          setWatermarkEnabled(payload.configValue.trim().toLowerCase() === 'true');
+        }
+        setDrawerOpen(false);
+        return;
+      }
       if (editingConfig) {
         await updateAdminConfig(editingConfig.id, payload);
         pushToast(`已保存参数「${payload.configName}」`, 'success');
@@ -281,18 +441,23 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '参数名称',
         dataIndex: 'configName',
         key: 'configName',
-        width: 156,
+        width: 158,
         sorter: (a, b) => a.configName.localeCompare(b.configName, 'zh-CN'),
         render: (val: string, record) => (
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-[12.5px] font-semibold text-slate-900" title={val}>
-              {val}
-            </span>
-            {record.isBuiltin && (
-              <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
-                内置
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-[12.5px] font-semibold text-slate-900" title={val}>
+                {val}
               </span>
-            )}
+              {record.isBuiltin && (
+                <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
+                  内置
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 truncate font-mono text-[10.5px] text-slate-400 xl:hidden">
+              {record.configKey}
+            </div>
           </div>
         ),
       },
@@ -300,7 +465,8 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '参数键名',
         dataIndex: 'configKey',
         key: 'configKey',
-        width: 228,
+        width: 196,
+        responsive: ['xl'],
         sorter: (a, b) => a.configKey.localeCompare(b.configKey),
         render: (val: string) => (
           <Tooltip title={val}>
@@ -335,7 +501,7 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '当前值',
         dataIndex: 'configValue',
         key: 'configValue',
-        width: 172,
+        width: 148,
         render: (val: string, record) => {
           if (record.valueType === 'boolean') {
             const isTrue = val.toLowerCase() === 'true';
@@ -392,6 +558,7 @@ export const AdminConfigManagePage: React.FC = () => {
         dataIndex: 'valueType',
         key: 'valueType',
         width: 62,
+        responsive: ['xl'],
         render: (val: SysConfigValueType) => {
           const meta = VALUE_TYPE_META[val] || VALUE_TYPE_META.string;
           return (
@@ -408,6 +575,7 @@ export const AdminConfigManagePage: React.FC = () => {
         dataIndex: 'updatedAt',
         key: 'updatedAt',
         width: 124,
+        responsive: ['xl'],
         sorter: (a, b) => (a.updatedAt || '').localeCompare(b.updatedAt || ''),
         render: (val: string, record) => (
           <Tooltip title={record.updatedBy ? `修改人：${record.updatedBy}` : undefined}>
@@ -421,6 +589,7 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '备注',
         dataIndex: 'remark',
         key: 'remark',
+        responsive: ['xl'],
         ellipsis: true,
         render: (val: string) =>
           val ? (
@@ -434,8 +603,7 @@ export const AdminConfigManagePage: React.FC = () => {
       {
         title: '操作',
         key: 'actions',
-        width: 112,
-        fixed: 'right',
+        width: 122,
         align: 'right',
         render: (_, record) => (
           <div className="inline-flex items-center justify-end gap-1.5">
@@ -473,14 +641,78 @@ export const AdminConfigManagePage: React.FC = () => {
         ),
       },
     ],
-    [handleDeleteConfig, openDrawer, pushToast]
+    [handleDeleteConfig, isWideDesktop, openDrawer, pushToast]
   );
 
   const hasFilter = groupFilter !== 'ALL' || keyword.trim().length > 0;
+  const safeMobilePage = Math.min(
+    mobilePage,
+    Math.max(1, Math.ceil(filteredConfigs.length / MOBILE_PAGE_SIZE))
+  );
+  const mobilePagedConfigs = useMemo(() => {
+    const start = (safeMobilePage - 1) * MOBILE_PAGE_SIZE;
+    return filteredConfigs.slice(start, start + MOBILE_PAGE_SIZE);
+  }, [filteredConfigs, safeMobilePage]);
 
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5 xl:flex-nowrap">
+      {/* 手机端黄金双行工具条 */}
+      <FilterToolbar className="flex flex-col gap-2 md:hidden">
+        <div className="flex w-full items-center gap-2">
+          <SearchPillInput
+            value={keyword}
+            onChange={(v) => {
+              setKeyword(v);
+              setMobilePage(1);
+            }}
+            placeholder="搜参数名称或键名"
+            widthClass="flex-1 min-w-0"
+          />
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadConfigs()}
+            className="oa-btn-refresh h-9 w-9 shrink-0 p-0"
+            title="刷新参数配置"
+            aria-label="刷新参数配置"
+          >
+            <DuoOrbitRefreshIcon spinning={loading} className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => openDrawer(null)}
+            className="oa-btn-create h-9 shrink-0 text-xs"
+          >
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
+            <span>新建</span>
+          </button>
+        </div>
+
+        <div className="no-scrollbar -mx-1 flex w-full overflow-x-auto px-1 pb-0.5">
+          <FilterPillGroup
+            layoutId="admin-config-group-m"
+            className="shrink-0 !flex-nowrap"
+            value={groupFilter}
+            onChange={(v) => {
+              setGroupFilter(v);
+              setMobilePage(1);
+            }}
+            options={[
+              { value: 'ALL', label: '全部', count: configs.length },
+              ...dynamicGroups.map((g) => ({
+                value: g,
+                label: g,
+                count: configs.filter((c) => c.configGroup === g).length,
+              })),
+            ]}
+          />
+        </div>
+      </FilterToolbar>
+
+      {/* 平板与桌面端单行工具条 */}
+      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2.5 md:flex xl:flex-nowrap">
         <FilterPillGroup
           layoutId="admin-config-group"
           value={groupFilter}
@@ -500,39 +732,179 @@ export const AdminConfigManagePage: React.FC = () => {
             value={keyword}
             onChange={setKeyword}
             placeholder="搜参数名称或键名"
-            widthClass="w-52"
+            widthClass="w-44 lg:w-52"
           />
 
           <button
             type="button"
             disabled={loading}
             onClick={() => void loadConfigs()}
-            className="oa-btn-ghost h-8 px-2.5 text-xs"
+            className="oa-btn-refresh h-8 !w-auto px-2.5 text-xs"
             title="刷新参数配置"
           >
-            <RefreshCw className={`h-3.5 w-3.5 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
+            <DuoOrbitRefreshIcon spinning={loading} className="h-3.5 w-3.5" />
             <span>刷新</span>
           </button>
 
           <button
             type="button"
             onClick={() => openDrawer(null)}
-            className="oa-btn-brand h-8 px-3.5 text-xs"
+            className="oa-btn-create h-8 text-xs"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
             <span>新建参数</span>
           </button>
         </div>
       </FilterToolbar>
 
-      <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden [&_.ant-table-cell-fix-right]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-right]:!bg-[#F8FAFC] [&_.ant-table-row:hover>td.ant-table-cell-fix-right]:!bg-[#F8FAFC]">
+      {/* 手机端参数卡片流 (<768px) */}
+      <div className="space-y-2.5 p-3 pb-5 md:hidden">
+        {mobilePagedConfigs.length === 0 && !loading ? (
+          <div className="rounded-xl border border-[#E2E8F0] bg-white py-10">
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={
+                <div className="space-y-2">
+                  <div className="text-xs text-slate-500">暂无匹配参数</div>
+                  {hasFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGroupFilter('ALL');
+                        setKeyword('');
+                        setMobilePage(1);
+                      }}
+                      className="oa-btn-subtle h-8 px-3 text-xs"
+                    >
+                      清空筛选
+                    </button>
+                  )}
+                </div>
+              }
+            />
+          </div>
+        ) : (
+          <>
+            {mobilePagedConfigs.map((record) => {
+              const typeMeta = VALUE_TYPE_META[record.valueType] || VALUE_TYPE_META.string;
+              return (
+                <div
+                  key={record.id}
+                  onClick={() => openDrawer(record)}
+                  className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.995]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-[13.5px] font-semibold text-slate-900">
+                          {record.configName}
+                        </span>
+                        {record.isBuiltin && (
+                          <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
+                            内置
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1.5">
+                        <CodeChip
+                          value={record.configKey}
+                          className="max-w-full [&>span]:min-w-0 [&>span]:truncate [&>svg]:shrink-0"
+                          onCopied={(v) => pushToast(`已复制键名 ${v}`, 'info')}
+                        />
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[10.5px] font-medium ${
+                        GROUP_PILL_STYLE[record.configGroup] ||
+                        'bg-[#F1F5F9] text-slate-600 ring-1 ring-inset ring-slate-200/80'
+                      }`}
+                    >
+                      {record.configGroup || '默认'}
+                    </span>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10.5px] text-slate-400">当前值</div>
+                      <div className="mt-0.5 truncate font-mono font-semibold tabular-nums text-slate-900">
+                        {record.valueType === 'boolean'
+                          ? record.configValue.toLowerCase() === 'true'
+                            ? '开启'
+                            : '关闭'
+                          : record.configValue || '—'}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium ${typeMeta.cls}`}
+                    >
+                      {typeMeta.label}
+                    </span>
+                  </div>
+
+                  {record.remark && (
+                    <p className="mt-2 line-clamp-2 text-[11.5px] text-slate-500">
+                      {record.remark}
+                    </p>
+                  )}
+
+                  <div
+                    className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                      {formatConfigTime(record.updatedAt)}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <ActionPill
+                        className="min-h-[34px] !px-3.5"
+                        onClick={() => openDrawer(record)}
+                      >
+                        编辑
+                      </ActionPill>
+                      {!record.isBuiltin && (
+                        <Popconfirm
+                          title={`确认删除参数「${record.configName}」？`}
+                          okText="删除"
+                          cancelText="取消"
+                          okButtonProps={{ danger: true }}
+                          onConfirm={() => handleDeleteConfig(record)}
+                        >
+                          <span className="inline-flex">
+                            <ActionPill variant="danger" className="min-h-[34px] !px-3.5">
+                              删除
+                            </ActionPill>
+                          </span>
+                        </Popconfirm>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            <MobilePaginationBar
+              className="rounded-xl border border-[#DCE4F0]"
+              page={safeMobilePage}
+              pageSize={MOBILE_PAGE_SIZE}
+              total={filteredConfigs.length}
+              unitLabel="项参数"
+              onChange={setMobilePage}
+            />
+          </>
+        )}
+      </div>
+
+      {/* 平板与桌面端数据表 (>=768px) */}
+      <DataTableCard className="hidden md:block [&_.ant-table-thead_th::before]:!hidden [&_.ant-table-cell-fix-right]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-right]:!bg-[#F8FAFC] [&_.ant-table-row:hover>td.ant-table-cell-fix-right]:!bg-[#F8FAFC]">
         <Table<SysConfigItem>
           rowKey="id"
           size="small"
           loading={loading}
           columns={columns}
           dataSource={filteredConfigs}
-          scroll={{ x: 1154 }}
+          scroll={undefined}
           pagination={{
             defaultPageSize: 12,
             showSizeChanger: true,
@@ -589,16 +961,16 @@ export const AdminConfigManagePage: React.FC = () => {
         widthClass="max-w-lg"
         allowFullscreen={false}
         footer={
-          <div className="flex w-full items-center justify-between gap-2">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <span className="text-xs tabular-nums text-slate-400">
               {editingConfig?.updatedAt ? `最近更新 ${formatConfigTime(editingConfig.updatedAt)}` : ''}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-2">
               <button
                 type="button"
                 disabled={saving}
                 onClick={() => setDrawerOpen(false)}
-                className="oa-btn-ghost text-xs"
+                className="oa-btn-ghost min-h-[36px] text-xs md:min-h-0"
               >
                 取消
               </button>
@@ -606,7 +978,7 @@ export const AdminConfigManagePage: React.FC = () => {
                 type="button"
                 disabled={saving}
                 onClick={() => void handleSaveConfig()}
-                className="oa-btn-brand text-xs"
+                className="oa-btn-brand min-h-[36px] text-xs md:min-h-0"
               >
                 {saving ? '保存中...' : editingConfig ? '保存修改' : '创建参数'}
               </button>

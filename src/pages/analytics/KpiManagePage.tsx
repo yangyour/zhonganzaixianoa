@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Award,
   Check,
   CheckCircle2,
@@ -8,6 +10,7 @@ import {
   Eye,
   History,
   Lock,
+  Minus,
   Plus,
   Save,
   Sliders,
@@ -27,6 +30,7 @@ import {
   MetricBand,
   MetricTile,
   PageShell,
+  PageSkeleton,
   ProgressBar,
   SegmentedTabs,
   SurfaceCard,
@@ -442,6 +446,17 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     }));
   };
 
+  const moveDraftItem = (idx: number, dir: -1 | 1) => {
+    setTplDraft((prev) => {
+      const nextIdx = idx + dir;
+      if (nextIdx < 0 || nextIdx >= prev.items.length) return prev;
+      const items = [...prev.items];
+      const [moved] = items.splice(idx, 1);
+      items.splice(nextIdx, 0, moved);
+      return { ...prev, items };
+    });
+  };
+
   const weightValidation = useMemo(() => {
     const weights = tplDraft.items.map((it) => it.weight);
     if (!weights.every((w) => Number.isInteger(w) && w > 0 && w <= 100)) {
@@ -746,7 +761,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 if (calibError) setCalibError('');
               }}
               placeholder="校准终评（0~150）"
-              className="oa-input h-8 py-1 text-right tabular-nums"
+              className="oa-input h-9 py-1 text-right tabular-nums sm:h-8"
             />
           </div>
           <div className="sm:col-span-5">
@@ -757,14 +772,14 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 if (calibError) setCalibError('');
               }}
               placeholder="填写校准说明"
-              className="oa-input h-8 py-1"
+              className="oa-input h-9 py-1 sm:h-8"
             />
           </div>
           <button
             type="button"
             disabled={!canSubmitCalib}
             onClick={handleSubmitCalibration}
-            className="oa-btn-brand h-8 justify-center disabled:cursor-not-allowed disabled:opacity-45 sm:col-span-3"
+            className="oa-btn-brand h-9 justify-center disabled:cursor-not-allowed disabled:opacity-45 sm:col-span-3 sm:h-8"
           >
             {savingCalib ? '提交中...' : '确认校准'}
           </button>
@@ -818,56 +833,84 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   if (remote && (!remoteMetrics || !remoteTemplates)) {
     return (
       <PageShell>
-        <EmptyState title={catalogFailed ? '考核配置加载失败' : '加载中…'}
-          action={catalogFailed && (
-            <button type="button" className="oa-btn-ghost" onClick={() => setCatalogRetry((n) => n + 1)}>重试</button>
-          )}
-        />
+        {catalogFailed ? (
+          <EmptyState
+            icon={<Award className="h-5 w-5" />}
+            title="考核配置加载失败"
+            action={
+              <button type="button" className="oa-btn-ghost" onClick={() => setCatalogRetry((n) => n + 1)}>
+                重试
+              </button>
+            }
+          />
+        ) : (
+          <PageSkeleton variant="dashboard" />
+        )}
       </PageShell>
     );
   }
 
   return (
     <PageShell>
-      {/* 顶部三联 KPI 指标带 */}
-      <MetricBand cols={3}>
+      {/* 顶部三联 KPI 指标带（手机端 1+2 完整矩形） */}
+      <MetricBand
+        cols={3}
+        className="max-sm:px-3 max-sm:py-2.5 [&>div>div]:grid-cols-2 sm:[&>div>div]:grid-cols-3"
+      >
         <MetricTile
           label="标准 KPI 指标库"
           value={allMetricLibrary.length}
-          unit={remote ? '项' : `项 · 自定义 ${customKpiMetrics.length} 项`}
+          unit="项"
+          subLabel={remote ? '内置标准指标' : `含自定义 ${customKpiMetrics.length} 项`}
           icon={<Database className="h-3.5 w-3.5" />}
           tone="brand"
+          className="col-span-2 min-w-0 sm:col-span-1 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[19px]"
         />
         <MetricTile
-          label={`${effectiveSelectedEmp} 考核终评得分`}
+          label={`${effectiveSelectedEmp} 终评得分`}
           value={hasResults ? finalScore.toFixed(1) : '—'}
-          unit={!hasResults ? '' : isCalibrated ? `分 · 原始 ${autoScore.toFixed(1)} 分已校准` : '分 · 个人实绩取数'}
+          unit={hasResults ? '分' : undefined}
+          subLabel={
+            !hasResults
+              ? '暂无考核结果'
+              : isCalibrated
+              ? `原始 ${autoScore.toFixed(1)} 分已校准`
+              : '按个人实绩计算'
+          }
           icon={<Award className="h-3.5 w-3.5" />}
           tone="emerald"
-          highlight
+          className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[19px]"
         />
         <MetricTile
-          label="加权达成率 / 模板"
+          label="加权综合达成率"
           value={hasResults ? avgRate.toFixed(1) + '%' : '—'}
-          unit={remote ? effectiveTemplates.length + ' 套模板' : `${effectiveTemplates.length} 套模板 · 已派发 ${kpiDispatches.length} 人次`}
+          subLabel={
+            remote
+              ? `${effectiveTemplates.length} 套考核模板`
+              : `${effectiveTemplates.length} 套模板 · 已派发 ${kpiDispatches.length} 人次`
+          }
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="amber"
           progress={Math.min(100, avgRate)}
+          className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[19px]"
         />
       </MetricBand>
 
-      {/* 单行切换与操作工具条 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedTabs
-          layoutId="kpi-main-tabs"
-          value={activeTab}
-          onChange={(v) => setActiveTab(v as typeof activeTab)}
-          options={[
-            { value: 'execute', label: '绩效考核台' },
-            { value: 'builder', label: '考核模板配置' },
-            { value: 'library', label: `指标库 (${allMetricLibrary.length})` },
-          ]}
-        />
+      {/* 单行/移动双行切换与操作工具条 */}
+      <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between">
+        <div className="flex items-center overflow-x-auto no-scrollbar -mx-1 px-1 md:mx-0 md:px-0">
+          <SegmentedTabs
+            layoutId="kpi-main-tabs"
+            value={activeTab}
+            onChange={(v) => setActiveTab(v as typeof activeTab)}
+            className="shrink-0 flex-nowrap"
+            options={[
+              { value: 'execute', label: '绩效考核台' },
+              { value: 'builder', label: '考核模板配置' },
+              { value: 'library', label: `指标库 (${allMetricLibrary.length})` },
+            ]}
+          />
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {activeTab === 'execute' && (
@@ -876,7 +919,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 aria-label="被考核员工"
                 value={effectiveSelectedEmpId || effectiveSelectedEmp}
                 onChange={(e) => setSelectedEmp(e.target.value)}
-                className="oa-input h-8 min-w-[168px] w-auto py-1 text-xs"
+                className="oa-input h-9 min-w-0 flex-1 py-1 text-xs sm:h-8 sm:w-auto sm:min-w-[160px] sm:flex-none"
               >
                 {visibleEvalEmployees.map((e) => (
                   <option key={e.id || e.name} value={e.id || e.name}>
@@ -888,7 +931,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 aria-label="考核模板"
                 value={activeEvalTemplate?.id || evalTemplateId}
                 onChange={(e) => setEvalTemplateId(e.target.value)}
-                className="oa-input h-8 min-w-[260px] w-auto max-w-[340px] py-1 text-xs"
+                className="oa-input h-9 w-full min-w-0 py-1 text-xs sm:h-8 sm:w-auto sm:min-w-[220px] sm:max-w-[320px]"
               >
                 {effectiveTemplates.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -896,38 +939,40 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                disabled={!canCalibrate}
-                onClick={() => {
-                  setCalibError('');
-                  setCalibDrawerOpen(true);
-                }}
-                className="oa-btn-ghost h-8 shrink-0 text-xs"
-              >
-                <Award className="h-3.5 w-3.5" />
-                主管校准
-              </button>
-              <button
-                type="button"
-                disabled={!hasResults}
-                onClick={() => {
-                  const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_kpi') || WORKFLOW_TEMPLATES[0];
-                  openStartWorkflow(tpl, {
-                    title: `${effectiveSelectedEmp} ${activeEvalPeriod.periodLabel} 绩效考核确认单（${finalScore.toFixed(1)}分）`,
-                    remark: `模板：${activeEvalTemplate?.name} · 原始 ${autoScore.toFixed(1)} 分 / 终评 ${finalScore.toFixed(1)} 分`,
-                  });
-                }}
-                className="oa-btn-brand h-8 shrink-0 whitespace-nowrap px-3 text-xs"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                发起考核审批
-              </button>
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <button
+                  type="button"
+                  disabled={!canCalibrate}
+                  onClick={() => {
+                    setCalibError('');
+                    setCalibDrawerOpen(true);
+                  }}
+                  className="oa-btn-ghost h-9 flex-1 shrink-0 justify-center text-xs sm:h-8 sm:flex-none"
+                >
+                  <Award className="h-3.5 w-3.5" />
+                  主管校准
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasResults}
+                  onClick={() => {
+                    const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_kpi') || WORKFLOW_TEMPLATES[0];
+                    openStartWorkflow(tpl, {
+                      title: `${effectiveSelectedEmp} ${activeEvalPeriod.periodLabel} 绩效考核确认单（${finalScore.toFixed(1)}分）`,
+                      remark: `模板：${activeEvalTemplate?.name} · 原始 ${autoScore.toFixed(1)} 分 / 终评 ${finalScore.toFixed(1)} 分`,
+                    });
+                  }}
+                  className="oa-btn-brand h-9 flex-1 shrink-0 justify-center whitespace-nowrap px-3 text-xs sm:h-8 sm:flex-none"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  发起考核审批
+                </button>
+              </div>
             </>
           )}
 
           {activeTab === 'builder' && (
-            <>
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
               <button
                 type="button"
                 disabled={!canManage || savingTpl || dispatching}
@@ -949,7 +994,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     updatedAt: getTodayStr(),
                   });
                 }}
-                className="oa-btn-ghost h-8 shrink-0 text-xs"
+                className="oa-btn-ghost h-9 shrink-0 text-xs sm:h-8"
               >
                 <Plus className="h-3.5 w-3.5" />
                 新建模板
@@ -959,20 +1004,20 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 disabled={!canSave || !savedDraft || !recipients.length || dispatching || savingTpl}
                 title={!savedDraft ? '请先保存模板' : undefined}
                 onClick={handleBatchDispatch}
-                className="oa-btn-ghost h-8 shrink-0 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                className="oa-btn-ghost h-9 shrink-0 text-xs disabled:cursor-not-allowed disabled:opacity-45 sm:h-8"
               >
-                {dispatching ? '派发中...' : `批量派发 (${recipients.length}人)`}
+                {dispatching ? '派发中...' : `派发 (${recipients.length}人)`}
               </button>
               <button
                 type="button"
                 disabled={!canSave || savingTpl || dispatching}
                 onClick={handleSaveBuilder}
-                className="oa-btn-brand h-8 shrink-0 whitespace-nowrap px-3.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+                className="oa-btn-brand ml-auto h-9 shrink-0 whitespace-nowrap px-3.5 text-xs disabled:cursor-not-allowed disabled:opacity-45 sm:ml-0 sm:h-8"
               >
                 <Save className="h-3.5 w-3.5" />
                 {savingTpl ? '保存中...' : '保存模板'}
               </button>
-            </>
+            </div>
           )}
 
           {activeTab === 'library' && (
@@ -980,7 +1025,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               type="button"
               disabled={!canManage}
               onClick={() => setAddMetricOpen(true)}
-              className="oa-btn-brand h-8 shrink-0 text-xs"
+              className="oa-btn-brand h-9 shrink-0 text-xs sm:h-8"
             >
               <Plus className="h-3.5 w-3.5" />
               新增自定义指标
@@ -1002,8 +1047,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         />
       )}
       {activeTab === 'execute' && hasResults && (
-        <DataTableCard>
-          <div className="border-b border-[#EDF2F7] px-5 py-3.5">
+        <DataTableCard className="max-sm:mx-3">
+          <div className="border-b border-[#EDF2F7] px-3.5 py-3.5 sm:px-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5">
               <div className="flex shrink-0 items-center gap-3 rounded-xl border border-[#DCE3EE] bg-[#FAFBFD] px-3.5 py-2">
                 <RingGauge
@@ -1053,8 +1098,90 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="oa-table w-full min-w-[700px] text-xs">
+          {/* 手机端 KPI 考核协议卡片流 (<768px) */}
+          <div className="divide-y divide-[#EDF2F7] md:hidden">
+            {evalRows.map((row) => (
+              <div key={row.def.code} className="space-y-2.5 px-3.5 py-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[13px] font-bold text-slate-900">{row.def.name}</span>
+                      <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                        {row.def.category}
+                      </span>
+                      {row.item.capped && (
+                        <span className="rounded bg-amber-50 px-1 py-0.5 text-[9.5px] font-medium text-[#B45309]">
+                          封顶
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex items-center gap-1 text-[11px] text-[#1D46B8]">
+                      <Zap className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{row.def.behaviorSourceLabel}</span>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right tabular-nums">
+                    <div className="text-base font-bold leading-none text-[#2356D8]">
+                      {row.score.toFixed(1)}
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">得分</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 items-center gap-1.5 rounded-lg bg-[#F8FAFC] px-2.5 py-2 tabular-nums">
+                  <div className="min-w-0">
+                    <div className="text-[10px] text-slate-400">权重</div>
+                    <div className="mt-0.5 text-xs font-bold text-slate-800">{row.item.weight}%</div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] text-slate-400">基线 / 目标</div>
+                    <div className="mt-0.5 truncate text-xs font-semibold text-slate-800">
+                      {row.item.baseline} / {row.item.target}
+                      {row.def.unit}
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => openEvidenceDrawer(row)}
+                      className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-1 text-xs font-bold tabular-nums text-[#1D46B8] transition active:scale-95"
+                    >
+                      <Lock className="h-2.5 w-2.5 shrink-0 opacity-75" />
+                      <span>
+                        {row.actual}
+                        {row.def.unit}
+                      </span>
+                      <Eye className="h-3 w-3 shrink-0" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <ProgressBar
+                    value={Math.min(100, row.rawRate)}
+                    showLabel={false}
+                    widthClass="flex-1"
+                    tone={row.rawRate >= 100 ? 'emerald' : row.rawRate >= 80 ? 'brand' : 'amber'}
+                  />
+                  <span
+                    className={`shrink-0 text-xs font-bold tabular-nums ${
+                      row.rawRate >= 100 ? 'text-[#0F8A5F]' : 'text-slate-700'
+                    }`}
+                  >
+                    {row.rawRate.toFixed(1)}%
+                  </span>
+                </div>
+              </div>
+            ))}
+            <div className="flex items-center justify-between gap-2 bg-[#F6F8FB] px-3.5 py-3 text-xs font-bold tabular-nums text-slate-900">
+              <span>考核汇总 · {evalRows.length} 项（权重 {totalWeight}%）</span>
+              <span className="text-sm text-[#2356D8]">{finalScore.toFixed(1)} 分</span>
+            </div>
+          </div>
+
+          {/* 平板与桌面端表格 (>=768px) */}
+          <div className="hidden overflow-x-auto md:block">
+            <table className="oa-table w-full min-w-[660px] text-xs">
               <thead>
                 <tr>
                   <th className="pl-4 pr-2 py-2.5">KPI 指标与取数来源</th>
@@ -1150,7 +1277,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                       ? `系统得分 ${autoScore.toFixed(1)} 分 · 主管校准终评 ${finalScore.toFixed(1)} 分`
                       : '点击实绩数字查看原始明细'}
                   </td>
-                  <td className="pl-2 pr-4 py-3 text-right text-sm font-bold tabular-nums text-[#2356D8]">
+                  <td className="whitespace-nowrap pl-2 pr-4 py-3 text-right text-sm font-bold tabular-nums text-[#2356D8]">
                     {finalScore.toFixed(1)} 分
                   </td>
                 </tr>
@@ -1162,7 +1289,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
 
       {/* 视图 2：考核模板配置 */}
       {activeTab === 'builder' && (
-        <div className="grid grid-cols-1 gap-4 px-4 pb-6 pt-3 lg:grid-cols-12 lg:px-6">
+        <div className="grid grid-cols-1 gap-4 px-3 pb-6 pt-3 sm:px-4 lg:grid-cols-12 lg:px-6">
           <SurfaceCard
             title="1. 选择考核指标"
             badge={`已选 ${tplDraft.items.length} 项`}
@@ -1171,13 +1298,13 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             noPadding
             className="lg:col-span-5"
           >
-            <div className="flex flex-wrap gap-1.5 border-b border-[#EDF2F7] px-4 py-2.5">
+            <div className="flex flex-wrap gap-1.5 border-b border-[#EDF2F7] px-3.5 py-2.5 sm:px-4">
               {(['全部', ...KPI_CATEGORIES] as const).map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setBuilderCat(cat)}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                  className={`min-h-[30px] shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium transition sm:min-h-0 ${
                     builderCat === cat
                       ? 'bg-[#2356D8] text-white'
                       : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E7EDF5]'
@@ -1272,14 +1399,14 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             className="lg:col-span-7"
           >
             <div className="space-y-4 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-1 px-1 pb-0.5 sm:flex-wrap sm:overflow-visible">
                 <span className="shrink-0 whitespace-nowrap text-slate-500">已有模板：</span>
                 {effectiveTemplates.map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => selectTemplateForBuilder(t)}
-                    className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 font-medium transition ${
+                    className={`min-h-[32px] shrink-0 whitespace-nowrap rounded-full px-3 py-1 font-medium transition sm:min-h-0 ${
                       editingTplId === t.id
                         ? 'bg-[#2356D8] text-white'
                         : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E7EDF5]'
@@ -1296,7 +1423,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   <input
                     value={tplDraft.name}
                     onChange={(e) => setTplDraft({ ...tplDraft, name: e.target.value })}
-                    className="oa-input h-8 py-1"
+                    className="oa-input h-9 py-1 sm:h-8"
                   />
                 </div>
                 <div>
@@ -1304,7 +1431,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   <input
                     value={tplDraft.targetRole}
                     onChange={(e) => setTplDraft({ ...tplDraft, targetRole: e.target.value })}
-                    className="oa-input h-8 py-1"
+                    className="oa-input h-9 py-1 sm:h-8"
                   />
                 </div>
                 <div>
@@ -1314,7 +1441,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     onChange={(e) =>
                       setTplDraft({ ...tplDraft, cycle: e.target.value as KpiTemplateConfig['cycle'] })
                     }
-                    className="oa-input h-8 py-1"
+                    className="oa-input h-9 py-1 sm:h-8"
                   >
                     <option value="月度">月度</option>
                     <option value="季度">季度</option>
@@ -1323,7 +1450,230 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 </div>
               </div>
 
-              <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
+              {/* 实时 100% 权重校验进度条 */}
+              <div className="rounded-xl bg-[#F8FAFC] px-3.5 py-2.5">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] tabular-nums">
+                  <span className="font-semibold text-slate-700">
+                    实时权重校验：
+                    <strong
+                      className={
+                        weightValidation.ok
+                          ? 'text-[#0F8A5F]'
+                          : weightValidation.sum > 100
+                          ? 'text-[#DC2626]'
+                          : 'text-[#2356D8]'
+                      }
+                    >
+                      {Number(weightValidation.sum.toFixed(1))}%
+                    </strong>{' '}
+                    / 100%
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[11px] font-medium ${
+                        weightValidation.ok ? 'text-[#0F8A5F]' : 'text-[#DC2626]'
+                      }`}
+                    >
+                      {weightValidation.ok
+                        ? '已配平可保存'
+                        : weightValidation.diff > 0
+                        ? `还差 ${weightValidation.diff}%`
+                        : weightValidation.diff < 0
+                        ? `超出 ${Math.abs(weightValidation.diff)}%`
+                        : weightValidation.message}
+                    </span>
+                    {!weightValidation.ok && tplDraft.items.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTplDraft((prev) => ({
+                            ...prev,
+                            items: normalizeWeightsTo100(prev.items),
+                          }))
+                        }
+                        className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        一键配平
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      weightValidation.ok
+                        ? 'bg-[#0F8A5F]'
+                        : weightValidation.sum > 100
+                        ? 'bg-[#DC2626]'
+                        : 'bg-[#2356D8]'
+                    }`}
+                    style={{ width: `${Math.min(100, Math.max(0, weightValidation.sum))}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* 手机端单列权重组装与调序流 (<768px) */}
+              <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white md:hidden">
+                {tplDraft.items.length === 0 ? (
+                  <div className="py-8 text-center text-slate-400">请先在上方勾选考核指标</div>
+                ) : (
+                  <div className="divide-y divide-[#EDF2F7]">
+                    {tplDraft.items.map((it, idx) => {
+                      const def = resolveKpiMetricDefinition(it.metricCode, allMetricLibrary);
+                      if (!def) return null;
+                      return (
+                        <div key={it.metricCode} className="space-y-2.5 p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <span className="font-bold text-slate-900">{def.name}</span>
+                              <span className="ml-1 text-slate-400">({def.unit})</span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                aria-label="上移指标"
+                                disabled={idx === 0}
+                                onClick={() => moveDraftItem(idx, -1)}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] text-slate-600 disabled:opacity-35"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="下移指标"
+                                disabled={idx === tplDraft.items.length - 1}
+                                onClick={() => moveDraftItem(idx, 1)}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] text-slate-600 disabled:opacity-35"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTplDraft((prev) => ({
+                                    ...prev,
+                                    items: prev.items.filter(
+                                      (x) => !isSameKpiMetricCode(x.metricCode, it.metricCode)
+                                    ),
+                                  }))
+                                }
+                                className="min-h-[32px] rounded-lg px-2 text-[11px] font-medium text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
+                              >
+                                移除
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* 权重步进器 + 滑块 */}
+                          <div className="space-y-1.5 rounded-lg bg-[#F8FAFC] p-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-medium text-slate-600">权重占比</span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  aria-label="权重减5"
+                                  onClick={() =>
+                                    updateDraftItem(it.metricCode, {
+                                      weight: Math.max(1, it.weight - 5),
+                                    })
+                                  }
+                                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-600 active:scale-95"
+                                >
+                                  <Minus className="h-3.5 w-3.5" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={100}
+                                  value={it.weight}
+                                  onChange={(e) =>
+                                    updateDraftItem(it.metricCode, {
+                                      weight: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                                    })
+                                  }
+                                  className="oa-input h-8 w-16 py-0 text-center font-bold tabular-nums"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label="权重加5"
+                                  onClick={() =>
+                                    updateDraftItem(it.metricCode, {
+                                      weight: Math.min(100, it.weight + 5),
+                                    })
+                                  }
+                                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-600 active:scale-95"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                </button>
+                                <span className="text-slate-400">%</span>
+                              </div>
+                            </div>
+                            <input
+                              type="range"
+                              min={1}
+                              max={100}
+                              value={Math.min(100, Math.max(1, it.weight))}
+                              onChange={(e) =>
+                                updateDraftItem(it.metricCode, {
+                                  weight: Math.max(1, Math.min(100, Number(e.target.value) || 1)),
+                                })
+                              }
+                              className="h-5 w-full cursor-pointer accent-[#2356D8]"
+                            />
+                          </div>
+
+                          {/* 基线 / 目标 / 封顶 */}
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="mb-1 block text-[10.5px] text-slate-500">基线值</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={it.baseline}
+                                onChange={(e) =>
+                                  updateDraftItem(it.metricCode, {
+                                    baseline: Math.max(0, Number(e.target.value) || 0),
+                                  })
+                                }
+                                className="oa-input h-9 text-right tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[10.5px] text-slate-500">目标值</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={it.target}
+                                onChange={(e) =>
+                                  updateDraftItem(it.metricCode, {
+                                    target: Math.max(0, Number(e.target.value) || 0),
+                                  })
+                                }
+                                className="oa-input h-9 text-right tabular-nums"
+                              />
+                            </div>
+                          </div>
+
+                          <label className="inline-flex min-h-[30px] cursor-pointer items-center gap-2 text-[11.5px] text-slate-600">
+                            <input
+                              type="checkbox"
+                              checked={it.capped}
+                              onChange={(e) =>
+                                updateDraftItem(it.metricCode, { capped: e.target.checked })
+                              }
+                            />
+                            <span>封顶得分（超出 100% 不额外加分）</span>
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* 平板与桌面端表格 (>=768px) */}
+              <div className="hidden overflow-x-auto rounded-xl border border-[#E2E8F0] md:block">
                 <table className="oa-table min-w-[520px] text-xs">
                   <thead>
                     <tr>
@@ -1445,14 +1795,14 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
 
       {/* 视图 3：标准 KPI 指标库 */}
       {activeTab === 'library' && (
-        <div className="space-y-3 px-4 pb-6 pt-3 lg:px-6">
-          <div className="flex flex-wrap gap-1.5">
+        <div className="space-y-3 px-3 pb-6 pt-3 sm:px-4 lg:px-6">
+          <div className="flex flex-wrap gap-1.5 pb-0.5">
             {(['全部', ...KPI_CATEGORIES] as const).map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setLibraryCat(cat)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                className={`min-h-[34px] shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition sm:min-h-0 ${
                   libraryCat === cat
                     ? 'bg-[#2356D8] text-white'
                     : 'border border-[#DCE3EE] bg-white text-slate-600 hover:bg-[#F3F6FA]'
@@ -1704,13 +2054,13 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               </select>
             </label>
           )}
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <div>
               <label className="mb-1 block font-medium text-slate-600">分类</label>
               <select
                 value={newMetricCat}
                 onChange={(e) => setNewMetricCat(e.target.value as KpiCategory)}
-                className="oa-input"
+                className="oa-input h-9 sm:h-8"
               >
                 {KPI_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
@@ -1725,7 +2075,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 readOnly={remote}
                 value={remote ? metricSource.unit : newMetricUnit}
                 onChange={(e) => setNewMetricUnit(e.target.value)}
-                className="oa-input"
+                className="oa-input h-9 sm:h-8"
               />
             </div>
             <div>
@@ -1735,7 +2085,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 min={1}
                 value={newMetricTarget}
                 onChange={(e) => setNewMetricTarget(Math.max(1, Number(e.target.value) || 1))}
-                className="oa-input text-right tabular-nums"
+                className="oa-input h-9 text-right tabular-nums sm:h-8"
               />
             </div>
           </div>

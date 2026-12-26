@@ -30,7 +30,14 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { EmployeeGrowthDualChart } from '@/components/hr/HrAdvancedCharts';
 import { EmployeeIdpDrawer } from '@/components/hr/HrAiCopilotDrawers';
+import {
+  HR_DRAWER_BODY_CLS,
+  HR_HSCROLL_TABS_CLS,
+  HR_PILL_INLINE_CLS,
+  HrHScrollFade,
+} from '@/components/hr/HrMobileKit';
 import { DualPortraitRadar, TrackLevelChip } from '@/components/hr/HrVizWidgets';
+import { useViewport } from '@/hooks/useViewport';
 import { BulletBar, RingGauge, Sparkline } from '@/components/ui/DataVizKit';
 import {
   ChoiceCardGroup,
@@ -83,6 +90,7 @@ function calcTenureYears(joinDate: string, endDate?: string): string {
 
 export const Employee360Drawer: React.FC = () => {
   const navigate = useNavigate();
+  const { isMobile } = useViewport();
   const { user, customers, projects, handoverCustomers, pushToast } = useOAStore();
   const {
     employees,
@@ -285,6 +293,32 @@ export const Employee360Drawer: React.FC = () => {
   const hasNext = curIndex >= 0 && curIndex < employees.length - 1;
   const tenureText = calcTenureYears(emp.joinDate, emp.leaveDate);
 
+  const openProbationModal = () => {
+    setLifeDetail(probationReport?.draftOpinion || LIFECYCLE_PRESETS['试用转正'][0]);
+    setLifeModal('试用转正');
+  };
+  const openPromoteModal = () => {
+    const promo = generatePromotionDraft(emp, metrics);
+    setLifeNextTitle(promo.nextTitle);
+    setLifeDetail(promo.draftDetail);
+    setLifeModal('晋升调级');
+  };
+  const openOffboardModal = () => {
+    const bestNext = offboardSuccessors[0];
+    setLeaveSuccessor(bestNext?.name || activeSalesPeers[0]?.name || '');
+    setSyncHandoverOnLeave(true);
+    setLifeDetail(
+      bestNext && empOwnedCustomers.length > 0
+        ? `离职归档留底，名下 ${empOwnedCustomers.length} 家客户及在途商机移交至 ${bestNext.name}`
+        : LIFECYCLE_PRESETS['离职归档'][0]
+    );
+    setLifeModal('离职归档');
+  };
+
+  const hasLifecycleButtons =
+    canOperateLifecycle &&
+    (emp.status === '试用期' || emp.status === '在职' || emp.status !== '已离职');
+
   return (
     <>
       <Drawer
@@ -295,9 +329,11 @@ export const Employee360Drawer: React.FC = () => {
           emp.leaveDate ? ` · 离职 ${emp.leaveDate}` : ''
         }）`}
         tone={emp.status === '已离职' ? 'amber' : emp.currentPerfGrade === 'S' ? 'emerald' : 'brand'}
+        allowFullscreen={!isMobile}
+        bodyClassName={HR_DRAWER_BODY_CLS}
         badge={
-          <div className="flex items-center gap-1.5">
-            <TrackLevelChip track={emp.track} level={emp.level} compact />
+          <div className="flex flex-wrap items-center gap-1">
+            {!isMobile && <TrackLevelChip track={emp.track} level={emp.level} compact />}
             <StatusBadge value={emp.status} />
             <StatusBadge value={emp.hasPerformance === false ? '待核定' : emp.currentPerfGrade} />
           </div>
@@ -305,13 +341,13 @@ export const Employee360Drawer: React.FC = () => {
         widthClass="max-w-4xl"
         headerExtra={
           <div className="flex items-center gap-1.5">
-            <div className="mr-1 inline-flex items-center gap-0.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
+            <div className="inline-flex items-center gap-0.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 sm:mr-1">
               <button
                 type="button"
                 disabled={!hasPrev}
                 onClick={() => hasPrev && openEmployee360(employees[curIndex - 1].id)}
                 title="上一位员工"
-                className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-white hover:text-[#2356D8] disabled:opacity-35"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-white hover:text-[#2356D8] disabled:opacity-35 sm:h-6 sm:w-6"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
@@ -323,104 +359,117 @@ export const Employee360Drawer: React.FC = () => {
                 disabled={!hasNext}
                 onClick={() => hasNext && openEmployee360(employees[curIndex + 1].id)}
                 title="下一位员工"
-                className="flex h-6 w-6 items-center justify-center rounded-md text-slate-500 transition hover:bg-white hover:text-[#2356D8] disabled:opacity-35"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-white hover:text-[#2356D8] disabled:opacity-35 sm:h-6 sm:w-6"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
             </div>
-            {canOperateLifecycle && emp.status === '试用期' && (
-              <ActionPill
-                onClick={() => {
-                  setLifeDetail(
-                    probationReport?.draftOpinion || LIFECYCLE_PRESETS['试用转正'][0]
-                  );
-                  setLifeModal('试用转正');
-                }}
-              >
+            {!isMobile && canOperateLifecycle && emp.status === '试用期' && (
+              <ActionPill onClick={openProbationModal}>
                 <UserCheck className="h-3.5 w-3.5" />
                 办理转正
               </ActionPill>
             )}
-            {canOperateLifecycle && emp.status === '在职' && (
-              <ActionPill
-                variant="neutral"
-                onClick={() => {
-                  const promo = generatePromotionDraft(emp, metrics);
-                  setLifeNextTitle(promo.nextTitle);
-                  setLifeDetail(promo.draftDetail);
-                  setLifeModal('晋升调级');
-                }}
-              >
+            {!isMobile && canOperateLifecycle && emp.status === '在职' && (
+              <ActionPill variant="neutral" onClick={openPromoteModal}>
                 <TrendingUp className="h-3.5 w-3.5" />
                 晋升调岗
               </ActionPill>
             )}
-            {canOperateLifecycle && emp.status !== '已离职' && (
-              <ActionPill
-                variant="danger"
-                onClick={() => {
-                  const bestNext = offboardSuccessors[0];
-                  setLeaveSuccessor(bestNext?.name || activeSalesPeers[0]?.name || '');
-                  setSyncHandoverOnLeave(true);
-                  setLifeDetail(
-                    bestNext && empOwnedCustomers.length > 0
-                      ? `离职归档留底，名下 ${empOwnedCustomers.length} 家客户及在途商机移交至 ${bestNext.name}`
-                      : LIFECYCLE_PRESETS['离职归档'][0]
-                  );
-                  setLifeModal('离职归档');
-                }}
-              >
+            {!isMobile && canOperateLifecycle && emp.status !== '已离职' && (
+              <ActionPill variant="danger" onClick={openOffboardModal}>
                 <UserMinus className="h-3.5 w-3.5" />
                 离职留底
               </ActionPill>
             )}
           </div>
         }
+        footer={
+          isMobile && hasLifecycleButtons ? (
+            <div className="flex w-full items-center justify-end gap-2">
+              {emp.status === '试用期' && (
+                <ActionPill className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`} onClick={openProbationModal}>
+                  <UserCheck className="h-3.5 w-3.5" />
+                  办理转正
+                </ActionPill>
+              )}
+              {emp.status === '在职' && (
+                <ActionPill variant="neutral" className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`} onClick={openPromoteModal}>
+                  <TrendingUp className="h-3.5 w-3.5" />
+                  晋升调岗
+                </ActionPill>
+              )}
+              {emp.status !== '已离职' && (
+                <button
+                  type="button"
+                  onClick={openOffboardModal}
+                  className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-[#DC2626] transition hover:bg-rose-50 active:scale-[0.98]"
+                >
+                  <UserMinus className="h-3.5 w-3.5 shrink-0" />
+                  <span>离职留底</span>
+                </button>
+              )}
+            </div>
+          ) : undefined
+        }
       >
-        <div className="space-y-4">
-          {/* 全周期成长进度轨 */}
+        <div className="space-y-3.5 sm:space-y-4">
+          {/* 全周期成长进度轨（手机端紧凑 5 阶标签与年月，零溢出） */}
           <DrawerStepRail
-            steps={[
-              { key: 'join', label: '入职建档', subLabel: emp.joinDate },
-              { key: 'probation', label: '试用考察', subLabel: emp.regularDate || '进行中' },
-              { key: 'active', label: '在岗履职', subLabel: `${emp.workYears}年经验` },
-              { key: 'growth', label: '晋升表彰', subLabel: `${totalHonors}项荣誉` },
-              { key: 'leave', label: '离职留底', subLabel: emp.leaveDate || '在职留存' },
-            ]}
+            className="!px-2.5 !py-3 sm:!px-4 sm:!py-4"
+            steps={
+              isMobile
+                ? [
+                    { key: 'join', label: '入职', subLabel: emp.joinDate.slice(2, 7) },
+                    { key: 'probation', label: '试用', subLabel: emp.regularDate ? emp.regularDate.slice(2, 7) : '进行中' },
+                    { key: 'active', label: '在岗', subLabel: `${emp.workYears}年` },
+                    { key: 'growth', label: '表彰', subLabel: `${totalHonors}项` },
+                    { key: 'leave', label: '留底', subLabel: emp.leaveDate ? emp.leaveDate.slice(2, 7) : '在职' },
+                  ]
+                : [
+                    { key: 'join', label: '入职建档', subLabel: emp.joinDate },
+                    { key: 'probation', label: '试用考察', subLabel: emp.regularDate || '进行中' },
+                    { key: 'active', label: '在岗履职', subLabel: `${emp.workYears}年经验` },
+                    { key: 'growth', label: '晋升表彰', subLabel: `${totalHonors}项荣誉` },
+                    { key: 'leave', label: '离职留底', subLabel: emp.leaveDate || '在职留存' },
+                  ]
+            }
             currentIndex={lifecycleStepIndex}
             completedAll={emp.status === '已离职'}
           />
 
-          {/* 顶部四联可视化概览带 */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          {/* 顶部四联可视化概览带（手机 2×2 紧凑矩阵） */}
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+            <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
               <div className="min-w-0">
-                <div className="text-[11px] font-medium text-slate-400">综合能力与贡献</div>
-                <div className="mt-1 text-base font-bold text-slate-900 tabular-nums">
+                <div className="truncate text-[11px] font-medium text-slate-400">综合能力与贡献</div>
+                <div className="mt-1 text-[15px] font-bold text-slate-900 tabular-nums sm:text-base">
                   {metrics.competencyComposite} 分
                 </div>
-                <div className="mt-0.5 text-[11px] font-semibold text-[#0F8A5F] tabular-nums">
-                  贡献值 +{metrics.contributionPoints}
+                <div className="mt-0.5 truncate text-[10.5px] font-semibold text-[#0F8A5F] tabular-nums sm:text-[11px]">
+                  贡献 +{metrics.contributionPoints}
                 </div>
               </div>
-              <RingGauge
-                value={metrics.competencyComposite}
-                size={48}
-                strokeWidth={4.5}
-                color={metrics.competencyComposite >= 88 ? '#0F8A5F' : '#2356D8'}
-                label={`${metrics.competencyComposite}`}
-              />
+              <div className="shrink-0">
+                <RingGauge
+                  value={metrics.competencyComposite}
+                  size={isMobile ? 40 : 48}
+                  strokeWidth={isMobile ? 4 : 4.5}
+                  color={metrics.competencyComposite >= 88 ? '#0F8A5F' : '#2356D8'}
+                  label={`${metrics.competencyComposite}`}
+                />
+              </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <div className="flex min-w-0 items-center justify-between gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
               <div className="min-w-0">
-                <div className="text-[11px] font-medium text-slate-400">月基本薪与成长</div>
+                <div className="truncate text-[11px] font-medium text-slate-400">月基本薪与成长</div>
                 {canSeeEmpSalary ? (
                   <>
-                    <div className="mt-1">
-                      <AmountCell value={emp.baseMonthlySalary} className="text-[15px]" />
+                    <div className="mt-1 truncate">
+                      <AmountCell value={emp.baseMonthlySalary} className="text-[14px] sm:text-[15px]" />
                     </div>
-                    <div className="mt-0.5 text-[11px] font-medium text-[#0F8A5F] tabular-nums">
+                    <div className="mt-0.5 truncate text-[10.5px] font-medium text-[#0F8A5F] tabular-nums sm:text-[11px]">
                       {salaryGrowthMeta.totalDelta > 0
                         ? `累计 +${salaryGrowthMeta.totalPct}%`
                         : `建档 ${emp.annualRecords.length} 年度`}
@@ -428,64 +477,73 @@ export const Employee360Drawer: React.FC = () => {
                   </>
                 ) : (
                   <>
-                    <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-sm font-semibold text-slate-400">
+                    <div className="mt-1 inline-flex items-center gap-1 font-mono text-xs font-semibold text-slate-400 sm:text-sm">
                       <Lock className="h-3.5 w-3.5 text-slate-400" />
                       <span>¥***,***</span>
                     </div>
-                    <div className="mt-0.5 text-[11px] text-slate-400">
+                    <div className="mt-0.5 truncate text-[10.5px] text-slate-400">
                       仅本人及 HR 可见
                     </div>
                   </>
                 )}
               </div>
               {canSeeEmpSalary ? (
-                <Sparkline data={salaryGrowthMeta.points} color="#0F8A5F" width={64} height={28} />
+                <div className="hidden shrink-0 sm:block">
+                  <Sparkline data={salaryGrowthMeta.points} color="#0F8A5F" width={64} height={28} />
+                </div>
               ) : (
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F3F6FA] text-slate-400">
+                <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F3F6FA] text-slate-400 sm:flex">
                   <Lock className="h-4 w-4" />
                 </span>
               )}
             </div>
 
-            <div className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-[11px] font-medium text-slate-400">学历与资质档案</div>
-              <div className="mt-1 text-base font-bold text-[#2356D8] tabular-nums">
+            <div className="min-w-0 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
+              <div className="truncate text-[11px] font-medium text-slate-400">学历与资质档案</div>
+              <div className="mt-1 text-[15px] font-bold text-[#2356D8] tabular-nums sm:text-base">
                 {emp.certificates.length} 项在档
               </div>
-              <div className="mt-0.5 truncate text-[11px] text-slate-500">
-                {emp.education} · 含原厂认证 {vendorCertCount} 项
+              <div className="mt-0.5 truncate text-[10.5px] text-slate-500 sm:text-[11px]">
+                {emp.education} · 原厂 {vendorCertCount} 项
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-              <div className="text-[11px] font-medium text-slate-400">本年绩效与培养方向</div>
+            <div className="min-w-0 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
+              <div className="truncate text-[11px] font-medium text-slate-400">本年绩效与培养</div>
               <div className="mt-1 flex items-center gap-1.5">
-                <span className="text-base font-bold text-slate-900 tabular-nums">
+                <span className="text-[15px] font-bold text-slate-900 tabular-nums sm:text-base">
                   {emp.hasPerformance === false ? '—' : emp.currentPerfScore.toFixed(1)}
                 </span>
                 <StatusBadge value={emp.hasPerformance === false ? '待核定' : emp.currentPerfGrade} />
               </div>
-              <div className="mt-0.5 truncate text-[11px] text-slate-500">
+              <div className="mt-0.5 truncate text-[10.5px] text-slate-500 sm:text-[11px]">
                 {emp.developmentAction}
               </div>
             </div>
           </div>
 
-          <SegmentedTabs
-            layoutId="emp-360-tabs"
-            value={tab}
-            onChange={(v) => setTab(v as typeof tab)}
-            options={[
-              { value: 'profile', label: '详细档案与入离轨迹', count: emp.milestones.length },
-              { value: 'certs', label: '学历与专业证书', count: emp.certificates.length },
-              {
-                value: 'growth',
-                label: canSeeEmpSalary ? '历年绩效·涨薪·荣誉' : '历年绩效与荣誉',
-                count: emp.annualRecords.length,
-              },
-              { value: 'competency', label: '能力评估与贡献画像', count: emp.contributions.length },
-            ]}
-          />
+          <HrHScrollFade>
+            <SegmentedTabs
+              layoutId="emp-360-tabs"
+              value={tab}
+              onChange={(v) => setTab(v as typeof tab)}
+              className={`w-full pr-4 [&>button]:!px-2 [&>button]:!text-[11.5px] sm:pr-0 sm:[&>button]:!px-2.5 sm:[&>button]:!text-xs ${HR_HSCROLL_TABS_CLS}`}
+              options={[
+                { value: 'profile', label: isMobile ? '档案' : '详细档案与入离轨迹', count: emp.milestones.length },
+                { value: 'certs', label: isMobile ? '证书' : '学历与专业证书', count: emp.certificates.length },
+                {
+                  value: 'growth',
+                  label: isMobile
+                    ? '成长'
+                    : canSeeEmpSalary
+                    ? '历年绩效·涨薪·荣誉'
+                    : '历年绩效与荣誉',
+                  count: emp.annualRecords.length,
+                },
+                { value: 'competency', label: isMobile ? '能力' : '能力评估与贡献画像', count: emp.contributions.length },
+              ]}
+            />
+          </HrHScrollFade>
 
           <AnimatePresence mode="wait">
             <motion.div
@@ -501,16 +559,14 @@ export const Employee360Drawer: React.FC = () => {
                     title="个人基础与简历档案"
                     icon={<Briefcase className="h-3.5 w-3.5" />}
                   >
-                    <DrawerKvGrid
-                      cols={3}
-                      items={[
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs sm:grid-cols-3">
+                      {[
                         {
                           label: '员工工号',
                           value: (
-                            <CodeChip
-                              value={emp.empCode}
-                              onCopied={(v) => pushToast(`已复制工号 ${v}`, 'info')}
-                            />
+                            <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                              {emp.empCode}
+                            </span>
                           ),
                         },
                         {
@@ -519,14 +575,14 @@ export const Employee360Drawer: React.FC = () => {
                             <div className="leading-snug">
                               <div className="font-semibold text-slate-900">{emp.title}</div>
                               <div className="mt-0.5 text-[11px] font-normal text-slate-500">
-                                {emp.dept}
+                                {emp.dept.replace(/（.*?）/g, '')}
                               </div>
                             </div>
                           ),
                         },
                         {
                           label: '岗位序列与职级',
-                          value: <TrackLevelChip track={emp.track} level={emp.level} />,
+                          value: <TrackLevelChip track={emp.track} level={emp.level} compact />,
                         },
                         {
                           label: '毕业院校与专业',
@@ -536,16 +592,23 @@ export const Employee360Drawer: React.FC = () => {
                         {
                           label: '联系电话',
                           value: (
-                            <CodeChip
-                              value={emp.phone}
-                              onCopied={(v) => pushToast(`已复制号码 ${v}`, 'info')}
-                            />
+                            <a
+                              href={`tel:${emp.phone}`}
+                              className="font-mono font-semibold text-[#2356D8] tabular-nums hover:underline"
+                            >
+                              {emp.phone}
+                            </a>
                           ),
                         },
-                      ]}
-                    />
-                    <div className="mt-3.5 rounded-xl border border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3 text-xs leading-relaxed text-slate-600">
-                      <span className="font-semibold text-slate-800">简历核心履历：</span>
+                      ].map((it) => (
+                        <div key={it.label} className="min-w-0 border-b border-[#F1F5F9] pb-2">
+                          <dt className="text-[11px] font-medium text-slate-400">{it.label}</dt>
+                          <dd className="mt-1 text-xs font-semibold text-slate-900">{it.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <div className="mt-3 text-xs leading-relaxed text-slate-600">
+                      <span className="font-semibold text-slate-800">核心履历：</span>
                       {emp.resumeSummary}
                     </div>
                     <HrOriginalFiles key={emp.id} originals={originals} editable={canUpload} />
@@ -566,7 +629,7 @@ export const Employee360Drawer: React.FC = () => {
                   >
                     <div className="relative space-y-3 pl-5 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-[1.5px] before:bg-[#DCE3EE]">
                       {emp.milestones.map((m, idx) => (
-                        <div key={m.id} className="relative flex items-start justify-between gap-4">
+                        <div key={m.id} className="relative flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                           <span
                             className={`absolute -left-5 top-1 h-3.5 w-3.5 rounded-full border-2 border-white shadow-sm ${
                               idx === emp.milestones.length - 1 ? 'bg-[#2356D8]' : 'bg-[#0F8A5F]'
@@ -610,20 +673,23 @@ export const Employee360Drawer: React.FC = () => {
                             key={cat}
                             type="button"
                             onClick={() => setCertFilter(cat)}
-                            className={`rounded-md px-2 py-1 text-[11px] transition ${
+                            className={`whitespace-nowrap rounded-md px-2 py-1 text-[11px] transition ${
                               certFilter === cat
                                 ? 'bg-white font-semibold text-[#1D46B8] shadow-sm'
                                 : 'font-medium text-slate-500 hover:text-slate-800'
                             }`}
                           >
-                            {cat}
+                            {isMobile && cat !== '全部' ? cat.slice(0, 2) : cat}
                           </button>
                         ))}
                       </div>
                       {canUpload && (
-                        <ActionPill onClick={() => setCertModalOpen(true)}>
-                          <Plus className="h-3.5 w-3.5" />
-                          新增证书留底
+                        <ActionPill
+                          className={`!h-8 !px-2.5 ${HR_PILL_INLINE_CLS}`}
+                          onClick={() => setCertModalOpen(true)}
+                        >
+                          <Plus className="h-3.5 w-3.5 shrink-0" />
+                          {isMobile ? '新增' : '新增证书'}
                         </ActionPill>
                       )}
                     </div>
@@ -911,8 +977,8 @@ export const Employee360Drawer: React.FC = () => {
                         icon={<Compass className="h-3.5 w-3.5" />}
                         tone="brand"
                         extra={
-                          <ActionPill onClick={() => setIdpOpen(true)}>
-                            <Sparkles className="h-3 w-3" />
+                          <ActionPill className={HR_PILL_INLINE_CLS} onClick={() => setIdpOpen(true)}>
+                            <Sparkles className="h-3 w-3 shrink-0" />
                             {emp.idpPlan ? '调整培养方案' : '生成培养方案'}
                           </ActionPill>
                         }
@@ -998,9 +1064,9 @@ export const Employee360Drawer: React.FC = () => {
                                   +{ct.points} 贡献值
                                 </span>
                               </div>
-                              <div className="mt-1.5 flex items-center justify-between text-[11.5px] text-slate-500">
-                                <span>成效：{ct.metricText}</span>
-                                <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums">
+                              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11.5px] text-slate-500">
+                                <span className="min-w-0">成效：{ct.metricText}</span>
+                                <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap tabular-nums">
                                   <AvatarChip name={ct.verifiedBy} size="sm" />
                                   {ct.verifiedBy} · {ct.date}
                                 </span>
@@ -1097,7 +1163,7 @@ export const Employee360Drawer: React.FC = () => {
               </div>
             </div>
             <div className="p-3">
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <input
                   value={certRawText}
                   onChange={(e) => setCertRawText(e.target.value)}
@@ -1117,7 +1183,7 @@ export const Employee360Drawer: React.FC = () => {
                     setCertExpire(parsed.expireDate);
                     setCertParsedLabel(`${parsed.name} · ${parsed.level}`);
                   }}
-                  className="oa-btn-brand h-8 shrink-0 px-3 text-xs disabled:opacity-45"
+                  className="oa-btn-brand h-9 shrink-0 justify-center px-3 text-xs disabled:opacity-45 sm:h-8"
                 >
                   <FileText className="h-3.5 w-3.5 shrink-0" />
                   提取填入

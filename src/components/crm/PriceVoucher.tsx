@@ -42,7 +42,7 @@ export function PriceVoucherInput({ file, disabled, onChange, onError }: InputPr
       <button
         type="button"
         disabled={disabled}
-        className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[#2356D8] hover:text-[#1B44B0] disabled:opacity-50"
+        className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-[#EEF3FF] px-2.5 py-1 text-xs font-medium text-[#2356D8] transition hover:bg-[#E0E9FF] hover:text-[#1B44B0] disabled:opacity-50 sm:min-h-0 sm:rounded-none sm:bg-transparent sm:px-0 sm:py-0 sm:hover:bg-transparent"
         onClick={() => input.current?.click()}
       >
         <Upload className="h-3.5 w-3.5" />
@@ -50,9 +50,15 @@ export function PriceVoucherInput({ file, disabled, onChange, onError }: InputPr
       </button>
       {file && (
         <>
-          <span className="truncate text-slate-600" title={file.name}>{file.name}</span>
-          <button type="button" aria-label="移除批文" disabled={disabled} onClick={() => onChange()}>
-            <X className="h-3.5 w-3.5 text-slate-500 hover:text-[#DC2626]" />
+          <span className="min-w-0 flex-1 truncate text-xs text-slate-600" title={file.name}>{file.name}</span>
+          <button
+            type="button"
+            aria-label="移除批文"
+            disabled={disabled}
+            onClick={() => onChange()}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 transition hover:bg-rose-50 hover:text-[#DC2626] sm:h-auto sm:w-auto sm:hover:bg-transparent"
+          >
+            <X className="h-3.5 w-3.5" />
           </button>
         </>
       )}
@@ -113,26 +119,39 @@ export function PriceVoucherCell({ line }: { line: QuotedPayment }) {
   };
 
   return (
-    <div className="flex flex-col items-end gap-1">
-      {vendorApprovalNo && <span className="font-mono text-slate-700">{vendorApprovalNo}</span>}
-      {busy ? <span role="status" className="text-slate-500">{voucher ? '读取中…' : '上传中…'}</span> : voucher ? (
-        <div className="flex items-center gap-2 text-[#2356D8]">
-          <button type="button" title={voucher.name} className="inline-flex items-center gap-1 hover:text-[#1B44B0]" onClick={() => void read(false)}>
+    <div className="flex flex-col items-start gap-1.5 sm:items-end sm:gap-1">
+      {vendorApprovalNo && <span className="break-all font-mono text-xs text-slate-700">{vendorApprovalNo}</span>}
+      {busy ? <span role="status" className="text-xs text-slate-500">{voucher ? '读取中…' : '上传中…'}</span> : voucher ? (
+        <div className="flex flex-wrap items-center gap-2 text-[#2356D8]">
+          <button
+            type="button"
+            title={voucher.name}
+            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#EEF3FF] px-2.5 py-1 text-xs font-medium hover:bg-[#E0E9FF] hover:text-[#1B44B0] sm:min-h-0 sm:bg-transparent sm:p-0 sm:hover:bg-transparent"
+            onClick={() => void read(false)}
+          >
             <Eye className="h-3.5 w-3.5" />预览批文
           </button>
-          <button type="button" aria-label="下载批文" title="下载批文" onClick={() => void read(true)}>
+          <button
+            type="button"
+            aria-label="下载批文"
+            title="下载批文"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-[#2356D8] hover:border-[#2356D8] sm:h-auto sm:w-auto sm:border-0 sm:bg-transparent"
+            onClick={() => void read(true)}
+          >
             <Download className="h-3.5 w-3.5" />
           </button>
         </div>
-      ) : saved ? <span className="text-[#0F8A5F]">已上传</span> : line.canUploadVoucher && paymentId && approvalId ? (
-        <PriceVoucherInput disabled={busy} onChange={upload} onError={setError} />
+      ) : saved ? <span className="text-xs text-[#0F8A5F]">已上传</span> : line.canUploadVoucher && paymentId && approvalId ? (
+        <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:justify-end">
+          <PriceVoucherInput disabled={busy} onChange={upload} onError={setError} />
+        </div>
       ) : !vendorApprovalNo ? '—' : null}
-      {error && <span className="max-w-44 whitespace-normal text-[#DC2626]" role="alert">{error}</span>}
+      {error && <span className="max-w-full whitespace-normal text-xs text-[#DC2626] sm:max-w-44" role="alert">{error}</span>}
       {preview && voucher && (
         <Modal open title={voucher.name} onClose={() => setPreview('')} maxWidthClass="max-w-4xl">
           {voucher.contentType === 'application/pdf'
-            ? <iframe title="原厂批文" src={preview} className="h-[65vh] w-full border-0" />
-            : <img alt="原厂批文" src={preview} className="mx-auto max-h-[65vh] max-w-full object-contain" />}
+            ? <iframe title="原厂批文" src={preview} className="h-[65dvh] w-full border-0 sm:h-[65vh]" />
+            : <img alt="原厂批文" src={preview} className="mx-auto max-h-[65dvh] max-w-full object-contain sm:max-h-[65vh]" />}
         </Modal>
       )}
     </div>

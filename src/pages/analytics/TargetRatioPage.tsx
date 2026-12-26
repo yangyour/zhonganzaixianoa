@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   BarChart3,
   Check,
+  Minus,
+  Plus,
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
@@ -19,6 +21,7 @@ import {
   PageShell,
   SurfaceCard,
 } from '@/components/ui/StripeKit';
+import { useViewport } from '@/hooks/useViewport';
 import {
   getQuarterRatios,
   saveQuarterRatios,
@@ -28,15 +31,16 @@ import {
 import { API_MODE, request } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 
-const RATIO_PRESETS: { label: string; ratios: QuarterRatioConfig }[] = [
-  { label: '前低后高 15/15/30/40', ratios: { q1: 15, q2: 15, q3: 30, q4: 40 } },
-  { label: '四季均衡 25/25/25/25', ratios: { q1: 25, q2: 25, q3: 25, q4: 25 } },
-  { label: '旺季冲刺 15/20/25/40', ratios: { q1: 15, q2: 20, q3: 25, q4: 40 } },
+const RATIO_PRESETS: { label: string; shortLabel: string; ratios: QuarterRatioConfig }[] = [
+  { label: '前低后高 15/15/30/40', shortLabel: '前低后高', ratios: { q1: 15, q2: 15, q3: 30, q4: 40 } },
+  { label: '四季均衡 25/25/25/25', shortLabel: '四季均衡', ratios: { q1: 25, q2: 25, q3: 25, q4: 25 } },
+  { label: '旺季冲刺 15/20/25/40', shortLabel: '旺季冲刺', ratios: { q1: 15, q2: 20, q3: 25, q4: 40 } },
 ];
 
 export const TargetRatioPage: React.FC = () => {
   const { user, hasPermission, targetRatios, visibleSalesTargets, updateTargetRatios, pushToast } = useOAStore();
   const canManage = API_MODE !== 'remote' || hasPermission('kpi:manage');
+  const { isMobile } = useViewport();
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(currentYear);
   const [draft, setDraft] = useState<QuarterRatioConfig>(targetRatios);
@@ -154,7 +158,7 @@ export const TargetRatioPage: React.FC = () => {
         {
           name: '季度占比',
           type: 'bar',
-          barMaxWidth: 46,
+          barMaxWidth: isMobile ? 34 : 46,
           showBackground: true,
           backgroundStyle: { color: '#F1F5F9', borderRadius: [8, 8, 0, 0] },
           data: vals.map((v, i) => ({
@@ -192,7 +196,7 @@ export const TargetRatioPage: React.FC = () => {
         },
       ],
     };
-  }, [annualTargetWan, draft]);
+  }, [annualTargetWan, draft, isMobile]);
 
   if (loading || loadError) {
     return <PageShell>
@@ -203,49 +207,89 @@ export const TargetRatioPage: React.FC = () => {
     </PageShell>;
   }
 
+  const QUARTER_META = [
+    { key: 'q1' as const, short: 'Q1', label: '第一季度', color: '#5B87F6' },
+    { key: 'q2' as const, short: 'Q2', label: '第二季度', color: '#2356D8' },
+    { key: 'q3' as const, short: 'Q3', label: '第三季度', color: '#0F8A5F' },
+    { key: 'q4' as const, short: 'Q4', label: '第四季度', color: '#0E7490' },
+  ];
+
+  const adjustQuarter = (key: keyof QuarterRatioConfig, delta: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      [key]: Math.max(0, Math.min(100, Math.round((prev[key] + delta) * 10) / 10)),
+    }));
+  };
+
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          {API_MODE === 'remote' && (
-            <select aria-label="目标年度" className="oa-input h-8 w-auto py-1 text-xs" disabled={saving}
-              value={year} onChange={(e) => setYear(Number(e.target.value))}>
-              {[currentYear + 1, currentYear, currentYear - 1].map(y => <option key={y} value={y}>{y} 年</option>)}
-            </select>
-          )}
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ring-1 ring-inset ${
-              validation.ok
-                ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
-                : 'bg-rose-50 text-[#BE123C] ring-rose-200/80'
-            }`}
-          >
-            {validation.ok ? (
-              <Check className="h-3.5 w-3.5" />
-            ) : (
-              <AlertTriangle className="h-3.5 w-3.5" />
+      <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
+        <div className="flex items-center justify-between gap-2 md:justify-start">
+          <div className="flex min-w-0 items-center gap-2">
+            {API_MODE === 'remote' && (
+              <select aria-label="目标年度" className="oa-input h-8 w-auto shrink-0 py-1 text-xs" disabled={saving}
+                value={year} onChange={(e) => setYear(Number(e.target.value))}>
+                {[currentYear + 1, currentYear, currentYear - 1].map(y => <option key={y} value={y}>{y} 年</option>)}
+              </select>
             )}
-            季度权重合计 {validation.sum}%
-            {!validation.ok &&
-              ` · ${validation.diff > 0 ? `还差 ${validation.diff}%` : `超出 ${Math.abs(validation.diff)}%`}`}
-          </span>
+            <span
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ring-1 ring-inset ${
+                validation.ok
+                  ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
+                  : 'bg-rose-50 text-[#BE123C] ring-rose-200/80'
+              }`}
+            >
+              {validation.ok ? (
+                <Check className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>
+                合计 {validation.sum}%
+                {!validation.ok &&
+                  ` · ${validation.diff > 0 ? `差 ${validation.diff}%` : `超 ${Math.abs(validation.diff)}%`}`}
+              </span>
+            </span>
+          </div>
 
-          <div className="hidden items-center gap-1.5 md:flex">
-            {RATIO_PRESETS.map((preset) => (
+          <div className="flex shrink-0 items-center gap-1.5 md:hidden">
+            {!validation.ok && (
               <button
-                key={preset.label}
                 type="button"
-                disabled={!canManage || saving}
-                onClick={() => setDraft(preset.ratios)}
-                className="rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-[#9BB8FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                onClick={handleAutoBalanceQ4}
+                className="oa-btn-ghost h-9 px-2.5 text-xs"
               >
-                {preset.label}
+                <Sparkles className="h-3.5 w-3.5" />
+                补齐Q4
               </button>
-            ))}
+            )}
+            <button
+              type="button"
+              disabled={!canManage || !validation.ok || saving}
+              onClick={handleSave}
+              className="oa-btn-brand h-9 px-3.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {saving ? '保存中...' : '保存'}
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {RATIO_PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              disabled={!canManage || saving}
+              onClick={() => setDraft(preset.ratios)}
+              className="min-h-[32px] shrink-0 whitespace-nowrap rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-[#9BB8FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8] md:min-h-0"
+            >
+              <span className="sm:hidden">{preset.shortLabel}</span>
+              <span className="hidden sm:inline">{preset.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="hidden items-center gap-2 md:flex">
           {!validation.ok && (
             <button
               type="button"
@@ -268,7 +312,7 @@ export const TargetRatioPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
-      <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-12 lg:p-6">
+      <div className="grid grid-cols-1 gap-4 p-3 sm:p-4 lg:grid-cols-12 lg:p-6">
         <SurfaceCard
           title="Q1~Q4 季度权重分配"
           badge={annualTargetWan === null ? '目标暂不可用' : `基准 ¥${annualTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万`}
@@ -286,59 +330,101 @@ export const TargetRatioPage: React.FC = () => {
             className="mb-4"
             height={8}
             unit="%"
-            segments={[
-              { label: 'Q1', value: draft.q1, displayValue: `${draft.q1}%`, color: '#5B87F6' },
-              { label: 'Q2', value: draft.q2, displayValue: `${draft.q2}%`, color: '#2356D8' },
-              { label: 'Q3', value: draft.q3, displayValue: `${draft.q3}%`, color: '#0F8A5F' },
-              { label: 'Q4', value: draft.q4, displayValue: `${draft.q4}%`, color: '#0E7490' },
-            ]}
+            segments={QUARTER_META.map((q) => ({
+              label: q.short,
+              value: draft[q.key],
+              displayValue: `${draft[q.key]}%`,
+              color: q.color,
+            }))}
           />
-          <div className="divide-y divide-[#EDF2F7]">
-            {(
-              [
-                ['q1', 'Q1 第一季度'],
-                ['q2', 'Q2 第二季度'],
-                ['q3', 'Q3 第三季度'],
-                ['q4', 'Q4 第四季度'],
-              ] as const
-            ).map(([key, label]) => (
-              <div key={key} className="py-3.5 first:pt-1 last:pb-0">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-700">{label}</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="mr-1 text-[11px] tabular-nums text-slate-400">
-                      {annualTargetWan === null ? '—' : '¥' + (annualTargetWan * draft[key] / 100).toLocaleString('zh-CN', { maximumFractionDigits: 6 }) + '万'}
-                    </span>
+
+          {/* 2×2 季度数字宫格 + 触控友好步进器与滑块（单层细分割线，零卡片套卡片） */}
+          <div className="-mx-5 -mb-5 border-t border-[#EDF2F7]">
+            <div className="-ml-px -mt-px grid grid-cols-2">
+              {QUARTER_META.map((q) => {
+                const amt = annualTargetWan === null ? null : (annualTargetWan * draft[q.key]) / 100;
+                return (
+                  <div
+                    key={q.key}
+                    className="flex flex-col justify-between border-l border-t border-[#EDF2F7] bg-white px-3.5 py-3.5 sm:px-4 sm:py-4"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: q.color }}
+                        />
+                        <span>{q.short}</span>
+                        <span className="hidden text-[11px] font-normal text-slate-400 sm:inline">
+                          {q.label}
+                        </span>
+                      </span>
+                      <span className="text-base font-bold leading-none tabular-nums text-[#1D46B8] sm:text-[17px]">
+                        {draft[q.key]}%
+                      </span>
+                    </div>
+
+                    <div className="mt-1 truncate text-[11px] tabular-nums text-slate-400">
+                      {amt === null
+                        ? '—'
+                        : `¥${amt.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}万`}
+                    </div>
+
+                    <div className="mt-2.5 flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`降低 ${q.short} 权重`}
+                        disabled={!canManage || saving || draft[q.key] <= 0}
+                        onClick={() => adjustQuarter(q.key, -5)}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] text-slate-600 transition hover:border-[#9BB8FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8] active:scale-95 disabled:opacity-40 sm:h-8 sm:w-8"
+                      >
+                        <Minus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                      </button>
+                      <input
+                        type="number"
+                        aria-label={`${q.short} 权重百分比`}
+                        disabled={!canManage || saving}
+                        min={0}
+                        max={100}
+                        value={draft[q.key]}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            [q.key]: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                          }))
+                        }
+                        className="oa-input h-7 min-w-0 flex-1 px-0.5 py-0 text-center text-xs font-bold tabular-nums sm:h-8 sm:px-1"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`提高 ${q.short} 权重`}
+                        disabled={!canManage || saving || draft[q.key] >= 100}
+                        onClick={() => adjustQuarter(q.key, 5)}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] text-slate-600 transition hover:border-[#9BB8FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8] active:scale-95 disabled:opacity-40 sm:h-8 sm:w-8"
+                      >
+                        <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                      </button>
+                    </div>
+
                     <input
-                      type="number"
+                      type="range"
+                      aria-label={`${q.short} 权重滑块`}
                       disabled={!canManage || saving}
                       min={0}
                       max={100}
-                      value={draft[key]}
+                      value={draft[q.key]}
                       onChange={(e) =>
                         setDraft((prev) => ({
                           ...prev,
-                          [key]: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                          [q.key]: Math.max(0, Number(e.target.value) || 0),
                         }))
                       }
-                      className="oa-input h-7 w-16 py-0 text-right font-semibold tabular-nums"
+                      className="mt-2 h-5 w-full cursor-pointer accent-[#2356D8]"
                     />
-                    <span className="text-slate-400">%</span>
                   </div>
-                </div>
-                <input
-                  type="range"
-                  disabled={!canManage || saving}
-                  min={0}
-                  max={100}
-                  value={draft[key]}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, [key]: Math.max(0, Number(e.target.value) || 0) }))
-                  }
-                  className="mt-2 w-full accent-[#2356D8]"
-                />
-              </div>
-            ))}
+                );
+              })}
+            </div>
           </div>
         </SurfaceCard>
 
@@ -348,7 +434,7 @@ export const TargetRatioPage: React.FC = () => {
           tone="emerald"
           className="lg:col-span-7"
         >
-          <EChart option={option} height={328} />
+          <EChart option={option} height={isMobile ? 240 : 328} />
         </SurfaceCard>
       </div>
     </PageShell>

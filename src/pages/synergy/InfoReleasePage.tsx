@@ -1,15 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Tree, type TreeDataNode } from 'antd';
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   Eye,
   FolderOpen,
-  Loader2,
   Megaphone,
   Pin,
   Plus,
@@ -19,14 +17,15 @@ import { getLeafChipStyle, getNavIcon } from '@/config/navIcons';
 import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
 import {
   AvatarChip,
   DataTableCard,
   FilterToolbar,
   PageShell,
-  ProgressBar,
   SearchPillInput,
   SegmentedTabs,
+  TableSkeletonRows,
 } from '@/components/ui/StripeKit';
 import {
   SortableTh,
@@ -162,10 +161,12 @@ export const InfoReleasePage: React.FC = () => {
   const [readFilter, setReadFilter] = useState<'all' | 'unread' | 'read'>('all');
   const [keyword, setKeyword] = useState('');
   const [readingId, setReadingId] = useState<string | null>(null);
+  const [articleDir, setArticleDir] = useState<1 | -1>(1);
   const [showReceiptDetail, setShowReceiptDetail] = useState(false);
   const [receiptTab, setReceiptTab] = useState<'read' | 'unread'>('read');
   const [createOpen, setCreateOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [confirmingReceipt, setConfirmingReceipt] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [localReadByMe, setLocalReadByMe] = useState<Record<string, boolean>>({});
 
@@ -273,19 +274,19 @@ export const InfoReleasePage: React.FC = () => {
       const active = selectedKey === key;
       const NodeIcon = getNavIcon(CATEGORY_ICONS[key] || 'Folder');
       return (
-        <div className="flex w-full items-center justify-between gap-2 py-0.5 pr-1 text-xs">
-          <span className="flex min-w-0 items-center gap-2">
+        <div className="flex w-full items-center justify-between gap-1.5 py-0.5 pr-0.5 text-xs">
+          <span className="flex min-w-0 items-center gap-1.5">
             {isGroup ? (
               <FolderOpen
                 className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#2356D8]' : 'text-slate-400'}`}
               />
             ) : (
               <span
-                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] ${
+                className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] ${
                   active ? 'bg-[#2356D8] text-white' : getLeafChipStyle(label)
                 }`}
               >
-                <NodeIcon className="h-3 w-3" />
+                <NodeIcon className="h-2.5 w-2.5" />
               </span>
             )}
             <span
@@ -296,11 +297,12 @@ export const InfoReleasePage: React.FC = () => {
                   ? 'font-semibold text-slate-700'
                   : 'font-medium text-slate-600'
               }`}
+              title={label}
             >
               {label}
             </span>
           </span>
-          <span className="flex shrink-0 items-center gap-1.5">
+          <span className="flex shrink-0 items-center gap-1">
             {unreadCnt > 0 && <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />}
             <span
               className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums ${
@@ -426,8 +428,9 @@ export const InfoReleasePage: React.FC = () => {
   );
 
   const openArticle = useCallback(
-    async (art: InfoArticle) => {
+    async (art: InfoArticle, dir: 1 | -1 = 1) => {
       if (!readingId) setReadingOrder(filtered.map((item) => item.id));
+      setArticleDir(dir);
       setReadingId(art.id);
       setShowReceiptDetail(false);
       if (!isRemote) {
@@ -529,11 +532,49 @@ export const InfoReleasePage: React.FC = () => {
     setNewPinned(Boolean(tpl.pinned));
   };
 
+  const handleManualReadReceipt = useCallback(async () => {
+    if (!readingArticle || confirmingReceipt) return;
+    const alreadyRead = !readingArticle.unread || Boolean(localReadByMe[readingArticle.id]);
+    if (alreadyRead) {
+      pushToast('已完成已读回执确认', 'success');
+      return;
+    }
+    setConfirmingReceipt(true);
+    try {
+      if (!isRemote) {
+        markArticleRead(readingArticle.id);
+        setLocalReadByMe((prev) => ({ ...prev, [readingArticle.id]: true }));
+        pushToast('已确认阅读回执', 'success');
+        return;
+      }
+      const res = await synergyApi.markArticleRead(readingArticle.id);
+      if (res.ok === false || res.source === 'fallback') {
+        pushToast(res.error || res.fallbackReason || '记录已读回执失败', 'error');
+        return;
+      }
+      setLocalReadByMe((prev) => ({ ...prev, [readingArticle.id]: true }));
+      setRemoteArticles((prev) =>
+        prev.map((item) =>
+          item.id === readingArticle.id
+            ? {
+                ...item,
+                unread: false,
+                views: typeof res.data.views === 'number' ? res.data.views : item.views + 1,
+              }
+            : item
+        )
+      );
+      pushToast('已确认阅读回执', 'success');
+    } finally {
+      setConfirmingReceipt(false);
+    }
+  }, [confirmingReceipt, isRemote, localReadByMe, markArticleRead, pushToast, readingArticle]);
+
   return (
     <PageShell className="flex min-h-full min-w-0 w-full overflow-x-hidden">
       <div className="flex min-h-0 min-w-0 w-full flex-1">
-        {/* 左侧成熟 antd Tree 资讯目录树 */}
-        <aside className="hidden w-52 shrink-0 border-r border-[#E2E8F0] bg-[#F3F6FA] p-3 md:flex md:flex-col lg:w-56">
+        {/* 左侧成熟 antd Tree 资讯目录树（宽屏桌面端常驻） */}
+        <aside className="hidden w-[236px] shrink-0 border-r border-[#E2E8F0] bg-[#F3F6FA] p-2.5 xl:flex xl:flex-col">
           <div className="mb-2.5 flex items-center justify-between px-2">
             <span className="text-[11.5px] font-semibold tracking-wide text-slate-500">
               资讯目录树
@@ -553,71 +594,235 @@ export const InfoReleasePage: React.FC = () => {
                   setSelectedKey(String(keys[0]) as CatalogKey);
                 }
               }}
-              className="[&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-title]:block [&_.ant-tree-title]:w-full"
+              className="[&_.ant-tree-indent-unit]:!w-3 [&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-node-content-wrapper]:!px-1 [&_.ant-tree-switcher]:!w-4 [&_.ant-tree-title]:block [&_.ant-tree-title]:w-full"
               style={{ background: 'transparent' }}
             />
           </div>
         </aside>
 
         <div className="min-w-0 flex-1 overflow-x-hidden">
-          <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              {/* 窄屏目录快选 */}
-              <select
-                value={selectedKey}
-                onChange={(e) => setSelectedKey(e.target.value as CatalogKey)}
-                className="oa-input h-8 w-auto py-1 text-xs md:hidden"
-              >
-                <option value="全部">全部资讯</option>
-                {ALL_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-
-              <span className="hidden text-xs font-medium tabular-nums text-slate-500 md:inline">
-                <span className="font-semibold text-slate-900">{activeCategoryLabel}</span> ·{' '}
-                {filtered.length} 篇
-              </span>
-
-              <SegmentedTabs
-                layoutId="info-release-read-filter"
-                value={readFilter}
-                onChange={(v) => setReadFilter(v as 'all' | 'unread' | 'read')}
-                options={[
-                  { value: 'all', label: '全部' },
-                  {
-                    value: 'unread',
-                    label: '未读',
-                    count: displayArticles.filter((a) => a.unread).length,
-                  },
-                  { value: 'read', label: '已读' },
-                ]}
-              />
-            </div>
-
-            <div className="flex items-center gap-2">
+          <FilterToolbar className="flex flex-col gap-2 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">
+            {/* 第一行：搜索框 + 发布公告；宽屏桌面端位于右侧 */}
+            <div className="order-1 flex w-full items-center gap-2 xl:order-2 xl:w-auto">
               <SearchPillInput
                 value={keyword}
                 onChange={setKeyword}
                 placeholder="搜索标题、摘要或发布人..."
-                widthClass="w-48 lg:w-52"
+                widthClass="w-full xl:w-52"
+                className="min-w-0 flex-1 xl:flex-none"
               />
               <button
                 type="button"
                 onClick={() => setCreateOpen(true)}
-                className="oa-btn-brand h-8 shrink-0 px-3.5 text-xs"
+                className="oa-btn-create min-h-[36px] shrink-0 text-xs xl:h-8 xl:min-h-0"
               >
-                <Plus className="h-3.5 w-3.5" />
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
                 发布公告
               </button>
             </div>
+
+            {/* 第二行（<xl）：紧凑单行整合已读筛选 + 丝滑横滑分类胶囊；宽屏桌面端显示目录计数 + 已读筛选 */}
+            <div className="order-2 flex w-full min-w-0 items-center gap-2 xl:order-1 xl:w-auto xl:gap-2.5">
+              <span className="hidden shrink-0 text-xs font-medium tabular-nums text-slate-500 xl:inline">
+                <span className="font-semibold text-slate-900">{activeCategoryLabel}</span> ·{' '}
+                {filtered.length} 篇
+              </span>
+
+              <div className="shrink-0">
+                <SegmentedTabs
+                  layoutId="info-release-read-filter"
+                  value={readFilter}
+                  onChange={(v) => setReadFilter(v as 'all' | 'unread' | 'read')}
+                  options={[
+                    { value: 'all', label: '全部' },
+                    {
+                      value: 'unread',
+                      label: '未读',
+                      count: displayArticles.filter((a) => a.unread).length,
+                    },
+                    { value: 'read', label: '已读' },
+                  ]}
+                />
+              </div>
+
+              {/* 手机与平板（<1280px）同行丝滑横滑目录胶囊条 + 右缘渐变提示 */}
+              <div className="relative min-w-0 flex-1 xl:hidden">
+                <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pr-7">
+                  {(['全部', ...ALL_CATEGORIES] as const).map((cat) => {
+                    const active = selectedKey === cat;
+                    const count =
+                      cat === '全部'
+                        ? displayArticles.length
+                        : displayArticles.filter((a) => a.category === cat).length;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedKey(cat)}
+                        className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs transition ${
+                          active
+                            ? 'border border-[#BFD5FE] bg-[#EEF3FF] font-semibold text-[#1D46B8] shadow-[0_1px_2px_rgba(35,86,216,0.08)]'
+                            : 'border border-[#E2E8F0] bg-[#FAFBFD] font-medium text-slate-600 hover:bg-white hover:text-slate-900'
+                        }`}
+                      >
+                        <span>{cat === '全部' ? '全部栏目' : cat}</span>
+                        <span
+                          className={`rounded-full px-1.5 py-[1px] text-[10px] font-semibold leading-tight tabular-nums ${
+                            active ? 'bg-white text-[#1D46B8]' : 'bg-[#EDF2F7] text-slate-500'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white to-transparent"
+                />
+              </div>
+            </div>
           </FilterToolbar>
 
-          <DataTableCard>
-            <div className="overflow-x-auto">
-              <table className="oa-table w-full text-[13px]">
+          <DataTableCard className="mx-3.5 my-3 sm:mx-4 sm:my-4 lg:mx-6">
+            {/* 手机端（<768px）精工商业资讯卡片流 */}
+            <div className="divide-y divide-[#EDF2F7] md:hidden">
+              {isRemote && loadingRemote && displayArticles.length === 0 ? (
+                <div className="space-y-3 p-4">
+                  {[1, 2, 3, 4].map((i) => (
+                    <div key={i} className="space-y-2 border-b border-[#EDF2F7] pb-3 last:border-b-0">
+                      <span className="oa-skeleton block h-4 w-4/5 rounded" />
+                      <span className="oa-skeleton block h-3 w-full rounded" />
+                      <span className="oa-skeleton block h-7 w-full rounded-lg" />
+                    </div>
+                  ))}
+                </div>
+              ) : isRemote && remoteLoadError && displayArticles.length === 0 ? (
+                <div className="flex flex-col items-center gap-2.5 px-4 py-10 text-center text-xs text-slate-500">
+                  <span>加载失败：{remoteLoadError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadRemoteArticles()}
+                    className="oa-btn-ghost min-h-[36px] text-xs"
+                  >
+                    重试加载
+                  </button>
+                </div>
+              ) : filtered.length === 0 ? (
+                <div className="flex flex-col items-center gap-2.5 px-4 py-10 text-center text-xs text-slate-400">
+                  <span>暂无匹配资讯</span>
+                  {(keyword || selectedKey !== '全部' || readFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKeyword('');
+                        setSelectedKey('全部');
+                        setReadFilter('all');
+                      }}
+                      className="oa-btn-ghost min-h-[36px] text-xs"
+                    >
+                      重置筛选
+                    </button>
+                  )}
+                </div>
+              ) : (
+                filtered.map((art) => {
+                  const receipt = isRemote ? null : computeReceiptStats(art);
+                  return (
+                    <button
+                      key={art.id}
+                      type="button"
+                      onClick={() => void openArticle(art)}
+                      className={`group block w-full px-3.5 py-3.5 text-left transition active:bg-[#F5F8FF] ${
+                        art.unread
+                          ? 'bg-[#F8FAFF]/70 shadow-[inset_3px_0_0_#2356D8]'
+                          : 'bg-white hover:bg-[#FAFBFD]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 items-start gap-1.5">
+                          {art.pinned && (
+                            <Pin
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2356D8]"
+                              aria-label="置顶"
+                            />
+                          )}
+                          <span className="line-clamp-2 text-[14px] font-semibold leading-snug text-slate-900 group-hover:text-[#2356D8]">
+                            {art.title}
+                          </span>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
+                          {art.category}
+                        </span>
+                      </div>
+
+                      {art.summary && (
+                        <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500">
+                          {art.summary.replace(/\s*->\s*/g, ' → ')}
+                        </p>
+                      )}
+
+                      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#F1F5F9] pt-2 text-[11px] tabular-nums">
+                        {receipt ? (
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-slate-600">
+                              已读{' '}
+                              <strong className="font-semibold text-slate-800">
+                                {receipt.readCount}/{receipt.total}
+                              </strong>
+                            </span>
+                            <div className="h-[5px] w-14 overflow-hidden rounded-full bg-[#E8EEF6]">
+                              <div
+                                className={`h-full rounded-full ${
+                                  receipt.readRate >= 80 ? 'bg-[#0F8A5F]' : 'bg-[#2356D8]'
+                                }`}
+                                style={{ width: `${Math.min(100, Math.max(0, receipt.readRate))}%` }}
+                              />
+                            </div>
+                            <span
+                              className={`font-semibold ${
+                                receipt.readRate >= 80 ? 'text-[#0F8A5F]' : 'text-[#2356D8]'
+                              }`}
+                            >
+                              {formatSafePercent(receipt.readRate, 0)}
+                            </span>
+                          </div>
+                        ) : (
+                          <span
+                            className={`font-semibold ${
+                              art.unread ? 'text-[#2356D8]' : 'text-[#0F8A5F]'
+                            }`}
+                          >
+                            {art.unread ? '未读' : '已读'}
+                          </span>
+                        )}
+                        <div className="flex shrink-0 items-center gap-1.5 text-slate-500">
+                          <span>{art.views} 阅读</span>
+                          <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                            {art.version}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-slate-400">
+                        <AvatarChip name={art.author} showName size="sm" />
+                        <div className="flex items-center gap-1.5 tabular-nums">
+                          <span>{art.date}</span>
+                          <ArrowRight className="h-3.5 w-3.5 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-[#2356D8]" />
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* 平板与桌面端（>=768px）优先级列分层数据表 */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="oa-table w-full table-fixed text-[13px]">
                 <thead>
                   <tr>
                     <SortableTh
@@ -625,38 +830,31 @@ export const InfoReleasePage: React.FC = () => {
                       sortKey="date"
                       sortState={sortState}
                       onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                      className="pl-4 pr-2.5"
+                      className="w-[96px] pl-4 pr-2"
                     />
-                    <th className="max-w-[300px] px-2.5 py-2.5">标题与摘要</th>
+                    <th className="whitespace-nowrap px-2.5 py-2.5">标题与摘要</th>
                     <SortableTh
                       label="栏目"
                       sortKey="category"
                       sortState={sortState}
                       onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                      className="px-2.5"
+                      className="w-[122px] lg:w-[140px] px-2"
                     />
-                    <th className="whitespace-nowrap px-2.5 py-2.5">发布人</th>
-                    <th className="whitespace-nowrap px-2.5 py-2.5">已读回执</th>
+                    <th className="hidden w-[152px] whitespace-nowrap px-2 py-2.5 xl:table-cell">发布人</th>
+                    <th className="w-[122px] whitespace-nowrap px-2 py-2.5">已读回执</th>
                     <SortableTh
                       label="阅读 / 版本"
                       sortKey="views"
                       sortState={sortState}
                       onSort={(k) => setSortState((p) => cycleSort(p, k))}
                       align="right"
-                      className="pl-2.5 pr-4"
+                      className="hidden w-[114px] pl-2 pr-4 lg:table-cell"
                     />
                   </tr>
                 </thead>
                 <tbody>
                   {isRemote && loadingRemote && displayArticles.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-12 text-center text-xs text-slate-400">
-                        <span className="inline-flex items-center gap-2">
-                          <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />
-                          正在加载资讯列表...
-                        </span>
-                      </td>
-                    </tr>
+                    <TableSkeletonRows cols={6} rows={6} />
                   ) : isRemote && remoteLoadError && displayArticles.length === 0 ? (
                     <TableEmptyState
                       colSpan={6}
@@ -688,13 +886,13 @@ export const InfoReleasePage: React.FC = () => {
                             art.unread ? 'bg-[#F8FAFF]/60 shadow-[inset_3px_0_0_#2356D8]' : ''
                           }`}
                         >
-                          <td className="whitespace-nowrap pl-4 pr-2.5 py-3 text-xs tabular-nums text-slate-400">
+                          <td className="whitespace-nowrap pl-4 pr-2 py-3 text-xs tabular-nums text-slate-400">
                             {art.date}
                           </td>
-                          <td className="max-w-[300px] px-2.5 py-3">
-                            <div className="w-full max-w-[260px] overflow-hidden xl:max-w-[300px]">
+                          <td className="px-2.5 py-3">
+                            <div className="min-w-0 overflow-hidden">
                               <div
-                                className="flex items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                                className="flex min-w-0 items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]"
                                 title={art.title}
                               >
                                 {art.unread && (
@@ -708,43 +906,60 @@ export const InfoReleasePage: React.FC = () => {
                               {art.summary && (
                                 <div
                                   className="mt-0.5 truncate text-[11px] text-slate-400"
-                                  title={art.summary}
+                                  title={art.summary.replace(/\s*->\s*/g, ' → ')}
                                 >
-                                  {art.summary}
+                                  {art.summary.replace(/\s*->\s*/g, ' → ')}
                                 </div>
                               )}
                             </div>
                           </td>
-                          <td className="whitespace-nowrap px-2.5 py-3">
-                            <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
+                          <td className="px-2 py-3">
+                            <span
+                              title={art.category}
+                              className="inline-block max-w-full truncate rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80"
+                            >
                               {art.category}
                             </span>
                           </td>
-                          <td className="whitespace-nowrap px-2.5 py-3">
-                            <AvatarChip name={art.author} showName />
+                          <td className="hidden px-2 py-3 align-middle xl:table-cell">
+                            <div
+                              title={art.author}
+                              className="min-w-0 max-w-full [&>span]:flex [&>span]:min-w-0 [&>span]:max-w-full [&>span>span:last-child]:truncate"
+                            >
+                              <AvatarChip name={art.author} showName />
+                            </div>
                           </td>
-                          <td className="whitespace-nowrap px-2.5 py-3">
-                            {receipt ? <div className="w-24">
-                              <div className="mb-1 flex items-center justify-between text-[11px] tabular-nums">
-                                <span className="font-semibold text-slate-700">
-                                  {receipt.readCount}/{receipt.total} 人
-                                </span>
-                                <span
-                                  className={`font-semibold ${
-                                    receipt.readRate >= 80 ? 'text-[#0F8A5F]' : 'text-[#2356D8]'
-                                  }`}
-                                >
-                                  {formatSafePercent(receipt.readRate, 0)}
-                                </span>
+                          <td className="whitespace-nowrap px-2 py-3 align-middle">
+                            {receipt ? (
+                              <div className="w-[100px]">
+                                <div className="mb-1 flex items-center justify-between text-[11px] tabular-nums">
+                                  <span className="font-semibold text-slate-700">
+                                    {receipt.readCount}/{receipt.total} 人
+                                  </span>
+                                  <span
+                                    className={`font-semibold ${
+                                      receipt.readRate >= 80 ? 'text-[#0F8A5F]' : 'text-[#2356D8]'
+                                    }`}
+                                  >
+                                    {formatSafePercent(receipt.readRate, 0)}
+                                  </span>
+                                </div>
+                                <div className="h-[5px] w-full overflow-hidden rounded-full bg-[#E8EEF6]">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-300 ${
+                                      receipt.readRate >= 80 ? 'bg-[#0F8A5F]' : 'bg-[#2356D8]'
+                                    }`}
+                                    style={{ width: `${Math.min(100, Math.max(0, receipt.readRate))}%` }}
+                                  />
+                                </div>
                               </div>
-                              <ProgressBar
-                                value={receipt.readRate}
-                                tone={receipt.readRate >= 80 ? 'emerald' : 'brand'}
-                                showLabel={false}
-                              />
-                            </div> : art.unread ? '未读' : '已读'}
+                            ) : art.unread ? (
+                              '未读'
+                            ) : (
+                              '已读'
+                            )}
                           </td>
-                          <td className="whitespace-nowrap pl-2.5 pr-4 py-3 text-right text-xs tabular-nums">
+                          <td className="hidden whitespace-nowrap pl-2 pr-4 py-3 align-middle text-right text-xs tabular-nums lg:table-cell">
                             <span className="font-medium text-slate-600">{art.views} 阅读</span>
                             <span className="ml-1.5 rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] text-slate-400">
                               {art.version}
@@ -806,15 +1021,18 @@ export const InfoReleasePage: React.FC = () => {
         widthClass="max-w-2xl"
         footer={
           readingArticle ? (
-            <div className="flex w-full items-center justify-between gap-2 text-xs">
+            <div className="flex w-full items-center justify-between gap-2 pb-[env(safe-area-inset-bottom)] text-xs">
               <button
                 type="button"
                 disabled={!prevFilteredArt}
-                onClick={() => prevFilteredArt && void openArticle(prevFilteredArt)}
-                className="oa-btn-ghost h-8 max-w-[42%] text-xs disabled:opacity-40"
+                onClick={() => prevFilteredArt && void openArticle(prevFilteredArt, -1)}
+                className="oa-btn-ghost min-h-[38px] max-w-[40%] px-3 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0"
               >
                 <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">
+                <span className="truncate sm:hidden">
+                  {prevFilteredArt ? '上一篇' : '第一篇'}
+                </span>
+                <span className="hidden truncate sm:inline">
                   {prevFilteredArt ? prevFilteredArt.title : '已是第一篇'}
                 </span>
               </button>
@@ -824,10 +1042,13 @@ export const InfoReleasePage: React.FC = () => {
               <button
                 type="button"
                 disabled={!nextFilteredArt}
-                onClick={() => nextFilteredArt && void openArticle(nextFilteredArt)}
-                className="oa-btn-ghost h-8 max-w-[42%] text-xs disabled:opacity-40"
+                onClick={() => nextFilteredArt && void openArticle(nextFilteredArt, 1)}
+                className="oa-btn-ghost min-h-[38px] max-w-[40%] px-3 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0"
               >
-                <span className="truncate">
+                <span className="truncate sm:hidden">
+                  {nextFilteredArt ? '下一篇' : '最后一篇'}
+                </span>
+                <span className="hidden truncate sm:inline">
                   {nextFilteredArt ? nextFilteredArt.title : '已是最后一篇'}
                 </span>
                 <ArrowRight className="h-3.5 w-3.5 shrink-0" />
@@ -836,102 +1057,159 @@ export const InfoReleasePage: React.FC = () => {
           ) : null
         }
       >
-        {readingArticle && (
-          <div className="space-y-4">
-            {readingArticle.summary && (
-              <div className="rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/60 px-4 py-3 text-xs leading-relaxed text-slate-700">
-                {readingArticle.summary}
-              </div>
-            )}
-
-            {/* 已读回执统计区（按需展开名单） */}
-            {readingReceipt && <DrawerSection
-              title="已读回执统计"
-              icon={<Users className="h-3.5 w-3.5" />}
-              tone="emerald"
-              extra={
-                <button
-                  type="button"
-                  onClick={() => setShowReceiptDetail((v) => !v)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#2356D8] hover:underline"
-                >
-                  <span>{showReceiptDetail ? '收起名单' : '查看人员名单'}</span>
-                  {showReceiptDetail ? (
-                    <ChevronUp className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              }
+        <AnimatePresence mode="wait" custom={articleDir} initial={false}>
+          {readingArticle && (
+            <motion.div
+              key={readingArticle.id}
+              custom={articleDir}
+              initial={{ opacity: 0, x: articleDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: articleDir * -20 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-4"
             >
-              <div className="space-y-2.5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
-                  <div className="flex items-center gap-4 text-slate-600">
-                    <span>
-                      已读 <strong className="font-bold text-[#0F8A5F]">{readingReceipt.readCount}</strong> 人
-                    </span>
-                    <span>
-                      未读 <strong className="font-bold text-slate-800">{readingReceipt.unreadCount}</strong> 人
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-slate-400">
-                      <Eye className="h-3 w-3" />
-                      累计阅读 {readingArticle.views} 次
-                    </span>
-                  </div>
-                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
-                    已读率 {formatSafePercent(readingReceipt.readRate, 1)}
-                  </span>
-                </div>
-                <ProgressBar
-                  value={readingReceipt.readRate}
-                  tone={readingReceipt.readRate >= 80 ? 'emerald' : 'brand'}
-                  showLabel={false}
-                />
-                {showReceiptDetail && (
-                  <div className="border-t border-[#EDF2F7] pt-3">
-                    <div className="mb-2.5 flex items-center justify-between">
-                      <SegmentedTabs
-                        layoutId="info-receipt-tab"
-                        value={receiptTab}
-                        onChange={(v) => setReceiptTab(v as 'read' | 'unread')}
-                        options={[
-                          { value: 'read', label: '已读人员', count: readingReceipt.readCount },
-                          { value: 'unread', label: '待阅人员', count: readingReceipt.unreadCount },
-                        ]}
-                      />
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(receiptTab === 'read'
-                        ? readingReceipt.readMembers
-                        : readingReceipt.unreadMembers
-                      ).map((emp) => (
-                        <span
-                          key={emp.id}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#FAFBFD] py-1 pl-1.5 pr-2.5 text-[11.5px] text-slate-700"
-                        >
-                          <AvatarChip name={emp.name} size="sm" />
-                          <span>{emp.name}</span>
-                        </span>
-                      ))}
-                      {(receiptTab === 'read'
-                        ? readingReceipt.readMembers
-                        : readingReceipt.unreadMembers
-                      ).length === 0 && (
-                        <span className="text-slate-400">暂无人员记录</span>
-                      )}
-                    </div>
+              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5">
+                <h3 className="mb-3 text-[16px] font-bold leading-snug text-slate-900 sm:hidden">
+                  {readingArticle.title}
+                </h3>
+                {readingArticle.summary && (
+                  <div className="mb-4 rounded-r-lg border-l-[3px] border-[#2356D8] bg-[#F5F8FF] px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-700 sm:text-xs">
+                    <span className="mr-1.5 font-semibold text-[#1D46B8]">摘要：</span>
+                    {readingArticle.summary.replace(/\s*->\s*/g, ' → ')}
                   </div>
                 )}
-              </div>
-            </DrawerSection>}
 
-            <DrawerSection title="正文" icon={<BookOpen className="h-3.5 w-3.5" />} tone="brand">
-              <div className="whitespace-pre-line text-sm leading-7 text-slate-800">
-                {readingArticle.content}
+                <div className="space-y-3 text-[15px] leading-[1.85] text-slate-800 sm:text-sm sm:leading-7">
+                  {readingArticle.content
+                    .split(/\n+/)
+                    .filter((p) => p.trim().length > 0)
+                    .map((para, pIdx) => (
+                      <p key={pIdx}>{para}</p>
+                    ))}
+                </div>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-3">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+                    <Eye className="h-3.5 w-3.5 text-slate-400" />
+                    <span className="tabular-nums">累计阅读 {readingArticle.views} 次</span>
+                  </span>
+                  {!readingArticle.unread || Boolean(localReadByMe[readingArticle.id]) ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F8A5F]">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      已确认阅读回执
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={confirmingReceipt}
+                      onClick={() => void handleManualReadReceipt()}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#2356D8] px-3.5 text-xs font-semibold text-white shadow-[0_2px_8px_rgba(35,86,216,0.22)] transition hover:bg-[#1B44B0] active:scale-[0.98]"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>{confirmingReceipt ? '提交中...' : '一键确认已读回执'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
-            </DrawerSection>
-          </div>
-        )}
+
+              {/* 已读回执统计区（按需展开名单） */}
+              {readingReceipt && (
+                <DrawerSection
+                  title="已读回执统计"
+                  icon={<Users className="h-3.5 w-3.5" />}
+                  tone="emerald"
+                  extra={
+                    <button
+                      type="button"
+                      aria-expanded={showReceiptDetail}
+                      onClick={() => setShowReceiptDetail((v) => !v)}
+                      className="inline-flex min-h-[32px] items-center gap-1 text-xs font-medium text-[#2356D8] hover:underline"
+                    >
+                      <span>{showReceiptDetail ? '收起名单' : '查看人员名单'}</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                          showReceiptDetail ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                  }
+                >
+                  <div className="space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                      <div className="flex flex-wrap items-center gap-3 text-slate-600 sm:gap-4">
+                        <span>
+                          已读 <strong className="font-bold text-[#0F8A5F]">{readingReceipt.readCount}</strong> 人
+                        </span>
+                        <span>
+                          未读 <strong className="font-bold text-slate-800">{readingReceipt.unreadCount}</strong> 人
+                        </span>
+                      </div>
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                        已读率 {formatSafePercent(readingReceipt.readRate, 1)}
+                      </span>
+                    </div>
+                    <div className="h-[6px] w-full overflow-hidden rounded-full bg-[#E8EEF6]">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          readingReceipt.readRate >= 80 ? 'bg-[#0F8A5F]' : 'bg-[#2356D8]'
+                        }`}
+                        style={{ width: `${Math.min(100, Math.max(0, readingReceipt.readRate))}%` }}
+                      />
+                    </div>
+                    <div
+                      className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                        showReceiptDetail ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        {showReceiptDetail && (
+                          <div className="border-t border-[#EDF2F7] pt-3">
+                            <div className="mb-2.5 flex items-center justify-between">
+                              <SegmentedTabs
+                                layoutId="info-receipt-tab"
+                                value={receiptTab}
+                                onChange={(v) => setReceiptTab(v as 'read' | 'unread')}
+                                options={[
+                                  { value: 'read', label: '已读人员', count: readingReceipt.readCount },
+                                  { value: 'unread', label: '待阅人员', count: readingReceipt.unreadCount },
+                                ]}
+                              />
+                            </div>
+                            <motion.div
+                              key={receiptTab}
+                              initial={{ opacity: 0, y: 4 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ duration: 0.16 }}
+                              className="flex flex-wrap gap-1.5"
+                            >
+                              {(receiptTab === 'read'
+                                ? readingReceipt.readMembers
+                                : readingReceipt.unreadMembers
+                              ).map((emp) => (
+                                <span
+                                  key={emp.id}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#FAFBFD] py-1 pl-1.5 pr-2.5 text-[11.5px] text-slate-700"
+                                >
+                                  <AvatarChip name={emp.name} size="sm" />
+                                  <span>{emp.name}</span>
+                                </span>
+                              ))}
+                              {(receiptTab === 'read'
+                                ? readingReceipt.readMembers
+                                : readingReceipt.unreadMembers
+                              ).length === 0 && (
+                                <span className="text-slate-400">暂无人员记录</span>
+                              )}
+                            </motion.div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </DrawerSection>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </Drawer>
 
       {/* 一键发布公告抽屉 */}
@@ -992,7 +1270,7 @@ export const InfoReleasePage: React.FC = () => {
                   className="oa-input"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block font-medium text-slate-600">栏目</label>
                   <select

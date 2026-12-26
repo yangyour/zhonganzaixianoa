@@ -5,6 +5,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   Columns3,
   Download,
   Edit3,
@@ -26,6 +27,13 @@ import {
 import type { ModuleSchema } from '@/mock/schemas';
 import type { GenericRow } from '@/types/oa';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import {
+  DuoExportDocIcon,
+  DuoImportCloudIcon,
+  DuoPlusStarIcon,
+  DuoPrinterIcon,
+  DuoSlidersIcon,
+} from '@/components/common/ArtisanIcons';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import {
@@ -39,6 +47,7 @@ import {
   ProgressBar,
   SearchPillInput,
   SegmentedTabs,
+  TableSkeletonRows,
 } from '@/components/ui/StripeKit';
 import {
   AmountCell,
@@ -59,8 +68,120 @@ import { exportSafeCsv } from '@/utils/exportCsv';
 
 const CODE_COL_PATTERN = /^(code|docno|orderno|contractno|serialno|assetcode)$/i;
 const PERSON_COL_PATTERN = /(owner|executor|creator|applicant|handler|leader|manager|reviewer)$/i;
+const CARD_PERSON_PATTERN = /(owner|executor|creator|applicant|handler|leader|manager|reviewer|lecturer|verifier|buyer|pm|assistant)$/i;
+const CARD_TITLE_PATTERN = /^(name|topic|title|customer|counterparty|supplier|project|target|company|brief|product)$/i;
+const CARD_NOTE_PATTERN = /^(remark|summary|desc|description|nextplan|reason|reqdesc|newaddr)$/i;
 const WIDE_SCHEMA_THRESHOLD = 9;
 const DEFAULT_VISIBLE_COL_COUNT = 8;
+
+type SchemaColumn = ModuleSchema['columns'][number];
+
+interface MobileCardSchemaMap {
+  titleCol: SchemaColumn;
+  codeCol?: SchemaColumn;
+  primaryBadgeCol?: SchemaColumn;
+  secondaryBadgeCol?: SchemaColumn;
+  personCol?: SchemaColumn;
+  dateCol?: SchemaColumn;
+  metricCols: SchemaColumn[];
+  noteCol?: SchemaColumn;
+}
+
+function classifyMobileCardColumns(schema: ModuleSchema): MobileCardSchemaMap {
+  const cols = schema.columns;
+  const used = new Set<string>();
+
+  const titleCol =
+    cols.find((c) => CARD_TITLE_PATTERN.test(c.key) && c.type !== 'badge' && c.type !== 'currency') ||
+    cols.find((c) => !CODE_COL_PATTERN.test(c.key) && c.type !== 'badge' && c.type !== 'date' && c.type !== 'currency') ||
+    cols[0];
+  if (titleCol) used.add(titleCol.key);
+
+  const primaryBadgeCol =
+    (schema.statusKey ? cols.find((c) => c.key === schema.statusKey && !used.has(c.key)) : undefined) ||
+    cols.find((c) => c.type === 'badge' && !used.has(c.key));
+  if (primaryBadgeCol) used.add(primaryBadgeCol.key);
+
+  const codeCol = cols.find((c) => CODE_COL_PATTERN.test(c.key) && !used.has(c.key));
+  if (codeCol) used.add(codeCol.key);
+
+  const secondaryBadgeCol = cols.find((c) => c.type === 'badge' && !used.has(c.key));
+  if (secondaryBadgeCol) used.add(secondaryBadgeCol.key);
+
+  const personCol = cols.find((c) => CARD_PERSON_PATTERN.test(c.key) && !used.has(c.key));
+  if (personCol) used.add(personCol.key);
+
+  const dateCol = cols.find((c) => c.type === 'date' && !used.has(c.key));
+  if (dateCol) used.add(dateCol.key);
+
+  const noteCol = cols.find((c) => CARD_NOTE_PATTERN.test(c.key) && !used.has(c.key));
+  if (noteCol) used.add(noteCol.key);
+
+  const remaining = cols.filter((c) => !used.has(c.key));
+  const prioritized = [
+    ...remaining.filter((c) => c.type === 'currency' || c.type === 'progress' || c.type === 'stars'),
+    ...remaining.filter((c) => c.type !== 'currency' && c.type !== 'progress' && c.type !== 'stars'),
+  ];
+  const metricCols = prioritized.slice(0, 3);
+
+  return {
+    titleCol,
+    codeCol,
+    primaryBadgeCol,
+    secondaryBadgeCol,
+    personCol,
+    dateCol,
+    metricCols,
+    noteCol,
+  };
+}
+
+function computeResponsiveColClasses(
+  visibleCols: SchemaColumn[],
+  cardMap: MobileCardSchemaMap,
+  statusKey?: string
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (visibleCols.length <= 4) {
+    visibleCols.forEach((c) => {
+      result[c.key] = '';
+    });
+    return result;
+  }
+
+  // 为每列打分，确保平板竖屏(768px)展示最核心的 4 列（主体 + 金额/核心指标 + 状态/品牌 + 编号/日期），
+  // 平板横屏(1024px)展开至 6 列，桌面端(>=1280px)全列展开，杜绝核心金额/状态被挤出或半字裁切。
+  const scored = visibleCols.map((col, idx) => {
+    let score = 10 - idx * 0.2;
+    if (cardMap.titleCol && col.key === cardMap.titleCol.key) score += 100;
+    if (col.type === 'currency') score += 88;
+    if (statusKey && col.key === statusKey) score += 86;
+    if (cardMap.primaryBadgeCol && col.key === cardMap.primaryBadgeCol.key) score += 82;
+    if (col.type === 'progress') score += 74;
+    if (CODE_COL_PATTERN.test(col.key)) score += 62;
+    if (col.type === 'badge') score += 40;
+    if (CARD_NOTE_PATTERN.test(col.key) || /^(spec|account|accountname|assistant)$/i.test(col.key)) {
+      score -= 35;
+    }
+    return { key: col.key, score };
+  });
+
+  const sortedByPriority = [...scored].sort((a, b) => b.score - a.score);
+  const mdVisible = new Set(sortedByPriority.slice(0, 4).map((x) => x.key));
+  const lgVisible = new Set(sortedByPriority.slice(0, 6).map((x) => x.key));
+
+  visibleCols.forEach((col) => {
+    if (mdVisible.has(col.key)) {
+      result[col.key] = '';
+    } else if (lgVisible.has(col.key)) {
+      result[col.key] = 'hidden lg:table-cell';
+    } else {
+      result[col.key] = 'hidden xl:table-cell';
+    }
+  });
+
+  return result;
+}
 
 function buildDefaultHiddenCols(schema: ModuleSchema): Record<string, boolean> {
   if (schema.columns.length <= WIDE_SCHEMA_THRESHOLD) return {};
@@ -204,6 +325,13 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     [schema.columns, hiddenCols]
   );
 
+  const cardMap = useMemo(() => classifyMobileCardColumns(schema), [schema]);
+
+  const responsiveColClasses = useMemo(
+    () => computeResponsiveColClasses(visibleCols, cardMap, schema.statusKey),
+    [visibleCols, cardMap, schema.statusKey]
+  );
+
   const filteredRows = useMemo(() => {
     const base = rows.filter((row) => {
       if (schema.statusKey && activeStatus !== '全部') {
@@ -248,6 +376,18 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
   useEffect(() => {
     setPage(1);
   }, [activeStatus, debouncedKeyword, filterVals, pageSize]);
+
+  useEffect(() => {
+    if (!colMenuOpen && !moreOpen) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setColMenuOpen(false);
+        setMoreOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [colMenuOpen, moreOpen]);
 
   const pagedRows = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -460,7 +600,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             <span
               className={
                 options?.inTable && visibleCols.length >= 7
-                  ? 'inline-flex max-w-[132px] min-w-0'
+                  ? 'inline-flex max-w-[114px] min-w-0'
                   : 'inline-flex max-w-full min-w-0'
               }
             >
@@ -468,7 +608,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                 value={text}
                 className={
                   options?.inTable && visibleCols.length >= 7
-                    ? '!max-w-[132px]'
+                    ? '!max-w-[114px]'
                     : undefined
                 }
                 onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
@@ -483,9 +623,9 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           const widthClass =
             visibleCols.length >= 7
               ? options.isLastCol
-                ? 'max-w-[168px]'
-                : 'max-w-[132px]'
-              : 'max-w-[204px]';
+                ? 'max-w-[126px] xl:max-w-[138px]'
+                : 'max-w-[104px] xl:max-w-[116px]'
+              : 'max-w-[144px] lg:max-w-[196px] xl:max-w-[204px]';
           return (
             <span
               className={`block truncate ${options.isFirstCol ? '' : 'text-slate-700'} ${widthClass}`}
@@ -591,13 +731,20 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     : filteredRows.slice(0, 4);
 
   return (
-    <PageShell className={selectedIds.length > 0 ? 'pb-16' : 'pb-2'}>
-      {/* 成套暖白指标概览带 */}
+    <PageShell className={selectedIds.length > 0 ? 'pb-20 md:pb-16' : 'pb-3 md:pb-2'}>
+      {/* 指标概览带（手机端无进度列时自动收敛为紧致 2 列，释放首屏给业务卡片流） */}
       <MetricBand cols={3}>
         <MetricTile
           label="当前筛选单据"
           value={filteredRows.length}
-          unit={`共 ${rows.length} 条记录`}
+          unit="条"
+          meta={
+            filteredRows.length !== rows.length ? (
+              `全量 ${rows.length} 条`
+            ) : summaryStats.avgProgress === null ? (
+              <span className="sm:hidden">{summaryStats.filterRatio}%</span>
+            ) : undefined
+          }
           icon={<FileText className="h-3.5 w-3.5" />}
           tone="brand"
         />
@@ -605,10 +752,9 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           <MetricTile
             label={`合计${summaryStats.currencyCol.label}`}
             value={`¥${(summaryStats.totalAmount / 10000).toFixed(1)}`}
-            unit="万元"
+            unit="万"
             icon={<Wallet className="h-3.5 w-3.5" />}
             tone="emerald"
-            highlight
           />
         ) : summaryStats.attendeesCol ? (
           <MetricTile
@@ -617,16 +763,14 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             unit="人次"
             icon={<Users className="h-3.5 w-3.5" />}
             tone="emerald"
-            highlight
           />
         ) : schema.statusKey ? (
           <MetricTile
-            label="已完成 / 正常记录"
+            label="正常 / 已完成"
             value={summaryStats.positiveCount}
             unit="条"
             icon={<CheckCircle2 className="h-3.5 w-3.5" />}
             tone="emerald"
-            highlight
           />
         ) : summaryStats.dateCol ? (
           <MetricTile
@@ -635,7 +779,6 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             unit="条"
             icon={<CalendarDays className="h-3.5 w-3.5" />}
             tone="emerald"
-            highlight
           />
         ) : (
           <MetricTile
@@ -643,7 +786,6 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             value={`${summaryStats.validRecordRatio}%`}
             icon={<CheckCircle2 className="h-3.5 w-3.5" />}
             tone="emerald"
-            highlight
           />
         )}
         <MetricTile
@@ -652,193 +794,230 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="amber"
           progress={summaryStats.avgProgress !== null ? summaryStats.avgProgress : summaryStats.filterRatio}
+          className={summaryStats.avgProgress === null ? 'hidden sm:flex' : ''}
         />
       </MetricBand>
 
-      {/* 单行筛选、搜索与主行动工具带 */}
-      <FilterToolbar className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            {schema.statusTabs && schema.statusTabs.length > 0 && (
+      {/* 单行筛选、搜索与主行动工具带（手机端自动收敛为黄金双行；桌面端主操作右置锚定） */}
+      <FilterToolbar className="space-y-2">
+        <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
+          {schema.statusTabs && schema.statusTabs.length > 0 && (
+            <div className="order-2 min-w-0 md:order-1">
               <SegmentedTabs
                 layoutId={`smart-tab-${schema.code}`}
                 value={activeStatus}
                 onChange={setActiveStatus}
                 options={schema.statusTabs.map((tab) => ({ value: tab, label: tab }))}
               />
-            )}
-          </div>
+            </div>
+          )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <SearchPillInput
-              value={keyword}
-              onChange={(val) => {
-                setKeyword(val);
-                if (searchParams.has('q')) setSearchParams({}, { replace: true });
-              }}
-              placeholder="搜索列表内容..."
-              widthClass="w-48 focus:w-60"
-            />
+          <div
+            className={`order-1 flex w-full min-w-0 items-center gap-1.5 md:order-2 md:flex-wrap md:gap-2 ${
+              schema.statusTabs && schema.statusTabs.length > 0
+                ? 'md:w-full md:justify-between xl:w-auto xl:justify-end'
+                : 'md:flex-1 md:justify-between'
+            }`}
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 md:flex-none md:gap-2">
+              <SearchPillInput
+                value={keyword}
+                onChange={(val) => {
+                  setKeyword(val);
+                  if (searchParams.has('q')) setSearchParams({}, { replace: true });
+                }}
+                placeholder="搜索列表内容..."
+                widthClass="w-full md:w-48 md:focus:w-60"
+                className="flex-1 md:flex-none"
+              />
 
-            {schema.filters.length > 0 && (
+              {schema.filters.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFilterOpen((v) => !v)}
+                  className={`oa-btn-filter h-9 shrink-0 px-2.5 text-xs md:h-8 md:px-3 ${
+                    filterOpen || activeFilterEntries.length > 0 ? 'is-on' : ''
+                  }`}
+                >
+                  <DuoSlidersIcon className="h-3.5 w-3.5" />
+                  <span>筛选</span>
+                  {activeFilterEntries.length > 0 && (
+                    <span className="oa-filter-cnt">
+                      {activeFilterEntries.length}
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
+              <DensityToggle value={density} onChange={setDensity} className="hidden md:inline-flex" />
+
+            <div className="relative hidden md:block">
               <button
                 type="button"
-                onClick={() => setFilterOpen((v) => !v)}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${
-                  filterOpen || activeFilterEntries.length > 0
-                    ? 'border-[#2356D8] bg-[#2356D8] text-white shadow-sm'
-                    : 'border-[#D8E0EB] bg-[#F8FAFC] text-slate-700 hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
-                }`}
-              >
-                <Filter className="h-3 w-3" />
-                <span>筛选</span>
-                {activeFilterEntries.length > 0 && (
-                  <span className="rounded-full bg-white/20 px-1.5 text-[10px] tabular-nums">
-                    {activeFilterEntries.length}
-                  </span>
-                )}
-              </button>
-            )}
-
-            <DensityToggle value={density} onChange={setDensity} />
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setColMenuOpen((v) => !v)}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition ${
+                onClick={() => {
+                  setMoreOpen(false);
+                  setColMenuOpen((v) => !v);
+                }}
+                className={`oa-btn-ghost h-8 px-2.5 text-xs ${
                   colMenuOpen
-                    ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
-                    : 'border-[#D8E0EB] bg-[#F8FAFC] text-slate-600 hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#2356D8]'
+                    ? '!border-[#2356D8] !bg-[#EEF3FF] !text-[#1D46B8]'
+                    : ''
                 }`}
                 title="自定义显示列"
               >
                 <Columns3 className="h-3.5 w-3.5" />
                 <span className="tabular-nums text-[11px]">{visibleCols.length}/{schema.columns.length}</span>
               </button>
-              {colMenuOpen && (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setColMenuOpen(false)} />
-                  <div className="absolute right-0 top-full z-40 mt-2 w-56 rounded-xl border border-[#DCE3EE] bg-white p-2 text-xs shadow-ax-high">
-                    <div className="mb-1.5 flex items-center justify-between border-b border-[#EDF2F7] px-1.5 pb-1.5">
-                      <span className="text-[11px] font-semibold text-slate-500">显示字段 ({visibleCols.length}/{schema.columns.length})</span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setHiddenCols({})}
-                          className="text-[11px] font-medium text-[#2356D8] hover:underline"
-                        >
-                          全部
-                        </button>
-                        {isWideSchema && (
+              <AnimatePresence>
+                {colMenuOpen && (
+                  <>
+                    <div className="fixed inset-0 z-30" onClick={() => setColMenuOpen(false)} />
+                    <motion.div
+                      initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                      transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                      className="absolute right-0 top-full z-40 mt-2 w-56 max-w-[calc(100vw-24px)] rounded-xl border border-[#DCE3EE] bg-white p-2 text-xs shadow-ax-high"
+                    >
+                      <div className="mb-1.5 flex items-center justify-between border-b border-[#EDF2F7] px-1.5 pb-1.5">
+                        <span className="text-[11px] font-semibold text-slate-500">显示字段 ({visibleCols.length}/{schema.columns.length})</span>
+                        <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setHiddenCols(buildDefaultHiddenCols(schema))}
-                            className="text-[11px] font-medium text-slate-500 hover:text-slate-900"
+                            onClick={() => setHiddenCols({})}
+                            className="text-[11px] font-medium text-[#2356D8] hover:underline"
                           >
-                            精简
+                            全部
                           </button>
-                        )}
+                          {isWideSchema && (
+                            <button
+                              type="button"
+                              onClick={() => setHiddenCols(buildDefaultHiddenCols(schema))}
+                              className="text-[11px] font-medium text-slate-500 hover:text-slate-900"
+                            >
+                              精简
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                    <div className="max-h-64 space-y-0.5 overflow-y-auto">
-                      {schema.columns.map((col) => (
-                        <label
-                          key={col.key}
-                          className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-[#F3F6FA]"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={!hiddenCols[col.key]}
-                            onChange={() =>
-                              setHiddenCols((prev) => ({ ...prev, [col.key]: !prev[col.key] }))
-                            }
-                            className="rounded border-[#CBD5E1]"
-                          />
-                          <span className="truncate text-slate-800">{col.label}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                </>
-              )}
+                      <div className="max-h-64 space-y-0.5 overflow-y-auto">
+                        {schema.columns.map((col) => (
+                          <label
+                            key={col.key}
+                            className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 transition hover:bg-[#F3F6FA]"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={!hiddenCols[col.key]}
+                              onChange={() =>
+                                setHiddenCols((prev) => ({ ...prev, [col.key]: !prev[col.key] }))
+                              }
+                              className="rounded border-[#CBD5E1]"
+                            />
+                            <span className="truncate text-slate-800">{col.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </motion.div>
+                  </>
+                )}
+              </AnimatePresence>
             </div>
 
-            {extraToolbarActions}
+            {extraToolbarActions && (
+              <div className="hidden items-center gap-2 md:flex">{extraToolbarActions}</div>
+            )}
 
             {(customCreateAction || (onAdd && schema.formFields.length > 0)) && (
               <button
                 type="button"
                 onClick={() => (customCreateAction ? customCreateAction() : openCreateDrawer())}
-                className="oa-btn-primary h-8 px-3.5 text-xs"
+                className="oa-btn-create h-9 shrink-0 text-xs md:h-8"
               >
-                <Plus className="h-3.5 w-3.5" />
-                新建
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
+                <span>新建</span>
               </button>
             )}
 
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
-                onClick={() => setMoreOpen((v) => !v)}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#D8E0EB] bg-[#F8FAFC] text-slate-600 transition hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+                onClick={() => {
+                  setColMenuOpen(false);
+                  setMoreOpen((v) => !v);
+                }}
+                className="oa-btn-ghost h-9 w-9 p-0 md:h-8 md:w-8"
                 title="更多操作"
+                aria-label="更多操作"
               >
                 <MoreHorizontal className="h-4 w-4" />
               </button>
-              {moreOpen && (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setMoreOpen(false)} />
-                  <div className="absolute right-0 top-full z-40 mt-2 w-44 rounded-xl border border-[#DCE3EE] bg-white p-1.5 text-xs shadow-ax-high">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreOpen(false);
-                        exportCsv();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-800 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
+              <AnimatePresence>
+                {moreOpen && (
+                  <>
+                    <div className="fixed inset-0 z-30" onClick={() => setMoreOpen(false)} />
+                    <motion.div
+                      initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                      transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                      className="absolute right-0 top-full z-40 mt-2 w-44 max-w-[calc(100vw-24px)] rounded-xl border border-[#DCE3EE] bg-white p-1.5 text-xs shadow-ax-high"
                     >
-                      <Download className="h-3.5 w-3.5 text-slate-400" />
-                      导出表格
-                    </button>
-                    {onAdd && (
                       <button
                         type="button"
                         onClick={() => {
                           setMoreOpen(false);
-                          setImportOpen(true);
+                          exportCsv();
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-800 transition hover:bg-[#F0FDF9] hover:text-[#047857]"
+                      >
+                        <DuoExportDocIcon className="h-4 w-4 shrink-0" />
+                        导出表格
+                      </button>
+                      {onAdd && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMoreOpen(false);
+                            setImportOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-800 transition hover:bg-[#F0F7FF] hover:text-[#1D4ED8]"
+                        >
+                          <DuoImportCloudIcon className="h-4 w-4 shrink-0" />
+                          批量导入
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          setQrOpen(true);
                         }}
                         className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-800 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
                       >
-                        <Upload className="h-3.5 w-3.5 text-slate-400" />
-                        批量导入
+                        <QrCode className="h-3.5 w-3.5 text-slate-500" />
+                        打印二维码
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreOpen(false);
-                        setQrOpen(true);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-800 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
-                    >
-                      <QrCode className="h-3.5 w-3.5 text-slate-400" />
-                      打印二维码
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreOpen(false);
-                        window.print();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-800 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
-                    >
-                      <Printer className="h-3.5 w-3.5 text-slate-400" />
-                      打印列表
-                    </button>
-                  </div>
-                </>
-              )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          window.print();
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-800 transition hover:bg-[#F3F6FA] hover:text-[#334155]"
+                      >
+                        <DuoPrinterIcon className="h-4 w-4 shrink-0" />
+                        打印列表
+                      </button>
+                    </motion.div>
+                  </>
+                )}
+              </AnimatePresence>
+            </div>
             </div>
           </div>
         </div>
@@ -880,7 +1059,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             transition={{ duration: 0.16 }}
             className="overflow-hidden border-b border-[#E2E8F0] bg-[#F3F6FA]/70"
           >
-            <div className="grid grid-cols-1 gap-3 px-6 py-3.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 px-3.5 py-3 sm:grid-cols-2 sm:px-6 sm:py-3.5 lg:grid-cols-4">
               {schema.filters.map((f) => (
                 <div key={f.key}>
                   <label className="mb-1 block text-[11px] font-medium text-slate-500">{f.label}</label>
@@ -917,13 +1096,232 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         )}
       </AnimatePresence>
 
-      {/* 商业化浮卡数据表 */}
-      <DataTableCard>
+      {/* 手机端 (<768px) 精工商业卡片流（单层纯白卡片 + 核心数据微条，杜绝窄屏裸露宽表） */}
+      <div className="space-y-2.5 px-3 py-3 md:hidden">
+        {loading && rows.length === 0 ? (
+          <div className="space-y-2.5">
+            {[1, 2, 3].map((sk) => (
+              <div key={sk} className="rounded-xl border border-[#DCE4F0] bg-white p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="oa-skeleton h-4 w-3/5 rounded" />
+                  <span className="oa-skeleton h-5 w-14 rounded-md" />
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <span className="oa-skeleton h-11 rounded-lg" />
+                  <span className="oa-skeleton h-11 rounded-lg" />
+                </div>
+                <div className="mt-3 flex items-center justify-between border-t border-[#EDF2F7] pt-2.5">
+                  <span className="oa-skeleton h-4 w-24 rounded" />
+                  <span className="oa-skeleton h-7 w-16 rounded-lg" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : loadError && rows.length === 0 ? (
+          <div className="rounded-xl border border-[#DCE4F0] bg-white px-4 py-10 text-center">
+            <p className="text-xs font-medium text-slate-600">加载失败：{loadError}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={() => void onRetry()}
+                className="oa-btn-primary mt-3 h-9 text-xs"
+              >
+                重新加载
+              </button>
+            )}
+          </div>
+        ) : pagedRows.length === 0 ? (
+          <div className="rounded-xl border border-[#DCE4F0] bg-white px-4 py-12 text-center">
+            <p className="text-xs font-semibold text-slate-600">暂无符合条件的单据记录</p>
+            {(activeStatus !== '全部' || keyword || activeFilterEntries.length > 0) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveStatus('全部');
+                  setKeyword('');
+                  setFilterVals({});
+                }}
+                className="oa-rk oa-rk-approve mt-3 px-3"
+              >
+                清空筛选条件
+              </button>
+            )}
+          </div>
+        ) : (
+          pagedRows.map((row) => {
+            const selected = selectedIds.includes(row.id);
+            const titleVal = cardMap.titleCol ? row[cardMap.titleCol.key] : row.id;
+            const codeText =
+              cardMap.codeCol && row[cardMap.codeCol.key] !== null && row[cardMap.codeCol.key] !== undefined
+                ? String(row[cardMap.codeCol.key]).trim()
+                : '';
+            const primaryBadgeText =
+              cardMap.primaryBadgeCol &&
+              row[cardMap.primaryBadgeCol.key] !== null &&
+              row[cardMap.primaryBadgeCol.key] !== undefined
+                ? String(row[cardMap.primaryBadgeCol.key]).trim()
+                : '';
+            const secondaryBadgeText =
+              cardMap.secondaryBadgeCol &&
+              row[cardMap.secondaryBadgeCol.key] !== null &&
+              row[cardMap.secondaryBadgeCol.key] !== undefined
+                ? String(row[cardMap.secondaryBadgeCol.key]).trim()
+                : '';
+            const personVal = cardMap.personCol ? String(row[cardMap.personCol.key] ?? '').trim() : '';
+            const dateVal = cardMap.dateCol ? String(row[cardMap.dateCol.key] ?? '').trim() : '';
+            const noteVal = cardMap.noteCol ? String(row[cardMap.noteCol.key] ?? '').trim() : '';
+
+            return (
+              <article
+                key={row.id}
+                onClick={() => {
+                  setDetailRowId(row.id);
+                  setEditingDetail(false);
+                }}
+                className={`cursor-pointer rounded-xl border bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.992] ${
+                  selected
+                    ? 'border-[#93B4FD] bg-[#F5F9FF]/70 ring-1 ring-[#C7D8FE]'
+                    : 'border-[#DCE4F0]'
+                }`}
+              >
+                {/* 顶行：主体标题 + 右侧状态/原厂徽章 */}
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-start gap-2">
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() =>
+                        setSelectedIds((prev) =>
+                          prev.includes(row.id)
+                            ? prev.filter((id) => id !== row.id)
+                            : [...prev, row.id]
+                        )
+                      }
+                      aria-label={`选择 ${String(titleVal ?? row.id)}`}
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CBD5E1]"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="line-clamp-2 text-[14px] font-semibold leading-snug text-slate-900">
+                        {titleVal !== null && titleVal !== undefined && titleVal !== ''
+                          ? String(titleVal)
+                          : '-'}
+                      </div>
+                      {(codeText || secondaryBadgeText) && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {codeText && (
+                            <CodeChip
+                              value={codeText}
+                              onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                            />
+                          )}
+                          {secondaryBadgeText && <StatusBadge value={secondaryBadgeText} />}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  {primaryBadgeText && (
+                    <div className="shrink-0">
+                      <StatusBadge value={primaryBadgeText} />
+                    </div>
+                  )}
+                </div>
+
+                {/* 中区：2~3 格浅铂核心数据微条 */}
+                {cardMap.metricCols.length > 0 && (
+                  <div
+                    className={`mt-3 grid gap-2 ${
+                      cardMap.metricCols.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                    }`}
+                  >
+                    {cardMap.metricCols.map((mCol, mIdx) => {
+                      const val = row[mCol.key];
+                      const spanFull = cardMap.metricCols.length === 3 && mIdx === 2;
+                      return (
+                        <div
+                          key={mCol.key}
+                          className={`min-w-0 rounded-lg bg-[#F8FAFC] px-2.5 py-1.5 ${
+                            spanFull ? 'col-span-2' : ''
+                          }`}
+                        >
+                          <div className="truncate text-[10.5px] font-medium text-slate-400">
+                            {mCol.label}
+                          </div>
+                          <div className="mt-0.5 truncate text-[12.5px] font-semibold tabular-nums text-slate-800">
+                            {renderCell(mCol, val)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* 可选 1 行摘要 */}
+                {noteVal && (
+                  <p className="mt-2 line-clamp-1 text-[11.5px] text-slate-500">{noteVal}</p>
+                )}
+
+                {/* 底行：责任人 + 日期 + 右侧操作键 */}
+                <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5">
+                  <div className="flex min-w-0 items-center gap-2 text-[11.5px] text-slate-500">
+                    {personVal && personVal !== '-' && (
+                      <AvatarChip name={personVal} showName />
+                    )}
+                    {dateVal && dateVal !== '-' && (
+                      <span className="truncate tabular-nums text-slate-400">{dateVal}</span>
+                    )}
+                  </div>
+                  <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <ActionPill
+                      onClick={() => {
+                        setDetailRowId(row.id);
+                        setEditingDetail(false);
+                      }}
+                    >
+                      详情
+                    </ActionPill>
+                  </div>
+                </div>
+              </article>
+            );
+          })
+        )}
+
+        {/* 移动端分页底栏 */}
+        <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <TableFooter
+            total={rows.length}
+            filteredTotal={filteredRows.length}
+            selectedCount={selectedIds.length}
+            summaryMetrics={
+              summaryStats.currencyCol
+                ? [
+                    {
+                      label: `合计${summaryStats.currencyCol.label}`,
+                      value: `¥${summaryStats.totalAmount.toLocaleString('zh-CN')}`,
+                      tone: 'brand',
+                    },
+                  ]
+                : undefined
+            }
+            page={page}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(sz) => {
+              setPageSize(sz);
+              setPage(1);
+            }}
+          />
+        </div>
+      </div>
+
+      {/* 平板与桌面端 (>=768px) 商业化浮卡数据表（平板自动优先级列分层，杜绝半字裁切） */}
+      <DataTableCard className="hidden md:block">
         <div className="overflow-x-auto">
-          <table className="oa-table min-w-[780px] text-[13px]">
+          <table className="oa-table w-full text-[13px] xl:min-w-[780px]">
             <thead>
               <tr>
-                <th className="w-10 pl-5 pr-2 py-2.5">
+                <th className={`w-9 py-2.5 ${visibleCols.length >= 7 ? 'pl-3.5 pr-1.5' : 'pl-5 pr-2'}`}>
                   <input
                     type="checkbox"
                     checked={pagedRows.length > 0 && pagedRows.every((r) => selectedIds.includes(r.id))}
@@ -931,7 +1329,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                     className="rounded border-[#CBD5E1]"
                   />
                 </th>
-                <th className="whitespace-nowrap px-2.5 py-2.5">序号</th>
+                <th className={`hidden whitespace-nowrap py-2.5 lg:table-cell ${visibleCols.length >= 7 ? 'px-1.5' : 'px-2.5'}`}>序号</th>
                 {visibleCols.map((col) => (
                   <SortableTh
                     key={col.key}
@@ -940,24 +1338,17 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                     sortState={sortState}
                     onSort={toggleSort}
                     align={col.type === 'currency' ? 'right' : 'left'}
-                    className="px-3"
+                    className={`${visibleCols.length >= 7 ? 'px-2 xl:px-1.5' : 'px-3'} ${responsiveColClasses[col.key] || ''}`}
                   />
                 ))}
-                <th className="sticky right-0 z-20 whitespace-nowrap bg-[#F6F8FB] pl-3.5 pr-5 py-2.5 text-right shadow-[inset_1px_0_0_#DCE3EE,-6px_0_10px_-4px_rgba(15,23,42,0.06)]">
+                <th className={`sticky right-0 z-20 whitespace-nowrap bg-[#F6F8FB] py-2.5 text-right shadow-[inset_1px_0_0_#DCE3EE,-10px_0_14px_-8px_rgba(15,23,42,0.12)] ${visibleCols.length >= 7 ? 'pl-2.5 pr-3.5' : 'pl-3.5 pr-5'}`}>
                   操作
                 </th>
               </tr>
             </thead>
             <tbody>
               {loading && rows.length === 0 ? (
-                <tr>
-                  <td colSpan={visibleCols.length + 3} className="py-12 text-center text-xs text-slate-400">
-                    <span className="inline-flex items-center gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />
-                      正在加载台账数据...
-                    </span>
-                  </td>
-                </tr>
+                <TableSkeletonRows cols={visibleCols.length + 3} rows={6} />
               ) : loadError && rows.length === 0 ? (
                 <TableEmptyState
                   colSpan={visibleCols.length + 3}
@@ -991,7 +1382,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                       }}
                       className={`group cursor-pointer ${selected ? 'oa-row-selected' : 'oa-row'}`}
                     >
-                      <td className={`pl-5 pr-2 ${cellPy}`} onClick={(e) => e.stopPropagation()}>
+                      <td className={`${visibleCols.length >= 7 ? 'pl-3.5 pr-1.5' : 'pl-5 pr-2'} ${cellPy}`} onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           checked={selected}
@@ -1005,7 +1396,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                           className="rounded border-[#CBD5E1]"
                         />
                       </td>
-                      <td className={`whitespace-nowrap px-2.5 ${cellPy} text-xs tabular-nums text-slate-400`}>
+                      <td className={`hidden whitespace-nowrap lg:table-cell ${visibleCols.length >= 7 ? 'px-1.5' : 'px-2.5'} ${cellPy} text-xs tabular-nums text-slate-400`}>
                         {rowNum}
                       </td>
                       {visibleCols.map((col, colIdx) => {
@@ -1014,13 +1405,16 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                         const rawVal = row[col.key];
                         const rawText =
                           rawVal === undefined || rawVal === null ? '' : String(rawVal);
+                        const responsiveColCls = responsiveColClasses[col.key] || '';
                         return (
                           <td
                             key={col.key}
-                            className={`${
-                              isPlainTextCol
-                                ? `max-w-[220px] truncate pl-3 ${isLastVisibleCol ? 'pr-5' : 'pr-4'}`
-                                : `max-w-[260px] truncate px-3 ${isLastVisibleCol ? 'pr-5' : ''}`
+                            className={`${responsiveColCls} ${
+                              visibleCols.length >= 7
+                                ? `max-w-[152px] truncate px-2 xl:max-w-[144px] xl:px-1.5 ${isLastVisibleCol ? 'pr-2.5' : ''}`
+                                : isPlainTextCol
+                                ? `max-w-[152px] truncate pl-2.5 lg:max-w-[204px] lg:pl-3 xl:max-w-[220px] ${isLastVisibleCol ? 'pr-4 lg:pr-5' : 'pr-3 lg:pr-4'}`
+                                : `max-w-[176px] truncate px-2.5 lg:max-w-[240px] lg:px-3 xl:max-w-[260px] ${isLastVisibleCol ? 'pr-4 lg:pr-5' : ''}`
                             } ${cellPy} text-xs ${
                               col.type === 'currency' ? 'text-right whitespace-nowrap' : ''
                             } ${
@@ -1039,7 +1433,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                         );
                       })}
                       <td
-                        className={`sticky right-0 z-10 whitespace-nowrap pl-3.5 pr-5 ${cellPy} text-right shadow-[inset_1px_0_0_#E2E8F0,-6px_0_10px_-4px_rgba(15,23,42,0.06)] transition-colors ${
+                        className={`sticky right-0 z-10 whitespace-nowrap ${visibleCols.length >= 7 ? 'pl-2.5 pr-3.5' : 'pl-3.5 pr-5'} ${cellPy} text-right shadow-[inset_1px_0_0_#E2E8F0,-10px_0_14px_-8px_rgba(15,23,42,0.12)] transition-colors ${
                           selected
                             ? 'bg-[#EEF3FF] group-hover:bg-[#E6EEFF]'
                             : 'bg-white group-hover:bg-[#F5F8FF]'
@@ -1110,7 +1504,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
             transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-            className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full bg-[#0F172A] px-5 py-2.5 text-xs text-white shadow-ax-high"
+            className="fixed bottom-[70px] left-1/2 z-40 flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-2.5 overflow-x-auto no-scrollbar rounded-full bg-[#0F172A] px-4 py-2.5 text-xs text-white shadow-ax-high md:bottom-5 md:gap-3 md:px-5"
           >
             <span className="font-semibold text-[#93C5FD] tabular-nums">已选 {selectedIds.length} 项</span>
             {selectedIds.length < filteredRows.length && (
@@ -1167,7 +1561,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         )}
       </AnimatePresence>
 
-      {/* 详情与在线编辑抽屉 */}
+      {/* 详情与在线编辑抽屉（单层白卡 + 极细分割线，杜绝卡片套卡片） */}
       <Drawer
         open={Boolean(detailRow)}
         onClose={() => {
@@ -1175,11 +1569,13 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           setEditingDetail(false);
         }}
         title={schema.title}
-        subtitle={editingDetail ? '在线编辑模式 · 修改后点击底部保存' : '业务单据结构化详情'}
+        subtitle={editingDetail ? '修改后点击底部保存' : undefined}
         badge={
-          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
-            {editingDetail ? '编辑中' : '只读详情'}
-          </span>
+          editingDetail ? (
+            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200">
+              编辑中
+            </span>
+          ) : undefined
         }
         tone={editingDetail ? 'amber' : 'brand'}
         widthClass="max-w-xl"
@@ -1188,7 +1584,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             <button
               type="button"
               onClick={() => startDetailEdit(detailRow)}
-              className="oa-btn-ghost h-7 text-xs"
+              className="oa-btn-ghost h-8 text-xs md:h-7"
             >
               <Edit3 className="h-3.5 w-3.5" />
               编辑
@@ -1219,30 +1615,37 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         }
       >
         {detailRow && (
-          <DrawerSection title="记录字段明细" icon={<FileText className="h-3.5 w-3.5" />} tone="brand">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="overflow-hidden rounded-xl border border-[#DCE4F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+            <dl className="divide-y divide-[#EDF2F7]">
               {schema.columns.map((col) => (
-                <div key={col.key} className="rounded-lg border border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 text-xs">
-                  <div className="text-[11px] font-medium text-slate-400">{col.label}</div>
-                  {editingDetail && !readonlyKeySet.has(col.key) ? (
-                    <input
-                      value={editDraft[col.key] ?? ''}
-                      onChange={(e) => setEditDraft((prev) => ({ ...prev, [col.key]: e.target.value }))}
-                      className="oa-input mt-1 h-7 py-0.5 text-xs"
-                    />
-                  ) : (
-                    <div className="mt-1 font-semibold text-slate-900">
-                      {renderCell(col, detailRow[col.key])}
-                    </div>
-                  )}
+                <div
+                  key={col.key}
+                  className="flex flex-col gap-1 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+                >
+                  <dt className="shrink-0 text-[12px] font-medium text-slate-400 sm:w-32">
+                    {col.label}
+                  </dt>
+                  <dd className="min-w-0 flex-1 sm:text-right">
+                    {editingDetail && !readonlyKeySet.has(col.key) ? (
+                      <input
+                        value={editDraft[col.key] ?? ''}
+                        onChange={(e) => setEditDraft((prev) => ({ ...prev, [col.key]: e.target.value }))}
+                        className="oa-input h-8 py-1 text-xs sm:text-left"
+                      />
+                    ) : (
+                      <div className="font-semibold text-slate-900">
+                        {renderCell(col, detailRow[col.key])}
+                      </div>
+                    )}
+                  </dd>
                 </div>
               ))}
-            </div>
-          </DrawerSection>
+            </dl>
+          </div>
         )}
       </Drawer>
 
-      {/* 通用新建抽屉 */}
+      {/* 通用新建抽屉（单层白卡表单 + 定制蓝铂下拉箭头） */}
       <Drawer
         open={createOpen}
         onClose={() => {
@@ -1272,7 +1675,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           </div>
         }
       >
-        <DrawerSection title="表单字段录入" icon={<Plus className="h-3.5 w-3.5" />} tone="brand">
+        <div className="rounded-xl border border-[#DCE4F0] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:p-5">
           <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4">
             {schema.formFields.map((field) => (
               <div key={field.key}>
@@ -1280,19 +1683,22 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                   {field.label} {field.required && <span className="text-rose-500">*</span>}
                 </label>
                 {field.type === 'select' ? (
-                  <select
-                    required={field.required}
-                    value={formValues[field.key] || ''}
-                    onChange={(e) => setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                    className="oa-input"
-                  >
-                    <option value="">请选择</option>
-                    {(field.options || []).map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      required={field.required}
+                      value={formValues[field.key] || ''}
+                      onChange={(e) => setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      className="oa-input appearance-none pr-9"
+                    >
+                      <option value="">请选择</option>
+                      {(field.options || []).map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  </div>
                 ) : field.type === 'textarea' ? (
                   <textarea
                     rows={3}
@@ -1315,7 +1721,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
               </div>
             ))}
           </form>
-        </DrawerSection>
+        </div>
       </Drawer>
 
       {/* 批量导入弹窗 */}
@@ -1326,6 +1732,8 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         }}
         title={`批量导入 · ${schema.title}`}
         subtitle={`每行一条记录，按顺序以逗号分隔：${schema.columns.slice(0, 4).map((c) => c.label).join(' / ')}`}
+        icon={<Upload className="h-4 w-4" />}
+        tone="brand"
         footer={
           <button
             type="button"
@@ -1351,6 +1759,8 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         open={qrOpen}
         onClose={() => setQrOpen(false)}
         title={`二维码标签 · ${schema.title}`}
+        icon={<QrCode className="h-4 w-4" />}
+        tone="brand"
         maxWidthClass="max-w-lg"
         footer={
           <button type="button" onClick={() => window.print()} className="oa-btn-brand text-xs">
@@ -1359,7 +1769,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           </button>
         }
       >
-        <div className="grid grid-cols-2 gap-3 text-xs">
+        <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
           {qrRows.map((row) => {
             const primary = String(row[schema.columns[0]?.key] ?? row.id);
             const secondary = String(row[schema.columns[1]?.key] ?? '');

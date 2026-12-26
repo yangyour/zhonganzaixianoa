@@ -21,7 +21,7 @@ export const Watermark: React.FC<WatermarkProps> = ({ enabled, userName }) => {
   const bgDataUri = useMemo(() => {
     const text = escapeXml(`${userName} · ${today} · ${BRAND_CONFIG.shortName}`);
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='380' height='220'>
-      <text x='50%' y='50%' fill='rgba(15, 23, 42, 0.026)' font-size='12' font-family='PingFang SC, Microsoft YaHei, sans-serif' text-anchor='middle' transform='rotate(-20 190 110)'>${text}</text>
+      <text x='50%' y='50%' fill='rgba(15, 23, 42, 0.018)' font-size='12' font-family='PingFang SC, Microsoft YaHei, sans-serif' text-anchor='middle' transform='rotate(-20 190 110)'>${text}</text>
     </svg>`;
     return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
   }, [userName, today]);

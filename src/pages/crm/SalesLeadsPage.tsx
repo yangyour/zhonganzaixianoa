@@ -11,11 +11,14 @@ import {
   MessageSquare,
   Package,
   Plus,
+  RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   UserPlus,
 } from 'lucide-react';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { Modal } from '@/components/common/Modal';
 import {
@@ -253,6 +256,7 @@ export const SalesLeadsPage: React.FC = () => {
   const [mineStatusFilter, setMineStatusFilter] = useState<'全部' | '跟进中' | '已转项目'>('全部');
   const [keyword, setKeyword] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
 
   // 防重入认领状态（同步 Ref + UI 禁用态双保险）
@@ -507,7 +511,13 @@ export const SalesLeadsPage: React.FC = () => {
   const openConvertModal = (lead: NormalizedLeadItem) => {
     const matched = customers.find((c) => c.name === lead.customer);
     const preset = inferConvertPreset(lead);
-    const shortName = matched?.shortName || lead.customer.slice(0, 8);
+    const shortName =
+      matched?.shortName ||
+      lead.customer
+        .replace(/股份有限公司|有限责任公司|有限公司|集团有限公司|集团/g, '')
+        .replace(/^[\u4e00-\u9fa5]{2,3}市/, '')
+        .slice(0, 8) ||
+      lead.customer.slice(0, 6);
     setConvertTarget(lead);
     setProjName(lead.title ? `${shortName}-${lead.title}` : `${shortName}-${preset.projectSuffix}`);
     setProjBrand(preset.brand);
@@ -609,9 +619,15 @@ export const SalesLeadsPage: React.FC = () => {
     [leadSources, leads]
   );
 
+  const mobileActiveFilterCount =
+    (sourceFilter ? 1 : 0) + (tab === 'mine' && mineStatusFilter !== '全部' ? 1 : 0);
+
   return (
     <PageShell>
-      <MetricBand cols={3}>
+      <MetricBand
+        cols={3}
+        className="[&>div>div]:!grid-cols-2 sm:[&>div>div]:!grid-cols-3 [&>div>div>*]:min-w-0"
+      >
         <MetricTile
           label="公海待认领"
           value={pendingCount}
@@ -619,6 +635,7 @@ export const SalesLeadsPage: React.FC = () => {
           subLabel={`全部线索 ${leads.length} 条`}
           icon={<Sparkles className="h-3.5 w-3.5" />}
           tone="brand"
+          active={tab === 'pool'}
           onClick={() => setTab('pool')}
         />
         <MetricTile
@@ -628,7 +645,7 @@ export const SalesLeadsPage: React.FC = () => {
           subLabel={`我的线索共 ${myLeads.length} 条`}
           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
           tone="emerald"
-          highlight
+          active={tab === 'mine' && mineStatusFilter === '跟进中'}
           onClick={() => {
             setTab('mine');
             setMineStatusFilter('跟进中');
@@ -637,65 +654,369 @@ export const SalesLeadsPage: React.FC = () => {
         <MetricTile
           label="线索转立项率"
           value={`${convRate}%`}
-          unit={`已立项 ${convertedCount} 条`}
+          subLabel={`已立项 ${convertedCount} 条`}
           icon={<UserPlus className="h-3.5 w-3.5" />}
           tone="amber"
           progress={convRate}
+          className="col-span-2 sm:col-span-1"
         />
       </MetricBand>
 
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <SegmentedTabs
-          layoutId="leads-tab"
-          value={tab}
-          onChange={(v) => {
-            setTab(v as 'pool' | 'mine');
-            setMineStatusFilter('全部');
-          }}
-          options={[
-            { value: 'pool', label: '公海待认领', count: pendingCount },
-            { value: 'mine', label: '我的线索', count: myLeads.length },
-          ]}
-        />
+      <FilterToolbar className="space-y-2 md:space-y-0">
+        {/* 手机端黄金双行工具条：第1行 搜索+筛选+新增，第2行 单行状态页签 */}
+        <div className="space-y-2 md:hidden">
+          <div className="flex items-center gap-2">
+            <SearchPillInput
+              value={keyword}
+              onChange={setKeyword}
+              placeholder="搜客户 / 编码 / 备注"
+              widthClass="w-full h-9"
+              className="min-w-0 flex-1"
+            />
+            <button
+              type="button"
+              onClick={() => setMobileFilterOpen((v) => !v)}
+              className={`oa-btn-filter h-9 shrink-0 px-2.5 text-xs ${
+                mobileFilterOpen || mobileActiveFilterCount > 0 ? 'is-on' : ''
+              }`}
+              aria-label="展开筛选"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>筛选</span>
+              {mobileActiveFilterCount > 0 && (
+                <span className="oa-filter-cnt">{mobileActiveFilterCount}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="oa-btn-create h-9 shrink-0 px-3 text-xs"
+            >
+              <span className="oa-btn-orb">
+                <DuoPlusStarIcon className="h-3 w-3" />
+              </span>
+              新增
+            </button>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {tab === 'mine' && (
-            <BluePlatinumSelect
-              ariaLabel="按线索状态筛选"
-              value={mineStatusFilter}
-              onChange={(v) => setMineStatusFilter(v as typeof mineStatusFilter)}
+          <div className="no-scrollbar -mx-1 flex items-center justify-between gap-2 overflow-x-auto px-1">
+            <SegmentedTabs
+              layoutId="leads-tab-mobile"
+              value={tab}
+              onChange={(v) => {
+                setTab(v as 'pool' | 'mine');
+                setMineStatusFilter('全部');
+              }}
+              className="!flex-nowrap w-full [&>button]:flex-1 [&>button]:py-1.5"
               options={[
-                { value: '全部', label: '全部状态' },
-                { value: '跟进中', label: '跟进中' },
-                { value: '已转项目', label: '已转项目' },
+                { value: 'pool', label: '公海待认领', count: pendingCount },
+                { value: 'mine', label: '我的线索', count: myLeads.length },
               ]}
             />
-          )}
-          <SearchPillInput
-            value={keyword}
-            onChange={setKeyword}
-            placeholder="搜索客户、编码或备注"
-            widthClass="w-48"
-          />
-          <BluePlatinumSelect
-            ariaLabel="按线索来源筛选"
-            value={sourceFilter}
-            onChange={setSourceFilter}
+          </div>
+
+          <AnimatePresence initial={false}>
+            {mobileFilterOpen && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="flex flex-wrap items-center gap-2 border-t border-[#EDF2F7] pt-2">
+                  <div className="min-w-[132px] flex-1">
+                    <BluePlatinumSelect
+                      ariaLabel="按线索来源筛选"
+                      value={sourceFilter}
+                      onChange={setSourceFilter}
+                      className="w-full"
+                      options={[
+                        { value: '', label: '全部来源' },
+                        ...sourceChoices.map((s) => ({ value: s, label: s })),
+                      ]}
+                    />
+                  </div>
+                  {tab === 'mine' && (
+                    <div className="min-w-[118px] flex-1">
+                      <BluePlatinumSelect
+                        ariaLabel="按线索状态筛选"
+                        value={mineStatusFilter}
+                        onChange={(v) => setMineStatusFilter(v as typeof mineStatusFilter)}
+                        className="w-full"
+                        options={[
+                          { value: '全部', label: '全部状态' },
+                          { value: '跟进中', label: '跟进中' },
+                          { value: '已转项目', label: '已转项目' },
+                        ]}
+                      />
+                    </div>
+                  )}
+                  {mobileActiveFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSourceFilter('');
+                        setMineStatusFilter('全部');
+                      }}
+                      className="oa-btn-ghost h-8 px-2.5 text-xs"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      重置
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* 平板与桌面端保持原有单行高密工具条 */}
+        <div className="hidden flex-wrap items-center justify-between gap-2.5 md:flex">
+          <SegmentedTabs
+            layoutId="leads-tab"
+            value={tab}
+            onChange={(v) => {
+              setTab(v as 'pool' | 'mine');
+              setMineStatusFilter('全部');
+            }}
             options={[
-              { value: '', label: '全部来源' },
-              ...sourceChoices.map((s) => ({ value: s, label: s })),
+              { value: 'pool', label: '公海待认领', count: pendingCount },
+              { value: 'mine', label: '我的线索', count: myLeads.length },
             ]}
           />
-          <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-brand h-8 px-3.5 text-xs">
-            <Plus className="h-3.5 w-3.5" />
-            新增线索
-          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {tab === 'mine' && (
+              <BluePlatinumSelect
+                ariaLabel="按线索状态筛选"
+                value={mineStatusFilter}
+                onChange={(v) => setMineStatusFilter(v as typeof mineStatusFilter)}
+                options={[
+                  { value: '全部', label: '全部状态' },
+                  { value: '跟进中', label: '跟进中' },
+                  { value: '已转项目', label: '已转项目' },
+                ]}
+              />
+            )}
+            <SearchPillInput
+              value={keyword}
+              onChange={setKeyword}
+              placeholder="搜索客户、编码或备注"
+              widthClass="w-44 lg:w-48"
+            />
+            <BluePlatinumSelect
+              ariaLabel="按线索来源筛选"
+              value={sourceFilter}
+              onChange={setSourceFilter}
+              options={[
+                { value: '', label: '全部来源' },
+                ...sourceChoices.map((s) => ({ value: s, label: s })),
+              ]}
+            />
+            <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-create h-8 text-xs">
+              <span className="oa-btn-orb">
+                <DuoPlusStarIcon className="h-3 w-3" />
+              </span>
+              新增线索
+            </button>
+          </div>
         </div>
       </FilterToolbar>
 
-      <DataTableCard>
+      {/* 手机端精工商业卡片流（单层纯白卡 + 浅铂核心微条 + 一键认领/转项目/评论） */}
+      <div className="space-y-2.5 px-4 pb-5 pt-3 md:hidden">
+        {filtered.length === 0 ? (
+          <div className="rounded-xl border border-[#DCE4F0] bg-white px-4 py-10 text-center">
+            <div className="text-sm font-semibold text-slate-700">
+              {tab === 'pool' ? '公海暂无待认领线索' : '暂无匹配线索'}
+            </div>
+            {(keyword || sourceFilter || mineStatusFilter !== '全部') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setKeyword('');
+                  setSourceFilter('');
+                  setMineStatusFilter('全部');
+                }}
+                className="oa-btn-ghost mt-3 h-9 px-3.5 text-xs"
+              >
+                重置筛选条件
+              </button>
+            )}
+          </div>
+        ) : (
+          filtered.map((item) => {
+            const latestNote = item.comments[item.comments.length - 1];
+            const isClaiming = Boolean(claimingIds[item.id]);
+            const existingCus = customers.find((c) => c.name === item.customer);
+            const displayDate =
+              item.claimedAt && item.claimedAt !== '-'
+                ? formatIsoDateOnly(item.claimedAt, item.claimedAt)
+                : formatIsoDateOnly(item.createdAt, item.createdAt);
+            const rawCode = (item.linkedProjectCode || '').trim();
+            const displayProjectCode =
+              rawCode &&
+              !/^sal-p-/i.test(rawCode) &&
+              !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawCode)
+                ? rawCode
+                : '';
+
+            return (
+              <article
+                key={item.id}
+                className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      {item.vendorBrand && isKnownVendor(item.vendorBrand) && (
+                        <VendorLogo brand={item.vendorBrand} size="xs" variant="glyph" />
+                      )}
+                      <h3 className="truncate text-[14px] font-semibold text-slate-900">
+                        {item.customer}
+                      </h3>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <CodeChip value={item.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                      {existingCus && (
+                        <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-medium text-[#1D46B8]">
+                          {existingCus.tier}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="shrink-0">
+                    {item.isClosed ? (
+                      <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-500 ring-1 ring-inset ring-slate-200">
+                        已关闭
+                      </span>
+                    ) : (
+                      <StatusBadge value={item.status} />
+                    )}
+                  </div>
+                </div>
+
+                {(item.title || latestNote) && (
+                  <p className="mt-2 line-clamp-2 text-[12px] leading-relaxed text-slate-500">
+                    {item.title && item.title !== item.customer
+                      ? latestNote
+                        ? `${item.title} · ${latestNote}`
+                        : item.title
+                      : latestNote}
+                  </p>
+                )}
+
+                <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-[#EDF2F7] pt-2.5 text-[11px]">
+                  <div className="min-w-0">
+                    <div className="text-[10px] text-slate-400">来源</div>
+                    <div className="mt-0.5 truncate font-medium text-slate-700">{item.source}</div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] text-slate-400">预估金额</div>
+                    <div
+                      className={`mt-0.5 truncate tabular-nums ${
+                        item.estimatedAmountWan !== undefined && item.estimatedAmountWan > 0
+                          ? 'font-bold text-[#2356D8]'
+                          : 'font-medium text-slate-400'
+                      }`}
+                    >
+                      {item.estimatedAmountWan !== undefined && item.estimatedAmountWan > 0
+                        ? `¥${item.estimatedAmountWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="min-w-0 text-right">
+                    <div className="text-[10px] text-slate-400">
+                      {tab === 'pool' ? '入池日期' : '认领/创建'}
+                    </div>
+                    <div className="mt-0.5 truncate font-medium tabular-nums text-slate-600">
+                      {displayDate}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5">
+                  <div className="min-w-0 text-xs text-slate-600">
+                    {item.owner !== '-' ? (
+                      <AvatarChip name={item.owner} showName size="sm" />
+                    ) : (
+                      <span className="text-[11.5px] text-slate-400">待分配</span>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCommentTargetId(item.id)}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-xs font-medium tabular-nums text-slate-600 active:bg-[#F1F5F9]"
+                      title="跟进记录"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      <span>{item.comments.length}</span>
+                    </button>
+
+                    {item.isClosed ? (
+                      <span className="text-[11px] text-slate-400">已归档</span>
+                    ) : item.status === '待认领' ? (
+                      <button
+                        type="button"
+                        disabled={isClaiming}
+                        onClick={() => void handleClaimLead(item)}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#2356D8] px-3.5 text-xs font-semibold text-white shadow-sm transition active:bg-[#1B44B0] disabled:opacity-60"
+                      >
+                        {isClaiming && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        <span>{isClaiming ? '认领中' : '立即认领'}</span>
+                      </button>
+                    ) : item.status === '跟进中' ? (
+                      <ActionPill
+                        onClick={() => openConvertModal(item)}
+                        className="!min-h-[36px] !px-3.5"
+                      >
+                        转立项
+                      </ActionPill>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(
+                            `/application/sales/projectManage?q=${encodeURIComponent(
+                              displayProjectCode || item.customer.slice(0, 6)
+                            )}`
+                          )
+                        }
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-emerald-50 px-3 text-xs font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200"
+                      >
+                        <span>{displayProjectCode || '查看项目'}</span>
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-[11.5px] tabular-nums text-slate-500">
+          <span>
+            显示 <strong className="text-slate-900">{filtered.length}</strong> /{' '}
+            {tab === 'pool' ? pendingCount : myLeads.length} 条
+          </span>
+          <div className="flex items-center gap-3">
+            <span>
+              待认领 <strong className="text-[#2356D8]">{pendingCount}</strong>
+            </span>
+            <span>
+              已立项 <strong className="text-[#0F8A5F]">{convertedCount}</strong>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* 平板端优先级列分层 + 桌面端完整宽表 */}
+      <DataTableCard className="hidden md:block">
         <div className="overflow-x-auto">
-          <table className="oa-table min-w-[860px] text-[13px]">
+          <table className="oa-table w-full text-[13px] lg:min-w-[860px]">
             <thead>
               <tr>
                 <SortableTh
@@ -706,7 +1027,7 @@ export const SalesLeadsPage: React.FC = () => {
                   className="pl-5 pr-3"
                 />
                 <th className="px-3 py-2.5">客户名称与最新跟进</th>
-                <th className="whitespace-nowrap px-3 py-2.5">来源</th>
+                <th className="hidden whitespace-nowrap px-3 py-2.5 lg:table-cell">来源</th>
                 <SortableTh
                   label="状态"
                   sortKey="status"
@@ -720,7 +1041,7 @@ export const SalesLeadsPage: React.FC = () => {
                   sortKey="createdAt"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className="hidden px-3 xl:table-cell"
                 />
                 <th className="whitespace-nowrap pl-3 pr-5 py-2.5 text-right">操作</th>
               </tr>
@@ -787,7 +1108,7 @@ export const SalesLeadsPage: React.FC = () => {
                           </div>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3">
+                      <td className="hidden whitespace-nowrap px-3 py-3 lg:table-cell">
                         <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
                           {item.source}
                         </span>
@@ -805,10 +1126,10 @@ export const SalesLeadsPage: React.FC = () => {
                         {item.owner !== '-' ? (
                           <AvatarChip name={item.owner} showName />
                         ) : (
-                          <span className="text-slate-400">公海待认领</span>
+                          <span className="text-slate-400">待分配</span>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3 text-xs tabular-nums text-slate-400">
+                      <td className="hidden whitespace-nowrap px-3 py-3 text-xs tabular-nums text-slate-400 xl:table-cell">
                         {displayDate}
                       </td>
                       <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right">
@@ -1039,53 +1360,57 @@ export const SalesLeadsPage: React.FC = () => {
         title="转为正式销售项目"
         maxWidthClass="max-w-3xl"
         footerLeft={
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs sm:w-auto">
             <span className="text-slate-500">预签总金额</span>
             <span className="text-sm font-bold tabular-nums text-[#2356D8]">
               ¥{convertEstimatedAmount.toLocaleString('zh-CN')}
             </span>
             <span className="text-[11px] tabular-nums text-slate-400">
-              （¥{(convertEstimatedAmount / 10000).toFixed(2)}万）
+              （¥{(convertEstimatedAmount / 10000).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}万）
             </span>
           </div>
         }
         footer={
-          <>
-            <button type="button" onClick={() => setConvertTarget(null)} className="oa-btn-ghost text-xs">
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
+            <button
+              type="button"
+              onClick={() => setConvertTarget(null)}
+              className="oa-btn-ghost min-h-[36px] justify-center text-xs sm:min-h-[32px]"
+            >
               取消
             </button>
             <button
               type="button"
               disabled={!projName.trim() || converting}
               onClick={() => void handleConfirmConvert()}
-              className="oa-btn-brand text-xs disabled:opacity-50"
+              className="oa-btn-brand min-h-[36px] justify-center text-xs disabled:opacity-50 sm:min-h-[32px]"
             >
               {converting ? '立项中...' : '确认立项'}
             </button>
-          </>
+          </div>
         }
       >
         <div className="space-y-4 text-xs">
           {/* 带入客户信息概览条 */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
-            <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#2356D8]">
-                <Building2 className="h-3.5 w-3.5" />
-              </span>
-              <div>
-                <div className="flex items-center gap-2 font-semibold text-slate-900">
-                  <span>{convertTarget?.customer}</span>
-                  <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-600">
-                    {matchedConvertCustomer ? `${matchedConvertCustomer.tier} · 已有档案` : '新客户 · 立项自动建档'}
-                  </span>
-                </div>
-                <div className="mt-0.5 text-[11px] text-slate-400">
+          <div className="flex items-start gap-2.5 border-b border-[#EDF2F7] pb-3">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#2356D8]">
+              <Building2 className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
+                <span className="break-words">{convertTarget?.customer}</span>
+                <span className="shrink-0 rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-600">
+                  {matchedConvertCustomer ? `${matchedConvertCustomer.tier} · 已有档案` : '新客户 · 自动建档'}
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                <span>
                   来源：{convertTarget?.source}
-                  {matchedConvertCustomer ? ` · 归属销售：${matchedConvertCustomer.salesOwner}` : ''}
-                </div>
+                  {matchedConvertCustomer ? ` · 归属：${matchedConvertCustomer.salesOwner}` : ''}
+                </span>
+                {isKnownVendor(projBrand) && <VendorLogo brand={projBrand} size="xs" variant="pill" />}
               </div>
             </div>
-            {isKnownVendor(projBrand) && <VendorLogo brand={projBrand} size="xs" variant="pill" />}
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1158,8 +1483,108 @@ export const SalesLeadsPage: React.FC = () => {
             </div>
 
             {convertItems.length > 0 ? (
-              <div className="overflow-x-auto rounded-lg border border-[#E2E8F0]">
-                <table className="oa-table min-w-[540px] text-xs">
+              <>
+                {/* 手机端堆叠式设备行编辑卡 */}
+                <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white md:hidden">
+                  {convertItems.map((it, idx) => {
+                    const rowSub = calculateEquipmentTotal([it]);
+                    return (
+                      <div key={it.id} className="space-y-2 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold tabular-nums text-slate-700">
+                            第 {idx + 1} 项 · 小计 ¥{rowSub.toLocaleString('zh-CN')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setConvertItems((prev) => prev.filter((x) => x.id !== it.id))}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
+                            title="删除设备行"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="mb-0.5 block text-[10.5px] text-slate-500">品牌</label>
+                            <input
+                              value={it.brand}
+                              onChange={(e) =>
+                                setConvertItems((prev) =>
+                                  prev.map((x) => (x.id === it.id ? { ...x, brand: e.target.value } : x))
+                                )
+                              }
+                              className="oa-input h-8 px-2 py-0 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-0.5 block text-[10.5px] text-slate-500">型号</label>
+                            <input
+                              value={it.model}
+                              onChange={(e) =>
+                                setConvertItems((prev) =>
+                                  prev.map((x) => (x.id === it.id ? { ...x, model: e.target.value } : x))
+                                )
+                              }
+                              placeholder="规格型号"
+                              className="oa-input h-8 px-2 py-0 text-xs"
+                            />
+                          </div>
+                          <div className="col-span-2">
+                            <label className="mb-0.5 block text-[10.5px] text-slate-500">产品名称</label>
+                            <input
+                              value={it.productName}
+                              onChange={(e) =>
+                                setConvertItems((prev) =>
+                                  prev.map((x) => (x.id === it.id ? { ...x, productName: e.target.value } : x))
+                                )
+                              }
+                              placeholder="设备名称"
+                              className="oa-input h-8 px-2 py-0 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-0.5 block text-[10.5px] text-slate-500">数量</label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={it.qty}
+                              onChange={(e) =>
+                                setConvertItems((prev) =>
+                                  prev.map((x) =>
+                                    x.id === it.id ? { ...x, qty: Math.max(1, Number(e.target.value) || 1) } : x
+                                  )
+                                )
+                              }
+                              className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-0.5 block text-[10.5px] text-slate-500">单价 (元)</label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={it.unitPrice}
+                              onChange={(e) =>
+                                setConvertItems((prev) =>
+                                  prev.map((x) =>
+                                    x.id === it.id
+                                      ? { ...x, unitPrice: Math.max(0, Number(e.target.value) || 0) }
+                                      : x
+                                  )
+                                )
+                              }
+                              className="oa-input h-8 px-2 py-0 text-right text-xs tabular-nums"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="hidden overflow-x-auto rounded-lg border border-[#E2E8F0] md:block">
+                  <table className="oa-table min-w-[540px] text-xs">
                   <thead>
                     <tr>
                       <th className="px-2 py-1.5">品牌</th>
@@ -1262,7 +1687,8 @@ export const SalesLeadsPage: React.FC = () => {
                     })}
                   </tbody>
                 </table>
-              </div>
+                </div>
+              </>
             ) : (
               <div className="py-3 text-center text-[11px] text-slate-400">
                 暂无设备行，将使用上方预签金额立项

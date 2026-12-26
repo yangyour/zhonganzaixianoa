@@ -26,7 +26,7 @@ export const AiAssistantPage: React.FC = () => {
   }, [searchParams, setActiveAiAgentId, setSearchParams]);
 
   return (
-    <div className="h-[calc(100vh-48px)] w-full overflow-hidden">
+    <div className="h-[calc(100dvh-107px-env(safe-area-inset-bottom))] w-full overflow-hidden md:h-[calc(100dvh-48px)]">
       <AiAssistantWorkspace
         mode="page"
         initialPrompt={pendingPrompt}

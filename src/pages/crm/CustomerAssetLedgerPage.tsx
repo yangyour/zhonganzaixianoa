@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -12,15 +13,18 @@ import {
   QrCode,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Upload,
   UserCog,
   X,
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useViewport } from '@/hooks/useViewport';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
 import { VENDOR_REGISTRY, VendorLogo } from '@/components/common/VendorLogo';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { DuoExportDocIcon, DuoImportCloudIcon, DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
 import { Modal } from '@/components/common/Modal';
 import { AssetWarrantyLedger } from '@/components/ui/AssetWarrantyLedger';
 import {
@@ -56,6 +60,8 @@ export const CustomerAssetLedgerPage: React.FC = () => {
 };
 
 const AssetLedger: React.FC = () => {
+  const navigate = useNavigate();
+  const { width } = useViewport();
   const {
     user,
     visibleAssets,
@@ -70,6 +76,7 @@ const AssetLedger: React.FC = () => {
   const debouncedKeyword = useDebouncedValue(keyword, 200);
   const [brandFilter, setBrandFilter] = useState('全部');
   const [statusFilter, setStatusFilter] = useState<'全部' | AssetWarrantyStatus>('全部');
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
   // SN 快速反查状态
   const [snLookupResult, setSnLookupResult] = useState<SnLookupResult | null>(null);
@@ -291,13 +298,6 @@ const AssetLedger: React.FC = () => {
       }
       setSnLookupResult(result);
       setSnPopoverOpen(true);
-      if (result.exactMatch) {
-        setHighlightedAssetId(result.exactMatch.id);
-        setFocusCustomerName(result.exactMatch.customerName);
-      } else if (result.matches.length > 0) {
-        setHighlightedAssetId(result.matches[0].id);
-        setFocusCustomerName(result.matches[0].customerName);
-      }
     } finally {
       setSnSearching(false);
     }
@@ -478,261 +478,402 @@ const AssetLedger: React.FC = () => {
 
   return (
     <PageShell>
-      {/* 单行筛选与动作工具条：SN 快速反查 + 维保状态筛选 + 原厂品牌二次筛选 + 新增资产 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2 xl:flex-nowrap">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 xl:flex-nowrap">
-          {/* SN 快速反查输入与结果浮层 */}
-          <div ref={snBoxRef} className="relative shrink-0">
-            <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400" />
-              <input
-                value={keyword}
-                onChange={(e) => {
-                  setKeyword(e.target.value);
-                  if (!e.target.value.trim()) {
-                    setSnPopoverOpen(false);
-                    setHighlightedAssetId(null);
-                    setFocusCustomerName(null);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleSnLookup();
-                  }
-                }}
-                placeholder="SN 快速反查 / 客户 / 合同号"
-                className="h-8 w-72 rounded-full border border-[#D8E0EB] bg-[#F8FAFC] pl-8 pr-[78px] text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#BAC6D8] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
-              />
-              {keyword && (
+      {/* 筛选与动作工具条：手机双行 / 平板紧凑双行 / 桌面单行，绝不出现 3 行碎片 */}
+      <FilterToolbar className="relative z-30 flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
+        {/* 第一行（全端）：SN 反查 + 桌面/平板品牌与动作 */}
+        <div className="flex min-w-0 flex-1 flex-col gap-2 md:flex-row md:items-center md:justify-between xl:justify-start">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 md:max-w-none xl:flex-none">
+            {/* SN 快速反查输入与结果浮层 */}
+            <div ref={snBoxRef} className="relative min-w-0 flex-1 xl:w-64 xl:flex-none">
+              <div className="relative flex items-center">
+                <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  value={keyword}
+                  onChange={(e) => {
+                    setKeyword(e.target.value);
+                    if (!e.target.value.trim()) {
+                      setSnPopoverOpen(false);
+                      setHighlightedAssetId(null);
+                      setFocusCustomerName(null);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSnLookup();
+                    }
+                  }}
+                  placeholder="SN / 客户 / 合同号"
+                  className="h-9 w-full rounded-full border border-[#D8E0EB] bg-[#F8FAFC] pl-8 pr-[74px] text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#BAC6D8] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15 md:h-8"
+                />
+                {keyword && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setKeyword('');
+                      setSnPopoverOpen(false);
+                      setHighlightedAssetId(null);
+                      setFocusCustomerName(null);
+                    }}
+                    className="absolute right-[58px] flex h-5 w-5 items-center justify-center text-slate-400 hover:text-slate-700"
+                    aria-label="清空"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    setKeyword('');
-                    setSnPopoverOpen(false);
-                    setHighlightedAssetId(null);
-                    setFocusCustomerName(null);
-                  }}
-                  className="absolute right-[60px] text-slate-400 hover:text-slate-700"
-                  aria-label="清空"
+                  onClick={() => void handleSnLookup()}
+                  disabled={snSearching}
+                  title="SN 反查定位"
+                  className="absolute right-1 inline-flex h-7 items-center gap-1 rounded-full bg-[#EEF3FF] px-2 text-[11px] font-medium text-[#1D46B8] transition hover:bg-[#DCE7FF] md:h-6"
                 >
-                  <X className="h-3 w-3" />
+                  <Crosshair className="h-3 w-3" />
+                  <span>反查</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => void handleSnLookup()}
-                disabled={snSearching}
-                title="SN 反查定位"
-                className="absolute right-1 inline-flex h-6 items-center gap-1 rounded-full bg-[#EEF3FF] px-2 text-[11px] font-medium text-[#1D46B8] transition hover:bg-[#DCE7FF]"
-              >
-                <Crosshair className="h-3 w-3" />
-                <span>反查</span>
-              </button>
-            </div>
+              </div>
 
-            <AnimatePresence>
-              {snPopoverOpen && snLookupResult && (
-                <motion.div
-                  initial={{ opacity: 0, y: -4, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                  transition={{ duration: 0.14 }}
-                  className="absolute left-0 top-full z-40 mt-1.5 w-[390px] max-w-[90vw] overflow-hidden rounded-xl border border-[#DCE3EE] bg-white shadow-[0_14px_36px_rgba(15,23,42,0.14)]"
-                >
-                  <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#F8FAFC] px-3.5 py-2 text-xs">
-                    <span className="font-semibold text-slate-800">
-                      SN 反查结果
-                      <span className="ml-1.5 tabular-nums text-[#2356D8]">
-                        {snLookupResult.matches.length} 条
+              <AnimatePresence>
+                {snPopoverOpen && snLookupResult && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                    transition={{ duration: 0.14 }}
+                    className="absolute left-0 top-full z-40 mt-1.5 w-[calc(100vw-1.5rem)] max-w-[390px] overflow-hidden rounded-xl border border-[#DCE3EE] bg-white shadow-[0_14px_36px_rgba(15,23,42,0.14)] sm:w-[390px]"
+                  >
+                    <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#F8FAFC] px-3.5 py-2 text-xs">
+                      <span className="font-semibold text-slate-800">
+                        SN 反查结果
+                        <span className="ml-1.5 tabular-nums text-[#2356D8]">
+                          {snLookupResult.matches.length} 条
+                        </span>
                       </span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSnPopoverOpen(false)}
-                      className="text-slate-400 hover:text-slate-700"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <div className="max-h-72 divide-y divide-[#F1F5F9] overflow-y-auto">
-                    {snLookupResult.matches.length === 0 ? (
-                      <div className="px-4 py-6 text-center text-xs text-slate-400">
-                        未找到匹配「{snLookupResult.query}」的设备 SN 或网关 ID
-                      </div>
-                    ) : (
-                      snLookupResult.matches.slice(0, 6).map((item) => {
-                        const track = computeWarrantyTrack(
-                          item.serviceStart,
-                          item.serviceEnd,
-                          item.status
-                        );
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() =>
-                              handleLocateAsset(item.id, item.customerName, item.snCode)
-                            }
-                            className="flex w-full items-start justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-[#F5F8FF]"
-                          >
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex items-center gap-1.5">
-                                <VendorLogo brand={item.brand} size="xs" />
-                                <span className="truncate text-xs font-semibold text-slate-900">
-                                  {item.customerName}
+                      <button
+                        type="button"
+                        onClick={() => setSnPopoverOpen(false)}
+                        className="text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="max-h-72 divide-y divide-[#F1F5F9] overflow-y-auto">
+                      {snLookupResult.matches.length === 0 ? (
+                        <div className="px-4 py-6 text-center text-xs text-slate-400">
+                          未找到匹配「{snLookupResult.query}」的设备 SN 或网关 ID
+                        </div>
+                      ) : (
+                        snLookupResult.matches.slice(0, 6).map((item) => {
+                          const track = computeWarrantyTrack(
+                            item.serviceStart,
+                            item.serviceEnd,
+                            item.status
+                          );
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() =>
+                                handleLocateAsset(item.id, item.customerName, item.snCode)
+                              }
+                              className="flex w-full items-start justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-[#F5F8FF]"
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-1.5">
+                                  <VendorLogo brand={item.brand} size="xs" />
+                                  <span className="truncate text-xs font-semibold text-slate-900">
+                                    {item.customerName}
+                                  </span>
+                                </div>
+                                <div className="truncate text-[11px] text-slate-600">
+                                  {item.productName} · <span className="font-mono">{item.spec}</span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] tabular-nums text-slate-500">
+                                  <CodeChip value={item.snCode} copyable={false} />
+                                  <span>止 {item.serviceEnd}</span>
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 flex-col items-end gap-1">
+                                <StatusBadge value={track.status} />
+                                <span className="text-[10.5px] font-semibold tabular-nums text-slate-500">
+                                  {track.remainLabel}
                                 </span>
                               </div>
-                              <div className="truncate text-[11px] text-slate-600">
-                                {item.productName} · <span className="font-mono">{item.spec}</span>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] tabular-nums text-slate-500">
-                                <CodeChip value={item.snCode} copyable={false} />
-                                <span>止 {item.serviceEnd}</span>
-                              </div>
-                            </div>
-                            <div className="flex shrink-0 flex-col items-end gap-1">
-                              <StatusBadge value={track.status} />
-                              <span className="text-[10.5px] font-semibold tabular-nums text-slate-500">
-                                {track.remainLabel}
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* 手机端品牌筛选触发键 + 新增 */}
+            <div className="flex shrink-0 items-center gap-1.5 md:hidden">
+              <button
+                type="button"
+                onClick={() => setMobileFilterOpen((v) => !v)}
+                aria-label="筛选原厂品牌"
+                className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg border transition ${
+                  mobileFilterOpen || brandFilter !== '全部'
+                    ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]'
+                    : 'border-[#D2DCE9] bg-white text-slate-600'
+                }`}
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+                {brandFilter !== '全部' && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2356D8] px-1 text-[9.5px] font-bold text-white">
+                    1
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setProductName('');
+                  setSpec('');
+                  setSnCode('');
+                  setGatewayId('');
+                  setRemark('');
+                  setContractName('');
+                  if (remote) setContractCode('');
+                  setCreateOpen(true);
+                }}
+                className="oa-btn-brand h-9 px-3 text-xs whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>新增</span>
+              </button>
+            </div>
           </div>
 
-          {/* 维保状态筛选 */}
-          <SegmentedTabs
-            layoutId="asset-warranty-status-tabs"
-            value={statusFilter}
-            onChange={(v) => setStatusFilter(v as '全部' | AssetWarrantyStatus)}
-            className="!flex-nowrap [&>button]:!px-2.5"
-            options={[
-              { value: '全部', label: '全部', count: statusTabSummary.totalItems },
-              { value: '在使用', label: '在保', count: statusTabSummary.activeCount },
-              { value: '即将过保', label: '90天临期', count: statusTabSummary.expiringCount },
-              { value: '已过保', label: '已过保', count: statusTabSummary.expiredCount },
-            ]}
-          />
+          {/* 维保状态切换（手机等宽铺满，平板紧凑，桌面同行） */}
+          <div className="flex md:hidden xl:flex">
+            <SegmentedTabs
+              layoutId="asset-warranty-status-tabs"
+              value={statusFilter}
+              onChange={(v) => setStatusFilter(v as '全部' | AssetWarrantyStatus)}
+              className="w-full justify-between !flex-nowrap [&>button]:flex-1 [&>button]:!px-1.5 xl:w-auto xl:[&>button]:flex-none xl:[&>button]:!px-2.5"
+              options={[
+                { value: '全部', label: '全部', count: statusTabSummary.totalItems },
+                { value: '在使用', label: '在保', count: statusTabSummary.activeCount },
+                { value: '即将过保', label: '90天临期', count: statusTabSummary.expiringCount },
+                { value: '已过保', label: '已过保', count: statusTabSummary.expiredCount },
+              ]}
+            />
+          </div>
 
-          {/* 原厂品牌二次筛选 */}
-          <Select
-            value={brandFilter}
-            onChange={setBrandFilter}
-            size="small"
-            className="w-[136px]"
-            style={{ height: 32 }}
-            options={brandSelectOptions}
-            popupMatchSelectWidth={168}
-          />
+          {/* 平板/桌面端原厂品牌内联筛选 + 平板端第一行动作按钮 */}
+          <div className="hidden shrink-0 items-center gap-2 md:flex">
+            <Select
+              value={brandFilter}
+              onChange={setBrandFilter}
+              size="small"
+              className="w-[128px] xl:w-[136px]"
+              style={{ height: 32 }}
+              options={brandSelectOptions}
+              popupMatchSelectWidth={168}
+            />
+          </div>
+
+          {/* 手机端折叠扩展筛选与批量操作区 */}
+          <AnimatePresence initial={false}>
+            {mobileFilterOpen && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden md:hidden"
+              >
+                <div className="space-y-2.5 border-t border-[#EDF2F7] pt-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="shrink-0 text-[11px] font-medium text-slate-500">原厂品牌</span>
+                    <Select
+                      value={brandFilter}
+                      onChange={setBrandFilter}
+                      size="small"
+                      className="flex-1"
+                      style={{ height: 34 }}
+                      options={brandSelectOptions}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileFilterOpen(false);
+                        setImportOpen(true);
+                      }}
+                      className="oa-btn-ghost h-9 text-xs"
+                    >
+                      <Upload className="h-3.5 w-3.5 text-[#2356D8]" />
+                      批量导入
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileFilterOpen(false);
+                        setQrOpen(true);
+                      }}
+                      className="oa-btn-ghost h-9 text-xs"
+                    >
+                      <QrCode className="h-3.5 w-3.5 text-slate-600" />
+                      打印二维码
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileFilterOpen(false);
+                        if (remote) pushToast('请在客户档案办理交接', 'warning');
+                        else setOwnerModalOpen(true);
+                      }}
+                      className="oa-btn-ghost h-9 text-xs"
+                    >
+                      <UserCog className="h-3.5 w-3.5 text-slate-600" />
+                      移交负责人
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileFilterOpen(false);
+                        handleExport();
+                      }}
+                      className={`oa-btn-ghost h-9 text-xs ${!canExport ? 'opacity-50' : ''}`}
+                    >
+                      <Download className="h-3.5 w-3.5 text-[#0F8A5F]" />
+                      导出台账
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div ref={moreRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setMoreOpen((v) => !v)}
-              className={`oa-btn-ghost h-8 px-2.5 text-xs ${
-                moreOpen ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]' : ''
-              }`}
-            >
-              <MoreHorizontal className="h-3.5 w-3.5" />
-              <span>更多操作</span>
-            </button>
-            <AnimatePresence>
-              {moreOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: -4, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                  transition={{ duration: 0.14 }}
-                  className="absolute right-0 top-full z-30 mt-1.5 w-40 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-[0_10px_28px_rgba(15,23,42,0.12)]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      setImportOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-slate-900"
-                  >
-                    <Upload className="h-3.5 w-3.5 text-slate-500" />
-                    批量导入
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      setQrOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-slate-900"
-                  >
-                    <QrCode className="h-3.5 w-3.5 text-slate-500" />
-                    打印二维码
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      if (remote) pushToast('请在客户档案办理交接', 'warning');
-                      else setOwnerModalOpen(true);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-slate-900"
-                  >
-                    <UserCog className="h-3.5 w-3.5 text-slate-500" />
-                    移交负责人
-                  </button>
-                  <div className="my-1 h-px bg-[#EDF2F7]" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      handleExport();
-                    }}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition hover:bg-[#F3F6FA] ${
-                      canExport ? 'text-slate-700 hover:text-slate-900' : 'text-slate-400'
-                    }`}
-                  >
-                    <Download className="h-3.5 w-3.5 text-slate-500" />
-                    导出台账
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
+        {/* 平板端第二行（状态 tabs + 动作）与桌面端右侧动作 */}
+        <div className="hidden items-center justify-between gap-2 md:flex xl:shrink-0">
+          <div className="xl:hidden">
+            <SegmentedTabs
+              layoutId="asset-warranty-status-tabs-md"
+              value={statusFilter}
+              onChange={(v) => setStatusFilter(v as '全部' | AssetWarrantyStatus)}
+              className="!flex-nowrap [&>button]:!px-2.5"
+              options={[
+                { value: '全部', label: '全部', count: statusTabSummary.totalItems },
+                { value: '在使用', label: '在保', count: statusTabSummary.activeCount },
+                { value: '即将过保', label: '90天临期', count: statusTabSummary.expiringCount },
+                { value: '已过保', label: '已过保', count: statusTabSummary.expiredCount },
+              ]}
+            />
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setProductName('');
-              setSpec('');
-              setSnCode('');
-              setGatewayId('');
-              setRemark('');
-              setContractName('');
-              if (remote) setContractCode('');
-              setCreateOpen(true);
-            }}
-            className="oa-btn-brand h-8 px-3 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            新增资产
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <div ref={moreRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMoreOpen((v) => !v)}
+                className={`oa-btn-ghost h-8 px-2.5 text-xs ${
+                  moreOpen ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]' : ''
+                }`}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+                <span>更多操作</span>
+              </button>
+              <AnimatePresence>
+                {moreOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                    transition={{ duration: 0.14 }}
+                    className="absolute right-0 top-full z-30 mt-1.5 w-40 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-[0_10px_28px_rgba(15,23,42,0.12)]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        setImportOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-[#F0F7FF] hover:text-[#1D4ED8]"
+                    >
+                      <DuoImportCloudIcon className="h-4 w-4 shrink-0" />
+                      批量导入
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        setQrOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-slate-900"
+                    >
+                      <QrCode className="h-3.5 w-3.5 text-slate-500" />
+                      打印二维码
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        if (remote) pushToast('请在客户档案办理交接', 'warning');
+                        else setOwnerModalOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-slate-900"
+                    >
+                      <UserCog className="h-3.5 w-3.5 text-slate-500" />
+                      移交负责人
+                    </button>
+                    <div className="my-1 h-px bg-[#EDF2F7]" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        handleExport();
+                      }}
+                      className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition hover:bg-[#F0FDF9] ${
+                        canExport ? 'text-slate-700 hover:text-[#047857]' : 'text-slate-400'
+                      }`}
+                    >
+                      <DuoExportDocIcon className="h-4 w-4 shrink-0" />
+                      导出台账
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setProductName('');
+                setSpec('');
+                setSnCode('');
+                setGatewayId('');
+                setRemark('');
+                setContractName('');
+                if (remote) setContractCode('');
+                setCreateOpen(true);
+              }}
+              className="oa-btn-brand h-8 px-3 text-xs whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新增资产
+            </button>
+          </div>
         </div>
       </FilterToolbar>
 
-      {/* 核心指标带（与当前筛选结果及下方维保健康分布条 100% 实时同源） */}
-      <MetricBand cols={4}>
+      {/* 核心指标带（手机紧凑 2 列，平板与桌面 4 列一行） */}
+      <MetricBand
+        cols={4}
+        className="!px-3 sm:!px-4 lg:!px-6 [&>div>div]:!grid-cols-2 md:[&>div>div]:!grid-cols-4 [&>div>div>*]:min-w-0 max-md:[&>div>div>div]:!px-3 max-md:[&>div>div>div]:!py-2.5 md:max-lg:[&>div>div>div]:!px-3 md:max-lg:[&>div>div>div]:!py-2.5"
+      >
         <MetricTile
           label={brandFilter !== '全部' ? `${brandFilter} 在档资产` : '在档资产'}
           value={activeSummary.totalItems}
-          unit={`共 ${activeSummary.totalDevices} 台`}
+          unit="项"
+          subLabel={`共 ${activeSummary.totalDevices} 台设备`}
           icon={<HardDrive className="h-3.5 w-3.5" />}
           tone="brand"
           onClick={() => setStatusFilter('全部')}
@@ -741,27 +882,33 @@ const AssetLedger: React.FC = () => {
           label="在保运行"
           value={activeSummary.activeCount}
           unit="项"
+          subLabel={`占比 ${activeSummary.totalItems ? Math.round((activeSummary.activeCount / activeSummary.totalItems) * 100) : 0}%`}
           icon={<ShieldCheck className="h-3.5 w-3.5" />}
           tone="emerald"
-          highlight={statusFilter === '在使用'}
+          active={statusFilter === '在使用'}
           onClick={() => setStatusFilter((prev) => (prev === '在使用' ? '全部' : '在使用'))}
         />
         <MetricTile
           label="90天临期"
           value={activeSummary.expiringCount}
-          unit="项待续费"
+          unit="项"
+          badge={activeSummary.expiringCount > 0 && width >= 1280 ? '待续费' : undefined}
+          subLabel={activeSummary.expiringCount > 0 ? '90天内到期' : '暂无临期'}
           icon={<Clock className="h-3.5 w-3.5" />}
           tone="amber"
-          highlight={statusFilter === '即将过保' || activeSummary.expiringCount > 0}
+          highlight={activeSummary.expiringCount > 0}
+          active={statusFilter === '即将过保'}
           onClick={() => setStatusFilter((prev) => (prev === '即将过保' ? '全部' : '即将过保'))}
         />
         <MetricTile
           label="已过保"
           value={activeSummary.expiredCount}
           unit="项"
+          subLabel={activeSummary.expiredCount > 0 ? '已超维保期' : '无过保资产'}
           icon={<AlertTriangle className="h-3.5 w-3.5" />}
           tone="rose"
-          highlight={statusFilter === '已过保'}
+          highlight={activeSummary.expiredCount > 0}
+          active={statusFilter === '已过保'}
           onClick={() => setStatusFilter((prev) => (prev === '已过保' ? '全部' : '已过保'))}
         />
       </MetricBand>
@@ -784,6 +931,10 @@ const AssetLedger: React.FC = () => {
           setStatusFilter('全部');
           setHighlightedAssetId(null);
           setFocusCustomerName(null);
+        }}
+        onRenewAsset={(asset) => {
+          pushToast(`正在前往续费看板定位「${asset.customerName}」`, 'info');
+          navigate(`/application/operation/renewProjectManage?q=${encodeURIComponent(asset.customerName)}`);
         }}
       />
 
@@ -816,7 +967,7 @@ const AssetLedger: React.FC = () => {
               options={customerNameOptions}
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">关联合同编号</label>
               <input
@@ -836,7 +987,7 @@ const AssetLedger: React.FC = () => {
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">原厂品牌</label>
               <Select
@@ -860,7 +1011,7 @@ const AssetLedger: React.FC = () => {
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">产品名称 *</label>
               <input
@@ -880,7 +1031,7 @@ const AssetLedger: React.FC = () => {
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">设备 SN 码 *</label>
               <input
@@ -900,7 +1051,7 @@ const AssetLedger: React.FC = () => {
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">维保开始日期</label>
               <input

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Clock, Flame, GitPullRequestArrow, RotateCcw, Sparkles } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ArrowUpRight, Flame, GitPullRequestArrow, RotateCcw } from 'lucide-react';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
 import { BRAND_CONFIG } from '@/config/brand';
 import { getLeafChipStyle } from '@/config/navIcons';
@@ -11,8 +12,12 @@ import {
   FilterPillGroup,
   FilterToolbar,
   PageShell,
+  PageSkeleton,
   SearchPillInput,
 } from '@/components/ui/StripeKit';
+import { DuoMiniClockIcon } from '@/components/common/ArtisanIcons';
+
+const WF_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 const DOMAIN_ORDER = [
   '协同办公',
@@ -195,149 +200,274 @@ export const StartWorkflowPage: React.FC = () => {
   if (API_MODE === 'remote' && !remoteTemplates) {
     return (
       <PageShell>
-        <EmptyState
-          title={failed ? '流程加载失败' : '加载中…'}
-          action={failed && (
-            <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
-              重试
-            </button>
-          )}
-        />
+        {failed ? (
+          <EmptyState
+            icon={<GitPullRequestArrow className="h-5 w-5" />}
+            title="流程加载失败"
+            action={
+              <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
+                重试
+              </button>
+            }
+          />
+        ) : (
+          <PageSkeleton variant="cards" />
+        )}
       </PageShell>
     );
   }
 
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="no-scrollbar max-w-full overflow-x-auto">
+      {/* 黄金双行工具条：手机端顶行直达搜索 + 二行带柔边淡出横滑锚点；平板分类全显零裁切；桌面单行 */}
+      <FilterToolbar className="space-y-2 xl:space-y-0">
+        {/* 手机端双行黄金法则 */}
+        <div className="flex flex-col gap-2 md:hidden">
+          <div className="flex items-center gap-2">
+            <SearchPillInput
+              value={query}
+              onChange={setQuery}
+              placeholder="搜索流程名称或拼音"
+              widthClass="w-full h-9"
+              className="min-w-0 flex-1"
+            />
+            <span className="inline-flex h-9 shrink-0 items-center rounded-[9px] border border-[#DCE4F0] bg-[#F8FAFC] px-2.5 text-xs font-semibold tabular-nums text-slate-600">
+              {filtered.length} 项
+            </span>
+          </div>
+          <div className="relative -mx-1">
+            <div className="no-scrollbar overflow-x-auto px-1 pr-7">
+              <FilterPillGroup
+                layoutId="start-wf-cat-mobile"
+                value={activeCat}
+                onChange={setActiveCat}
+                className="!flex-nowrap w-max py-0.5"
+                options={['全部', ...orderedCategories].map((cat) => ({
+                  value: cat,
+                  label: cat,
+                  count: categoryCounts[cat] || 0,
+                }))}
+              />
+            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white via-white/80 to-transparent"
+            />
+          </div>
+        </div>
+
+        {/* 平板与桌面端：分类胶囊与搜索框同层自然换排，768/1024 搜索框紧贴末行右侧绝不孤立第三行，1440 单行 */}
+        <div className="hidden flex-wrap items-center gap-1.5 md:flex">
           <FilterPillGroup
             layoutId="start-wf-cat"
             value={activeCat}
             onChange={setActiveCat}
+            className="!contents"
             options={['全部', ...orderedCategories].map((cat) => ({
               value: cat,
               label: cat,
               count: categoryCounts[cat] || 0,
             }))}
           />
-        </div>
-        <div className="flex items-center gap-2">
-          <SearchPillInput
-            value={query}
-            onChange={setQuery}
-            placeholder="搜索流程名称或拼音（如 xsht、fybx）"
-            widthClass="w-72 sm:w-80"
-          />
+          <div className="ml-auto shrink-0 pl-2">
+            <SearchPillInput
+              value={query}
+              onChange={setQuery}
+              placeholder="搜索流程名称或拼音"
+              widthClass="w-56 lg:w-64 xl:w-72"
+            />
+          </div>
         </div>
       </FilterToolbar>
 
-      <div className="space-y-6 p-4 lg:p-6">
-        {/* 高频常用置顶区 */}
-        {!query.trim() && activeCat === '全部' && frequentTemplates.length > 0 && (
-          <section className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-            <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                <span className="flex h-5 w-5 items-center justify-center rounded-md bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200/70">
-                  <Flame className="h-3.5 w-3.5" />
-                </span>
-                高频常用
-              </div>
-              <span className="text-[11px] tabular-nums text-slate-400">
-                {orderedCategories.length} 个业务域 · {officialTemplates.length} 条流程
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {frequentTemplates.map((tpl) => (
-                <button
-                  key={tpl.id || tpl.code}
-                  type="button"
-                  onClick={() => openStartWorkflow(tpl)}
-                  className="group inline-flex items-center gap-1.5 rounded-full border border-[#DCE3EE] bg-[#F8FAFC] px-3.5 py-1.5 text-xs font-medium text-slate-800 transition hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
-                >
-                  <Sparkles className="h-3 w-3 text-[#2356D8]" />
-                  <span>{tpl.name}</span>
-                  <ArrowUpRight className="h-3 w-3 text-slate-400 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#2356D8]" />
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* 空搜索结果态 */}
-        {grouped.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-[#E2E8F0] bg-white py-14 text-center">
-            <p className="text-sm font-medium text-slate-700">未找到匹配的流程模板</p>
-            <button
-              type="button"
-              onClick={() => {
-                setQuery('');
-                setActiveCat('全部');
-              }}
-              className="oa-btn-ghost mt-3 h-8 text-xs"
+      <div className="space-y-5 p-3 sm:p-4 lg:space-y-6 lg:p-6">
+        {/* 高频常用置顶区（手机端单行横滑带柔边淡出，大屏自动换排） */}
+        <AnimatePresence initial={false}>
+          {!query.trim() && activeCat === '全部' && frequentTemplates.length > 0 && (
+            <motion.section
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.22, ease: WF_EASE }}
+              className="overflow-hidden"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              重置筛选
-            </button>
-          </div>
-        ) : (
-          /* 8 大业务域清晰分组目录 */
-          grouped.map(([domainTitle, list]) => (
-            <section key={domainTitle}>
-              <div className="mb-3 flex items-center gap-2">
-                <h2 className="text-[13.5px] font-semibold text-slate-900">{domainTitle}</h2>
-                <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/70">
-                  {list.length}
-                </span>
+              <div className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_4px_14px_-6px_rgba(15,23,42,0.05),inset_0_1px_0_#FFFFFF] sm:p-4">
+                <div className="mb-2.5 flex items-center justify-between gap-2 sm:mb-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                    <span className="flex h-[22px] w-[22px] items-center justify-center rounded-[7px] border border-[#FBC882] bg-gradient-to-br from-[#FFFDF5] to-[#FEF3C7] text-[#B45309] shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(217,119,6,0.12)]">
+                      <Flame className="h-3.5 w-3.5" />
+                    </span>
+                    高频常用
+                  </div>
+                  <span className="text-[11px] tabular-nums text-slate-400">
+                    {orderedCategories.length} 个业务域 · {officialTemplates.length} 条流程
+                  </span>
+                </div>
+                <div className="relative -mx-1 sm:mx-0">
+                  <div className="no-scrollbar flex flex-nowrap gap-2 overflow-x-auto px-1 pb-0.5 pr-8 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 sm:pr-0">
+                    {frequentTemplates.map((tpl) => (
+                      <button
+                        key={tpl.id || tpl.code}
+                        type="button"
+                        onClick={() => openStartWorkflow(tpl)}
+                        className="oa-btn-ghost group min-h-[36px] shrink-0 px-3 text-xs !font-medium text-slate-700 hover:!border-[#93B4FD] hover:!text-[#1D4ED8] sm:h-8 sm:min-h-0"
+                      >
+                        <Flame className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                        <span>{tpl.name}</span>
+                        <ArrowUpRight className="h-3 w-3 text-slate-400 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#1D4ED8]" />
+                      </button>
+                    ))}
+                  </div>
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-white via-white/85 to-transparent sm:hidden"
+                  />
+                </div>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {list.map((tpl) => (
+            </motion.section>
+          )}
+        </AnimatePresence>
+
+        {/* 空搜索结果态 / 8 大业务域清晰分组目录 */}
+        <AnimatePresence mode="wait">
+          {grouped.length === 0 ? (
+            <motion.div
+              key="wf-empty"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: WF_EASE }}
+              className="rounded-xl border border-[#DCE4F0] bg-white shadow-xs"
+            >
+              <EmptyState
+                icon={<GitPullRequestArrow className="h-5 w-5" />}
+                title="未找到匹配的流程模板"
+                action={
                   <button
-                    key={tpl.id || tpl.code}
                     type="button"
-                    onClick={() => openStartWorkflow(tpl)}
-                    className="group flex flex-col justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white p-4 text-left shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#9BB8FD] hover:shadow-[0_4px_14px_rgba(35,86,216,0.08)]"
+                    onClick={() => {
+                      setQuery('');
+                      setActiveCat('全部');
+                    }}
+                    className="oa-btn-ghost min-h-[36px] text-xs sm:h-8 sm:min-h-0"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex min-w-0 items-start gap-3">
-                        <span
-                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] transition-colors group-hover:bg-[#2356D8] group-hover:text-white ${getLeafChipStyle(
-                            tpl.code
-                          )}`}
-                        >
-                          <GitPullRequestArrow className="h-4 w-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-[13px] font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                              {tpl.name}
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    重置筛选
+                  </button>
+                }
+              />
+            </motion.div>
+          ) : (
+            <motion.div
+              key={`wf-grid-${activeCat}-${query.trim() ? 'search' : 'browse'}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: WF_EASE }}
+              className="space-y-5 lg:space-y-6"
+            >
+              {grouped.map(([domainTitle, list], grpIdx) => (
+                <section key={domainTitle}>
+                  <div className="mb-2.5 flex items-center gap-2 sm:mb-3">
+                    <h2 className="text-[13.5px] font-semibold text-slate-900">{domainTitle}</h2>
+                    <span className="oa-gb oa-gb-sky !h-[20px] !px-2 !text-[10.5px] tabular-nums">
+                      {list.length}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-3">
+                    {list.map((tpl, cardIdx) => (
+                      <motion.button
+                        key={tpl.id || tpl.code}
+                        type="button"
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          duration: 0.22,
+                          delay: Math.min(grpIdx * 0.04 + cardIdx * 0.025, 0.28),
+                          ease: WF_EASE,
+                        }}
+                        whileTap={{ scale: 0.985 }}
+                        onClick={() => openStartWorkflow(tpl)}
+                        className="group relative flex flex-col justify-between gap-2 rounded-[12px] border border-[#DCE4F0] bg-gradient-to-b from-white to-[#FCFDFE] p-2.5 text-left shadow-[0_1px_3px_rgba(15,23,42,0.04),inset_0_1px_0_#FFFFFF] transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-[2px] hover:border-[#93B4FD] hover:shadow-[0_10px_24px_-8px_rgba(37,99,235,0.18)] sm:gap-3 sm:p-4"
+                      >
+                        {/* 手机端：顶部微图标芯片 + 右上角高频/子分类角标 + 清晰模板名 */}
+                        <div className="flex flex-col gap-1.5 sm:hidden">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span
+                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] transition-all group-hover:bg-gradient-to-br group-hover:from-[#0EA5E9] group-hover:via-[#2563EB] group-hover:to-[#4F46E5] group-hover:text-white ${getLeafChipStyle(
+                                tpl.code
+                              )}`}
+                            >
+                              <GitPullRequestArrow className="h-3.5 w-3.5" />
                             </span>
-                            {tpl.subCategory && (
-                              <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                            {tpl.frequent ? (
+                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[#FBC882] bg-[#FFFBEB] px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309]">
+                                <Flame className="h-2.5 w-2.5" />
+                                高频
+                              </span>
+                            ) : tpl.subCategory ? (
+                              <span className="shrink-0 truncate rounded-[5px] border border-[#DCE3EE] bg-[#F4F7FB] px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
                                 {tpl.subCategory}
                               </span>
-                            )}
+                            ) : null}
                           </div>
-                          <p className="mt-1 line-clamp-1 text-xs text-slate-500">{tpl.description}</p>
+                          <div className="line-clamp-2 text-[13px] font-semibold leading-snug text-slate-900 group-hover:text-[#1D4ED8]">
+                            {tpl.name}
+                          </div>
                         </div>
-                      </div>
-                      <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#2356D8]" />
-                    </div>
-                    <div className="flex items-center justify-between border-t border-[#F1F5F9] pt-2.5 text-[11px] text-slate-400">
-                      <span className="inline-flex items-center gap-1 tabular-nums">
-                        <Clock className="h-3 w-3 text-slate-400" />
-                        平均 {tpl.avgDays || '1.0天'}
-                      </span>
-                      <span className="font-medium text-slate-400 transition group-hover:text-[#2356D8]">
-                        发起
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
-          ))
-        )}
+
+                        {/* 平板与桌面端：横向图标 + 模板名 + 一行说明 */}
+                        <div className="hidden items-start justify-between gap-3 sm:flex">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <span
+                              className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[8.5px] shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] transition-all duration-200 group-hover:scale-105 group-hover:bg-gradient-to-br group-hover:from-[#0EA5E9] group-hover:via-[#2563EB] group-hover:to-[#4F46E5] group-hover:text-white group-hover:shadow-[0_4px_10px_rgba(37,99,235,0.34)] ${getLeafChipStyle(
+                                tpl.code
+                              )}`}
+                            >
+                              <GitPullRequestArrow className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-[13px] font-semibold text-slate-900 group-hover:text-[#1D4ED8]">
+                                  {tpl.name}
+                                </span>
+                                {tpl.frequent && (
+                                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-[5px] border border-[#FBC882] bg-[#FFFBEB] px-1.5 py-[1.5px] text-[10px] font-semibold text-[#B45309]">
+                                    <Flame className="h-2.5 w-2.5" />
+                                    高频
+                                  </span>
+                                )}
+                                {tpl.subCategory && (
+                                  <span className="shrink-0 rounded-[5px] border border-[#DCE3EE] bg-[#F4F7FB] px-1.5 py-[1.5px] text-[10px] font-medium text-slate-500">
+                                    {tpl.subCategory}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 line-clamp-1 text-xs text-slate-500">{tpl.description}</p>
+                            </div>
+                          </div>
+                          <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#1D4ED8]" />
+                        </div>
+
+                        <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-2 text-[10.5px] text-slate-400 sm:pt-2.5 sm:text-[11px]">
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <DuoMiniClockIcon className="h-3 w-3" />
+                            <span className="sm:hidden">{tpl.avgDays || '1.0天'}</span>
+                            <span className="hidden sm:inline">平均 {tpl.avgDays || '1.0天'}</span>
+                          </span>
+                          <span className="rounded-[5.5px] px-1.5 py-0.5 font-semibold text-slate-400 transition group-hover:bg-[#EEF3FF] group-hover:text-[#1D4ED8]">
+                            <span className="sm:hidden">发起</span>
+                            <span className="hidden sm:inline">立即发起</span>
+                          </span>
+                        </div>
+                      </motion.button>
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </PageShell>
   );

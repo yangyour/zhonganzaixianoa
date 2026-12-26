@@ -1,7 +1,8 @@
 import React, { useId, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
-import { Award } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Award, ChevronDown } from 'lucide-react';
 import { AvatarChip } from '@/components/ui/StripeKit';
+import { useViewport } from '@/hooks/useViewport';
 import type { AnnualGrowthRecord, HrPayrollSlip, HrPerformanceGrade } from '@/types/hr';
 import type { EmployeeTalentRoiRow } from '@/utils/hrAiEngine';
 
@@ -40,11 +41,15 @@ export const TalentRoiQuadrantChart: React.FC<{
   onSelectEmployee: (empId: string) => void;
 }> = ({ rows, activeQuadrant, onSelectEmployee }) => {
   const uid = useId().replace(/:/g, '');
+  const { isMobile } = useViewport();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [tappedId, setTappedId] = useState<string | null>(null);
 
-  const W = 880;
-  const H = 282;
-  const pad = { left: 58, right: 24, top: 20, bottom: 38 };
+  const W = isMobile ? 344 : 880;
+  const H = isMobile ? 268 : 290;
+  const pad = isMobile
+    ? { left: 42, right: 18, top: 18, bottom: 40 }
+    : { left: 62, right: 48, top: 20, bottom: 44 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
@@ -59,13 +64,13 @@ export const TalentRoiQuadrantChart: React.FC<{
     return {
       minX: Math.max(0, Math.floor(Math.min(...xs) * 0.7)),
       maxX: Math.ceil(Math.max(...xs) * 1.15),
-      minY: Math.max(0, Math.floor(Math.min(...ys) * 0.45)),
+      minY: Math.max(0, Math.floor(Math.min(...ys) * (isMobile ? 0.12 : 0.45))),
       maxY: Math.ceil(Math.max(...ys) * 1.16),
       avgX: aX,
       avgY: aY,
       avgRoi: Number((aY / Math.max(1, aX)).toFixed(1)),
     };
-  }, [rows]);
+  }, [rows, isMobile]);
 
   const toX = (v: number) =>
     pad.left + ((v - minX) / Math.max(1, maxX - minX)) * plotW;
@@ -87,7 +92,9 @@ export const TalentRoiQuadrantChart: React.FC<{
 
   const positionedNodes = useMemo(() => {
     const nodes = rows.map((r) => {
-      const radius = Math.max(11, Math.min(18, 7.5 + r.roiMultiple * 1.05));
+      const radius = isMobile
+        ? Math.max(9.5, Math.min(13.5, 6.8 + r.roiMultiple * 0.68))
+        : Math.max(11, Math.min(18, 7.5 + r.roiMultiple * 1.05));
       return {
         row: r,
         radius,
@@ -96,7 +103,12 @@ export const TalentRoiQuadrantChart: React.FC<{
       };
     });
 
-    for (let iter = 0; iter < 7; iter++) {
+    const minPadX = isMobile ? 8 : 12;
+    const minPadYTop = isMobile ? 22 : 26;
+    const minPadYBot = isMobile ? 32 : 26;
+    const gapBetween = isMobile ? 10 : 16;
+
+    for (let iter = 0; iter < 8; iter++) {
       for (let i = 0; i < nodes.length; i++) {
         for (let j = i + 1; j < nodes.length; j++) {
           const a = nodes[i];
@@ -104,73 +116,144 @@ export const TalentRoiQuadrantChart: React.FC<{
           const dx = b.cx - a.cx;
           const dy = b.cy - a.cy;
           const dist = Math.hypot(dx, dy) || 0.1;
-          const minDist = a.radius + b.radius + 16;
+          const minDist = a.radius + b.radius + gapBetween;
           if (dist < minDist) {
             const push = (minDist - dist) / 2;
             const ux = dx / dist;
             const uy = dy / dist;
             a.cx = Math.max(
-              pad.left + a.radius + 12,
-              Math.min(pad.left + plotW - a.radius - 12, a.cx - ux * push)
+              pad.left + a.radius + minPadX,
+              Math.min(pad.left + plotW - a.radius - minPadX, a.cx - ux * push)
             );
             a.cy = Math.max(
-              pad.top + a.radius + 26,
-              Math.min(pad.top + plotH - a.radius - 26, a.cy - uy * push)
+              pad.top + a.radius + minPadYTop,
+              Math.min(pad.top + plotH - a.radius - minPadYBot, a.cy - uy * push)
             );
             b.cx = Math.max(
-              pad.left + b.radius + 12,
-              Math.min(pad.left + plotW - b.radius - 12, b.cx + ux * push)
+              pad.left + b.radius + minPadX,
+              Math.min(pad.left + plotW - b.radius - minPadX, b.cx + ux * push)
             );
             b.cy = Math.max(
-              pad.top + b.radius + 26,
-              Math.min(pad.top + plotH - b.radius - 26, b.cy + uy * push)
+              pad.top + b.radius + minPadYTop,
+              Math.min(pad.top + plotH - b.radius - minPadYBot, b.cy + uy * push)
             );
           }
         }
       }
     }
 
-    return nodes.map((n, i) => {
-      const nearCrosshairY = Math.abs(n.cy - midY) < 13;
-      const rightEdge = n.cx > pad.left + plotW - 82;
-      const hasRightNeighbor = nodes.some(
-        (o, oi) =>
-          oi !== i && o.cx > n.cx && o.cx - n.cx < 72 && Math.abs(o.cy - n.cy) < 18
-      );
-      let lblX = n.cx + n.radius + 6;
-      let lblY = nearCrosshairY ? (n.cy < midY ? n.cy - 4 : n.cy + 10) : n.cy + 3.5;
-      let anchor: 'start' | 'end' | 'middle' = 'start';
+    const lblGap = isMobile ? 4 : 6;
+    const charW = isMobile ? 9.8 : 11.4;
+    const lblH = isMobile ? 11.5 : 13.5;
 
-      if (rightEdge || hasRightNeighbor) {
-        const hasLeftNeighbor = nodes.some(
-          (o, oi) =>
-            oi !== i && o.cx < n.cx && n.cx - o.cx < 72 && Math.abs(o.cy - n.cy) < 18
-        );
-        if (!hasLeftNeighbor && n.cx > pad.left + 72) {
-          lblX = n.cx - n.radius - 6;
-          anchor = 'end';
-        } else {
-          lblX = n.cx;
-          lblY = n.cy - n.radius - 6;
-          anchor = 'middle';
+    type Box = { x1: number; y1: number; x2: number; y2: number };
+    const pillW = isMobile ? 62 : 128;
+    const pillH = isMobile ? 18 : 21;
+    const pillBoxes: Box[] = [
+      { x1: pad.left + 4, y1: pad.top + 4, x2: pad.left + 6 + pillW, y2: pad.top + 6 + pillH },
+      { x1: pad.left + plotW - (isMobile ? 68 : 94), y1: pad.top + 4, x2: pad.left + plotW - 4, y2: pad.top + 6 + pillH },
+      { x1: pad.left + 4, y1: pad.top + plotH - (isMobile ? 24 : 29), x2: pad.left + 6 + (isMobile ? 62 : 84), y2: pad.top + plotH - 4 },
+      { x1: pad.left + plotW - (isMobile ? 68 : 94), y1: pad.top + plotH - (isMobile ? 24 : 29), x2: pad.left + plotW - 4, y2: pad.top + plotH - 4 },
+    ];
+
+    const boxesOverlap = (a: Box, b: Box, margin = 2) =>
+      a.x1 - margin < b.x2 && a.x2 + margin > b.x1 && a.y1 - margin < b.y2 && a.y2 + margin > b.y1;
+
+    const circleHitsBox = (cx: number, cy: number, r: number, b: Box) => {
+      const closestX = Math.max(b.x1, Math.min(cx, b.x2));
+      const closestY = Math.max(b.y1, Math.min(cy, b.y2));
+      const dx = cx - closestX;
+      const dy = cy - closestY;
+      return dx * dx + dy * dy < r * r;
+    };
+
+    const placedBoxes: Box[] = [];
+    const results: (typeof nodes[number] & { lblX: number; lblY: number; anchor: 'start' | 'end' | 'middle' })[] = new Array(nodes.length);
+    const placementOrder = nodes
+      .map((n, idx) => ({ idx, cx: n.cx }))
+      .sort((a, b) => a.cx - b.cx);
+
+    for (const { idx } of placementOrder) {
+      const n = nodes[idx];
+      const w = n.row.name.length * charW + 4;
+      const r = n.radius;
+      const candidates: { lblX: number; lblY: number; anchor: 'start' | 'end' | 'middle'; pref: number }[] = isMobile
+        ? [
+            { lblX: n.cx, lblY: n.cy - r - 4, anchor: 'middle', pref: 0 },
+            { lblX: n.cx + r + lblGap, lblY: n.cy + 3.5, anchor: 'start', pref: 1 },
+            { lblX: n.cx, lblY: n.cy + r + lblH - 1, anchor: 'middle', pref: 2 },
+            { lblX: n.cx - r - lblGap, lblY: n.cy + 3.5, anchor: 'end', pref: 3 },
+            { lblX: n.cx + r * 0.7 + 2, lblY: n.cy - r - 3, anchor: 'start', pref: 4 },
+            { lblX: n.cx - r * 0.7 - 2, lblY: n.cy - r - 3, anchor: 'end', pref: 5 },
+            { lblX: n.cx + r * 0.7 + 2, lblY: n.cy + r + lblH - 1, anchor: 'start', pref: 6 },
+            { lblX: n.cx - r * 0.7 - 2, lblY: n.cy + r + lblH - 1, anchor: 'end', pref: 7 },
+          ]
+        : [
+            { lblX: n.cx + r + lblGap, lblY: n.cy + 3.5, anchor: 'start', pref: 0 },
+            { lblX: n.cx - r - lblGap, lblY: n.cy + 3.5, anchor: 'end', pref: 1 },
+            { lblX: n.cx, lblY: n.cy - r - 5, anchor: 'middle', pref: 2 },
+            { lblX: n.cx, lblY: n.cy + r + lblH, anchor: 'middle', pref: 3 },
+            { lblX: n.cx + r * 0.7 + 2, lblY: n.cy - r - 4, anchor: 'start', pref: 4 },
+            { lblX: n.cx - r * 0.7 - 2, lblY: n.cy - r - 4, anchor: 'end', pref: 5 },
+            { lblX: n.cx + r * 0.7 + 2, lblY: n.cy + r + lblH, anchor: 'start', pref: 6 },
+            { lblX: n.cx - r * 0.7 - 2, lblY: n.cy + r + lblH, anchor: 'end', pref: 7 },
+          ];
+
+      let best = candidates[0];
+      let bestScore = Infinity;
+      let bestBox: Box = { x1: 0, y1: 0, x2: 0, y2: 0 };
+
+      for (const c of candidates) {
+        const x1 = c.anchor === 'start' ? c.lblX : c.anchor === 'end' ? c.lblX - w : c.lblX - w / 2;
+        const x2 = x1 + w;
+        const y2 = c.lblY + 2;
+        const y1 = y2 - lblH;
+        const box: Box = { x1, y1, x2, y2 };
+
+        let score = c.pref;
+        if (x1 < pad.left + 2 || x2 > pad.left + plotW - 2 || y1 < pad.top + 2 || y2 > pad.top + plotH - 2) {
+          score += 1000;
+        }
+        for (const pb of placedBoxes) {
+          if (boxesOverlap(box, pb, 2.5)) score += 320;
+        }
+        for (const o of nodes) {
+          if (circleHitsBox(o.cx, o.cy, o.radius + 2.5, box)) score += 220;
+        }
+        for (const pill of pillBoxes) {
+          if (boxesOverlap(box, pill, 2)) score += 500;
+        }
+        if (box.y1 < midY && box.y2 > midY) {
+          score += 18;
+        }
+
+        if (score < bestScore) {
+          bestScore = score;
+          best = c;
+          bestBox = box;
         }
       }
-      return { ...n, lblX, lblY, anchor };
-    });
-  }, [rows, minX, maxX, minY, maxY, midY, pad.left, pad.top, plotW, plotH]);
 
-  const hoveredRow = rows.find((r) => r.empId === hoveredId) || null;
+      placedBoxes.push(bestBox);
+      results[idx] = { ...n, lblX: best.lblX, lblY: best.lblY, anchor: best.anchor };
+    }
+
+    return results;
+  }, [rows, minX, maxX, minY, maxY, midY, pad.left, pad.top, plotW, plotH, isMobile]);
+
+  const activeFocusId = hoveredId ?? tappedId;
+  const hoveredRow = rows.find((r) => r.empId === activeFocusId) || null;
 
   return (
-    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+    <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2 font-semibold text-slate-800">
-          <span>人效四象限分布图（成本 × 产出）</span>
+        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-800">
+          <span>人效四象限分布图</span>
           <span className="rounded-full bg-[#F8FAFC] px-2 py-0.5 font-mono text-[10.5px] font-medium text-slate-500 ring-1 ring-inset ring-[#E2E8F0] tabular-nums">
-            均效斜率 {avgRoi}x · 均值 ¥{avgX.toFixed(1)}万 / ¥{avgY.toFixed(0)}万
+            均效 {avgRoi}x · ¥{avgX.toFixed(1)}万 / ¥{avgY.toFixed(0)}万
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
           {(['高产低薪洼地', '高产领航标杆', '新锐蓄力成长', '高薪低效关注'] as const).map(
             (q) => (
               <span key={q} className="inline-flex items-center gap-1">
@@ -185,12 +268,13 @@ export const TalentRoiQuadrantChart: React.FC<{
         </div>
       </div>
 
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="w-full select-none overflow-visible"
-        role="img"
-        aria-label="组织人效四象限散点图"
-      >
+      <div className="relative">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="w-full select-none"
+          role="img"
+          aria-label="组织人效四象限散点图"
+        >
         <defs>
           {(Object.keys(QUAD_COLOR) as EmployeeTalentRoiRow['quadrant'][]).map((q, qi) => (
             <radialGradient key={q} id={`${uid}-q${qi}`} cx="35%" cy="30%" r="70%">
@@ -277,59 +361,79 @@ export const TalentRoiQuadrantChart: React.FC<{
         />
 
         {/* 磨砂胶囊四象限角标 */}
-        <g transform={`translate(${pad.left + 8}, ${pad.top + 8})`}>
-          <rect width="128" height="19" rx="9.5" fill="#FEF3C7" fillOpacity="0.88" />
-          <text x="64" y="13" textAnchor="middle" className="fill-[#B45309] text-[10px] font-semibold">
-            高产低薪洼地 · 优先激励
+        <g transform={`translate(${pad.left + 6}, ${pad.top + 6})`}>
+          <rect width={isMobile ? 60 : 128} height={isMobile ? 16 : 19} rx="8" fill="#FEF3C7" fillOpacity="0.9" />
+          <text
+            x={isMobile ? 30 : 64}
+            y={isMobile ? 11 : 13}
+            textAnchor="middle"
+            className={`fill-[#B45309] font-semibold ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
+          >
+            {isMobile ? '高产低薪' : '高产低薪洼地 · 优先激励'}
           </text>
         </g>
-        <g transform={`translate(${pad.left + plotW - 92}, ${pad.top + 8})`}>
-          <rect width="84" height="19" rx="9.5" fill="#D1FAE5" fillOpacity="0.88" />
-          <text x="42" y="13" textAnchor="middle" className="fill-[#0F8A5F] text-[10px] font-semibold">
-            高产领航标杆
+        <g transform={`translate(${pad.left + plotW - (isMobile ? 66 : 92)}, ${pad.top + 6})`}>
+          <rect width={isMobile ? 60 : 84} height={isMobile ? 16 : 19} rx="8" fill="#D1FAE5" fillOpacity="0.9" />
+          <text
+            x={isMobile ? 30 : 42}
+            y={isMobile ? 11 : 13}
+            textAnchor="middle"
+            className={`fill-[#0F8A5F] font-semibold ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
+          >
+            {isMobile ? '高产领航' : '高产领航标杆'}
           </text>
         </g>
-        <g transform={`translate(${pad.left + 8}, ${pad.top + plotH - 27})`}>
-          <rect width="82" height="19" rx="9.5" fill="#F1F5F9" fillOpacity="0.92" />
-          <text x="41" y="13" textAnchor="middle" className="fill-slate-500 text-[10px] font-medium">
-            新锐蓄力成长
+        <g transform={`translate(${pad.left + 6}, ${pad.top + plotH - (isMobile ? 22 : 27)})`}>
+          <rect width={isMobile ? 60 : 82} height={isMobile ? 16 : 19} rx="8" fill="#F1F5F9" fillOpacity="0.94" />
+          <text
+            x={isMobile ? 30 : 41}
+            y={isMobile ? 11 : 13}
+            textAnchor="middle"
+            className={`fill-slate-500 font-medium ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
+          >
+            {isMobile ? '新锐成长' : '新锐蓄力成长'}
           </text>
         </g>
-        <g transform={`translate(${pad.left + plotW - 92}, ${pad.top + plotH - 27})`}>
-          <rect width="84" height="19" rx="9.5" fill="#FFE4E6" fillOpacity="0.88" />
-          <text x="42" y="13" textAnchor="middle" className="fill-[#BE123C] text-[10px] font-semibold">
-            效能激活关注
+        <g transform={`translate(${pad.left + plotW - (isMobile ? 66 : 92)}, ${pad.top + plotH - (isMobile ? 22 : 27)})`}>
+          <rect width={isMobile ? 60 : 84} height={isMobile ? 16 : 19} rx="8" fill="#FFE4E6" fillOpacity="0.9" />
+          <text
+            x={isMobile ? 30 : 42}
+            y={isMobile ? 11 : 13}
+            textAnchor="middle"
+            className={`fill-[#BE123C] font-semibold ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
+          >
+            {isMobile ? '效能关注' : '效能激活关注'}
           </text>
         </g>
 
         {/* 坐标轴刻度 */}
-        {[minY, Math.round(avgY), maxY].map((yv) => (
+        {[minY, Math.round(avgY), maxY].map((yv, yi) => (
           <text
             key={yv}
-            x={pad.left - 8}
-            y={toY(yv) + 3.5}
+            x={pad.left - (isMobile ? 6 : 10)}
+            y={yi === 0 ? toY(yv) - 3 : toY(yv) + 3.5}
             textAnchor="end"
-            className="fill-slate-400 font-mono text-[10px]"
+            className={`fill-slate-400 font-mono ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
           >
             {yv}万
           </text>
         ))}
-        {[minX, Math.round(avgX), maxX].map((xv) => (
+        {[minX, Math.round(avgX), maxX].map((xv, xi) => (
           <text
             key={xv}
-            x={toX(xv)}
-            y={pad.top + plotH + 16}
+            x={xi === 0 ? toX(xv) + (isMobile ? 10 : 12) : xi === 2 ? toX(xv) - (isMobile ? 12 : 10) : toX(xv)}
+            y={pad.top + plotH + (isMobile ? 15 : 17)}
             textAnchor="middle"
-            className="fill-slate-400 font-mono text-[10px]"
+            className={`fill-slate-400 font-mono ${isMobile ? 'text-[8.5px]' : 'text-[10px]'}`}
           >
             ¥{xv}万
           </text>
         ))}
         <text
           x={pad.left + plotW / 2}
-          y={H - 4}
+          y={H - 5}
           textAnchor="middle"
-          className="fill-slate-500 text-[10.5px] font-medium"
+          className={`fill-slate-500 font-medium ${isMobile ? 'text-[9.5px]' : 'text-[10.5px]'}`}
         >
           年化人力综合成本（万元） →
         </text>
@@ -339,10 +443,10 @@ export const TalentRoiQuadrantChart: React.FC<{
           const quadKeys = Object.keys(QUAD_COLOR) as EmployeeTalentRoiRow['quadrant'][];
           const qIdx = quadKeys.indexOf(r.quadrant);
           const col = QUAD_COLOR[r.quadrant];
-          const isHovered = hoveredId === r.empId;
+          const isHovered = activeFocusId === r.empId;
           const isDimmed =
             (activeQuadrant !== '全部' && r.quadrant !== activeQuadrant) ||
-            (hoveredId !== null && !isHovered);
+            (activeFocusId !== null && !isHovered);
 
           return (
             <g
@@ -351,7 +455,13 @@ export const TalentRoiQuadrantChart: React.FC<{
               style={{ opacity: isDimmed ? 0.22 : 1 }}
               onMouseEnter={() => setHoveredId(r.empId)}
               onMouseLeave={() => setHoveredId(null)}
-              onClick={() => onSelectEmployee(r.empId)}
+              onClick={() => {
+                if (isMobile) {
+                  setTappedId((prev) => (prev === r.empId ? null : r.empId));
+                } else {
+                  onSelectEmployee(r.empId);
+                }
+              }}
             >
               {isHovered && (
                 <circle cx={cx} cy={cy} r={radius + 7} fill={col.fill} fillOpacity="0.16" />
@@ -368,9 +478,11 @@ export const TalentRoiQuadrantChart: React.FC<{
               />
               <text
                 x={cx}
-                y={cy + 3.5}
+                y={cy + 3}
                 textAnchor="middle"
-                className="pointer-events-none fill-white font-mono text-[9.5px] font-bold"
+                className={`pointer-events-none fill-white font-mono font-bold ${
+                  isMobile ? 'text-[8px]' : 'text-[9.5px]'
+                }`}
               >
                 {r.roiMultiple}x
               </text>
@@ -381,9 +493,9 @@ export const TalentRoiQuadrantChart: React.FC<{
                 paintOrder="stroke"
                 stroke="#FFFFFF"
                 strokeWidth="3.5"
-                className={`pointer-events-none text-[11px] font-semibold ${
-                  isHovered ? 'fill-slate-900' : 'fill-slate-700'
-                }`}
+                className={`pointer-events-none font-semibold ${
+                  isMobile ? 'text-[9.5px]' : 'text-[11px]'
+                } ${isHovered ? 'fill-slate-900' : 'fill-slate-700'}`}
               >
                 {r.name}
               </text>
@@ -391,37 +503,41 @@ export const TalentRoiQuadrantChart: React.FC<{
           );
         })}
       </svg>
-
-      {/* 固定高度底部悬停遥测条 */}
-      <div className="mt-1.5 flex h-8 items-center justify-between gap-3 rounded-lg bg-[#FAFBFD] px-3 text-[11px] ring-1 ring-inset ring-[#EDF2F7]">
-        {hoveredRow ? (
-          <>
-            <div className="flex min-w-0 items-center gap-2">
-              <AvatarChip name={hoveredRow.name} size="sm" />
-              <span className="shrink-0 font-semibold text-slate-900">{hoveredRow.name}</span>
-              <span
-                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
-                  QUAD_COLOR[hoveredRow.quadrant].badge
-                }`}
-              >
-                {hoveredRow.quadrant}
-              </span>
-              <span className="truncate text-slate-500">{hoveredRow.outputNote}</span>
-            </div>
-            <div className="flex shrink-0 items-center gap-2.5 font-mono tabular-nums">
-              <span className="text-slate-500">成本 ¥{hoveredRow.annualCostWan}万</span>
-              <span className="font-semibold text-[#2356D8]">
-                产出 ¥{hoveredRow.attributedOutputWan}万
-              </span>
-              <span className="font-bold text-[#0F8A5F]">{hoveredRow.roiMultiple}x</span>
-            </div>
-          </>
-        ) : (
-          <span className="text-slate-400">
-            悬停气泡查看个人投入产出明细 · 点击气泡直达员工 360° 档案
-          </span>
-        )}
       </div>
+
+      {/* 底部交互遥测条（仅在聚焦成员时展示，消除废话占位） */}
+      {hoveredRow && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2 text-[11px]">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+            <AvatarChip name={hoveredRow.name} size="sm" />
+            <span className="shrink-0 font-semibold text-slate-900">{hoveredRow.name}</span>
+            <span
+              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
+                QUAD_COLOR[hoveredRow.quadrant].badge
+              }`}
+            >
+              {hoveredRow.quadrant}
+            </span>
+            <span className="hidden truncate text-slate-500 sm:inline">{hoveredRow.outputNote}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+            <span className="text-slate-500">成本 ¥{hoveredRow.annualCostWan}万</span>
+            <span className="font-semibold text-[#2356D8]">
+              产出 ¥{hoveredRow.attributedOutputWan}万
+            </span>
+            <span className="font-bold text-[#0F8A5F]">{hoveredRow.roiMultiple}x</span>
+            {isMobile && (
+              <button
+                type="button"
+                onClick={() => onSelectEmployee(hoveredRow.empId)}
+                className="rounded-md bg-[#EEF3FF] px-2 py-0.5 font-sans text-[11px] font-semibold text-[#1D46B8]"
+              >
+                360°
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -450,11 +566,14 @@ export const PerfNormalDistChart: React.FC<{
   onSelectGrade: (grade: '全部' | HrPerformanceGrade) => void;
 }> = ({ counts, total, selectedGrade, onSelectGrade }) => {
   const uid = useId().replace(/:/g, '');
+  const { isMobile } = useViewport();
   const [hovered, setHovered] = useState<HrPerformanceGrade | null>(null);
 
-  const W = 640;
-  const H = 208;
-  const pad = { left: 38, right: 18, top: 36, bottom: 32 };
+  const W = isMobile ? 410 : 640;
+  const H = isMobile ? 212 : 208;
+  const pad = isMobile
+    ? { left: 32, right: 10, top: 38, bottom: 32 }
+    : { left: 38, right: 18, top: 36, bottom: 32 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
@@ -505,7 +624,7 @@ export const PerfNormalDistChart: React.FC<{
           </span>
         ) : overCount > 0 ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200/80 tabular-nums">
-            {overCount} 项等级偏宽 · 可点柱体筛选
+            {overCount} 项等级偏宽
           </span>
         ) : (
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
@@ -516,7 +635,7 @@ export const PerfNormalDistChart: React.FC<{
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="w-full overflow-visible"
+        className="w-full"
         role="img"
         aria-label="绩效正态分布实际柱状与建议曲线对照图"
       >
@@ -565,7 +684,7 @@ export const PerfNormalDistChart: React.FC<{
         {/* 实际分布圆角渐变柱体 */}
         {series.map((s, idx) => {
           const cx = pad.left + colW * idx + colW / 2;
-          const barW = 54;
+          const barW = isMobile ? 40 : 54;
           const isZero = s.actualPct === 0;
           const barH = isZero ? 8 : Math.max(10, (s.actualPct / maxPct) * plotH);
           const barY = pad.top + plotH - barH;
@@ -575,11 +694,14 @@ export const PerfNormalDistChart: React.FC<{
             (hovered !== null && hovered !== s.grade);
 
           const diamondY = curvePoints[idx].y;
-          const defaultLblY = barY - 7;
-          const safeLblY =
-            Math.abs(defaultLblY - diamondY) < 14
-              ? Math.min(barY, diamondY) - 12
-              : defaultLblY;
+          const defaultLblY = isZero ? pad.top + plotH - 6 : barY - 7;
+          const safeLblY = isZero
+            ? Math.abs(defaultLblY - diamondY) < 16
+              ? Math.min(defaultLblY, diamondY) - 14
+              : defaultLblY
+            : Math.abs(defaultLblY - diamondY) < 16
+            ? Math.min(barY, diamondY) - 14
+            : defaultLblY;
 
           return (
             <g
@@ -605,16 +727,14 @@ export const PerfNormalDistChart: React.FC<{
               )}
 
               {isZero ? (
-                <rect
-                  x={cx - barW / 2}
-                  y={barY}
-                  width={barW}
-                  height={barH}
-                  rx="4"
-                  fill="#F8FAFC"
+                <line
+                  x1={cx - barW / 2 + 6}
+                  y1={pad.top + plotH - 1}
+                  x2={cx + barW / 2 - 6}
+                  y2={pad.top + plotH - 1}
                   stroke="#CBD5E1"
-                  strokeWidth="1"
-                  strokeDasharray="3 2"
+                  strokeWidth="2"
+                  strokeLinecap="round"
                 />
               ) : (
                 <motion.rect
@@ -636,7 +756,7 @@ export const PerfNormalDistChart: React.FC<{
                 paintOrder="stroke"
                 stroke="#FFFFFF"
                 strokeWidth="3"
-                className={`font-mono text-[11px] font-bold tabular-nums ${
+                className={`font-mono ${isMobile ? 'text-[10px]' : 'text-[11px]'} font-bold tabular-nums ${
                   isZero
                     ? 'fill-slate-400 font-medium'
                     : s.overQuota
@@ -644,7 +764,7 @@ export const PerfNormalDistChart: React.FC<{
                     : 'fill-slate-800'
                 }`}
               >
-                {isZero ? '0%' : `${s.actualPct}% (${s.count}人)`}
+                {isZero ? '0%' : isMobile ? `${s.actualPct}%` : `${s.actualPct}% (${s.count}人)`}
               </text>
               {s.overQuota && (
                 <g transform={`translate(${cx}, ${safeLblY - 17})`}>
@@ -719,14 +839,17 @@ export const EmployeeGrowthDualChart: React.FC<{
   records: AnnualGrowthRecord[];
 }> = ({ records }) => {
   const gradId = `growth-area-${useId().replace(/:/g, '')}`;
+  const { isMobile } = useViewport();
   const sorted = useMemo(() => [...records].sort((a, b) => a.year - b.year), [records]);
   const [hoveredYear, setHoveredYear] = useState<number | null>(null);
 
   if (sorted.length === 0) return null;
 
-  const W = 740;
-  const H = 168;
-  const pad = { left: 48, right: 44, top: 28, bottom: 26 };
+  const W = isMobile ? 420 : 740;
+  const H = isMobile ? 172 : 168;
+  const pad = isMobile
+    ? { left: 38, right: 36, top: 28, bottom: 26 }
+    : { left: 48, right: 44, top: 28, bottom: 26 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
@@ -771,9 +894,9 @@ export const EmployeeGrowthDualChart: React.FC<{
   const perfBenchY = yScore(88);
 
   return (
-    <div className="mb-3.5 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4">
+    <div className="mb-3.5 border-b border-[#EDF2F7] pb-3.5">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex items-center gap-3 text-slate-500">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-500">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-[#2356D8]" />
             月薪趋势 (¥)
@@ -788,7 +911,7 @@ export const EmployeeGrowthDualChart: React.FC<{
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
           <span className="font-bold text-slate-800">{activeRec.year}年</span>
           <span className="font-semibold text-[#2356D8]">
             ¥{activeRec.salaryMonthlyAfter.toLocaleString()}
@@ -810,7 +933,7 @@ export const EmployeeGrowthDualChart: React.FC<{
         </div>
       </div>
 
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full select-none overflow-visible">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full select-none">
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#2356D8" stopOpacity="0.22" />
@@ -895,6 +1018,7 @@ export const EmployeeGrowthDualChart: React.FC<{
               className="cursor-pointer"
               onMouseEnter={() => setHoveredYear(r.year)}
               onMouseLeave={() => setHoveredYear(null)}
+              onClick={() => setHoveredYear(r.year)}
             >
               <rect
                 x={sx - 44}
@@ -980,8 +1104,12 @@ export const EmployeeGrowthDualChart: React.FC<{
  * ========================================================================== */
 export const DeptPayrollStackedChart: React.FC<{
   slips: HrPayrollSlip[];
-}> = ({ slips }) => {
+  masked?: boolean;
+}> = ({ slips, masked = false }) => {
+  const { isMobile } = useViewport();
   const [hoveredDept, setHoveredDept] = useState<string | null>(null);
+  const [expandedDept, setExpandedDept] = useState<string | null>(null);
+  const fmtWan = (v: number) => (masked ? '¥***' : `¥${(v / 10000).toFixed(2)}万`);
 
   const deptStats = useMemo(() => {
     const map = new Map<
@@ -1027,25 +1155,108 @@ export const DeptPayrollStackedChart: React.FC<{
             贡献激励
           </span>
         </div>
-        {hovered ? (
+        {hovered && (
           <span className="rounded-full bg-[#F8FAFC] px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-slate-700 ring-1 ring-inset ring-[#E2E8F0] tabular-nums">
-            基本 ¥{(hovered.base / 10000).toFixed(2)}万 · 绩效 ¥{(hovered.perf / 10000).toFixed(2)}万
-            {hovered.contrib > 0 ? ` · 贡献 ¥${(hovered.contrib / 10000).toFixed(2)}万` : ''} · 人均 ¥
-            {(hovered.total / Math.max(1, hovered.headcount) / 10000).toFixed(2)}万
+            基本 {fmtWan(hovered.base)} · 绩效 {fmtWan(hovered.perf)}
+            {hovered.contrib > 0 ? ` · 贡献 ${fmtWan(hovered.contrib)}` : ''} · 人均{' '}
+            {fmtWan(hovered.total / Math.max(1, hovered.headcount))}
           </span>
-        ) : (
-          <span className="text-slate-400">右侧绿标为激励占比 · 悬停查看人均与分项</span>
         )}
       </div>
 
-      <div className="space-y-1.5">
+      <div className={isMobile ? 'divide-y divide-[#EDF2F7]' : 'space-y-1.5'}>
         {deptStats.map((d, idx) => {
-          const widthPct = Math.max(18, (d.total / maxTotal) * 100);
+          const widthPct = Math.max(8, (d.total / maxTotal) * 100);
           const basePct = (d.base / Math.max(1, d.total)) * 100;
           const perfPct = (d.perf / Math.max(1, d.total)) * 100;
           const contribPct = (d.contrib / Math.max(1, d.total)) * 100;
           const incentiveShare = Math.round(((d.perf + d.contrib) / Math.max(1, d.total)) * 100);
-          const dimmed = hoveredDept !== null && hoveredDept !== d.dept;
+          const dimmed = !isMobile && hoveredDept !== null && hoveredDept !== d.dept;
+          const expanded = expandedDept === d.dept;
+          const shortDept = d.dept.replace(/（.*?）/g, '');
+
+          if (isMobile) {
+            return (
+              <div
+                key={d.dept}
+                className="py-2.5 first:pt-0 last:pb-0 transition"
+              >
+                <button
+                  type="button"
+                  onClick={() => setExpandedDept((prev) => (prev === d.dept ? null : d.dept))}
+                  className="w-full text-left"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 truncate font-semibold text-slate-800">
+                      {shortDept}
+                      <span className="ml-1 font-mono text-[10.5px] font-normal text-slate-400">
+                        ({d.headcount}人)
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] tabular-nums">
+                      <span className="font-bold text-slate-900">{fmtWan(d.total)}</span>
+                      <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/75">
+                        {incentiveShare}%
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-150 ${
+                          expanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-2 h-2.5 w-full overflow-hidden rounded-md bg-[#EDF2F7]">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${widthPct}%` }}
+                      transition={{ duration: 0.4, delay: idx * 0.03, ease: [0.22, 1, 0.36, 1] }}
+                      className="flex h-full overflow-hidden rounded-md"
+                    >
+                      <div style={{ width: `${basePct}%`, background: '#2356D8' }} className="h-full" />
+                      <div
+                        style={{ width: `${perfPct}%`, background: '#0F8A5F' }}
+                        className="h-full border-l border-white/60"
+                      />
+                      {contribPct > 0 && (
+                        <div
+                          style={{ width: `${contribPct}%`, background: '#D97706' }}
+                          className="h-full border-l border-white/60"
+                        />
+                      )}
+                    </motion.div>
+                  </div>
+                </button>
+                <AnimatePresence initial={false}>
+                  {expanded && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.16 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-2 grid grid-cols-3 divide-x divide-[#EDF2F7] pt-1 font-mono text-[10.5px] tabular-nums">
+                        <div className="pr-2">
+                          <div className="font-sans text-[10px] text-slate-400">基本薪</div>
+                          <div className="font-semibold text-[#2356D8]">{fmtWan(d.base)}</div>
+                        </div>
+                        <div className="px-2">
+                          <div className="font-sans text-[10px] text-slate-400">绩效+贡献</div>
+                          <div className="font-semibold text-[#0F8A5F]">{fmtWan(d.perf + d.contrib)}</div>
+                        </div>
+                        <div className="pl-2">
+                          <div className="font-sans text-[10px] text-slate-400">人均月包</div>
+                          <div className="font-semibold text-slate-800">
+                            {fmtWan(d.total / Math.max(1, d.headcount))}
+                          </div>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            );
+          }
 
           return (
             <div
@@ -1056,8 +1267,8 @@ export const DeptPayrollStackedChart: React.FC<{
                 dimmed ? 'opacity-45' : 'hover:bg-[#F5F8FF]'
               }`}
             >
-              <div className="w-44 shrink-0 whitespace-nowrap font-medium text-slate-700">
-                {d.dept.replace(/（.*?）/g, '')}
+              <div className="w-28 shrink-0 truncate font-medium text-slate-700 xl:w-44">
+                {shortDept}
                 <span className="ml-1 font-mono text-[10px] text-slate-400">({d.headcount})</span>
               </div>
               <div className="h-[18px] min-w-0 flex-1 overflow-hidden rounded-md bg-[#F1F5F9] ring-1 ring-inset ring-[#E2E8F0]/60">
@@ -1092,10 +1303,8 @@ export const DeptPayrollStackedChart: React.FC<{
                   )}
                 </motion.div>
               </div>
-              <div className="flex w-28 shrink-0 items-center justify-end gap-1.5 font-mono text-[11px] tabular-nums">
-                <span className="font-bold text-slate-900">
-                  ¥{(d.total / 10000).toFixed(2)}万
-                </span>
+              <div className="flex w-24 shrink-0 items-center justify-end gap-1 font-mono text-[11px] tabular-nums xl:w-28 xl:gap-1.5">
+                <span className="font-bold text-slate-900">{fmtWan(d.total)}</span>
                 <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/75">
                   {incentiveShare}%
                 </span>
@@ -1105,16 +1314,18 @@ export const DeptPayrollStackedChart: React.FC<{
         })}
       </div>
 
-      {/* 底部极简刻度线 */}
-      <div className="flex items-center gap-3 px-2 pt-0.5 text-[10px] font-mono text-slate-400 tabular-nums">
-        <div className="w-44 shrink-0" />
-        <div className="flex flex-1 items-center justify-between border-t border-[#EDF2F7] pt-1">
-          <span>¥0</span>
-          <span>¥{(maxTotal / 20000).toFixed(1)}万</span>
-          <span>¥{(maxTotal / 10000).toFixed(1)}万</span>
+      {/* 底部极简刻度线（平板/桌面显示，精确对齐最大值） */}
+      {!isMobile && (
+        <div className="flex items-center gap-3 px-2 pt-0.5 text-[10px] font-mono text-slate-400 tabular-nums">
+          <div className="w-28 shrink-0 xl:w-44" />
+          <div className="flex flex-1 items-center justify-between border-t border-[#EDF2F7] pt-1">
+            <span>{masked ? '¥***' : '¥0'}</span>
+            <span className="hidden xl:inline">{masked ? '¥***' : `¥${(maxTotal / 20000).toFixed(2)}万`}</span>
+            <span>{fmtWan(maxTotal)}</span>
+          </div>
+          <div className="w-24 shrink-0 text-right xl:w-28">总额 / 激励%</div>
         </div>
-        <div className="w-28 shrink-0 text-right">总额 / 激励%</div>
-      </div>
+      )}
     </div>
   );
 };

@@ -18,6 +18,7 @@ import {
   QrCode,
   Send,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Upload,
@@ -25,9 +26,10 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
+import { Drawer, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import {
   DeliveryGradeBadge,
@@ -76,6 +78,7 @@ import {
   type PmpStepName,
 } from '@/services/api/delivery.api';
 import { API_MODE } from '@/services/http';
+import { useViewport } from '@/hooks/useViewport';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
 import type { HubRow, PmpRiskLog, PmpStakeholder } from '@/types/oa';
@@ -123,6 +126,7 @@ function buildInitialReviewDraft(row: HubRow | null): Record<string, number> {
 }
 
 export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub }) => {
+  const { isMobile } = useViewport();
   const {
     getVisibleHubRows,
     openStartWorkflow,
@@ -154,6 +158,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
   const [onlyIronDelivery, setOnlyIronDelivery] = useState(false);
   const [onlyRisk, setOnlyRisk] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
   // 服务端真实数据覆盖层（remote 模式 HTTP 200 后完全消费后端数据）
   const [remoteOrders, setRemoteOrders] = useState<HubRow[] | null>(null);
@@ -164,6 +169,12 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
   const [drawerTab, setDrawerTab] = useState<DrawerTabKey>('checklist');
   const [checkFilter, setCheckFilter] = useState<ChecklistFilterMode>('all');
   const [execPanelOpen, setExecPanelOpen] = useState(false);
+  const [openKcpKey, setOpenKcpKey] = useState<KcpGateCode | null>('kcp1');
+  const [openPhaseMap, setOpenPhaseMap] = useState<Record<string, boolean>>({
+    '1.启动': true,
+    '2.执行': true,
+    '3.收尾': false,
+  });
   const [followDraft, setFollowDraft] = useState('');
   const [techLeadDraft, setTechLeadDraft] = useState('');
 
@@ -412,7 +423,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     [remoteOrders, hub, updateHubRow]
   );
 
-  // 切换当前项目时同步表单草稿
+  // 切换当前项目时同步表单草稿与手机端手风琴默认展开项
   useEffect(() => {
     if (!activeRow) return;
     setReviewDraftScores(buildInitialReviewDraft(activeRow));
@@ -425,6 +436,16 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     setNewShName('');
     setNewShPhone('');
     setAddStakeholderOpen(false);
+    const firstPendingKcp = IRON_DELIVERY_KCP_LIST.find(
+      (k) => !Boolean(activeRow.kcpGates?.[k.key])
+    );
+    setOpenKcpKey(firstPendingKcp ? firstPendingKcp.key : 'kcp1');
+    const st = activeRow.status;
+    setOpenPhaseMap({
+      '1.启动': st === '启动',
+      '2.执行': st === '执行' || st === '启动',
+      '3.收尾': st !== '启动' && st !== '执行',
+    });
   }, [activeRow?.id]);
 
   const activeStepIdx = activeRow
@@ -791,14 +812,20 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     [stageCounts, sourceRows.length]
   );
 
+  const mobileExtraFilterCount =
+    (isDelivery && serviceMode !== '全部' ? 1 : 0) +
+    (isDelivery && ironEnabled && onlyIronDelivery ? 1 : 0) +
+    (onlyRisk ? 1 : 0);
+
   return (
     <PageShell>
-      {/* 顶部 4 栏交付 / 测试全景指标带 */}
-      <MetricBand cols={4}>
+      {/* 顶部 4 栏交付 / 测试全景指标带（手机/平板竖屏 2×2 紧凑矩阵） */}
+      <MetricBand cols={4} className="[&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4">
         <MetricTile
           label={isDelivery ? '交付项目' : 'POC 测试项目'}
           value={metrics.total}
-          unit={`已完成 ${metrics.doneCount}`}
+          unit="个"
+          subLabel={`已完成 ${metrics.doneCount} 个`}
           icon={<ClipboardCheck className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -806,35 +833,156 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
             setStageTab('全部');
             setOnlyRisk(false);
           }}
+          className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
         />
         <MetricTile
           label="活跃风险"
           value={metrics.activeRisks}
-          unit={metrics.activeRisks > 0 ? '项跟进中' : '全部正常'}
+          unit="项"
+          subLabel={metrics.activeRisks > 0 ? '跟进处理中' : '当前无风险'}
           icon={<ShieldAlert className="h-3.5 w-3.5" />}
           tone={metrics.activeRisks > 0 ? 'rose' : 'emerald'}
+          highlight={metrics.activeRisks > 0}
+          active={onlyRisk}
           onClick={() => setOnlyRisk((v) => !v)}
+          className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
         />
         <MetricTile
           label="清单完成率"
           value={`${metrics.avgChecklistPct}%`}
-          unit={`均完 ${metrics.avgDoneCount}/${checklistItems.length}`}
+          subLabel={`平均完成 ${metrics.avgDoneCount}/${checklistItems.length} 项`}
           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
           tone="emerald"
           progress={metrics.avgChecklistPct}
+          className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
         />
         <MetricTile
           label="客户满意度"
           value={metrics.avgScore}
           unit="/ 5.0"
+          subLabel="交付评价均分"
           icon={<Star className="h-3.5 w-3.5" />}
           tone="amber"
+          className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
         />
       </MetricBand>
 
-      {/* 单行筛选与主行动工具条 */}
+      {/* 手机黄金双行 / 平板桌面单行筛选与主行动工具条 */}
       <FilterToolbar>
-        <div className="flex flex-wrap items-center justify-between gap-2 xl:flex-nowrap">
+        {/* 手机端（<768px）黄金双行工具条 */}
+        <div className="space-y-2 md:hidden">
+          <div className="flex items-center gap-2">
+            <SearchPillInput
+              value={keyword}
+              onChange={setKeyword}
+              placeholder="搜单号 / 项目 / 客户"
+              widthClass="w-full"
+              className="min-w-0 flex-1"
+            />
+            {isDelivery && (
+              <button
+                type="button"
+                onClick={() => setMobileFilterOpen((v) => !v)}
+                className={`relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[9px] border px-2.5 text-xs font-semibold transition ${
+                  mobileFilterOpen || mobileExtraFilterCount > 0
+                    ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]'
+                    : 'border-[#D2DCE9] bg-white text-slate-600'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>筛选</span>
+                {mobileExtraFilterCount > 0 && (
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2356D8] px-1 text-[10px] font-bold leading-none text-white tabular-nums">
+                    {mobileExtraFilterCount}
+                  </span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (!remote) return launchWorkflow(isDelivery ? 'wf_delivery' : 'wf_test');
+                setName('');
+                setClientId('');
+                setClients([]);
+                setProvider('我司服务');
+                setAmount('0');
+                setCreating(true);
+              }}
+              className="oa-btn-create h-9 shrink-0 whitespace-nowrap px-3 text-xs"
+            >
+              <span className="oa-btn-orb">
+                <DuoPlusStarIcon className="h-3 w-3" />
+              </span>
+              <span>{isDelivery ? '新增' : '新建'}</span>
+            </button>
+          </div>
+
+          <AnimatePresence initial={false}>
+            {isDelivery && mobileFilterOpen && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2">
+                  <select
+                    aria-label="服务模式"
+                    value={serviceMode}
+                    onChange={(e) => setServiceMode(e.target.value)}
+                    className="h-8 flex-1 rounded-lg border border-[#D8E1EE] bg-white px-2 text-xs font-medium text-slate-700 outline-none focus:border-[#2356D8]"
+                  >
+                    <option value="全部">全部服务模式</option>
+                    <option value="我司服务">我司服务</option>
+                    <option value="原厂服务">原厂服务</option>
+                    <option value="第三方服务">第三方服务</option>
+                  </select>
+                  {ironEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => setOnlyIronDelivery((v) => !v)}
+                      className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
+                        onlyIronDelivery
+                          ? 'bg-[#4338CA] text-white'
+                          : 'bg-white text-[#3730A3] ring-1 ring-inset ring-indigo-200'
+                      }`}
+                    >
+                      <IronTriangleGlyph className="h-3 w-3" />
+                      <span>重点大项目</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setOnlyRisk((v) => !v)}
+                    className={`inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
+                      onlyRisk
+                        ? 'bg-[#DC2626] text-white'
+                        : 'bg-white text-[#DC2626] ring-1 ring-inset ring-rose-200'
+                    }`}
+                  >
+                    <AlertTriangle className="h-3 w-3" />
+                    <span>仅看有风险</span>
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <div className="oa-scroll-fade-r no-scrollbar overflow-x-auto pr-7">
+            <FilterPillGroup
+              layoutId={`pmp-stages-mobile-${hub}`}
+              value={stageTab}
+              onChange={setStageTab}
+              options={stageFilterOptions}
+              className="!flex-nowrap w-max"
+            />
+          </div>
+        </div>
+
+        {/* 平板两行对齐 / 桌面单行完整工具条（零孤立换行、零退化） */}
+        <div className="hidden flex-col gap-2 md:flex xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
             <FilterPillGroup
               layoutId={`pmp-stages-${hub}`}
@@ -848,7 +996,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                 aria-label="服务模式"
                 value={serviceMode}
                 onChange={(e) => setServiceMode(e.target.value)}
-                className="h-[30px] rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-xs font-medium text-slate-700 outline-none transition hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white"
+                className="hidden h-[30px] rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-xs font-medium text-slate-700 outline-none transition hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white xl:block"
               >
                 <option value="全部">全部服务</option>
                 <option value="我司服务">我司服务</option>
@@ -861,7 +1009,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
               <button
                 type="button"
                 onClick={() => setOnlyIronDelivery((v) => !v)}
-                className={`inline-flex h-[30px] items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
+                className={`hidden h-[30px] items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition xl:inline-flex ${
                   onlyIronDelivery
                     ? 'bg-[#4338CA] text-white shadow-sm'
                     : 'bg-indigo-50 text-[#3730A3] ring-1 ring-inset ring-indigo-200 hover:bg-indigo-100'
@@ -876,7 +1024,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
               <button
                 type="button"
                 onClick={() => setOnlyRisk(false)}
-                className="inline-flex h-[30px] items-center gap-1 whitespace-nowrap rounded-lg bg-rose-50 px-2.5 text-xs font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200 transition hover:bg-rose-100"
+                className="hidden h-[30px] items-center gap-1 whitespace-nowrap rounded-lg bg-rose-50 px-2.5 text-xs font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200 transition hover:bg-rose-100 xl:inline-flex"
               >
                 <AlertTriangle className="h-3 w-3" />
                 <span>有风险</span>
@@ -885,46 +1033,232 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <SearchPillInput
-              value={keyword}
-              onChange={setKeyword}
-              placeholder="单号 / 项目 / 客户"
-              widthClass="w-48"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (!remote) return launchWorkflow(isDelivery ? 'wf_delivery' : 'wf_test');
-                setName('');
-                setClientId('');
-                setClients([]);
-                setProvider('我司服务');
-                setAmount('0');
-                setCreating(true);
-              }}
-              className="oa-btn-brand h-8 whitespace-nowrap px-3 text-xs"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{isDelivery ? '新增交付' : '新增测试'}</span>
-            </button>
+          <div className="flex w-full items-center justify-between gap-2 xl:w-auto xl:shrink-0">
+            {/* 平板端次级筛选置左与搜索/新增左右齐平 */}
+            <div className="flex items-center gap-1.5 xl:hidden">
+              {isDelivery && (
+                <select
+                  aria-label="服务模式"
+                  value={serviceMode}
+                  onChange={(e) => setServiceMode(e.target.value)}
+                  className="h-[30px] rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 text-xs font-medium text-slate-700 outline-none transition hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white"
+                >
+                  <option value="全部">全部服务</option>
+                  <option value="我司服务">我司服务</option>
+                  <option value="原厂服务">原厂服务</option>
+                  <option value="第三方服务">第三方服务</option>
+                </select>
+              )}
+              {isDelivery && ironEnabled && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyIronDelivery((v) => !v)}
+                  className={`inline-flex h-[30px] items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold transition ${
+                    onlyIronDelivery
+                      ? 'bg-[#4338CA] text-white shadow-sm'
+                      : 'bg-indigo-50 text-[#3730A3] ring-1 ring-inset ring-indigo-200 hover:bg-indigo-100'
+                  }`}
+                >
+                  <IronTriangleGlyph className="h-3 w-3" />
+                  <span>重点大项目</span>
+                </button>
+              )}
+              {onlyRisk && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyRisk(false)}
+                  className="inline-flex h-[30px] items-center gap-1 whitespace-nowrap rounded-lg bg-rose-50 px-2.5 text-xs font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200 transition hover:bg-rose-100"
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  <span>有风险</span>
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            <div className="ml-auto flex items-center gap-2">
+              <SearchPillInput
+                value={keyword}
+                onChange={setKeyword}
+                placeholder="单号 / 项目 / 客户"
+                widthClass="w-48 lg:w-52 xl:w-48"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!remote) return launchWorkflow(isDelivery ? 'wf_delivery' : 'wf_test');
+                  setName('');
+                  setClientId('');
+                  setClients([]);
+                  setProvider('我司服务');
+                  setAmount('0');
+                  setCreating(true);
+                }}
+                className="oa-btn-create h-8 whitespace-nowrap text-xs"
+              >
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
+                <span>{isDelivery ? '新增交付' : '新增测试'}</span>
+              </button>
+            </div>
           </div>
         </div>
       </FilterToolbar>
 
-      {/* PMP 七步可视化极简交付主表 */}
+      {/* PMP 七步可视化工作台（手机端精工交付卡片流 + 平板/桌面高密度主表） */}
       <DataTableCard>
-        <div className="overflow-x-auto">
+        {/* 手机端（<768px）精工交付卡片流 */}
+        <div className="divide-y divide-[#EDF2F7] md:hidden">
+          {filteredRows.length === 0 ? (
+            <div className="px-4 py-12 text-center text-xs text-slate-400">
+              <div>{isDelivery ? '暂无匹配的交付项目' : '暂无匹配的测试项目'}</div>
+              <button
+                type="button"
+                onClick={() => {
+                  setServiceMode('全部');
+                  setStageTab('全部');
+                  setOnlyIronDelivery(false);
+                  setOnlyRisk(false);
+                  setKeyword('');
+                }}
+                className="oa-btn-ghost mt-3 h-8 px-3 text-xs"
+              >
+                清空筛选条件
+              </button>
+            </div>
+          ) : (
+            filteredRows.map((row) => {
+              const chk = summarizePmpChecklist(row, hub);
+              const openRisks = (row.pmpRisks || []).filter((rk) => rk.status === '跟进中');
+              const grade = isDelivery ? resolveDeliveryGrade(row) : null;
+              const stepIdx = Math.max(0, PMP_STEPS.indexOf(row.status as PmpStepName));
+              const kcpDone = Object.values(row.kcpGates || {}).filter(Boolean).length;
+              const showKcp =
+                isDelivery && ironEnabled && (row.isIronTriangle || grade !== '标准');
+
+              return (
+                <div
+                  key={row.id}
+                  onClick={() => openWorkspace(row.id, 'checklist')}
+                  className="bg-white px-3.5 py-3.5 text-xs transition-colors active:bg-[#F5F8FF]"
+                >
+                  {/* 顶行：项目名 + SS/S/A/标准定级徽章 */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
+                      {row.title}
+                    </div>
+                    <div className="shrink-0">
+                      {grade ? (
+                        <DeliveryGradeBadge grade={grade} />
+                      ) : (
+                        <StatusBadge value={row.status} />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 全宽元信息标签行（杜绝 KCP 孤立换行） */}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <CodeChip
+                      value={row.code}
+                      onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                    />
+                    {row.brand && <VendorLogo brand={row.brand} size="xs" variant="pill" />}
+                    {row.subGroup && <StatusBadge value={row.subGroup} />}
+                    {showKcp && <KcpProgressBadge done={kcpDone} />}
+                    {openRisks.length > 0 && (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-[#DC2626] ring-1 ring-inset ring-rose-200">
+                        <AlertTriangle className="h-2.5 w-2.5" />
+                        <span>{openRisks.length} 风险</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* 中区：紧凑 7 步进度轨 + 清单与门禁摘要微条 */}
+                  <div className="mt-2.5 space-y-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 overflow-x-auto no-scrollbar">
+                        <PmpStepTrack status={row.status} />
+                      </div>
+                      <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums text-slate-500">
+                        {stepIdx + 1}/{PMP_STEPS.length}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 border-t border-[#E8EEF5] pt-1.5 tabular-nums">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <div className="h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-[#E2E8F0]">
+                          <div
+                            className={`h-full rounded-full ${
+                              chk.pending === 0
+                                ? 'bg-[#0F8A5F]'
+                                : openRisks.length > 0
+                                ? 'bg-[#D97706]'
+                                : 'bg-[#2356D8]'
+                            }`}
+                            style={{ width: `${chk.pct}%` }}
+                          />
+                        </div>
+                        <span className="truncate text-[11px] text-slate-600">
+                          清单 <strong className="text-slate-900">{chk.done}/{chk.total}</strong>
+                          {chk.nextPending ? ` · ${chk.nextPending.label}` : ' · 全项完成'}
+                        </span>
+                      </div>
+                      {typeof row.pmpReviewScore === 'number' ? (
+                        <StarRatingChip
+                          score={row.pmpReviewScore}
+                          className="shrink-0 text-[10.5px] font-semibold text-[#B45309]"
+                        />
+                      ) : (
+                        <span className="shrink-0 text-[10.5px] text-slate-400">
+                          {row.date.slice(5)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 底行：客户 + 交付工程师头像 + 工作台入口 */}
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[11.5px] font-medium text-slate-700">
+                        {row.customer}
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <AvatarChip name={row.owner} showName size="sm" />
+                        {row.pmpTechOwner && row.pmpTechOwner !== row.owner && (
+                          <span className="truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            技术 {row.pmpTechOwner}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <ActionPill
+                        onClick={() => openWorkspace(row.id, 'checklist')}
+                        className="min-h-[34px] px-3"
+                      >
+                        工作台
+                      </ActionPill>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* 平板与桌面主表（零退化） */}
+        <div className="hidden overflow-x-auto md:block">
           <table className="oa-table w-full text-xs">
             <thead>
               <tr>
-                <th className="whitespace-nowrap py-2.5 pl-4 pr-2">
+                <th className="whitespace-nowrap py-2.5 pl-4 pr-2 md:min-w-[210px] xl:min-w-[300px]">
                   {isDelivery ? '项目与定级' : '测试项目'}
                 </th>
-                <th className="whitespace-nowrap px-2 py-2.5">客户与负责人</th>
-                <th className="whitespace-nowrap px-2 py-2.5">PMP 七步</th>
-                <th className="whitespace-nowrap px-2 py-2.5">清单进度</th>
-                <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right">操作</th>
+                <th className="whitespace-nowrap px-1.5 py-2.5 lg:px-2">客户与负责人</th>
+                <th className="whitespace-nowrap px-1.5 py-2.5 lg:px-2">PMP 七步</th>
+                <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">清单进度</th>
+                <th className="whitespace-nowrap py-2.5 pl-1.5 pr-4 text-right lg:pl-2">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -954,7 +1288,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                       onClick={() => openWorkspace(row.id, 'checklist')}
                       className="oa-row group cursor-pointer"
                     >
-                      <td className="max-w-[235px] py-2.5 pl-4 pr-2">
+                      <td className="max-w-[270px] py-2.5 pl-4 pr-2 xl:max-w-[360px]">
                         <div
                           className="truncate font-semibold text-slate-900 transition-colors group-hover:text-[#2356D8]"
                           title={row.title}
@@ -967,12 +1301,22 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                           {row.subGroup && <StatusBadge value={row.subGroup} />}
                           {grade && <DeliveryGradeBadge grade={grade} />}
                           {isDelivery && ironEnabled && (row.isIronTriangle || grade !== '标准') && (
-                            <KcpProgressBadge done={kcpDone} />
+                            kcpDone <= 1 ? (
+                              <span
+                                title={`交付关卡已完成 ${kcpDone}/4`}
+                                className="inline-flex h-[21px] items-center gap-1 rounded-[6px] border border-amber-200 bg-amber-50 px-1.5 font-mono text-[10.5px] font-semibold tabular-nums text-[#B45309]"
+                              >
+                                <ShieldAlert className="h-3 w-3 shrink-0" />
+                                <span>KCP {kcpDone}/4</span>
+                              </span>
+                            ) : (
+                              <KcpProgressBadge done={kcpDone} />
+                            )
                           )}
                         </div>
                       </td>
 
-                      <td className="max-w-[160px] px-2 py-2.5 text-slate-700">
+                      <td className="max-w-[140px] px-1.5 py-2.5 text-slate-700 lg:max-w-[165px] lg:px-2">
                         <div className="truncate font-medium text-slate-800" title={row.customer}>
                           {row.customer}
                         </div>
@@ -988,14 +1332,29 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
 
                       <td className="whitespace-nowrap px-2 py-2.5">
                         <PmpStepTrack status={row.status} />
-                        <div className="mt-1 flex items-center gap-2 text-[10.5px] tabular-nums text-slate-400">
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] tabular-nums text-slate-400">
                           <span>第 {stepIdx + 1}/{PMP_STEPS.length} 步</span>
                           <span className="text-slate-300">·</span>
                           <span>计划 {row.date}</span>
+                          <span className="font-semibold text-[#0F8A5F] xl:hidden">
+                            · 清单 {chk.done}/{chk.total}
+                          </span>
+                          {openRisks.length > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-[#DC2626] ring-1 ring-inset ring-rose-200 xl:hidden">
+                              <AlertTriangle className="h-2.5 w-2.5" />
+                              <span>{openRisks.length} 风险</span>
+                            </span>
+                          )}
+                          {typeof row.pmpReviewScore === 'number' && (
+                            <StarRatingChip
+                              score={row.pmpReviewScore}
+                              className="text-[10px] font-semibold text-[#B45309] xl:hidden"
+                            />
+                          )}
                         </div>
                       </td>
 
-                      <td className="max-w-[220px] px-2 py-2.5">
+                      <td className="hidden max-w-[220px] px-2 py-2.5 xl:table-cell">
                         <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
                             <Check className="h-2.5 w-2.5 stroke-[2.8]" />
@@ -1080,9 +1439,10 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
             : 'brand'
         }
         widthClass="max-w-4xl"
+        bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
         headerExtra={
           activeRow && (!remote || activeRow.status !== '完成') ? (
-            <div className="flex items-center gap-1.5">
+            <div className="hidden items-center gap-1.5 sm:flex">
               <button
                 type="button"
                 onClick={() => {
@@ -1118,7 +1478,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         }
         footer={
           activeRow ? (
-            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <div className="flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 tabular-nums">
                 <span>
                   第 <strong className="text-slate-900">{activeStepIdx + 1}/7</strong> 步 ·{' '}
@@ -1148,10 +1508,23 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                   type="button"
                   disabled={!!submittingKey}
                   onClick={handleAdvanceStage}
-                  className="oa-btn-brand text-xs disabled:opacity-60"
+                  className={
+                    nextGateInfo && !nextGateInfo.passed
+                      ? 'inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-[#B45309] transition hover:bg-amber-100/70 disabled:opacity-60 sm:h-8 sm:w-auto'
+                      : 'oa-btn-brand h-9 w-full justify-center text-xs disabled:opacity-60 sm:h-8 sm:w-auto'
+                  }
                 >
-                  <span>推进至「{PMP_STEPS[activeStepIdx + 1]}」</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  {nextGateInfo && !nextGateInfo.passed ? (
+                    <>
+                      <Lock className="h-3.5 w-3.5" />
+                      <span>先通过 {nextGateInfo.gate.code} 后推进</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>推进至「{PMP_STEPS[activeStepIdx + 1]}」</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </>
+                  )}
                 </button>
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F8A5F]">
@@ -1180,14 +1553,50 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
 
           return (
             <div className="space-y-4 text-xs">
-              {/* 顶部单层核心概览 */}
+              {/* 手机端快捷动作条（克制柔色语义按钮，一键上报风险 / 升级 / 转商机） */}
+              {(!remote || activeRow.status !== '完成') && (
+                <div className="flex items-center gap-2 sm:hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRiskOwner(activeRow.pmpTechOwner || activeRow.owner);
+                      setRiskModalOpen(true);
+                    }}
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-[9px] border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-[#DC2626] transition active:bg-rose-100"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    <span>上报风险</span>
+                  </button>
+                  {!remote && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        pushToast(`已将 ${activeRow.code} 升级至交付主管协调处理`, 'warning')
+                      }
+                      className="oa-btn-ghost h-9 flex-1 px-2 text-xs"
+                    >
+                      升级协调
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => launchWorkflow('wf_client_op', activeRow)}
+                    className="oa-btn-ghost h-9 flex-1 px-2 text-xs"
+                  >
+                    <Send className="h-3 w-3" />
+                    <span>转商机</span>
+                  </button>
+                </div>
+              )}
+
+              {/* 顶部单层核心概览（零卡片套卡片，2×2 扁平极细分割网格） */}
               <DrawerSection>
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center">
                   <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-5">
                     <RingGauge
                       value={chk.pct}
-                      size={64}
-                      strokeWidth={6}
+                      size={60}
+                      strokeWidth={5.5}
                       color={
                         chk.pct >= 100
                           ? '#0F8A5F'
@@ -1222,65 +1631,118 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                     </div>
                   </div>
 
-                  <DrawerKvGrid
-                    cols={4}
-                    className="flex-1"
-                    items={[
-                      {
-                        label: '负责人 / 技术',
-                        value: (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <AvatarChip name={activeRow.owner} showName size="sm" />
-                            {activeRow.pmpTechOwner && activeRow.pmpTechOwner !== activeRow.owner && (
-                              <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600">
-                                {activeRow.pmpTechOwner}
-                              </span>
-                            )}
-                          </div>
-                        ),
-                      },
-                      {
-                        label: '服务模式 / 定级',
-                        value: (
-                          <div className="flex flex-wrap items-center gap-1">
-                            <span className="text-slate-800">
-                              {activeRow.subGroup || (isDelivery ? '标准交付' : 'POC 测试')}
-                            </span>
-                            {grade && <DeliveryGradeBadge grade={grade} />}
-                          </div>
-                        ),
-                      },
-                      {
-                        label: '合同额 / 计划',
-                        value: (
-                          <span className="tabular-nums text-[#2356D8]">
-                            {activeRow.amount
-                              ? `¥${(activeRow.amount / 10000).toFixed(1)}万`
-                              : activeRow.date}
+                  <div className="grid flex-1 grid-cols-2 gap-x-4 gap-y-2.5 border-t border-[#EDF2F7] pt-3 sm:grid-cols-4 sm:border-t-0 sm:pt-0">
+                    <div className="min-w-0">
+                      <div className="text-[11px] text-slate-400">负责人 / 技术</div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        <AvatarChip name={activeRow.owner} showName size="sm" />
+                        {activeRow.pmpTechOwner && activeRow.pmpTechOwner !== activeRow.owner && (
+                          <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            {activeRow.pmpTechOwner}
                           </span>
-                        ),
-                      },
-                      {
-                        label: '客户满意度',
-                        value: (
-                          activeRow.pmpReviewScore ? <StarRatingChip
+                        )}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[11px] text-slate-400">服务模式 / 定级</div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        <span className="font-semibold text-slate-800">
+                          {activeRow.subGroup || (isDelivery ? '标准交付' : 'POC 测试')}
+                        </span>
+                        {grade && <DeliveryGradeBadge grade={grade} />}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[11px] text-slate-400">合同额 / 计划</div>
+                      <div className="mt-1 flex flex-wrap items-baseline gap-1.5 tabular-nums">
+                        {activeRow.amount ? (
+                          <span className="font-bold text-[#2356D8]">
+                            ¥{(activeRow.amount / 10000).toFixed(1)}万
+                          </span>
+                        ) : null}
+                        <span className="text-[11px] font-medium text-slate-500">
+                          {activeRow.date}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[11px] text-slate-400">客户满意度</div>
+                      <div className="mt-1 font-semibold text-slate-800">
+                        {activeRow.pmpReviewScore ? (
+                          <StarRatingChip
                             score={activeRow.pmpReviewScore || 0}
                             suffix=" / 5.0"
                             className="font-bold text-[#D97706]"
-                          /> : <span>未评价</span>
-                        ),
-                      },
-                    ]}
-                  />
+                          />
+                        ) : (
+                          <span className="text-slate-400">未评价</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </DrawerSection>
 
-              {/* 七步贯通进度轨 */}
-              <DrawerStepRail
-                steps={PMP_STEPS.map((s) => ({ key: s, label: s }))}
-                currentIndex={activeStepIdx}
-                completedAll={activeRow.status === '完成'}
-              />
+              {/* 七步贯通进度轨（手机端专属 7 等分紧凑轨零裁切，平板/桌面保持 DrawerStepRail） */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-white px-2 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:hidden">
+                <div className="relative">
+                  <div
+                    aria-hidden="true"
+                    className="absolute left-3.5 right-3.5 top-[11px] h-[2px] rounded-full bg-[#E8EDF5]"
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${
+                          activeRow.status === '完成'
+                            ? 100
+                            : Math.round((activeStepIdx / (PMP_STEPS.length - 1)) * 100)
+                        }%`,
+                        background: 'linear-gradient(90deg, #0F8A5F 0%, #2356D8 100%)',
+                      }}
+                    />
+                  </div>
+                  <div className="relative grid grid-cols-7 gap-0.5">
+                    {PMP_STEPS.map((step, idx) => {
+                      const isDone = activeRow.status === '完成' || idx < activeStepIdx;
+                      const isCurrent = activeRow.status !== '完成' && idx === activeStepIdx;
+                      return (
+                        <div key={step} className="flex min-w-0 flex-col items-center text-center">
+                          <span
+                            className={`relative z-10 flex h-6 w-6 items-center justify-center rounded-[7px] text-[10px] font-bold ${
+                              isDone
+                                ? 'bg-[#0F8A5F] text-white'
+                                : isCurrent
+                                ? 'bg-[#2356D8] text-white ring-4 ring-[#2356D8]/15'
+                                : 'border border-[#D2DCE9] bg-white text-slate-400'
+                            }`}
+                          >
+                            {isDone ? <Check className="h-3 w-3 stroke-[2.8]" /> : idx + 1}
+                          </span>
+                          <span
+                            className={`mt-1.5 text-[10.5px] leading-none ${
+                              isCurrent
+                                ? 'font-bold text-[#1D46B8]'
+                                : isDone
+                                ? 'font-semibold text-slate-800'
+                                : 'font-medium text-slate-400'
+                            }`}
+                          >
+                            {step}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+              <div className="hidden sm:block">
+                <DrawerStepRail
+                  steps={PMP_STEPS.map((s) => ({ key: s, label: s }))}
+                  currentIndex={activeStepIdx}
+                  completedAll={activeRow.status === '完成'}
+                />
+              </div>
 
               {/* 终验完成里程碑反馈 */}
               <AnimatePresence>
@@ -1312,13 +1774,14 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                 )}
               </AnimatePresence>
 
-              {/* KCP1~KCP4 交付控制点卡片（sales.ironTriangle 关闭时自动隐藏） */}
+              {/* KCP1~KCP4 交付控制点（手机端单层无嵌套手风琴，平板/桌面 4 栏卡片） */}
               {isDelivery && ironEnabled && (activeRow.isIronTriangle || grade !== '标准') && (
                 <DrawerSection
                   title="交付控制点（KCP1–KCP4）"
                   icon={<ShieldAlert className="h-3.5 w-3.5" />}
                   tone="indigo"
                   badge={<KcpProgressBadge done={kcpDone} />}
+                  noPadding={isMobile}
                   extra={
                     showHandoverTab ? (
                       <button
@@ -1326,13 +1789,125 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                         onClick={() => setDrawerTab('handover')}
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#3730A3] hover:underline"
                       >
-                        <span>三方交接清单</span>
+                        <span>三方交接</span>
                         <ArrowRight className="h-3 w-3" />
                       </button>
                     ) : undefined
                   }
                 >
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {/* 手机端单层极细分割手风琴（零嵌套卡片） */}
+                  <div className="divide-y divide-[#EDF2F7] sm:hidden">
+                    {IRON_DELIVERY_KCP_LIST.map((kcp) => {
+                      const passed = Boolean(activeRow.kcpGates?.[kcp.key]);
+                      const isBlockingNext = nextGateInfo?.gate.key === kcp.key && !passed;
+                      const expanded = openKcpKey === kcp.key;
+                      const disabled =
+                        !!submittingKey || (remote && nextGateInfo?.gate.key !== kcp.key);
+
+                      return (
+                        <div key={kcp.key} className="bg-white">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenKcpKey((cur) => (cur === kcp.key ? null : kcp.key))
+                            }
+                            className={`flex min-h-[44px] w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition ${
+                              passed
+                                ? 'bg-emerald-50/35'
+                                : isBlockingNext
+                                ? 'bg-amber-50/40'
+                                : 'bg-white'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                  passed
+                                    ? 'bg-[#0F8A5F] text-white'
+                                    : isBlockingNext
+                                    ? 'bg-[#D97706] text-white'
+                                    : 'bg-[#2356D8] text-white'
+                                }`}
+                              >
+                                {kcp.code}
+                              </span>
+                              <span className="truncate text-xs font-bold text-slate-900">
+                                {kcp.title}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-0.5 text-[10.5px] font-semibold ${
+                                  passed ? 'text-[#0F8A5F]' : 'text-[#B45309]'
+                                }`}
+                              >
+                                {passed ? (
+                                  <>
+                                    <Check className="h-3 w-3 stroke-[2.6]" />
+                                    <span>已通过</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Lock className="h-2.5 w-2.5" />
+                                    <span>进「{kcp.pmpGateBeforeStage}」前</span>
+                                  </>
+                                )}
+                              </span>
+                              <ChevronDown
+                                className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-200 ${
+                                  expanded ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </div>
+                          </button>
+
+                          <AnimatePresence initial={false}>
+                            {expanded && (
+                              <motion.div
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: 'auto', opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                                className="overflow-hidden border-t border-[#EDF2F7] bg-[#FAFBFD]"
+                              >
+                                <div className="space-y-2 px-3 py-2.5 text-[11.5px]">
+                                  <div className="text-slate-700">{kcp.criteria}</div>
+                                  <div className="text-[11px] text-slate-500">
+                                    留证要求：{kcp.evidence}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={disabled}
+                                    onClick={() => handleToggleKcp(activeRow, kcp.key)}
+                                    className={`mt-1 flex h-9 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition disabled:opacity-50 ${
+                                      passed
+                                        ? 'border border-emerald-200 bg-white text-[#0F8A5F]'
+                                        : 'bg-[#2356D8] text-white active:bg-[#1B44B0]'
+                                    }`}
+                                  >
+                                    {passed ? (
+                                      <>
+                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                        <span>评审已通过（点击撤销）</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ShieldAlert className="h-3.5 w-3.5" />
+                                        <span>确认通过 {kcp.code} 评审</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* 平板与桌面 4 列卡片 */}
+                  <div className="hidden grid-cols-2 gap-2 sm:grid md:grid-cols-4">
                     {IRON_DELIVERY_KCP_LIST.map((kcp) => {
                       const passed = Boolean(activeRow.kcpGates?.[kcp.key]);
                       const isBlockingNext = nextGateInfo?.gate.key === kcp.key && !passed;
@@ -1397,12 +1972,13 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                 </DrawerSection>
               )}
 
-              {/* 抽屉内页签 */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* 抽屉内页签（手机单行无滚动条横滑） */}
+              <div className="-mx-0.5 overflow-x-auto px-0.5 no-scrollbar">
                 <SegmentedTabs
                   layoutId="pmp-drawer-tabs"
                   value={drawerTab}
                   onChange={(v) => setDrawerTab(v as DrawerTabKey)}
+                  className="!flex-nowrap w-max sm:w-auto"
                   options={[
                     { value: 'checklist', label: `执行清单 (${chk.done}/${chk.total})` },
                     ...(showHandoverTab ? [{ value: 'handover', label: '三方交接' }] : []),
@@ -1532,7 +2108,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                             暂未勾选已完成项
                           </div>
                         ) : (
-                          <div className="space-y-4">
+                          <div className="divide-y divide-[#EDF2F7] sm:divide-y-0 sm:space-y-4">
                             {PHASE_GROUPS.map((group) => {
                               const allGroupItems = checklistItems.filter(
                                 (it) => it.phase === group.phase
@@ -1547,76 +2123,113 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                                 return true;
                               });
                               if (visibleItems.length === 0) return null;
+                              const phaseOpen =
+                                !isMobile ||
+                                checkFilter !== 'all' ||
+                                Boolean(openPhaseMap[group.phase]);
 
                               return (
-                                <div key={group.phase}>
-                                  <div className="mb-2 flex items-center justify-between">
+                                <div key={group.phase} className="first:pt-0 sm:border-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (!isMobile) return;
+                                      setOpenPhaseMap((prev) => ({
+                                        ...prev,
+                                        [group.phase]: !prev[group.phase],
+                                      }));
+                                    }}
+                                    className="flex min-h-[42px] w-full items-center justify-between gap-2 py-2.5 text-left sm:mb-2 sm:min-h-0 sm:cursor-default sm:p-0"
+                                  >
                                     <div className="flex items-center gap-2">
-                                      <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">
+                                      <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1D46B8] sm:bg-[#F1F5F9] sm:text-slate-600">
                                         {group.phase}
                                       </span>
                                       <span className="text-[12px] font-semibold text-slate-800">
                                         {group.label}
                                       </span>
                                     </div>
-                                    <span
-                                      className={`font-mono text-[11px] font-semibold tabular-nums ${
-                                        groupDone === allGroupItems.length
-                                          ? 'text-[#0F8A5F]'
-                                          : 'text-slate-500'
-                                      }`}
-                                    >
-                                      {groupDone}/{allGroupItems.length}
-                                    </span>
-                                  </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <span
+                                        className={`font-mono text-[11px] font-semibold tabular-nums ${
+                                          groupDone === allGroupItems.length
+                                            ? 'text-[#0F8A5F]'
+                                            : 'text-slate-500'
+                                        }`}
+                                      >
+                                        {groupDone}/{allGroupItems.length}
+                                      </span>
+                                      <ChevronDown
+                                        className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-200 sm:hidden ${
+                                          phaseOpen ? 'rotate-180' : ''
+                                        }`}
+                                      />
+                                    </div>
+                                  </button>
 
-                                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                    {visibleItems.map((item) => {
-                                      const checked = Boolean(activeRow.pmpChecks?.[item.key]);
-                                      return (
-                                        <button
-                                          key={item.key}
-                                          type="button"
-                                          role="checkbox" aria-checked={checked}
-                                          disabled={!!submittingKey || (remote && !group.phase.endsWith(activeRow.status))}
-                                          onClick={() => handleToggleChecklist(activeRow, item.key)}
-                                          className={`group flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition ${
-                                            checked
-                                              ? 'border-emerald-200/90 bg-emerald-50/35 hover:border-emerald-300'
-                                              : 'border-[#E2E8F0] bg-white hover:border-[#9BB8FD] hover:bg-[#F8FAFF]'
-                                          }`}
-                                        >
-                                          <div className="flex min-w-0 items-center gap-2.5">
-                                            <span
-                                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition ${
-                                                checked
-                                                  ? 'bg-[#0F8A5F] text-white shadow-[0_2px_6px_rgba(15,138,95,0.22)]'
-                                                  : 'border-2 border-[#CBD5E1] bg-white text-transparent group-hover:border-[#2356D8]'
-                                              }`}
-                                            >
-                                              {checked ? (
-                                                <Check className="h-3 w-3 stroke-[3]" />
-                                              ) : (
-                                                <Circle className="h-2 w-2" />
-                                              )}
-                                            </span>
-                                            <span className="truncate font-medium text-slate-800">
-                                              {item.label}
-                                            </span>
-                                          </div>
-                                          <span
-                                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
-                                              checked
-                                                ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80'
-                                                : 'bg-slate-100 text-slate-500'
-                                            }`}
-                                          >
-                                            {checked ? '已完成' : '未完成'}
-                                          </span>
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
+                                  <AnimatePresence initial={false}>
+                                    {phaseOpen && (
+                                      <motion.div
+                                        initial={isMobile ? { height: 0, opacity: 0 } : false}
+                                        animate={{ height: 'auto', opacity: 1 }}
+                                        exit={isMobile ? { height: 0, opacity: 0 } : undefined}
+                                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                                        className="overflow-hidden border-t border-[#EDF2F7] p-2 sm:border-0 sm:p-0"
+                                      >
+                                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                          {visibleItems.map((item) => {
+                                            const checked = Boolean(activeRow.pmpChecks?.[item.key]);
+                                            return (
+                                              <button
+                                                key={item.key}
+                                                type="button"
+                                                role="checkbox"
+                                                aria-checked={checked}
+                                                disabled={
+                                                  !!submittingKey ||
+                                                  (remote && !group.phase.endsWith(activeRow.status))
+                                                }
+                                                onClick={() => handleToggleChecklist(activeRow, item.key)}
+                                                className={`group flex min-h-[42px] items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition sm:min-h-0 ${
+                                                  checked
+                                                    ? 'border-emerald-200/90 bg-emerald-50/35 hover:border-emerald-300'
+                                                    : 'border-[#E2E8F0] bg-white hover:border-[#9BB8FD] hover:bg-[#F8FAFF]'
+                                                }`}
+                                              >
+                                                <div className="flex min-w-0 items-center gap-2.5">
+                                                  <span
+                                                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition ${
+                                                      checked
+                                                        ? 'bg-[#0F8A5F] text-white shadow-[0_2px_6px_rgba(15,138,95,0.22)]'
+                                                        : 'border-2 border-[#CBD5E1] bg-white text-transparent group-hover:border-[#2356D8]'
+                                                    }`}
+                                                  >
+                                                    {checked ? (
+                                                      <Check className="h-3 w-3 stroke-[3]" />
+                                                    ) : (
+                                                      <Circle className="h-2 w-2" />
+                                                    )}
+                                                  </span>
+                                                  <span className="truncate font-medium text-slate-800">
+                                                    {item.label}
+                                                  </span>
+                                                </div>
+                                                <span
+                                                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                                                    checked
+                                                      ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80'
+                                                      : 'bg-slate-100 text-slate-500'
+                                                  }`}
+                                                >
+                                                  {checked ? '已完成' : '未完成'}
+                                                </span>
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      </motion.div>
+                                    )}
+                                  </AnimatePresence>
                                 </div>
                               );
                             })}
@@ -2123,11 +2736,11 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                               transition={{ duration: 0.16 }}
                               className="overflow-hidden border-b border-[#EDF2F7] bg-[#FAFBFD]"
                             >
-                              <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-6">
+                              <div className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-6">
                                 <select
                                   value={newShSide}
                                   onChange={(e) => setNewShSide(e.target.value as '客户' | '内部')}
-                                  className="oa-input h-8 py-1 text-xs"
+                                  className="oa-input h-9 py-1 text-xs sm:h-8"
                                 >
                                   <option value="客户">客户</option>
                                   <option value="内部">内部</option>
@@ -2136,30 +2749,30 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                                   value={newShRole}
                                   onChange={(e) => setNewShRole(e.target.value)}
                                   placeholder="角色（如客户PM）"
-                                  className="oa-input h-8 py-1 text-xs"
+                                  className="oa-input h-9 py-1 text-xs sm:h-8"
                                 />
                                 <input
                                   value={newShName}
                                   onChange={(e) => setNewShName(e.target.value)}
                                   placeholder="姓名"
-                                  className="oa-input h-8 py-1 text-xs"
+                                  className="oa-input h-9 py-1 text-xs sm:h-8"
                                 />
                                 <input
                                   value={newShPhone}
                                   onChange={(e) => setNewShPhone(e.target.value)}
                                   placeholder="手机号"
-                                  className="oa-input h-8 py-1 text-xs"
+                                  className="oa-input h-9 py-1 text-xs sm:h-8"
                                 />
                                 <input
                                   value={newShEmail}
                                   onChange={(e) => setNewShEmail(e.target.value)}
                                   placeholder="邮箱"
-                                  className="oa-input h-8 py-1 text-xs"
+                                  className="oa-input h-9 py-1 text-xs sm:h-8"
                                 />
                                 <button
                                   type="button"
                                   onClick={handleAddStakeholder}
-                                  className="oa-btn-brand h-8 justify-center text-xs"
+                                  className="oa-btn-brand h-9 justify-center text-xs sm:h-8"
                                 >
                                   确认添加
                                 </button>
@@ -2168,6 +2781,60 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                           )}
                         </AnimatePresence>
 
+                        {/* 手机端干系人卡片流 */}
+                        <div className="divide-y divide-[#EDF2F7] sm:hidden">
+                          {stakeholders.length === 0 ? (
+                            <div className="py-6 text-center text-slate-400">
+                              暂无干系人，点击右上角添加
+                            </div>
+                          ) : (
+                            stakeholders.map((sh) => (
+                              <div key={sh.id} className="space-y-1.5 px-3.5 py-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    <span
+                                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                        sh.side === '客户'
+                                          ? 'bg-[#EEF3FF] text-[#1D46B8]'
+                                          : 'bg-[#F1F5F9] text-slate-600'
+                                      }`}
+                                    >
+                                      {sh.side}
+                                    </span>
+                                    <span className="truncate font-semibold text-slate-900">
+                                      {sh.name}
+                                    </span>
+                                    <span className="truncate text-[11px] text-slate-500">
+                                      {sh.role}
+                                    </span>
+                                  </div>
+                                  <span
+                                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                      sh.notified
+                                        ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200'
+                                        : 'bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200'
+                                    }`}
+                                  >
+                                    {sh.notified ? (
+                                      <>
+                                        <Check className="h-2.5 w-2.5 stroke-[2.8]" />
+                                        <span>{remote ? '已排队' : '已通知'}</span>
+                                      </>
+                                    ) : (
+                                      <span>待通知</span>
+                                    )}
+                                  </span>
+                                </div>
+                                <div className="truncate font-mono text-[11px] text-slate-500">
+                                  {sh.phone} · {sh.email}
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+
+                        {/* 平板与桌面干系人表格 */}
+                        <div className="hidden overflow-x-auto sm:block">
                         <table className="oa-table text-xs">
                           <thead>
                             <tr>
@@ -2233,6 +2900,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                             )}
                           </tbody>
                         </table>
+                        </div>
                       </DrawerSection>
                     </div>
                   )}
@@ -2449,9 +3117,9 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
             {submittingKey === 'create' ? '创建中' : '创建'}
           </button>
         </>}>
-        <fieldset className="grid grid-cols-2 gap-4 text-xs text-slate-700" disabled={!!submittingKey}>
-          <label className="col-span-2">项目名称<input className="oa-input mt-1" value={name} onChange={e => setName(e.target.value)} /></label>
-          <label className="col-span-2">客户<select className="oa-input mt-1" value={clientId} onChange={e => setClientId(e.target.value)}>
+        <fieldset className="grid grid-cols-1 gap-3.5 text-xs text-slate-700 sm:grid-cols-2 sm:gap-4" disabled={!!submittingKey}>
+          <label className="sm:col-span-2">项目名称<input className="oa-input mt-1" value={name} onChange={e => setName(e.target.value)} /></label>
+          <label className="sm:col-span-2">客户<select className="oa-input mt-1" value={clientId} onChange={e => setClientId(e.target.value)}>
             <option value="">请选择</option>
             {clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
           </select></label>
@@ -2529,7 +3197,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
               className="oa-input"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-700">预计影响工期（天）</label>
               <input

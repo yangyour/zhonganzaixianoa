@@ -1,5 +1,6 @@
 import { isRemoteApiMode } from '@/services/api/auth.api';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { Input, InputNumber, Popconfirm, Select } from 'antd';
 import {
@@ -37,7 +38,8 @@ import {
   type DecisionContactNode,
 } from '@/components/ui/DecisionTreeOrgChart';
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
-import { AvatarChip, ProgressBar } from '@/components/ui/StripeKit';
+import { AvatarChip, FormattedMetricValue, ProgressBar } from '@/components/ui/StripeKit';
+import { useViewport } from '@/hooks/useViewport';
 import { useOAStore } from '@/store/OAStoreContext';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
 import {
@@ -130,6 +132,9 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
   onUpdated,
 }) => {
   const navigate = useNavigate();
+  const { isMobile, isDesktop } = useViewport();
+  const mainTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const subTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const {
     customers,
     methodologyConfig,
@@ -436,6 +441,23 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
       setProjectTrack('sales');
     }
   }, [renewalEnabled, projectTrack]);
+
+  // 切换主/子页签时自动平滑滚动并居中聚焦，提升手机与平板横滑手势手感
+  useEffect(() => {
+    mainTabRefs.current[mainTab]?.scrollIntoView({
+      behavior: 'smooth',
+      inline: 'center',
+      block: 'nearest',
+    });
+  }, [mainTab]);
+
+  useEffect(() => {
+    subTabRefs.current[mainSubTab]?.scrollIntoView({
+      behavior: 'smooth',
+      inline: 'center',
+      block: 'nearest',
+    });
+  }, [mainSubTab]);
 
   const dynamicFeed = useMemo(() => {
     const events: {
@@ -753,7 +775,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
   const yoy = outputs[1] > 0 ? Number(((outputs[2] / outputs[1] - 1) * 100).toFixed(1)) : null;
   const revenueChartOption: EChartsOption | null = canUnmaskAmount && customer.performance
     ? {
-        grid: { left: 42, right: 16, top: 24, bottom: 26 },
+        grid: { left: isMobile ? 34 : 42, right: 12, top: 24, bottom: 26 },
         tooltip: createRichAxisTooltip({
           unit: '万',
           valueFormatter: (v) => (canUnmaskAmount ? `¥${v}万` : '***'),
@@ -766,6 +788,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
           type: 'value',
           splitNumber: 3,
           axisLabel: {
+            fontSize: isMobile ? 10 : 11,
             formatter: (v: number) => (canUnmaskAmount ? `${v}` : '***'),
           },
         },
@@ -773,7 +796,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
           {
             name: '年度产值',
             type: 'bar',
-            barMaxWidth: 38,
+            barMaxWidth: isMobile ? 30 : 38,
             data: outputs.map((val, idx) => ({
               value: val,
               itemStyle: {
@@ -787,7 +810,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
             label: {
               show: true,
               position: 'top',
-              fontSize: 11,
+              fontSize: isMobile ? 10.5 : 11,
               fontWeight: 600,
               color: OA_CHART_COLORS.ink,
               formatter: (p: { value?: unknown }) =>
@@ -799,17 +822,27 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
     : null;
 
   // 概览指标卡按当前开启的功能模块动态拼装，避免出现未开启模块的无效指标
-  const metricItems: { label: string; value: React.ReactNode; valueCls?: string }[] = [];
+  const metricItems: {
+    label: string;
+    value: string | number;
+    unit?: string;
+    dotCls: string;
+    valueCls?: string;
+  }[] = [];
   if (contractsEnabled) {
     metricItems.push(
       {
-        label: '合同金额（万元）',
-        value: canUnmaskAmount ? summary.contractAmtWan : '***',
-        valueCls: 'text-[#2356D8]',
+        label: '合同金额',
+        value: canUnmaskAmount ? `¥${summary.contractAmtWan}` : '***',
+        unit: canUnmaskAmount ? '万' : undefined,
+        dotCls: 'bg-[#2356D8]',
+        valueCls: 'text-[#1D46B8]',
       },
       {
-        label: '合同数量（个）',
+        label: '合同数量',
         value: summary.contractCount,
+        unit: '个',
+        dotCls: 'bg-slate-400',
         valueCls: 'text-slate-900',
       }
     );
@@ -817,42 +850,64 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
   if (salesProjectsEnabled) {
     metricItems.push(
       {
-        label: '跟进项目金额（万元）',
-        value: canUnmaskAmount ? summary.activePrjWan : '***',
+        label: '跟进项目金额',
+        value: canUnmaskAmount ? `¥${summary.activePrjWan}` : '***',
+        unit: canUnmaskAmount ? '万' : undefined,
+        dotCls: 'bg-[#0F8A5F]',
         valueCls: 'text-[#0F8A5F]',
       },
       {
-        label: '跟进中项目（个）',
+        label: '跟进中项目',
         value: summary.activePrjCount,
+        unit: '个',
+        dotCls: 'bg-slate-400',
         valueCls: 'text-slate-900',
       }
     );
   }
   if (ticket400Enabled || mspEnabled) {
     metricItems.push({
-      label: mspEnabled ? '服务次数 / 工时（含MSP）' : '服务次数 / 工时',
+      label: '服务次数 / 工时',
       value: serviceReady ? `${summary.serviceCount}次 · ${summary.serviceHours}h` : '—',
+      dotCls: 'bg-[#0E7490]',
       valueCls: 'text-[#0E7490]',
     });
   }
   if (contractsEnabled && isFeatureEnabled('commerce.finance')) {
     metricItems.push({
-      label: '已回款额（万元）',
-      value: canUnmaskAmount ? summary.receivedAmtWan : '***',
+      label: '已回款额',
+      value: canUnmaskAmount ? `¥${summary.receivedAmtWan}` : '***',
+      unit: canUnmaskAmount ? '万' : undefined,
+      dotCls: 'bg-[#0F8A5F]',
       valueCls: 'text-slate-900',
     });
   }
   if (targetEnabled) {
+    const rawPeriodTarget = customerPeriod(customer, key).target;
+    const periodTarget = Number(
+      (rawPeriodTarget > 0
+        ? rawPeriodTarget
+        : periodFilter === 'year'
+        ? safeNumber(customer.annualTargetWan, 0)
+        : 0
+      ).toFixed(2)
+    );
     metricItems.push({
-      label: '周期目标（万元）',
-      value: !canUnmaskAmount ? '***' : Number(customerPeriod(customer, key).target.toFixed(4)) || '未定标',
-      valueCls: 'text-[#D97706]',
+      label: '周期目标',
+      value: !canUnmaskAmount ? '***' : periodTarget > 0 ? `¥${periodTarget}` : '未定标',
+      unit: canUnmaskAmount && periodTarget > 0 ? '万' : undefined,
+      dotCls: 'bg-[#D97706]',
+      valueCls: 'text-[#B45309]',
     });
   }
-  if (expenseEnabled) metricItems.push({
-    label: '报销申请（万元）',
-    value: canUnmaskAmount ? summary.expenseWan : '***',
-  });
+  if (expenseEnabled) {
+    metricItems.push({
+      label: '报销申请',
+      value: canUnmaskAmount ? `¥${summary.expenseWan}` : '***',
+      unit: canUnmaskAmount ? '万' : undefined,
+      dotCls: 'bg-slate-400',
+    });
+  }
 
   const annualOutput = Number(outputs[2].toFixed(6));
   const targetAchievePct = safePercent(annualOutput, safeNumber(customer.annualTargetWan, 0));
@@ -862,13 +917,53 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
       ? customer.industry1
       : `${customer.industry1} · ${customer.industry2}`;
 
+  const handleToggleFollow = async () => {
+    if (!remoteService) return toggleCustomerFollow(customer.id);
+    setFollowing(true);
+    try {
+      await setCustomerFollow(customer.id, !isFollowed);
+      setRemote360((prev) =>
+        prev?.customer
+          ? { ...prev, customer: { ...prev.customer, followed: !isFollowed } }
+          : prev
+      );
+      onUpdated?.();
+    } catch {
+      pushToast('关注状态保存失败', 'warning');
+    } finally {
+      setFollowing(false);
+    }
+  };
+
+  const handleOpenServiceDispatch = () => {
+    if (customer.isMspClient && mspEnabled) {
+      setMspDispatchOpen(true);
+    } else {
+      setTicket400Title(`${customer.shortName || customer.name} 现场技术支持工单`);
+      setTicket400Open(true);
+    }
+  };
+
+  const handleOpenIronModal = () => {
+    setIronPreSalesDraft(customer.preSalesOwner || '');
+    setIronAfterSalesDraft(customer.afterSalesOwner || '');
+    setIronNoteDraft(customer.ironTriangleAdmissionNote || ADMISSION_OPTIONS[0].value);
+    setIronModalOpen(true);
+  };
+
+  const customerCodeDisplay = customer.code || customer.id.toUpperCase();
+
   return (
     <>
       <Drawer
         open={Boolean(customer)}
         onClose={onClose}
-        title={`${customer.name} (${customer.code || customer.id.toUpperCase()})`}
-        subtitle={`${industrySubtitle ? `${industrySubtitle} · ` : ''}销售：${customer.salesOwner}`}
+        title={isMobile ? customer.name : `${customer.name} (${customerCodeDisplay})`}
+        subtitle={
+          isMobile
+            ? `${customerCodeDisplay} · ${industrySubtitle ? `${industrySubtitle} · ` : ''}销售：${customer.salesOwner}`
+            : `${industrySubtitle ? `${industrySubtitle} · ` : ''}销售：${customer.salesOwner}`
+        }
         badge={
           <span title={tierLabel}>
             <StatusBadge value={customer.tier} />
@@ -876,132 +971,164 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
         }
         tone={customer.isIronTriangle && ironTriangleEnabled ? 'indigo' : 'brand'}
         widthClass="max-w-6xl"
-        bodyClassName="!py-3.5"
+        bodyClassName="!px-3.5 !py-3 sm:!px-6 sm:!py-3.5"
         headerExtra={
-          <div className="flex items-center gap-1.5">
-            {erpEnabled && (
+          isDesktop ? (
+            <div className="flex items-center gap-1.5">
+              {canDispatchService && (
+                <button
+                  type="button"
+                  onClick={handleOpenServiceDispatch}
+                  className="oa-btn-brand h-7 px-2.5 text-[11px]"
+                >
+                  {customer.isMspClient && mspEnabled ? '派发 MSP 工单' : '派发工单'}
+                </button>
+              )}
+              {ironTriangleEnabled && (
+                <button
+                  type="button"
+                  onClick={handleOpenIronModal}
+                  className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                >
+                  {customer.isIronTriangle ? '铁三角团队' : '转铁三角'}
+                </button>
+              )}
+              {erpEnabled && (
+                <button
+                  type="button"
+                  disabled
+                  title="ERP 客户核对未接通"
+                  className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                >
+                  ERP 未接通
+                </button>
+              )}
               <button
                 type="button"
-                disabled title="ERP 客户核对未接通"
-                className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                disabled={following}
+                onClick={handleToggleFollow}
+                className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
+                  isFollowed
+                    ? 'border-amber-300 bg-amber-50 text-[#B45309]'
+                    : 'border-[#DCE3EE] bg-white text-slate-500 hover:text-slate-900'
+                }`}
               >
-                ERP 未接通
+                <Star className={`h-3 w-3 ${isFollowed ? 'fill-amber-400 text-amber-500' : ''}`} />
+                {isFollowed ? '已关注' : '关注'}
               </button>
-            )}
-            {canDispatchService && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (customer.isMspClient && mspEnabled) {
-                    setMspDispatchOpen(true);
-                  } else {
-                    setTicket400Title(`${customer.shortName || customer.name} 现场技术支持工单`);
-                    setTicket400Open(true);
-                  }
-                }}
-                className="oa-btn-brand h-7 px-2.5 text-[11px]"
-              >
-                {customer.isMspClient && mspEnabled ? '派发 MSP 工单' : '派发工单'}
-              </button>
-            )}
-            {ironTriangleEnabled && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIronPreSalesDraft(customer.preSalesOwner || '');
-                  setIronAfterSalesDraft(customer.afterSalesOwner || '');
-                  setIronNoteDraft(
-                    customer.ironTriangleAdmissionNote || ADMISSION_OPTIONS[0].value
-                  );
-                  setIronModalOpen(true);
-                }}
-                className="oa-btn-ghost h-7 px-2.5 text-[11px]"
-              >
-                {customer.isIronTriangle ? '铁三角团队' : '转铁三角'}
-              </button>
-            )}
+            </div>
+          ) : (
             <button
               type="button"
               disabled={following}
-              onClick={async () => {
-                if (!remoteService) return toggleCustomerFollow(customer.id);
-                setFollowing(true);
-                try {
-                  await setCustomerFollow(customer.id, !isFollowed);
-                  setRemote360(prev => prev?.customer
-                    ? { ...prev, customer: { ...prev.customer, followed: !isFollowed } }
-                    : prev);
-                  onUpdated?.();
-                } catch {
-                  pushToast('关注状态保存失败', 'warning');
-                } finally {
-                  setFollowing(false);
-                }
-              }}
-              className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
+              onClick={handleToggleFollow}
+              aria-label={isFollowed ? '取消关注' : '关注客户'}
+              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
                 isFollowed
                   ? 'border-amber-300 bg-amber-50 text-[#B45309]'
-                  : 'border-[#DCE3EE] bg-white text-slate-500 hover:text-slate-900'
+                  : 'border-[#DCE3EE] bg-white text-slate-500'
               }`}
             >
-              <Star className={`h-3 w-3 ${isFollowed ? 'fill-amber-400 text-amber-500' : ''}`} />
-              {isFollowed ? '已关注' : '关注'}
+              <Star className={`h-3.5 w-3.5 ${isFollowed ? 'fill-amber-400 text-amber-500' : ''}`} />
+              <span className="hidden sm:inline">{isFollowed ? '已关注' : '关注'}</span>
             </button>
-          </div>
+          )
         }
       >
         <div className="space-y-3 text-xs">
-          {/* 标签画像与资料完整度行 */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {customer.industryPosition && (
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-emerald-200/80">
-                  {customer.industryPosition}
+          {/* 标签画像、资料完整度与紧凑端快捷操作行 */}
+          <div className="space-y-2.5 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:px-4">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {customer.industryPosition && (
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-emerald-200/80">
+                    {customer.industryPosition}
+                  </span>
+                )}
+                {customer.isIronTriangle && ironTriangleEnabled && (
+                  <IronTriangleBadge label="KA 铁三角" />
+                )}
+                {customer.isMspClient && mspEnabled && (
+                  <MspBadge tenantCode={customer.mspTenantCode} />
+                )}
+                {(!isRemoteApiMode() || remote360?.customer?.listingKnown) && (
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                    {customer.listingKnown
+                      ? customer.isListed === '是'
+                        ? '上市企业'
+                        : '非上市'
+                      : '上市情况未知'}
+                  </span>
+                )}
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                    (customer.unfollowedDays || 0) > 15
+                      ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                      : 'bg-white text-slate-500 ring-1 ring-[#E2E8F0]'
+                  }`}
+                >
+                  <Clock className="h-3 w-3" />
+                  {!customer.lastVisitAt || customer.lastVisitAt === '待跟进'
+                    ? '待跟进'
+                    : `未跟进 ${customer.unfollowedDays} 天`}
                 </span>
-              )}
-              {customer.isIronTriangle && ironTriangleEnabled && (
-                <IronTriangleBadge label="KA 铁三角" />
-              )}
-              {customer.isMspClient && mspEnabled && (
-                <MspBadge tenantCode={customer.mspTenantCode} />
-              )}
-              {(!isRemoteApiMode() || remote360?.customer?.listingKnown) && (
-                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
-                  {customer.listingKnown ? customer.isListed === '是' ? '上市企业' : '非上市' : '上市情况未知'}
-                </span>
-              )}
-              <span
-                className={`ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
-                  (customer.unfollowedDays || 0) > 15
-                    ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
-                    : 'bg-white text-slate-500 ring-1 ring-[#E2E8F0]'
-                }`}
-              >
-                <Clock className="h-3 w-3" />
-                {!customer.lastVisitAt || customer.lastVisitAt === '待跟进' ? '待跟进' : `未跟进 ${customer.unfollowedDays} 天`}
-              </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-400">资料完整度</span>
+                <ProgressBar
+                  value={customer.profileCompleteness ?? 0}
+                  tone="emerald"
+                  widthClass="w-20 sm:w-24"
+                />
+              </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
-              <span className="text-[11px] text-slate-400">资料完整度</span>
-              <ProgressBar
-                value={customer.profileCompleteness ?? 0}
-                tone="emerald"
-                widthClass="w-24"
-              />
-            </div>
+            {/* 手机与平板竖屏（<1024px）快捷动作条：避免挤占抽屉顶栏标题空间 */}
+            {!isDesktop && (canDispatchService || ironTriangleEnabled || erpEnabled) && (
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-[#EDF2F7] pt-2.5">
+                {canDispatchService && (
+                  <button
+                    type="button"
+                    onClick={handleOpenServiceDispatch}
+                    className="oa-btn-brand h-8 px-3 text-xs"
+                  >
+                    {customer.isMspClient && mspEnabled ? '派发 MSP 工单' : '派发工单'}
+                  </button>
+                )}
+                {ironTriangleEnabled && (
+                  <button
+                    type="button"
+                    onClick={handleOpenIronModal}
+                    className="oa-btn-ghost h-8 px-3 text-xs"
+                  >
+                    {customer.isIronTriangle ? '铁三角团队' : '转铁三角'}
+                  </button>
+                )}
+                {erpEnabled && (
+                  <button
+                    type="button"
+                    disabled
+                    title="ERP 客户核对未接通"
+                    className="oa-btn-ghost h-8 px-2.5 text-xs"
+                  >
+                    ERP 未接通
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 可收起经营概览面板（默认收起，保证首屏空间优先展示业务页签与决策链关系图） */}
-          <div className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+          <div className="rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:px-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-slate-900">
                   <Activity className="h-3.5 w-3.5 text-[#2356D8]" />
                   经营概览
                 </span>
                 {!showMetrics && (
-                  <div className="hidden flex-wrap items-center gap-3 text-[11px] tabular-nums text-slate-500 sm:flex">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-slate-500">
                     {contractsEnabled && (
                       <span>
                         合同{' '}
@@ -1019,7 +1146,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                       </span>
                     )}
                     {targetEnabled && (
-                      <span>
+                      <span className="hidden sm:inline">
                         年目标{' '}
                         <strong className="font-semibold text-slate-800">
                           {customer.annualTargetWan
@@ -1033,13 +1160,13 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {showMetrics && (
                   <Select
                     size="small"
                     value={periodFilter}
                     onChange={(v) => setPeriodFilter(v)}
-                    className="w-28"
+                    className="w-24 sm:w-28"
                     options={[
                       { value: 'year', label: `${year} 全年` },
                       { value: 'quarter', label: periodKey(month, 'quarter') },
@@ -1050,9 +1177,9 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowMetrics((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#2356D8] transition hover:bg-[#EEF3FF]"
+                  className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-[#2356D8] transition hover:bg-[#EEF3FF]"
                 >
-                  <span>{showMetrics ? '收起概览' : '展开概览'}</span>
+                  <span>{showMetrics ? '收起' : '展开'}</span>
                   {showMetrics ? (
                     <ChevronUp className="h-3.5 w-3.5" />
                   ) : (
@@ -1062,191 +1189,299 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               </div>
             </div>
 
-            {showMetrics && (
-              <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                {metricItems.map((item) => (
-                  <div key={item.label} className="rounded-lg bg-[#F8FAFC] px-3 py-2">
-                    <div className="text-[11px] text-slate-400">{item.label}</div>
-                    <div
-                      className={`mt-0.5 text-base font-bold tabular-nums ${
-                        item.valueCls || 'text-slate-900'
-                      }`}
-                    >
-                      {item.value}
+            <AnimatePresence initial={false}>
+              {showMetrics && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-2.5 overflow-hidden border-t border-[#EDF2F7]">
+                    <div className="-ml-px -mt-px grid grid-cols-2 sm:grid-cols-4">
+                      {metricItems.map((item) => (
+                        <div
+                          key={item.label}
+                          className="min-w-0 border-l border-t border-[#EDF2F7] px-3 py-2.5 sm:px-3.5"
+                        >
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${item.dotCls}`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </div>
+                          <div className="mt-1.5 flex items-baseline gap-1">
+                            <span
+                              className={`inline-flex items-baseline truncate text-[15px] font-semibold leading-none tracking-[-0.02em] tabular-nums sm:text-[17px] ${
+                                item.valueCls || 'text-slate-900'
+                              }`}
+                            >
+                              <FormattedMetricValue value={item.value} />
+                            </span>
+                            {item.unit && (
+                              <span className="shrink-0 text-[11px] font-medium text-slate-400">
+                                {item.unit}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           {/* 主体双栏：左 9 业务页签（按套餐裁剪）+ 右侧动态时间轴 */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <div className="space-y-3 lg:col-span-9">
-              {/* 一级页签导航（9 签 100% 单行紧凑排布，严禁折行） */}
-              <div className="flex flex-nowrap items-center gap-0.5 overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-                {availableTabs.map((t) => {
-                  const active = mainTab === t.key;
-                  return (
-                    <button
-                      key={t.key}
-                      type="button"
-                      onClick={() => setMainTab(t.key)}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium whitespace-nowrap transition ${
-                        active
-                          ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
-                          : 'text-slate-600 hover:bg-[#F3F6FA] hover:text-slate-900'
-                      }`}
-                    >
-                      <span>{t.label}</span>
-                      {t.count !== undefined && (
-                        <span
-                          className={`rounded-full px-1.5 py-0.2 text-[10px] leading-tight tabular-nums ${
-                            active ? 'bg-[#2356D8] text-white' : 'bg-slate-200/75 text-slate-500'
-                          }`}
-                        >
-                          {t.count}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+            <div className="min-w-0 space-y-3 lg:col-span-9">
+              {/* 一级页签导航（9 签单行丝滑横滑 + 居中聚焦 + 实心钴蓝主层级） */}
+              <div className="relative overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="flex flex-nowrap items-center gap-0.5 overflow-x-auto p-1 pr-7 no-scrollbar scroll-smooth md:gap-0 md:pr-1 xl:gap-0.5">
+                  {availableTabs.map((t) => {
+                    const active = mainTab === t.key;
+                    return (
+                      <button
+                        key={t.key}
+                        ref={(el) => {
+                          mainTabRefs.current[t.key] = el;
+                        }}
+                        type="button"
+                        onClick={() => setMainTab(t.key)}
+                        className={`relative inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap transition md:min-h-[30px] md:gap-0.5 md:px-[6px] md:text-[10.5px] xl:gap-1 xl:px-2 xl:text-[11px] ${
+                          active
+                            ? 'font-semibold text-white'
+                            : 'text-slate-600 hover:bg-[#F3F6FA] hover:text-slate-900'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="cus360-main-tab-pill"
+                            transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                            className="absolute inset-0 rounded-lg bg-[#2356D8] shadow-[0_1px_2px_rgba(35,86,216,0.28)]"
+                          />
+                        )}
+                        <span className="relative z-10">{t.label}</span>
+                        {t.count !== undefined && (
+                          <span
+                            className={`relative z-10 rounded-full px-1.5 py-[1px] text-[10px] leading-tight tabular-nums ${
+                              active ? 'bg-white/20 text-white' : 'bg-slate-200/75 text-slate-500'
+                            }`}
+                          >
+                            {t.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div
+                  className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white via-white/85 to-transparent md:hidden"
+                  aria-hidden="true"
+                />
               </div>
 
               {/* TAB 1: 主信息 */}
               {mainTab === 'main' && (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {availableMainSubTabs.map((s) => (
-                      <button
-                        key={s.key}
-                        type="button"
-                        onClick={() => {
-                          setMainSubTab(s.key);
-                          if (s.key === 'contacts') setShowMetrics(false);
-                        }}
-                        className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
-                          mainSubTab === s.key
-                            ? 'bg-[#2356D8] text-white shadow-xs'
-                            : 'bg-slate-100 text-slate-600 hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
-                        }`}
-                      >
-                        {s.label}
-                      </button>
-                    ))}
+                  <div className="relative">
+                    <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 pr-6 no-scrollbar scroll-smooth md:pr-0">
+                      {availableMainSubTabs.map((s) => (
+                        <button
+                          key={s.key}
+                          ref={(el) => {
+                            subTabRefs.current[s.key] = el;
+                          }}
+                          type="button"
+                          onClick={() => {
+                            setMainSubTab(s.key);
+                            if (s.key === 'contacts') setShowMetrics(false);
+                          }}
+                          className={`min-h-[32px] shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-medium transition sm:min-h-0 sm:text-[11px] ${
+                            mainSubTab === s.key
+                              ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                              : 'bg-slate-100/80 text-slate-600 hover:bg-[#F3F6FA] hover:text-slate-900'
+                          }`}
+                        >
+                          {s.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div
+                      className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[#F7F9FC] via-[#F7F9FC]/80 to-transparent md:hidden"
+                      aria-hidden="true"
+                    />
                   </div>
 
                   {mainSubTab === 'info' && (
                     <div className="space-y-3">
-                      <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#E2E8F0] bg-white p-4 sm:grid-cols-3">
-                        <div>
-                          <span className="text-slate-400">客户等级：</span>
-                          <span className="font-semibold text-slate-800">{tierLabel}</span>
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-xl border border-[#E2E8F0] bg-white p-3.5 sm:grid-cols-3 sm:gap-3 sm:p-4">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400 sm:inline">
+                            客户等级<span className="hidden sm:inline">：</span>
+                          </div>
+                          <div className="mt-0.5 truncate font-semibold text-slate-800 sm:mt-0 sm:inline">
+                            {tierLabel}
+                          </div>
                         </div>
-                        <div>
-                          <span className="text-slate-400">客户来源：</span>
-                          <span className="font-medium text-slate-800">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400 sm:inline">
+                            客户来源<span className="hidden sm:inline">：</span>
+                          </div>
+                          <div className="mt-0.5 truncate font-medium text-slate-800 sm:mt-0 sm:inline">
                             {customer.source || '—'}
-                          </span>
+                          </div>
                         </div>
-                        <div>
-                          <span className="text-slate-400">采购偏好：</span>
-                          <span className="font-medium text-slate-800">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400 sm:inline">
+                            采购偏好<span className="hidden sm:inline">：</span>
+                          </div>
+                          <div className="mt-0.5 truncate font-medium text-slate-800 sm:mt-0 sm:inline">
                             {customer.purchasePreference?.join(' / ') || '—'}
-                          </span>
+                          </div>
                         </div>
-                        <div>
-                          <span className="text-slate-400">客情关系：</span>
-                          <span className="font-medium text-[#1D46B8]">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400 sm:inline">
+                            客情关系<span className="hidden sm:inline">：</span>
+                          </div>
+                          <div className="mt-0.5 truncate font-medium text-[#1D46B8] sm:mt-0 sm:inline">
                             {customer.relationshipLevel || '—'}
-                          </span>
+                          </div>
                         </div>
-                        <div>
-                          <span className="text-slate-400">活跃周期：</span>
-                          <span className="font-medium text-slate-800">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400 sm:inline">
+                            活跃周期<span className="hidden sm:inline">：</span>
+                          </div>
+                          <div className="mt-0.5 truncate font-medium text-slate-800 sm:mt-0 sm:inline">
                             {customer.lifecycleStatus || '—'}
-                          </span>
+                          </div>
                         </div>
-                        <div>
-                          <span className="text-slate-400">回款习惯：</span>
-                          <span className="font-medium text-[#0F8A5F]">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400 sm:inline">
+                            回款习惯<span className="hidden sm:inline">：</span>
+                          </div>
+                          <div className="mt-0.5 truncate font-medium text-[#0F8A5F] sm:mt-0 sm:inline">
                             {customer.paymentHabit || '—'}
-                          </span>
+                          </div>
                         </div>
-                        <div>
-                          <span className="text-slate-400">企业规模：</span>
-                          <span className="font-medium text-slate-800">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400 sm:inline">
+                            企业规模<span className="hidden sm:inline">：</span>
+                          </div>
+                          <div className="mt-0.5 truncate font-medium text-slate-800 sm:mt-0 sm:inline">
                             {customer.scale || '—'}
-                          </span>
+                          </div>
                         </div>
-                        <div>
-                          <span className="text-slate-400">销售负责：</span>
-                          <span className="font-semibold text-slate-900">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400 sm:inline">
+                            销售负责人<span className="hidden sm:inline">：</span>
+                          </div>
+                          <div className="mt-0.5 truncate font-semibold text-slate-900 sm:mt-0 sm:inline">
                             {customer.salesOwner}
-                          </span>
+                          </div>
                         </div>
-                        <div>
-                          <span className="text-slate-400">售前 / 售后：</span>
-                          <span className="font-semibold text-slate-900">
+                        <div className="col-span-2 min-w-0 sm:col-span-1">
+                          <div className="text-[11px] text-slate-400 sm:inline">
+                            售前 / 售后<span className="hidden sm:inline">：</span>
+                          </div>
+                          <div className="mt-0.5 truncate font-semibold text-slate-900 sm:mt-0 sm:inline">
                             {customer.preSalesOwner || '—'} / {customer.afterSalesOwner || '—'}
-                          </span>
+                          </div>
                         </div>
-                        <div className="col-span-2 sm:col-span-3">
-                          <span className="text-slate-400">统一社会信用代码：</span>
-                          <span className="font-mono text-slate-700">
+                        <div className="col-span-2 min-w-0 sm:col-span-3">
+                          <div className="text-[11px] text-slate-400 sm:inline">
+                            统一社会信用代码<span className="hidden sm:inline">：</span>
+                          </div>
+                          <div className="mt-0.5 break-all font-mono text-slate-700 sm:mt-0 sm:inline">
                             {maskCreditCode(creditCode, true)}
-                          </span>
+                          </div>
                         </div>
-                        <div className="col-span-2 sm:col-span-3">
-                          <span className="text-slate-400">办公地址：</span>
-                          <span className="text-slate-700">
+                        <div className="col-span-2 min-w-0 sm:col-span-3">
+                          <div className="text-[11px] text-slate-400 sm:inline">
+                            办公地址<span className="hidden sm:inline">：</span>
+                          </div>
+                          <div className="mt-0.5 break-words text-slate-700 sm:mt-0 sm:inline">
                             {customer.address || '—'}
-                          </span>
+                          </div>
                         </div>
                       </div>
 
                       {customer.isIronTriangle && ironTriangleEnabled && (
-                        <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                        <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 sm:p-4">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-semibold text-slate-900">铁三角协同</span>
-                            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10.5px] font-medium text-[#3730A3]">
+                            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
                               {customer.ironTriangleAdmissionNote || '—'}
                             </span>
                           </div>
-                          <div className="mt-3 grid grid-cols-2 divide-y divide-[#EDF2F7] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-                            <div className="px-3 py-1 first:pl-0">
-                              <div className="text-[10.5px] text-slate-400">重点项目</div>
-                              <div className="mt-0.5 text-base font-bold tabular-nums text-[#2356D8]">
-                                {
-                                  relatedProjects.filter((p) => p.operationMode === 'ironTriangle')
-                                    .length
-                                }{' '}
-                                个
+                          <div className="mt-3 grid grid-cols-2 gap-y-3 border-t border-[#EDF2F7] pt-3 sm:grid-cols-4 sm:gap-y-0 sm:divide-x sm:divide-[#EDF2F7]">
+                            <div className="pr-3">
+                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" aria-hidden="true" />
+                                重点项目
+                              </div>
+                              <div className="mt-1.5 flex items-baseline gap-1">
+                                <span className="text-[17px] font-semibold leading-none tabular-nums text-[#1D46B8]">
+                                  <FormattedMetricValue
+                                    value={relatedProjects.filter((p) => p.operationMode === 'ironTriangle').length}
+                                  />
+                                </span>
+                                <span className="text-[11px] font-medium text-slate-400">个</span>
                               </div>
                             </div>
-                            <div className="px-3 py-1">
-                              <div className="text-[10.5px] text-slate-400">内部教练</div>
-                              <div className="mt-0.5 text-base font-bold tabular-nums text-[#0F8A5F]">
-                                {
-                                  allContacts.filter(
-                                    (ct) => ct.stance === '教练' || ct.tendency === '教练'
-                                  ).length
-                                }{' '}
-                                位
+                            <div className="pl-3 sm:px-3">
+                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#0F8A5F]" aria-hidden="true" />
+                                内部教练
+                              </div>
+                              <div className="mt-1.5 flex items-baseline gap-1">
+                                <span className="text-[17px] font-semibold leading-none tabular-nums text-[#0F8A5F]">
+                                  <FormattedMetricValue
+                                    value={allContacts.filter((ct) => ct.stance === '教练' || ct.tendency === '教练').length}
+                                  />
+                                </span>
+                                <span className="text-[11px] font-medium text-slate-400">位</span>
                               </div>
                             </div>
-                            <div className="px-3 py-1">
-                              <div className="text-[10.5px] text-slate-400">在建交付</div>
-                              <div className="mt-0.5 text-base font-bold tabular-nums text-slate-900">
-                                {deliveryEnabled
-                                  ? `${relatedDeliveries.filter((d) => d.status !== '完成').length} 项`
-                                  : '—'}
+                            <div className="pr-3 sm:px-3">
+                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                                <span className="h-1.5 w-1.5 rounded-full bg-slate-400" aria-hidden="true" />
+                                在建交付
+                              </div>
+                              <div className="mt-1.5 flex items-baseline gap-1">
+                                {deliveryEnabled ? (
+                                  <>
+                                    <span className="text-[17px] font-semibold leading-none tabular-nums text-slate-900">
+                                      <FormattedMetricValue
+                                        value={relatedDeliveries.filter((d) => d.status !== '完成').length}
+                                      />
+                                    </span>
+                                    <span className="text-[11px] font-medium text-slate-400">项</span>
+                                  </>
+                                ) : (
+                                  <span className="text-[17px] font-semibold leading-none text-slate-400">—</span>
+                                )}
                               </div>
                             </div>
-                            <div className="px-3 py-1">
-                              <div className="text-[10.5px] text-slate-400">待续保</div>
-                              <div className="mt-0.5 text-base font-bold tabular-nums text-[#D97706]">
-                                {renewalEnabled ? `${relatedRenewals.length} 项` : '—'}
+                            <div className="pl-3">
+                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" aria-hidden="true" />
+                                待续保
+                              </div>
+                              <div className="mt-1.5 flex items-baseline gap-1">
+                                {renewalEnabled ? (
+                                  <>
+                                    <span className="text-[17px] font-semibold leading-none tabular-nums text-[#B45309]">
+                                      <FormattedMetricValue value={relatedRenewals.length} />
+                                    </span>
+                                    <span className="text-[11px] font-medium text-slate-400">项</span>
+                                  </>
+                                ) : (
+                                  <span className="text-[17px] font-semibold leading-none text-slate-400">—</span>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -1295,7 +1530,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                               {yoy === null ? '暂无同比' : `同比 ${yoy >= 0 ? '+' : ''}${yoy}%`}
                             </span>
                           </div>
-                          <EChart option={revenueChartOption} height={156} />
+                          <EChart option={revenueChartOption} height={isMobile ? 168 : 156} />
                         </div>
                       )}
                     </div>
@@ -1315,16 +1550,16 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                        <div className="flex items-center gap-1">
+                        <div className="inline-flex items-center gap-0.5 rounded-lg bg-[#F1F5F9] p-0.5">
                           {(['全部', '在职', '离职'] as const).map((st) => (
                             <button
                               key={st}
                               type="button"
                               onClick={() => setContactStatusFilter(st)}
-                              className={`rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition ${
+                              className={`rounded-md px-2.5 py-1 text-[11px] font-medium tabular-nums transition ${
                                 contactStatusFilter === st
-                                  ? 'bg-[#2356D8] text-white'
-                                  : 'bg-slate-100 text-slate-600 hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
+                                  ? 'bg-white font-semibold text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-inset ring-[#DCE3EE]'
+                                  : 'text-slate-500 hover:text-slate-800'
                               }`}
                             >
                               {st} (
@@ -1347,7 +1582,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                       </div>
 
                       {addContactOpen && (
-                        <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#C7D8FE] bg-[#F8FAFF] p-3 sm:grid-cols-6">
+                        <div className="grid grid-cols-1 gap-2 rounded-xl border border-[#C7D8FE] bg-[#F8FAFF] p-3 sm:grid-cols-6">
                           <Input
                             size="small"
                             value={ctName}
@@ -1423,7 +1658,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                               setCtParentId('');
                               setAddContactOpen(false);
                             }}
-                            className="oa-btn-brand h-[30px] justify-center sm:col-span-2"
+                            className="oa-btn-brand h-9 justify-center sm:col-span-2 sm:h-[30px]"
                           >
                             保存至决策树
                           </button>
@@ -1431,39 +1666,50 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                       )}
 
                       <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-                        <table className="oa-table text-xs">
-                          <thead>
-                            <tr>
-                              <th className="px-4 py-2.5">姓名与职务</th>
-                              <th className="px-3 py-2.5">部门</th>
-                              <th className="px-3 py-2.5">决策角色</th>
-                              <th className="px-3 py-2.5">立场倾向</th>
-                              <th className="px-3 py-2.5">电话</th>
-                              <th className="px-3 py-2.5">状态</th>
-                              <th className="px-3 py-2.5 text-right">操作</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {filteredContacts.length === 0 ? (
-                              <tr>
-                                <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                                  暂无符合条件的联系人
-                                </td>
-                              </tr>
-                            ) : (
-                              filteredContacts.map((ct) => (
-                                <tr key={ct.id} className="oa-row">
-                                  <td className="px-4 py-2.5">
-                                    <div className="font-semibold text-slate-900">{ct.name}</div>
-                                    <div className="text-[11px] text-slate-400">{ct.title}</div>
-                                  </td>
-                                  <td className="px-3 py-2.5 text-slate-600">{ct.dept}</td>
-                                  <td className="px-3 py-2.5 font-medium text-slate-800">
-                                    {ct.decisionRole || ct.authority}
-                                  </td>
-                                  <td className="px-3 py-2.5">
+                        {/* 手机端联系人卡片流 */}
+                        <div className="divide-y divide-[#EDF2F7] md:hidden">
+                          {filteredContacts.length === 0 ? (
+                            <div className="px-4 py-8 text-center text-slate-400">
+                              暂无符合条件的联系人
+                            </div>
+                          ) : (
+                            filteredContacts.map((ct) => (
+                              <div key={ct.id} className="space-y-2 px-3.5 py-3">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="truncate text-[13px] font-semibold text-slate-900">
+                                        {ct.name}
+                                      </span>
+                                      <StatusBadge value={ct.status || '在职'} />
+                                    </div>
+                                    <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                                      {[ct.dept, ct.title].filter(Boolean).join(' · ') || '—'}
+                                    </div>
+                                  </div>
+                                  <Popconfirm
+                                    title={`删除联系人「${ct.name}」？`}
+                                    okText="删除"
+                                    cancelText="取消"
+                                    okButtonProps={{ danger: true }}
+                                    onConfirm={() => handleDeleteDecisionNode(ct.id)}
+                                  >
+                                    <button
+                                      type="button"
+                                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
+                                      aria-label={`删除联系人 ${ct.name}`}
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </Popconfirm>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5F9] pt-2 text-[11px]">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-medium text-slate-700">
+                                      {ct.decisionRole || ct.authority || '—'}
+                                    </span>
                                     <span
-                                      className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
+                                      className={`inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset ${
                                         ct.stance === '教练'
                                           ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
                                           : ct.stance === '支持者'
@@ -1477,42 +1723,101 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                                         ? '中立'
                                         : ct.stance || ct.tendency}
                                     </span>
-                                  </td>
-                                  <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600">
+                                  </div>
+                                  <span className="font-mono text-[11px] tabular-nums text-slate-600">
                                     {maskPhone(ct.phone, canUnmaskPhone)}
-                                  </td>
-                                  <td className="px-3 py-2.5">
-                                    <StatusBadge value={ct.status || '在职'} />
-                                  </td>
-                                  <td className="px-3 py-2.5 text-right">
-                                    <Popconfirm
-                                      title={`删除联系人「${ct.name}」？`}
-                                      okText="删除"
-                                      cancelText="取消"
-                                      okButtonProps={{ danger: true }}
-                                      onConfirm={() => handleDeleteDecisionNode(ct.id)}
-                                    >
-                                      <button
-                                        type="button"
-                                        className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
-                                        aria-label={`删除联系人 ${ct.name}`}
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                      </button>
-                                    </Popconfirm>
+                                  </span>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+
+                        {/* 平板/桌面联系人表格 */}
+                        <div className="hidden overflow-x-auto md:block">
+                          <table className="oa-table text-xs">
+                            <thead>
+                              <tr>
+                                <th className="px-4 py-2.5">姓名与职务</th>
+                                <th className="px-3 py-2.5">部门</th>
+                                <th className="px-3 py-2.5">决策角色</th>
+                                <th className="px-3 py-2.5">立场倾向</th>
+                                <th className="px-3 py-2.5">电话</th>
+                                <th className="px-3 py-2.5">状态</th>
+                                <th className="px-3 py-2.5 text-right">操作</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {filteredContacts.length === 0 ? (
+                                <tr>
+                                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                                    暂无符合条件的联系人
                                   </td>
                                 </tr>
-                              ))
-                            )}
-                          </tbody>
-                        </table>
+                              ) : (
+                                filteredContacts.map((ct) => (
+                                  <tr key={ct.id} className="oa-row">
+                                    <td className="px-4 py-2.5">
+                                      <div className="font-semibold text-slate-900">{ct.name}</div>
+                                      <div className="text-[11px] text-slate-400">{ct.title}</div>
+                                    </td>
+                                    <td className="px-3 py-2.5 text-slate-600">{ct.dept}</td>
+                                    <td className="px-3 py-2.5 font-medium text-slate-800">
+                                      {ct.decisionRole || ct.authority}
+                                    </td>
+                                    <td className="px-3 py-2.5">
+                                      <span
+                                        className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
+                                          ct.stance === '教练'
+                                            ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+                                            : ct.stance === '支持者'
+                                            ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+                                            : ct.stance === '反对者'
+                                            ? 'bg-rose-50 text-[#DC2626] ring-rose-200'
+                                            : 'bg-slate-100 text-slate-600 ring-slate-200'
+                                        }`}
+                                      >
+                                        {!ct.stance || ct.stance === '中立者'
+                                          ? '中立'
+                                          : ct.stance || ct.tendency}
+                                      </span>
+                                    </td>
+                                    <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600">
+                                      {maskPhone(ct.phone, canUnmaskPhone)}
+                                    </td>
+                                    <td className="px-3 py-2.5">
+                                      <StatusBadge value={ct.status || '在职'} />
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right">
+                                      <Popconfirm
+                                        title={`删除联系人「${ct.name}」？`}
+                                        okText="删除"
+                                        cancelText="取消"
+                                        okButtonProps={{ danger: true }}
+                                        onConfirm={() => handleDeleteDecisionNode(ct.id)}
+                                      >
+                                        <button
+                                          type="button"
+                                          className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
+                                          aria-label={`删除联系人 ${ct.name}`}
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                      </Popconfirm>
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
                     </div>
                   )}
 
                   {mainSubTab === 'target' && targetEnabled && (
-                    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
-                      <div className="flex items-center justify-between">
+                    <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 sm:p-4">
+                      <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 font-semibold text-slate-900">
                           <Target className="h-4 w-4 text-[#2356D8]" />
                           <span>{year} 年度产值目标</span>
@@ -1523,28 +1828,61 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                             setTargetDraft(customer.annualTargetWan || null);
                             setTargetEditOpen(true);
                           }}
-                          className="oa-btn-brand h-7 px-2.5 text-[11px]"
+                          className="oa-btn-brand h-8 px-3 text-xs sm:h-7 sm:px-2.5 sm:text-[11px]"
                         >
                           调整目标
                         </button>
                       </div>
-                      <div className="mt-4 grid grid-cols-3 gap-3">
-                        <div className="rounded-lg bg-[#F8FAFC] p-3">
-                          <div className="text-[11px] text-slate-400">年度产值目标</div>
-                          <div className="mt-1 text-lg font-bold tabular-nums text-slate-900">
-                            {canUnmaskAmount ? `¥${customer.annualTargetWan || 0} 万` : '***'}
+                      <div className="mt-3.5 grid grid-cols-2 gap-y-3 border-t border-[#EDF2F7] pt-3.5 sm:mt-4 sm:grid-cols-3 sm:gap-y-0 sm:divide-x sm:divide-[#EDF2F7]">
+                        <div className="min-w-0 pr-3 sm:pr-4">
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                            <span className="h-1.5 w-1.5 rounded-full bg-slate-400" aria-hidden="true" />
+                            年度产值目标
+                          </div>
+                          <div className="mt-1.5 flex items-baseline gap-1">
+                            <span className="inline-flex items-baseline text-[17px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-slate-900 sm:text-[19px]">
+                              <FormattedMetricValue
+                                value={canUnmaskAmount ? `¥${customer.annualTargetWan || 0}` : '***'}
+                              />
+                            </span>
+                            {canUnmaskAmount && (
+                              <span className="text-[11px] font-medium text-slate-400">万</span>
+                            )}
                           </div>
                         </div>
-                        <div className="rounded-lg bg-[#F8FAFC] p-3">
-                          <div className="text-[11px] text-slate-400">当年已签约产值</div>
-                          <div className="mt-1 text-lg font-bold tabular-nums text-[#2356D8]">
-                            {canUnmaskAmount ? `¥${annualOutput} 万` : '***'}
+                        <div className="min-w-0 pl-3 sm:px-4">
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" aria-hidden="true" />
+                            当年已签约产值
+                          </div>
+                          <div className="mt-1.5 flex items-baseline gap-1">
+                            <span className="inline-flex items-baseline text-[17px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-[#1D46B8] sm:text-[19px]">
+                              <FormattedMetricValue
+                                value={canUnmaskAmount ? `¥${Number(annualOutput.toFixed(2))}` : '***'}
+                              />
+                            </span>
+                            {canUnmaskAmount && (
+                              <span className="text-[11px] font-medium text-slate-400">万</span>
+                            )}
                           </div>
                         </div>
-                        <div className="rounded-lg bg-[#F8FAFC] p-3">
-                          <div className="text-[11px] text-slate-400">目标完成率</div>
-                          <div className="mt-1 text-lg font-bold tabular-nums text-[#0F8A5F]">
-                            {!canUnmaskAmount ? '***' : customer.annualTargetWan ? `${targetAchievePct}%` : '未定标'}
+                        <div className="col-span-2 min-w-0 border-t border-[#EDF2F7] pt-3 sm:col-span-1 sm:border-t-0 sm:pl-4 sm:pt-0">
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#0F8A5F]" aria-hidden="true" />
+                            目标完成率
+                          </div>
+                          <div className="mt-1.5 flex items-baseline">
+                            <span className="inline-flex items-baseline text-[17px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-[#0F8A5F] sm:text-[19px]">
+                              <FormattedMetricValue
+                                value={
+                                  !canUnmaskAmount
+                                    ? '***'
+                                    : customer.annualTargetWan
+                                    ? `${targetAchievePct}%`
+                                    : '未定标'
+                                }
+                              />
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -1559,46 +1897,79 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
 
                   {mainSubTab === 'expense' && expenseEnabled && (
                     <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-                      <table className="oa-table text-xs">
-                        <thead>
-                          <tr>
-                            <th className="px-4 py-2.5">报销单号</th>
-                            <th className="px-3 py-2.5">事由 / 费用类型</th>
-                            <th className="px-3 py-2.5">报销人</th>
-                            <th className="px-3 py-2.5 text-right">金额</th>
-                            <th className="px-4 py-2.5 text-right">状态</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {relatedExpenses.length === 0 ? (
-                            <tr>
-                              <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                                暂无费用报销记录
-                              </td>
-                            </tr>
-                          ) : (
-                            relatedExpenses.map((ex) => (
-                              <tr key={ex.id} className="oa-row">
-                                <td className="px-4 py-2.5 font-mono text-[11px] text-[#1D46B8]">
-                                  {String(ex.code || ex.id)}
-                                </td>
-                                <td className="px-3 py-2.5 font-medium text-slate-800">
+                      {/* 手机端费用报销卡流 */}
+                      <div className="divide-y divide-[#EDF2F7] md:hidden">
+                        {relatedExpenses.length === 0 ? (
+                          <div className="px-4 py-8 text-center text-slate-400">
+                            暂无费用报销记录
+                          </div>
+                        ) : (
+                          relatedExpenses.map((ex) => (
+                            <div key={ex.id} className="space-y-1.5 px-3.5 py-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="min-w-0 flex-1 font-semibold text-slate-900">
                                   {String(ex.title || ex.type || '—')}
-                                </td>
-                                <td className="px-3 py-2.5 text-slate-600">
-                                  {String(ex.owner || customer.salesOwner)}
-                                </td>
-                                <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">
+                                </span>
+                                <StatusBadge value={String(ex.status || '—')} />
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="truncate font-mono text-[#1D46B8]">
+                                  {String(ex.code || ex.id)} ·{' '}
+                                  <span className="font-sans text-slate-500">
+                                    {String(ex.owner || customer.salesOwner)}
+                                  </span>
+                                </span>
+                                <span className="shrink-0 font-bold tabular-nums text-slate-900">
                                   {maskAmount(safeNumber(ex.amount, 0), canUnmaskAmount)}
-                                </td>
-                                <td className="px-4 py-2.5 text-right">
-                                  <StatusBadge value={String(ex.status || '—')} />
+                                </span>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+
+                      <div className="hidden overflow-x-auto md:block">
+                        <table className="oa-table text-xs">
+                          <thead>
+                            <tr>
+                              <th className="px-4 py-2.5">报销单号</th>
+                              <th className="px-3 py-2.5">事由 / 费用类型</th>
+                              <th className="px-3 py-2.5">报销人</th>
+                              <th className="px-3 py-2.5 text-right">金额</th>
+                              <th className="px-4 py-2.5 text-right">状态</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {relatedExpenses.length === 0 ? (
+                              <tr>
+                                <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                                  暂无费用报销记录
                                 </td>
                               </tr>
-                            ))
-                          )}
-                        </tbody>
-                      </table>
+                            ) : (
+                              relatedExpenses.map((ex) => (
+                                <tr key={ex.id} className="oa-row">
+                                  <td className="px-4 py-2.5 font-mono text-[11px] text-[#1D46B8]">
+                                    {String(ex.code || ex.id)}
+                                  </td>
+                                  <td className="px-3 py-2.5 font-medium text-slate-800">
+                                    {String(ex.title || ex.type || '—')}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-slate-600">
+                                    {String(ex.owner || customer.salesOwner)}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">
+                                    {maskAmount(safeNumber(ex.amount, 0), canUnmaskAmount)}
+                                  </td>
+                                  <td className="px-4 py-2.5 text-right">
+                                    <StatusBadge value={String(ex.status || '—')} />
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1607,15 +1978,15 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               {/* TAB 2: 项目信息 */}
               {mainTab === 'projects' && salesProjectsEnabled && (
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => setProjectTrack('sales')}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold tabular-nums transition ${
+                        className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold tabular-nums transition sm:min-h-0 ${
                           projectTrack === 'sales'
-                            ? 'bg-[#2356D8] text-white'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                            : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/80'
                         }`}
                       >
                         销售项目 ({relatedProjects.length})
@@ -1624,10 +1995,10 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                         <button
                           type="button"
                           onClick={() => setProjectTrack('renewal')}
-                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold tabular-nums transition ${
+                          className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold tabular-nums transition sm:min-h-0 ${
                             projectTrack === 'renewal'
-                              ? 'bg-[#0F8A5F] text-white'
-                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                              ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200'
+                              : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/80'
                           }`}
                         >
                           续费维保 ({relatedRenewals.length})
@@ -1636,16 +2007,16 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                     </div>
 
                     {projectTrack === 'sales' ? (
-                      <div className="flex items-center gap-1">
+                      <div className="inline-flex flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg bg-[#F1F5F9] p-0.5 no-scrollbar">
                         {(['全部', '跟单中', '签约', '丢单'] as const).map((st) => (
                           <button
                             key={st}
                             type="button"
                             onClick={() => setSalesFilter(st)}
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                            className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
                               salesFilter === st
-                                ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
-                                : 'text-slate-500 hover:bg-slate-100'
+                                ? 'bg-white font-semibold text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-inset ring-[#DCE3EE]'
+                                : 'text-slate-500 hover:text-slate-800'
                             }`}
                           >
                             {st}
@@ -1653,13 +2024,13 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                         ))}
                       </div>
                     ) : (
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap">
                         {(['全部', '当前商机', '历史续约', '未来商机'] as const).map((ph) => (
                           <button
                             key={ph}
                             type="button"
                             onClick={() => setRenewPhase(ph)}
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                            className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium ${
                               renewPhase === ph
                                 ? 'bg-[#0F8A5F] text-white'
                                 : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
@@ -1668,13 +2039,13 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                             {ph}
                           </button>
                         ))}
-                        <span className="text-slate-300">|</span>
+                        <span className="shrink-0 text-slate-300">|</span>
                         {(['全部', '30天', '60天', '90天'] as const).map((win) => (
                           <button
                             key={win}
                             type="button"
                             onClick={() => setRenewWindow(win)}
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                            className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium ${
                               renewWindow === win
                                 ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
                                 : 'text-slate-500 hover:bg-slate-100'
@@ -1689,110 +2060,191 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
 
                   {projectTrack === 'sales' ? (
                     <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-                      <table className="oa-table text-xs">
-                        <thead>
-                          <tr>
-                            <th className="px-4 py-2.5">项目名称</th>
-                            <th className="px-3 py-2.5">状态</th>
-                            <th className="px-3 py-2.5">当前阶段</th>
-                            <th className="px-3 py-2.5 text-right">预签金额</th>
-                            <th className="px-4 py-2.5 text-right">预签日期</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {filteredSalesProjects.length === 0 ? (
-                            <tr>
-                              <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                                暂无销售项目
-                              </td>
-                            </tr>
-                          ) : (
-                            filteredSalesProjects.map((p) => (
-                              <tr
-                                key={p.id}
-                                onClick={() => handleOpenProject(p.id)}
-                                className="oa-row group cursor-pointer"
-                              >
-                                <td className="px-4 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                                  <div className="flex items-center gap-1.5">
-                                    {p.isKeyProject && (
-                                      <KeyProjectBadge
-                                        compact
-                                        iron={p.operationMode === 'ironTriangle'}
-                                      />
-                                    )}
-                                    <span>{p.name}</span>
-                                    <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-300 transition group-hover:text-[#2356D8]" />
-                                  </div>
-                                </td>
-                                <td className="px-3 py-2.5">
-                                  <StatusBadge value={p.projectStatus} />
-                                </td>
-                                <td className="px-3 py-2.5">
-                                  <StatusBadge value={p.stage} />
-                                </td>
-                                <td className="px-3 py-2.5 text-right">
+                      {/* 手机端销售项目卡流 */}
+                      <div className="divide-y divide-[#EDF2F7] md:hidden">
+                        {filteredSalesProjects.length === 0 ? (
+                          <div className="px-4 py-8 text-center text-slate-400">暂无销售项目</div>
+                        ) : (
+                          filteredSalesProjects.map((p) => (
+                            <div
+                              key={p.id}
+                              onClick={() => handleOpenProject(p.id)}
+                              className="cursor-pointer space-y-2 px-3.5 py-3 active:bg-[#F5F8FF]"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold text-slate-900">
+                                  {p.isKeyProject && (
+                                    <KeyProjectBadge
+                                      compact
+                                      iron={p.operationMode === 'ironTriangle'}
+                                    />
+                                  )}
+                                  <span className="line-clamp-2">{p.name}</span>
+                                </div>
+                                <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <StatusBadge value={p.projectStatus} />
+                                <StatusBadge value={p.stage} />
+                              </div>
+                              <div className="flex items-center justify-between border-t border-[#F1F5F9] pt-2 text-[11px] tabular-nums">
+                                <span className="font-bold text-slate-900">
                                   {canUnmaskAmount ? (
                                     <AmountCell value={p.expectedAmount} />
                                   ) : (
                                     <span className="font-mono text-slate-400">¥ ***,***</span>
                                   )}
-                                </td>
-                                <td className="px-4 py-2.5 text-right tabular-nums text-slate-500">
-                                  {p.expectedSignDate}
+                                </span>
+                                <span className="text-slate-500">预签 {p.expectedSignDate}</span>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+
+                      <div className="hidden overflow-x-auto md:block">
+                        <table className="oa-table text-xs">
+                          <thead>
+                            <tr>
+                              <th className="px-4 py-2.5">项目名称</th>
+                              <th className="px-3 py-2.5">状态</th>
+                              <th className="px-3 py-2.5">当前阶段</th>
+                              <th className="px-3 py-2.5 text-right">预签金额</th>
+                              <th className="px-4 py-2.5 text-right">预签日期</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredSalesProjects.length === 0 ? (
+                              <tr>
+                                <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                                  暂无销售项目
                                 </td>
                               </tr>
-                            ))
-                          )}
-                        </tbody>
-                      </table>
+                            ) : (
+                              filteredSalesProjects.map((p) => (
+                                <tr
+                                  key={p.id}
+                                  onClick={() => handleOpenProject(p.id)}
+                                  className="oa-row group cursor-pointer"
+                                >
+                                  <td className="px-4 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                                    <div className="flex items-center gap-1.5">
+                                      {p.isKeyProject && (
+                                        <KeyProjectBadge
+                                          compact
+                                          iron={p.operationMode === 'ironTriangle'}
+                                        />
+                                      )}
+                                      <span>{p.name}</span>
+                                      <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-300 transition group-hover:text-[#2356D8]" />
+                                    </div>
+                                  </td>
+                                  <td className="px-3 py-2.5">
+                                    <StatusBadge value={p.projectStatus} />
+                                  </td>
+                                  <td className="px-3 py-2.5">
+                                    <StatusBadge value={p.stage} />
+                                  </td>
+                                  <td className="px-3 py-2.5 text-right">
+                                    {canUnmaskAmount ? (
+                                      <AmountCell value={p.expectedAmount} />
+                                    ) : (
+                                      <span className="font-mono text-slate-400">¥ ***,***</span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-2.5 text-right tabular-nums text-slate-500">
+                                    {p.expectedSignDate}
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   ) : (
                     <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-                      <table className="oa-table text-xs">
-                        <thead>
-                          <tr>
-                            <th className="px-4 py-2.5">续费项目名称</th>
-                            <th className="px-3 py-2.5">单据号</th>
-                            <th className="px-3 py-2.5">把握度</th>
-                            <th className="px-3 py-2.5 text-right">续费金额</th>
-                            <th className="px-4 py-2.5 text-right">到期日</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {filteredRenewals.length === 0 ? (
-                            <tr>
-                              <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                                暂无到期续费商机
-                              </td>
-                            </tr>
-                          ) : (
-                            filteredRenewals.map((r) => (
-                              <tr key={r.id} className="oa-row">
-                                <td className="px-4 py-2.5 font-semibold text-slate-900">
+                      {/* 手机端续费项目卡流 */}
+                      <div className="divide-y divide-[#EDF2F7] md:hidden">
+                        {filteredRenewals.length === 0 ? (
+                          <div className="px-4 py-8 text-center text-slate-400">
+                            暂无到期续费商机
+                          </div>
+                        ) : (
+                          filteredRenewals.map((r) => (
+                            <div key={r.id} className="space-y-2 px-3.5 py-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="min-w-0 flex-1 font-semibold text-slate-900">
                                   {r.title}
-                                </td>
-                                <td className="px-3 py-2.5">
-                                  <CodeChip value={r.code} copyable={false} />
-                                </td>
-                                <td className="px-3 py-2.5">
-                                  <StatusBadge value={r.status} />
-                                </td>
-                                <td className="px-3 py-2.5 text-right">
+                                </span>
+                                <StatusBadge value={r.status} />
+                              </div>
+                              <div>
+                                <CodeChip value={r.code} copyable={false} />
+                              </div>
+                              <div className="flex items-center justify-between border-t border-[#F1F5F9] pt-2 text-[11px] tabular-nums">
+                                <span className="font-bold text-slate-900">
                                   {canUnmaskAmount ? (
                                     <AmountCell value={r.amount || 0} />
                                   ) : (
                                     <span className="font-mono text-slate-400">¥ ***,***</span>
                                   )}
-                                </td>
-                                <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-[#B45309]">
-                                  {r.expiryDate || r.date}
+                                </span>
+                                <span className="font-semibold text-[#B45309]">
+                                  到期 {r.expiryDate || r.date}
+                                </span>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+
+                      <div className="hidden overflow-x-auto md:block">
+                        <table className="oa-table text-xs">
+                          <thead>
+                            <tr>
+                              <th className="px-4 py-2.5">续费项目名称</th>
+                              <th className="px-3 py-2.5">单据号</th>
+                              <th className="px-3 py-2.5">把握度</th>
+                              <th className="px-3 py-2.5 text-right">续费金额</th>
+                              <th className="px-4 py-2.5 text-right">到期日</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredRenewals.length === 0 ? (
+                              <tr>
+                                <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                                  暂无到期续费商机
                                 </td>
                               </tr>
-                            ))
-                          )}
-                        </tbody>
-                      </table>
+                            ) : (
+                              filteredRenewals.map((r) => (
+                                <tr key={r.id} className="oa-row">
+                                  <td className="px-4 py-2.5 font-semibold text-slate-900">
+                                    {r.title}
+                                  </td>
+                                  <td className="px-3 py-2.5">
+                                    <CodeChip value={r.code} copyable={false} />
+                                  </td>
+                                  <td className="px-3 py-2.5">
+                                    <StatusBadge value={r.status} />
+                                  </td>
+                                  <td className="px-3 py-2.5 text-right">
+                                    {canUnmaskAmount ? (
+                                      <AmountCell value={r.amount || 0} />
+                                    ) : (
+                                      <span className="font-mono text-slate-400">¥ ***,***</span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-[#B45309]">
+                                    {r.expiryDate || r.date}
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1801,196 +2253,368 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               {/* TAB 3: 销售预测 */}
               {mainTab === 'forecast' && salesProjectsEnabled && (
                 <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-                  <table className="oa-table text-xs">
-                    <thead>
-                      <tr>
-                        <th className="px-4 py-2.5">商机项目</th>
-                        <th className="px-3 py-2.5">预测分层</th>
-                        <th className="px-3 py-2.5">预计签约月</th>
-                        <th className="px-3 py-2.5">阶段</th>
-                        <th className="px-4 py-2.5 text-right">预测金额</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {relatedProjects.filter((p) => p.projectStatus === '跟单中').length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                            暂无在途销售预测
-                          </td>
-                        </tr>
-                      ) : (
-                        relatedProjects
-                          .filter((p) => p.projectStatus === '跟单中')
-                          .map((p) => (
-                            <tr
-                              key={p.id}
-                              onClick={() => handleOpenProject(p.id)}
-                              className="oa-row group cursor-pointer"
-                            >
-                              <td className="px-4 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                                <span className="inline-flex items-center gap-1">
-                                  <span>{p.name}</span>
-                                  <ArrowUpRight className="h-3 w-3 text-slate-300 transition group-hover:text-[#2356D8]" />
-                                </span>
-                              </td>
-                              <td className="px-3 py-2.5">
-                                <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
-                                  {p.forecastBucket || p.winStatus || '—'}
-                                </span>
-                              </td>
-                              <td className="px-3 py-2.5 tabular-nums text-slate-600">
-                                {p.forecastMonth || p.expectedSignDate?.slice(0, 7) || '—'}
-                              </td>
-                              <td className="px-3 py-2.5">
-                                <StatusBadge value={p.stage} />
-                              </td>
-                              <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-[#2356D8]">
+                  <div className="divide-y divide-[#EDF2F7] md:hidden">
+                    {relatedProjects.filter((p) => p.projectStatus === '跟单中').length === 0 ? (
+                      <div className="px-4 py-8 text-center text-slate-400">暂无在途销售预测</div>
+                    ) : (
+                      relatedProjects
+                        .filter((p) => p.projectStatus === '跟单中')
+                        .map((p) => (
+                          <div
+                            key={p.id}
+                            onClick={() => handleOpenProject(p.id)}
+                            className="cursor-pointer space-y-2 px-3.5 py-3 active:bg-[#F5F8FF]"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="min-w-0 flex-1 font-semibold text-slate-900">
+                                {p.name}
+                              </span>
+                              <ArrowUpRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                                {p.forecastBucket || p.winStatus || '—'}
+                              </span>
+                              <StatusBadge value={p.stage} />
+                            </div>
+                            <div className="flex items-center justify-between border-t border-[#F1F5F9] pt-2 text-[11px] tabular-nums">
+                              <span className="text-slate-500">
+                                预计签约 {p.forecastMonth || p.expectedSignDate?.slice(0, 7) || '—'}
+                              </span>
+                              <span className="font-bold text-[#2356D8]">
                                 {canUnmaskAmount
                                   ? `¥${(
                                       p.forecastAmountWan ??
                                       Number((safeNumber(p.expectedAmount, 0) / 10000).toFixed(1))
                                     ).toFixed(1)}万`
                                   : '***'}
-                              </td>
-                            </tr>
-                          ))
-                      )}
-                    </tbody>
-                  </table>
+                              </span>
+                            </div>
+                          </div>
+                        ))
+                    )}
+                  </div>
+
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="oa-table text-xs">
+                      <thead>
+                        <tr>
+                          <th className="px-4 py-2.5">商机项目</th>
+                          <th className="px-3 py-2.5">预测分层</th>
+                          <th className="px-3 py-2.5">预计签约月</th>
+                          <th className="px-3 py-2.5">阶段</th>
+                          <th className="px-4 py-2.5 text-right">预测金额</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {relatedProjects.filter((p) => p.projectStatus === '跟单中').length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                              暂无在途销售预测
+                            </td>
+                          </tr>
+                        ) : (
+                          relatedProjects
+                            .filter((p) => p.projectStatus === '跟单中')
+                            .map((p) => (
+                              <tr
+                                key={p.id}
+                                onClick={() => handleOpenProject(p.id)}
+                                className="oa-row group cursor-pointer"
+                              >
+                                <td className="px-4 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                                  <span className="inline-flex items-center gap-1">
+                                    <span>{p.name}</span>
+                                    <ArrowUpRight className="h-3 w-3 text-slate-300 transition group-hover:text-[#2356D8]" />
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                                    {p.forecastBucket || p.winStatus || '—'}
+                                  </span>
+                                </td>
+                                <td className="px-3 py-2.5 tabular-nums text-slate-600">
+                                  {p.forecastMonth || p.expectedSignDate?.slice(0, 7) || '—'}
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <StatusBadge value={p.stage} />
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-[#2356D8]">
+                                  {canUnmaskAmount
+                                    ? `¥${(
+                                        p.forecastAmountWan ??
+                                        Number((safeNumber(p.expectedAmount, 0) / 10000).toFixed(1))
+                                      ).toFixed(1)}万`
+                                    : '***'}
+                                </td>
+                              </tr>
+                            ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
 
               {/* TAB 4: 销售合同 */}
               {mainTab === 'contracts' && contractsEnabled && (
                 <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-                  <table className="oa-table text-xs">
-                    <thead>
-                      <tr>
-                        <th className="px-4 py-2.5">合同编码</th>
-                        <th className="px-3 py-2.5">合同标题</th>
-                        <th className="px-3 py-2.5">状态</th>
-                        <th className="px-3 py-2.5 text-right">合同金额</th>
-                        <th className="px-4 py-2.5 text-right">回款进度</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {relatedContracts.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                            暂无销售合同
-                          </td>
-                        </tr>
-                      ) : (
-                        relatedContracts.map((c) => (
-                          <tr key={c.id} className="oa-row">
-                            <td className="px-4 py-2.5">
-                              <CodeChip value={c.code} copyable={false} />
-                            </td>
-                            <td className="px-3 py-2.5 font-semibold text-slate-900">{c.title}</td>
-                            <td className="px-3 py-2.5">
+                  <div className="divide-y divide-[#EDF2F7] md:hidden">
+                    {relatedContracts.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-slate-400">暂无销售合同</div>
+                    ) : (
+                      relatedContracts.map((c) => {
+                        const collectPct = safePercent(
+                          safeNumber(c.receivedAmount),
+                          safeNumber(c.amount)
+                        );
+                        return (
+                          <div key={c.id} className="space-y-2 px-3.5 py-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="min-w-0 flex-1 font-semibold text-slate-900">
+                                {c.title}
+                              </span>
                               <StatusBadge value={c.status} />
-                            </td>
-                            <td className="px-3 py-2.5 text-right">
-                              {canUnmaskAmount ? (
-                                <AmountCell value={c.amount || 0} />
-                              ) : (
-                                <span className="font-mono text-slate-400">¥ ***,***</span>
-                              )}
-                            </td>
-                            <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-[#2356D8]">
-                              {canUnmaskAmount ? safePercent(safeNumber(c.receivedAmount), safeNumber(c.amount)) + '%' : '***'}
+                            </div>
+                            <div>
+                              <CodeChip value={c.code} copyable={false} />
+                            </div>
+                            <div className="space-y-1.5 border-t border-[#F1F5F9] pt-2 text-[11px] tabular-nums">
+                              <div className="flex items-center justify-between">
+                                <span className="text-slate-500">合同金额</span>
+                                <span className="font-bold text-slate-900">
+                                  {canUnmaskAmount ? (
+                                    <AmountCell value={c.amount || 0} />
+                                  ) : (
+                                    <span className="font-mono text-slate-400">¥ ***,***</span>
+                                  )}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="shrink-0 text-slate-500">回款</span>
+                                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                  <div
+                                    className={`h-full rounded-full transition-[width] duration-300 ${
+                                      collectPct >= 100 ? 'bg-[#0F8A5F]' : 'bg-[#2356D8]'
+                                    }`}
+                                    style={{ width: `${canUnmaskAmount ? Math.min(100, collectPct) : 0}%` }}
+                                  />
+                                </div>
+                                <span className="shrink-0 font-semibold text-[#2356D8]">
+                                  {canUnmaskAmount ? `${collectPct}%` : '***'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="oa-table text-xs">
+                      <thead>
+                        <tr>
+                          <th className="px-4 py-2.5">合同编码</th>
+                          <th className="px-3 py-2.5">合同标题</th>
+                          <th className="px-3 py-2.5">状态</th>
+                          <th className="px-3 py-2.5 text-right">合同金额</th>
+                          <th className="px-4 py-2.5 text-right">回款进度</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {relatedContracts.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                              暂无销售合同
                             </td>
                           </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
+                        ) : (
+                          relatedContracts.map((c) => (
+                            <tr key={c.id} className="oa-row">
+                              <td className="px-4 py-2.5">
+                                <CodeChip value={c.code} copyable={false} />
+                              </td>
+                              <td className="px-3 py-2.5 font-semibold text-slate-900">{c.title}</td>
+                              <td className="px-3 py-2.5">
+                                <StatusBadge value={c.status} />
+                              </td>
+                              <td className="px-3 py-2.5 text-right">
+                                {canUnmaskAmount ? (
+                                  <AmountCell value={c.amount || 0} />
+                                ) : (
+                                  <span className="font-mono text-slate-400">¥ ***,***</span>
+                                )}
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-[#2356D8]">
+                                {canUnmaskAmount
+                                  ? safePercent(safeNumber(c.receivedAmount), safeNumber(c.amount)) + '%'
+                                  : '***'}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
 
               {/* TAB 5: 项目测试 */}
               {mainTab === 'tests' && deliveryEnabled && (
                 <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-                  <table className="oa-table text-xs">
-                    <thead>
-                      <tr>
-                        <th className="px-4 py-2.5">测试单号</th>
-                        <th className="px-3 py-2.5">POC 测试项目</th>
-                        <th className="px-3 py-2.5">技术负责人</th>
-                        <th className="px-3 py-2.5 text-right">进度</th>
-                        <th className="px-4 py-2.5 text-right">状态</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {relatedTests.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                            暂无 POC 项目测试记录
-                          </td>
-                        </tr>
-                      ) : (
-                        relatedTests.map((t) => (
-                          <tr key={t.id} className="oa-row">
-                            <td className="px-4 py-2.5 font-mono text-[11px] text-[#1D46B8]">
-                              {t.code}
-                            </td>
-                            <td className="px-3 py-2.5 font-semibold text-slate-900">{t.title}</td>
-                            <td className="px-3 py-2.5 text-slate-600">
-                              {t.pmpTechOwner || t.owner}
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
-                              {safeNumber(t.progress, 0)}%
-                            </td>
-                            <td className="px-4 py-2.5 text-right">
+                  <div className="divide-y divide-[#EDF2F7] md:hidden">
+                    {relatedTests.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-slate-400">
+                        暂无 POC 项目测试记录
+                      </div>
+                    ) : (
+                      relatedTests.map((t) => {
+                        const pct = safeNumber(t.progress, 0);
+                        return (
+                          <div key={t.id} className="space-y-2 px-3.5 py-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="min-w-0 flex-1 font-semibold text-slate-900">
+                                {t.title}
+                              </span>
                               <StatusBadge value={t.status} />
+                            </div>
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-mono text-[#1D46B8]">{t.code}</span>
+                              <span className="text-slate-500">技术：{t.pmpTechOwner || t.owner}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] tabular-nums">
+                              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                  className="h-full rounded-full bg-[#2356D8] transition-[width] duration-300"
+                                  style={{ width: `${Math.min(100, pct)}%` }}
+                                />
+                              </div>
+                              <span className="shrink-0 font-semibold text-slate-700">{pct}%</span>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="oa-table text-xs">
+                      <thead>
+                        <tr>
+                          <th className="px-4 py-2.5">测试单号</th>
+                          <th className="px-3 py-2.5">POC 测试项目</th>
+                          <th className="px-3 py-2.5">技术负责人</th>
+                          <th className="px-3 py-2.5 text-right">进度</th>
+                          <th className="px-4 py-2.5 text-right">状态</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {relatedTests.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                              暂无 POC 项目测试记录
                             </td>
                           </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
+                        ) : (
+                          relatedTests.map((t) => (
+                            <tr key={t.id} className="oa-row">
+                              <td className="px-4 py-2.5 font-mono text-[11px] text-[#1D46B8]">
+                                {t.code}
+                              </td>
+                              <td className="px-3 py-2.5 font-semibold text-slate-900">{t.title}</td>
+                              <td className="px-3 py-2.5 text-slate-600">
+                                {t.pmpTechOwner || t.owner}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                                {safeNumber(t.progress, 0)}%
+                              </td>
+                              <td className="px-4 py-2.5 text-right">
+                                <StatusBadge value={t.status} />
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
 
               {/* TAB 6: 项目交付 */}
               {mainTab === 'delivery' && deliveryEnabled && (
                 <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-                  <table className="oa-table text-xs">
-                    <thead>
-                      <tr>
-                        <th className="px-4 py-2.5">交付编码</th>
-                        <th className="px-3 py-2.5">交付项目</th>
-                        <th className="px-3 py-2.5">当前阶段</th>
-                        <th className="px-3 py-2.5">负责人</th>
-                        <th className="px-4 py-2.5 text-right">完成度</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {relatedDeliveries.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                            暂无交付记录
-                          </td>
-                        </tr>
-                      ) : (
-                        relatedDeliveries.map((d) => (
-                          <tr key={d.id} className="oa-row">
-                            <td className="px-4 py-2.5">
-                              <CodeChip value={d.code} copyable={false} />
-                            </td>
-                            <td className="px-3 py-2.5 font-semibold text-slate-900">{d.title}</td>
-                            <td className="px-3 py-2.5">
+                  <div className="divide-y divide-[#EDF2F7] md:hidden">
+                    {relatedDeliveries.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-slate-400">暂无交付记录</div>
+                    ) : (
+                      relatedDeliveries.map((d) => {
+                        const pct = safeNumber(d.progress, 0);
+                        return (
+                          <div key={d.id} className="space-y-2 px-3.5 py-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="min-w-0 flex-1 font-semibold text-slate-900">
+                                {d.title}
+                              </span>
                               <StatusBadge value={d.status} />
-                            </td>
-                            <td className="px-3 py-2.5 text-slate-600">{d.owner}</td>
-                            <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-[#0F8A5F]">
-                              {safeNumber(d.progress, 0)}%
+                            </div>
+                            <div className="flex items-center justify-between text-[11px]">
+                              <CodeChip value={d.code} copyable={false} />
+                              <span className="text-slate-500">负责：{d.owner}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] tabular-nums">
+                              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                  className="h-full rounded-full bg-[#0F8A5F] transition-[width] duration-300"
+                                  style={{ width: `${Math.min(100, pct)}%` }}
+                                />
+                              </div>
+                              <span className="shrink-0 font-semibold text-[#0F8A5F]">{pct}%</span>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="oa-table text-xs">
+                      <thead>
+                        <tr>
+                          <th className="px-4 py-2.5">交付编码</th>
+                          <th className="px-3 py-2.5">交付项目</th>
+                          <th className="px-3 py-2.5">当前阶段</th>
+                          <th className="px-3 py-2.5">负责人</th>
+                          <th className="px-4 py-2.5 text-right">完成度</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {relatedDeliveries.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                              暂无交付记录
                             </td>
                           </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
+                        ) : (
+                          relatedDeliveries.map((d) => (
+                            <tr key={d.id} className="oa-row">
+                              <td className="px-4 py-2.5">
+                                <CodeChip value={d.code} copyable={false} />
+                              </td>
+                              <td className="px-3 py-2.5 font-semibold text-slate-900">{d.title}</td>
+                              <td className="px-3 py-2.5">
+                                <StatusBadge value={d.status} />
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-600">{d.owner}</td>
+                              <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-[#0F8A5F]">
+                                {safeNumber(d.progress, 0)}%
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
 
@@ -2004,8 +2628,8 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               {mainTab === 'service' && serviceReady && (ticket400Enabled || mspEnabled) && (
                 <div className="space-y-3">
                   {mspEnabled && (
-                    <div className="rounded-xl border border-cyan-200/90 bg-cyan-50/40 p-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#F2FAFC] px-3.5 py-2.5 sm:px-4">
                         <div className="flex items-center gap-2">
                           <ShieldAlert className="h-4 w-4 text-[#0E7490]" />
                           <span className="font-bold tabular-nums text-[#0E7490]">
@@ -2015,54 +2639,168 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                         <button
                           type="button"
                           onClick={() => setMspDispatchOpen(true)}
-                          className="oa-btn-brand h-7 px-2.5 text-[11px]"
+                          className="oa-btn-brand h-8 px-2.5 text-[11px] sm:h-7"
                         >
                           <Plus className="h-3 w-3" />
                           派发 MSP 工单
                         </button>
                       </div>
-                      <div className="mt-2.5 overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
+                      <div>
+                        {/* 手机端 MSP 工单卡流 */}
+                        <div className="divide-y divide-[#EDF2F7] md:hidden">
+                          {relatedMsp.length === 0 ? (
+                            <div className="px-4 py-6 text-center text-slate-400">暂无 MSP 工单</div>
+                          ) : (
+                            relatedMsp.map((t) => (
+                              <div key={t.id} className="space-y-1.5 px-3 py-2.5">
+                                <div className="flex items-start justify-between gap-2">
+                                  <span className="min-w-0 flex-1 font-semibold text-slate-900">
+                                    {t.title}
+                                  </span>
+                                  <StatusBadge value={t.status} />
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <CodeChip value={t.mspTicketNo || '—'} copyable={false} />
+                                  <StatusBadge value={t.severity} />
+                                  <span className="text-[11px] text-slate-500">{t.category}</span>
+                                </div>
+                                <div className="flex items-center justify-between text-[11px] tabular-nums text-slate-500">
+                                  <span>
+                                    {t.engineer} · {t.createdAt}
+                                  </span>
+                                  <span className="font-semibold text-slate-700">{t.workHours}h</span>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+
+                        <div className="hidden overflow-x-auto md:block">
+                          <table className="oa-table text-xs">
+                            <thead>
+                              <tr>
+                                <th className="px-3 py-2">MSP 单号</th>
+                                <th className="px-3 py-2">工单标题与类别</th>
+                                <th className="px-3 py-2">级别</th>
+                                <th className="px-3 py-2">工程师</th>
+                                <th className="px-3 py-2 text-right">工时</th>
+                                <th className="px-3 py-2 text-right">状态</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {relatedMsp.length === 0 ? (
+                                <tr>
+                                  <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
+                                    暂无 MSP 工单
+                                  </td>
+                                </tr>
+                              ) : (
+                                relatedMsp.map((t) => (
+                                  <tr key={t.id} className="oa-row">
+                                    <td className="whitespace-nowrap px-3 py-2.5">
+                                      <CodeChip value={t.mspTicketNo || '—'} copyable={false} />
+                                    </td>
+                                    <td className="px-3 py-2.5">
+                                      <div className="font-semibold text-slate-900">{t.title}</div>
+                                      <div className="text-[10.5px] text-slate-400">
+                                        {t.category} · {t.createdAt}
+                                      </div>
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-2.5">
+                                      <StatusBadge value={t.severity} />
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-2.5 text-slate-600">
+                                      {t.engineer}
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-2.5 text-right font-medium tabular-nums">
+                                      {t.workHours}h
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                                      <StatusBadge value={t.status} />
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {ticket400Enabled && (
+                    <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] px-3.5 py-2.5 font-semibold tabular-nums text-slate-800 sm:px-4">
+                        <span>400 售后与巡检工单（{related400.length} 单）</span>
+                        {remoteService && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTicket400Title('');
+                              setTicket400Open(true);
+                            }}
+                            className="oa-btn-ghost h-8 text-xs sm:h-7"
+                          >
+                            新建 400 工单
+                          </button>
+                        )}
+                      </div>
+
+                      {/* 手机端 400 工单卡流 */}
+                      <div className="divide-y divide-[#EDF2F7] md:hidden">
+                        {related400.length === 0 ? (
+                          <div className="px-4 py-6 text-center text-slate-400">
+                            暂无 400 工单或巡检记录
+                          </div>
+                        ) : (
+                          related400.map((s) => (
+                            <div key={s.id} className="space-y-1.5 px-3.5 py-2.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="min-w-0 flex-1 font-medium text-slate-900">
+                                  {s.title}
+                                </span>
+                                <StatusBadge value={s.status} />
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <CodeChip value={s.code} copyable={false} />
+                                <StatusBadge value={s.ticketSource || '400热线'} />
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+
+                      <div className="hidden overflow-x-auto md:block">
                         <table className="oa-table text-xs">
                           <thead>
                             <tr>
-                              <th className="px-3 py-2">MSP 单号</th>
-                              <th className="px-3 py-2">工单标题与类别</th>
-                              <th className="px-3 py-2">级别</th>
-                              <th className="px-3 py-2">工程师</th>
-                              <th className="px-3 py-2 text-right">工时</th>
-                              <th className="px-3 py-2 text-right">状态</th>
+                              <th className="px-4 py-2">工单号</th>
+                              <th className="px-3 py-2">来源</th>
+                              <th className="px-3 py-2">问题摘要</th>
+                              <th className="px-4 py-2 text-right">状态</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {relatedMsp.length === 0 ? (
+                            {related400.length === 0 ? (
                               <tr>
-                                <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
-                                  暂无 MSP 工单
+                                <td colSpan={4} className="px-4 py-6 text-center text-slate-400">
+                                  暂无 400 工单或巡检记录
                                 </td>
                               </tr>
                             ) : (
-                              relatedMsp.map((t) => (
-                                <tr key={t.id} className="oa-row">
-                                  <td className="whitespace-nowrap px-3 py-2.5">
-                                    <CodeChip value={t.mspTicketNo || '—'} copyable={false} />
+                              related400.map((s) => (
+                                <tr key={s.id} className="oa-row">
+                                  <td className="px-4 py-2.5">
+                                    <CodeChip value={s.code} copyable={false} />
                                   </td>
                                   <td className="px-3 py-2.5">
-                                    <div className="font-semibold text-slate-900">{t.title}</div>
-                                    <div className="text-[10.5px] text-slate-400">
-                                      {t.category} · {t.createdAt}
-                                    </div>
+                                    <StatusBadge value={s.ticketSource || '400热线'} />
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-2.5">
-                                    <StatusBadge value={t.severity} />
+                                  <td className="px-3 py-2.5 font-medium text-slate-800">
+                                    {s.title}
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-2.5 text-slate-600">
-                                    {t.engineer}
-                                  </td>
-                                  <td className="whitespace-nowrap px-3 py-2.5 text-right font-medium tabular-nums">
-                                    {t.workHours}h
-                                  </td>
-                                  <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                                    <StatusBadge value={t.status} />
+                                  <td className="px-4 py-2.5 text-right">
+                                    <StatusBadge value={s.status} />
                                   </td>
                                 </tr>
                               ))
@@ -2070,54 +2808,6 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           </tbody>
                         </table>
                       </div>
-                    </div>
-                  )}
-
-                  {ticket400Enabled && (
-                    <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-                      <div className="border-b border-[#EDF2F7] px-4 py-2.5 font-semibold tabular-nums text-slate-800">
-                        400 售后与巡检工单（{related400.length} 单）
-                        {remoteService && (
-                          <button type="button" onClick={() => { setTicket400Title(''); setTicket400Open(true); }}
-                            className="oa-btn-ghost ml-2 h-7 text-xs">新建 400 工单</button>
-                        )}
-                      </div>
-                      <table className="oa-table text-xs">
-                        <thead>
-                          <tr>
-                            <th className="px-4 py-2">工单号</th>
-                            <th className="px-3 py-2">来源</th>
-                            <th className="px-3 py-2">问题摘要</th>
-                            <th className="px-4 py-2 text-right">状态</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {related400.length === 0 ? (
-                            <tr>
-                              <td colSpan={4} className="px-4 py-6 text-center text-slate-400">
-                                暂无 400 工单或巡检记录
-                              </td>
-                            </tr>
-                          ) : (
-                            related400.map((s) => (
-                              <tr key={s.id} className="oa-row">
-                                <td className="px-4 py-2.5">
-                                  <CodeChip value={s.code} copyable={false} />
-                                </td>
-                                <td className="px-3 py-2.5">
-                                  <StatusBadge value={s.ticketSource || '400热线'} />
-                                </td>
-                                <td className="px-3 py-2.5 font-medium text-slate-800">
-                                  {s.title}
-                                </td>
-                                <td className="px-4 py-2.5 text-right">
-                                  <StatusBadge value={s.status} />
-                                </td>
-                              </tr>
-                            ))
-                          )}
-                        </tbody>
-                      </table>
                     </div>
                   )}
                 </div>
@@ -2144,18 +2834,18 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                   return (
                     <div className="space-y-2.5">
                       {brandList.length > 0 && (
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                           <span className="text-[11px] font-medium tabular-nums text-slate-500">
                             共 {contractGroups.length} 份合同 · {shownAssets.length} 项设备
                           </span>
-                          <div className="flex flex-wrap items-center gap-1">
+                          <div className="flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar sm:flex-wrap">
                             <button
                               type="button"
                               onClick={() => setAssetBrandFilter('全部')}
-                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                              className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                                 assetBrandFilter === '全部'
-                                  ? 'bg-[#2356D8] text-white'
-                                  : 'bg-white text-slate-600 ring-1 ring-[#DCE3EE] hover:border-[#2356D8]'
+                                  ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                                  : 'bg-white text-slate-600 ring-1 ring-[#DCE3EE] hover:ring-[#93B4FD]'
                               }`}
                             >
                               全部品牌
@@ -2167,10 +2857,10 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                                 onClick={() =>
                                   setAssetBrandFilter((cur) => (cur === b ? '全部' : b))
                                 }
-                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
+                                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-medium transition ${
                                   assetBrandFilter === b
-                                    ? 'bg-[#2356D8] text-white'
-                                    : 'bg-white text-slate-600 ring-1 ring-[#DCE3EE] hover:border-[#2356D8]'
+                                    ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                                    : 'bg-white text-slate-600 ring-1 ring-[#DCE3EE] hover:ring-[#93B4FD]'
                                 }`}
                               >
                                 <VendorLogo brand={b} size="xs" />
@@ -2189,61 +2879,103 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                         ) : (
                           contractGroups.map(([cCode, items]) => (
                             <div key={cCode} className="border-b border-[#E2E8F0] last:border-b-0">
-                              <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#F8FAFC] px-4 py-2 text-[11px]">
-                                <div className="flex items-center gap-2">
-                                  <FileText className="h-3.5 w-3.5 text-[#2356D8]" />
-                                  <CodeChip value={cCode} copyable />
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#F8FAFC] px-3.5 py-2 text-[11px] sm:px-4">
+                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                  <FileText className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                                  <CodeChip value={cCode} copyable className="shrink-0" />
                                   {items[0]?.contractName && (
-                                    <span className="font-medium text-slate-700">
+                                    <span className="truncate font-medium text-slate-700">
                                       {items[0].contractName}
                                     </span>
                                   )}
                                 </div>
-                                <span className="tabular-nums text-slate-400">
+                                <span className="shrink-0 tabular-nums text-slate-400">
                                   {items.length} 项 · {items.reduce((s, i) => s + i.qty, 0)} 台
                                 </span>
                               </div>
-                              <table className="oa-table text-xs">
-                                <thead>
-                                  <tr>
-                                    <th className="px-4 py-2">产品与规格型号</th>
-                                    <th className="px-3 py-2">品牌</th>
-                                    <th className="px-3 py-2">SN 码 / 网关</th>
-                                    <th className="px-3 py-2 text-right">数量</th>
-                                    <th className="px-3 py-2">维保截止</th>
-                                    <th className="px-4 py-2 text-right">状态</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {items.map((a) => (
-                                    <tr key={a.id} className="oa-row">
-                                      <td className="px-4 py-2.5">
-                                        <div className="font-semibold text-slate-900">
-                                          {a.productName}
+
+                              {/* 手机端资产设备卡流 */}
+                              <div className="divide-y divide-[#EDF2F7] md:hidden">
+                                {items.map((a) => (
+                                  <div key={a.id} className="space-y-2 px-3.5 py-3">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-center gap-1.5">
+                                          <VendorLogo brand={a.brand} size="xs" />
+                                          <span className="truncate font-semibold text-slate-900">
+                                            {a.productName}
+                                          </span>
                                         </div>
-                                        <div className="font-mono text-[10.5px] text-slate-400">
-                                          {a.spec}
-                                        </div>
-                                      </td>
-                                      <td className="px-3 py-2.5">
-                                        <VendorLogo brand={a.brand} size="xs" showName />
-                                      </td>
-                                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700">
-                                        {[a.snCode, a.gatewayId].filter(Boolean).join(' / ') || '—'}
-                                      </td>
-                                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
-                                        {a.qty}
-                                      </td>
-                                      <td className="px-3 py-2.5 tabular-nums text-slate-600">
-                                        {a.serviceEnd}
-                                      </td>
-                                      <td className="px-4 py-2.5 text-right">
-                                        <StatusBadge value={a.status} />
-                                      </td>
+                                        {a.spec && (
+                                          <div className="mt-0.5 truncate font-mono text-[10.5px] text-slate-400">
+                                            {a.spec}
+                                          </div>
+                                        )}
+                                      </div>
+                                      <StatusBadge value={a.status} />
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5F9] pt-2 text-[11px] tabular-nums">
+                                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                        {a.snCode ? (
+                                          <CodeChip value={a.snCode} copyable />
+                                        ) : (
+                                          <span className="font-mono text-slate-500">
+                                            {a.gatewayId || '—'}
+                                          </span>
+                                        )}
+                                        <span className="font-semibold text-slate-700">×{a.qty}</span>
+                                      </div>
+                                      <span className="shrink-0 text-slate-500">
+                                        止 <strong className="text-slate-700">{a.serviceEnd}</strong>
+                                      </span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+
+                              <div className="hidden overflow-x-auto md:block">
+                                <table className="oa-table text-xs">
+                                  <thead>
+                                    <tr>
+                                      <th className="px-4 py-2">产品与规格型号</th>
+                                      <th className="px-3 py-2">品牌</th>
+                                      <th className="px-3 py-2">SN 码 / 网关</th>
+                                      <th className="px-3 py-2 text-right">数量</th>
+                                      <th className="px-3 py-2">维保截止</th>
+                                      <th className="px-4 py-2 text-right">状态</th>
                                     </tr>
-                                  ))}
-                                </tbody>
-                              </table>
+                                  </thead>
+                                  <tbody>
+                                    {items.map((a) => (
+                                      <tr key={a.id} className="oa-row">
+                                        <td className="px-4 py-2.5">
+                                          <div className="font-semibold text-slate-900">
+                                            {a.productName}
+                                          </div>
+                                          <div className="font-mono text-[10.5px] text-slate-400">
+                                            {a.spec}
+                                          </div>
+                                        </td>
+                                        <td className="px-3 py-2.5">
+                                          <VendorLogo brand={a.brand} size="xs" showName />
+                                        </td>
+                                        <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700">
+                                          {[a.snCode, a.gatewayId].filter(Boolean).join(' / ') || '—'}
+                                        </td>
+                                        <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                                          {a.qty}
+                                        </td>
+                                        <td className="px-3 py-2.5 tabular-nums text-slate-600">
+                                          {a.serviceEnd}
+                                        </td>
+                                        <td className="px-4 py-2.5 text-right">
+                                          <StatusBadge value={a.status} />
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
                             </div>
                           ))
                         )}
@@ -2262,8 +2994,8 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                   ) : (
                     relatedReports.map((r) => (
                       <div key={r.id} className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <AvatarChip name={r.owner} showName size="sm" />
                             <span className="rounded bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
                               {r.workType}
@@ -2272,7 +3004,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
                           </div>
                           <span className="tabular-nums text-slate-400">{r.date}</span>
                         </div>
-                        <div className="mt-2 text-slate-700">{r.result}</div>
+                        <div className="mt-2 leading-relaxed text-slate-700">{r.result}</div>
                       </div>
                     ))
                   )}
@@ -2399,7 +3131,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               placeholder="如：出口防火墙策略排查与应急封禁"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block font-medium text-slate-600">技服分类</label>
               <Select
@@ -2504,7 +3236,7 @@ const CustomerDetail: React.FC<Customer360DrawerProps> = ({
               options={ADMISSION_OPTIONS}
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block font-medium text-slate-600">售前专家 *</label>
               <Select

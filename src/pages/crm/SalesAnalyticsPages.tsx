@@ -48,6 +48,7 @@ import {
   type UnifiedFunnelStage,
 } from '@/services/api/salesProject.api';
 import { useOAStore } from '@/store/OAStoreContext';
+import { useViewport } from '@/hooks/useViewport';
 import type { ProjectRecord } from '@/types/oa';
 
 const CHART_PALETTE = [
@@ -56,18 +57,15 @@ const CHART_PALETTE = [
   OA_CHART_COLORS.teal,
   OA_CHART_COLORS.amber,
   OA_CHART_COLORS.indigo,
-  OA_CHART_COLORS.slateLight,
+  OA_CHART_COLORS.sky,
+  '#0D9488',
+  '#B45309',
+  OA_CHART_COLORS.slate,
 ];
 
 function safeNum(v: unknown, fallback = 0): number {
   const n = toFiniteNumber(v, fallback);
   return Number.isFinite(n) ? n : fallback;
-}
-
-function buildSparkline(finalValue: number): number[] {
-  const safe = Math.max(0, safeNum(finalValue, 0));
-  if (safe === 0) return [0, 0, 0, 0, 0, 0];
-  return [0.52, 0.64, 0.73, 0.82, 0.91, 1].map((r) => Number((safe * r).toFixed(1)));
 }
 
 /* ============================================================================
@@ -76,6 +74,7 @@ function buildSparkline(finalValue: number): number[] {
 
 export const ProjectTargetStepPage: React.FC = () => {
   const navigate = useNavigate();
+  const { isMobile, isTablet } = useViewport();
   const { visibleProjects, visibleSalesTargets, methodologyConfig, getVisibleHubRows } = useOAStore();
   const visibleSalesContracts = getVisibleHubRows('salesContracts');
 
@@ -239,9 +238,30 @@ export const ProjectTargetStepPage: React.FC = () => {
           </div>`;
         },
       }),
-      legend: { bottom: 0, itemGap: 18, textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted } },
-      grid: { left: 8, right: 16, top: 20, bottom: 34, containLabel: true },
-      xAxis: { type: 'category', data: names.length ? names : ['当前视角'], axisLine: { show: false } },
+      legend: {
+        type: 'scroll',
+        bottom: 0,
+        itemGap: isMobile ? 12 : 18,
+        textStyle: { fontSize: isMobile ? 11 : 11.5, color: OA_CHART_COLORS.muted },
+      },
+      grid: {
+        left: isMobile ? 4 : 8,
+        right: isMobile ? 8 : 16,
+        top: 18,
+        bottom: isMobile ? 36 : 34,
+        containLabel: true,
+      },
+      xAxis: {
+        type: 'category',
+        data: names.length ? names : ['当前视角'],
+        axisLine: { show: false },
+        axisLabel: {
+          color: OA_CHART_COLORS.muted,
+          fontSize: isMobile ? 10.5 : 11.5,
+          interval: 0,
+          rotate: isMobile && names.length > 4 ? 26 : 0,
+        },
+      },
       yAxis: {
         type: 'value',
         axisLabel: { formatter: '{value}万', color: OA_CHART_COLORS.muted, fontSize: 11 },
@@ -280,40 +300,45 @@ export const ProjectTargetStepPage: React.FC = () => {
         },
       ],
     };
-  }, [effectiveProjects, remoteProjects, totalTargetWan, visibleSalesContracts, visibleSalesTargets, methodologyConfig]);
+  }, [effectiveProjects, remoteProjects, totalTargetWan, visibleSalesContracts, visibleSalesTargets, methodologyConfig, isMobile]);
+
+  const maxFunnelAmt = Math.max(...funnelMetrics.map((m) => m.amountWan), 0);
+  const maxFunnelCnt = Math.max(...funnelMetrics.map((m) => m.count), 0);
 
   return (
     <PageShell>
-      <MetricBand cols={4}>
+      <MetricBand
+        cols={4}
+        className="[&>div>div]:!grid-cols-2 lg:[&>div>div]:!grid-cols-4 [&>div>div>*]:min-w-0"
+      >
         <KpiCard
           label="年度目标"
-          value={totalTargetWan.toLocaleString('zh-CN')}
+          value={`¥${totalTargetWan.toLocaleString('zh-CN')}`}
           unit="万"
           accent="blue"
-          sparkline={buildSparkline(totalTargetWan)}
+          highlight
         />
         <KpiCard
           label="实际签约"
-          value={totalActualWan.toLocaleString('zh-CN')}
+          value={`¥${totalActualWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`}
           unit="万"
-          trend={achieveRateStr}
+          badge={`达成 ${achieveRateStr}`}
+          badgeTone="emerald"
           accent="emerald"
-          sparkline={buildSparkline(totalActualWan)}
         />
         <KpiCard
           label="在途加权预测"
-          value={totalWeightedWan.toFixed(1)}
+          value={`¥${totalWeightedWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`}
           unit="万"
           accent="violet"
-          sparkline={buildSparkline(totalWeightedWan)}
         />
         <KpiCard
           label="活跃商机"
           value={totalPipelineCount}
           unit="个"
-          trend={`¥${totalPipelineWan.toFixed(1)}万`}
+          badge={`¥${totalPipelineWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万`}
+          badgeTone="amber"
           accent="amber"
-          sparkline={buildSparkline(totalPipelineCount)}
         />
       </MetricBand>
 
@@ -324,25 +349,86 @@ export const ProjectTargetStepPage: React.FC = () => {
           tone="brand"
           className="lg:col-span-6"
         >
-          <EChart option={rankOption} height={276} />
+          <EChart option={rankOption} height={isMobile ? 228 : isTablet ? 256 : 276} />
         </SurfaceCard>
         <SurfaceCard
           title="七步阶段转化漏斗"
           icon={<Filter className="h-3.5 w-3.5" />}
           tone="emerald"
           extra={
-            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#0F8A5F] ring-1 ring-emerald-200/80">
-              加权 ¥{totalWeightedWan.toFixed(1)}万 / 总盘 ¥{totalPipelineWan.toFixed(1)}万
+            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#0F8A5F] ring-1 ring-emerald-200/80 sm:px-2.5 sm:text-[11px]">
+              加权 ¥{totalWeightedWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万 / 总盘 ¥{totalPipelineWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
             </span>
           }
           className="lg:col-span-6"
         >
-          <PipelineFunnel
-            stages={funnelMetrics}
-            onSelect={(stage) =>
-              navigate(`/application/sales/projectManage?stage=${encodeURIComponent(stage)}`)
-            }
-          />
+          {/* 手机端无套盒细分割线漏斗条（单层卡内细线分隔，零卡片套卡片） */}
+          <div className="-my-1 divide-y divide-[#EDF2F7] sm:hidden">
+            {funnelMetrics.map((s, idx) => {
+              const isEmpty = s.amountWan <= 0 && s.count <= 0;
+              const barPct = isEmpty
+                ? 0
+                : s.amountWan > 0 && maxFunnelAmt > 0
+                ? Math.min(100, Math.max(10, (s.amountWan / maxFunnelAmt) * 100))
+                : maxFunnelCnt > 0
+                ? Math.min(100, Math.max(10, (s.count / maxFunnelCnt) * 100))
+                : 0;
+              const amtText =
+                s.amountWan > 0 && s.amountWan < 10
+                  ? s.amountWan.toFixed(1)
+                  : Math.round(s.amountWan).toLocaleString('zh-CN');
+              return (
+                <button
+                  key={s.stage}
+                  type="button"
+                  onClick={() => navigate(`/application/sales/projectManage?stage=${encodeURIComponent(s.stage)}`)}
+                  className="flex w-full flex-col gap-1.5 py-2.5 text-left transition active:bg-[#F5F8FF]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold text-white ${
+                          isEmpty ? 'bg-slate-300' : idx >= 5 ? 'bg-[#0F8A5F]' : 'bg-[#2356D8]'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <span className="truncate text-xs font-semibold text-slate-900">{s.stage}</span>
+                      <span className="shrink-0 rounded-full bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-500 ring-1 ring-[#E2E8F0]">
+                        {s.winRate}%
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-baseline gap-2 tabular-nums">
+                      <span className="text-[11px] font-medium text-slate-500">{s.count} 个</span>
+                      <span className={`text-xs font-bold ${isEmpty ? 'text-slate-400' : 'text-slate-900'}`}>
+                        ¥{amtText}万
+                      </span>
+                    </div>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#E8EEF5]">
+                    {!isEmpty && (
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          idx >= 5
+                            ? 'bg-gradient-to-r from-[#0E7490] to-[#0F8A5F]'
+                            : 'bg-gradient-to-r from-[#4C7CF3] to-[#2356D8]'
+                        }`}
+                        style={{ width: `${barPct}%` }}
+                      />
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <div className="hidden sm:block">
+            <PipelineFunnel
+              stages={funnelMetrics}
+              onSelect={(stage) =>
+                navigate(`/application/sales/projectManage?stage=${encodeURIComponent(stage)}`)
+              }
+            />
+          </div>
         </SurfaceCard>
       </div>
     </PageShell>
@@ -355,6 +441,7 @@ export const ProjectTargetStepPage: React.FC = () => {
 
 export const ProjectFeatureItemPage: React.FC = () => {
   const navigate = useNavigate();
+  const { isMobile, isTablet } = useViewport();
   const { visibleProjects, visibleSalesTargets, customers, methodologyConfig } = useOAStore();
   const [scope, setScope] = useState<'active' | 'all'>('active');
   const [remoteProjects, setRemoteProjects] = useState<NormalizedProjectRecord[] | null>(null);
@@ -516,54 +603,55 @@ export const ProjectFeatureItemPage: React.FC = () => {
         </span>
       </FilterToolbar>
 
-      <MetricBand cols={3}>
+      <MetricBand
+        cols={3}
+        className="[&>div>div]:!grid-cols-2 sm:[&>div>div]:!grid-cols-3 [&>div>div>*]:min-w-0"
+      >
         <KpiCard
           label={scope === 'active' ? '活跃项目数' : '全部项目数'}
           value={scopedProjects.length}
           unit="个"
           accent="blue"
-          sparkline={buildSparkline(scopedProjects.length)}
         />
         <KpiCard
           label="跟单中商机"
           value={followingCount}
           unit="个"
           accent="emerald"
-          sparkline={buildSparkline(followingCount)}
         />
         <KpiCard
           label="商机总盘金额"
-          value={totalAmtWan.toLocaleString('zh-CN')}
+          value={`¥${totalAmtWan.toLocaleString('zh-CN')}`}
           unit="万"
           accent="violet"
-          sparkline={buildSparkline(totalAmtWan)}
+          className="col-span-2 sm:col-span-1"
         />
       </MetricBand>
 
       <div className="space-y-4 p-4 pt-2 lg:p-6 lg:pt-2">
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <SurfaceCard title="跟进方式分布" icon={<PieChart className="h-3.5 w-3.5" />} tone="brand">
-            <div className="flex min-h-[212px] items-center justify-center py-2">
+            <div className="flex min-h-[200px] items-center justify-center py-1 sm:min-h-[212px] sm:py-2">
               <DonutBreakdown
                 data={followData}
                 centerValue={scopedProjects.length}
                 centerLabel={scope === 'active' ? '活跃项目' : '全部项目'}
                 unit="个"
-                layout="side"
-                ringSize={164}
+                layout={isMobile || isTablet ? 'stacked' : 'side'}
+                ringSize={isMobile ? 138 : isTablet ? 140 : 164}
                 className="w-full justify-center"
               />
             </div>
           </SurfaceCard>
           <SurfaceCard title="商机来源构成" icon={<TrendingUp className="h-3.5 w-3.5" />} tone="emerald">
-            <div className="flex min-h-[212px] items-center justify-center py-2">
+            <div className="flex min-h-[200px] items-center justify-center py-1 sm:min-h-[212px] sm:py-2">
               <DonutBreakdown
                 data={sourceData}
                 centerValue={scopedProjects.length}
                 centerLabel="商机总数"
                 unit="个"
-                layout="side"
-                ringSize={164}
+                layout={isMobile || isTablet ? 'stacked' : 'side'}
+                ringSize={isMobile ? 138 : isTablet ? 140 : 164}
                 className="w-full justify-center"
               />
             </div>
@@ -571,19 +659,66 @@ export const ProjectFeatureItemPage: React.FC = () => {
         </div>
 
         <SurfaceCard title="行业分布明细" icon={<Layers className="h-3.5 w-3.5" />} tone="amber" noPadding>
-          <div className="border-b border-[#EDF2F7] px-5 py-3.5">
+          <div className="border-b border-[#EDF2F7] px-4 py-3 sm:px-5 sm:py-3.5">
             <CategoryBar
               height={8}
+              className="[&>div:last-child]:gap-x-2"
               segments={industryRows.map((row) => ({
                 label: row.ind,
                 value: row.amtWan,
-                displayValue: `${row.amtWan.toLocaleString('zh-CN')}万`,
+                displayValue: `${row.amtWan.toLocaleString('zh-CN', { minimumFractionDigits: row.amtWan % 1 === 0 ? 0 : 1, maximumFractionDigits: 1 })}万`,
                 color: row.color,
               }))}
             />
           </div>
-          <div className="overflow-x-auto">
-            <table className="oa-table min-w-[640px] text-xs">
+
+          {/* 手机端单层分割列表卡（零横滚零挤压） */}
+          <div className="divide-y divide-[#EDF2F7] md:hidden">
+            {industryRows.length === 0 ? (
+              <div className="px-4 py-8 text-center text-xs text-slate-400">暂无项目数据</div>
+            ) : (
+              <>
+                {industryRows.map((row) => (
+                  <button
+                    key={row.ind}
+                    type="button"
+                    onClick={() => navigate('/application/sales/projectManage')}
+                    className="flex w-full flex-col gap-2 px-4 py-3 text-left transition active:bg-[#F5F8FF]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex min-w-0 items-center gap-2 text-[13px] font-semibold text-slate-900">
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: row.color }} />
+                        <span className="truncate">{row.ind}</span>
+                      </span>
+                      <span className="shrink-0 font-bold tabular-nums text-[#2356D8]">
+                        ¥{row.amtWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 text-[11px] tabular-nums text-slate-500">
+                      <span>
+                        共 <strong className="text-slate-800">{row.count}</strong> 项 · 自产 {row.self} / 过单 {row.pass}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <ProgressBar value={row.pct} widthClass="w-16" showLabel={false} tone="brand" />
+                        <span className="w-10 text-right font-semibold text-slate-700">{row.pct.toFixed(1)}%</span>
+                      </div>
+                    </div>
+                  </button>
+                ))}
+                <div className="flex items-center justify-between bg-[#FAFBFD] px-4 py-2.5 text-xs tabular-nums">
+                  <span className="font-semibold text-slate-700">
+                    合计 {industryTotals.count} 项（自产 {industryTotals.self} · 过单 {industryTotals.pass}）
+                  </span>
+                  <span className="font-bold text-[#2356D8]">
+                    ¥{industryTotals.amtWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className="oa-table w-full lg:min-w-[640px] text-xs">
               <thead>
                 <tr>
                   <th className="px-5 py-2.5">行业</th>
@@ -591,7 +726,7 @@ export const ProjectFeatureItemPage: React.FC = () => {
                   <th className="px-3 py-2.5 text-right">自产</th>
                   <th className="px-3 py-2.5 text-right">过单</th>
                   <th className="px-3 py-2.5 text-right">金额</th>
-                  <th className="px-5 py-2.5">占比</th>
+                  <th className="pl-8 pr-5 py-2.5">占比</th>
                 </tr>
               </thead>
               <tbody>
@@ -623,10 +758,10 @@ export const ProjectFeatureItemPage: React.FC = () => {
                       <td className="px-3 py-3 text-right">
                         <AmountCell value={row.amtWan} unit="万" decimals={1} tone="brand" />
                       </td>
-                      <td className="px-5 py-3">
-                        <div className="flex items-center gap-2">
-                          <ProgressBar value={row.pct} widthClass="w-16" tone="brand" />
-                          <span className="w-10 text-right tabular-nums text-slate-500">
+                      <td className="pl-8 pr-5 py-3">
+                        <div className="flex items-center gap-2.5">
+                          <ProgressBar value={row.pct} widthClass="w-16" tone="brand" showLabel={false} />
+                          <span className="w-11 text-right font-semibold tabular-nums text-slate-700">
                             {row.pct.toFixed(1)}%
                           </span>
                         </div>
@@ -651,7 +786,7 @@ export const ProjectFeatureItemPage: React.FC = () => {
                     <td className="px-3 py-2.5 text-right">
                       <AmountCell value={industryTotals.amtWan} unit="万" decimals={1} tone="brand" />
                     </td>
-                    <td className="px-5 py-2.5 font-semibold tabular-nums text-slate-700">100.0%</td>
+                    <td className="pl-8 pr-5 py-2.5 font-semibold tabular-nums text-slate-700">100.0%</td>
                   </tr>
                 </tfoot>
               )}
@@ -674,6 +809,7 @@ interface BrandCellStat {
 
 export const ProductDistributionWarnPage: React.FC = () => {
   const navigate = useNavigate();
+  const { isMobile, isTablet } = useViewport();
   const { visibleProjects, visibleSalesTargets, methodologyConfig } = useOAStore();
 
   const warnDays = methodologyConfig.stageWarnDays || 14;
@@ -762,32 +898,37 @@ export const ProductDistributionWarnPage: React.FC = () => {
     const defs: {
       key: 'active' | 'following' | 'signed' | 'lost';
       label: string;
-      badge: string;
+      dotCls: string;
+      pillCls: string;
       match: (p: ProjectRecord) => boolean;
       isLoss?: boolean;
     }[] = [
       {
         key: 'active',
         label: '活跃总盘',
-        badge: '未启动',
+        dotCls: 'bg-[#2356D8]',
+        pillCls: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
         match: (p) => p.projectStatus !== '丢单' && p.stage !== '丢单/取消',
       },
       {
         key: 'following',
         label: '跟单中',
-        badge: '进行中',
+        dotCls: 'bg-[#0284C7]',
+        pillCls: 'bg-sky-50 text-[#0369A1] ring-sky-200',
         match: (p) => p.projectStatus === '跟单中',
       },
       {
         key: 'signed',
         label: '已签约',
-        badge: '已完成',
+        dotCls: 'bg-[#0F8A5F]',
+        pillCls: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200',
         match: (p) => p.projectStatus === '签约',
       },
       {
         key: 'lost',
         label: '丢单',
-        badge: '已作废',
+        dotCls: 'bg-[#DC2626]',
+        pillCls: 'bg-rose-50 text-[#BE123C] ring-rose-200',
         match: (p) => p.projectStatus === '丢单',
         isLoss: true,
       },
@@ -823,9 +964,30 @@ export const ProductDistributionWarnPage: React.FC = () => {
         pointerType: 'shadow',
         valueFormatter: (v) => `¥${v.toLocaleString('zh-CN')}万`,
       }),
-      legend: { bottom: 0, itemGap: 18, textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted } },
-      grid: { left: 8, right: 16, top: 18, bottom: 32, containLabel: true },
-      xAxis: { type: 'category', data: brandColumns.length ? brandColumns : ['暂无品牌'], axisLine: { show: false } },
+      legend: {
+        type: 'scroll',
+        bottom: 0,
+        itemGap: isMobile ? 10 : 18,
+        textStyle: { fontSize: isMobile ? 11 : 11.5, color: OA_CHART_COLORS.muted },
+      },
+      grid: {
+        left: isMobile ? 4 : 8,
+        right: isMobile ? 8 : 16,
+        top: 18,
+        bottom: isMobile ? 36 : 32,
+        containLabel: true,
+      },
+      xAxis: {
+        type: 'category',
+        data: brandColumns.length ? brandColumns : ['暂无品牌'],
+        axisLine: { show: false },
+        axisLabel: {
+          color: OA_CHART_COLORS.muted,
+          fontSize: isMobile ? 10.5 : 11.5,
+          interval: 0,
+          rotate: isMobile && brandColumns.length > 4 ? 24 : 0,
+        },
+      },
       yAxis: {
         type: 'value',
         axisLabel: { formatter: '{value}万', color: OA_CHART_COLORS.muted, fontSize: 11 },
@@ -866,7 +1028,7 @@ export const ProductDistributionWarnPage: React.FC = () => {
         },
       ],
     };
-  }, [brandColumns, matrixRows]);
+  }, [brandColumns, matrixRows, isMobile]);
 
   const activeTotalWan = useMemo(
     () =>
@@ -893,7 +1055,7 @@ export const ProductDistributionWarnPage: React.FC = () => {
               : 'text-slate-900'
           }`}
         >
-          ¥{stat.amountWan.toLocaleString('zh-CN')}万
+          ¥{stat.amountWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
         </div>
         <div className="mt-0.5 text-[10.5px] text-slate-400">{stat.count} 个项目</div>
       </div>
@@ -902,33 +1064,44 @@ export const ProductDistributionWarnPage: React.FC = () => {
 
   return (
     <PageShell>
-      <MetricBand cols={4}>
+      <MetricBand
+        cols={4}
+        className="[&>div>div]:!grid-cols-2 lg:[&>div>div]:!grid-cols-4 [&>div>div>*]:min-w-0 [&>div>div>*]:!px-3 sm:[&>div>div>*]:!px-4"
+      >
         <MetricTile
           label="在途产品线"
           value={brandColumns.length}
-          unit="个品牌"
+          unit="个"
+          subLabel="覆盖原厂品牌"
           icon={<Layers className="h-3.5 w-3.5" />}
           tone="brand"
         />
         <MetricTile
           label="跟单中商机"
           value={`¥${activeTotalWan.toLocaleString('zh-CN')}`}
-          unit={`万 · ${alerts.summary.totalActive}个`}
+          unit="万"
+          subLabel={`共 ${alerts.summary.totalActive} 个活跃项目`}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="emerald"
         />
         <MetricTile
-          label={`停滞 ≥ ${escalationDays} 天`}
+          label={`停滞≥${escalationDays}天`}
           value={alerts.summary.platformCount}
-          unit="个 · 平台会"
+          unit="个"
+          badge="平台会"
+          badgeTone="rose"
+          subLabel="需平台会升级协调"
           icon={<AlertTriangle className="h-3.5 w-3.5" />}
           tone="rose"
+          highlight={alerts.summary.platformCount > 0}
         />
         <MetricTile
-          label={`停滞 ${warnDays}–${escalationDays - 1} 天`}
+          label={`停滞${warnDays}-${escalationDays - 1}天`}
           value={alerts.summary.analysisCount}
-          unit="个 · 分析会"
-          subLabel={`预警金额 ¥${alerts.summary.atRiskAmountWan}万`}
+          unit="个"
+          badge="分析会"
+          badgeTone="amber"
+          subLabel={`预警 ¥${alerts.summary.atRiskAmountWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万`}
           icon={<Clock className="h-3.5 w-3.5" />}
           tone="amber"
         />
@@ -936,14 +1109,74 @@ export const ProductDistributionWarnPage: React.FC = () => {
 
       <div className="space-y-4 p-4 pt-1 lg:p-6 lg:pt-1">
         <SurfaceCard title="产品系列分布" icon={<Layers className="h-3.5 w-3.5" />} tone="brand" noPadding>
-          <div className="border-b border-[#EDF2F7] px-5 py-4">
-            <EChart option={brandDistOption} height={220} />
+          <div className="border-b border-[#EDF2F7] px-3.5 py-3.5 sm:px-5 sm:py-4">
+            <EChart option={brandDistOption} height={isMobile ? 216 : isTablet ? 236 : 220} />
           </div>
-          <div className="overflow-x-auto">
+
+          {/* 手机端无套盒细分割线 2 列原厂分布格（彻底消灭三层卡片嵌套） */}
+          <div className="-ml-px -mt-px grid grid-cols-2 md:hidden">
+            {brandColumns.length === 0 ? (
+              <div className="col-span-2 py-6 text-center text-xs text-slate-400">暂无产品线数据</div>
+            ) : (
+              brandColumns.map((b) => {
+                const activeStat = matrixRows.find((r) => r.key === 'active')?.cells[b] || { count: 0, amountWan: 0 };
+                const followStat = matrixRows.find((r) => r.key === 'following')?.cells[b] || { count: 0, amountWan: 0 };
+                const signedStat = matrixRows.find((r) => r.key === 'signed')?.cells[b] || { count: 0, amountWan: 0 };
+                const lostStat = matrixRows.find((r) => r.key === 'lost')?.cells[b] || { count: 0, amountWan: 0 };
+                return (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => navigate(`/application/sales/projectManage?brand=${encodeURIComponent(b)}`)}
+                    className="flex flex-col border-l border-t border-[#EDF2F7] bg-white p-3.5 text-left transition active:bg-[#F5F8FF]"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="inline-flex min-w-0 items-center gap-1.5">
+                        {isKnownVendor(b) && <VendorLogo brand={b} size="xs" variant="glyph" />}
+                        <span className="truncate text-xs font-bold text-slate-900">{b}</span>
+                      </span>
+                      <span className="shrink-0 text-[10.5px] font-medium tabular-nums text-slate-400">
+                        {activeStat.count} 项
+                      </span>
+                    </div>
+                    <div className="mt-1.5 text-[15px] font-bold tabular-nums text-slate-900">
+                      ¥{activeStat.amountWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
+                    </div>
+                    <div className="mt-2 space-y-1 border-t border-[#F1F5F9] pt-2 text-[10.5px] tabular-nums">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400">跟单中</span>
+                        <span className="font-semibold text-[#1D46B8]">
+                          ¥{followStat.amountWan.toFixed(1)}万 ({followStat.count})
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400">已签约</span>
+                        <span className="font-semibold text-[#0F8A5F]">
+                          ¥{signedStat.amountWan.toFixed(1)}万 ({signedStat.count})
+                        </span>
+                      </div>
+                      {lostStat.count > 0 && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-400">丢单</span>
+                          <span className="font-semibold text-[#BE123C]">
+                            ¥{lostStat.amountWan.toFixed(1)}万 ({lostStat.count})
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="oa-table min-w-[680px] text-xs">
               <thead>
                 <tr className="divide-x divide-[#EDF2F7]">
-                  <th className="px-5 py-2.5">项目状态</th>
+                  <th className="sticky left-0 z-10 w-[112px] bg-[#FAFBFD] px-4 py-2.5 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)]">
+                    项目状态
+                  </th>
                   {brandColumns.map((b) => (
                     <th key={b} className="px-4 py-2.5 text-right">
                       <div className="inline-flex justify-end">
@@ -960,9 +1193,13 @@ export const ProductDistributionWarnPage: React.FC = () => {
               <tbody>
                 {matrixRows.map((row) => (
                   <tr key={row.key} className="oa-row divide-x divide-[#EDF2F7]">
-                    <td className="whitespace-nowrap px-5 py-3 font-semibold text-slate-900">
-                      <StatusBadge value={row.badge} />
-                      <span className="ml-2">{row.label}</span>
+                    <td className="sticky left-0 z-10 whitespace-nowrap bg-white px-4 py-3 font-semibold text-slate-900 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)]">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${row.pillCls}`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${row.dotCls}`} />
+                        {row.label}
+                      </span>
                     </td>
                     {brandColumns.map((b) => (
                       <td
@@ -1002,26 +1239,31 @@ export const ProductDistributionWarnPage: React.FC = () => {
                     key={p.id}
                     type="button"
                     onClick={() => navigate(`/application/sales/projectManage?open=${encodeURIComponent(p.id)}`)}
-                    className="group -mx-2 flex w-[calc(100%+16px)] items-center justify-between gap-2 rounded-lg px-2 py-2.5 text-left text-xs transition hover:bg-[#F5F8FF]"
+                    className="group -mx-2 flex min-h-[54px] w-[calc(100%+16px)] items-start justify-between gap-2.5 rounded-lg px-2 py-2.5 text-left text-xs transition hover:bg-[#F5F8FF] sm:items-center"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
                         {(p.isKeyProject || p.operationMode === 'ironTriangle') && (
                           <KeyProjectBadge compact iron={p.operationMode === 'ironTriangle'} />
                         )}
+                        {isKnownVendor(p.brand) && <VendorLogo brand={p.brand} size="xs" variant="glyph" />}
                         <span className="truncate">{p.name}</span>
                       </div>
-                      <div className="mt-0.5 text-[11px] text-slate-400">
-                        {p.salesOwner} · {p.stage} · ¥{(p.expectedAmount / 10000).toFixed(1)}万
+                      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] tabular-nums text-slate-400">
+                        <span>{p.salesOwner}</span>
+                        <span>· {p.stage}</span>
+                        <span className="font-semibold text-slate-600">¥{(p.expectedAmount / 10000).toFixed(1)}万</span>
                       </div>
                     </div>
-                    {escalationLevel !== 'normal' ? (
-                      <EscalationBadge days={stageStayDays} level={escalationLevel} />
-                    ) : (
-                      <span className="shrink-0 rounded-full bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-slate-500 ring-1 ring-inset ring-slate-200/80">
-                        停留 {stageStayDays} 天
-                      </span>
-                    )}
+                    <div className="shrink-0 pt-0.5 sm:pt-0">
+                      {escalationLevel !== 'normal' ? (
+                        <EscalationBadge days={stageStayDays} level={escalationLevel} />
+                      ) : (
+                        <span className="shrink-0 rounded-full bg-slate-50 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-slate-500 ring-1 ring-inset ring-slate-200/80">
+                          停留 {stageStayDays} 天
+                        </span>
+                      )}
+                    </div>
                   </button>
                 ))
               )}
@@ -1042,29 +1284,41 @@ export const ProductDistributionWarnPage: React.FC = () => {
               {alerts.unfollowedList.length === 0 ? (
                 <div className="py-8 text-center text-xs text-slate-400">暂无跟单中项目</div>
               ) : (
-                alerts.unfollowedList.map(({ project: p, stagnantDays }) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => navigate(`/application/sales/projectManage?open=${encodeURIComponent(p.id)}`)}
-                    className="group -mx-2 flex w-[calc(100%+16px)] items-center justify-between gap-2 rounded-lg px-2 py-2.5 text-left text-xs transition hover:bg-[#F5F8FF]"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                        {p.customerShortName || p.customerName} · {p.name}
+                alerts.unfollowedList.map(({ project: p, stagnantDays }) => {
+                  const cusPrefix = p.customerShortName || p.customerName;
+                  const displayTitle =
+                    cusPrefix && p.name.startsWith(cusPrefix)
+                      ? p.name
+                      : `${cusPrefix} · ${p.name}`;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => navigate(`/application/sales/projectManage?open=${encodeURIComponent(p.id)}`)}
+                      className="group -mx-2 flex min-h-[54px] w-[calc(100%+16px)] items-start justify-between gap-2.5 rounded-lg px-2 py-2.5 text-left text-xs transition hover:bg-[#F5F8FF] sm:items-center"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                          {isKnownVendor(p.brand) && <VendorLogo brand={p.brand} size="xs" variant="glyph" />}
+                          <span className="truncate">{displayTitle}</span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] tabular-nums text-slate-400">
+                          <span>上次 {p.lastFollowAt}</span>
+                          <span>· {p.salesOwner}</span>
+                          <span>
+                            · 未跟进{' '}
+                            <span className={stagnantDays >= 7 ? 'font-semibold text-[#B45309]' : ''}>
+                              {stagnantDays} 天
+                            </span>
+                          </span>
+                        </div>
                       </div>
-                      <div className="mt-0.5 text-[11px] tabular-nums text-slate-400">
-                        上次跟进 {p.lastFollowAt} · {p.salesOwner} · 未跟进{' '}
-                        <span className={stagnantDays >= 7 ? 'font-semibold text-[#B45309]' : ''}>
-                          {stagnantDays} 天
-                        </span>
-                      </div>
-                    </div>
-                    <span className="ml-3 shrink-0 font-bold tabular-nums text-[#2356D8]">
-                      ¥{(p.expectedAmount / 10000).toFixed(1)}万
-                    </span>
-                  </button>
-                ))
+                      <span className="ml-2 shrink-0 pt-0.5 font-bold tabular-nums text-[#2356D8] sm:pt-0">
+                        ¥{(p.expectedAmount / 10000).toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
+                      </span>
+                    </button>
+                  );
+                })
               )}
             </div>
           </SurfaceCard>

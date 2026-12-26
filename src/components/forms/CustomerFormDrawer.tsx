@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Input, Select } from 'antd';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   Building2,
@@ -93,6 +94,10 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   const [shortName, setShortName] = useState('');
   const [creditCode, setCreditCode] = useState('');
   const [qixinMeta, setQixinMeta] = useState<Partial<QixinBusinessInfo> | null>(null);
+  const [qixinFeedback, setQixinFeedback] = useState<{
+    type: 'success' | 'warning';
+    text: string;
+  } | null>(null);
   const [qixinLoading, setQixinLoading] = useState(false);
 
   const [isListed, setIsListed] = useState<'是' | '否' | undefined>(isRemoteApiMode() ? undefined : '是');
@@ -235,6 +240,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     setShortName('');
     setCreditCode('');
     setQixinMeta(null);
+    setQixinFeedback(null);
     setAddress('');
     if (isRemoteApiMode()) {
       setScale('');
@@ -267,6 +273,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     lookup.current?.abort();
     setQixinLoading(false);
     setQixinMeta(null);
+    setQixinFeedback(null);
   };
   useEffect(() => {
     if (!open) {
@@ -279,7 +286,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   const lookupQixin = async () => {
     const query = name.trim() || normalizedCredit;
     if (!query) {
-      pushToast('请先输入客户名称或统一社会信用代码', 'warning');
+      setQixinFeedback({ type: 'warning', text: '请先输入客户名称或统一社会信用代码' });
       return;
     }
     clearLookup();
@@ -306,14 +313,15 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
         { name: info.name, creditCode: info.creditCode },
         collisionPool
       );
-      if (hit) {
-        pushToast(`客户库已存在「${hit.customer.name}」，可发起归属划转`, 'warning');
-      } else {
-        pushToast('已填入工商缓存资料', 'success');
-      }
+      setQixinFeedback(
+        hit ? null : { type: 'success', text: '已一键回填工商资料' }
+      );
     } catch (error) {
       if (!controller.signal.aborted) {
-        pushToast(error instanceof Error ? error.message : '工商查询失败，请稍后重试', 'warning');
+        setQixinFeedback({
+          type: 'warning',
+          text: error instanceof Error ? error.message : '工商查验暂未接通，请手动补全资料',
+        });
       }
     } finally {
       if (!controller.signal.aborted) setQixinLoading(false);
@@ -482,16 +490,17 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
       }
       tone="brand"
       widthClass="max-w-3xl"
+      bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
       footer={
-        <div className="ml-auto flex items-center gap-2">
-          <button type="button" onClick={onClose} className="oa-btn-ghost text-xs">
+        <div className="flex w-full items-center justify-end gap-2 pb-[env(safe-area-inset-bottom)] sm:ml-auto sm:w-auto sm:pb-0">
+          <button type="button" onClick={onClose} className="oa-btn-ghost h-9 flex-1 text-xs sm:h-8 sm:flex-none">
             取消
           </button>
           <button
             type="button"
             disabled={submitting || qixinLoading || Boolean(collision)}
             onClick={handleSave}
-            className="oa-btn-brand text-xs disabled:cursor-not-allowed disabled:opacity-50"
+            className="oa-btn-brand h-9 flex-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 sm:h-8 sm:flex-none"
           >
             {submitting ? '保存中...' : '保存客户档案'}
           </button>
@@ -503,7 +512,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="mb-1.5 block text-xs font-medium text-slate-600">客户全称 *</label>
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
                 <Input
                   value={name}
                   onChange={(e) => {
@@ -513,22 +522,73 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                   }}
                   placeholder="输入企业工商全称或简称"
                   status={collision ? 'warning' : undefined}
-                  className="flex-1"
+                  className="min-w-0 flex-1"
                 />
                 <button
                   type="button"
                   disabled={qixinLoading}
                   onClick={lookupQixin}
-                  className="oa-btn-subtle shrink-0 text-xs"
+                  className="oa-btn-subtle h-[34px] shrink-0 px-3 text-xs sm:h-8"
                 >
                   {qixinLoading ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <SearchCheck className="h-3.5 w-3.5" />
+                    <SearchCheck className="h-3.5 w-3.5 text-[#2356D8]" />
                   )}
-                  工商补全
+                  <span>{qixinLoading ? '查验中' : '启信补全'}</span>
                 </button>
               </div>
+              {/* 启信工商查验内联反馈条：紧贴输入与查验按钮下方，即时呈现结果且不遮挡标题 */}
+              <AnimatePresence>
+                {qixinMeta && !collision && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-[#C7D8FE] bg-[#F5F8FF] px-3 py-1.5 text-[11.5px] text-slate-600"
+                  >
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#1D46B8]">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
+                      {qixinFeedback?.text || '已一键回填工商资料'}
+                    </span>
+                    {qixinMeta.legalRepresentative && (
+                      <span>法定代表人：{qixinMeta.legalRepresentative}</span>
+                    )}
+                    {qixinMeta.registeredCapital && (
+                      <span className="tabular-nums">注册资本：{qixinMeta.registeredCapital}</span>
+                    )}
+                    {qixinMeta.establishedDate && (
+                      <span className="tabular-nums">成立：{qixinMeta.establishedDate}</span>
+                    )}
+                    {qixinMeta.regStatus && (
+                      <span className="font-medium text-[#0F8A5F]">{qixinMeta.regStatus}</span>
+                    )}
+                  </motion.div>
+                )}
+                {!qixinMeta && qixinFeedback?.type === 'warning' && !collision && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/75 px-3 py-1.5 text-[11.5px] text-amber-800"
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                      <span>{qixinFeedback.text}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQixinFeedback(null)}
+                      aria-label="关闭提示"
+                      className="shrink-0 text-amber-600 transition hover:text-amber-900"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             <div>
@@ -543,6 +603,15 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                   { value: '潜力客户', label: tierLabels?.潜力客户 || '潜力客户' },
                   { value: '常规客户', label: tierLabels?.常规客户 || '常规客户' },
                 ]}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-600">客户简称</label>
+              <Input
+                value={shortName}
+                onChange={(e) => setShortName(e.target.value)}
+                placeholder="便于列表速览"
               />
             </div>
 
@@ -574,34 +643,11 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                   setInlineClaimOpen(false);
                 }}
                 maxLength={18}
-                placeholder="18 位统一社会信用代码，自动查重"
+                placeholder="18位统一社会信用代码，自动查重"
                 status={collision?.matchedBy === 'creditCode' ? 'warning' : undefined}
                 className="font-mono"
               />
             </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">客户简称</label>
-              <Input
-                value={shortName}
-                onChange={(e) => setShortName(e.target.value)}
-                placeholder="便于列表速览"
-              />
-            </div>
-
-            {/* 工商查验回填信息条 */}
-            {qixinMeta && !collision && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-[#C7D8FE] bg-[#F5F8FF] px-3 py-2 text-[11.5px] text-slate-600 sm:col-span-2 lg:col-span-3">
-                <span className="inline-flex items-center gap-1 font-semibold text-[#1D46B8]">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
-                  工商缓存资料
-                </span>
-                {qixinMeta.legalRepresentative && <span>法定代表人：{qixinMeta.legalRepresentative}</span>}
-                {qixinMeta.registeredCapital && <span className="tabular-nums">注册资本：{qixinMeta.registeredCapital}</span>}
-                {qixinMeta.establishedDate && <span className="tabular-nums">成立：{qixinMeta.establishedDate}</span>}
-                {qixinMeta.regStatus && <span className="text-[#0F8A5F]">{qixinMeta.regStatus}</span>}
-              </div>
-            )}
 
             {/* 唯一信用代码 / 名称防撞单提示与划转引导 */}
             {collision && (
@@ -783,47 +829,48 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               />
             </div>
 
-            {!isRemoteApiMode() && <>
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">售前负责人</label>
-              <Select
-                className="w-full"
-                showSearch
-                optionFilterProp="label"
-                value={preSalesOwner}
-                onChange={(v) => setPreSalesOwner(v)}
-                options={buildOwnerOptions('售前', preSalesOwner)}
-                optionRender={renderEmployeeOption}
-              />
-            </div>
+            {!isRemoteApiMode() && (
+              <div className="grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-3 lg:col-span-3">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-600">售前负责人</label>
+                  <Select
+                    className="w-full"
+                    showSearch
+                    optionFilterProp="label"
+                    value={preSalesOwner}
+                    onChange={(v) => setPreSalesOwner(v)}
+                    options={buildOwnerOptions('售前', preSalesOwner)}
+                    optionRender={renderEmployeeOption}
+                  />
+                </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">售后负责人</label>
-              <Select
-                className="w-full"
-                showSearch
-                optionFilterProp="label"
-                value={afterSalesOwner}
-                onChange={(v) => setAfterSalesOwner(v)}
-                options={buildOwnerOptions('交付', afterSalesOwner)}
-                optionRender={renderEmployeeOption}
-              />
-            </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-600">售后负责人</label>
+                  <Select
+                    className="w-full"
+                    showSearch
+                    optionFilterProp="label"
+                    value={afterSalesOwner}
+                    onChange={(v) => setAfterSalesOwner(v)}
+                    options={buildOwnerOptions('交付', afterSalesOwner)}
+                    optionRender={renderEmployeeOption}
+                  />
+                </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">经营负责人</label>
-              <Select
-                className="w-full"
-                showSearch
-                optionFilterProp="label"
-                value={operationOwner}
-                onChange={(v) => setOperationOwner(v)}
-                options={buildOwnerOptions('经营', operationOwner)}
-                optionRender={renderEmployeeOption}
-              />
-            </div>
-
-            </>}
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-600">经营负责人</label>
+                  <Select
+                    className="w-full"
+                    showSearch
+                    optionFilterProp="label"
+                    value={operationOwner}
+                    onChange={(v) => setOperationOwner(v)}
+                    options={buildOwnerOptions('经营', operationOwner)}
+                    optionRender={renderEmployeeOption}
+                  />
+                </div>
+              </div>
+            )}
             <div className="sm:col-span-2 lg:col-span-3">
               <label className="mb-1.5 block text-xs font-medium text-slate-600">办公地址</label>
               <Input
@@ -873,7 +920,139 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
             </button>
           }
         >
-          <div className="overflow-x-auto">
+          {/* 手机与平板竖屏（<1024px）：联系人表单卡流，告别抽屉内挤压窄表 */}
+          <div className="divide-y divide-[#EDF2F7] lg:hidden">
+            {contacts.length === 0 ? (
+              <div className="px-4 py-6 text-center text-xs text-slate-400">
+                暂无联系人，点击右上角添加
+              </div>
+            ) : (
+              contacts.map((row, idx) => (
+                <div key={row.id} className="space-y-2.5 p-3.5 text-xs sm:px-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                      <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[#EEF3FF] font-mono text-[10.5px] font-bold tabular-nums text-[#1D46B8]">
+                        {idx + 1}
+                      </span>
+                      <span>联系人</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setContacts((prev) => prev.filter((c) => c.id !== row.id))}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-[#DC2626]"
+                      aria-label="删除联系人"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                        姓名
+                      </label>
+                      <Input
+                        value={row.name}
+                        onChange={(e) =>
+                          setContacts((prev) =>
+                            prev.map((c) => (c.id === row.id ? { ...c, name: e.target.value } : c))
+                          )
+                        }
+                        placeholder="姓名"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                        电话
+                      </label>
+                      <Input
+                        value={row.phone}
+                        onChange={(e) =>
+                          setContacts((prev) =>
+                            prev.map((c) => (c.id === row.id ? { ...c, phone: e.target.value } : c))
+                          )
+                        }
+                        placeholder="手机号"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                        部门
+                      </label>
+                      <Input
+                        value={row.dept}
+                        onChange={(e) =>
+                          setContacts((prev) =>
+                            prev.map((c) => (c.id === row.id ? { ...c, dept: e.target.value } : c))
+                          )
+                        }
+                        placeholder="如：信息中心"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                        职务
+                      </label>
+                      <Input
+                        value={row.title}
+                        onChange={(e) =>
+                          setContacts((prev) =>
+                            prev.map((c) => (c.id === row.id ? { ...c, title: e.target.value } : c))
+                          )
+                        }
+                        placeholder="如：IT经理"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                        决策角色
+                      </label>
+                      <Select
+                        className="w-full"
+                        value={row.decisionRole}
+                        onChange={(v) =>
+                          setContacts((prev) =>
+                            prev.map((c) =>
+                              c.id === row.id
+                                ? {
+                                    ...c,
+                                    authority: v,
+                                    decisionRole: v as typeof row.decisionRole,
+                                  }
+                                : c
+                            )
+                          )
+                        }
+                        options={AUTHORITY_OPTIONS.map((a) => ({ value: a, label: a }))}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                        立场倾向
+                      </label>
+                      <Select
+                        className="w-full"
+                        value={row.stance}
+                        onChange={(v) =>
+                          setContacts((prev) =>
+                            prev.map((c) =>
+                              c.id === row.id
+                                ? { ...c, tendency: v, stance: v as typeof row.stance }
+                                : c
+                            )
+                          )
+                        }
+                        options={STANCE_OPTIONS.map((s) => ({ value: s, label: s }))}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* 平板横屏与桌面端（>=1024px）：内联编辑表 */}
+          <div className="hidden overflow-x-auto lg:block">
             <table className="oa-table min-w-[660px] text-xs">
               <thead>
                 <tr>

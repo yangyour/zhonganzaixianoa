@@ -434,26 +434,35 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
   );
 
   return (
-    <div className={compact ? 'space-y-4 text-xs' : 'space-y-4 p-6 text-xs'}>
-      {/* 顶部单行导航与全局保存 */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-        <SegmentedTabs
-          layoutId={compact ? 'method-drawer-tab' : 'method-admin-tab'}
-          value={tab}
-          onChange={(v) => setTab(v as MethodologyTabKey)}
-          options={[
-            { value: 'preset', label: '方法论模板' },
-            { value: 'stages', label: '阶段与要点', count: draft.stages.length },
-            {
-              value: 'analysis',
-              label: '项目分析话术',
-              count: draft.analysisItems.filter((i) => i.enabled).length,
-            },
-            { value: 'options', label: '诊断提示与选项' },
-          ]}
-        />
+    <div className={compact ? 'space-y-4 text-xs' : 'space-y-4 p-3.5 text-xs sm:p-5 lg:p-6'}>
+      {/* 顶部单行导航与吸顶全局保存 */}
+      <div className="sticky top-0 z-20 flex flex-col gap-2.5 rounded-xl border border-[#E2E8F0] bg-white/95 px-3.5 py-2.5 shadow-[0_2px_8px_rgba(15,23,42,0.05)] backdrop-blur-md lg:flex-row lg:items-center lg:justify-between sm:px-4">
+        <div className="relative min-w-0">
+          <div className="no-scrollbar -mx-1 overflow-x-auto pl-1 pr-7 sm:pr-1">
+            <SegmentedTabs
+              layoutId={compact ? 'method-drawer-tab' : 'method-admin-tab'}
+              value={tab}
+              onChange={(v) => setTab(v as MethodologyTabKey)}
+              className="!flex-nowrap w-max"
+              options={[
+                { value: 'preset', label: '方法论模板' },
+                { value: 'stages', label: '阶段与要点', count: draft.stages.length },
+                {
+                  value: 'analysis',
+                  label: '项目分析话术',
+                  count: draft.analysisItems.filter((i) => i.enabled).length,
+                },
+                { value: 'options', label: '诊断提示与选项' },
+              ]}
+            />
+          </div>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white via-white/80 to-transparent sm:hidden"
+          />
+        </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 lg:w-auto lg:justify-end">
           {isDirty ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-medium text-[#1D46B8]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />
@@ -465,24 +474,26 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
               已同步
             </span>
           )}
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handleResetDefault()}
-            className="oa-btn-ghost h-8 px-2.5 text-xs disabled:opacity-40"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            恢复默认
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handleSave()}
-            className="oa-btn-brand h-8 px-3.5 text-xs disabled:opacity-60"
-          >
-            <Save className="h-3.5 w-3.5" />
-            {saving ? '保存中...' : '保存并生效'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleResetDefault()}
+              className="oa-btn-ghost min-h-[36px] px-2.5 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              恢复默认
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className="oa-btn-brand min-h-[36px] px-3.5 text-xs disabled:opacity-60 sm:h-8 sm:min-h-0"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? '保存中...' : '保存并生效'}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -687,8 +698,8 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
       {/* Tab 2：销售推进 7 步阶段与检查要点（单层白卡 + 轻灰分区 + 细分割线，零套盒） */}
       {tab === 'stages' && (
         <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-          {/* 顶部 7 步横条选择器 */}
-          <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] border-b border-[#EDF2F7] bg-[#F8FAFC] sm:grid-cols-4 sm:divide-y-0 sm:divide-x lg:grid-cols-7">
+          {/* 顶部 7 步横条选择器（手机端单行横滑，平板/桌面等宽网格） */}
+          <div className="no-scrollbar flex overflow-x-auto divide-x divide-[#EDF2F7] border-b border-[#EDF2F7] bg-[#F8FAFC] sm:grid sm:grid-cols-4 sm:overflow-visible lg:grid-cols-7">
             {draft.stages.map((st, idx) => {
               const active = idx === selectedStageIdx;
               return (
@@ -696,7 +707,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                   key={st.stageKey}
                   type="button"
                   onClick={() => setSelectedStageIdx(idx)}
-                  className={`relative px-3 py-3 text-left transition ${
+                  className={`relative min-w-[126px] shrink-0 px-3 py-3 text-left transition sm:min-w-0 sm:shrink ${
                     active
                       ? 'bg-white text-[#1D46B8]'
                       : 'bg-transparent text-slate-600 hover:bg-white/65'
@@ -840,9 +851,9 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
 
               <div className="divide-y divide-[#EDF2F7]">
                 {activeStage.checkpoints.map((cp, cpIdx) => (
-                  <div key={cp.id} className="space-y-3 px-5 py-4">
+                  <div key={cp.id} className="space-y-3 px-3.5 py-3.5 sm:px-5 sm:py-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:flex-none">
                         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#EEF3FF] text-[10.5px] font-bold tabular-nums text-[#1D46B8]">
                           {cpIdx + 1}
                         </span>
@@ -853,7 +864,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                             updateCheckpoint(selectedStageIdx, cp.id, { title: e.target.value })
                           }
                           placeholder="要点标题"
-                          className="oa-input h-8 w-60 py-1 text-xs font-semibold disabled:bg-[#F8FAFC] disabled:text-slate-500"
+                          className="oa-input h-8 min-w-0 flex-1 py-1 text-xs font-semibold disabled:bg-[#F8FAFC] disabled:text-slate-500 sm:w-60 sm:flex-none"
                         />
                       </div>
                       <div className="flex items-center gap-3">
@@ -1106,7 +1117,7 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
                                     transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                                     className="overflow-hidden"
                                   >
-                                    <div className="space-y-3 border-t border-[#F1F5F9] bg-[#FAFBFD]/70 px-5 py-4 pl-10">
+                                    <div className="space-y-3 border-t border-[#F1F5F9] bg-[#FAFBFD]/70 px-3.5 py-3.5 sm:py-4 sm:pl-10 sm:pr-5">
                                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                                         <div>
                                           <label className="mb-1 block text-[11px] text-slate-500">
@@ -1426,6 +1437,7 @@ export const MethodologyConfigDrawer: React.FC<MethodologyConfigDrawerProps> = (
       title="销售方法论与流程自定义"
       tone="brand"
       widthClass="max-w-5xl"
+      bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
     >
       <MethodologyConfigPanel
         initialTab={initialTab}

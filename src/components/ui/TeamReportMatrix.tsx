@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { AvatarChip } from '@/components/ui/StripeKit';
+import { useViewport } from '@/hooks/useViewport';
 import type { DailyReportRow } from '@/mock/businessData';
 
 export interface MatrixDay {
@@ -226,11 +227,27 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
   onSelectDay,
   onQuickFill,
 }) => {
-  const [rangeMode, setRangeMode] = useState<'month' | 'recent14'>('month');
+  const { isMobile, isTouch, width } = useViewport();
+  const isXlDesktop = width >= 1280;
+  const isMedium = !isMobile && !isXlDesktop;
+  const viewportTier = isMobile ? 'mobile' : isXlDesktop ? 'xl' : 'medium';
+  const [rangeMode, setRangeMode] = useState<'thisWeek' | 'lastWeek' | 'recent14' | 'month'>(() =>
+    isMobile ? 'thisWeek' : isXlDesktop ? 'month' : 'recent14'
+  );
+  const prevTierRef = useRef(viewportTier);
+  useEffect(() => {
+    if (prevTierRef.current !== viewportTier) {
+      prevTierRef.current = viewportTier;
+      setRangeMode(
+        viewportTier === 'mobile' ? 'thisWeek' : viewportTier === 'xl' ? 'month' : 'recent14'
+      );
+    }
+  }, [viewportTier]);
   const [collapsedDepts, setCollapsedDepts] = useState<Record<string, boolean>>({});
   const [hoveredRow, setHoveredRow] = useState<string | null>(null);
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
   const [tip, setTip] = useState<HoverTipData | null>(null);
+  const matrixScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Close floating tooltip on any page scroll so it never detaches visually
   useEffect(() => {
@@ -278,16 +295,27 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
     };
   }, [reports]);
 
-  // Compute displayed days for "全月" vs "近14天"
+  // Compute displayed days for "本周" / "上周" / "近14天" / "全月"
   const visibleDays = useMemo(() => {
-    if (rangeMode === 'month' || days.length <= 14) return days;
+    if (rangeMode === 'month' || days.length <= 7) return days;
     const todayIdx = days.findIndex((d) => d.isToday);
-    let endIdx = todayIdx >= 0 ? todayIdx : days.length - 1;
+    let anchorIdx = todayIdx >= 0 ? todayIdx : days.length - 1;
     if (todayIdx < 0 && reports.length > 0) {
       const latestReportDay = Math.max(...reports.map((r) => r.day));
       const repIdx = days.findIndex((d) => d.day === latestReportDay);
-      if (repIdx >= 0) endIdx = Math.min(days.length - 1, repIdx + 1);
+      if (repIdx >= 0) anchorIdx = repIdx;
     }
+
+    if (rangeMode === 'thisWeek' || rangeMode === 'lastWeek') {
+      const anchorWeekday = days[anchorIdx]?.weekday ?? 1;
+      const monOffset = anchorWeekday === 0 ? 6 : anchorWeekday - 1;
+      let startIdx = anchorIdx - monOffset + (rangeMode === 'lastWeek' ? -7 : 0);
+      startIdx = Math.max(0, Math.min(days.length - 7, startIdx));
+      return days.slice(startIdx, startIdx + 7);
+    }
+
+    if (days.length <= 14) return days;
+    const endIdx = Math.min(days.length - 1, anchorIdx + (todayIdx < 0 ? 1 : 0));
     const startIdx = Math.max(0, endIdx - 13);
     const sliceEnd = Math.min(days.length, startIdx + 14);
     return days.slice(sliceEnd - 14, sliceEnd);
@@ -326,9 +354,92 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
     onSpotlightChange(spotlight === target ? 'all' : target);
   };
 
-  const dayMinWidth = rangeMode === 'recent14' ? '44px' : '23px';
-  const gridTemplate = `172px repeat(${visibleDays.length}, minmax(${dayMinWidth}, 1fr)) 96px`;
-  const tileBoxCls = rangeMode === 'recent14' ? 'h-[26px] w-[32px]' : 'h-[20px] w-[20px]';
+  const isWeekSlice = rangeMode === 'thisWeek' || rangeMode === 'lastWeek';
+  const dayMinWidth = isMobile
+    ? isWeekSlice
+      ? '34px'
+      : '32px'
+    : isMedium
+    ? isWeekSlice
+      ? '44px'
+      : rangeMode === 'recent14'
+      ? '28px'
+      : '26px'
+    : rangeMode === 'recent14' || isWeekSlice
+    ? '38px'
+    : '23px';
+  const gridTemplate = isMobile
+    ? `92px repeat(${visibleDays.length}, minmax(${dayMinWidth}, 1fr))`
+    : isMedium
+    ? `136px repeat(${visibleDays.length}, minmax(${dayMinWidth}, 1fr)) 98px`
+    : `172px repeat(${visibleDays.length}, minmax(${dayMinWidth}, 1fr)) 104px`;
+  const tileBoxCls = isMobile
+    ? isWeekSlice
+      ? 'h-[28px] w-[28px]'
+      : 'h-[24px] w-[24px]'
+    : isMedium
+    ? rangeMode === 'recent14'
+      ? 'h-[24px] w-[24px]'
+      : isWeekSlice
+      ? 'h-[26px] w-[30px]'
+      : 'h-[20px] w-[20px]'
+    : rangeMode === 'recent14' || isWeekSlice
+    ? 'h-[26px] w-[28px]'
+    : 'h-[20px] w-[20px]';
+  const rangeOptions = isMobile
+    ? ([
+        { value: 'thisWeek', label: '本周' },
+        { value: 'lastWeek', label: '上周' },
+        { value: 'month', label: '全月' },
+      ] as const)
+    : isMedium
+    ? ([
+        { value: 'thisWeek', label: '本周' },
+        { value: 'recent14', label: '近14天' },
+        { value: 'month', label: '全月' },
+      ] as const)
+    : ([
+        { value: 'month', label: '全月' },
+        { value: 'recent14', label: '近14天' },
+      ] as const);
+
+  // 切至全月/近14天或切月时自动滚至最近有日报的活跃日期，并按日期列边缘精确对齐，避免左列裁切半列
+  useEffect(() => {
+    const el = matrixScrollRef.current;
+    if (!el || isWeekSlice) return;
+    const targetDay =
+      selectedCell?.day ??
+      selectedDay ??
+      (days.find((d) => d.isToday)?.day ??
+        (reports.length > 0 ? Math.max(...reports.map((r) => r.day)) : days.length));
+    const idx = visibleDays.findIndex((d) => d.day === targetDay);
+    if (idx < 0) return;
+    window.requestAnimationFrame(() => {
+      const box = matrixScrollRef.current;
+      if (!box) return;
+      const maxScroll = box.scrollWidth - box.clientWidth;
+      if (maxScroll <= 0) return;
+      const dayBtns = Array.from(box.querySelectorAll<HTMLElement>('[data-day-col]'));
+      const targetBtn = dayBtns[idx];
+      if (!targetBtn) {
+        box.scrollLeft = maxScroll;
+        return;
+      }
+      const stickyLeftW = box.querySelector<HTMLElement>('[data-sticky-left]')?.offsetWidth ?? 0;
+      const stickyRightW = box.querySelector<HTMLElement>('[data-sticky-right]')?.offsetWidth ?? 0;
+      const availW = Math.max(80, box.clientWidth - stickyLeftW - stickyRightW);
+      const targetRight = targetBtn.offsetLeft + targetBtn.offsetWidth;
+      let snapBtn = dayBtns[0];
+      for (let i = 0; i <= idx; i += 1) {
+        if (targetRight - dayBtns[i].offsetLeft <= availW + 2) {
+          snapBtn = dayBtns[i];
+          break;
+        }
+      }
+      const desired = Math.max(0, snapBtn.offsetLeft - stickyLeftW);
+      box.scrollLeft = Math.min(maxScroll, desired);
+    });
+  }, [rangeMode, month, isWeekSlice, visibleDays.length]);
 
   const getCellInfo = (owner: string, dayObj: MatrixDay) => {
     const items = byOwnerDay.get(`${owner}::${dayObj.day}`) || [];
@@ -375,13 +486,13 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
   return (
     <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
       {/* 卡片顶栏：标题 + 交互式状态图例 + 视图聚焦切换 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/70">
             <CalendarDays className="h-3.5 w-3.5" />
           </span>
           <h2 className="text-[13.5px] font-semibold text-slate-900">团队日报月历</h2>
-          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/70">
+          <span className="hidden rounded-full bg-[#EEF3FF] px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/70 sm:inline-flex">
             {month}
           </span>
           {activeSelectionChip && (
@@ -399,13 +510,13 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
           {/* 可点击聚焦的状态图例 */}
-          <div className="flex flex-wrap items-center gap-1 text-[11px]">
+          <div className="no-scrollbar flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto text-[11px] sm:flex-wrap">
             <button
               type="button"
               onClick={() => toggleSpotlight('unreviewed')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 font-medium transition sm:px-2.5 ${
                 spotlight === 'unreviewed'
                   ? 'bg-rose-50 text-[#BE123C] ring-1 ring-inset ring-rose-300'
                   : 'text-slate-600 hover:bg-slate-100'
@@ -419,13 +530,13 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
             <button
               type="button"
               onClick={() => toggleSpotlight('reviewed')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 font-medium transition sm:px-2.5 ${
                 spotlight === 'reviewed'
                   ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-300'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <span className="h-2.5 w-2.5 rounded-[3px] bg-[#E6F6EF] ring-1 ring-inset ring-[#7DD3B0]" />
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-[#0F8A5F]" />
               <span>已批复</span>
               <span className="font-semibold tabular-nums text-[#0F8A5F]">{totalReviewed}</span>
             </button>
@@ -433,7 +544,7 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
             <button
               type="button"
               onClick={() => toggleSpotlight('missing')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 font-medium transition sm:px-2.5 ${
                 spotlight === 'missing'
                   ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#93B4FD]'
                   : 'text-slate-500 hover:bg-slate-100'
@@ -451,57 +562,56 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
 
           <span className="hidden h-4 w-px bg-[#E2E8F0] sm:inline-block" aria-hidden="true" />
 
-          {/* 全月 / 近14天 范围切换 */}
-          <div className="inline-flex items-center rounded-lg bg-[#EEF2F7] p-0.5 text-[11px]">
-            {(
-              [
-                { value: 'month', label: '全月' },
-                { value: 'recent14', label: '近14天' },
-              ] as const
-            ).map((opt) => {
-              const active = rangeMode === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setRangeMode(opt.value)}
-                  className={`relative rounded-[6px] px-2.5 py-1 transition ${
-                    active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="team-matrix-range"
-                      transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                      className="absolute inset-0 rounded-[6px] bg-white shadow-sm ring-1 ring-[#C7D8FE]"
-                    />
-                  )}
-                  <span className="relative z-10">{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <div className="flex items-center gap-1.5">
+            {/* 本周 / 上周 / 近14天 / 全月 切片切换 */}
+            <div className="inline-flex items-center rounded-lg bg-[#EEF2F7] p-0.5 text-[11px]">
+              {rangeOptions.map((opt) => {
+                const active = rangeMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setRangeMode(opt.value)}
+                    className={`relative min-h-[28px] whitespace-nowrap rounded-[6px] px-2.5 py-1 transition sm:min-h-0 ${
+                      active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="team-matrix-range"
+                        transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                        className="absolute inset-0 rounded-[6px] bg-white shadow-sm ring-1 ring-[#C7D8FE]"
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-          {/* 展开/收起全部部门 */}
-          {groups.length > 1 && (
-            <button
-              type="button"
-              onClick={toggleAllDepts}
-              title={allCollapsed ? '展开全部部门' : '收起全部部门'}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-500 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-800"
-            >
-              {allCollapsed ? (
-                <ChevronsUpDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronsDownUp className="h-3.5 w-3.5" />
-              )}
-            </button>
-          )}
+            {/* 展开/收起全部部门 */}
+            {groups.length > 1 && (
+              <button
+                type="button"
+                onClick={toggleAllDepts}
+                title={allCollapsed ? '展开全部部门' : '收起全部部门'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-500 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-800 sm:h-7 sm:w-7"
+              >
+                {allCollapsed ? (
+                  <ChevronsUpDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronsDownUp className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
       {/* 矩阵主体 */}
+      <div className="relative">
       <div
+        ref={matrixScrollRef}
         className="overflow-x-auto"
         onScroll={() => setTip(null)}
         onMouseLeave={() => {
@@ -517,7 +627,10 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
             style={{ gridTemplateColumns: gridTemplate }}
           >
             {/* 左固定列头 */}
-            <div className="sticky left-0 z-20 flex items-end justify-between border-r border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5">
+            <div
+              data-sticky-left="true"
+              className="sticky left-0 z-20 flex items-end justify-between border-r border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-2.5 shadow-[4px_0_10px_-4px_rgba(15,23,42,0.08)] sm:px-3.5"
+            >
               <span className="text-[11px] font-semibold text-slate-500">成员</span>
               <span className="text-[10.5px] font-medium tabular-nums text-slate-400">
                 {totalMembers} 人
@@ -542,12 +655,14 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
               return (
                 <button
                   key={d.day}
+                  data-day-col={d.day}
                   type="button"
                   onClick={() => {
                     onSelectCell(null);
                     onSelectDay(isColSelected ? null : d.day);
                   }}
                   onMouseEnter={(e) => {
+                    if (isTouch || isMobile) return;
                     setHoveredDay(d.day);
                     setHoveredRow(null);
                     setTip({
@@ -589,9 +704,7 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
                         {unrevH > 0 && <div className="w-full bg-[#E11D48]" style={{ height: unrevH }} />}
                         {revH > 0 && <div className="w-full bg-[#10B981]" style={{ height: revH }} />}
                       </div>
-                    ) : (
-                      <span className="h-[2px] w-[5px] rounded-full bg-slate-200/80" />
-                    )}
+                    ) : null}
                   </div>
 
                   {/* 日期号 */}
@@ -628,9 +741,14 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
             })}
 
             {/* 右固定列头 */}
-            <div className="sticky right-0 z-20 flex items-end justify-end border-l border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5">
-              <span className="text-[11px] font-semibold text-slate-500">本月统计</span>
-            </div>
+            {!isMobile && (
+              <div
+                data-sticky-right="true"
+                className="sticky right-0 z-20 flex items-end justify-end border-l border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2.5 shadow-[-4px_0_10px_-4px_rgba(15,23,42,0.06)]"
+              >
+                <span className="text-[11px] font-semibold text-slate-500">本月统计</span>
+              </div>
+            )}
           </div>
 
           {/* 部门分组 + 成员行 */}
@@ -644,112 +762,136 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
 
               return (
                 <div key={group.deptName} className="border-b border-[#EDF2F7] last:border-b-0">
-                  {/* 部门折叠分组头 */}
-                  <div
-                    className="grid border-b border-[#EDF2F7] bg-[#F8FAFC]/85 transition-colors hover:bg-[#F3F6FA]"
-                    style={{ gridTemplateColumns: gridTemplate }}
-                  >
-                    <button
-                      type="button"
-                      title={group.deptName}
-                      onClick={() =>
-                        setCollapsedDepts((prev) => ({
-                          ...prev,
-                          [group.deptName]: !prev[group.deptName],
-                        }))
-                      }
-                      className="sticky left-0 z-20 flex h-[34px] items-center gap-1.5 border-r border-[#EDF2F7] bg-[#F8FAFC] px-2.5 text-left transition-colors hover:bg-[#F1F5F9]"
+                  {/* 部门折叠分组头（展开态全宽展示完整部门名避免截断冲突；收起态保留日历聚合热力） */}
+                  {!isCollapsed ? (
+                    <div className="flex h-[34px] items-center justify-between border-b border-[#EDF2F7] bg-[#F8FAFC]/90 transition-colors hover:bg-[#F3F6FA]">
+                      <button
+                        type="button"
+                        title={group.deptName}
+                        onClick={() =>
+                          setCollapsedDepts((prev) => ({
+                            ...prev,
+                            [group.deptName]: true,
+                          }))
+                        }
+                        className="sticky left-0 z-20 inline-flex h-full items-center gap-1.5 bg-[#F8FAFC] px-2.5 pr-4 text-left sm:px-3.5"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 rotate-90 text-slate-600 transition-transform duration-200" />
+                        <span className="whitespace-nowrap text-[11.5px] font-semibold text-slate-700">
+                          {isMobile ? shortDept : group.deptName}
+                        </span>
+                        <span className="shrink-0 text-[10.5px] font-medium tabular-nums text-slate-400">
+                          · {group.members.length} 人
+                        </span>
+                      </button>
+                      {!isMobile && (
+                        <div className="sticky right-0 z-20 flex h-full items-center justify-end gap-1.5 border-l border-[#EDF2F7] bg-[#F8FAFC] px-3 text-[10.5px] tabular-nums shadow-[-4px_0_10px_-4px_rgba(15,23,42,0.06)]">
+                          {group.unreviewedCount > 0 ? (
+                            <span className="rounded-full bg-rose-50 px-1.5 py-0.5 font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
+                              {group.unreviewedCount} 待批
+                            </span>
+                          ) : group.totalCount > 0 ? (
+                            <span className="font-medium text-[#0F8A5F]">已批 {group.reviewedCount}</span>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className="grid border-b border-[#EDF2F7] bg-[#F8FAFC]/85 transition-colors hover:bg-[#F3F6FA]"
+                      style={{ gridTemplateColumns: gridTemplate }}
                     >
-                      <ChevronRight
-                        className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
-                          isCollapsed ? '' : 'rotate-90 text-slate-600'
-                        }`}
-                      />
-                      <span className="truncate text-[11.5px] font-semibold text-slate-700">
-                        {shortDept}
-                      </span>
-                      <span className="ml-auto shrink-0 text-[10.5px] font-medium tabular-nums text-slate-400">
-                        {group.members.length}人
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        title={group.deptName}
+                        onClick={() =>
+                          setCollapsedDepts((prev) => ({
+                            ...prev,
+                            [group.deptName]: false,
+                          }))
+                        }
+                        className="sticky left-0 z-20 flex h-[34px] items-center gap-1.5 border-r border-[#EDF2F7] bg-[#F8FAFC] px-2.5 text-left shadow-[4px_0_10px_-4px_rgba(15,23,42,0.08)] transition-colors hover:bg-[#F1F5F9]"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200" />
+                        <span className="truncate text-[11.5px] font-semibold text-slate-700">
+                          {shortDept}
+                        </span>
+                        <span className="ml-auto shrink-0 text-[10.5px] font-medium tabular-nums text-slate-400">
+                          {group.members.length}人
+                        </span>
+                      </button>
 
-                    {/* 部门日历格：展开时保持极简留白，收起时呈现部门聚合热力 */}
-                    {visibleDays.map((d, idx) => {
-                      const isWeekStart = d.weekday === 1 && idx > 0;
-                      const bgBase = d.isToday
-                        ? 'bg-[#2356D8]/[0.03]'
-                        : d.isWeekend
-                        ? 'bg-[#F1F5F9]/55'
-                        : '';
+                      {visibleDays.map((d, idx) => {
+                        const isWeekStart = d.weekday === 1 && idx > 0;
+                        const bgBase = d.isToday
+                          ? 'bg-[#2356D8]/[0.03]'
+                          : d.isWeekend
+                          ? 'bg-[#F1F5F9]/55'
+                          : '';
 
-                      if (!isCollapsed) {
+                        const deptMeta = getDeptDayInfo(memberNames, d);
+                        const dimmed = spotlight !== 'all' && deptMeta.state !== spotlight;
+
                         return (
                           <div
                             key={d.day}
-                            className={`h-[34px] ${isWeekStart ? 'border-l border-[#EDF2F7]' : ''} ${bgBase}`}
-                          />
+                            className={`flex h-[34px] items-center justify-center ${
+                              isWeekStart ? 'border-l border-[#EDF2F7]' : ''
+                            } ${bgBase}`}
+                          >
+                            {deptMeta.count > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCollapsedDepts((prev) => ({ ...prev, [group.deptName]: false }));
+                                  onSelectCell(null);
+                                  onSelectDay(d.day);
+                                }}
+                                onMouseEnter={(e) => {
+                                  setHoveredDay(d.day);
+                                  setTip({
+                                    kind: 'day',
+                                    day: d.day,
+                                    dateStr: d.dateStr,
+                                    weekdayLabel: d.weekdayLabel,
+                                    items: deptMeta.items,
+                                    isWeekend: d.isWeekend,
+                                    isFuture: d.isFuture,
+                                    isToday: d.isToday,
+                                    rect: e.currentTarget.getBoundingClientRect(),
+                                  });
+                                }}
+                                onMouseLeave={() => setTip(null)}
+                                className={`flex h-[20px] min-w-[20px] items-center justify-center rounded-[5px] px-1 text-[10.5px] font-semibold tabular-nums transition-all duration-150 hover:scale-110 ${
+                                  deptMeta.state === 'unreviewed'
+                                    ? 'bg-[#E11D48] text-white shadow-sm'
+                                    : 'bg-[#E6F6EF] text-[#0F8A5F] ring-1 ring-inset ring-[#99DEC2]'
+                                } ${dimmed ? 'opacity-20' : ''}`}
+                              >
+                                {deptMeta.count}
+                              </button>
+                            ) : null}
+                          </div>
                         );
-                      }
+                      })}
 
-                      const deptMeta = getDeptDayInfo(memberNames, d);
-                      const dimmed = spotlight !== 'all' && deptMeta.state !== spotlight;
-
-                      return (
-                        <div
-                          key={d.day}
-                          className={`flex h-[34px] items-center justify-center ${
-                            isWeekStart ? 'border-l border-[#EDF2F7]' : ''
-                          } ${bgBase}`}
-                        >
-                          {deptMeta.count > 0 ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCollapsedDepts((prev) => ({ ...prev, [group.deptName]: false }));
-                                onSelectCell(null);
-                                onSelectDay(d.day);
-                              }}
-                              onMouseEnter={(e) => {
-                                setHoveredDay(d.day);
-                                setTip({
-                                  kind: 'day',
-                                  day: d.day,
-                                  dateStr: d.dateStr,
-                                  weekdayLabel: d.weekdayLabel,
-                                  items: deptMeta.items,
-                                  isWeekend: d.isWeekend,
-                                  isFuture: d.isFuture,
-                                  isToday: d.isToday,
-                                  rect: e.currentTarget.getBoundingClientRect(),
-                                });
-                              }}
-                              onMouseLeave={() => setTip(null)}
-                              className={`flex h-[20px] min-w-[20px] items-center justify-center rounded-[5px] px-1 text-[10.5px] font-semibold tabular-nums transition-all duration-150 hover:scale-110 ${
-                                deptMeta.state === 'unreviewed'
-                                  ? 'bg-[#E11D48] text-white shadow-sm'
-                                  : 'bg-[#E6F6EF] text-[#0F8A5F] ring-1 ring-inset ring-[#99DEC2]'
-                              } ${dimmed ? 'opacity-20' : ''}`}
-                            >
-                              {deptMeta.count}
-                            </button>
-                          ) : null}
+                      {!isMobile && (
+                        <div className="sticky right-0 z-20 flex h-[34px] items-center justify-end gap-1.5 border-l border-[#EDF2F7] bg-[#F8FAFC] px-3 text-[10.5px] tabular-nums shadow-[-4px_0_10px_-4px_rgba(15,23,42,0.06)]">
+                          {group.unreviewedCount > 0 ? (
+                            <span className="rounded-full bg-rose-50 px-1.5 py-0.5 font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
+                              {group.unreviewedCount} 待批
+                            </span>
+                          ) : group.totalCount > 0 ? (
+                            <span className="font-medium text-[#0F8A5F]">已批 {group.reviewedCount}</span>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
                         </div>
-                      );
-                    })}
-
-                    {/* 部门右侧汇总 */}
-                    <div className="sticky right-0 z-20 flex h-[34px] items-center justify-end gap-1.5 border-l border-[#EDF2F7] bg-[#F8FAFC] px-3 text-[10.5px] tabular-nums">
-                      {group.unreviewedCount > 0 ? (
-                        <span className="rounded-full bg-rose-50 px-1.5 py-0.5 font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
-                          {group.unreviewedCount} 待批
-                        </span>
-                      ) : group.totalCount > 0 ? (
-                        <span className="font-medium text-[#0F8A5F]">已批 {group.reviewedCount}</span>
-                      ) : (
-                        <span className="text-slate-300">—</span>
                       )}
                     </div>
-                  </div>
+                  )}
 
                   {/* 部门成员行列表（展开后恢复 overflow: visible 确保 sticky 左右列生效） */}
                   <AnimatePresence initial={false}>
@@ -795,23 +937,39 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
                             >
                               {/* 成员固定列 */}
                               <div
-                                className={`sticky left-0 z-10 flex h-[40px] items-center gap-2 border-r border-[#EDF2F7] pl-4 pr-2.5 transition-colors ${stickyBg}`}
+                                className={`sticky left-0 z-10 flex h-[44px] items-center gap-1.5 border-r border-[#EDF2F7] pl-2.5 pr-2 shadow-[4px_0_10px_-4px_rgba(15,23,42,0.09)] transition-colors sm:h-[40px] sm:gap-2 sm:pl-4 sm:pr-2.5 ${stickyBg}`}
                               >
-                                <AvatarChip name={emp.name} size="sm" />
-                                <span
-                                  className={`truncate text-[12px] transition-colors ${
-                                    isRowSelected || isRowHovered
-                                      ? 'font-semibold text-[#1D46B8]'
-                                      : 'font-medium text-slate-800'
-                                  }`}
-                                >
-                                  {emp.name}
+                                <span className="hidden shrink-0 sm:inline-flex">
+                                  <AvatarChip name={emp.name} size="sm" />
                                 </span>
-                                {isSelf && (
-                                  <span className="shrink-0 rounded bg-[#EEF3FF] px-1 py-0.5 text-[9.5px] font-semibold text-[#2356D8]">
-                                    我
-                                  </span>
-                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1">
+                                    <span
+                                      className={`truncate text-[12px] transition-colors ${
+                                        isRowSelected || isRowHovered
+                                          ? 'font-semibold text-[#1D46B8]'
+                                          : 'font-medium text-slate-800'
+                                      }`}
+                                    >
+                                      {emp.name}
+                                    </span>
+                                    {isSelf && (
+                                      <span className="shrink-0 rounded bg-[#EEF3FF] px-1 py-0.5 text-[9.5px] font-semibold text-[#2356D8]">
+                                        我
+                                      </span>
+                                    )}
+                                  </div>
+                                  {isMobile && empStat.total > 0 && (
+                                    <div className="truncate text-[9.5px] leading-tight tabular-nums text-slate-400">
+                                      {empStat.total}篇
+                                      {empStat.unreviewed > 0 ? (
+                                        <span className="ml-1 font-semibold text-[#DC2626]">
+                                          {empStat.unreviewed}待批
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  )}
+                                </div>
                               </div>
 
                               {/* 成员每日热力格 */}
@@ -835,7 +993,7 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
                                 return (
                                   <div
                                     key={d.day}
-                                    className={`flex h-[40px] items-center justify-center transition-colors ${
+                                    className={`flex h-[44px] items-center justify-center transition-colors sm:h-[40px] ${
                                       isWeekStart ? 'border-l border-[#EDF2F7]' : ''
                                     } ${colBg}`}
                                   >
@@ -857,6 +1015,7 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
                                         }
                                       }}
                                       onMouseEnter={(e) => {
+                                        if (isTouch || isMobile) return;
                                         setHoveredRow(emp.name);
                                         setHoveredDay(d.day);
                                         setTip({
@@ -936,32 +1095,34 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
                               })}
 
                               {/* 右侧个人月度汇总 */}
-                              <div
-                                className={`sticky right-0 z-10 flex h-[40px] items-center justify-end gap-1 border-l border-[#EDF2F7] px-2.5 text-[11px] tabular-nums transition-colors ${stickyBg}`}
-                              >
-                                {empStat.total === 0 ? (
-                                  <span className="text-slate-300">—</span>
-                                ) : (
-                                  <>
-                                    <span className="font-semibold text-slate-700">
-                                      {empStat.total}
-                                      <span className="ml-0.5 text-[10px] font-normal text-slate-400">
-                                        篇
+                              {!isMobile && (
+                                <div
+                                  className={`sticky right-0 z-10 flex h-[40px] items-center justify-end gap-1 whitespace-nowrap border-l border-[#EDF2F7] px-2 text-[11px] tabular-nums shadow-[-4px_0_10px_-4px_rgba(15,23,42,0.06)] transition-colors xl:px-2.5 ${stickyBg}`}
+                                >
+                                  {empStat.total === 0 ? (
+                                    <span className="text-slate-300">—</span>
+                                  ) : (
+                                    <>
+                                      <span className="shrink-0 whitespace-nowrap font-semibold text-slate-700">
+                                        {empStat.total}
+                                        <span className="ml-0.5 text-[10px] font-normal text-slate-400">
+                                          篇
+                                        </span>
                                       </span>
-                                    </span>
-                                    {empStat.unreviewed > 0 ? (
-                                      <span className="rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
-                                        {empStat.unreviewed}待批
-                                      </span>
-                                    ) : (
-                                      <CheckCircle2
-                                        className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]"
-                                        aria-label="已全部批复"
-                                      />
-                                    )}
-                                  </>
-                                )}
-                              </div>
+                                      {empStat.unreviewed > 0 ? (
+                                        <span className="shrink-0 whitespace-nowrap rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
+                                          {empStat.unreviewed}待批
+                                        </span>
+                                      ) : (
+                                        <CheckCircle2
+                                          className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]"
+                                          aria-label="已全部批复"
+                                        />
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -976,6 +1137,13 @@ export const TeamReportMatrix: React.FC<TeamReportMatrixProps> = ({
       </div>
 
       {/* Portal 磨砂玻璃浮层提示 */}
+      {isMobile && !isWeekSlice && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 z-20 w-6 bg-gradient-to-l from-white/95 to-transparent"
+        />
+      )}
+      </div>
       <AnimatePresence>{tip && <FloatingTooltip tip={tip} />}</AnimatePresence>
     </section>
   );

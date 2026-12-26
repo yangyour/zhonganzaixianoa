@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUpRight,
@@ -11,9 +12,10 @@ import {
   Settings2,
   ShieldAlert,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { SegmentedTabs } from '@/components/ui/StripeKit';
-import { BarList, BulletBar, CategoryBar, RingGauge } from '@/components/ui/DataVizKit';
+import { BarList, CategoryBar, RingGauge } from '@/components/ui/DataVizKit';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import type { AiAgentProfile } from '@/config/aiAgents';
@@ -37,6 +39,8 @@ interface AiContextInspectorProps {
   onToggleProbationCheck: (id: string) => void;
   onAskPrompt: (prompt: string) => void;
   onOpenConfig: () => void;
+  mode?: 'sidebar' | 'drawer';
+  onClose?: () => void;
 }
 
 export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
@@ -48,12 +52,16 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
   onToggleProbationCheck,
   onAskPrompt,
   onOpenConfig,
+  mode = 'sidebar',
+  onClose,
 }) => {
+  const navigate = useNavigate();
   const {
     user,
     visibleProjects,
     visibleAssets,
     visibleSalesTargets,
+    channels,
     hubData,
     methodologyConfig,
     openTaskDetail,
@@ -70,13 +78,18 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
   const targetMetrics = useMemo(() => {
     const targetWan =
       visibleSalesTargets.reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0);
+    const contracts = hubData.salesContracts || [];
+    const channelWan = channels.reduce((s, c) => s + (c.actualAmount || 0), 0);
     const signedWan =
-      visibleProjects
-        .filter((p) => p.projectStatus === '签约')
-        .reduce((s, p) => s + p.expectedAmount, 0) / 10000;
+      contracts.length > 0
+        ? contracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000 + channelWan
+        : visibleProjects
+            .filter((p) => p.projectStatus === '签约')
+            .reduce((s, p) => s + p.expectedAmount, 0) / 10000 + channelWan;
     const pct = targetWan > 0 ? Math.min(100, Math.round((signedWan / targetWan) * 100)) : 0;
-    return { targetWan, signedWan, pct };
-  }, [visibleSalesTargets, visibleProjects]);
+    const rawPct = targetWan > 0 ? Number(((signedWan / targetWan) * 100).toFixed(1)) : 0;
+    return { targetWan, signedWan, pct, rawPct };
+  }, [visibleSalesTargets, visibleProjects, hubData.salesContracts, channels]);
 
   const stageBarItems = useMemo(() => {
     const map = new Map<string, { count: number; amountWan: number }>();
@@ -139,30 +152,53 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
   }, [knowledgeItems, kbQuery]);
 
   const hrPct = Math.round((hrChecked.length / HR_CHECK_ITEMS.length) * 100);
+  const isDrawer = mode === 'drawer';
 
   return (
     <motion.aside
-      initial={{ width: 0, opacity: 0 }}
-      animate={{ width: 300, opacity: 1 }}
-      exit={{ width: 0, opacity: 0 }}
-      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-      className="hidden h-full shrink-0 flex-col overflow-hidden border-l border-[#E2E8F0] bg-[#FAFBFD] xl:flex"
+      initial={isDrawer ? { x: '100%' } : { width: 0, opacity: 0 }}
+      animate={isDrawer ? { x: 0 } : { width: 300, opacity: 1 }}
+      exit={isDrawer ? { x: '100%' } : { width: 0, opacity: 0 }}
+      transition={
+        isDrawer
+          ? { type: 'spring', stiffness: 430, damping: 38 }
+          : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+      }
+      className={
+        isDrawer
+          ? 'relative z-10 flex h-[100dvh] w-full max-w-[340px] shrink-0 flex-col overflow-hidden border-l border-[#DCE3EE] bg-[#FAFBFD] pt-[env(safe-area-inset-top)] shadow-[-14px_0_40px_rgba(15,23,42,0.16)]'
+          : 'hidden h-full shrink-0 flex-col overflow-hidden border-l border-[#E2E8F0] bg-[#FAFBFD] xl:flex'
+      }
     >
       {/* 顶部等高 50px 分段切换条 */}
-      <div className="flex h-[50px] shrink-0 items-center justify-between border-b border-[#E2E8F0] bg-white/88 px-3 backdrop-blur-md">
-        <SegmentedTabs
-          layoutId="ai-inspector-tab"
-          value={tab}
-          onChange={(v) => setTab(v as 'overview' | 'knowledge')}
-          options={[
-            { value: 'overview', label: remote && activeAgent.kind === 'department' && activeAgent.id !== 'agent-hr-admin' ? '常用提问' : '业务速览' },
-            {
-              value: 'knowledge',
-              label: '制度词条',
-              count: knowledgeItems.length,
-            },
-          ]}
-        />
+      <div className="flex h-[50px] shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] bg-white/88 px-3 backdrop-blur-md">
+        {activeAgent.kind === 'personal' && knowledgeItems.length === 0 ? (
+          <span className="text-xs font-bold text-slate-900">实时业务速览</span>
+        ) : (
+          <SegmentedTabs
+            layoutId={isDrawer ? 'ai-inspector-drawer-tab' : 'ai-inspector-tab'}
+            value={tab}
+            onChange={(v) => setTab(v as 'overview' | 'knowledge')}
+            options={[
+              { value: 'overview', label: remote && activeAgent.kind === 'department' && activeAgent.id !== 'agent-hr-admin' ? '常用提问' : '业务速览' },
+              {
+                value: 'knowledge',
+                label: '制度词条',
+                count: knowledgeItems.length,
+              },
+            ]}
+          />
+        )}
+        {isDrawer && onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭参考面板"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-[#F3F6FA] hover:text-slate-700"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       {/* 内容区：单层白卡 + 细分割线，拒绝过度套娃 */}
@@ -324,22 +360,21 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                       </button>
                     </div>
                     {!targetMetrics.targetWan ? <span className="text-xs text-slate-500">暂无年度目标</span> :
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3.5">
                       <RingGauge
                         value={targetMetrics.pct}
-                        size={54}
+                        size={56}
                         strokeWidth={5}
-                        color={targetMetrics.pct >= 80 ? '#0F8A5F' : '#2356D8'}
+                        label={`${Math.round(targetMetrics.rawPct)}%`}
+                        color={targetMetrics.rawPct >= 80 ? '#0F8A5F' : '#2356D8'}
                       />
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="text-[11.5px] font-bold tabular-nums text-slate-900">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="text-[12.5px] font-bold tabular-nums text-slate-900">
                           ¥{targetMetrics.signedWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
-                          <span className="font-normal text-slate-400">
-                            {' '}
-                            / ¥{targetMetrics.targetWan.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}万
-                          </span>
                         </div>
-                        <BulletBar value={targetMetrics.pct} target={100} height={7} />
+                        <div className="text-[11px] tabular-nums text-slate-400">
+                          年度目标 ¥{targetMetrics.targetWan.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}万
+                        </div>
                       </div>
                     </div>}
                   </div>
@@ -365,7 +400,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                             key={t.id}
                             type="button"
                             onClick={() => openTaskDetail(t)}
-                            className="group flex w-full items-start gap-2 py-2 text-left transition hover:text-[#2356D8]"
+                            className="group flex min-h-[42px] w-full items-start gap-2 py-2 text-left transition hover:text-[#2356D8]"
                           >
                             <FileCheck2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
                             <div className="min-w-0 flex-1">
@@ -378,6 +413,19 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                             </div>
                           </button>
                         ))}
+                        {todoCount != null && todoCount > 4 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose?.();
+                              navigate('/workflow-center/my-unfinished-workitem');
+                            }}
+                            className="mt-1 flex min-h-[34px] w-full items-center justify-center gap-1 pt-2 text-[11.5px] font-semibold text-[#2356D8] hover:underline"
+                          >
+                            <span>查看全部 {todoCount} 项待办</span>
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -624,12 +672,16 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
       </div>
 
       {/* 底部轻量知识来源提示 */}
-      <div className="flex shrink-0 items-center justify-between border-t border-[#E8EDF5] bg-white/80 px-3.5 py-2 text-[10.5px] text-slate-400">
+      <div className="flex shrink-0 items-center justify-between border-t border-[#E8EDF5] bg-white/80 px-3.5 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-[10.5px] text-slate-400">
         <span className="inline-flex items-center gap-1">
           <BookOpen className="h-3 w-3 text-[#2356D8]" />
           点击任意项即刻提问
         </span>
-        <span className="tabular-nums">{knowledgeItems.length} 条制度</span>
+        <span className="tabular-nums">
+          {activeAgent.kind === 'personal' && knowledgeItems.length === 0
+            ? '实时数据同步'
+            : `${knowledgeItems.length} 条制度`}
+        </span>
       </div>
     </motion.aside>
   );

@@ -5,6 +5,7 @@ import {
   BarChart3,
   CheckCircle2,
   Edit3,
+  Minus,
   Plus,
   ShieldCheck,
   Target,
@@ -32,6 +33,7 @@ import {
   SurfaceCard,
 } from '@/components/ui/StripeKit';
 import { TableEmptyState, TableFooter } from '@/components/ui/TableKit';
+import { useViewport } from '@/hooks/useViewport';
 import {
   COVERAGE_ALERT_THRESHOLD,
   computeSalesTargetSandbox,
@@ -90,6 +92,7 @@ export const SalesTargetBoardPage: React.FC = () => {
   } = useOAStore();
 
   const canManage = API_MODE !== 'remote' || hasPermission('kpi:manage');
+  const { isMobile } = useViewport();
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(currentYear);
   const [month, setMonth] = useState(() => new Date().getMonth() + 1);
@@ -224,22 +227,35 @@ export const SalesTargetBoardPage: React.FC = () => {
       }),
       legend: {
         bottom: 0,
-        itemGap: 18,
-        textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted },
+        type: isMobile ? 'scroll' : 'plain',
+        itemGap: isMobile ? 10 : 18,
+        textStyle: { fontSize: isMobile ? 10.5 : 11.5, color: OA_CHART_COLORS.muted },
       },
-      grid: { left: 12, right: 24, top: 32, bottom: 34, containLabel: true },
-      xAxis: { type: 'category', data: names, axisLine: { show: false } },
+      grid: isMobile
+        ? { left: 4, right: 6, top: 28, bottom: 38, containLabel: true }
+        : { left: 12, right: 24, top: 32, bottom: 34, containLabel: true },
+      xAxis: {
+        type: 'category',
+        data: names,
+        axisLine: { show: false },
+        axisLabel: {
+          interval: 0,
+          rotate: isMobile && names.length > 4 ? 24 : 0,
+          fontSize: isMobile ? 10.5 : 11.5,
+          color: OA_CHART_COLORS.muted,
+        },
+      },
       yAxis: [
         {
           type: 'value',
-          axisLabel: { formatter: '{value}万', fontSize: 11, color: OA_CHART_COLORS.muted },
+          axisLabel: { formatter: '{value}万', fontSize: isMobile ? 10 : 11, color: OA_CHART_COLORS.muted },
           splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
         },
         {
           type: 'value',
           min: 0,
           max: covAxisMax,
-          axisLabel: { formatter: '{value}x', fontSize: 10.5, color: OA_CHART_COLORS.muted },
+          axisLabel: { formatter: '{value}x', fontSize: isMobile ? 9.5 : 10.5, color: OA_CHART_COLORS.muted },
           splitLine: { show: false },
         },
       ],
@@ -305,7 +321,7 @@ export const SalesTargetBoardPage: React.FC = () => {
         },
       ],
     };
-  }, [enrichedRows]);
+  }, [enrichedRows, isMobile]);
 
   if (API_MODE === 'remote' && (fetchFailed || !remoteSandbox)) {
     return <PageShell>
@@ -355,49 +371,59 @@ export const SalesTargetBoardPage: React.FC = () => {
 
   return (
     <PageShell>
-      {/* 四联目标倒推沙盘：总目标 / 已签约 / 待冲刺缺口 / 必签商机缺口覆盖倍数 */}
-      <MetricBand cols={4}>
+      {/* 四联目标倒推沙盘：总目标 / 已签约 / 待冲刺缺口 / 必签缺口覆盖 */}
+      <MetricBand
+        cols={4}
+        className="max-sm:px-3 max-sm:py-2.5 [&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4"
+      >
         <MetricTile
           label={year + ' 年 ' + (period === 'MONTH' ? month + ' 月目标' : PERIOD_LABELS[period])}
-          value={`¥${summary.totalTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
-          unit="万 · 含新签与续费"
+          value={`¥${summary.totalTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
+          unit="万"
+          subLabel="含新签与续费目标"
           icon={<Target className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
+          className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
         />
         <MetricTile
           label="已签约实绩"
-          value={`¥${summary.totalSignedWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
-          unit={`万 · 达成 ${summary.achievePct.toFixed(1)}%`}
+          value={`¥${summary.totalSignedWan.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
+          unit="万"
+          subLabel={`目标达成 ${summary.achievePct.toFixed(1)}%`}
           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
           tone="emerald"
           progress={summary.achievePct}
+          className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
         />
         <MetricTile
           label="待冲刺缺口"
-          value={`¥${summary.totalGapWan.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
-          unit={summary.totalGapWan > 0 ? '万待补齐' : '已达成目标'}
+          value={`¥${summary.totalGapWan.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
+          unit="万"
+          subLabel={summary.totalGapWan > 0 ? '待补齐差额' : '已完成目标'}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone={summary.totalGapWan > 0 ? 'amber' : 'emerald'}
+          className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
         />
         <MetricTile
-          label="必签商机缺口覆盖倍数"
+          label="必签覆盖"
           value={
             summary.mustWinCoverage === null
               ? '已达标'
               : `${summary.mustWinCoverage.toFixed(2)}x`
           }
-          unit={
-            summary.mustWinCoverage === null
-              ? '缺口已清零'
-              : summary.isCoverageAlert
-              ? `低于 ${COVERAGE_ALERT_THRESHOLD}x 预警`
-              : `必签 ¥${fmtWan(summary.totalMustWinWan)}万`
+          badge={
+            summary.mustWinCoverage !== null && summary.isCoverageAlert
+              ? `低于 ${COVERAGE_ALERT_THRESHOLD}x`
+              : undefined
           }
+          badgeTone="rose"
           subLabel={
-            summary.alertOwnerCount > 0
-              ? `${summary.alertOwnerCount} 人覆盖低于 ${COVERAGE_ALERT_THRESHOLD}x · 在途 ¥${fmtWan(summary.totalPipelineWan)}万`
-              : `在途总商机 ¥${fmtWan(summary.totalPipelineWan)}万`
+            summary.mustWinCoverage === null
+              ? `在途总商机 ¥${fmtWan(summary.totalPipelineWan)}万`
+              : summary.alertOwnerCount > 0
+              ? `必签 ¥${fmtWan(summary.totalMustWinWan)}万 · ${summary.alertOwnerCount} 人预警`
+              : `必签 ¥${fmtWan(summary.totalMustWinWan)}万 · 在途 ¥${fmtWan(summary.totalPipelineWan)}万`
           }
           icon={
             summary.isCoverageAlert ? (
@@ -407,44 +433,69 @@ export const SalesTargetBoardPage: React.FC = () => {
             )
           }
           tone={summary.isCoverageAlert ? 'rose' : 'emerald'}
+          highlight={summary.isCoverageAlert}
+          className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
         />
       </MetricBand>
 
-      {/* 单行筛选与操作工具条 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        {API_MODE === 'remote' && (
-          <select aria-label="目标年度" className="oa-input h-8 w-auto py-1 text-xs"
-            value={year} onChange={(e) => setYear(Number(e.target.value))}>
-            {[currentYear + 1, currentYear, currentYear - 1].map(y => <option key={y} value={y}>{y} 年</option>)}
-          </select>
-        )}
-        <SegmentedTabs
-          layoutId="sales-target-period"
-          value={period}
-          onChange={(v) => setPeriod(v as SalesTargetPeriod)}
-          options={[
-            { value: 'YEAR', label: '全年' },
-            { value: 'Q1', label: API_MODE === 'remote' && !remoteRatios ? 'Q1' : `Q1 (${activeRatios.q1}%)` },
-            { value: 'Q2', label: API_MODE === 'remote' && !remoteRatios ? 'Q2' : `Q2 (${activeRatios.q2}%)` },
-            { value: 'Q3', label: API_MODE === 'remote' && !remoteRatios ? 'Q3' : `Q3 (${activeRatios.q3}%)` },
-            { value: 'Q4', label: API_MODE === 'remote' && !remoteRatios ? 'Q4' : `Q4 (${activeRatios.q4}%)` },
-            { value: 'MONTH', label: '月度' },
-          ]}
-        />
+      {/* 单行/移动双行筛选与操作工具条 */}
+      <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
+        <div className="flex min-w-0 items-center gap-2 overflow-x-auto no-scrollbar -mx-1 px-1">
+          {API_MODE === 'remote' && (
+            <select aria-label="目标年度" className="oa-input h-8 w-auto shrink-0 py-1 text-xs"
+              value={year} onChange={(e) => setYear(Number(e.target.value))}>
+              {[currentYear + 1, currentYear, currentYear - 1].map(y => <option key={y} value={y}>{y} 年</option>)}
+            </select>
+          )}
+          <SegmentedTabs
+            layoutId="sales-target-period"
+            value={period}
+            onChange={(v) => setPeriod(v as SalesTargetPeriod)}
+            className="shrink-0 flex-nowrap [&>button]:px-2 sm:[&>button]:px-2.5"
+            options={[
+              { value: 'YEAR', label: '全年' },
+              {
+                value: 'Q1',
+                label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q1' : `Q1 (${activeRatios.q1}%)`,
+              },
+              {
+                value: 'Q2',
+                label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q2' : `Q2 (${activeRatios.q2}%)`,
+              },
+              {
+                value: 'Q3',
+                label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q3' : `Q3 (${activeRatios.q3}%)`,
+              },
+              {
+                value: 'Q4',
+                label: isMobile || (API_MODE === 'remote' && !remoteRatios) ? 'Q4' : `Q4 (${activeRatios.q4}%)`,
+              },
+              { value: 'MONTH', label: '月度' },
+            ]}
+          />
 
-        {period === 'MONTH' && (
-          <select aria-label="目标月份" className="oa-input h-8 w-auto py-1 text-xs"
-            value={month} onChange={(e) => setMonth(Number(e.target.value))}>
-            {Array.from({ length: 12 }, (_, i) => (
-              <option key={i} value={i + 1}>{i + 1} 月</option>
-            ))}
-          </select>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
+          {period === 'MONTH' && (
+            <select aria-label="目标月份" className="oa-input h-8 w-auto shrink-0 py-1 text-xs"
+              value={month} onChange={(e) => setMonth(Number(e.target.value))}>
+              {Array.from({ length: 12 }, (_, i) => (
+                <option key={i} value={i + 1}>{i + 1} 月</option>
+              ))}
+            </select>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <SearchPillInput
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="搜索销售或部门"
+            widthClass="w-full md:w-44"
+            className="min-w-0 flex-1 md:flex-none"
+          />
           <select
+            aria-label="筛选部门"
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
-            className="oa-input h-8 w-auto py-1 text-xs"
+            className="oa-input h-8 max-w-[104px] w-auto shrink-0 py-1 text-xs sm:max-w-none"
           >
             {(departments.length ? departments : deptOptions).map((d) => (
               <option key={d} value={d}>
@@ -452,46 +503,176 @@ export const SalesTargetBoardPage: React.FC = () => {
               </option>
             ))}
           </select>
-          <SearchPillInput
-            value={keyword}
-            onChange={setKeyword}
-            placeholder="搜索销售、部门或品牌"
-            widthClass="w-44"
-          />
-          {canManage && <button type="button" onClick={openCreateModal} className="oa-btn-brand h-8 px-3.5 text-xs">
+          {canManage && <button type="button" onClick={openCreateModal} className="oa-btn-brand h-9 sm:h-8 shrink-0 whitespace-nowrap px-3 sm:px-3.5 text-xs">
             <Plus className="h-3.5 w-3.5" />
-            新增目标
+            <span>新增</span>
+            <span className="hidden sm:inline -ml-1">目标</span>
           </button>}
         </div>
       </FilterToolbar>
 
       {/* 目标、实绩与必签商机覆盖倍数对照图 */}
       {enrichedRows.length > 0 && (
-        <div className="px-4 pt-3 lg:px-6">
+        <div className="px-3 pt-3 sm:px-4 lg:px-6">
           <SurfaceCard
             title="个人目标 · 已签约 · 必签商机与 1.5x 覆盖线"
             icon={<BarChart3 className="h-3.5 w-3.5" />}
             tone="brand"
           >
-            <EChart option={targetCompareOption} height={224} />
+            <EChart option={targetCompareOption} height={isMobile ? 236 : 224} />
           </SurfaceCard>
         </div>
       )}
 
-      {/* 销售目标拆解与覆盖倍数主表 */}
-      <DataTableCard>
-        <div className="overflow-x-auto">
-          <table className="oa-table w-full min-w-[880px] text-xs">
+      {/* 销售目标拆解与覆盖倍数主表（手机端精工卡片流 / 平板优先列 / 桌面全列） */}
+      <DataTableCard className="max-sm:mx-3">
+        {/* 手机端商业卡片流 (<768px) */}
+        <div className="divide-y divide-[#EDF2F7] md:hidden">
+          {enrichedRows.length === 0 ? (
+            <div className="py-12 text-center text-xs text-slate-400">暂无匹配的销售目标记录</div>
+          ) : (
+            enrichedRows.map((row) => (
+              <div key={row.record.id} className="space-y-2.5 px-3.5 py-3.5">
+                {/* 顶行：头像姓名 + 部门 + 覆盖倍数徽标 + 拆解按钮 */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <AvatarChip name={row.record.owner} size="sm" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-[13px] font-bold text-slate-900">
+                          {row.record.owner}
+                        </span>
+                        {row.mustWinCoverage === null ? (
+                          <span className="shrink-0 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0F8A5F] ring-1 ring-emerald-200">
+                            达标
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ring-1 ring-inset ${
+                              row.isCoverageAlert
+                                ? 'bg-rose-50 text-[#DC2626] ring-rose-200'
+                                : 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+                            }`}
+                          >
+                            {row.isCoverageAlert && <AlertTriangle className="h-2.5 w-2.5" />}
+                            {row.mustWinCoverage.toFixed(2)}x
+                          </span>
+                        )}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-400">{row.record.dept}</div>
+                    </div>
+                  </div>
+                  {canManage && (
+                    <ActionPill
+                      className="min-h-[34px] shrink-0 whitespace-nowrap"
+                      onClick={() =>
+                        setEditing({
+                          ...row.record,
+                          brandTargets: row.record.brandTargets.map((b) => ({ ...b })),
+                        })
+                      }
+                    >
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <Edit3 className="h-3 w-3 shrink-0" />
+                        <span>拆解</span>
+                      </span>
+                    </ActionPill>
+                  )}
+                </div>
+
+                {/* 中区：三格核心数据微条（单层细分割线，零卡片套卡片） */}
+                <div className="grid grid-cols-3 gap-2 border-t border-[#EDF2F7] pt-2.5 tabular-nums">
+                  <div className="min-w-0">
+                    <div className="text-[10px] text-slate-400">本期目标</div>
+                    <div className="mt-0.5 truncate text-[12.5px] font-bold text-slate-900">
+                      ¥{fmtWan(row.totalTargetWan)}万
+                    </div>
+                    <div className="truncate text-[10px] text-slate-400">
+                      新 {fmtSubWan(row.productTargetWan)} / 续 {fmtSubWan(row.renewTargetWan)}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] text-slate-400">已签约</div>
+                    <div className="mt-0.5 truncate text-[12.5px] font-bold text-[#0F8A5F]">
+                      ¥{fmtWan(row.signedWan)}万
+                    </div>
+                    <div className="truncate text-[10px] text-slate-400">
+                      必签 ¥{fmtWan(row.mustWinWan)}万
+                    </div>
+                  </div>
+                  <div className="min-w-0 text-right">
+                    <div className="text-[10px] text-slate-400">待冲刺缺口</div>
+                    <div
+                      className={`mt-0.5 truncate text-[12.5px] font-bold ${
+                        row.gapWan > 0 ? 'text-[#D97706]' : 'text-[#0F8A5F]'
+                      }`}
+                    >
+                      {row.gapWan > 0 ? `-¥${fmtWan(row.gapWan)}万` : '已达标'}
+                    </div>
+                    <div className="truncate text-[10px] text-slate-400">
+                      在途 ¥{fmtWan(row.pipelineWan)}万
+                    </div>
+                  </div>
+                </div>
+
+                {/* 进度行 */}
+                <div className="flex items-center gap-2.5">
+                  <ProgressBar
+                    value={Math.min(100, row.achievePct)}
+                    showLabel={false}
+                    widthClass="flex-1"
+                    tone={row.achievePct >= 100 ? 'emerald' : row.achievePct >= 75 ? 'brand' : 'amber'}
+                  />
+                  <span className="shrink-0 text-xs font-bold tabular-nums text-slate-800">
+                    {row.achievePct.toFixed(1)}%
+                  </span>
+                </div>
+
+                {/* 品牌拆解微标 */}
+                {row.record.brandTargets.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {row.record.brandTargets.map((bt) => (
+                      <span
+                        key={bt.brand}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] tabular-nums ring-1 ring-inset ${
+                          bt.isStrategic
+                            ? 'bg-white font-semibold text-[#1D46B8] ring-[#C7D8FE]'
+                            : 'bg-[#F8FAFC] text-slate-600 ring-[#E2E8F0]'
+                        }`}
+                      >
+                        <VendorLogo brand={bt.brand} size="xs" />
+                        <span>{bt.brand}</span>
+                        <span className="font-mono">{fmtSubWan(bt.targetWan * periodFactor)}万</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+          {enrichedRows.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-[#F6F8FB] px-3.5 py-2.5 text-[11.5px] font-semibold tabular-nums text-slate-800">
+              <span>合计 {enrichedRows.length} 人 · 达成 {summary.achievePct.toFixed(1)}%</span>
+              <span className="text-[#0F8A5F]">
+                签约 ¥{fmtWan(summary.totalSignedWan)}万 / 目标 ¥{fmtWan(summary.totalTargetWan)}万
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* 平板与桌面端表格 (>=768px) */}
+        <div className="hidden overflow-x-auto md:block">
+          <table className="oa-table w-full lg:min-w-[720px] xl:min-w-[880px] text-xs">
             <thead>
               <tr>
-                <th className="whitespace-nowrap pl-4 pr-2 py-2.5">销售人员 / 部门</th>
-                <th className="whitespace-nowrap px-2.5 py-2.5 text-right">本期总目标</th>
-                <th className="whitespace-nowrap px-2.5 py-2.5 text-right">已签约</th>
-                <th className="whitespace-nowrap px-2.5 py-2.5 text-right">待冲刺缺口</th>
-                <th className="whitespace-nowrap px-2.5 py-2.5 text-right">必签 / 覆盖倍数</th>
-                <th className="whitespace-nowrap px-2.5 py-2.5">品牌目标拆解</th>
-                <th className="whitespace-nowrap px-2.5 py-2.5 text-right">达成率</th>
-                <th className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">操作</th>
+                <th className="whitespace-nowrap pl-3 pr-2 py-2.5 lg:pl-4">销售人员 / 部门</th>
+                <th className="whitespace-nowrap px-2 py-2.5 text-right lg:px-2.5">本期目标</th>
+                <th className="whitespace-nowrap px-2 py-2.5 text-right lg:px-2.5">已签约</th>
+                <th className="hidden whitespace-nowrap px-2.5 py-2.5 text-right lg:table-cell">待冲刺缺口</th>
+                <th className="whitespace-nowrap px-2 py-2.5 text-right lg:px-2.5">必签 / 覆盖</th>
+                <th className="hidden whitespace-nowrap px-2.5 py-2.5 xl:table-cell">品牌目标拆解</th>
+                <th className="whitespace-nowrap px-2 py-2.5 text-right lg:px-2.5">达成率</th>
+                <th className="whitespace-nowrap pl-1.5 pr-3 py-2.5 text-right lg:pl-2 lg:pr-4">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -500,26 +681,29 @@ export const SalesTargetBoardPage: React.FC = () => {
               ) : (
                 enrichedRows.map((row) => (
                   <tr key={row.record.id} className="oa-row">
-                    <td className="whitespace-nowrap pl-4 pr-2 py-3">
+                    <td className="whitespace-nowrap pl-3 pr-2 py-3 lg:pl-4">
                       <AvatarChip name={row.record.owner} showName size="sm" />
-                      <div className="mt-0.5 text-[10.5px] text-slate-400">{row.record.dept}</div>
+                      <div className="mt-0.5 max-w-[116px] truncate text-[10.5px] text-slate-400 lg:max-w-none">{row.record.dept}</div>
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-3 text-right font-bold tabular-nums text-slate-900">
+                    <td className="whitespace-nowrap px-2 py-3 text-right font-bold tabular-nums text-slate-900 lg:px-2.5">
                       ¥{fmtWan(row.totalTargetWan)}万
                       <div className="text-[10px] font-normal text-slate-400">
-                        新签 {fmtSubWan(row.productTargetWan)} / 续费 {fmtSubWan(row.renewTargetWan)}
+                        新 {fmtSubWan(row.productTargetWan)} / 续 {fmtSubWan(row.renewTargetWan)}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-3 text-right font-bold tabular-nums text-[#0F8A5F]">
-                      ¥{fmtWan(row.signedWan)}万
+                    <td className="whitespace-nowrap px-2 py-3 text-right font-bold tabular-nums text-[#0F8A5F] lg:px-2.5">
+                      <div>¥{fmtWan(row.signedWan)}万</div>
+                      <div className={`mt-0.5 text-[10px] font-medium lg:hidden ${row.gapWan > 0 ? 'text-[#D97706]' : 'text-slate-400'}`}>
+                        {row.gapWan > 0 ? `缺 ¥${fmtWan(row.gapWan)}万` : '已达标'}
+                      </div>
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-3 text-right font-bold tabular-nums">
+                    <td className="hidden whitespace-nowrap px-2.5 py-3 text-right font-bold tabular-nums lg:table-cell">
                       <span className={row.gapWan > 0 ? 'text-[#D97706]' : 'text-[#0F8A5F]'}>
                         {row.gapWan > 0 ? `-¥${fmtWan(row.gapWan)}万` : '已达标'}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-3 text-right tabular-nums">
-                      <div className="flex items-center justify-end gap-1.5">
+                    <td className="whitespace-nowrap px-2 py-3 text-right tabular-nums lg:px-2.5">
+                      <div className="flex items-center justify-end gap-1">
                         <span className="font-semibold text-slate-800">
                           ¥{fmtWan(row.mustWinWan)}万
                         </span>
@@ -544,7 +728,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                         在途 ¥{fmtWan(row.pipelineWan)}万
                       </div>
                     </td>
-                    <td className="px-2.5 py-3">
+                    <td className="hidden px-2.5 py-3 xl:table-cell">
                       <div className="flex flex-wrap gap-1">
                         {row.record.brandTargets.map((bt) => (
                           <span
@@ -564,21 +748,22 @@ export const SalesTargetBoardPage: React.FC = () => {
                         ))}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-3 text-right">
-                      <div className="inline-flex items-center justify-end gap-2">
+                    <td className="whitespace-nowrap px-2 py-3 text-right lg:px-2.5">
+                      <div className="inline-flex items-center justify-end gap-1.5 lg:gap-2">
                         <ProgressBar
                           value={Math.min(100, row.achievePct)}
                           showLabel={false}
-                          widthClass="w-12"
+                          widthClass="w-8 lg:w-12"
                           tone={row.achievePct >= 100 ? 'emerald' : row.achievePct >= 75 ? 'brand' : 'amber'}
                         />
-                        <span className="w-11 text-right font-semibold tabular-nums text-slate-700">
+                        <span className="w-10 text-right font-semibold tabular-nums text-slate-700 lg:w-11">
                           {row.achievePct.toFixed(1)}%
                         </span>
                       </div>
                     </td>
-                    <td className="whitespace-nowrap pl-2 pr-4 py-3 text-right">
+                    <td className="whitespace-nowrap pl-1.5 pr-3 py-3 text-right lg:pl-2 lg:pr-4">
                       {canManage && <ActionPill
+                        className="whitespace-nowrap"
                         onClick={() =>
                           setEditing({
                             ...row.record,
@@ -586,8 +771,10 @@ export const SalesTargetBoardPage: React.FC = () => {
                           })
                         }
                       >
-                        <Edit3 className="h-3 w-3" />
-                        拆解
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                          <Edit3 className="h-3 w-3 shrink-0" />
+                          <span>拆解</span>
+                        </span>
                       </ActionPill>}
                     </td>
                   </tr>
@@ -597,17 +784,17 @@ export const SalesTargetBoardPage: React.FC = () => {
             {enrichedRows.length > 0 && (
               <tfoot>
                 <tr className="border-t border-[#DCE3EE] bg-[#F6F8FB] font-bold text-slate-900">
-                  <td className="pl-4 pr-2 py-2.5">合计（{enrichedRows.length} 人）</td>
-                  <td className="px-2.5 py-2.5 text-right tabular-nums">
+                  <td className="pl-3 pr-2 py-2.5 lg:pl-4">合计（{enrichedRows.length} 人）</td>
+                  <td className="px-2 py-2.5 text-right tabular-nums lg:px-2.5">
                     ¥{fmtWan(summary.totalTargetWan)}万
                   </td>
-                  <td className="px-2.5 py-2.5 text-right tabular-nums text-[#0F8A5F]">
+                  <td className="px-2 py-2.5 text-right tabular-nums text-[#0F8A5F] lg:px-2.5">
                     ¥{fmtWan(summary.totalSignedWan)}万
                   </td>
-                  <td className="px-2.5 py-2.5 text-right tabular-nums text-[#D97706]">
+                  <td className="hidden px-2.5 py-2.5 text-right tabular-nums text-[#D97706] lg:table-cell">
                     {summary.totalGapWan > 0 ? `-¥${fmtWan(summary.totalGapWan)}万` : '已达标'}
                   </td>
-                  <td className="px-2.5 py-2.5 text-right tabular-nums">
+                  <td className="px-2 py-2.5 text-right tabular-nums lg:px-2.5">
                     <span className={summary.isCoverageAlert ? 'text-[#DC2626]' : 'text-[#0F8A5F]'}>
                       ¥{fmtWan(summary.totalMustWinWan)}万 ·{' '}
                       {summary.mustWinCoverage === null
@@ -615,13 +802,13 @@ export const SalesTargetBoardPage: React.FC = () => {
                         : `${summary.mustWinCoverage.toFixed(2)}x`}
                     </span>
                   </td>
-                  <td className="px-2.5 py-2.5 text-slate-400 font-normal">
+                  <td className="hidden px-2.5 py-2.5 text-slate-400 font-normal xl:table-cell">
                     在途总商机 ¥{fmtWan(summary.totalPipelineWan)}万
                   </td>
-                  <td className="px-2.5 py-2.5 text-right tabular-nums text-[#2356D8]">
+                  <td className="px-2 py-2.5 text-right tabular-nums text-[#2356D8] lg:px-2.5">
                     {summary.achievePct.toFixed(1)}%
                   </td>
-                  <td className="pl-2 pr-4 py-2.5" />
+                  <td className="pl-1.5 pr-3 py-2.5 lg:pl-2 lg:pr-4" />
                 </tr>
               </tfoot>
             )}
@@ -650,13 +837,13 @@ export const SalesTargetBoardPage: React.FC = () => {
       >
         {editing && (
           <div className="space-y-4 text-xs">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block font-medium text-slate-700">销售姓名</label>
                 <input
                   value={editing.owner} readOnly={Boolean(editing.ownerId)}
                   onChange={(e) => setEditing({ ...editing, owner: e.target.value })}
-                  className="oa-input"
+                  className="oa-input h-9 sm:h-8"
                   placeholder="请输入姓名"
                 />
               </div>
@@ -667,36 +854,80 @@ export const SalesTargetBoardPage: React.FC = () => {
                   readOnly={API_MODE === 'remote'}
                   onChange={(e) => setEditing({ ...editing, dept: e.target.value })}
                   placeholder="按销售人员所属部门确定"
-                  className="oa-input"
+                  className="oa-input h-9 sm:h-8"
                 />
               </div>
               <div>
                 <label className="mb-1 block font-medium text-slate-700">年度新签目标（万）</label>
-                <input
-                  type="number"
-                  min={0} step={0.000001}
-                  value={editing.productTargetWan}
-                  onChange={(e) =>
-                    setEditing({ ...editing, productTargetWan: Math.max(0, Number(e.target.value) || 0) })
-                  }
-                  className="oa-input text-right tabular-nums"
-                />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="减少年度新签目标"
+                    onClick={() =>
+                      setEditing({ ...editing, productTargetWan: Math.max(0, editing.productTargetWan - 50) })
+                    }
+                    className="oa-btn-ghost flex h-9 w-9 shrink-0 items-center justify-center !p-0 sm:hidden"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <input
+                    type="number"
+                    min={0} step={0.000001}
+                    value={editing.productTargetWan}
+                    onChange={(e) =>
+                      setEditing({ ...editing, productTargetWan: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                    className="oa-input h-9 flex-1 text-right tabular-nums sm:h-8"
+                  />
+                  <button
+                    type="button"
+                    aria-label="增加年度新签目标"
+                    onClick={() =>
+                      setEditing({ ...editing, productTargetWan: editing.productTargetWan + 50 })
+                    }
+                    className="oa-btn-ghost flex h-9 w-9 shrink-0 items-center justify-center !p-0 sm:hidden"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="mb-1 block font-medium text-slate-700">年度续费目标（万）</label>
-                <input
-                  type="number"
-                  min={0} step={0.000001}
-                  value={editing.renewTargetWan}
-                  onChange={(e) =>
-                    setEditing({ ...editing, renewTargetWan: Math.max(0, Number(e.target.value) || 0) })
-                  }
-                  className="oa-input text-right tabular-nums"
-                />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="减少年度续费目标"
+                    onClick={() =>
+                      setEditing({ ...editing, renewTargetWan: Math.max(0, editing.renewTargetWan - 20) })
+                    }
+                    className="oa-btn-ghost flex h-9 w-9 shrink-0 items-center justify-center !p-0 sm:hidden"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <input
+                    type="number"
+                    min={0} step={0.000001}
+                    value={editing.renewTargetWan}
+                    onChange={(e) =>
+                      setEditing({ ...editing, renewTargetWan: Math.max(0, Number(e.target.value) || 0) })
+                    }
+                    className="oa-input h-9 flex-1 text-right tabular-nums sm:h-8"
+                  />
+                  <button
+                    type="button"
+                    aria-label="增加年度续费目标"
+                    onClick={() =>
+                      setEditing({ ...editing, renewTargetWan: editing.renewTargetWan + 20 })
+                    }
+                    className="oa-btn-ghost flex h-9 w-9 shrink-0 items-center justify-center !p-0 sm:hidden"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 sm:p-3.5">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-800">
                 <span>品牌目标拆解（万元）</span>
                 <span className="font-mono tabular-nums text-[#2356D8]">
@@ -707,11 +938,11 @@ export const SalesTargetBoardPage: React.FC = () => {
                   万
                 </span>
               </div>
-              <div className="space-y-2">
+              <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#E2E8F0] bg-white">
                 {editing.brandTargets.map((bt, idx) => (
                   <div
                     key={`${bt.brand}-${idx}`}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-[#E2E8F0]"
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:flex-nowrap sm:py-2"
                   >
                     <div className="flex items-center gap-2.5">
                       <VendorLogo brand={bt.brand} size="xs" showName />
@@ -741,7 +972,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                           };
                           setEditing({ ...editing, brandTargets: next });
                         }}
-                        className="oa-input h-7 w-24 py-0 text-right tabular-nums"
+                        className="oa-input h-8 w-24 py-0 text-right tabular-nums sm:h-7"
                       />
                       <button
                         type="button"
@@ -751,7 +982,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                             brandTargets: editing.brandTargets.filter((_, i) => i !== idx),
                           })
                         }
-                        className="rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
+                        className="min-h-[32px] rounded px-2 py-0.5 text-[11px] text-slate-400 hover:bg-rose-50 hover:text-[#DC2626] sm:min-h-0 sm:px-1.5"
                       >
                         移除
                       </button>
@@ -763,7 +994,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                 <select
                   value={newBrandName}
                   onChange={(e) => setNewBrandName(e.target.value)}
-                  className="oa-input h-7 flex-1 py-0 text-xs"
+                  className="oa-input h-9 flex-1 py-0 text-xs sm:h-7"
                 >
                   {BRAND_CHOICES.map((b) => (
                     <option key={b} value={b}>
@@ -786,7 +1017,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                       ],
                     });
                   }}
-                  className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                  className="oa-btn-ghost h-9 shrink-0 px-3 text-[11px] sm:h-7 sm:px-2.5"
                 >
                   + 添加品牌
                 </button>

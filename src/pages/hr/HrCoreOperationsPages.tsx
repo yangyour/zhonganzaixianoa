@@ -42,6 +42,11 @@ import {
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import {
+  DuoExportDocIcon,
+  DuoPaperJetIcon,
+  DuoPlusStarIcon,
+} from '@/components/common/ArtisanIcons';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { Employee360Drawer } from '@/components/hr/Employee360Drawer';
 import {
@@ -53,11 +58,26 @@ import {
 } from '@/components/hr/HrAiCopilotDrawers';
 import { DeptPayrollStackedChart } from '@/components/hr/HrAdvancedCharts';
 import {
+  HR_DRAWER_BODY_CLS,
+  HR_HSCROLL_TABS_CLS,
+  HR_METRIC_BAND_4_CLS,
+  HR_PILL_INLINE_CLS,
+  HrCardMetricStrip,
+  HrCollapsiblePanel,
+  HrFilterToggleButton,
+  HrHScrollFade,
+  HrMobileAnalyticsToggle,
+  HrMobileCard,
+  HrMobileEmptyCard,
+  HrMobilePager,
+} from '@/components/hr/HrMobileKit';
+import {
   OrgArchiveTreeView,
   RecruitmentKanbanBoard,
   VendorCertMatrixView,
 } from '@/components/hr/HrVisualMatrices';
 import { RecruitStageTrack, TrackLevelChip } from '@/components/hr/HrVizWidgets';
+import { useViewport } from '@/hooks/useViewport';
 import { BenchmarkRankChart } from '@/components/ui/BenchmarkRankChart';
 import {
   BulletBar,
@@ -139,6 +159,7 @@ const VENDOR_CERT_CHOICES = ['华为', '深信服', 'IP-guard', '腾讯云', '�
  * 1. 组织人事系统 —— 员工全周期档案（入职至离职留底 · 简历 · 证书 · 历年薪绩荣誉）
  * ========================================================================== */
 export const EmployeeArchivePage: React.FC = () => {
+  const { isMobile } = useViewport();
   const { user, pushToast, hasPermission } = useOAStore();
   const {
     employees,
@@ -158,6 +179,7 @@ export const EmployeeArchivePage: React.FC = () => {
   const [empViewMode, setEmpViewMode] = useState<'table' | 'org' | 'certs'>('table');
   const [trackFilter, setTrackFilter] = useState<string>('全部序列');
   const [keyword, setKeyword] = useState('');
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density, setDensity] = useState<TableDensity>('comfortable');
   const [page, setPage] = useState(1);
@@ -337,9 +359,156 @@ export const EmployeeArchivePage: React.FC = () => {
     }
   };
 
+  const mobileEmpActiveFilters = (trackFilter !== '全部序列' ? 1 : 0);
+
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
+      {/* 手机端黄金双行工具条 (<768px) */}
+      <FilterToolbar className="md:hidden !px-3 !py-2.5">
+        <div className="flex items-center gap-2">
+          <SearchPillInput
+            value={keyword}
+            onChange={(v) => {
+              setKeyword(v);
+              setPage(1);
+            }}
+            placeholder="搜索姓名、工号、认证"
+            widthClass="w-full"
+            className="min-w-0 flex-1"
+          />
+          <HrFilterToggleButton
+            open={mobileFilterOpen}
+            onClick={() => setMobileFilterOpen((v) => !v)}
+            activeCount={mobileEmpActiveFilters}
+            alertDot={inspectAlertCount > 0}
+          />
+          <button
+            type="button"
+            onClick={() => setNewOpen(true)}
+            className="oa-btn-create h-9 shrink-0 whitespace-nowrap text-xs"
+          >
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
+            建档
+          </button>
+        </div>
+
+        <HrCollapsiblePanel open={mobileFilterOpen}>
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2">
+              <select
+                value={trackFilter}
+                onChange={(e) => {
+                  setTrackFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="按岗位序列筛选"
+                className="h-9 flex-1 rounded-lg border border-[#D8E0EB] bg-[#F8FAFC] px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-[#2356D8] focus:bg-white"
+              >
+                <option value="全部序列">全部岗位序列</option>
+                {TRACK_OPTIONS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileFilterOpen(false);
+                  setInspectOpen(true);
+                }}
+                className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs"
+              >
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                <span>资质巡检</span>
+                {inspectAlertCount > 0 && (
+                  <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-[#B45309] tabular-nums">
+                    {inspectAlertCount}
+                  </span>
+                )}
+              </button>
+              {hasPermission('data:export') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportSafeCsv(
+                      '员工全周期档案名册',
+                      ['工号', '姓名', '部门', '岗位序列', '职位', '职级', '学历', '院校', '工作年限', '入职日期', '绩效等级', '综合能力分', '状态'],
+                      filtered.map((e) => [
+                        e.empCode,
+                        e.name,
+                        e.dept,
+                        e.track,
+                        e.title,
+                        e.level,
+                        e.education,
+                        e.school,
+                        e.workYears,
+                        e.joinDate,
+                        e.currentPerfGrade,
+                        getLiveOaMetrics(e).competencyComposite,
+                        e.status,
+                      ])
+                    );
+                    pushToast(`已导出 ${filtered.length} 份员工档案名册（CSV）`, 'success');
+                  }}
+                  className="oa-btn-export h-9 shrink-0 px-2.5 text-xs"
+                >
+                  <DuoExportDocIcon className="h-3.5 w-3.5 shrink-0" />
+                  导出
+                </button>
+              )}
+            </div>
+            <SegmentedTabs
+              layoutId="hr-emp-view-mode-mobile"
+              value={empViewMode}
+              onChange={(v) => setEmpViewMode(v as typeof empViewMode)}
+              className={`w-full ${HR_HSCROLL_TABS_CLS}`}
+              options={[
+                { value: 'table', label: '员工名册' },
+                { value: 'org', label: '组织架构树' },
+                { value: 'certs', label: '原厂资质矩阵' },
+              ]}
+            />
+          </div>
+        </HrCollapsiblePanel>
+
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <HrHScrollFade className="min-w-0 flex-1">
+            <SegmentedTabs
+              layoutId="hr-emp-status-tabs-mobile"
+              value={statusFilter}
+              onChange={(v) => {
+                setStatusFilter(v as typeof statusFilter);
+                setPage(1);
+              }}
+              className={`w-full ${HR_HSCROLL_TABS_CLS}`}
+              options={[
+                { value: 'all', label: '全部', count: employees.length },
+                { value: 'active', label: '在职', count: employees.filter((e) => e.status === '在职').length },
+                { value: 'probation', label: '试用', count: employees.filter((e) => e.status === '试用期').length },
+                { value: 'resigned', label: '离职', count: stats.resigned },
+              ]}
+            />
+          </HrHScrollFade>
+          <button
+            type="button"
+            onClick={() =>
+              setEmpViewMode((prev) =>
+                prev === 'table' ? 'org' : prev === 'org' ? 'certs' : 'table'
+              )
+            }
+            className="inline-flex h-8 shrink-0 items-center rounded-lg border border-[#D2DCE9] bg-[#F8FAFC] px-2 text-[11px] font-semibold text-[#1D46B8]"
+          >
+            {empViewMode === 'table' ? '名册' : empViewMode === 'org' ? '组织树' : '资质'}
+          </button>
+        </div>
+      </FilterToolbar>
+
+      {/* 平板与桌面单行工具条 (>=768px) */}
+      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2 md:flex">
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedTabs
             layoutId="hr-emp-status-tabs"
@@ -376,11 +545,11 @@ export const EmployeeArchivePage: React.FC = () => {
               setKeyword(v);
               setPage(1);
             }}
-            placeholder="搜索姓名、工号、认证"
-            widthClass="w-52"
+            placeholder="搜索姓名、工号"
+            widthClass="w-40 xl:w-52"
           />
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <SegmentedTabs
             layoutId="hr-emp-view-mode"
             value={empViewMode}
@@ -429,30 +598,35 @@ export const EmployeeArchivePage: React.FC = () => {
                 );
                 pushToast(`已导出 ${filtered.length} 份员工档案名册（CSV）`, 'success');
               }}
-              className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+              className="oa-btn-export h-8 whitespace-nowrap px-2.5 text-xs"
             >
-              <Download className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              <DuoExportDocIcon className="h-3.5 w-3.5 shrink-0" />
               导出
             </button>
           )}
           <button
             type="button"
             onClick={() => setNewOpen(true)}
-            className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
+            className="oa-btn-create h-8 whitespace-nowrap text-xs"
           >
-            <UserPlus className="h-3.5 w-3.5 shrink-0" />
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
             入职建档
           </button>
         </div>
       </FilterToolbar>
 
-      <MetricBand cols={4}>
+      <MetricBand
+        cols={4}
+        className={`${HR_METRIC_BAND_4_CLS} ${empViewMode === 'table' ? '' : 'hidden md:block'}`}
+      >
         <MetricTile
-          label="在岗员工人数"
+          label="在岗员工"
           value={stats.onJobCount}
           unit="人"
-          trend={`试用 ${employees.filter((e) => e.status === '试用期').length} 人`}
-          sparkline={[7, 8, 8, 9, 9, stats.onJobCount]}
+          badge={`试用 ${employees.filter((e) => e.status === '试用期').length} 人`}
+          subLabel={`正式 ${stats.onJobCount - employees.filter((e) => e.status === '试用期').length} 人`}
           icon={<UsersRound className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -470,7 +644,6 @@ export const EmployeeArchivePage: React.FC = () => {
           label="本年荣誉表彰"
           value={stats.honorsThisYear}
           unit="项"
-          sparkline={[4, 6, 7, 8, stats.honorsThisYear]}
           subLabel={`在岗绩效均分 ${stats.avgPerf} 分`}
           icon={<Award className="h-3.5 w-3.5" />}
           tone="amber"
@@ -486,7 +659,11 @@ export const EmployeeArchivePage: React.FC = () => {
       </MetricBand>
 
       {/* 组织序列分布细带 */}
-      <div className="mx-4 rounded-xl border border-[#E2E8F0] bg-white px-5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:mx-6">
+      <div
+        className={`mx-3 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:mx-4 sm:px-5 sm:py-3 lg:mx-6 ${
+          empViewMode === 'table' ? '' : 'hidden md:block'
+        }`}
+      >
         <CategoryBar segments={trackSegments} unit="人" />
       </div>
 
@@ -499,9 +676,122 @@ export const EmployeeArchivePage: React.FC = () => {
       ) : empViewMode === 'certs' ? (
         <VendorCertMatrixView employees={filtered} onOpenEmployee={openEmployee360} />
       ) : (
-      <DataTableCard>
+      <>
+      {/* 手机端员工档案商业卡片流 (<768px) */}
+      <div className="space-y-2.5 px-3 pb-4 md:hidden">
+        {pagedRows.length === 0 ? (
+          <HrMobileEmptyCard
+            title="未找到匹配的员工档案"
+            onReset={() => {
+              setStatusFilter('all');
+              setTrackFilter('全部序列');
+              setKeyword('');
+            }}
+          />
+        ) : (
+          pagedRows.map((emp) => {
+            const latestRec = [...emp.annualRecords].sort((a, b) => b.year - a.year)[0];
+            const vendorCerts = emp.certificates.filter((c) => c.vendor && isKnownVendor(c.vendor));
+            const live = getLiveOaMetrics(emp);
+            const showSalary = canViewSalaryOf(emp);
+
+            return (
+              <HrMobileCard
+                key={emp.id}
+                onClick={() => openEmployee360(emp.id)}
+                dimmed={emp.status === '已离职'}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <AvatarChip name={emp.name} size="md" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-[13.5px] font-bold text-slate-900">{emp.name}</span>
+                        <CodeChip
+                          value={emp.empCode}
+                          onCopied={(v) => pushToast(`已复制工号 ${v}`, 'info')}
+                        />
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                        {emp.title} · {emp.dept.replace(/（.*?）/g, '')}
+                      </div>
+                    </div>
+                  </div>
+                  <StatusBadge value={emp.status} />
+                </div>
+
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <TrackLevelChip track={emp.track} level={emp.level} compact />
+                  {vendorCerts.slice(0, 2).map((vc) => (
+                    <VendorLogo key={vc.id} brand={vc.vendor!} size="xs" variant="pill" />
+                  ))}
+                  {vendorCerts.length > 2 && (
+                    <span className="rounded-full bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 tabular-nums">
+                      +{vendorCerts.length - 2}
+                    </span>
+                  )}
+                </div>
+
+                <HrCardMetricStrip
+                  className="mt-2.5"
+                  items={[
+                    {
+                      label: '绩效 / 调薪',
+                      value: emp.hasPerformance === false ? '待核定' : `${emp.currentPerfGrade} · ${emp.currentPerfScore.toFixed(1)}`,
+                      sub:
+                        showSalary && latestRec && latestRec.raisePercent > 0
+                          ? `调薪 +${latestRec.raisePercent}%`
+                          : latestRec?.honors[0] || undefined,
+                    },
+                    {
+                      label: '能力与贡献',
+                      value: `${live.competencyComposite} 分`,
+                      sub: live.contributionPoints > 0 ? `贡献 +${live.contributionPoints}` : undefined,
+                    },
+                    {
+                      label: '学历 / 司龄',
+                      value: `${emp.education} · ${emp.workYears}年`,
+                      sub: emp.school,
+                    },
+                  ]}
+                />
+
+                <div
+                  className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    入职 {emp.joinDate}
+                  </span>
+                  <ActionPill
+                    className={`!h-9 !px-3.5 ${HR_PILL_INLINE_CLS}`}
+                    onClick={() => openEmployee360(emp.id)}
+                  >
+                    360° 档案
+                  </ActionPill>
+                </div>
+              </HrMobileCard>
+            );
+          })
+        )}
+
+        <HrMobilePager
+          total={employees.length}
+          filteredTotal={filtered.length}
+          page={safePage}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          summaryMetrics={[
+            { label: '绩效均分', value: `${stats.avgPerf} 分`, tone: 'brand' },
+            { label: '持证率', value: `${stats.certCoverPct}%`, tone: 'emerald' },
+          ]}
+        />
+      </div>
+
+      {/* 平板优先级列分层 + 桌面完整表 (>=768px) */}
+      <DataTableCard className="hidden md:block">
         <div className="overflow-x-auto">
-          <table className="oa-table w-full min-w-[960px] text-xs">
+          <table className="oa-table w-full text-xs xl:min-w-[960px]">
             <thead>
               <tr>
                 <SortableTh
@@ -517,9 +807,9 @@ export const EmployeeArchivePage: React.FC = () => {
                   sortKey="workYears"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-2"
+                  className="hidden px-2 xl:table-cell"
                 />
-                <th className="whitespace-nowrap px-2 py-2.5">原厂与专业认证</th>
+                <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">原厂与专业认证</th>
                 <SortableTh
                   label="绩效 / 调薪"
                   sortKey="perf"
@@ -532,7 +822,7 @@ export const EmployeeArchivePage: React.FC = () => {
                   sortKey="competency"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-2"
+                  className="hidden px-2 lg:table-cell"
                 />
                 <th className="whitespace-nowrap px-2 py-2.5">状态</th>
                 <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right">操作</th>
@@ -578,7 +868,7 @@ export const EmployeeArchivePage: React.FC = () => {
                         emp.status === '已离职' ? 'opacity-75' : ''
                       }`}
                     >
-                      <td className={`min-w-[152px] whitespace-nowrap pl-4 pr-2 ${cellPy}`}>
+                      <td className={`min-w-[140px] whitespace-nowrap pl-4 pr-2 ${cellPy}`}>
                         <div className="flex items-center gap-2">
                           <AvatarChip name={emp.name} size="sm" />
                           <div className="min-w-0">
@@ -595,18 +885,18 @@ export const EmployeeArchivePage: React.FC = () => {
                           </div>
                         </div>
                       </td>
-                      <td className={`max-w-[176px] px-2 ${cellPy}`}>
+                      <td className={`max-w-[148px] px-2 xl:max-w-[176px] ${cellPy}`}>
                         <div className="truncate font-semibold text-slate-800" title={emp.title}>
                           {emp.title}
                         </div>
                         <div className="mt-1 flex items-center gap-1.5">
-                          <span className="max-w-[104px] truncate text-[11px] text-slate-400" title={emp.dept}>
+                          <span className="max-w-[84px] truncate text-[11px] text-slate-400 xl:max-w-[104px]" title={emp.dept}>
                             {emp.dept}
                           </span>
                           <TrackLevelChip track={emp.track} level={emp.level} compact />
                         </div>
                       </td>
-                      <td className={`max-w-[144px] px-2 ${cellPy}`}>
+                      <td className={`hidden max-w-[144px] px-2 xl:table-cell ${cellPy}`}>
                         <div className="truncate font-medium text-slate-800" title={`${emp.education} · ${emp.school}`}>
                           {emp.education} · {emp.school}
                         </div>
@@ -614,7 +904,7 @@ export const EmployeeArchivePage: React.FC = () => {
                           {emp.major} · {emp.workYears}年
                         </div>
                       </td>
-                      <td className={`max-w-[148px] px-2 ${cellPy}`}>
+                      <td className={`hidden max-w-[148px] px-2 xl:table-cell ${cellPy}`}>
                         <div className="flex flex-wrap items-center gap-1">
                           {vendorCerts.slice(0, 2).map((vc) => (
                             <VendorLogo key={vc.id} brand={vc.vendor!} size="xs" variant="pill" />
@@ -660,20 +950,22 @@ export const EmployeeArchivePage: React.FC = () => {
                                 )}
                               </div>
                               {showSalary && (
-                                <Sparkline
-                                  data={salaryPoints}
-                                  color={latestRec?.raisePercent ? '#0F8A5F' : '#94A3B8'}
-                                  width={38}
-                                  height={18}
-                                  showEndDot={false}
-                                />
+                                <span className="hidden xl:inline-flex">
+                                  <Sparkline
+                                    data={salaryPoints}
+                                    color={latestRec?.raisePercent ? '#0F8A5F' : '#94A3B8'}
+                                    width={38}
+                                    height={18}
+                                    showEndDot={false}
+                                  />
+                                </span>
                               )}
                             </div>
                           );
                         })()}
                       </td>
-                      <td className={`px-2 ${cellPy}`}>
-                        <div className="w-24 space-y-1">
+                      <td className={`hidden px-2 lg:table-cell ${cellPy}`}>
+                        <div className="w-20 space-y-1 xl:w-24">
                           <div className="flex items-center justify-between text-[11px] tabular-nums">
                             <span className="font-bold text-slate-900">{live.competencyComposite}分</span>
                             {live.contributionPoints > 0 && (
@@ -700,7 +992,7 @@ export const EmployeeArchivePage: React.FC = () => {
                           openEmployee360(emp.id);
                         }}
                       >
-                        <ActionPill>360° 档案</ActionPill>
+                        <ActionPill className={HR_PILL_INLINE_CLS}>360° 档案</ActionPill>
                       </td>
                     </tr>
                   );
@@ -725,6 +1017,7 @@ export const EmployeeArchivePage: React.FC = () => {
           ]}
         />
       </DataTableCard>
+      </>
       )}
 
       <Drawer
@@ -739,20 +1032,22 @@ export const EmployeeArchivePage: React.FC = () => {
         }
         tone="brand"
         widthClass="max-w-2xl"
+        allowFullscreen={!isMobile}
+        bodyClassName={HR_DRAWER_BODY_CLS}
         footer={
-          <div className="flex w-full items-center justify-between gap-3">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2.5">
             <span className="text-xs text-slate-500 tabular-nums">
-              预计月综合包 ¥{Math.round(fSalary * 1.3).toLocaleString()}（含 30% 绩效目标）
+              预计月综合包 ¥{Math.round(fSalary * 1.3).toLocaleString()}（含 30% 绩效）
             </span>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={() => setNewOpen(false)} className="oa-btn-ghost text-xs">
+            <div className="ml-auto flex items-center gap-2">
+              <button type="button" onClick={() => setNewOpen(false)} className="oa-btn-ghost h-9 text-xs sm:h-8">
                 取消
               </button>
               <button
                 type="button"
                 disabled={creatingEmp || !fName.trim() || !fTitle.trim()}
                 onClick={handleCreate}
-                className="oa-btn-brand text-xs"
+                className="oa-btn-brand h-9 text-xs sm:h-8"
               >
                 <UserPlus className="h-3.5 w-3.5" />
                 创建员工档案
@@ -975,16 +1270,18 @@ const STAGE_FLOW: HrCandidateStage[] = [
 ];
 
 const FUNNEL_STAGE_COLORS = [
-  ['#4F80F5', '#2E62E2'],
   ['#3B6EEB', '#2356D8'],
-  ['#2A5BD7', '#1D46B8'],
-  ['#1E5FA8', '#0E7490'],
-  ['#10847E', '#0D9488'],
-  ['#129C6B', '#0F8A5F'],
+  ['#2E60DE', '#1D46B8'],
+  ['#4338CA', '#3730A3'],
+  ['#0E7490', '#0C5F76'],
+  ['#0D9488', '#0F766E'],
+  ['#109668', '#0F8A5F'],
 ];
 
 export const RecruitmentPage: React.FC = () => {
   const navigate = useNavigate();
+  const { isMobile, width } = useViewport();
+  const isDesktopXl = width >= 1280;
   const { pushToast, isFeatureEnabled } = useOAStore();
   const channelEnabled = isFeatureEnabled('basics.channel');
   const {
@@ -1010,6 +1307,8 @@ export const RecruitmentPage: React.FC = () => {
   const [recruitView, setRecruitView] = useState<'table' | 'kanban'>('table');
   const [trackFilter, setTrackFilter] = useState<'全部' | PortraitTrackKey>('全部');
   const [keyword, setKeyword] = useState('');
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [mobileAnalyticsOpen, setMobileAnalyticsOpen] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density] = useState<TableDensity>('comfortable');
 
@@ -1159,9 +1458,91 @@ export const RecruitmentPage: React.FC = () => {
     setAddOpen(false);
   };
 
+  const mobileRecruitActiveFilters = stageTab !== '全部' ? 1 : 0;
+
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
+      {/* 手机端黄金双行工具条 (<768px) */}
+      <FilterToolbar className="md:hidden !px-3 !py-2.5">
+        <div className="flex items-center gap-2">
+          <SearchPillInput
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="搜索候选人、资质"
+            widthClass="w-full"
+            className="min-w-0 flex-1"
+          />
+          <HrFilterToggleButton
+            open={mobileFilterOpen}
+            onClick={() => setMobileFilterOpen((v) => !v)}
+            activeCount={mobileRecruitActiveFilters}
+          />
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="oa-btn-create h-9 shrink-0 whitespace-nowrap text-xs"
+          >
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
+            录入
+          </button>
+        </div>
+
+        <HrCollapsiblePanel open={mobileFilterOpen}>
+          <div className="flex items-center gap-2">
+            <select
+              value={stageTab}
+              onChange={(e) => setStageTab(e.target.value as typeof stageTab)}
+              aria-label="按面试阶段筛选"
+              className="h-9 flex-1 rounded-lg border border-[#D8E0EB] bg-[#F8FAFC] px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-[#2356D8] focus:bg-white"
+            >
+              <option value="全部">全部阶段 ({candidates.length})</option>
+              {STAGE_FLOW.map((st) => (
+                <option key={st} value={st}>
+                  {st} ({candidates.filter((c) => c.stage === st).length})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => navigate('/application/hr/talentReview')}
+              className="oa-btn-ghost h-9 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            >
+              <Compass className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+              画像模具
+            </button>
+          </div>
+        </HrCollapsiblePanel>
+
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <HrHScrollFade className="min-w-0 flex-1">
+            <SegmentedTabs
+              layoutId="hr-recruit-track-tabs-mobile"
+              value={trackFilter}
+              onChange={(v) => setTrackFilter(v as typeof trackFilter)}
+              className={`w-full ${HR_HSCROLL_TABS_CLS}`}
+              options={[
+                { value: '全部', label: '全部', count: candidates.length },
+                { value: '销售序列', label: '销售' },
+                { value: '售前方案', label: '售前' },
+                { value: '交付售后', label: '售后' },
+                { value: '技术开发', label: '开发' },
+              ]}
+            />
+          </HrHScrollFade>
+          <button
+            type="button"
+            onClick={() => setRecruitView((v) => (v === 'table' ? 'kanban' : 'table'))}
+            className="inline-flex h-8 shrink-0 items-center rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8]"
+          >
+            {recruitView === 'table' ? '切看板' : '切列表'}
+          </button>
+        </div>
+      </FilterToolbar>
+
+      {/* 平板与桌面单行工具条 (>=768px) */}
+      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2 md:flex">
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedTabs
             layoutId="hr-recruit-track-tabs"
@@ -1191,10 +1572,10 @@ export const RecruitmentPage: React.FC = () => {
             value={keyword}
             onChange={setKeyword}
             placeholder="搜索候选人、资质"
-            widthClass="w-48"
+            widthClass="w-36 xl:w-48"
           />
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <SegmentedTabs
             layoutId="hr-recruit-view-mode"
             value={recruitView}
@@ -1209,26 +1590,31 @@ export const RecruitmentPage: React.FC = () => {
             onClick={() => navigate('/application/hr/talentReview')}
             className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
           >
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+            <Compass className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
             画像模具
           </button>
           <button
             type="button"
             onClick={() => setAddOpen(true)}
-            className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
+            className="oa-btn-create h-8 whitespace-nowrap text-xs"
           >
-            <Plus className="h-3.5 w-3.5 shrink-0" />
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
             录入候选人
           </button>
         </div>
       </FilterToolbar>
 
-      <MetricBand cols={4}>
+      <MetricBand
+        cols={4}
+        className={`${HR_METRIC_BAND_4_CLS} ${recruitView === 'kanban' ? 'hidden md:block' : ''}`}
+      >
         <MetricTile
           label="在途候选人"
           value={candidates.filter((c) => c.stage !== '已入职').length}
           unit="人"
-          sparkline={[3, 4, 4, 6, candidates.filter((c) => c.stage !== '已入职').length]}
+          subLabel={`总计 ${candidates.length} 名候选人`}
           icon={<UsersRound className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -1260,8 +1646,25 @@ export const RecruitmentPage: React.FC = () => {
         />
       </MetricBand>
 
+      {/* 手机端列表模式：折叠分析摘要条，首屏直出候选人卡片流 */}
+      {recruitView === 'table' && (
+        <div className="px-3 md:hidden">
+          <HrMobileAnalyticsToggle
+            title="招聘转化漏斗与选才模具"
+            summary={`共 ${candidates.length} 人 · 契合 ≥85% 共 ${highMatchCount} 人 · ${previewMold.moldName}`}
+            icon={<TrendingUp className="h-3.5 w-3.5" />}
+            open={mobileAnalyticsOpen}
+            onToggle={() => setMobileAnalyticsOpen((v) => !v)}
+          />
+        </div>
+      )}
+
       {/* 上半区：左 6 阶招聘漏斗 + 右当前选才标杆模具参考 */}
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 xl:grid-cols-12">
+      <div
+        className={`grid-cols-1 gap-3.5 px-3 sm:gap-4 sm:px-4 lg:grid-cols-12 lg:px-6 ${
+          recruitView === 'table' && mobileAnalyticsOpen ? 'grid' : 'hidden md:grid'
+        }`}
+      >
         <SurfaceCard
           title="招聘转化漏斗"
           icon={<TrendingUp className="h-3.5 w-3.5" />}
@@ -1276,12 +1679,12 @@ export const RecruitmentPage: React.FC = () => {
               </button>
             )
           }
-          className="xl:col-span-7"
+          className="lg:col-span-7"
         >
           <div className="space-y-2">
             {funnelStats.map((st, idx) => {
               const [from, to] = FUNNEL_STAGE_COLORS[idx % FUNNEL_STAGE_COLORS.length];
-              const barPct = Math.max(20, Math.min(100, st.ratioPct));
+              const barPct = st.reachedCount === 0 ? 0 : Math.max(16, Math.min(100, st.ratioPct));
               const active = stageTab === st.stage;
               return (
                 <button
@@ -1292,42 +1695,46 @@ export const RecruitmentPage: React.FC = () => {
                     active ? 'bg-[#EEF3FF] ring-1 ring-[#C7D8FE]' : 'hover:bg-[#F5F8FF]'
                   }`}
                 >
-                  <div className="flex w-[92px] shrink-0 items-center gap-1.5">
+                  <div className="flex w-[96px] shrink-0 items-center gap-1.5">
                     <span
                       className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold text-white"
                       style={{ background: `linear-gradient(135deg, ${from}, ${to})` }}
                     >
                       {idx + 1}
                     </span>
-                    <span className="truncate text-xs font-semibold text-slate-800">{st.stage}</span>
+                    <span className="truncate text-[11.5px] font-semibold text-slate-800 sm:text-xs">{st.stage}</span>
                   </div>
                   <div className="relative h-6 min-w-0 flex-1 overflow-hidden rounded-lg bg-[#F1F5F9]">
-                    <motion.div
-                      initial={{ width: 0 }}
-                      animate={{ width: `${st.reachedCount === 0 ? 4 : barPct}%` }}
-                      transition={{ duration: 0.45, delay: idx * 0.04, ease: [0.22, 1, 0.36, 1] }}
-                      className="flex h-full items-center justify-between rounded-lg px-2.5 text-[11px] font-semibold text-white"
-                      style={{ background: `linear-gradient(90deg, ${from}, ${to})` }}
-                    >
-                      {st.reachedCount > 0 && barPct >= 34 && (
-                        <span className="whitespace-nowrap tabular-nums">
-                          当前 {st.countAtStage} 人
-                        </span>
-                      )}
-                      {st.reachedCount > 0 && barPct >= 52 && (
-                        <span className="whitespace-nowrap text-[10.5px] tabular-nums text-white/90">
-                          累计通过 {st.reachedCount} 人
-                        </span>
-                      )}
-                    </motion.div>
-                    {(st.reachedCount === 0 || barPct < 34) && (
+                    {barPct > 0 && (
+                      <motion.div
+                        initial={{ width: 0 }}
+                        animate={{ width: `${barPct}%` }}
+                        transition={{ duration: 0.45, delay: idx * 0.04, ease: [0.22, 1, 0.36, 1] }}
+                        className="flex h-full items-center justify-between gap-2 rounded-lg px-2 text-[11px] font-semibold text-white sm:px-2.5"
+                        style={{ background: `linear-gradient(90deg, ${from}, ${to})` }}
+                      >
+                        {barPct >= 36 && (
+                          <span className="whitespace-nowrap tabular-nums">
+                            {isMobile ? `${st.countAtStage}人` : `当前 ${st.countAtStage} 人`}
+                          </span>
+                        )}
+                        {barPct >= 56 && !isMobile && (barPct >= 75 || isDesktopXl) && (
+                          <span className="whitespace-nowrap text-[10.5px] tabular-nums text-white/90">
+                            累计通过 {st.reachedCount} 人
+                          </span>
+                        )}
+                      </motion.div>
+                    )}
+                    {(barPct === 0 || barPct < 36) && (
                       <span
-                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-[11px] font-semibold tabular-nums text-slate-600"
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-[10.5px] font-semibold tabular-nums text-slate-600 sm:text-[11px]"
                         style={{
-                          left: `calc(${st.reachedCount === 0 ? 4 : barPct}% + 10px)`,
+                          left: barPct === 0 ? '10px' : `calc(${barPct}% + 8px)`,
                         }}
                       >
-                        当前 {st.countAtStage} 人{st.reachedCount > 0 ? ` · 累计 ${st.reachedCount} 人` : ''}
+                        {isMobile
+                          ? `${st.countAtStage}人`
+                          : `当前 ${st.countAtStage} 人${st.reachedCount > 0 ? ` · 累计 ${st.reachedCount} 人` : ''}`}
                       </span>
                     )}
                   </div>
@@ -1342,18 +1749,18 @@ export const RecruitmentPage: React.FC = () => {
 
         <SurfaceCard
           title={previewMold.moldName}
-          badge="招人模具"
+          badge={isDesktopXl ? '招人模具' : undefined}
           icon={<Sparkles className="h-3.5 w-3.5" />}
           extra={
             <button
               type="button"
               onClick={() => navigate('/application/hr/talentReview')}
-              className="text-xs font-semibold text-[#2356D8] hover:underline"
+              className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#2356D8] hover:underline"
             >
               调整模具
             </button>
           }
-          className="xl:col-span-5"
+          className="lg:col-span-5"
         >
           <div className="space-y-3 text-xs">
             <div className="divide-y divide-[#EDF2F7]">
@@ -1398,32 +1805,162 @@ export const RecruitmentPage: React.FC = () => {
           onAddNew={() => setAddOpen(true)}
         />
       ) : (
-      <DataTableCard>
+      <>
+      {/* 手机端候选人商业卡片流 (<768px) */}
+      <div className="space-y-2.5 px-3 pb-4 md:hidden">
+        {filtered.length === 0 ? (
+          <HrMobileEmptyCard
+            title="当前筛选下暂无候选人"
+            onReset={() => {
+              setStageTab('全部');
+              setTrackFilter('全部');
+              setKeyword('');
+            }}
+          />
+        ) : (
+          filtered.map((c) => (
+            <HrMobileCard key={c.id} onClick={() => setInterviewCandId(c.id)}>
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <AvatarChip name={c.name} size="md" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-[13.5px] font-bold text-slate-900">{c.name}</span>
+                      <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
+                        {c.expectedSalaryK}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-slate-500">{c.applyTitle}</div>
+                  </div>
+                </div>
+                <RingGauge
+                  value={c.matchScore}
+                  size={40}
+                  strokeWidth={3.8}
+                  color={
+                    c.matchScore >= 85
+                      ? '#0F8A5F'
+                      : c.matchScore >= 75
+                      ? '#2356D8'
+                      : '#D97706'
+                  }
+                  label={`${c.matchScore}%`}
+                />
+              </div>
+
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <TrackLevelChip track={c.track} compact />
+                <RecruitStageTrack stage={c.stage} compact />
+                {c.vendorCerts.slice(0, 2).map((v) => (
+                  <VendorLogo key={v} brand={v} size="xs" variant="pill" />
+                ))}
+              </div>
+
+              <HrCardMetricStrip
+                cols={2}
+                className="mt-2.5"
+                items={[
+                  {
+                    label: '学历与院校',
+                    value: `${c.education} · ${c.workYears}年`,
+                    sub: c.school,
+                  },
+                  {
+                    label: '上家背景',
+                    value: c.lastCompany || '行业背景',
+                    sub: `面试官：${c.interviewer}`,
+                  },
+                ]}
+              />
+
+              {c.interviewNote && (
+                <div className="mt-2 line-clamp-2 text-[11.5px] leading-snug text-slate-500">
+                  {c.interviewNote}
+                </div>
+              )}
+
+              <div
+                className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <CodeChip value={c.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                <div className="flex items-center gap-1.5">
+                  <ActionPill
+                    variant="neutral"
+                    className={`!h-9 !px-2.5 ${HR_PILL_INLINE_CLS}`}
+                    onClick={() => setInterviewCandId(c.id)}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                    面试
+                  </ActionPill>
+                  {c.stage === 'Offer待入职' ? (
+                    <ActionPill
+                      className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`}
+                      onClick={() => setOnboardTargetId(c.id)}
+                    >
+                      <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                      入职
+                    </ActionPill>
+                  ) : c.stage === '已入职' ? (
+                    <ActionPill
+                      variant="neutral"
+                      className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`}
+                      onClick={() => openEmployee360(c.employeeId || c.name)}
+                    >
+                      查看档案
+                    </ActionPill>
+                  ) : (
+                    <ActionPill
+                      className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`}
+                      onClick={() => advanceCandidateStage(c.id)}
+                    >
+                      推进
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                    </ActionPill>
+                  )}
+                </div>
+              </div>
+            </HrMobileCard>
+          ))
+        )}
+
+        <HrMobilePager
+          total={candidates.length}
+          filteredTotal={filtered.length}
+          summaryMetrics={[
+            { label: '高契合', value: `${highMatchCount} 人`, tone: 'emerald' },
+            { label: '待入职', value: `${offerCount} 人`, tone: 'brand' },
+          ]}
+        />
+      </div>
+
+      {/* 平板优先级列分层 + 桌面完整表 (>=768px) */}
+      <DataTableCard className="hidden md:block">
         <div className="overflow-x-auto">
-          <table className="oa-table w-full min-w-[960px] text-xs">
+          <table className="oa-table w-full text-xs xl:min-w-[960px]">
             <thead>
               <tr>
-                <th className="whitespace-nowrap py-2.5 pl-4 pr-2">候选人</th>
-                <th className="whitespace-nowrap px-2 py-2.5">应聘岗位</th>
+                <th className="whitespace-nowrap py-2.5 pl-3 pr-1.5 xl:pl-4">候选人</th>
+                <th className="whitespace-nowrap px-1.5 py-2.5">应聘岗位</th>
                 <SortableTh
                   label="学历与履历"
                   sortKey="workYears"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-2"
+                  className="hidden px-1.5 xl:table-cell"
                 />
-                <th className="whitespace-nowrap px-2 py-2.5">原厂资质</th>
+                <th className="hidden whitespace-nowrap px-1.5 py-2.5 xl:table-cell">原厂资质</th>
                 <SortableTh
                   label="契合度"
                   sortKey="matchScore"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
                   align="center"
-                  className="px-2"
+                  className="px-1.5"
                 />
-                <th className="whitespace-nowrap px-2 py-2.5">面试进度</th>
-                <th className="whitespace-nowrap px-2 py-2.5">面试结论</th>
-                <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right">操作</th>
+                <th className="whitespace-nowrap px-1.5 py-2.5">面试进度</th>
+                <th className="hidden whitespace-nowrap px-1.5 py-2.5 xl:table-cell">面试结论</th>
+                <th className="whitespace-nowrap py-2.5 pl-1.5 pr-3 text-right xl:pr-4">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -1444,7 +1981,7 @@ export const RecruitmentPage: React.FC = () => {
                     onClick={() => setInterviewCandId(c.id)}
                     className="oa-row cursor-pointer"
                   >
-                    <td className={`whitespace-nowrap pl-4 pr-2 ${cellPy}`}>
+                    <td className={`whitespace-nowrap pl-3 pr-1.5 xl:pl-4 ${cellPy}`}>
                       <div className="flex items-center gap-2">
                         <AvatarChip name={c.name} size="sm" />
                         <div className="min-w-0">
@@ -1463,23 +2000,23 @@ export const RecruitmentPage: React.FC = () => {
                         </div>
                       </div>
                     </td>
-                    <td className={`max-w-[140px] px-2 ${cellPy}`}>
-                      <div className="truncate font-medium text-slate-800" title={c.applyTitle}>
+                    <td className={`px-1.5 ${cellPy}`}>
+                      <div className="max-w-[112px] truncate font-medium text-slate-800 xl:max-w-[124px]" title={c.applyTitle}>
                         {c.applyTitle}
                       </div>
                       <div className="mt-0.5">
                         <TrackLevelChip track={c.track} compact />
                       </div>
                     </td>
-                    <td className={`max-w-[144px] px-2 ${cellPy}`}>
-                      <div className="truncate font-medium text-slate-800" title={`${c.education} · ${c.school}`}>
+                    <td className={`hidden px-1.5 xl:table-cell ${cellPy}`}>
+                      <div className="max-w-[122px] truncate font-medium text-slate-800" title={`${c.education} · ${c.school}`}>
                         {c.education} · {c.school}
                       </div>
-                      <div className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums" title={`${c.lastCompany} · ${c.workYears} 年经验`}>
+                      <div className="mt-0.5 max-w-[122px] truncate text-[11px] text-slate-400 tabular-nums" title={`${c.lastCompany} · ${c.workYears} 年经验`}>
                         {c.lastCompany} · {c.workYears}年
                       </div>
                     </td>
-                    <td className={`max-w-[132px] px-2 ${cellPy}`}>
+                    <td className={`hidden max-w-[116px] px-1.5 xl:table-cell ${cellPy}`}>
                       <div className="flex flex-wrap items-center gap-1">
                         {c.vendorCerts.slice(0, 2).map((v) => (
                           <VendorLogo key={v} brand={v} size="xs" variant="pill" />
@@ -1490,11 +2027,11 @@ export const RecruitmentPage: React.FC = () => {
                           </span>
                         )}
                         {c.vendorCerts.length === 0 && (
-                          <span className="truncate text-slate-400">{c.certSummary}</span>
+                          <span className="max-w-[106px] truncate text-slate-400">{c.certSummary}</span>
                         )}
                       </div>
                     </td>
-                    <td className={`px-2 text-center ${cellPy}`}>
+                    <td className={`px-1.5 text-center ${cellPy}`}>
                       <RingGauge
                         value={c.matchScore}
                         size={36}
@@ -1509,31 +2046,35 @@ export const RecruitmentPage: React.FC = () => {
                         label={`${c.matchScore}%`}
                       />
                     </td>
-                    <td className={`whitespace-nowrap px-2 ${cellPy}`}>
-                      <RecruitStageTrack stage={c.stage} />
+                    <td className={`whitespace-nowrap px-1.5 ${cellPy}`}>
+                      <RecruitStageTrack stage={c.stage} compact={!isDesktopXl} />
                     </td>
-                    <td className={`max-w-[144px] px-2 ${cellPy}`}>
-                      <div className="truncate text-slate-600" title={c.interviewNote}>
+                    <td className={`hidden px-1.5 xl:table-cell ${cellPy}`}>
+                      <div className="max-w-[118px] truncate text-slate-600" title={c.interviewNote}>
                         {c.interviewNote}
                       </div>
-                      <div className="mt-0.5 truncate text-[11px] text-slate-400">面试官：{c.interviewer}</div>
+                      <div className="mt-0.5 max-w-[118px] truncate text-[11px] text-slate-400">面试官：{c.interviewer}</div>
                     </td>
                     <td
-                      className={`whitespace-nowrap pl-2 pr-4 text-right ${cellPy}`}
+                      className={`whitespace-nowrap pl-1.5 pr-3 text-right xl:pr-4 ${cellPy}`}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="inline-flex items-center justify-end gap-1">
                         <ActionPill
                           variant="neutral"
+                          className={HR_PILL_INLINE_CLS}
                           onClick={() => setInterviewCandId(c.id)}
                         >
-                          <Sparkles className="h-3 w-3 text-[#2356D8]" />
-                          简历与面试
+                          <Sparkles className="h-3 w-3 shrink-0 text-[#2356D8]" />
+                          面试
                         </ActionPill>
                         {c.stage === 'Offer待入职' ? (
-                          <ActionPill onClick={() => setOnboardTargetId(c.id)}>
-                            <UserCheck className="h-3.5 w-3.5" />
-                            办理入职
+                          <ActionPill
+                            className={HR_PILL_INLINE_CLS}
+                            onClick={() => setOnboardTargetId(c.id)}
+                          >
+                            <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                            <span className="hidden xl:inline">办理</span>入职
                           </ActionPill>
                         ) : c.stage === '已入职' ? (
                           <button
@@ -1541,13 +2082,18 @@ export const RecruitmentPage: React.FC = () => {
                             onClick={() => openEmployee360(c.employeeId || c.name)}
                             className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80 transition hover:bg-emerald-100"
                           >
-                            <CheckCircle2 className="h-3 w-3" />
+                            <CheckCircle2 className="h-3 w-3 shrink-0" />
                             查看档案
                           </button>
                         ) : (
-                          <ActionPill variant="neutral" onClick={() => advanceCandidateStage(c.id)}>
-                            下一阶段
-                            <ArrowRight className="h-3 w-3" />
+                          <ActionPill
+                            variant="neutral"
+                            className={HR_PILL_INLINE_CLS}
+                            onClick={() => advanceCandidateStage(c.id)}
+                          >
+                            <span className="hidden xl:inline">下一阶段</span>
+                            <span className="xl:hidden">推进</span>
+                            <ArrowRight className="h-3 w-3 shrink-0" />
                           </ActionPill>
                         )}
                       </div>
@@ -1567,6 +2113,7 @@ export const RecruitmentPage: React.FC = () => {
           ]}
         />
       </DataTableCard>
+      </>
       )}
 
       <Drawer
@@ -1581,20 +2128,22 @@ export const RecruitmentPage: React.FC = () => {
         }
         tone="emerald"
         widthClass="max-w-2xl"
+        allowFullscreen={!isMobile}
+        bodyClassName={HR_DRAWER_BODY_CLS}
         footer={
-          <div className="flex w-full items-center justify-between gap-3">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2.5">
             <span className="text-xs text-slate-500">
               已选原厂认证 {cVendors.length} 项 · 面试官：{cInterviewer}
             </span>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={() => setAddOpen(false)} className="oa-btn-ghost text-xs">
+            <div className="ml-auto flex items-center gap-2">
+              <button type="button" onClick={() => setAddOpen(false)} className="oa-btn-ghost h-9 text-xs sm:h-8">
                 取消
               </button>
               <button
                 type="button"
                 disabled={!cName.trim() || !cTitle.trim()}
                 onClick={handleAddCandidate}
-                className="oa-btn-brand text-xs"
+                className="oa-btn-brand h-9 text-xs sm:h-8"
               >
                 保存并匹配画像
               </button>
@@ -1756,7 +2305,7 @@ export const RecruitmentPage: React.FC = () => {
                     />
                   </FormField>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <FormField label="专业">
                       <input value={cMajor} onChange={(e) => setCMajor(e.target.value)} className="oa-input w-full" />
                     </FormField>
@@ -2138,6 +2687,14 @@ const AttendanceCellTooltip: React.FC<{ tip: AttendanceTipState }> = ({ tip }) =
   );
 };
 
+const LOCAL_ATT_WEEKS = [
+  { key: 'w1', label: '第1周', range: '12/1-4', indices: [0, 1, 2, 3] },
+  { key: 'w2', label: '第2周', range: '12/7-11', indices: [4, 5, 6, 7, 8] },
+  { key: 'w3', label: '第3周', range: '12/14-18', indices: [9, 10, 11, 12, 13] },
+  { key: 'w4', label: '第4周', range: '12/21-25', indices: [14, 15, 16, 17, 18] },
+  { key: 'w5', label: '第5周', range: '12/28-31', indices: [19, 20, 21, 22] },
+] as const;
+
 const MonthlyAttendanceCalendar: React.FC<{
   rows: EnrichedAttendanceRow[];
   summaryCounts: AttendanceSummaryCounts;
@@ -2145,7 +2702,9 @@ const MonthlyAttendanceCalendar: React.FC<{
   onOpenEmployee: (empName: string) => void;
   onQuickRegister: (dateStr: string) => void;
 }> = ({ rows, summaryCounts, dailyActiveCounts, onOpenEmployee, onQuickRegister }) => {
+  const { isMobile } = useViewport();
   const [spotlight, setSpotlight] = useState<AttendanceSpotlight>('all');
+  const [mobileWeek, setMobileWeek] = useState<string>('w4');
   const [collapsedDepts, setCollapsedDepts] = useState<Record<string, boolean>>({});
   const [tip, setTip] = useState<AttendanceTipState | null>(null);
 
@@ -2160,30 +2719,50 @@ const MonthlyAttendanceCalendar: React.FC<{
   }, [rows]);
 
   const allCollapsed = deptGroups.length > 0 && deptGroups.every((g) => collapsedDepts[g.dept]);
+  const activeWeekMeta = LOCAL_ATT_WEEKS.find((w) => w.key === mobileWeek) || LOCAL_ATT_WEEKS[3];
+  const mobileWeekDays = activeWeekMeta.indices.map((i) => DEC_2026_WORKDAYS[i]);
 
   return (
-    <div className="mx-4 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] lg:mx-6">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#F8FAFC]/85 px-5 py-3">
-        <div className="flex items-center gap-2">
-          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/75">
-            <CalendarDays className="h-3.5 w-3.5" />
-          </span>
-          <span className="text-[13.5px] font-semibold text-slate-900">
-            2026 年 12 月全员出勤与外勤日历
-          </span>
-          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8] tabular-nums">
-            {rows.length} 人 × 23 日
-          </span>
+    <div className="mx-3 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:mx-4 lg:mx-6">
+      <div className="flex flex-col gap-2 border-b border-[#EDF2F7] bg-[#F8FAFC]/85 px-3.5 py-3 sm:px-5 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/75">
+              <CalendarDays className="h-3.5 w-3.5" />
+            </span>
+            <span className="truncate text-[13px] font-semibold text-slate-900 sm:text-[13.5px]">
+              2026 年 12 月全员出勤与外勤日历
+            </span>
+            <span className="shrink-0 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] tabular-nums">
+              {rows.length}人 × 23日
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next: Record<string, boolean> = {};
+              if (!allCollapsed) deptGroups.forEach((g) => (next[g.dept] = true));
+              setCollapsedDepts(next);
+            }}
+            title={allCollapsed ? '展开全部部门' : '收起全部部门'}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-slate-500 transition hover:text-[#2356D8] xl:hidden"
+          >
+            {allCollapsed ? (
+              <ChevronsUpDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronsDownUp className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden xl:flex-wrap xl:overflow-visible xl:pb-0">
           {(
             [
               { key: 'all', label: '全部', count: rows.length * 23, dot: 'bg-slate-400' },
-              { key: 'normal', label: '正常在岗', count: summaryCounts.normal, dot: 'bg-[#0F8A5F]' },
-              { key: 'onsite', label: '客户外勤', count: summaryCounts.onsite, dot: 'bg-[#2356D8]' },
-              { key: 'overtime', label: '重保加班', count: summaryCounts.overtime, dot: 'bg-[#4338CA]' },
-              { key: 'leave', label: '请休假', count: summaryCounts.leave, dot: 'bg-[#D97706]' },
+              { key: 'normal', label: '正常', count: summaryCounts.normal, dot: 'bg-[#0F8A5F]' },
+              { key: 'onsite', label: '外勤', count: summaryCounts.onsite, dot: 'bg-[#2356D8]' },
+              { key: 'overtime', label: '重保', count: summaryCounts.overtime, dot: 'bg-[#4338CA]' },
+              { key: 'leave', label: '休假', count: summaryCounts.leave, dot: 'bg-[#D97706]' },
             ] as const
           ).map((opt) => {
             const active = spotlight === opt.key;
@@ -2192,7 +2771,7 @@ const MonthlyAttendanceCalendar: React.FC<{
                 key={opt.key}
                 type="button"
                 onClick={() => setSpotlight(opt.key)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.97] ${
+                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition active:scale-[0.97] ${
                   active
                     ? 'bg-[#2356D8] text-white shadow-[0_1px_2px_rgba(35,86,216,0.25)]'
                     : 'bg-white text-slate-600 ring-1 ring-inset ring-[#E2E8F0] hover:border-[#2356D8] hover:text-slate-900'
@@ -2218,7 +2797,7 @@ const MonthlyAttendanceCalendar: React.FC<{
               setCollapsedDepts(next);
             }}
             title={allCollapsed ? '展开全部部门' : '收起全部部门'}
-            className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-slate-500 transition hover:text-[#2356D8]"
+            className="ml-1 hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-slate-500 transition hover:text-[#2356D8] xl:inline-flex"
           >
             {allCollapsed ? (
               <ChevronsUpDown className="h-3.5 w-3.5" />
@@ -2229,16 +2808,152 @@ const MonthlyAttendanceCalendar: React.FC<{
         </div>
       </div>
 
+      {/* 手机端 (<768px)：按周切换 5 日大触控格子矩阵，零横向溢出 */}
+      {isMobile ? (
+        <div className="p-3">
+          <SegmentedTabs
+            layoutId="hr-att-local-week-tabs"
+            value={mobileWeek}
+            onChange={setMobileWeek}
+            className="mb-3 grid w-full grid-cols-5"
+            options={LOCAL_ATT_WEEKS.map((w) => ({
+              value: w.key,
+              label: w.label,
+            }))}
+          />
+          <div className="overflow-hidden rounded-lg border border-[#E2E8F0]">
+            <div
+              className="grid items-center border-b border-[#DCE3EE] bg-[#FAFBFD] px-2.5 py-2 text-[10.5px] font-semibold text-slate-400"
+              style={{
+                gridTemplateColumns: `112px repeat(${mobileWeekDays.length}, minmax(0, 1fr))`,
+              }}
+            >
+              <div className="flex items-center gap-1 text-slate-500">
+                <span>成员</span>
+                <span className="font-mono text-[9.5px] font-normal text-slate-400 tabular-nums">
+                  {activeWeekMeta.range}
+                </span>
+              </div>
+              {mobileWeekDays.map((d) => (
+                <div
+                  key={d.dateStr}
+                  className={`flex flex-col items-center leading-tight tabular-nums ${
+                    d.isToday ? 'text-[#2356D8]' : ''
+                  }`}
+                >
+                  <span
+                    className={`flex h-5 w-5 items-center justify-center rounded-full font-mono text-[10.5px] ${
+                      d.isToday ? 'bg-[#2356D8] font-bold text-white' : 'text-slate-700'
+                    }`}
+                  >
+                    {d.day}
+                  </span>
+                  <span className="mt-0.5 text-[9.5px] font-normal">周{d.weekday}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="divide-y divide-[#EDF2F7]">
+              {deptGroups.map(({ dept, members }) => {
+                const collapsed = Boolean(collapsedDepts[dept]);
+                return (
+                  <div key={dept}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedDepts((prev) => ({ ...prev, [dept]: !prev[dept] }))
+                      }
+                      className="flex w-full items-center justify-between bg-[#F8FAFC] px-3 py-1.5 text-left text-[11px] font-semibold text-slate-600"
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-1.5">
+                        <ChevronRight
+                          className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
+                            collapsed ? '' : 'rotate-90'
+                          }`}
+                        />
+                        <span className="truncate">{dept.replace(/（.*?）/g, '')}</span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] font-normal text-slate-400 tabular-nums">
+                        {members.length}人 · {members.reduce((s, m) => s + m.onsiteDays, 0)}d外勤
+                      </span>
+                    </button>
+
+                    {!collapsed &&
+                      members.map((row) => {
+                        const days = row.calendarCells;
+                        return (
+                          <div
+                            key={row.empId}
+                            className="grid items-center border-t border-[#F1F5F9] px-2.5 py-2"
+                            style={{
+                              gridTemplateColumns: `112px repeat(${mobileWeekDays.length}, minmax(0, 1fr))`,
+                            }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onOpenEmployee(row.empName)}
+                              className="flex min-w-0 items-center gap-1.5 text-left"
+                            >
+                              <AvatarChip name={row.empName} size="sm" />
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-semibold text-slate-800">
+                                  {row.empName}
+                                </div>
+                                <div className="font-mono text-[9.5px] text-slate-400 tabular-nums">
+                                  {row.onsiteDays}d / {row.overtimeHours}h
+                                </div>
+                              </div>
+                            </button>
+
+                            {mobileWeekDays.map((d) => {
+                              const cell = days[d.idx] || { kind: 'normal' as const, detail: '正常在岗' };
+                              const style = ATT_CELL_STYLE[cell.kind];
+                              const dimmed = spotlight !== 'all' && spotlight !== cell.kind;
+                              return (
+                                <div key={d.dateStr} className="flex justify-center px-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => onQuickRegister(d.dateStr)}
+                                    aria-label={`${row.empName} 12/${d.day} ${style.label}`}
+                                    className={`flex h-8 w-8 items-center justify-center rounded-md text-[11px] font-bold transition active:scale-95 ${
+                                      style.tile
+                                    } ${dimmed ? 'opacity-15' : 'opacity-100'} ${
+                                      d.isToday ? 'ring-2 ring-[#2356D8] ring-offset-1' : ''
+                                    }`}
+                                  >
+                                    {cell.kind === 'normal' ? (
+                                      <span className="h-2 w-2 rounded-full bg-[#0F8A5F]/65" />
+                                    ) : (
+                                      style.short
+                                    )}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : (
+      /* 平板与桌面 (>=768px)：冻结左侧成员列 + 23 日完整矩阵 */
+      <div className="relative">
       <div className="overflow-x-auto">
-        <div className="min-w-[980px] text-xs">
-          <div className="grid grid-cols-[196px_repeat(23,minmax(0,1fr))_78px] items-center border-b border-[#DCE3EE] bg-[#FAFBFD] px-3 py-2 text-[10.5px] font-semibold text-slate-400">
-            <div className="pl-2 text-slate-500">部门 / 成员</div>
+        <div className="min-w-[960px] text-xs">
+          <div className="grid grid-cols-[176px_repeat(23,minmax(0,1fr))_78px] items-center border-b border-[#DCE3EE] bg-[#FAFBFD] pr-3 text-[10.5px] font-semibold text-slate-400 lg:grid-cols-[196px_repeat(23,minmax(0,1fr))_78px]">
+            <div className="sticky left-0 z-10 bg-[#FAFBFD] py-2 pl-5 pr-2 text-slate-500 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)] lg:shadow-none">
+              部门 / 成员
+            </div>
             {DEC_2026_WORKDAYS.map((d) => {
               const isWeekStart = d.weekday === '一' && d.idx > 0;
               return (
                 <div
                   key={d.dateStr}
-                  className={`flex flex-col items-center leading-tight tabular-nums ${
+                  className={`flex flex-col items-center py-2 leading-tight tabular-nums ${
                     isWeekStart ? 'border-l border-[#E2E8F0]' : ''
                   } ${d.isToday ? 'text-[#2356D8]' : ''}`}
                 >
@@ -2253,7 +2968,7 @@ const MonthlyAttendanceCalendar: React.FC<{
                 </div>
               );
             })}
-            <div className="pr-1 text-right text-slate-500">外勤/加班</div>
+            <div className="py-2 pr-1 text-right text-slate-500">外勤/加班</div>
           </div>
 
           <div className="divide-y divide-[#EDF2F7]">
@@ -2291,12 +3006,12 @@ const MonthlyAttendanceCalendar: React.FC<{
                       return (
                         <div
                           key={row.empId}
-                          className="grid grid-cols-[196px_repeat(23,minmax(0,1fr))_78px] items-center border-t border-[#F1F5F9] px-3 py-1.5 transition-colors hover:bg-[#F5F8FF]/65"
+                          className="grid grid-cols-[176px_repeat(23,minmax(0,1fr))_78px] items-center border-t border-[#F1F5F9] pr-3 transition-colors hover:bg-[#F5F8FF]/65 lg:grid-cols-[196px_repeat(23,minmax(0,1fr))_78px]"
                         >
                           <button
                             type="button"
                             onClick={() => onOpenEmployee(row.empName)}
-                            className="flex items-center gap-2 pl-2 text-left transition hover:text-[#2356D8]"
+                            className="sticky left-0 z-10 flex items-center gap-2 bg-white py-1.5 pl-5 pr-2 text-left shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)] transition hover:text-[#2356D8] lg:bg-transparent lg:shadow-none"
                           >
                             <AvatarChip name={row.empName} size="sm" />
                             <div className="min-w-0">
@@ -2315,7 +3030,7 @@ const MonthlyAttendanceCalendar: React.FC<{
                             return (
                               <div
                                 key={d.dateStr}
-                                className={`flex justify-center px-[2.5px] ${
+                                className={`flex justify-center px-[2.5px] py-1.5 ${
                                   isWeekStart ? 'border-l border-[#EDF2F7]' : ''
                                 }`}
                               >
@@ -2350,7 +3065,7 @@ const MonthlyAttendanceCalendar: React.FC<{
                             );
                           })}
 
-                          <div className="pr-1 text-right font-mono text-[10.5px] tabular-nums">
+                          <div className="py-1.5 pr-1 text-right font-mono text-[10.5px] tabular-nums">
                             <span className="font-semibold text-[#2356D8]">{row.onsiteDays}d</span>
                             <span className="mx-0.5 text-slate-300">/</span>
                             <span
@@ -2371,8 +3086,8 @@ const MonthlyAttendanceCalendar: React.FC<{
             })}
           </div>
 
-          <div className="grid grid-cols-[196px_repeat(23,minmax(0,1fr))_78px] items-center border-t border-[#DCE3EE] bg-[#F8FAFC] px-3 py-2 text-[10px] font-mono tabular-nums">
-            <div className="pl-2 font-sans text-[11px] font-semibold text-slate-500">
+          <div className="grid grid-cols-[176px_repeat(23,minmax(0,1fr))_78px] items-center border-t border-[#DCE3EE] bg-[#F8FAFC] pr-3 text-[10px] font-mono tabular-nums lg:grid-cols-[196px_repeat(23,minmax(0,1fr))_78px]">
+            <div className="sticky left-0 z-10 bg-[#F8FAFC] py-2 pl-5 pr-2 font-sans text-[11px] font-semibold text-slate-500 shadow-[4px_0_8px_-4px_rgba(15,23,42,0.08)] lg:shadow-none">
               日外勤 / 重保人数
             </div>
             {DEC_2026_WORKDAYS.map((d, di) => {
@@ -2381,7 +3096,7 @@ const MonthlyAttendanceCalendar: React.FC<{
               return (
                 <div
                   key={d.dateStr}
-                  className={`flex justify-center ${
+                  className={`flex justify-center py-2 ${
                     isWeekStart ? 'border-l border-[#E2E8F0]' : ''
                   }`}
                 >
@@ -2399,12 +3114,18 @@ const MonthlyAttendanceCalendar: React.FC<{
                 </div>
               );
             })}
-            <div className="pr-1 text-right font-semibold text-slate-600">
+            <div className="py-2 pr-1 text-right font-semibold text-slate-600">
               {summaryCounts.onsite + summaryCounts.overtime} 人次
             </div>
           </div>
         </div>
       </div>
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 right-0 z-20 w-6 bg-gradient-to-l from-white/95 to-transparent xl:hidden"
+      />
+      </div>
+      )}
 
       <AnimatePresence>{tip && <AttendanceCellTooltip tip={tip} />}</AnimatePresence>
     </div>
@@ -2445,6 +3166,7 @@ export const AttendancePage: React.FC = () => {
 
   const [tab, setTab] = useState<'calendar' | 'monthly' | 'requests'>(remote ? 'monthly' : 'calendar');
   const [keyword, setKeyword] = useState('');
+  const [mobileHealthOpen, setMobileHealthOpen] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density, setDensity] = useState<TableDensity>('comfortable');
   const [reqOpen, setReqOpen] = useState(false);
@@ -2559,7 +3281,47 @@ export const AttendancePage: React.FC = () => {
 
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
+      {/* 手机端黄金双行工具条 (<768px) */}
+      <FilterToolbar className="md:hidden !px-3 !py-2.5">
+        <div className="flex items-center gap-2">
+          <SearchPillInput
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="搜索姓名或部门"
+            widthClass="w-full"
+            className="min-w-0 flex-1"
+          />
+          <button
+            type="button"
+            onClick={() => setReqOpen(true)}
+            className="oa-btn-create h-9 shrink-0 whitespace-nowrap text-xs"
+          >
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
+            假勤/外勤
+          </button>
+        </div>
+
+        <div className="mt-2">
+          <HrHScrollFade>
+            <SegmentedTabs
+              layoutId="hr-attendance-tabs-mobile"
+              value={tab}
+              onChange={(v) => setTab(v as typeof tab)}
+              className={`w-full ${HR_HSCROLL_TABS_CLS}`}
+              options={[
+                ...(!remote ? [{ value: 'calendar', label: '出勤日历' }] : []),
+                { value: 'monthly', label: '月度台账', count: attendanceList.length },
+                { value: 'requests', label: '请假与重保', count: pendingCount },
+              ]}
+            />
+          </HrHScrollFade>
+        </div>
+      </FilterToolbar>
+
+      {/* 平板与桌面单行工具条 (>=768px) */}
+      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2 md:flex">
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedTabs
             layoutId="hr-attendance-tabs"
@@ -2575,42 +3337,67 @@ export const AttendancePage: React.FC = () => {
             value={keyword}
             onChange={setKeyword}
             placeholder="搜索姓名或部门..."
-            widthClass="w-48"
+            widthClass="w-36 xl:w-48"
           />
         </div>
         <div className="flex items-center gap-2">
-          <DensityToggle value={density} onChange={setDensity} />
-          <button type="button" onClick={() => setReqOpen(true)} className="oa-btn-brand h-8 px-3 text-xs">
-            <Plus className="h-3.5 w-3.5" />
+          <div className="hidden xl:block">
+            <DensityToggle value={density} onChange={setDensity} />
+          </div>
+          <button type="button" onClick={() => setReqOpen(true)} className="oa-btn-create h-8 whitespace-nowrap text-xs">
+            <span className="oa-btn-orb">
+              <DuoPlusStarIcon className="h-3 w-3" />
+            </span>
             登记假勤 / 外勤
           </button>
         </div>
       </FilterToolbar>
 
       {remote ? (
-        <MetricBand cols={4}>
-          <MetricTile label="累计出勤" value={enrichedAttendance.reduce((sum, a) => sum + a.actualDays, 0)} unit="人天" tone="emerald" />
-          <MetricTile label="客户现场外勤累计" value={totalOnsiteDays} unit="人天" tone="brand" />
-          <MetricTile label="待审批假勤单" value={pendingCount} unit="单" tone="amber" />
-          <MetricTile label="已通过假勤单" value={leaveRequests.filter((r) => r.status === '已通过').length} unit="单" tone="teal" />
+        <MetricBand cols={4} className={HR_METRIC_BAND_4_CLS}>
+          <MetricTile
+            label="累计出勤"
+            value={enrichedAttendance.reduce((sum, a) => sum + a.actualDays, 0)}
+            unit="人天"
+            icon={<CalendarCheck2 className="h-3.5 w-3.5" />}
+            tone="emerald"
+          />
+          <MetricTile
+            label="客户现场外勤累计"
+            value={totalOnsiteDays}
+            unit="人天"
+            icon={<Briefcase className="h-3.5 w-3.5" />}
+            tone="brand"
+          />
+          <MetricTile
+            label="待审批假勤单"
+            value={pendingCount}
+            unit="单"
+            icon={<Clock3 className="h-3.5 w-3.5" />}
+            tone="amber"
+          />
+          <MetricTile
+            label="已通过假勤单"
+            value={leaveRequests.filter((r) => r.status === '已通过').length}
+            unit="单"
+            icon={<UserCheck className="h-3.5 w-3.5" />}
+            tone="teal"
+          />
         </MetricBand>
       ) : <>
-      <MetricBand cols={4}>
+      <MetricBand cols={4} className={HR_METRIC_BAND_4_CLS}>
         <MetricTile
           label="本月全勤达标率"
-          value={fullAttPct}
-          unit="%"
+          value={`${fullAttPct}%`}
           progress={fullAttPct}
           subLabel={`${fullAttCount} / ${attendanceList.length} 人 · 应出勤 23 天`}
           icon={<CalendarCheck2 className="h-3.5 w-3.5" />}
           tone="emerald"
-          highlight
         />
         <MetricTile
           label="客户现场外勤累计"
           value={totalOnsiteDays}
           unit="人天"
-          sparkline={[62, 71, 79, 84, totalOnsiteDays]}
           subLabel={`人均 ${(totalOnsiteDays / Math.max(1, enrichedAttendance.length)).toFixed(1)} 天`}
           icon={<Briefcase className="h-3.5 w-3.5" />}
           tone="brand"
@@ -2639,8 +3426,25 @@ export const AttendancePage: React.FC = () => {
         />
       </MetricBand>
 
+      {/* 手机端出勤日历：折叠 23 日健康与负荷榜，首屏直出按周出勤矩阵 */}
+      {tab === 'calendar' && (
+        <div className="px-3 md:hidden">
+          <HrMobileAnalyticsToggle
+            title="23 日出勤健康与加班负荷榜"
+            summary={`全勤 ${fullAttPct}% · 外勤 ${totalOnsiteDays} 人天 · 加班 ${totalOvertimeHours} h`}
+            icon={<CalendarCheck2 className="h-3.5 w-3.5" />}
+            open={mobileHealthOpen}
+            onToggle={() => setMobileHealthOpen((v) => !v)}
+          />
+        </div>
+      )}
+
       {/* 上半区双栏：左 23 工作日健康条与序列外勤分布 + 右重保/加班高负荷榜 */}
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 xl:grid-cols-12">
+      <div
+        className={`grid-cols-1 gap-3.5 px-3 sm:gap-4 sm:px-4 lg:grid-cols-12 lg:px-6 ${
+          tab === 'calendar' && mobileHealthOpen ? 'grid' : 'hidden md:grid'
+        }`}
+      >
         <SurfaceCard
           title="2026-12 全员 23 个工作日出勤健康条"
           icon={<CalendarCheck2 className="h-3.5 w-3.5" />}
@@ -2661,7 +3465,7 @@ export const AttendancePage: React.FC = () => {
               </span>
             </div>
           }
-          className="xl:col-span-7"
+          className="lg:col-span-7"
         >
           <div className="space-y-4">
             <TrackerStrip items={TEAM_MONTH_TRACKER} height={26} />
@@ -2713,7 +3517,7 @@ export const AttendancePage: React.FC = () => {
           title="重保与加班负荷榜"
           icon={<Clock3 className="h-3.5 w-3.5" />}
           tone="amber"
-          className="xl:col-span-5"
+          className="lg:col-span-5"
         >
           <BenchmarkRankChart
             items={[...enrichedAttendance]
@@ -2754,40 +3558,125 @@ export const AttendancePage: React.FC = () => {
           }}
         />
       ) : tab === 'monthly' ? (
-        <DataTableCard>
+        <>
+        {/* 手机端月度出勤台账卡片流 (<768px) */}
+        <div className="space-y-2.5 px-3 pb-4 md:hidden">
+          {enrichedAttendance.length === 0 ? (
+            <HrMobileEmptyCard title="未找到匹配的出勤记录" onReset={() => setKeyword('')} />
+          ) : (
+            enrichedAttendance.map((row) => (
+              <HrMobileCard key={row.empId + row.month} onClick={() => openEmployee360(row.empId)}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <AvatarChip name={row.empName} size="md" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[13.5px] font-bold text-slate-900">{row.empName}</span>
+                        <TrackLevelChip track={row.track} compact />
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                        {row.dept.replace(/（.*?）/g, '')}
+                      </div>
+                    </div>
+                  </div>
+                  {!remote && (
+                    <StatusBadge value={row.lateCount === 0 ? '运行正常' : '待处理'} />
+                  )}
+                </div>
+
+                <HrCardMetricStrip
+                  className="mt-2.5"
+                  items={
+                    remote
+                      ? [
+                          { label: '实出勤', value: `${row.actualDays} 天` },
+                          { label: '客户外勤', value: <span className="text-[#2356D8]">{row.onsiteDays} 天</span> },
+                          { label: '统计月份', value: row.month },
+                        ]
+                      : [
+                          {
+                            label: '实出勤 / 达成',
+                            value: `${row.actualDays}/${row.shouldDays}天`,
+                            sub: `出勤率 ${row.rate}%`,
+                          },
+                          {
+                            label: '客户外勤',
+                            value: <span className="text-[#2356D8]">{row.onsiteDays} 天</span>,
+                          },
+                          {
+                            label: '重保/加班',
+                            value: <span className="text-[#0F8A5F]">{row.overtimeHours} 小时</span>,
+                            sub: `年假剩 ${row.annualLeaveLeft}天`,
+                          },
+                        ]
+                  }
+                />
+
+                {!remote && (
+                  <div className="mt-2.5 space-y-1.5 border-t border-[#EDF2F7] pt-2">
+                    <div className="flex items-center justify-between text-[10.5px] text-slate-400">
+                      <span>近 10 日出勤脉络</span>
+                      {(row.overtimeHours >= 20 || row.onsiteDays >= 13) && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                          <AlertTriangle className="h-2.5 w-2.5" />
+                          高负荷 · 宜调休
+                        </span>
+                      )}
+                    </div>
+                    <TrackerStrip
+                      items={buildEmpMiniStrip(row.empId, row.calendarCells)}
+                      height={14}
+                    />
+                  </div>
+                )}
+              </HrMobileCard>
+            ))
+          )}
+          <HrMobilePager
+            total={attendanceList.length}
+            filteredTotal={enrichedAttendance.length}
+            summaryMetrics={[
+              { label: '外勤合计', value: `${totalOnsiteDays} 人天`, tone: 'brand' },
+              ...(remote ? [] : [{ label: '加班合计', value: `${totalOvertimeHours} h`, tone: 'emerald' as const }]),
+            ]}
+          />
+        </div>
+
+        {/* 平板优先级列分层 + 桌面完整表 (>=768px) */}
+        <DataTableCard className="hidden md:block">
           <div className="overflow-x-auto">
-            <table className="oa-table w-full min-w-[740px] text-xs">
+            <table className="oa-table w-full text-xs xl:min-w-[820px]">
               <thead>
                 <tr>
-                  <th className="py-2.5 pl-5 pr-3">员工</th>
-                  <th className="px-3 py-2.5">部门 / 序列</th>
+                  <th className="whitespace-nowrap py-2.5 pl-4 pr-2">员工</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">部门 / 序列</th>
                   <SortableTh
                     label={remote ? '实出勤' : '实出勤 / 达成'}
                     sortKey="actualDays"
                     sortState={sortState}
                     onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                    className="px-3"
+                    className="px-2"
                   />
                   <SortableTh
-                    label="客户现场外勤"
+                    label="客户外勤"
                     sortKey="onsiteDays"
                     sortState={sortState}
                     onSort={(k) => setSortState((p) => cycleSort(p, k))}
                     align="right"
-                    className="px-3"
+                    className="px-2"
                   />
-                  {remote ? <th className="px-3 py-2.5 text-right">月份</th> : <>
+                  {remote ? <th className="px-2 py-2.5 text-right">月份</th> : <>
                   <SortableTh
                     label="重保/加班"
                     sortKey="overtimeHours"
                     sortState={sortState}
                     onSort={(k) => setSortState((p) => cycleSort(p, k))}
                     align="right"
-                    className="px-3"
+                    className="px-2"
                   />
-                  <th className="px-3 py-2.5">近 10 日出勤脉络</th>
-                  <th className="px-3 py-2.5 text-right">剩余年假</th>
-                  <th className="py-2.5 pl-3 pr-5 text-right">状态</th>
+                  <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">近 10 日出勤脉络</th>
+                  <th className="hidden whitespace-nowrap px-2 py-2.5 text-right xl:table-cell">剩余年假</th>
+                  <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right">状态</th>
                   </>}
                 </tr>
               </thead>
@@ -2805,17 +3694,17 @@ export const AttendancePage: React.FC = () => {
                     onClick={() => openEmployee360(row.empId)}
                     className="oa-row cursor-pointer"
                   >
-                    <td className={`pl-5 pr-3 ${cellPy}`}>
+                    <td className={`whitespace-nowrap pl-4 pr-2 ${cellPy}`}>
                       <AvatarChip name={row.empName} showName />
                     </td>
-                    <td className={`px-3 ${cellPy}`}>
-                      <div className="text-slate-700">{row.dept}</div>
+                    <td className={`max-w-[144px] px-2 xl:max-w-[180px] ${cellPy}`}>
+                      <div className="truncate text-slate-700" title={row.dept}>{row.dept}</div>
                       <div className="mt-0.5">
                         <TrackLevelChip track={row.track} compact />
                       </div>
                     </td>
-                    <td className={`px-3 ${cellPy}`}>
-                      {remote ? row.actualDays + ' 天' : <div className="w-28 space-y-1">
+                    <td className={`px-2 ${cellPy}`}>
+                      {remote ? row.actualDays + ' 天' : <div className="w-24 space-y-1 xl:w-28">
                         <div className="flex items-center justify-between text-[11px] tabular-nums">
                           <span className="font-semibold text-slate-900">
                             {row.actualDays} / {row.shouldDays} 天
@@ -2830,26 +3719,26 @@ export const AttendancePage: React.FC = () => {
                         />
                       </div>}
                     </td>
-                    <td className={`px-3 text-right font-semibold text-[#2356D8] tabular-nums ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 text-right font-semibold text-[#2356D8] tabular-nums ${cellPy}`}>
                       {row.onsiteDays} 天
                     </td>
-                    {remote ? <td className="px-3 text-right tabular-nums">{row.month}</td> : <>
-                    <td className={`px-3 text-right font-medium text-[#0F8A5F] tabular-nums ${cellPy}`}>
+                    {remote ? <td className="px-2 text-right tabular-nums">{row.month}</td> : <>
+                    <td className={`whitespace-nowrap px-2 text-right font-medium text-[#0F8A5F] tabular-nums ${cellPy}`}>
                       {row.overtimeHours} 小时
                     </td>
-                    <td className={`w-44 px-3 ${cellPy}`} onClick={(e) => e.stopPropagation()}>
+                    <td className={`hidden w-44 px-2 xl:table-cell ${cellPy}`} onClick={(e) => e.stopPropagation()}>
                       <TrackerStrip
                         items={buildEmpMiniStrip(row.empId, row.calendarCells)}
                         height={14}
                       />
                     </td>
-                    <td className={`px-3 text-right text-slate-700 tabular-nums ${cellPy}`}>
+                    <td className={`hidden whitespace-nowrap px-2 text-right text-slate-700 tabular-nums xl:table-cell ${cellPy}`}>
                       {row.annualLeaveLeft} 天
                     </td>
-                    <td className={`pl-3 pr-5 text-right ${cellPy}`}>
+                    <td className={`whitespace-nowrap pl-2 pr-4 text-right ${cellPy}`}>
                       <div className="inline-flex items-center justify-end gap-1.5">
                         {(row.overtimeHours >= 20 || row.onsiteDays >= 13) && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                          <span className="hidden items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200/80 xl:inline-flex">
                             <AlertTriangle className="h-3 w-3" />
                             高负荷 · 宜调休
                           </span>
@@ -2873,20 +3762,149 @@ export const AttendancePage: React.FC = () => {
             ]}
           />
         </DataTableCard>
+        </>
       ) : (
-        <DataTableCard>
+        <>
+        {/* 手机端请休假与重保审批卡片流 (<768px) */}
+        <div className="space-y-2.5 px-3 pb-4 md:hidden">
+          {filteredLeaveRequests.length === 0 ? (
+            <HrMobileEmptyCard title="未找到匹配的假勤申请单" onReset={() => setKeyword('')} />
+          ) : (
+            filteredLeaveRequests.map((req) => {
+              const attRow = baseAttendanceRows.find((a) => a.empName === req.empName);
+              const empObj = employees.find((e) => e.name === req.empName);
+              const onsiteDays = attRow
+                ? attRow.onsiteDays
+                : empObj
+                ? getLiveOaMetrics(empObj).onsiteDays
+                : 6;
+              const conflict = evaluateLeaveConflictAndLoad(
+                req,
+                attendanceList,
+                deliveries,
+                projects,
+                onsiteDays
+              );
+              return (
+                <HrMobileCard key={req.id}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <AvatarChip name={req.empName} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[13px] font-bold text-slate-900">{req.empName}</span>
+                          <span
+                            className={`inline-flex shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset ${
+                              req.type === '客户现场驻场'
+                                ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+                                : req.type === '周末重保加班'
+                                ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
+                                : req.type === '年假'
+                                ? 'bg-cyan-50 text-[#0E7490] ring-cyan-200/80'
+                                : req.type === '调休'
+                                ? 'bg-indigo-50 text-[#3730A3] ring-indigo-200/80'
+                                : 'bg-amber-50 text-[#B45309] ring-amber-200/80'
+                            }`}
+                          >
+                            {req.type}
+                          </span>
+                        </div>
+                        <div className="mt-0.5">
+                          <CodeChip value={req.code} onCopied={(v) => pushToast(`已复制单号 ${v}`, 'info')} />
+                        </div>
+                      </div>
+                    </div>
+                    <StatusBadge value={req.status} />
+                  </div>
+
+                  <HrCardMetricStrip
+                    cols={2}
+                    className="mt-2.5"
+                    items={[
+                      {
+                        label: '起止日期',
+                        value:
+                          req.startDate === req.endDate
+                            ? req.startDate
+                            : `${req.startDate} ~ ${req.endDate.slice(5)}`,
+                      },
+                      { label: '申请时长', value: `${req.days} 天` },
+                    ]}
+                  />
+
+                  <div className="mt-2 text-xs leading-relaxed text-slate-700">{req.reason}</div>
+
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                        conflict.level === 'warn'
+                          ? 'bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200/80'
+                          : conflict.level === 'care'
+                          ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                          : 'bg-emerald-50 text-[#0F8A5F]'
+                      }`}
+                    >
+                      {conflict.level === 'warn' ? (
+                        <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                      ) : conflict.level === 'care' ? (
+                        <Clock3 className="h-2.5 w-2.5 shrink-0" />
+                      ) : (
+                        <Check className="h-2.5 w-2.5 shrink-0" />
+                      )}
+                      {conflict.tag}
+                    </span>
+                    <span className="text-[11px] text-slate-400">{conflict.detail}</span>
+                  </div>
+
+                  <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5">
+                    <span className="text-[11px] text-slate-400">
+                      审批人：{req.approver || '待处理'}
+                    </span>
+                    {req.status === '待处理' && (!remote || serverCanManageCompensation) && (
+                      <div className="flex items-center gap-2">
+                        <ActionPill
+                          variant="danger"
+                          className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`}
+                          onClick={() => decideLeaveRequest(req.id, '驳回')}
+                        >
+                          <X className="h-3.5 w-3.5 shrink-0" />
+                          驳回
+                        </ActionPill>
+                        <ActionPill
+                          className={`!h-9 !px-3.5 ${HR_PILL_INLINE_CLS}`}
+                          onClick={() => decideLeaveRequest(req.id, '已通过')}
+                        >
+                          <Check className="h-3.5 w-3.5 shrink-0" />
+                          同意
+                        </ActionPill>
+                      </div>
+                    )}
+                  </div>
+                </HrMobileCard>
+              );
+            })
+          )}
+          <HrMobilePager
+            total={leaveRequests.length}
+            filteredTotal={filteredLeaveRequests.length}
+            summaryMetrics={[{ label: '待审批', value: `${pendingCount} 单`, tone: 'brand' }]}
+          />
+        </div>
+
+        {/* 平板优先级列分层 + 桌面完整表 (>=768px) */}
+        <DataTableCard className="hidden md:block">
           <div className="overflow-x-auto">
-            <table className="oa-table min-w-[920px] text-xs">
+            <table className="oa-table w-full text-xs xl:min-w-[920px]">
               <thead>
                 <tr>
-                  <th className="py-2.5 pl-5 pr-3">单号</th>
-                  <th className="px-3 py-2.5">申请人</th>
-                  <th className="px-3 py-2.5">类型</th>
-                  <th className="px-3 py-2.5">起止日期</th>
-                  <th className="px-3 py-2.5 text-right">天数</th>
-                  <th className="px-3 py-2.5">事由说明</th>
-                  <th className="px-3 py-2.5">状态</th>
-                  <th className="py-2.5 pl-3 pr-5 text-right">审批操作</th>
+                  <th className="hidden whitespace-nowrap py-2.5 pl-4 pr-2 xl:table-cell">单号</th>
+                  <th className="whitespace-nowrap px-2 py-2.5 pl-4 xl:pl-2">申请人</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">类型</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">起止日期</th>
+                  <th className="whitespace-nowrap px-2 py-2.5 text-right">天数</th>
+                  <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">事由说明</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">状态</th>
+                  <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right">审批操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -2914,16 +3932,16 @@ export const AttendancePage: React.FC = () => {
                   );
                   return (
                   <tr key={req.id} className="oa-row">
-                    <td className={`pl-5 pr-3 ${cellPy}`}>
+                    <td className={`hidden whitespace-nowrap pl-4 pr-2 xl:table-cell ${cellPy}`}>
                       <CodeChip
                         value={req.code}
                         onCopied={(v) => pushToast(`已复制单号 ${v}`, 'info')}
                       />
                     </td>
-                    <td className={`px-3 ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 pl-4 xl:pl-2 ${cellPy}`}>
                       <AvatarChip name={req.empName} showName />
                     </td>
-                    <td className={`px-3 ${cellPy}`}>
+                    <td className={`px-2 ${cellPy}`}>
                       <span
                         className={`inline-flex whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
                           req.type === '客户现场驻场'
@@ -2940,15 +3958,15 @@ export const AttendancePage: React.FC = () => {
                         {req.type}
                       </span>
                     </td>
-                    <td className={`whitespace-nowrap px-3 text-slate-600 tabular-nums ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 text-slate-600 tabular-nums ${cellPy}`}>
                       {req.startDate === req.endDate
                         ? req.startDate
                         : `${req.startDate} ~ ${req.endDate.slice(5)}`}
                     </td>
-                    <td className={`whitespace-nowrap px-3 text-right font-semibold text-slate-900 tabular-nums ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 text-right font-semibold text-slate-900 tabular-nums ${cellPy}`}>
                       {req.days} 天
                     </td>
-                    <td className={`min-w-[260px] max-w-[340px] px-3 ${cellPy}`}>
+                    <td className={`hidden min-w-[260px] max-w-[340px] px-2 xl:table-cell ${cellPy}`}>
                       <div className="text-slate-700">{req.reason}</div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span
@@ -2975,18 +3993,25 @@ export const AttendancePage: React.FC = () => {
                         </span>
                       </div>
                     </td>
-                    <td className={`px-3 ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 ${cellPy}`}>
                       <StatusBadge value={req.status} />
                     </td>
-                    <td className={`pl-3 pr-5 text-right ${cellPy}`}>
+                    <td className={`whitespace-nowrap pl-2 pr-4 text-right ${cellPy}`}>
                       {req.status === '待处理' && (!remote || serverCanManageCompensation) ? (
                         <div className="inline-flex items-center gap-1.5">
-                          <ActionPill onClick={() => decideLeaveRequest(req.id, '已通过')}>
-                            <Check className="h-3 w-3" />
+                          <ActionPill
+                            className={HR_PILL_INLINE_CLS}
+                            onClick={() => decideLeaveRequest(req.id, '已通过')}
+                          >
+                            <Check className="h-3 w-3 shrink-0" />
                             同意
                           </ActionPill>
-                          <ActionPill variant="danger" onClick={() => decideLeaveRequest(req.id, '驳回')}>
-                            <X className="h-3 w-3" />
+                          <ActionPill
+                            variant="danger"
+                            className={HR_PILL_INLINE_CLS}
+                            onClick={() => decideLeaveRequest(req.id, '驳回')}
+                          >
+                            <X className="h-3 w-3 shrink-0" />
                             驳回
                           </ActionPill>
                         </div>
@@ -3007,6 +4032,7 @@ export const AttendancePage: React.FC = () => {
             summaryMetrics={[{ label: '待审批', value: `${pendingCount} 单`, tone: 'brand' }]}
           />
         </DataTableCard>
+        </>
       )}
 
       <Modal
@@ -3145,6 +4171,8 @@ export const CompensationPage: React.FC = () => {
   const [tab, setTab] = useState<'payroll' | 'raises'>('payroll');
   const [keyword, setKeyword] = useState('');
   const [privacyMasked, setPrivacyMasked] = useState(false);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [mobileChartsOpen, setMobileChartsOpen] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density, setDensity] = useState<TableDensity>('comfortable');
 
@@ -3166,7 +4194,7 @@ export const CompensationPage: React.FC = () => {
   const [honorTitle, setHonorTitle] = useState('');
   const [reason, setReason] = useState('');
 
-  const isMaskedSelf = !hasCompManageAccess && privacyMasked;
+  const isMaskedSelf = privacyMasked;
 
   const totals = useMemo(() => {
     const base = visiblePayrolls.reduce((s, p) => s + p.basePay, 0);
@@ -3185,30 +4213,30 @@ export const CompensationPage: React.FC = () => {
       {
         label: '固定基本薪资',
         value: totals.base,
-        displayValue: hasCompManageAccess
-          ? `¥${(totals.base / 10000).toFixed(2)}万`
-          : isMaskedSelf
+        displayValue: isMaskedSelf
           ? maskSalaryDisplay()
+          : hasCompManageAccess
+          ? `¥${(totals.base / 10000).toFixed(2)}万`
           : `¥${totals.base.toLocaleString()}`,
         color: '#2356D8',
       },
       {
         label: '绩效浮动奖金',
         value: totals.perf,
-        displayValue: hasCompManageAccess
-          ? `¥${(totals.perf / 10000).toFixed(2)}万`
-          : isMaskedSelf
+        displayValue: isMaskedSelf
           ? maskSalaryDisplay()
+          : hasCompManageAccess
+          ? `¥${(totals.perf / 10000).toFixed(2)}万`
           : `¥${totals.perf.toLocaleString()}`,
         color: '#0F8A5F',
       },
       {
         label: '突出贡献激励',
         value: totals.contrib,
-        displayValue: hasCompManageAccess
-          ? `¥${(totals.contrib / 10000).toFixed(2)}万`
-          : isMaskedSelf
+        displayValue: isMaskedSelf
           ? maskSalaryDisplay()
+          : hasCompManageAccess
+          ? `¥${(totals.contrib / 10000).toFixed(2)}万`
           : `¥${totals.contrib.toLocaleString()}`,
         color: '#D97706',
       },
@@ -3294,7 +4322,131 @@ export const CompensationPage: React.FC = () => {
 
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
+      {/* 手机端黄金双行工具条 (<768px) */}
+      <FilterToolbar className="md:hidden !px-3 !py-2.5">
+        <div className="flex items-center gap-1.5">
+          {hasCompManageAccess || tab === 'raises' ? (
+            <SearchPillInput
+              value={keyword}
+              onChange={setKeyword}
+              placeholder={hasCompManageAccess ? '搜索姓名、部门' : '搜索记录'}
+              widthClass="w-full"
+              className="min-w-0 flex-1"
+            />
+          ) : (
+            <span className="inline-flex h-9 min-w-0 flex-1 items-center gap-1.5 truncate rounded-lg border border-[#C7D8FE] bg-[#EEF3FF]/70 px-2.5 text-xs font-medium text-[#1D46B8]">
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">个人薪资隐私保护</span>
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setPrivacyMasked((v) => !v)}
+            aria-label={privacyMasked ? '显示金额' : '隐藏金额'}
+            className={`inline-flex h-9 shrink-0 items-center gap-1 rounded-[9px] border px-2.5 text-xs font-medium transition active:scale-[0.98] ${
+              privacyMasked
+                ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
+                : 'border-[#D2DCE9] bg-white text-slate-700'
+            }`}
+          >
+            {privacyMasked ? (
+              <Eye className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <EyeOff className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span>{privacyMasked ? '显示' : '脱敏'}</span>
+          </button>
+          {hasCompManageAccess && (
+            <>
+              <HrFilterToggleButton
+                open={mobileToolsOpen}
+                onClick={() => setMobileToolsOpen((v) => !v)}
+                label="工具"
+                alertDot={totals.pending > 0}
+              />
+              <button
+                type="button"
+                disabled={!activeEmps.length}
+                onClick={openAdjustment}
+                className="oa-btn-create h-9 shrink-0 whitespace-nowrap text-xs"
+              >
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
+                调薪
+              </button>
+            </>
+          )}
+        </div>
+
+        {hasCompManageAccess && (
+          <HrCollapsiblePanel open={mobileToolsOpen}>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileToolsOpen(false);
+                  setRoiDrawerOpen(true);
+                }}
+                className="oa-btn-ghost h-9 flex-1 justify-center px-2.5 text-xs"
+              >
+                <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+                人效 ROI
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileToolsOpen(false);
+                  setMeritDrawerOpen(true);
+                }}
+                className="oa-btn-ghost h-9 flex-1 justify-center px-2.5 text-xs"
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                分位调薪
+              </button>
+              {totals.pending > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileToolsOpen(false);
+                    releaseAllPendingPayrolls();
+                  }}
+                  className="oa-btn-transfer h-9 w-full justify-center px-2.5 text-xs"
+                >
+                  <DuoPaperJetIcon className="h-3.5 w-3.5 shrink-0" />
+                  批量发薪 ({totals.pending})
+                </button>
+              )}
+            </div>
+          </HrCollapsiblePanel>
+        )}
+
+        <div className="mt-2">
+          <HrHScrollFade>
+            <SegmentedTabs
+              layoutId="hr-comp-tabs-mobile"
+              value={tab}
+              onChange={(v) => setTab(v as typeof tab)}
+              className={`w-full ${HR_HSCROLL_TABS_CLS}`}
+              options={[
+                {
+                  value: 'payroll',
+                  label: hasCompManageAccess ? '月度工资条' : '我的薪资明细',
+                  count: visiblePayrolls.length,
+                },
+                {
+                  value: 'raises',
+                  label: hasCompManageAccess ? '调薪与荣誉' : '个人调薪与荣誉',
+                  count: visibleSalaryHonorLogs.length,
+                },
+              ]}
+            />
+          </HrHScrollFade>
+        </div>
+      </FilterToolbar>
+
+      {/* 平板与桌面单行工具条 (>=768px) */}
+      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2 md:flex">
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedTabs
             layoutId="hr-comp-tabs"
@@ -3318,18 +4470,43 @@ export const CompensationPage: React.FC = () => {
               value={keyword}
               onChange={setKeyword}
               placeholder={hasCompManageAccess ? '搜索姓名、部门' : '搜索记录'}
-              widthClass="w-48"
+              widthClass="w-32 xl:w-44"
             />
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 xl:gap-2">
+          <button
+            type="button"
+            onClick={() => setPrivacyMasked((v) => !v)}
+            className={`oa-btn-ghost h-8 whitespace-nowrap px-2 text-xs xl:px-2.5 ${
+              privacyMasked ? '!border-[#C7D8FE] !bg-[#EEF3FF] !text-[#1D46B8]' : ''
+            }`}
+          >
+            {privacyMasked ? (
+              <>
+                <Eye className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                <span>
+                  显示<span className="hidden xl:inline">金额</span>
+                </span>
+              </>
+            ) : (
+              <>
+                <EyeOff className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                <span>
+                  <span className="hidden xl:inline">金额</span>脱敏
+                </span>
+              </>
+            )}
+          </button>
           {hasCompManageAccess ? (
             <>
-              <DensityToggle value={density} onChange={setDensity} />
+              <div className="hidden xl:block">
+                <DensityToggle value={density} onChange={setDensity} />
+              </div>
               <button
                 type="button"
                 onClick={() => setRoiDrawerOpen(true)}
-                className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+                className="oa-btn-ghost h-8 whitespace-nowrap px-2 text-xs xl:px-2.5"
               >
                 <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
                 人效 ROI
@@ -3337,7 +4514,7 @@ export const CompensationPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setMeritDrawerOpen(true)}
-                className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+                className="oa-btn-ghost h-8 whitespace-nowrap px-2 text-xs xl:px-2.5"
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
                 分位调薪
@@ -3346,9 +4523,9 @@ export const CompensationPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={releaseAllPendingPayrolls}
-                  className="oa-btn-subtle h-8 whitespace-nowrap px-2.5 text-xs"
+                  className="oa-btn-transfer h-8 whitespace-nowrap px-2 text-xs xl:px-2.5"
                 >
-                  <Send className="h-3.5 w-3.5 shrink-0" />
+                  <DuoPaperJetIcon className="h-3.5 w-3.5 shrink-0" />
                   批量发薪 ({totals.pending})
                 </button>
               )}
@@ -3356,59 +4533,41 @@ export const CompensationPage: React.FC = () => {
                 type="button"
                 disabled={!activeEmps.length}
                 onClick={openAdjustment}
-                className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
+                className="oa-btn-create h-8 whitespace-nowrap text-xs"
               >
-                <Plus className="h-3.5 w-3.5 shrink-0" />
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
                 调薪 / 荣誉
               </button>
             </>
           ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => setPrivacyMasked((v) => !v)}
-                className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
-              >
-                {privacyMasked ? (
-                  <>
-                    <Eye className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
-                    显示金额
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                    隐藏金额
-                  </>
-                )}
-              </button>
-              <span className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF]/70 px-3 text-xs font-medium text-[#1D46B8]">
-                <Lock className="h-3.5 w-3.5 shrink-0" />
-                个人薪资隐私保护
-              </span>
-            </>
+            <span className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF]/70 px-3 text-xs font-medium text-[#1D46B8]">
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+              个人薪资隐私保护
+            </span>
           )}
         </div>
       </FilterToolbar>
 
-      <MetricBand cols={4}>
+      <MetricBand cols={4} className={HR_METRIC_BAND_4_CLS}>
         {hasCompManageAccess ? (
           <>
             <MetricTile
               label="本月实发总额"
-              value={`¥${(totals.net / 10000).toFixed(2)}`}
-              unit="万"
-              sparkline={[25.8, 26.4, 27.1, 27.9, Number((totals.net / 10000).toFixed(2))]}
+              value={isMaskedSelf ? maskSalaryDisplay() : `¥${(totals.net / 10000).toFixed(2)}`}
+              unit={isMaskedSelf ? undefined : '万'}
               subLabel={`已发放 ${visiblePayrolls.length - totals.pending} 人 · 待发 ${totals.pending} 人`}
               icon={<Wallet className="h-3.5 w-3.5" />}
               tone="brand"
               highlight
             />
             <MetricTile
-              label="绩效与贡献激励池"
-              value={`¥${(totals.incentive / 10000).toFixed(2)}`}
-              unit="万"
-              trend={`占比 ${Math.round((totals.incentive / Math.max(1, totals.base + totals.incentive)) * 100)}%`}
-              subLabel={`贡献激励 ¥${(totals.contrib / 10000).toFixed(2)}万`}
+              label="绩效激励"
+              value={isMaskedSelf ? maskSalaryDisplay() : `¥${(totals.incentive / 10000).toFixed(2)}`}
+              unit={isMaskedSelf ? undefined : '万'}
+              badge={`占 ${Math.round((totals.incentive / Math.max(1, totals.base + totals.incentive)) * 100)}%`}
+              subLabel={isMaskedSelf ? '金额已脱敏' : `贡献激励 ¥${(totals.contrib / 10000).toFixed(2)}万`}
               icon={<TrendingUp className="h-3.5 w-3.5" />}
               tone="emerald"
             />
@@ -3416,14 +4575,13 @@ export const CompensationPage: React.FC = () => {
               label="本年调薪与荣誉"
               value={visibleSalaryHonorLogs.length}
               unit="笔"
-              subLabel="2026 年度累计"
+              subLabel="本年度累计"
               icon={<Award className="h-3.5 w-3.5" />}
               tone="amber"
             />
             <MetricTile
               label="工资条发放进度"
-              value={totals.releasedPct}
-              unit="%"
+              value={`${totals.releasedPct}%`}
               progress={totals.releasedPct}
               subLabel={`${visiblePayrolls.length - totals.pending} / ${visiblePayrolls.length} 份已发放`}
               icon={<UserCheck className="h-3.5 w-3.5" />}
@@ -3443,14 +4601,15 @@ export const CompensationPage: React.FC = () => {
             <MetricTile
               label="固定基本薪资"
               value={isMaskedSelf ? maskSalaryDisplay() : `¥${totals.base.toLocaleString()}`}
-              subLabel={visiblePayrolls[0]?.month || '2026-12'}
+              subLabel={visiblePayrolls[0]?.month || '当月周期'}
               icon={<Briefcase className="h-3.5 w-3.5" />}
               tone="slate"
             />
             <MetricTile
               label="绩效与贡献激励"
               value={isMaskedSelf ? maskSalaryDisplay() : `¥${totals.incentive.toLocaleString()}`}
-              trend={`占比 ${Math.round((totals.incentive / Math.max(1, totals.base + totals.incentive)) * 100)}%`}
+              badge={`占比 ${Math.round((totals.incentive / Math.max(1, totals.base + totals.incentive)) * 100)}%`}
+              subLabel="绩效与专项激励"
               icon={<TrendingUp className="h-3.5 w-3.5" />}
               tone="emerald"
             />
@@ -3458,7 +4617,7 @@ export const CompensationPage: React.FC = () => {
               label="年度荣誉与调薪"
               value={visibleSalaryHonorLogs.length}
               unit="条"
-              subLabel="2026 年度"
+              subLabel="本年度记录"
               icon={<Award className="h-3.5 w-3.5" />}
               tone="amber"
             />
@@ -3468,54 +4627,77 @@ export const CompensationPage: React.FC = () => {
 
       {/* 上半区：管理员展示部门堆叠对比 + 发薪进度；普通员工仅展示个人薪资构成 */}
       {hasCompManageAccess ? (
-        <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 xl:grid-cols-12">
-          <SurfaceCard
-            title="各部门薪酬构成对比"
-            icon={<Wallet className="h-3.5 w-3.5" />}
-            tone="brand"
-            className="xl:col-span-7"
+        <>
+          {tab === 'payroll' && (
+            <div className="px-3 md:hidden">
+              <HrMobileAnalyticsToggle
+                title="部门薪酬构成与发薪进度"
+                summary={`应发 ${
+                  isMaskedSelf
+                    ? maskSalaryDisplay()
+                    : `¥${((totals.base + totals.incentive) / 10000).toFixed(2)}万`
+                } · 已发 ${totals.releasedPct}%`}
+                icon={<Wallet className="h-3.5 w-3.5" />}
+                open={mobileChartsOpen}
+                onToggle={() => setMobileChartsOpen((v) => !v)}
+              />
+            </div>
+          )}
+          <div
+            className={`grid-cols-1 gap-3.5 px-3 sm:gap-4 sm:px-4 lg:grid-cols-12 lg:px-6 ${
+              tab === 'payroll' && mobileChartsOpen ? 'grid' : 'hidden md:grid'
+            }`}
           >
-            <DeptPayrollStackedChart slips={visiblePayrolls} />
-          </SurfaceCard>
+            <SurfaceCard
+              title="各部门薪酬构成对比"
+              icon={<Wallet className="h-3.5 w-3.5" />}
+              tone="brand"
+              className="lg:col-span-7"
+            >
+              <DeptPayrollStackedChart slips={visiblePayrolls} masked={isMaskedSelf} />
+            </SurfaceCard>
 
-          <SurfaceCard
-            title="全公司应发结构与发薪进度"
-            icon={<TrendingUp className="h-3.5 w-3.5" />}
-            tone="emerald"
-            extra={
-              <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
-                应发 ¥{((totals.base + totals.incentive) / 10000).toFixed(2)} 万
-              </span>
-            }
-            className="xl:col-span-5"
-          >
-            <div className="space-y-4">
-              <CategoryBar segments={paySegments} />
-              <div className="flex items-center justify-between gap-3 border-t border-[#EDF2F7] pt-4">
-                <div className="flex items-center gap-3">
-                  <RingGauge
-                    value={totals.releasedPct}
-                    size={50}
-                    strokeWidth={4.6}
-                    color={totals.releasedPct === 100 ? '#0F8A5F' : '#2356D8'}
-                  />
-                  <div className="text-xs">
-                    <div className="font-semibold text-slate-900">本月电子工资条已发</div>
-                    <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                      已确认 {visiblePayrolls.length - totals.pending} / {visiblePayrolls.length} 份 · 待发{' '}
-                      {totals.pending} 份
+            <SurfaceCard
+              title="应发结构与发薪进度"
+              icon={<TrendingUp className="h-3.5 w-3.5" />}
+              tone="emerald"
+              extra={
+                <span className="shrink-0 whitespace-nowrap font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
+                  应发 {isMaskedSelf ? maskSalaryDisplay() : `¥${((totals.base + totals.incentive) / 10000).toFixed(2)} 万`}
+                </span>
+              }
+              className="lg:col-span-5"
+            >
+              <div className="space-y-4">
+                <CategoryBar segments={paySegments} />
+                <div className="flex items-center justify-between gap-2.5 border-t border-[#EDF2F7] pt-4">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <RingGauge
+                      value={totals.releasedPct}
+                      size={48}
+                      strokeWidth={4.5}
+                      color={totals.releasedPct === 100 ? '#0F8A5F' : '#2356D8'}
+                    />
+                    <div className="min-w-0 text-xs">
+                      <div className="truncate font-semibold text-slate-900">本月电子工资条已发</div>
+                      <div className="mt-0.5 whitespace-nowrap text-[11px] text-slate-500 tabular-nums">
+                        已发 {visiblePayrolls.length - totals.pending}/{visiblePayrolls.length} 份 · 待发{' '}
+                        {totals.pending} 份
+                      </div>
                     </div>
                   </div>
+                  {totals.pending > 0 && (
+                    <ActionPill className={`shrink-0 ${HR_PILL_INLINE_CLS}`} onClick={releaseAllPendingPayrolls}>
+                      一键发薪
+                    </ActionPill>
+                  )}
                 </div>
-                {totals.pending > 0 && (
-                  <ActionPill onClick={releaseAllPendingPayrolls}>一键发薪</ActionPill>
-                )}
               </div>
-            </div>
-          </SurfaceCard>
-        </div>
+            </SurfaceCard>
+          </div>
+        </>
       ) : (
-        <div className="px-4 lg:px-6">
+        <div className="px-3 sm:px-4 lg:px-6">
           <SurfaceCard
             title="我的个人薪资明细"
             badge={visiblePayrolls[0]?.month || '2026-12'}
@@ -3523,8 +4705,11 @@ export const CompensationPage: React.FC = () => {
             tone="brand"
             extra={
               visiblePayrolls[0] && (
-                <ActionPill onClick={() => setActivePayslipId(visiblePayrolls[0].id)}>
-                  <Receipt className="h-3 w-3" />
+                <ActionPill
+                  className={HR_PILL_INLINE_CLS}
+                  onClick={() => setActivePayslipId(visiblePayrolls[0].id)}
+                >
+                  <Receipt className="h-3 w-3 shrink-0" />
                   查看电子工资条
                 </ActionPill>
               )
@@ -3536,20 +4721,127 @@ export const CompensationPage: React.FC = () => {
       )}
 
       {tab === 'payroll' ? (
-        <DataTableCard>
+        <>
+        {/* 手机端电子工资条商业卡片流 (<768px) */}
+        <div className="space-y-2.5 px-3 pb-4 md:hidden">
+          {filteredPayrolls.length === 0 ? (
+            <HrMobileEmptyCard
+              title={hasCompManageAccess ? '未找到匹配的工资条记录' : '本月个人工资条待生成'}
+              onReset={keyword ? () => setKeyword('') : undefined}
+            />
+          ) : (
+            filteredPayrolls.map((p) => (
+              <HrMobileCard key={p.id} onClick={() => setActivePayslipId(p.id)}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <AvatarChip name={p.empName} size="md" />
+                    <div className="min-w-0">
+                      <div className="truncate text-[13.5px] font-bold text-slate-900">{p.empName}</div>
+                      <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                        {p.title} · {p.dept.replace(/（.*?）/g, '')}
+                      </div>
+                    </div>
+                  </div>
+                  <StatusBadge value={p.status} />
+                </div>
+
+                {/* 本月实发金额主读数条 */}
+                <div className="mt-2.5 flex items-baseline justify-between rounded-lg bg-[#F4F7FF] px-3 py-2 tabular-nums">
+                  <span className="text-[11px] font-medium text-[#1D46B8]">本月实发金额</span>
+                  {isMaskedSelf ? (
+                    <span className="font-mono text-base font-bold text-slate-500">
+                      {maskSalaryDisplay()}
+                    </span>
+                  ) : (
+                    <AmountCell value={p.netPay} className="text-base" />
+                  )}
+                </div>
+
+                <HrCardMetricStrip
+                  className="mt-2"
+                  items={[
+                    {
+                      label: '基本薪',
+                      value: isMaskedSelf ? maskSalaryDisplay() : `¥${p.basePay.toLocaleString()}`,
+                    },
+                    {
+                      label: '绩效奖',
+                      value: isMaskedSelf ? (
+                        maskSalaryDisplay()
+                      ) : (
+                        <span className="text-[#0F8A5F]">¥{p.perfBonus.toLocaleString()}</span>
+                      ),
+                    },
+                    {
+                      label: '贡献激励',
+                      value: isMaskedSelf ? (
+                        maskSalaryDisplay()
+                      ) : p.contributionBonus > 0 ? (
+                        <span className="text-[#2356D8]">+¥{p.contributionBonus.toLocaleString()}</span>
+                      ) : (
+                        <span className="text-slate-400">¥0</span>
+                      ),
+                    },
+                  ]}
+                />
+
+                <div
+                  className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    五险一金 {isMaskedSelf ? maskSalaryDisplay() : `-¥${p.socialDeduction.toLocaleString()}`}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <ActionPill
+                      variant="neutral"
+                      className={`!h-9 !px-2.5 ${HR_PILL_INLINE_CLS}`}
+                      onClick={() => openEmployee360(p.empId)}
+                    >
+                      360°
+                    </ActionPill>
+                    <ActionPill
+                      className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`}
+                      onClick={() => setActivePayslipId(p.id)}
+                    >
+                      <Receipt className="h-3.5 w-3.5 shrink-0" />
+                      工资条
+                    </ActionPill>
+                  </div>
+                </div>
+              </HrMobileCard>
+            ))
+          )}
+          <HrMobilePager
+            total={visiblePayrolls.length}
+            filteredTotal={filteredPayrolls.length}
+            summaryMetrics={[
+              {
+                label: hasCompManageAccess ? '实发合计' : '本人实发',
+                value: isMaskedSelf
+                  ? maskSalaryDisplay()
+                  : `¥${filteredPayrolls.reduce((s, p) => s + p.netPay, 0).toLocaleString()}`,
+                tone: 'brand',
+              },
+            ]}
+          />
+        </div>
+
+        {/* 平板优先级列分层 + 桌面完整表 (>=768px) */}
+        <DataTableCard className="hidden md:block">
           <div className="overflow-x-auto">
-            <table className="oa-table w-full min-w-[920px] text-xs">
+            <table className="oa-table w-full text-xs xl:min-w-[920px]">
               <thead>
                 <tr>
-                  <th className="py-2.5 pl-5 pr-3">员工</th>
-                  <th className="px-3 py-2.5">部门 / 职位</th>
+                  <th className="whitespace-nowrap py-2.5 pl-4 pr-2">员工</th>
+                  <th className="hidden whitespace-nowrap px-2 py-2.5 lg:table-cell">部门 / 职位</th>
                   <SortableTh
                     label="固定基本薪资"
                     sortKey="basePay"
                     sortState={sortState}
                     onSort={(k) => setSortState((p) => cycleSort(p, k))}
                     align="right"
-                    className="px-3"
+                    className="px-2"
                   />
                   <SortableTh
                     label="绩效浮动奖金"
@@ -3557,7 +4849,7 @@ export const CompensationPage: React.FC = () => {
                     sortState={sortState}
                     onSort={(k) => setSortState((p) => cycleSort(p, k))}
                     align="right"
-                    className="px-3"
+                    className="px-2"
                   />
                   <SortableTh
                     label="突出贡献激励"
@@ -3565,18 +4857,18 @@ export const CompensationPage: React.FC = () => {
                     sortState={sortState}
                     onSort={(k) => setSortState((p) => cycleSort(p, k))}
                     align="right"
-                    className="px-3"
+                    className="hidden px-2 xl:table-cell"
                   />
-                  <th className="px-3 py-2.5 text-right">五险一金个人</th>
+                  <th className="hidden whitespace-nowrap px-2 py-2.5 text-right xl:table-cell">五险一金个人</th>
                   <SortableTh
                     label="本月实发金额"
                     sortKey="netPay"
                     sortState={sortState}
                     onSort={(k) => setSortState((p) => cycleSort(p, k))}
                     align="right"
-                    className="px-3"
+                    className="px-2"
                   />
-                  <th className="whitespace-nowrap py-2.5 pl-3 pr-5 text-right">状态 / 工资条</th>
+                  <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right">状态 / 工资条</th>
                 </tr>
               </thead>
               <tbody>
@@ -3594,7 +4886,7 @@ export const CompensationPage: React.FC = () => {
                     className="oa-row cursor-pointer"
                   >
                     <td
-                      className={`whitespace-nowrap pl-5 pr-3 ${cellPy}`}
+                      className={`whitespace-nowrap pl-4 pr-2 ${cellPy}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         openEmployee360(p.empId);
@@ -3602,25 +4894,25 @@ export const CompensationPage: React.FC = () => {
                     >
                       <AvatarChip name={p.empName} showName />
                     </td>
-                    <td className={`whitespace-nowrap px-3 ${cellPy}`}>
-                      <div className="font-medium text-slate-800">{p.title}</div>
-                      <div className="text-[11px] text-slate-400">{p.dept}</div>
+                    <td className={`hidden max-w-[136px] px-2 lg:table-cell xl:max-w-[180px] ${cellPy}`}>
+                      <div className="truncate font-medium text-slate-800" title={p.title}>{p.title}</div>
+                      <div className="truncate text-[11px] text-slate-400" title={p.dept}>{p.dept}</div>
                     </td>
-                    <td className={`whitespace-nowrap px-3 text-right ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 text-right ${cellPy}`}>
                       {isMaskedSelf ? (
                         <span className="font-mono text-slate-400">{maskSalaryDisplay()}</span>
                       ) : (
                         <AmountCell value={p.basePay} tone="muted" />
                       )}
                     </td>
-                    <td className={`whitespace-nowrap px-3 text-right ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 text-right ${cellPy}`}>
                       {isMaskedSelf ? (
                         <span className="font-mono text-slate-400">{maskSalaryDisplay()}</span>
                       ) : (
                         <AmountCell value={p.perfBonus} tone="emerald" />
                       )}
                     </td>
-                    <td className={`whitespace-nowrap px-3 text-right ${cellPy}`}>
+                    <td className={`hidden whitespace-nowrap px-2 text-right xl:table-cell ${cellPy}`}>
                       {isMaskedSelf ? (
                         <span className="font-mono text-slate-400">{maskSalaryDisplay()}</span>
                       ) : p.contributionBonus > 0 ? (
@@ -3629,10 +4921,10 @@ export const CompensationPage: React.FC = () => {
                         <span className="text-slate-300">—</span>
                       )}
                     </td>
-                    <td className={`whitespace-nowrap px-3 text-right text-slate-400 tabular-nums ${cellPy}`}>
+                    <td className={`hidden whitespace-nowrap px-2 text-right text-slate-400 tabular-nums xl:table-cell ${cellPy}`}>
                       {isMaskedSelf ? maskSalaryDisplay() : `-¥${p.socialDeduction.toLocaleString()}`}
                     </td>
-                    <td className={`whitespace-nowrap px-3 text-right ${cellPy}`}>
+                    <td className={`whitespace-nowrap px-2 text-right ${cellPy}`}>
                       {isMaskedSelf ? (
                         <span className="font-mono font-semibold text-slate-500">{maskSalaryDisplay()}</span>
                       ) : (
@@ -3640,12 +4932,16 @@ export const CompensationPage: React.FC = () => {
                       )}
                     </td>
                     <td
-                      className={`whitespace-nowrap pl-3 pr-5 text-right ${cellPy}`}
+                      className={`whitespace-nowrap pl-2 pr-4 text-right ${cellPy}`}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="inline-flex items-center justify-end gap-2">
                         <StatusBadge value={p.status} />
-                        <ActionPill variant="neutral" onClick={() => setActivePayslipId(p.id)}>
+                        <ActionPill
+                          variant="neutral"
+                          className={HR_PILL_INLINE_CLS}
+                          onClick={() => setActivePayslipId(p.id)}
+                        >
                           <Receipt className="h-3 w-3 shrink-0" />
                           工资条
                         </ActionPill>
@@ -3678,18 +4974,98 @@ export const CompensationPage: React.FC = () => {
             ]}
           />
         </DataTableCard>
+        </>
       ) : (
-        <DataTableCard>
+        <>
+        {/* 手机端调薪与荣誉卡片流 (<768px) */}
+        <div className="space-y-2.5 px-3 pb-4 md:hidden">
+          {filteredSalaryHonorLogs.length === 0 ? (
+            <HrMobileEmptyCard
+              title="未找到匹配的调薪或荣誉记录"
+              onReset={() => setKeyword('')}
+            />
+          ) : (
+            filteredSalaryHonorLogs.map((log) => {
+              const pct =
+                log.beforeSalary && log.afterSalary && log.beforeSalary > 0
+                  ? (((log.afterSalary - log.beforeSalary) / log.beforeSalary) * 100).toFixed(1)
+                  : null;
+              return (
+                <HrMobileCard key={log.id} onClick={() => openEmployee360(log.empId)}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <AvatarChip name={log.empName} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[13px] font-bold text-slate-900">{log.empName}</span>
+                          <StatusBadge value={log.changeType} />
+                        </div>
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
+                      {log.date}
+                    </span>
+                  </div>
+
+                  {log.beforeSalary && log.afterSalary && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs tabular-nums">
+                      <span className="text-[11px] text-slate-400">月基本薪变动</span>
+                      {isMaskedSelf ? (
+                        <span className="font-mono text-slate-400">{maskSalaryDisplay()}</span>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5">
+                          <AmountCell value={log.beforeSalary} tone="muted" />
+                          <span className="text-slate-300">→</span>
+                          <AmountCell value={log.afterSalary} tone="emerald" />
+                          {pct && (
+                            <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-bold text-[#0F8A5F]">
+                              +{pct}%
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {log.honorTitle && (
+                    <div className="mt-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                        <Award className="h-3 w-3 shrink-0" />
+                        {log.honorTitle}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="mt-2 text-xs leading-relaxed text-slate-600">{log.reason}</div>
+                </HrMobileCard>
+              );
+            })
+          )}
+          <HrMobilePager
+            total={visibleSalaryHonorLogs.length}
+            filteredTotal={filteredSalaryHonorLogs.length}
+            summaryMetrics={[
+              {
+                label: hasCompManageAccess ? '年度记录数' : '可见记录',
+                value: `${visibleSalaryHonorLogs.length} 条`,
+                tone: 'emerald',
+              },
+            ]}
+          />
+        </div>
+
+        {/* 平板优先级列分层 + 桌面完整表 (>=768px) */}
+        <DataTableCard className="hidden md:block">
           <div className="overflow-x-auto">
-            <table className="oa-table w-full min-w-[880px] text-xs">
+            <table className="oa-table w-full text-xs xl:min-w-[880px]">
               <thead>
                 <tr>
-                  <th className="py-2.5 pl-5 pr-3">生效日期</th>
-                  <th className="px-3 py-2.5">员工</th>
-                  <th className="px-3 py-2.5">变更类别</th>
-                  <th className="px-3 py-2.5 text-right">月基本薪变动</th>
-                  <th className="px-3 py-2.5">授予荣誉</th>
-                  <th className="py-2.5 pl-3 pr-5">评定依据说明</th>
+                  <th className="whitespace-nowrap py-2.5 pl-4 pr-2">生效日期</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">员工</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">变更类别</th>
+                  <th className="whitespace-nowrap px-2 py-2.5 text-right">月基本薪变动</th>
+                  <th className="whitespace-nowrap px-2 py-2.5">授予荣誉</th>
+                  <th className="hidden whitespace-nowrap py-2.5 pl-2 pr-4 xl:table-cell">评定依据说明</th>
                 </tr>
               </thead>
               <tbody>
@@ -3750,7 +5126,7 @@ export const CompensationPage: React.FC = () => {
                           <span className="text-slate-400">—</span>
                         )}
                       </td>
-                      <td className={`pl-3 pr-5 text-slate-600 ${cellPy}`}>{log.reason}</td>
+                      <td className={`hidden pl-2 pr-4 text-slate-600 xl:table-cell ${cellPy}`}>{log.reason}</td>
                     </tr>
                   );
                   })
@@ -3770,6 +5146,7 @@ export const CompensationPage: React.FC = () => {
             ]}
           />
         </DataTableCard>
+        </>
       )}
 
       {hasCompManageAccess && (

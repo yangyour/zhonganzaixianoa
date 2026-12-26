@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Input, Select, Switch, Tooltip } from 'antd';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
   ArrowRightLeft,
@@ -11,6 +12,7 @@ import {
   Lock,
   Plus,
   Send,
+  SlidersHorizontal,
   Sparkles,
   UserCheck,
   UserMinus,
@@ -20,12 +22,18 @@ import {
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useViewport } from '@/hooks/useViewport';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
 import { listCustomerStaff, type CustomerStaff } from '@/services/api/customer.api';
 import { recommendCustomerHandoverSuccessor } from '@/utils/hrAiEngine';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { IronTriangleBadge, MspBadge } from '@/components/common/VisualBadges';
+import {
+  DuoAddSignerIcon,
+  DuoPaperJetIcon,
+  DuoPlusStarIcon,
+} from '@/components/common/ArtisanIcons';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { CustomerFormDrawer } from '@/components/forms/CustomerFormDrawer';
@@ -82,6 +90,7 @@ export const CustomerArchivePage: React.FC = () => {
 
 const CustomerArchiveContent: React.FC = () => {
   const navigate = useNavigate();
+  const { isMobile } = useViewport();
   const {
     user,
     customers,
@@ -109,9 +118,12 @@ const CustomerArchiveContent: React.FC = () => {
   const [scopeTab, setScopeTab] = useState<CustomerDirectoryScope>('all');
   const [deptFilter, setDeptFilter] = useState<string>('全部部门');
   const [ownerFilter, setOwnerFilter] = useState<string>('全部负责人');
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
   const debouncedKeyword = useDebouncedValue(keyword, 220);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const archiveAdvFilterCount =
+    (deptFilter !== '全部部门' ? 1 : 0) + (ownerFilter !== '全部负责人' ? 1 : 0);
 
   // 真实远端客户目录与当前账号权限内客户集（remote 模式下 100% 消费后端真实库数据）
   const [remoteDirectoryBase, setRemoteDirectoryBase] = useState<RemoteCustomerRecord[] | null>(
@@ -781,12 +793,16 @@ const CustomerArchiveContent: React.FC = () => {
 
   return (
     <PageShell>
-      {/* 顶部指标带 */}
-      <MetricBand cols={4}>
+      {/* 顶部指标带（手机紧凑 2 列，平板与桌面 4 列一行） */}
+      <MetricBand
+        cols={4}
+        className="!px-3 sm:!px-4 lg:!px-6 [&>div>div]:!grid-cols-2 md:[&>div>div]:!grid-cols-4 [&>div>div>*]:min-w-0 max-md:[&>div>div>div]:!px-3 max-md:[&>div>div>div]:!py-2.5 md:max-lg:[&>div>div>div]:!px-3 md:max-lg:[&>div>div>div]:!py-2.5"
+      >
         <MetricTile
           label="全司客户库"
           value={stats.total}
           unit="家"
+          subLabel={`我负责 ${stats.mine} 家 · 他人 ${stats.others} 家`}
           icon={<Users className="h-3.5 w-3.5" />}
           tone="brand"
           onClick={() => setScopeTab('all')}
@@ -794,26 +810,34 @@ const CustomerArchiveContent: React.FC = () => {
         <MetricTile
           label="我负责"
           value={stats.mine}
-          unit={`他人 ${stats.others} 家`}
+          unit="家"
+          subLabel={`他人负责 ${stats.others} 家`}
           icon={<UserCheck className="h-3.5 w-3.5" />}
           tone="emerald"
-          onClick={() => setScopeTab('mine')}
+          active={scopeTab === 'mine'}
+          onClick={() => setScopeTab((prev) => (prev === 'mine' ? 'all' : 'mine'))}
         />
         <MetricTile
           label="待交接"
           value={stats.needHandover}
           unit="家"
+          subLabel={stats.needHandover > 0 ? '待确认分配' : '无待交接客户'}
           icon={<UserMinus className="h-3.5 w-3.5" />}
           tone="amber"
           highlight={stats.needHandover > 0}
-          onClick={() => setScopeTab('pendingHandover')}
+          active={scopeTab === 'pendingHandover'}
+          onClick={() =>
+            setScopeTab((prev) => (prev === 'pendingHandover' ? 'all' : 'pendingHandover'))
+          }
         />
         <MetricTile
           label="待审划转"
           value={stats.pendingClaims}
-          unit={`交接 ${customerTransfers.length} 次`}
+          unit="笔"
+          subLabel={`交接记录 ${customerTransfers.length} 次`}
           icon={<ArrowRightLeft className="h-3.5 w-3.5" />}
           tone="brand"
+          active={recordsDrawerOpen}
           onClick={() => {
             setRecordsTab(stats.pendingClaims > 0 ? 'claims' : 'transfers');
             setRecordsDrawerOpen(true);
@@ -821,14 +845,176 @@ const CustomerArchiveContent: React.FC = () => {
         />
       </MetricBand>
 
-      {/* 单行筛选与主操作工具条 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-1.5 xl:flex-nowrap">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 xl:flex-nowrap">
+      {/* 筛选与主操作工具条（手机端黄金双行 + 可折叠部门/销售筛选，桌面单行） */}
+      <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-1.5 xl:flex-nowrap">
+        {/* 手机端第一行：搜索 + 筛选 + 申请记录 + 新增 */}
+        <div className="flex items-center gap-1.5 md:hidden">
+          <SearchPillInput
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="搜企业名 / 信用代码 / 归属人"
+            widthClass="w-full"
+            className="min-w-0 flex-1 [&_input]:!h-9"
+          />
+          <button
+            type="button"
+            onClick={() => setMobileFilterOpen((v) => !v)}
+            aria-label="筛选部门与负责人"
+            className={`relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition ${
+              mobileFilterOpen || archiveAdvFilterCount > 0
+                ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]'
+                : 'border-[#D2DCE9] bg-white text-slate-600'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            {archiveAdvFilterCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2356D8] px-1 text-[9.5px] font-bold tabular-nums text-white">
+                {archiveAdvFilterCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRecordsTab(stats.pendingClaims > 0 ? 'claims' : 'transfers');
+              setRecordsDrawerOpen(true);
+            }}
+            aria-label="申请与交接记录"
+            className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#D2DCE9] bg-white text-slate-600 transition active:bg-[#F3F6FA]"
+          >
+            <History className="h-4 w-4" />
+            {stats.pendingClaims > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#DC2626] px-1 text-[9.5px] font-bold tabular-nums text-white">
+                {stats.pendingClaims}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCreateOpen(true);
+              void customerApi
+                .searchCustomerDirectory(
+                  { currentUserName: meName },
+                  { fallbackCustomers: customers, canViewRecord }
+                )
+                .catch(() => {});
+            }}
+            className="oa-btn-brand h-9 shrink-0 px-3 text-xs whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>新增</span>
+          </button>
+        </div>
+
+        {/* 手机端第二行：归属范围等宽铺满 */}
+        <div className="flex md:hidden">
+          <SegmentedTabs
+            layoutId="cus-archive-scope-m"
+            value={scopeTab}
+            onChange={(v) => setScopeTab(v as CustomerDirectoryScope)}
+            className="w-full justify-between !flex-nowrap [&>button]:flex-1 [&>button]:!px-1.5"
+            options={[
+              { value: 'all', label: '全公司', count: stats.total },
+              { value: 'mine', label: '我负责', count: stats.mine },
+              { value: 'others', label: '他人', count: stats.others },
+              { value: 'pendingHandover', label: '待交接', count: stats.needHandover },
+            ]}
+          />
+        </div>
+
+        {/* 手机端折叠部门与负责人筛选面板 */}
+        <AnimatePresence initial={false}>
+          {mobileFilterOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden md:hidden"
+            >
+              <div className="space-y-2 border-t border-[#EDF2F7] pt-2.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <Select
+                    size="small"
+                    showSearch
+                    optionFilterProp="label"
+                    value={deptFilter}
+                    onChange={(val) => {
+                      setDeptFilter(val || '全部部门');
+                      setOwnerFilter('全部负责人');
+                    }}
+                    className="w-full"
+                    style={{ height: 34 }}
+                    options={deptSelectOptions}
+                    optionRender={(opt) => (
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate">{opt.data.label}</span>
+                        <span className="tabular-nums text-[11px] text-slate-400">{opt.data.count}</span>
+                      </div>
+                    )}
+                  />
+                  <Select
+                    size="small"
+                    showSearch
+                    optionFilterProp="label"
+                    value={ownerFilter}
+                    onChange={(val) => setOwnerFilter(val || '全部负责人')}
+                    className="w-full"
+                    style={{ height: 34 }}
+                    options={ownerSelectOptions}
+                    optionRender={(opt) => (
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="flex items-center gap-1.5 truncate">
+                          <span>{opt.data.label}</span>
+                          {'resigned' in opt.data && opt.data.resigned && (
+                            <span className="rounded bg-rose-50 px-1 text-[10px] text-[#DC2626]">离职</span>
+                          )}
+                        </span>
+                        <span className="tabular-nums text-[11px] text-slate-400">{opt.data.count}</span>
+                      </div>
+                    )}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  {archiveAdvFilterCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeptFilter('全部部门');
+                        setOwnerFilter('全部负责人');
+                      }}
+                      className="text-xs font-medium text-[#2356D8]"
+                    >
+                      重置部门与人员
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileFilterOpen(false);
+                      openBatchHandover();
+                    }}
+                    className="oa-btn-transfer h-8 px-3 text-xs"
+                  >
+                    <DuoPaperJetIcon className="h-3.5 w-3.5" />
+                    <span>离职/调岗交接</span>
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* 平板与桌面端紧凑工具条（lg/1024px+ 严守单行不折行） */}
+        <div className="hidden min-w-0 flex-wrap items-center gap-1.5 md:flex lg:flex-nowrap">
           <SegmentedTabs
             layoutId="cus-archive-scope"
             value={scopeTab}
             onChange={(v) => setScopeTab(v as CustomerDirectoryScope)}
-            className="!flex-nowrap [&>button]:!px-2"
+            className="!flex-nowrap [&>button]:!px-1.5 xl:[&>button]:!px-2"
             options={[
               { value: 'all', label: '全公司', count: stats.total },
               { value: 'mine', label: '我负责', count: stats.mine },
@@ -845,7 +1031,7 @@ const CustomerArchiveContent: React.FC = () => {
               setDeptFilter(val || '全部部门');
               setOwnerFilter('全部负责人');
             }}
-            className="w-[104px] shrink-0"
+            className="w-[108px] shrink-0 xl:w-[110px]"
             options={deptSelectOptions}
             optionRender={(opt) => (
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -860,7 +1046,7 @@ const CustomerArchiveContent: React.FC = () => {
             optionFilterProp="label"
             value={ownerFilter}
             onChange={(val) => setOwnerFilter(val || '全部负责人')}
-            className="w-[104px] shrink-0"
+            className="w-[108px] shrink-0 xl:w-[110px]"
             options={ownerSelectOptions}
             optionRender={(opt) => (
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -876,56 +1062,304 @@ const CustomerArchiveContent: React.FC = () => {
           />
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="hidden w-full shrink-0 items-center justify-between gap-1.5 md:flex xl:w-auto xl:justify-end">
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜企业名 / 归属人"
-            widthClass="w-48 min-w-[180px]"
+            placeholder="搜企业 / 归属人"
+            widthClass="w-44 xl:w-48"
           />
-          <button
-            type="button"
-            onClick={() => {
-              setRecordsTab(stats.pendingClaims > 0 ? 'claims' : 'transfers');
-              setRecordsDrawerOpen(true);
-            }}
-            className="oa-btn-ghost h-8 px-2 text-xs whitespace-nowrap"
-          >
-            <History className="h-3.5 w-3.5 text-[#2356D8]" />
-            <span>申请与交接</span>
-            {stats.pendingClaims > 0 && (
-              <span className="rounded-full bg-[#DC2626] px-1.5 py-0.2 text-[10px] font-bold tabular-nums text-white">
-                {stats.pendingClaims}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={openBatchHandover}
-            className="oa-btn-ghost h-8 px-2 text-xs whitespace-nowrap"
-          >
-            <ArrowRightLeft className="h-3.5 w-3.5 text-[#0F8A5F]" />
-            <span>交接{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setCreateOpen(true);
-              void customerApi
-                .searchCustomerDirectory({ currentUserName: meName }, { fallbackCustomers: customers, canViewRecord })
-                .catch(() => {});
-            }}
-            className="oa-btn-brand h-8 px-2.5 text-xs whitespace-nowrap"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            新增客户
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setRecordsTab(stats.pendingClaims > 0 ? 'claims' : 'transfers');
+                setRecordsDrawerOpen(true);
+              }}
+              className="oa-btn-ghost h-8 px-2 text-xs whitespace-nowrap xl:px-2.5"
+            >
+              <History className="h-3.5 w-3.5 text-[#2356D8]" />
+              <span className="hidden xl:inline">申请与交接</span>
+              <span className="xl:hidden">记录</span>
+              {stats.pendingClaims > 0 && (
+                <span className="rounded-full bg-[#DC2626] px-1.5 py-0.2 text-[10px] font-bold tabular-nums text-white">
+                  {stats.pendingClaims}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={openBatchHandover}
+              className="oa-btn-ghost h-8 px-2 text-xs whitespace-nowrap xl:px-2.5"
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5 text-[#0E7490]" />
+              <span>交接{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCreateOpen(true);
+                void customerApi
+                  .searchCustomerDirectory({ currentUserName: meName }, { fallbackCustomers: customers, canViewRecord })
+                  .catch(() => {});
+              }}
+              className="oa-btn-brand h-8 px-2.5 text-xs whitespace-nowrap xl:px-3"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">新增客户</span>
+              <span className="xl:hidden">新增</span>
+            </button>
+          </div>
         </div>
       </FilterToolbar>
 
-      {/* 全司防撞单客户台账 */}
-      <DataTableCard>
-        <div className="overflow-x-auto">
+      {/* 全司防撞单客户台账：手机端商业档案卡片流 + 平板列分层 + 桌面全列 */}
+      <DataTableCard className="!mx-3 sm:!mx-4 lg:!mx-6">
+        {/* 手机端批量选择交接条 */}
+        {isMobile && selectedIds.length > 0 && (
+          <div className="flex items-center justify-between gap-2 border-b border-[#C7D8FE] bg-[#EEF3FF] px-3.5 py-2 text-xs">
+            <span className="font-semibold tabular-nums text-[#1D46B8]">
+              已选 {selectedIds.length} 家客户
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="text-xs font-medium text-slate-500"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={openBatchHandover}
+                className="oa-btn-transfer h-8 px-3 text-xs"
+              >
+                <DuoPaperJetIcon className="h-3.5 w-3.5" />
+                批量交接
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 手机端（<768px）：商业客户档案卡片流 */}
+        <div className="divide-y divide-[#EDF2F7] md:hidden">
+          {filtered.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2.5 px-4 py-12 text-center text-xs text-slate-400">
+              <span>未查到匹配客户，可直接新建建档</span>
+              {(keyword ||
+                deptFilter !== '全部部门' ||
+                ownerFilter !== '全部负责人' ||
+                scopeTab !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKeyword('');
+                    setDeptFilter('全部部门');
+                    setOwnerFilter('全部负责人');
+                    setScopeTab('all');
+                  }}
+                  className="oa-btn-subtle h-8 px-3 text-xs"
+                >
+                  重置筛选条件
+                </button>
+              )}
+            </div>
+          ) : (
+            filtered.map((c) => {
+              const resigned = remote ? c.ownerResigned === true : isResignedOwner(c.salesOwner);
+              const unfollowed = c.unfollowedDays ?? 0;
+              const isMine = owned(c);
+              const canViewDetail = canViewArchiveCustomer(c);
+              const creditCode = getCustomerCreditCode(c);
+              const deptDisplay = getCustomerDept(c);
+              const activeProjCount = remote
+                ? c.projectCount ?? 0
+                : projects.filter(
+                    (p) => p.customerName === c.name && p.projectStatus === '跟单中'
+                  ).length;
+              const pendingReq = pendingClaimMap.get(c.id);
+              const isSelected = selectedIds.includes(c.id);
+
+              return (
+                <div
+                  key={c.id}
+                  onClick={() => {
+                    if (canViewDetail) {
+                      setActiveCustomerId(c.id);
+                    } else {
+                      openClaimModal(c);
+                    }
+                  }}
+                  className={`cursor-pointer px-3.5 py-3 text-xs transition-colors active:bg-[#F5F8FF] ${
+                    isSelected ? 'bg-[#EEF3FF]/60' : 'bg-white'
+                  }`}
+                >
+                  {/* 顶行：勾选 + 完整公司名 + 活跃状态 */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          setSelectedIds((prev) =>
+                            e.target.checked
+                              ? [...prev, c.id]
+                              : prev.filter((id) => id !== c.id)
+                          )
+                        }
+                        className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CBD5E1]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[14px] font-bold text-slate-900">
+                          {c.name}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-400">
+                          {canViewDetail && c.isIronTriangle && <IronTriangleBadge compact />}
+                          {canViewDetail && c.isMspClient && <MspBadge compact />}
+                          {(() => {
+                            const masked = maskCreditCode(creditCode, canViewDetail);
+                            return masked && masked !== '—' && masked !== '-' ? (
+                              <span className="font-mono">{masked}</span>
+                            ) : null;
+                          })()}
+                          {c.industry1 && <span>{c.industry1}</span>}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0">
+                      {resigned ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200">
+                          <UserMinus className="h-3 w-3" />
+                          待交接
+                        </span>
+                      ) : unfollowed >= 30 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#B45309] ring-1 ring-inset ring-amber-200">
+                          <Clock className="h-3 w-3" />
+                          沉默{unfollowed}天
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200">
+                          {c.activeStatus || '活跃跟进'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 中区：客户层级 + 在跟项目 + 最近跟进微条（不重复归属人） */}
+                  <div className="mt-2.5 grid grid-cols-3 gap-1.5 rounded-lg bg-[#F8FAFC] px-2.5 py-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-slate-400">客户层级</div>
+                      <div className="mt-0.5">
+                        {canViewDetail ? (
+                          <span className="font-semibold text-[#1D46B8]">
+                            {tierDisplay(c.tier)}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-0.5 font-medium text-slate-400">
+                            <Lock className="h-2.5 w-2.5" />
+                            已脱敏
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 text-center">
+                      <div className="text-[10px] text-slate-400">在跟项目</div>
+                      <div className="mt-0.5 font-bold tabular-nums text-slate-800">
+                        {canViewDetail ? `${activeProjCount} 个` : '—'}
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 text-right tabular-nums">
+                      <div className="text-[10px] text-slate-400">最近跟进</div>
+                      <div className="mt-0.5 truncate font-semibold text-slate-700">
+                        {canViewDetail
+                          ? c.lastVisitAt || '待跟进'
+                          : remote
+                          ? c.followStatus || '—'
+                          : resigned
+                          ? '原归属离职'
+                          : unfollowed >= 30
+                          ? '超30天未访'
+                          : '近30天活跃'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 底行：归属销售与部门 + 快捷操作按钮 */}
+                  <div
+                    className="mt-2.5 flex items-center justify-between gap-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <AvatarChip name={c.salesOwner} showName size="sm" />
+                      {isMine && (
+                        <span className="shrink-0 rounded bg-[#EEF3FF] px-1 text-[9.5px] font-bold text-[#1D46B8]">
+                          我
+                        </span>
+                      )}
+                      {resigned && (
+                        <span className="shrink-0 rounded bg-rose-50 px-1 text-[9.5px] font-bold text-[#DC2626]">
+                          离职
+                        </span>
+                      )}
+                      <span className="truncate text-[10.5px] text-slate-400">
+                        · {deptDisplay.replace(/（.*?）/, '')}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {canViewDetail && (isMine || !canApproveOrHandoverAll) && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveCustomerId(c.id)}
+                          className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11.5px] font-semibold text-slate-700 active:bg-[#F3F6FA]"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          360°
+                        </button>
+                      )}
+                      {pendingReq ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecordsTab('claims');
+                            setRecordsDrawerOpen(true);
+                          }}
+                          className="inline-flex min-h-[34px] items-center whitespace-nowrap rounded-lg bg-amber-50 px-2.5 text-[11.5px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200"
+                        >
+                          审批中
+                        </button>
+                      ) : !isMine ? (
+                        <button
+                          type="button"
+                          onClick={() => openClaimModal(c)}
+                          className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11.5px] font-semibold text-[#1D46B8] active:bg-[#DCE7FF]"
+                        >
+                          <Send className="h-3 w-3" />
+                          申请划转
+                        </button>
+                      ) : null}
+                      {canViewDetail && (isMine || canApproveOrHandoverAll) && (
+                        <button
+                          type="button"
+                          onClick={() => openHandoverForSingle(c)}
+                          className="inline-flex min-h-[34px] items-center whitespace-nowrap rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11.5px] font-medium text-slate-600 active:bg-[#F3F6FA]"
+                        >
+                          交接
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* 平板与桌面端（>=768px）：严格列分层确保 768px / 1024px / 1440px 操作列 100% 完整无裁切 */}
+        <div className="hidden overflow-x-auto md:block">
           <table className="oa-table w-full text-xs">
             <thead>
               <tr>
@@ -939,12 +1373,12 @@ const CustomerArchiveContent: React.FC = () => {
                     className="rounded border-[#CBD5E1]"
                   />
                 </th>
-                <th className="px-2 py-2.5">客户名称与信用代码</th>
+                <th className="whitespace-nowrap px-2 py-2.5">客户名称与行业</th>
                 <th className="whitespace-nowrap px-2 py-2.5">归属人与部门</th>
-                <th className="whitespace-nowrap px-2 py-2.5">活跃度</th>
-                <th className="whitespace-nowrap px-2 py-2.5">层级</th>
-                <th className="whitespace-nowrap px-2 py-2.5 text-center">在跟项目</th>
-                <th className="whitespace-nowrap px-2 py-2.5">最近跟进</th>
+                <th className="hidden whitespace-nowrap px-2 py-2.5 lg:table-cell">活跃度</th>
+                <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">层级</th>
+                <th className="hidden whitespace-nowrap px-2 py-2.5 text-center xl:table-cell">在跟项目</th>
+                <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">最近跟进</th>
                 <th className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">操作</th>
               </tr>
             </thead>
@@ -972,10 +1406,14 @@ const CustomerArchiveContent: React.FC = () => {
                   const isMine = owned(c);
                   const canViewDetail = canViewArchiveCustomer(c);
                   const creditCode = getCustomerCreditCode(c);
+                  const maskedCredit = maskCreditCode(creditCode, canViewDetail);
+                  const hasCreditText = Boolean(maskedCredit && maskedCredit !== '—' && maskedCredit !== '-');
                   const deptDisplay = getCustomerDept(c);
-                  const activeProjCount = remote ? c.projectCount ?? 0 : projects.filter(
-                    (p) => p.customerName === c.name && p.projectStatus === '跟单中'
-                  ).length;
+                  const activeProjCount = remote
+                    ? c.projectCount ?? 0
+                    : projects.filter(
+                        (p) => p.customerName === c.name && p.projectStatus === '跟单中'
+                      ).length;
                   const pendingReq = pendingClaimMap.get(c.id);
 
                   return (
@@ -1005,23 +1443,38 @@ const CustomerArchiveContent: React.FC = () => {
                         />
                       </td>
 
-                      <td className="max-w-[230px] px-2 py-2.5">
+                      <td className="max-w-[230px] px-2 py-2.5 lg:max-w-[250px]">
                         <div className="flex items-center gap-1 font-semibold text-slate-900 group-hover:text-[#2356D8]">
                           <span className="truncate" title={c.name}>
                             {c.name}
                           </span>
-                          {canViewDetail && c.isIronTriangle && <IronTriangleBadge compact />}
-                          {canViewDetail && c.isMspClient && <MspBadge compact />}
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-400">
-                          <span className="font-mono">
-                            {maskCreditCode(creditCode, canViewDetail)}
+                          <span className="hidden shrink-0 items-center gap-1 xl:inline-flex">
+                            {canViewDetail && c.isIronTriangle && <IronTriangleBadge compact />}
+                            {canViewDetail && c.isMspClient && <MspBadge compact />}
                           </span>
-                          <span>· {c.industry1}</span>
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-400">
+                          <span className="inline-flex shrink-0 items-center gap-1 xl:hidden">
+                            {canViewDetail && c.isIronTriangle && <IronTriangleBadge compact />}
+                            {canViewDetail && c.isMspClient && <MspBadge compact />}
+                          </span>
+                          {hasCreditText && (
+                            <span className="truncate font-mono">{maskedCredit}</span>
+                          )}
+                          {c.industry1 && (
+                            <span className="shrink-0">
+                              {hasCreditText ? `· ${c.industry1}` : c.industry1}
+                            </span>
+                          )}
+                          {canViewDetail && (
+                            <span className="shrink-0 font-medium text-[#1D46B8] xl:hidden">
+                              · {tierDisplay(c.tier)}
+                            </span>
+                          )}
                         </div>
                       </td>
 
-                      <td className="max-w-[170px] px-2 py-2.5">
+                      <td className="max-w-[155px] px-2 py-2.5 lg:max-w-[170px]">
                         <div className="flex items-center gap-1">
                           <AvatarChip name={c.salesOwner} showName size="sm" />
                           {isMine && (
@@ -1044,7 +1497,7 @@ const CustomerArchiveContent: React.FC = () => {
                         </div>
                       </td>
 
-                      <td className="whitespace-nowrap px-2 py-2.5">
+                      <td className="hidden whitespace-nowrap px-2 py-2.5 lg:table-cell">
                         {resigned ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200">
                             <UserMinus className="h-3 w-3" />
@@ -1062,7 +1515,7 @@ const CustomerArchiveContent: React.FC = () => {
                         )}
                       </td>
 
-                      <td className="whitespace-nowrap px-2 py-2.5">
+                      <td className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">
                         {canViewDetail ? (
                           <span title={tierDisplay(c.tier)}>
                             <StatusBadge value={c.tier} />
@@ -1077,7 +1530,7 @@ const CustomerArchiveContent: React.FC = () => {
                         )}
                       </td>
 
-                      <td className="whitespace-nowrap px-2 py-2.5 text-center">
+                      <td className="hidden whitespace-nowrap px-2 py-2.5 text-center xl:table-cell">
                         {canViewDetail ? (
                           <span
                             className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
@@ -1093,15 +1546,19 @@ const CustomerArchiveContent: React.FC = () => {
                         )}
                       </td>
 
-                      <td className="whitespace-nowrap px-2 py-2.5 tabular-nums text-slate-500">
+                      <td className="hidden whitespace-nowrap px-2 py-2.5 tabular-nums text-slate-500 xl:table-cell">
                         {canViewDetail ? (
                           <>
                             <div>{c.lastVisitAt}</div>
-                            {c.lastVisitAt !== '待跟进' && <div className="text-[10.5px] text-slate-400">{unfollowed}天前</div>}
+                            {c.lastVisitAt !== '待跟进' && (
+                              <div className="text-[10.5px] text-slate-400">{unfollowed}天前</div>
+                            )}
                           </>
                         ) : (
                           <div className="text-[11px] text-slate-400">
-                            {remote ? c.followStatus : resigned
+                            {remote
+                              ? c.followStatus
+                              : resigned
                               ? '原归属离职'
                               : unfollowed >= 30
                               ? '超 30 天未跟进'
@@ -1114,15 +1571,15 @@ const CustomerArchiveContent: React.FC = () => {
                         className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="inline-flex items-center gap-1">
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           {canViewDetail && (
                             <button
                               type="button"
                               onClick={() => setActiveCustomerId(c.id)}
-                              className="inline-flex items-center gap-1 rounded-full border border-[#DCE3EE] bg-white px-2.5 py-1 text-[10.5px] font-medium text-slate-700 transition hover:border-[#2356D8] hover:text-[#1D46B8]"
+                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-700 transition hover:border-[#2356D8] hover:text-[#1D46B8]"
                             >
-                              <Eye className="h-3 w-3" />
-                              360°
+                              <Eye className="h-3 w-3 shrink-0" />
+                              <span>360°</span>
                             </button>
                           )}
 
@@ -1133,22 +1590,26 @@ const CustomerArchiveContent: React.FC = () => {
                                 setRecordsTab('claims');
                                 setRecordsDrawerOpen(true);
                               }}
-                              className="rounded-full bg-amber-50 px-2.5 py-1 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200 hover:bg-amber-100"
+                              className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full bg-amber-50 px-2.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200 hover:bg-amber-100"
                             >
                               审批中
                             </button>
                           ) : !isMine ? (
-                            <ActionPill onClick={() => openClaimModal(c)}>
-                              <Send className="h-3 w-3" />
-                              申请划转
-                            </ActionPill>
+                            <button
+                              type="button"
+                              onClick={() => openClaimModal(c)}
+                              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#DCE7FF]"
+                            >
+                              <Send className="h-3 w-3 shrink-0" />
+                              <span>申请划转</span>
+                            </button>
                           ) : null}
 
                           {canViewDetail && (isMine || canApproveOrHandoverAll) && (
                             <button
                               type="button"
                               onClick={() => openHandoverForSingle(c)}
-                              className="rounded-full border border-[#DCE3EE] bg-white px-2.5 py-1 text-[10.5px] font-medium text-slate-600 transition hover:border-[#2356D8] hover:text-[#1D46B8]"
+                              className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-600 transition hover:border-[#2356D8] hover:text-[#1D46B8]"
                             >
                               交接
                             </button>
@@ -1201,7 +1662,7 @@ const CustomerArchiveContent: React.FC = () => {
       >
         {claimTarget && (
           <div className="space-y-3.5 text-xs">
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3">
+            <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3 sm:grid-cols-2">
               <div>
                 <div className="text-[11px] text-slate-400">当前负责人</div>
                 <div className="mt-0.5 font-semibold text-slate-900">
@@ -1291,7 +1752,7 @@ const CustomerArchiveContent: React.FC = () => {
         }
       >
         <div className="space-y-3.5 text-xs">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => setHandoverMode('byOwner')}
@@ -1523,6 +1984,7 @@ const CustomerArchiveContent: React.FC = () => {
         title="申请与交接记录"
         tone="brand"
         widthClass="max-w-2xl"
+        bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
       >
         <div className="space-y-4 text-xs">
           <SegmentedTabs
@@ -1535,8 +1997,16 @@ const CustomerArchiveContent: React.FC = () => {
             ]}
           />
 
-          {recordsTab === 'claims' && (
-            <DrawerSection title="归属划转审批单" tone="brand" noPadding>
+          <AnimatePresence mode="wait">
+            {recordsTab === 'claims' ? (
+              <motion.div
+                key="claims-panel"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <DrawerSection title="归属划转审批单" tone="brand" noPadding>
               <div className="divide-y divide-[#EDF2F7]">
                 {effectiveClaimRequests.length === 0 ? (
                   <div className="py-10 text-center text-slate-400">暂无归属申请记录</div>
@@ -1574,7 +2044,7 @@ const CustomerArchiveContent: React.FC = () => {
                         {req.relationDesc}
                       </div>
                       {canReviewClaim(req) && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
                           <Input
                             size="small"
                             value={reviewComments[req.id] || ''}
@@ -1582,25 +2052,25 @@ const CustomerArchiveContent: React.FC = () => {
                               setReviewComments((prev) => ({ ...prev, [req.id]: e.target.value }))
                             }
                             placeholder="审批意见（可选）"
-                            className="max-w-xs flex-1"
+                            className="w-full sm:max-w-xs sm:flex-1"
                           />
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
                               disabled={reviewingClaimId === req.id}
                               onClick={() => void handleReviewClaim(req, '已驳回')}
-                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-[11px] font-semibold text-[#DC2626] hover:bg-rose-50 disabled:opacity-50"
+                              className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-[#DC2626] hover:bg-rose-50 disabled:opacity-50 sm:h-7 sm:flex-none sm:px-2.5 sm:text-[11px]"
                             >
-                              <X className="h-3 w-3" />
+                              <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                               驳回
                             </button>
                             <button
                               type="button"
                               disabled={reviewingClaimId === req.id}
                               onClick={() => void handleReviewClaim(req, '已同意')}
-                              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#0F8A5F] px-3 text-[11px] font-semibold text-white hover:bg-[#0B714D] disabled:opacity-50"
+                              className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-lg bg-[#0F8A5F] px-3 text-xs font-semibold text-white hover:bg-[#0B714D] disabled:opacity-50 sm:h-7 sm:flex-none sm:text-[11px]"
                             >
-                              <Check className="h-3 w-3" />
+                              <Check className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                               {reviewingClaimId === req.id ? '处理中...' : '同意划转'}
                             </button>
                           </div>
@@ -1610,11 +2080,17 @@ const CustomerArchiveContent: React.FC = () => {
                   ))
                 )}
               </div>
-            </DrawerSection>
-          )}
-
-          {recordsTab === 'transfers' && (
-            <DrawerSection title="客户交接历史" tone="emerald" noPadding>
+                </DrawerSection>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="transfers-panel"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <DrawerSection title="客户交接历史" tone="emerald" noPadding>
               <div className="divide-y divide-[#EDF2F7]">
                 {customerTransfers.length === 0 ? (
                   <div className="py-10 text-center text-slate-400">暂无交接记录</div>
@@ -1647,7 +2123,9 @@ const CustomerArchiveContent: React.FC = () => {
                 )}
               </div>
             </DrawerSection>
-          )}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </Drawer>
 

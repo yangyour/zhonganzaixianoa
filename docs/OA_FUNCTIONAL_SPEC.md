@@ -109,7 +109,7 @@ flowchart TD
    - **对象存储**：复用 `mop-lan-minio`（`127.0.0.1:19000`）→ 独立 Bucket `zhonganoa-files`；
    - **消息队列**：复用 `mop-lan-rabbitmq`（`127.0.0.1:5673`）→ 独立 VHost `/zhonganoa`；
    - **本地 Embedding**：复用 `mop-kb-embedding.service`（`127.0.0.1:11434` `qwen3-embedding:0.6b`）；
-   - **前端与反代入口**：复用 `zhonganoa-web-10005`（`0.0.0.0:10005`，挂载 `/opt/zhonganoa-web`）反代 `/api/v1/` 至宿主机 Go 服务 `172.17.0.1:18050`。
+   - **前端与反代入口**：正式开发与迭代部署统一使用 **`zhonganoa-web-10008`**（`0.0.0.0:10008`，挂载 `/opt/zhonganoa-test-web/{dist,default.conf}`）反代 `/api/v1/` 至宿主机 Go 服务 `172.17.0.1:18050`；`zhonganoa-web-10005`（`0.0.0.0:10005`，挂载 `/opt/zhonganoa-web`）**仅作为演示版本冻结保留，常规开发部署严禁覆盖**。
 
 1. **统一响应信封 (`src/services/http.ts`)**：
    ```json

@@ -1,13 +1,18 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Input, Popconfirm, Select, Tooltip } from 'antd';
 import {
   ChevronDown,
+  ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  GitFork,
+  ListTree,
+  Minus,
   Pencil,
   Phone,
   Plus,
+  RotateCcw,
   Trash2,
   UserPlus,
   Users,
@@ -16,6 +21,7 @@ import { AvatarChip } from '@/components/ui/StripeKit';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { Modal } from '@/components/common/Modal';
 import { maskPhone } from '@/components/common/PermissionGuard';
+import { useViewport } from '@/hooks/useViewport';
 
 export interface DecisionContactNode {
   id: string;
@@ -143,12 +149,36 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
   onUpdateNode,
   onDeleteNode,
 }) => {
+  const { isMobile } = useViewport();
+  const [viewMode, setViewMode] = useState<'tree' | 'list'>(() => (isMobile ? 'list' : 'tree'));
+  const [userToggledMode, setUserToggledMode] = useState(false);
+  const [zoomPct, setZoomPct] = useState(() => (isMobile ? 72 : 100));
+  const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
   const [editorOpen, setEditorOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<NodeEditorDraft>(EMPTY_DRAFT);
   const [nameError, setNameError] = useState('');
+
+  useEffect(() => {
+    if (!userToggledMode) {
+      setViewMode(isMobile ? 'list' : 'tree');
+      setZoomPct(isMobile ? 72 : 100);
+    }
+  }, [isMobile, userToggledMode]);
+
+  useEffect(() => {
+    if (viewMode !== 'tree') return;
+    const el = canvasScrollRef.current;
+    if (!el) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (el.scrollWidth > el.clientWidth) {
+        el.scrollLeft = Math.max(0, Math.round((el.scrollWidth - el.clientWidth) / 2));
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [viewMode, zoomPct, contacts.length]);
 
   const canCreate = Boolean(onAddNode);
   const canEdit = Boolean(onUpdateNode);
@@ -342,7 +372,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
           } ${isResigned ? 'opacity-75' : ''}`}
         >
           {/* 左侧立场色条 */}
-          <span className={`absolute bottom-2.5 left-0 top-2.5 w-[3px] rounded-r-full ${stance.bar}`} />
+          <span className={`absolute inset-y-0 left-0 w-[3.5px] ${stance.bar}`} />
 
           <div className="flex items-start gap-2 pl-1">
             <AvatarChip name={node.name} size="sm" />
@@ -488,11 +518,116 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
     );
   };
 
+  const renderVerticalNode = (
+    node: DecisionContactNode,
+    depth = 0,
+    ancestors: Set<string> = new Set()
+  ): React.ReactNode => {
+    const nextAncestors = new Set(ancestors);
+    nextAncestors.add(node.id);
+    const children = (childrenMap.get(node.id) || []).filter(
+      (child) => !nextAncestors.has(child.id)
+    );
+    const hasChildren = children.length > 0;
+    const isCollapsed = Boolean(collapsedIds[node.id]);
+    const stance = getStanceMeta(node.stance || node.tendency);
+    const roleLabel = node.decisionRole || node.authority || '关键人';
+    const isSelected = selectedId === node.id;
+    const isResigned = node.status === '离职';
+
+    return (
+      <div key={node.id} className={depth > 0 ? 'relative pl-4 before:absolute before:bottom-3 before:left-1.5 before:top-0 before:w-px before:bg-[#DCE3EE]' : ''}>
+        <div
+          onClick={() => setSelectedId((prev) => (prev === node.id ? null : node.id))}
+          className={`relative cursor-pointer overflow-hidden rounded-xl border bg-white p-3 transition-colors ${
+            depth > 0 ? 'before:pointer-events-none before:absolute before:-left-2.5 before:top-5 before:h-px before:w-2.5 before:bg-[#DCE3EE]' : ''
+          } ${
+            isSelected
+              ? 'border-[#2356D8] ring-2 ring-[#2356D8]/20'
+              : depth === 0
+              ? 'border-[#93B4FD]'
+              : 'border-[#DCE3EE]'
+          } ${isResigned ? 'opacity-75' : ''}`}
+        >
+          <span className={`absolute inset-y-0 left-0 w-[3.5px] ${stance.bar}`} />
+
+          <div className="flex items-start justify-between gap-2 pl-1.5">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <AvatarChip name={node.name} size="sm" />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-bold text-slate-900">{node.name}</span>
+                  <span
+                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${stance.pill}`}
+                  >
+                    {stance.label}
+                  </span>
+                  {isResigned && (
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                      离职
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                  {[node.dept, node.title].filter(Boolean).join(' · ') || '客户联系人'}
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <span className="rounded bg-[#F3F6FA] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600">
+                    {roleLabel}
+                  </span>
+                  {node.phone && (
+                    <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-slate-500 tabular-nums">
+                      <Phone className="h-2.5 w-2.5 text-slate-400" />
+                      {maskPhone(node.phone, canUnmaskPhone)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {hasChildren && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCollapsedIds((prev) => ({ ...prev, [node.id]: !prev[node.id] }));
+                }}
+                aria-label={isCollapsed ? '展开下级' : '收起下级'}
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#EEF3FF] px-2.5 text-xs font-semibold tabular-nums text-[#1D46B8] active:scale-[0.97]"
+              >
+                <span>{children.length}</span>
+                <ChevronRight
+                  className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                    isCollapsed ? '' : 'rotate-90'
+                  }`}
+                />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <AnimatePresence initial={false}>
+          {hasChildren && !isCollapsed && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="mt-2 space-y-2 overflow-hidden"
+            >
+              {children.map((child) => renderVerticalNode(child, depth + 1, nextAncestors))}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  };
+
   return (
     <>
       <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
         {/* 顶栏 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 sm:px-4">
           <div className="flex items-center gap-2">
             <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/70">
               <Users className="h-3.5 w-3.5" />
@@ -503,29 +638,65 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-[#0F8A5F]" />
-              教练
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-[#2356D8]" />
-              支持者
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-slate-400" />
-              中立
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-[#DC2626]" />
-              反对者
-            </span>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 sm:gap-3">
+            <div className="hidden items-center gap-3 md:flex">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[#0F8A5F]" />
+                教练
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[#2356D8]" />
+                支持者
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-slate-400" />
+                中立
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-[#DC2626]" />
+                反对者
+              </span>
+            </div>
+
+            {/* 视图切换：折叠层级树 / 横向图谱画布 */}
+            <div className="inline-flex items-center rounded-lg border border-[#DCE3EE] bg-white p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setUserToggledMode(true);
+                  setViewMode('list');
+                }}
+                className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition ${
+                  viewMode === 'list'
+                    ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8]'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <ListTree className="h-3 w-3" />
+                <span>层级树</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUserToggledMode(true);
+                  setViewMode('tree');
+                }}
+                className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition ${
+                  viewMode === 'tree'
+                    ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8]'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <GitFork className="h-3 w-3" />
+                <span>图谱</span>
+              </button>
+            </div>
 
             {expandableIds.length > 0 && (
               <button
                 type="button"
                 onClick={toggleExpandAll}
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-[#DCE3EE] bg-white px-2 text-[11px] font-medium text-slate-600 transition hover:border-[#2356D8] hover:text-[#1D46B8]"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[#DCE3EE] bg-white px-2 text-[11px] font-medium text-slate-600 transition hover:border-[#2356D8] hover:text-[#1D46B8] sm:h-6"
               >
                 {anyCollapsed ? (
                   <>
@@ -545,7 +716,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
               <button
                 type="button"
                 onClick={() => openCreateModal('')}
-                className="inline-flex h-6 items-center gap-1 rounded-md bg-[#2356D8] px-2.5 text-[11px] font-medium text-white transition hover:bg-[#1B44B0]"
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-[#2356D8] px-2.5 text-[11px] font-medium text-white transition hover:bg-[#1B44B0] sm:h-6"
               >
                 <Plus className="h-3 w-3" />
                 <span>新增节点</span>
@@ -554,34 +725,122 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
           </div>
         </div>
 
-        {/* 点阵组织画布 */}
-        <div
-          className="overflow-x-auto px-5 py-6"
-          style={{
-            backgroundImage: 'radial-gradient(rgba(148,163,184,0.22) 1px, transparent 1px)',
-            backgroundSize: '18px 18px',
-          }}
-        >
-          {roots.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-8 text-center">
-              <div className="text-xs font-medium text-slate-500">暂无决策链联系人</div>
-              {canCreate && (
-                <button
-                  type="button"
-                  onClick={() => openCreateModal('')}
-                  className="oa-btn-brand mt-3 h-8 px-3 text-xs"
+        {/* 移动端立场图例条 */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#EDF2F7] bg-white px-3.5 py-1.5 text-[10.5px] text-slate-500 md:hidden">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-[#0F8A5F]" />
+            教练
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-[#2356D8]" />
+            支持者
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-slate-400" />
+            中立
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-[#DC2626]" />
+            反对者
+          </span>
+        </div>
+
+        {/* 主画布：手机端默认可折叠垂直层级树，平板/桌面默认可缩放横向图谱 */}
+        {viewMode === 'list' ? (
+          <div className="bg-[#FAFBFD]/70 p-3.5 sm:p-4">
+            {roots.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 text-center">
+                <div className="text-xs font-medium text-slate-500">暂无决策链联系人</div>
+                {canCreate && (
+                  <button
+                    type="button"
+                    onClick={() => openCreateModal('')}
+                    className="oa-btn-brand mt-3 h-9 px-3.5 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    添加首位关键人
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {roots.map((root) => renderVerticalNode(root, 0))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="relative">
+            {/* 缩放控制栏（触控热区 >=36px，自动居中） */}
+            {roots.length > 0 && (
+              <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD]/90 px-3.5 py-2 text-[11px] text-slate-500 sm:px-4 sm:py-1.5">
+                <span>关系图谱缩放</span>
+                <div className="inline-flex items-center gap-1.5 tabular-nums">
+                  <button
+                    type="button"
+                    onClick={() => setZoomPct((z) => Math.max(55, z - 15))}
+                    aria-label="缩小图谱"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-600 hover:border-[#2356D8] hover:text-[#2356D8] sm:h-6 sm:w-6 sm:rounded"
+                  >
+                    <Minus className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                  </button>
+                  <span className="w-10 text-center font-mono text-[11px] font-semibold text-slate-700">
+                    {zoomPct}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setZoomPct((z) => Math.min(125, z + 15))}
+                    aria-label="放大图谱"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-600 hover:border-[#2356D8] hover:text-[#2356D8] sm:h-6 sm:w-6 sm:rounded"
+                  >
+                    <Plus className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                  </button>
+                  {zoomPct !== (isMobile ? 72 : 100) && (
+                    <button
+                      type="button"
+                      onClick={() => setZoomPct(isMobile ? 72 : 100)}
+                      aria-label="重置缩放"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCE3EE] bg-white text-slate-600 hover:border-[#2356D8] hover:text-[#2356D8] sm:h-6 sm:w-auto sm:rounded sm:px-1.5"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 sm:h-2.5 sm:w-2.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div
+              ref={canvasScrollRef}
+              className="overflow-x-auto px-4 py-5 sm:px-5 sm:py-6"
+              style={{
+                backgroundImage: 'radial-gradient(rgba(148,163,184,0.22) 1px, transparent 1px)',
+                backgroundSize: '18px 18px',
+              }}
+            >
+              {roots.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-8 text-center">
+                  <div className="text-xs font-medium text-slate-500">暂无决策链联系人</div>
+                  {canCreate && (
+                    <button
+                      type="button"
+                      onClick={() => openCreateModal('')}
+                      className="oa-btn-brand mt-3 h-8 px-3 text-xs"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      添加首位关键人
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div
+                  className="mx-auto flex w-max justify-center gap-8 transition-transform duration-150"
+                  style={zoomPct === 100 ? undefined : { zoom: zoomPct / 100 }}
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  添加首位关键人
-                </button>
+                  {roots.map((root) => renderBranch(root, 0))}
+                </div>
               )}
             </div>
-          ) : (
-            <div className="flex min-w-max justify-center gap-8">
-              {roots.map((root) => renderBranch(root, 0))}
-            </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* 选中联系人速览与快捷操作条 */}
         <AnimatePresence>
@@ -593,8 +852,8 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
               transition={{ duration: 0.16 }}
               className="overflow-hidden border-t border-[#EDF2F7] bg-[#F8FAFC]"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs">
-                <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 text-xs sm:px-4">
+                <div className="flex flex-wrap items-center gap-2">
                   <AvatarChip name={selectedContact.name} showName size="sm" />
                   <span className="text-slate-500">
                     {[selectedContact.dept, selectedContact.title].filter(Boolean).join(' · ')}
@@ -605,7 +864,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
                     </span>
                   )}
                   {selectedContact.phone && (
-                    <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600">
+                    <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 tabular-nums">
                       <Phone className="h-3 w-3 text-slate-400" />
                       {maskPhone(selectedContact.phone, canUnmaskPhone)}
                     </span>
@@ -614,12 +873,12 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
                 </div>
 
                 {(canCreate || canEdit || canDelete) && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {canCreate && (
                       <button
                         type="button"
                         onClick={() => openCreateModal(selectedContact.id)}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#DCE7FF]"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#DCE7FF] sm:h-7"
                       >
                         <UserPlus className="h-3 w-3" />
                         添加下级
@@ -629,7 +888,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
                       <button
                         type="button"
                         onClick={() => openEditModal(selectedContact)}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-700 transition hover:border-[#2356D8] hover:text-[#1D46B8]"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-700 transition hover:border-[#2356D8] hover:text-[#1D46B8] sm:h-7"
                       >
                         <Pencil className="h-3 w-3" />
                         编辑
@@ -646,7 +905,7 @@ export const DecisionTreeOrgChart: React.FC<DecisionTreeOrgChartProps> = ({
                       >
                         <button
                           type="button"
-                          className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-[11px] font-medium text-[#DC2626] transition hover:bg-rose-50"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-[11px] font-medium text-[#DC2626] transition hover:bg-rose-50 sm:h-7"
                         >
                           <Trash2 className="h-3 w-3" />
                           删除

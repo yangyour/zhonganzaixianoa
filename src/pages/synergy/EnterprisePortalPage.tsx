@@ -1,6 +1,7 @@
 import { API_MODE } from '@/services/http';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import type { EChartsOption } from 'echarts';
 import {
   AlignLeft,
@@ -19,7 +20,9 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
-import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { useViewport } from '@/hooks/useViewport';
+import { Drawer } from '@/components/common/Drawer';
+import { DuoApproveSealIcon, DuoRowBellIcon, DuoRowCardIcon, DuoRowRocketIcon } from '@/components/common/ArtisanIcons';
 import {
   EChart,
   OA_CHART_COLORS,
@@ -31,7 +34,9 @@ import { BenchmarkRankChart, type BenchmarkRankItem } from '@/components/ui/Benc
 import {
   FilterToolbar,
   EmptyState,
+  FormattedMetricValue,
   PageShell,
+  PageSkeleton,
   SegmentedTabs,
   SurfaceCard,
 } from '@/components/ui/StripeKit';
@@ -57,31 +62,38 @@ const METRIC_VISUALS = [
   {
     key: 'sales' as const,
     hex: '#2356D8',
-    bar: 'bg-[#2356D8]',
-    valueColor: 'text-[#2356D8]',
-    chip: 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/70',
+    bar: 'bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]',
+    valueColor: 'text-[#1D46B8]',
+    iconCls:
+      'border border-[#B6CEFE] bg-gradient-to-br from-[#F0F7FF] to-[#DBEAFE] text-[#1D4ED8] shadow-[inset_0_1px_0_#FFFFFF]',
     Icon: Target,
   },
   {
     key: 'strategic' as const,
     hex: '#0F8A5F',
-    bar: 'bg-[#0F8A5F]',
+    bar: 'bg-gradient-to-r from-[#10B981] to-[#0D9488]',
     valueColor: 'text-[#0F8A5F]',
-    chip: 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/70',
+    iconCls:
+      'border border-[#96E0C3] bg-gradient-to-br from-[#F0FDF9] to-[#D1FAE5] text-[#047857] shadow-[inset_0_1px_0_#FFFFFF]',
     Icon: Sparkles,
   },
   {
     key: 'collection' as const,
     hex: '#D97706',
-    bar: 'bg-[#D97706]',
+    bar: 'bg-gradient-to-r from-[#F59E0B] to-[#EA580C]',
     valueColor: 'text-[#B45309]',
-    chip: 'bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200/70',
+    iconCls:
+      'border border-[#FBC882] bg-gradient-to-br from-[#FFFDF5] to-[#FEF3C7] text-[#B45309] shadow-[inset_0_1px_0_#FFFFFF]',
     Icon: Wallet,
   },
 ];
 
+const PORTAL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
 export const EnterprisePortalPage: React.FC = () => {
   const navigate = useNavigate();
+  const { width: viewportWidth, isMobile } = useViewport();
+  const isWideDesktop = viewportWidth >= 1280;
   const {
     todoCount,
     unreadCount,
@@ -103,6 +115,7 @@ export const EnterprisePortalPage: React.FC = () => {
   const [rankDisplayMode, setRankDisplayMode] = useState<'chart' | 'list'>('chart');
   const [infoTab, setInfoTab] = useState<InfoArticle['category']>('公司公告');
   const [readingArticleId, setReadingArticleId] = useState<string | null>(null);
+  const [articleDir, setArticleDir] = useState<1 | -1>(1);
   const [remoteOverview, setRemoteOverview] = useState<PortalOverviewData | null>(null);
   const [localReadIds, setLocalReadIds] = useState<Record<string, boolean>>({});
 
@@ -376,8 +389,8 @@ export const EnterprisePortalPage: React.FC = () => {
       return {
         ...art,
         unread,
-        summary,
-        content,
+        summary: summary.replace(/\s*->\s*/g, ' → '),
+        content: content.replace(/\s*->\s*/g, ' → '),
       };
     });
   }, [remoteOverview?.articles, articles, activeOverview.metrics, localReadIds]);
@@ -415,6 +428,12 @@ export const EnterprisePortalPage: React.FC = () => {
     );
     const axisMax = Math.max(150, Math.ceil((maxVal * 1.15) / 50) * 50);
     const meanLabelText = `${rankTab === 'personal' ? '个人均值' : '团队均值'} ${formatSafePercent(rankingMean, 1)}`;
+    const meanAlign =
+      rankingMean > axisMax * 0.72
+        ? 'right'
+        : rankingMean < axisMax * 0.24
+        ? 'left'
+        : 'center';
 
     return {
       animationDuration: 420,
@@ -439,23 +458,23 @@ export const EnterprisePortalPage: React.FC = () => {
         },
       }),
       grid: {
-        left: 8,
-        right: 40,
-        top: 40,
-        bottom: 14,
+        left: isMobile ? 4 : 8,
+        right: isMobile ? 46 : 40,
+        top: isMobile ? 38 : 40,
+        bottom: isMobile ? 10 : 14,
         containLabel: true,
       },
       xAxis: {
         type: 'value',
         min: 0,
         max: axisMax,
-        interval: 50,
+        interval: isMobile && axisMax >= 200 ? 100 : 50,
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
           formatter: '{value}%',
           color: OA_CHART_COLORS.muted,
-          fontSize: 11,
+          fontSize: isMobile ? 10 : 11,
           margin: 8,
         },
         splitLine: {
@@ -470,11 +489,11 @@ export const EnterprisePortalPage: React.FC = () => {
         axisTick: { show: false },
         axisLabel: {
           color: '#334155',
-          fontSize: 12,
+          fontSize: isMobile ? 11 : 12,
           fontWeight: 500,
-          width: 96,
+          width: isMobile ? 68 : 96,
           overflow: 'truncate',
-          margin: 12,
+          margin: isMobile ? 8 : 12,
         },
       },
       series: [
@@ -482,7 +501,7 @@ export const EnterprisePortalPage: React.FC = () => {
           name: '完成率',
           type: 'bar',
           z: 3,
-          barWidth: rankingItems.length <= 2 ? 22 : rankingItems.length > 6 ? 13 : 16,
+          barWidth: rankingItems.length <= 2 ? 20 : rankingItems.length > 6 ? 12 : isMobile ? 14 : 16,
           showBackground: true,
           backgroundStyle: {
             color: '#F1F5F9',
@@ -498,12 +517,12 @@ export const EnterprisePortalPage: React.FC = () => {
           label: {
             show: true,
             position: 'right',
-            distance: 8,
+            distance: isMobile ? 6 : 8,
             formatter: (params: unknown) => {
               const val = Number((params as { value?: unknown })?.value ?? 0);
               return formatSafePercent(val, 1);
             },
-            fontSize: 11.5,
+            fontSize: isMobile ? 10.5 : 11.5,
             fontWeight: 600,
             color: '#0F172A',
             fontFamily: 'Inter, "PingFang SC", sans-serif',
@@ -527,16 +546,16 @@ export const EnterprisePortalPage: React.FC = () => {
                 label: {
                   show: true,
                   position: 'start',
-                  align: rankingMean < axisMax * 0.18 ? 'left' : 'center',
+                  align: meanAlign,
                   distance: [0, 6],
                   formatter: meanLabelText,
                   backgroundColor: '#ECFDF5',
                   borderColor: '#A7F3D0',
                   borderWidth: 1,
                   borderRadius: 6,
-                  padding: [3, 8],
+                  padding: isMobile ? [2, 6] : [3, 8],
                   color: '#0F8A5F',
-                  fontSize: 11,
+                  fontSize: isMobile ? 10 : 11,
                   fontWeight: 600,
                 },
               },
@@ -567,14 +586,14 @@ export const EnterprisePortalPage: React.FC = () => {
                     ? hGradient('#2356D8', '#1B44B0')
                     : it.value >= rankingMean && it.value > 0
                     ? hGradient('#5B87F6', '#2356D8')
-                    : hGradient('#CBD5E1', '#94A3B8'),
+                    : hGradient('#94A9C8', '#64748B'),
               },
             };
           }),
         },
       ],
     };
-  }, [rankingItems, rankingMean, rankTab]);
+  }, [rankingItems, rankingMean, rankTab, isMobile]);
 
   const rankingChartEvents = useMemo(
     () => ({
@@ -617,7 +636,8 @@ export const EnterprisePortalPage: React.FC = () => {
       : null;
 
   const openArticle = useCallback(
-    async (art: InfoArticle) => {
+    async (art: InfoArticle, dir: 1 | -1 = 1) => {
+      setArticleDir(dir);
       setReadingArticleId(art.id);
       if (!art.unread) return;
       if (API_MODE === 'remote') {
@@ -640,10 +660,10 @@ export const EnterprisePortalPage: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowLeft' && prevArticle) {
         e.preventDefault();
-        openArticle(prevArticle);
+        void openArticle(prevArticle, -1);
       } else if (e.key === 'ArrowRight' && nextArticle) {
         e.preventDefault();
-        openArticle(nextArticle);
+        void openArticle(nextArticle, 1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -653,50 +673,58 @@ export const EnterprisePortalPage: React.FC = () => {
   if (API_MODE === 'remote' && (remoteOverview?.period !== period)) {
     return (
       <PageShell>
-        <EmptyState
-          title={failed ? '加载失败' : '加载中…'}
-          action={failed && (
-            <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
-              重试
-            </button>
-          )}
-        />
+        {failed ? (
+          <EmptyState
+            icon={<Target className="h-5 w-5" />}
+            title="加载失败"
+            action={
+              <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
+                重试
+              </button>
+            }
+          />
+        ) : (
+          <PageSkeleton variant="portal" />
+        )}
       </PageShell>
     );
   }
 
   return (
     <PageShell>
-      {/* 紧凑单行快捷状态与周期工具栏 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+      {/* 紧凑单行快捷状态与周期工具栏（手机端黄金双行，平板/桌面单行） */}
+      <FilterToolbar className="flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-3">
+        <div className="order-2 grid w-full grid-cols-3 gap-1.5 text-xs md:order-1 md:flex md:w-auto md:flex-wrap md:items-center md:gap-2">
           <button
             type="button"
             onClick={() => navigate('/workflow-center/my-unfinished-workitem')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 font-medium text-[#BE123C] ring-1 ring-inset ring-rose-200/80 transition hover:bg-rose-100"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-rose-200/80 bg-rose-50/65 px-2.5 font-medium text-[#BE123C] transition hover:border-rose-300 hover:bg-rose-50 active:scale-[0.98] md:h-8 md:min-h-0 md:justify-start"
           >
+            <DuoRowBellIcon className="h-3.5 w-3.5 shrink-0" />
             <span>待办</span>
-            <strong className="font-semibold tabular-nums">{effectiveTodoCount}</strong>
+            <strong className="font-bold tabular-nums">{effectiveTodoCount}</strong>
           </button>
           <button
             type="button"
             onClick={() => navigate('/workflow-center/my-unread-workitem')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF3FF] px-2.5 py-1 font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#E0E9FF]"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[#DCE3EE] bg-white px-2.5 font-medium text-slate-700 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF]/60 hover:text-[#1D46B8] active:scale-[0.98] md:h-8 md:min-h-0 md:justify-start"
           >
+            <DuoRowCardIcon className="h-3.5 w-3.5 shrink-0" />
             <span>待阅</span>
-            <strong className="font-semibold tabular-nums">{effectiveUnreadCount}</strong>
+            <strong className="font-bold tabular-nums text-slate-900">{effectiveUnreadCount}</strong>
           </button>
           <button
             type="button"
             onClick={() => navigate('/application/sales/projectManage')}
-            className="inline-flex items-center gap-1 rounded-full bg-[#F3F6FA] px-2.5 py-1 font-medium text-slate-700 ring-1 ring-inset ring-[#DCE3EE] transition hover:bg-[#E7EDF5] hover:text-slate-900"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF]/75 px-2.5 font-medium text-[#1D46B8] transition hover:border-[#93B4FD] hover:bg-[#E1EAFF] active:scale-[0.98] md:h-8 md:min-h-0 md:justify-start"
           >
-            项目管道
-            <ArrowUpRight className="h-3 w-3 text-slate-500" />
+            <DuoRowRocketIcon className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">项目管道</span>
+            <ArrowUpRight className="h-3 w-3 shrink-0" />
           </button>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="order-1 flex w-full items-center justify-between gap-2 md:order-2 md:w-auto md:justify-end md:gap-2.5">
           <SegmentedTabs
             layoutId="portal-period-pill"
             value={period}
@@ -709,90 +737,126 @@ export const EnterprisePortalPage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('/workflow-center/my-unfinished-workitem')}
-            className="oa-btn-primary h-8 px-3.5 text-xs"
+            className="oa-btn-brand min-h-[36px] shrink-0 px-3.5 text-xs md:h-8 md:min-h-0"
           >
+            <DuoApproveSealIcon className="h-3.5 w-3.5" />
             处理待办
           </button>
         </div>
       </FilterToolbar>
 
-      {/* 核心目标三率指标带（严格除零保护，分母为 0 恒显 0.0%） */}
-      <div className="grid grid-cols-1 gap-3.5 px-4 pt-4 md:grid-cols-3 lg:px-6">
-        {activeOverview.metrics.map((m, idx) => {
-          const visual = METRIC_VISUALS[idx] || METRIC_VISUALS[0];
-          const MetricIcon = visual.Icon;
-          const actualPrefix = m.key === 'collection' ? '已回' : '实绩';
-          const actualDisplay =
-            Math.abs(m.actualWan) >= 100
-              ? Math.round(m.actualWan).toLocaleString('zh-CN')
-              : Number(m.actualWan.toFixed(1)).toLocaleString('zh-CN');
-          const targetDisplay =
-            Math.abs(m.targetWan) >= 100
-              ? Math.round(m.targetWan).toLocaleString('zh-CN')
-              : Number(m.targetWan.toFixed(1)).toLocaleString('zh-CN');
-          const targetLabel = m.hasTarget
-            ? `${m.key === 'collection' ? '应收' : '目标'} ¥${targetDisplay}万`
-            : m.key === 'collection'
-            ? '暂无应收'
-            : '待设定目标';
+      {/* 核心目标三率一体式指标带（手机端首卡全宽 + 下双列紧凑 Bento，平板/桌面三列） */}
+      <div className="oa-surface-enter px-3.5 py-2.5 sm:px-4 sm:py-3 lg:px-6">
+        <div className="overflow-hidden rounded-xl border border-[#D8E1EE] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_5px_16px_-6px_rgba(15,23,42,0.055),inset_0_1px_0_#FFFFFF]">
+          <div className="-ml-px -mt-px grid grid-cols-2 md:grid-cols-3">
+            {activeOverview.metrics.map((m, idx) => {
+              const visual = METRIC_VISUALS[idx] || METRIC_VISUALS[0];
+              const MetricIcon = visual.Icon;
+              const isHeroMobile = idx === 0;
+              const actualPrefix = m.key === 'collection' ? '已回' : '实绩';
+              const actualDisplay =
+                Math.abs(m.actualWan) >= 100
+                  ? Math.round(m.actualWan).toLocaleString('zh-CN')
+                  : Number(m.actualWan.toFixed(1)).toLocaleString('zh-CN');
+              const targetDisplay =
+                Math.abs(m.targetWan) >= 100
+                  ? Math.round(m.targetWan).toLocaleString('zh-CN')
+                  : Number(m.targetWan.toFixed(1)).toLocaleString('zh-CN');
+              const targetLabel = m.hasTarget
+                ? `${m.key === 'collection' ? '应收' : '目标'} ¥${targetDisplay}万`
+                : m.key === 'collection'
+                ? '暂无应收'
+                : '待设定目标';
 
-          return (
-            <button
-              key={m.key}
-              type="button"
-              onClick={() => navigate(m.to)}
-              className="group relative overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-4 pl-5 text-left shadow-card transition-all duration-150 hover:border-[#9BB8FD] hover:shadow-card-hover"
-            >
-              <span
-                className={`absolute bottom-3.5 left-0 top-3.5 w-[3px] rounded-r-full ${visual.bar}`}
-                aria-hidden="true"
-              />
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-slate-500">{m.title}</span>
-                <div className="flex items-center gap-1.5">
-                  <span className="rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-slate-700 ring-1 ring-inset ring-[#DCE3EE]">
-                    {actualPrefix} ¥{actualDisplay}万
-                  </span>
-                  <span className={`flex h-6 w-6 items-center justify-center rounded-md ${visual.chip}`}>
-                    <MetricIcon className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-              </div>
-              <div className="mt-2.5 flex items-end justify-between gap-2">
-                <div>
+              return (
+                <motion.button
+                  key={m.key}
+                  type="button"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.28, delay: idx * 0.05, ease: PORTAL_EASE }}
+                  whileTap={{ scale: 0.994 }}
+                  onClick={() => navigate(m.to)}
+                  className={`group relative flex min-w-0 flex-col justify-between border-l border-t border-[#E8EEF5] bg-gradient-to-b from-white via-white to-[#FCFDFE] px-3.5 py-3 text-left transition-[background-color] duration-200 hover:from-[#F9FBFF] hover:to-[#F4F8FF] active:from-[#F1F5FB] active:to-[#EDF3FB] md:px-4 md:py-3.5 lg:px-5 ${
+                    isHeroMobile ? 'col-span-2 md:col-span-1' : ''
+                  }`}
+                >
                   <span
-                    className={`tabular-nums text-[26px] font-bold leading-none tracking-tight ${visual.valueColor}`}
-                  >
-                    {formatSafePercent(m.rate, 1)}
-                  </span>
-                  <div className="mt-1.5 flex items-center gap-1 text-xs font-medium tabular-nums text-slate-400">
-                    <span>{targetLabel}</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-slate-300 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#2356D8]" />
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] origin-center scale-x-0 opacity-90 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-x-100 ${visual.bar}`}
+                  />
+                  <div className="flex items-center justify-between gap-1.5 text-xs">
+                    <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+                      <span
+                        className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[7px] transition-transform duration-150 group-hover:scale-105 ${visual.iconCls}`}
+                      >
+                        <MetricIcon className="h-3 w-3" />
+                      </span>
+                      <span className="truncate text-[11.5px] font-medium text-slate-500 transition-colors group-hover:text-slate-700 sm:text-[12px]">
+                        {m.title}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        className={`rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums text-slate-600 ring-1 ring-inset ring-[#DCE3EE] ${
+                          isHeroMobile ? 'inline-flex md:hidden xl:inline-flex' : 'hidden xl:inline-flex'
+                        }`}
+                      >
+                        {actualPrefix} ¥{actualDisplay}万
+                      </span>
+                      <ArrowUpRight className="h-3.5 w-3.5 text-slate-300 transition duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#2356D8]" />
+                    </div>
                   </div>
-                </div>
-                <Sparkline data={m.sparkline} color={visual.hex} width={88} height={30} />
-              </div>
-              <BulletBar
-                value={m.rate}
-                target={100}
-                color={visual.hex}
-                animateKey={`${period}-${m.key}`}
-                className="mt-3"
-              />
-            </button>
-          );
-        })}
+                  <div className="mt-2 flex items-end justify-between gap-2 md:mt-2.5">
+                    <div className="min-w-0">
+                      <span
+                        className={`inline-flex items-baseline tabular-nums font-semibold leading-none tracking-[-0.03em] ${
+                          isHeroMobile
+                            ? 'text-[24px] md:text-[26px]'
+                            : 'text-[20px] sm:text-[23px] md:text-[26px]'
+                        } ${visual.valueColor}`}
+                      >
+                        <FormattedMetricValue value={formatSafePercent(m.rate, 1)} />
+                      </span>
+                      <div className="mt-1.5 truncate text-[11px] font-medium tabular-nums text-slate-400 sm:text-[11.5px]">
+                        <span
+                          className={`text-slate-500 ${
+                            isHeroMobile ? 'hidden md:inline xl:hidden' : 'inline xl:hidden'
+                          }`}
+                        >
+                          ¥{actualDisplay}万 ·{' '}
+                        </span>
+                        {targetLabel}
+                      </div>
+                    </div>
+                    <div className={isHeroMobile ? 'block md:hidden xl:block' : 'hidden xl:block'}>
+                      <Sparkline data={m.sparkline} color={visual.hex} width={84} height={26} />
+                    </div>
+                  </div>
+                  <BulletBar
+                    value={m.rate}
+                    target={100}
+                    color={visual.hex}
+                    height={6}
+                    animateKey={`${period}-${m.key}`}
+                    className="mt-2.5"
+                  />
+                </motion.button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
-      <div className="space-y-4 p-4 pt-4 lg:p-6 lg:pt-4">
-        {/* 目标完成排名 + 案例与知识库 */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="space-y-3.5 px-3.5 pb-5 pt-2 sm:space-y-4 sm:p-4 sm:pt-3 lg:p-6 lg:pt-4">
+        {/* 目标完成排名 + 案例与知识库（手机/平板单列满宽，宽屏桌面 7:5 Bento） */}
+        <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12 xl:gap-4">
           <SurfaceCard
             title="目标完成排名"
             icon={<Trophy className="h-3.5 w-3.5" />}
             tone="brand"
             extra={
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <SegmentedTabs
                   layoutId="portal-rank-pill"
                   value={rankTab}
@@ -802,73 +866,97 @@ export const EnterprisePortalPage: React.FC = () => {
                     { value: 'team', label: '团队' },
                   ]}
                 />
-                <div className="inline-flex items-center rounded-lg bg-[#EEF2F7] p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setRankDisplayMode('chart')}
-                    title="均值对比柱图"
-                    className={`flex h-6 w-6 items-center justify-center rounded-[6px] transition ${
-                      rankDisplayMode === 'chart'
-                        ? 'bg-white text-[#2356D8] shadow-sm ring-1 ring-[#C7D8FE]'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    <BarChart3 className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRankDisplayMode('list')}
-                    title="榜单列表"
-                    className={`flex h-6 w-6 items-center justify-center rounded-[6px] transition ${
-                      rankDisplayMode === 'list'
-                        ? 'bg-white text-[#2356D8] shadow-sm ring-1 ring-[#C7D8FE]'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    <AlignLeft className="h-3.5 w-3.5" />
-                  </button>
+                <div className="ax-segmented !p-[2.5px]">
+                  {(
+                    [
+                      { id: 'chart' as const, title: '均值对比柱图', Icon: BarChart3 },
+                      { id: 'list' as const, title: '榜单列表', Icon: AlignLeft },
+                    ] as const
+                  ).map(({ id, title, Icon }) => {
+                    const active = rankDisplayMode === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setRankDisplayMode(id)}
+                        title={title}
+                        aria-label={title}
+                        className={`relative flex h-7 w-7 items-center justify-center rounded-[6px] transition-colors sm:h-6 sm:w-6 ${
+                          active ? 'text-[#1D4ED8]' : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="portal-rank-display-pill"
+                            transition={{ type: 'spring', stiffness: 540, damping: 38 }}
+                            className="absolute inset-0 rounded-[6px] border border-[#D4DFEE] bg-gradient-to-b from-white to-[#FAFBFD] shadow-[0_1px_2.5px_rgba(15,23,42,0.08),inset_0_1px_0_#FFFFFF]"
+                          />
+                        )}
+                        <Icon className="relative z-10 h-3.5 w-3.5" />
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             }
-            className="lg:col-span-7"
+            className="xl:col-span-7"
           >
-            {rankDisplayMode === 'chart' ? (
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[11.5px] tabular-nums text-slate-400">
-                  <div className="flex items-center gap-3">
-                    <span>
-                      均值{' '}
-                      <strong className="ml-0.5 font-semibold text-slate-800">
-                        {formatSafePercent(rankingMean, 1)}
-                      </strong>
-                    </span>
-                    <span className="h-3 w-px bg-[#E2E8F0]" aria-hidden="true" />
-                    <span>
-                      达标{' '}
-                      <strong className="ml-0.5 font-semibold text-[#0F8A5F]">
-                        {reachedTargetCount} / {rankingItems.length}
-                      </strong>
-                    </span>
+            <AnimatePresence mode="wait">
+              {rankDisplayMode === 'chart' ? (
+                <motion.div
+                  key={`chart-${period}-${rankTab}`}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2, ease: PORTAL_EASE }}
+                >
+                  <div className="mb-1 flex items-center justify-between text-[11.5px] tabular-nums text-slate-400">
+                    <div className="flex items-center gap-3">
+                      <span>
+                        均值{' '}
+                        <strong className="ml-0.5 font-semibold text-slate-800">
+                          {formatSafePercent(rankingMean, 1)}
+                        </strong>
+                      </span>
+                      <span className="h-3 w-px bg-[#E2E8F0]" aria-hidden="true" />
+                      <span>
+                        达标{' '}
+                        <strong className="ml-0.5 font-semibold text-[#0F8A5F]">
+                          {reachedTargetCount} / {rankingItems.length}
+                        </strong>
+                      </span>
+                    </div>
                   </div>
-                </div>
-                <EChart
-                  key={`portal-rank-chart-${period}-${rankTab}`}
-                  option={rankingChartOption}
-                  height={Math.max(244, rankingItems.length * 38 + 54)}
-                  empty={rankingItems.length === 0}
-                  emptyText="暂无目标排名数据"
-                  onEvents={rankingChartEvents}
-                />
-              </div>
-            ) : (
-              <BenchmarkRankChart
-                items={rankingItems}
-                variant="attainment"
-                showAvatar={rankTab === 'personal'}
-                animateKey={`${period}-${rankTab}`}
-                onItemClick={() => navigate('/application/analysis/salesBoardQuarterlyStatistics')}
-              />
-            )}
+                  <EChart
+                    key={`portal-rank-chart-${period}-${rankTab}-${isMobile ? 'm' : 'd'}`}
+                    option={rankingChartOption}
+                    height={Math.max(
+                      isMobile ? 210 : 244,
+                      rankingItems.length * (isMobile ? 34 : 38) + 50
+                    )}
+                    empty={rankingItems.length === 0}
+                    emptyText="暂无目标排名数据"
+                    onEvents={rankingChartEvents}
+                  />
+                </motion.div>
+              ) : (
+                <motion.div
+                  key={`list-${period}-${rankTab}`}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2, ease: PORTAL_EASE }}
+                >
+                  <BenchmarkRankChart
+                    items={rankingItems}
+                    variant="attainment"
+                    showAvatar={rankTab === 'personal'}
+                    animateKey={`${period}-${rankTab}`}
+                    onItemClick={() => navigate('/application/analysis/salesBoardQuarterlyStatistics')}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </SurfaceCard>
 
           <SurfaceCard
@@ -879,12 +967,12 @@ export const EnterprisePortalPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate('/application/synergy/application-list/lx_info_release')}
-                className="inline-flex items-center gap-0.5 rounded-full px-2.5 py-1 text-xs font-medium text-slate-500 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+                className="inline-flex min-h-[32px] items-center gap-0.5 rounded-full px-2.5 py-1 text-xs font-medium text-slate-500 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
               >
                 全部 <ChevronRight className="h-3.5 w-3.5" />
               </button>
             }
-            className="lg:col-span-5"
+            className="xl:col-span-5"
           >
             <div className="divide-y divide-[#EDF2F7]">
               {casesAndWiki.length === 0 ? (
@@ -895,7 +983,7 @@ export const EnterprisePortalPage: React.FC = () => {
                     key={art.id}
                     type="button"
                     onClick={() => openArticle(art)}
-                    className="group block w-full py-2.5 text-left first:pt-0 last:pb-0"
+                    className="group block min-h-[54px] w-full py-3 text-left first:pt-0.5 last:pb-0.5"
                   >
                     <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
                       <div className="flex items-center gap-2">
@@ -906,7 +994,7 @@ export const EnterprisePortalPage: React.FC = () => {
                       </div>
                       <span className="tabular-nums">{art.date}</span>
                     </div>
-                    <div className="mt-1.5 text-[13.5px] font-semibold text-slate-900 transition-colors group-hover:text-[#2356D8]">
+                    <div className="mt-1.5 line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900 transition-colors group-hover:text-[#2356D8] sm:line-clamp-1">
                       {art.title}
                     </div>
                     <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">{art.summary}</p>
@@ -917,12 +1005,13 @@ export const EnterprisePortalPage: React.FC = () => {
           </SurfaceCard>
         </div>
 
-        {/* 企业资讯栏目 */}
+        {/* 企业资讯栏目（宽屏顶栏内置，手机/平板单行丝滑横滑标签条） */}
         <SurfaceCard
           title="企业资讯"
           icon={<Newspaper className="h-3.5 w-3.5" />}
           tone="amber"
-            extra={
+          extra={
+            isWideDesktop ? (
               <SegmentedTabs
                 layoutId="portal-info-tab"
                 value={infoTab}
@@ -938,45 +1027,106 @@ export const EnterprisePortalPage: React.FC = () => {
                   };
                 })}
               />
-            }
+            ) : undefined
+          }
           noPadding
         >
-          <div className="divide-y divide-[#EDF2F7]">
-            {activeInfoList.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-400">该栏目暂无资讯</div>
-            ) : (
-              activeInfoList.map((art) => (
-                <button
-                  key={art.id}
-                  type="button"
-                  onClick={() => openArticle(art)}
-                  className="group flex w-full items-center justify-between gap-4 px-5 py-3 text-left transition hover:bg-[#F5F8FF]/85"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      {art.unread && (
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2356D8]" />
-                      )}
-                      {art.pinned && (
-                        <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
-                          置顶
+          {!isWideDesktop && (
+            <div className="relative border-b border-[#EDF2F7] bg-[#FAFBFD]/75">
+              <div className="no-scrollbar overflow-x-auto px-3.5 py-2 pr-9">
+                <div className="inline-flex w-max flex-nowrap items-center gap-1.5">
+                  {PORTAL_INFO_TABS.map((cat) => {
+                    const active = infoTab === cat;
+                    const catUnread = effectiveArticles.filter(
+                      (a) => a.category === cat && a.unread
+                    ).length;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setInfoTab(cat)}
+                        className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs transition ${
+                          active
+                            ? 'border border-[#BFD5FE] bg-[#EEF3FF] font-semibold text-[#1D46B8] shadow-[0_1px_2px_rgba(35,86,216,0.08)]'
+                            : 'border border-transparent bg-white text-slate-600 ring-1 ring-inset ring-[#E2E8F0] hover:text-slate-900'
+                        }`}
+                      >
+                        <span>{cat}</span>
+                        {catUnread > 0 && (
+                          <span
+                            className={`rounded-full px-1.5 py-[1px] text-[10px] font-bold leading-tight tabular-nums ${
+                              active
+                                ? 'bg-[#2356D8] text-white'
+                                : 'bg-[#EEF3FF] text-[#1D46B8]'
+                            }`}
+                          >
+                            {catUnread}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-9 bg-gradient-to-l from-[#FAFBFD] to-transparent"
+              />
+            </div>
+          )}
+
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={infoTab}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: PORTAL_EASE }}
+              className="divide-y divide-[#EDF2F7]"
+            >
+              {activeInfoList.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">该栏目暂无资讯</div>
+              ) : (
+                activeInfoList.map((art, idx) => (
+                  <motion.button
+                    key={art.id}
+                    type="button"
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.18, delay: Math.min(idx * 0.03, 0.18), ease: PORTAL_EASE }}
+                    onClick={() => openArticle(art)}
+                    className="group flex min-h-[56px] w-full flex-col items-start justify-between gap-1.5 px-3.5 py-3 text-left transition hover:bg-[#F5F8FF]/85 hover:shadow-[inset_3px_0_0_#2356D8] sm:flex-row sm:items-center sm:gap-4 sm:px-5"
+                  >
+                    <div className="min-w-0 w-full sm:flex-1">
+                      <div className="flex items-start gap-1.5 sm:items-center sm:gap-2">
+                        {art.unread && (
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2356D8] sm:mt-0" />
+                        )}
+                        {art.pinned && (
+                          <span className="mt-0.5 shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8] sm:mt-0">
+                            置顶
+                          </span>
+                        )}
+                        <span className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900 group-hover:text-[#2356D8] sm:line-clamp-1">
+                          {art.title}
                         </span>
-                      )}
-                      <span className="truncate text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                        {art.title}
-                      </span>
+                      </div>
+                      <p className="mt-0.5 line-clamp-2 text-xs text-slate-500 sm:line-clamp-1">
+                        {art.summary}
+                      </p>
                     </div>
-                    <p className="mt-0.5 truncate text-xs text-slate-500">{art.summary}</p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-4 text-xs text-slate-400">
-                    <span className="hidden text-slate-500 sm:inline">{art.author}</span>
-                    <span className="tabular-nums">{art.date}</span>
-                    <ArrowRight className="h-3.5 w-3.5 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-[#2356D8]" />
-                  </div>
-                </button>
-              ))
-            )}
-          </div>
+                    <div className="flex w-full shrink-0 items-center justify-between gap-3 text-[11.5px] text-slate-400 sm:w-auto sm:justify-end sm:gap-4 sm:text-xs">
+                      <span className="text-slate-500">{art.author}</span>
+                      <div className="flex items-center gap-2 sm:gap-3">
+                        <span className="tabular-nums">{art.date}</span>
+                        <ArrowRight className="h-3.5 w-3.5 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-[#2356D8]" />
+                      </div>
+                    </div>
+                  </motion.button>
+                ))
+              )}
+            </motion.div>
+          </AnimatePresence>
         </SurfaceCard>
       </div>
 
@@ -1027,16 +1177,17 @@ export const EnterprisePortalPage: React.FC = () => {
         }
         footer={
           readingArticle ? (
-            <div className="flex w-full items-center justify-between gap-2 text-xs">
+            <div className="flex w-full items-center justify-between gap-2 pb-[env(safe-area-inset-bottom)] text-xs">
               <button
                 type="button"
                 disabled={!prevArticle}
-                onClick={() => prevArticle && openArticle(prevArticle)}
-                className="oa-btn-ghost h-8 max-w-[40%] text-xs disabled:opacity-40"
+                onClick={() => prevArticle && void openArticle(prevArticle, -1)}
+                className="oa-btn-ghost min-h-[38px] max-w-[42%] px-3 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0"
                 title={prevArticle?.title}
               >
                 <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">
+                <span className="truncate sm:hidden">{prevArticle ? '上一篇' : '第一篇'}</span>
+                <span className="hidden truncate sm:inline">
                   {prevArticle ? `上一篇：${prevArticle.title}` : '已是第一篇'}
                 </span>
               </button>
@@ -1046,11 +1197,12 @@ export const EnterprisePortalPage: React.FC = () => {
               <button
                 type="button"
                 disabled={!nextArticle}
-                onClick={() => nextArticle && openArticle(nextArticle)}
-                className="oa-btn-ghost h-8 max-w-[40%] text-xs disabled:opacity-40"
+                onClick={() => nextArticle && void openArticle(nextArticle, 1)}
+                className="oa-btn-ghost min-h-[38px] max-w-[42%] px-3 text-xs disabled:opacity-40 sm:h-8 sm:min-h-0"
                 title={nextArticle?.title}
               >
-                <span className="truncate">
+                <span className="truncate sm:hidden">{nextArticle ? '下一篇' : '最后一篇'}</span>
+                <span className="hidden truncate sm:inline">
                   {nextArticle ? `下一篇：${nextArticle.title}` : '已是最后一篇'}
                 </span>
                 <ArrowRight className="h-3.5 w-3.5 shrink-0" />
@@ -1059,19 +1211,35 @@ export const EnterprisePortalPage: React.FC = () => {
           ) : null
         }
       >
-        {readingArticle && (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/65 px-4 py-3 text-xs leading-relaxed text-slate-700">
-              <span className="mr-1.5 font-semibold text-[#1D46B8]">摘要：</span>
-              {readingArticle.summary}
-            </div>
-            <DrawerSection title="正文" icon={<BookOpen className="h-3.5 w-3.5" />} tone="brand">
-              <div className="whitespace-pre-line text-sm leading-7 text-slate-800">
-                {readingArticle.content}
+        <AnimatePresence mode="wait" custom={articleDir} initial={false}>
+          {readingArticle && (
+            <motion.div
+              key={readingArticle.id}
+              custom={articleDir}
+              initial={{ opacity: 0, x: articleDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: articleDir * -20 }}
+              transition={{ duration: 0.2, ease: PORTAL_EASE }}
+              className="rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5"
+            >
+              <h3 className="mb-3 text-[16px] font-bold leading-snug text-slate-900 sm:hidden">
+                {readingArticle.title}
+              </h3>
+              <div className="rounded-r-lg border-l-[3px] border-[#2356D8] bg-[#F5F8FF] px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-700 sm:text-xs">
+                <span className="mr-1.5 font-semibold text-[#1D46B8]">摘要：</span>
+                {readingArticle.summary}
               </div>
-            </DrawerSection>
-          </div>
-        )}
+              <div className="mt-4 space-y-3 border-t border-[#EDF2F7] pt-4 text-[15px] leading-[1.85] text-slate-800 sm:text-sm sm:leading-7">
+                {readingArticle.content
+                  .split(/\n+/)
+                  .filter((p) => p.trim().length > 0)
+                  .map((para, pIdx) => (
+                    <p key={pIdx}>{para}</p>
+                  ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </Drawer>
     </PageShell>
   );

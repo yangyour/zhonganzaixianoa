@@ -23,6 +23,7 @@ export const AntdThemeProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           colorBorder: '#E2E8F0',
           colorBorderSecondary: '#EDF2F7',
           colorBgContainer: '#FFFFFF',
+          colorBgElevated: '#FFFFFF',
           colorBgLayout: '#F7F9FC',
           borderRadius: 8,
           borderRadiusSM: 6,

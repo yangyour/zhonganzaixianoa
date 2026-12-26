@@ -42,6 +42,7 @@ export const NavTooltip: React.FC<NavTooltipProps> = ({
 
   const handleOpen = () => {
     if (disabled) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches) return;
     updatePosition();
     setOpen(true);
   };

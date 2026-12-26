@@ -27,8 +27,10 @@ import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/component
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
-import { MspBadge } from '@/components/common/VisualBadges';
+import { MspBadge, SlaBadge } from '@/components/common/VisualBadges';
+import { DuoPlusStarIcon } from '@/components/common/ArtisanIcons';
 import { RingGauge } from '@/components/ui/DataVizKit';
+import { useViewport } from '@/hooks/useViewport';
 import {
   ActionPill,
   AvatarChip,
@@ -106,7 +108,30 @@ function extractHealthScore(row: HubRow): number | null {
   return null;
 }
 
+function resolveTicketSlaBadge(row: HubRow): {
+  tone: 'overdue' | 'soon' | 'normal' | 'done';
+  label: string;
+  value: string;
+} {
+  if (row.status === '完成') {
+    return { tone: 'done', label: 'SLA', value: '已闭环' };
+  }
+  const combined = `${row.title} ${row.extra || ''}`;
+  if (/紧急|中断|宕机|断网/.test(combined)) {
+    return { tone: 'overdue', label: 'SLA', value: '剩 1.5h' };
+  }
+  if (/高优|高危|告警|丢包/.test(combined) || row.status === '启动') {
+    return { tone: 'soon', label: 'SLA', value: '剩 3.5h' };
+  }
+  return {
+    tone: 'normal',
+    label: 'SLA',
+    value: (row.progress || 0) >= 75 ? '剩 12h' : '剩 8.0h',
+  };
+}
+
 export const ServiceTicketHubPage: React.FC = () => {
+  const { isMobile } = useViewport();
   const {
     user,
     getVisibleHubRows,
@@ -1246,25 +1271,30 @@ export const ServiceTicketHubPage: React.FC = () => {
 
   return (
     <PageShell>
-      {/* 顶部 4 栏核心服务指标带（按已启用的集成能力自适应） */}
-      <MetricBand cols={4}>
+      {/* 顶部 4 栏核心服务指标带（手机/平板竖屏 2×2 紧凑矩阵） */}
+      <MetricBand cols={4} className="[&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4">
         <MetricTile
           label="400 售后工单"
           value={tickets400.length}
-          unit={`处理中 ${open400Count} 单`}
+          unit="单"
+          subLabel={`处理中 ${open400Count} 单`}
           icon={<Headphones className="h-3.5 w-3.5" />}
           tone="brand"
-          highlight
+          active={viewTab === '400'}
           onClick={() => setViewTab('400')}
+          className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
         />
         {mspEnabled ? (
           <MetricTile
             label="MSP 托管工单"
             value={mspTickets.length}
-            unit={`累计 ${totalMspHours} h · 已闭环 ${mspClosedCount}`}
+            unit="单"
+            subLabel={`累计 ${totalMspHours}h · 已闭环 ${mspClosedCount}`}
             icon={<Cloud className="h-3.5 w-3.5" />}
             tone="teal"
+            active={viewTab === 'msp'}
             onClick={() => setViewTab('msp')}
+            className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
           />
         ) : (
           <MetricTile
@@ -1274,179 +1304,343 @@ export const ServiceTicketHubPage: React.FC = () => {
                 ? `${Math.round((closed400Count / tickets400.length) * 100)}%`
                 : '0%'
             }
-            unit={`已闭环 ${closed400Count} / ${tickets400.length} 单`}
+            subLabel={`已闭环 ${closed400Count} / ${tickets400.length} 单`}
+            progress={
+              tickets400.length > 0 ? Math.round((closed400Count / tickets400.length) * 100) : 0
+            }
             icon={<Activity className="h-3.5 w-3.5" />}
             tone="teal"
             onClick={() => setViewTab('400')}
+            className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
           />
         )}
         {wecomEnabled ? (
           <MetricTile
             label="企微截图建单"
             value={wecomCount}
-            unit={`已绑定 ${wecomBindings.length} 个客户群`}
+            unit="单"
+            subLabel={`已绑定 ${wecomBindings.length} 个客户群`}
             icon={<Camera className="h-3.5 w-3.5" />}
             tone="emerald"
             onClick={() => {
               setViewTab('400');
               openScreenshot();
             }}
+            className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
           />
         ) : (
           <MetricTile
             label="客户定期巡检"
             value={inspections.length}
-            unit={`已完成 ${inspCompletedCount} 单 · 均分 ${inspAvgScore}`}
+            unit="单"
+            subLabel={`已完成 ${inspCompletedCount} 单 · 均分 ${inspAvgScore}`}
             icon={<ClipboardCheck className="h-3.5 w-3.5" />}
             tone="emerald"
+            active={viewTab === 'inspection'}
             onClick={() => setViewTab('inspection')}
+            className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
           />
         )}
         {wecomEnabled ? (
           <MetricTile
             label="客户定期巡检"
             value={inspections.length}
-            unit={`已完成 ${inspCompletedCount} 单`}
+            unit="单"
+            subLabel={`已完成 ${inspCompletedCount} 单`}
             icon={<ClipboardCheck className="h-3.5 w-3.5" />}
             tone="amber"
+            active={viewTab === 'inspection'}
             onClick={() => setViewTab('inspection')}
+            className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
           />
         ) : (
           <MetricTile
             label="待受理工单"
             value={tickets400.filter(row => row.status === '启动').length}
             unit="单"
+            subLabel="等待响应分派"
             icon={<Clock className="h-3.5 w-3.5" />}
             tone="amber"
+            className="min-w-0 !px-3 !py-2.5 sm:!px-4 sm:!py-3 lg:!px-5 lg:!py-3.5"
           />
         )}
       </MetricBand>
 
-      {/* 单行分段切换与操作工具条 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2 xl:flex-nowrap">
-        <SegmentedTabs
-          layoutId="svc-hub-tabs"
-          value={viewTab}
-          onChange={(v) => {
-            setViewTab(v as ViewTab);
-            setSortState(null);
-          }}
-          options={tabOptions}
-          className="shrink-0"
-        />
+      {/* 分段切换与操作工具条（手机紧凑多端交互，平板/桌面保持单行零退化） */}
+      <FilterToolbar>
+        {/* 手机端（<768px）精简双行工具条（首屏即见工单，零孤立第三行） */}
+        <div className="space-y-2 md:hidden">
+          <div className="flex items-center justify-between gap-2">
+            <div className="-mx-0.5 min-w-0 flex-1 overflow-x-auto px-0.5 no-scrollbar">
+              <SegmentedTabs
+                layoutId="svc-hub-tabs-mobile"
+                value={viewTab}
+                onChange={(v) => {
+                  setViewTab(v as ViewTab);
+                  setSortState(null);
+                }}
+                options={[
+                  { value: '400', label: '400', count: tickets400.length },
+                  ...(mspEnabled
+                    ? [{ value: 'msp', label: 'MSP', count: mspTickets.length }]
+                    : []),
+                  { value: 'inspection', label: '巡检', count: inspections.length },
+                ]}
+                className="!flex-nowrap w-max"
+              />
+            </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap shrink-0">
-          <SearchPillInput
-            value={keyword}
-            onChange={setKeyword}
-            placeholder={
-              viewTab === 'msp'
-                ? '搜索 MSP 单号 / 客户 / 工程师'
-                : viewTab === 'inspection'
-                ? '搜索巡检单号 / 客户 / 原厂'
-                : '搜索工单号 / 客户 / SN 码'
-            }
-            widthClass="w-60 min-w-[240px]"
-          />
-
-          <button
-            type="button"
-            onClick={() => {
-              snAttempt.current++;
-              setSnSearching(false);
-              setSnQuery('');
-              setRemoteSnLookup(null);
-              setSnTicketTitle('');
-              setSnTicketPriority('高优');
-              setSnModalOpen(true);
-            }}
-            className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
-          >
-            <Search className="h-3.5 w-3.5 text-[#2356D8]" />
-            SN 反查
-          </button>
-
-          {wecomEnabled && viewTab === '400' && (
-            <>
+            {viewTab === '400' && (
               <button
                 type="button"
                 onClick={() => {
-                  resetBindingForm();
-                  setBindingModalOpen(true);
+                  setNew400Customer('');
+                  setNew400Title('');
+                  setNew400Sn('');
+                  setNew400Desc('');
+                  setNew400Priority('常规');
+                  setNew400Brand('深信服');
+                  setNew400Owner(user?.name || '');
+                  setCreate400Open(true);
                 }}
-                className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[9px] bg-[#2356D8] px-3 text-xs font-semibold text-white active:bg-[#1B44B0]"
               >
-                <Link2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
-                群绑定 ({wecomBindings.length})
+                <span>+ 建单</span>
               </button>
+            )}
+            {viewTab === 'msp' && mspEnabled && (
               <button
                 type="button"
-                onClick={openScreenshot}
-                className="oa-btn-ghost h-8 whitespace-nowrap border-emerald-200 bg-emerald-50/55 px-2.5 text-xs text-[#0F8A5F] hover:bg-emerald-50"
+                onClick={() => {
+                  setMspCustomer('');
+                  setMspTitle('');
+                  setMspSeverity('高危');
+                  setMspCategory('威胁处置');
+                  setMspModalOpen(true);
+                }}
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[9px] bg-[#2356D8] px-3 text-xs font-semibold text-white active:bg-[#1B44B0]"
               >
-                <Camera className="h-3.5 w-3.5" />
-                截图建单
+                <span>+ 派发</span>
               </button>
-            </>
-          )}
+            )}
+            {viewTab === 'inspection' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInspCustomer('');
+                  setInspTitle('');
+                  setInspSummary('');
+                  setInspDate(getTodayStr());
+                  setInspOwner(user?.name || '');
+                  setInspMode('现场巡检');
+                  setInspBrand('深信服');
+                  setInspSn('');
+                  setCreateInspOpen(true);
+                }}
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[9px] bg-[#2356D8] px-3 text-xs font-semibold text-white active:bg-[#1B44B0]"
+              >
+                <span>+ 巡检</span>
+              </button>
+            )}
+          </div>
 
-          {viewTab === '400' && (
+          <div className="flex items-center gap-1.5">
+            <SearchPillInput
+              value={keyword}
+              onChange={setKeyword}
+              placeholder={
+                viewTab === 'msp'
+                  ? '搜 MSP 单号 / 客户 / 工程师'
+                  : viewTab === 'inspection'
+                  ? '搜巡检单号 / 客户 / 原厂'
+                  : '搜工单号 / 客户 / SN'
+              }
+              widthClass="w-full"
+              className="min-w-0 flex-1"
+            />
+
+            {viewTab === '400' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    snAttempt.current++;
+                    setSnSearching(false);
+                    setSnQuery('');
+                    setRemoteSnLookup(null);
+                    setSnTicketTitle('');
+                    setSnTicketPriority('高优');
+                    setSnModalOpen(true);
+                  }}
+                  className="oa-btn-ghost h-8 shrink-0 whitespace-nowrap px-2 text-[11px]"
+                  title="SN 码反查"
+                >
+                  <Search className="h-3.5 w-3.5 text-[#2356D8]" />
+                  <span>SN</span>
+                </button>
+                {wecomEnabled && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={openScreenshot}
+                      className="oa-btn-export h-8 shrink-0 whitespace-nowrap px-2 text-[11px]"
+                      title="企微截图建单"
+                    >
+                      <Camera className="h-3.5 w-3.5 text-[#059669]" />
+                      <span>截图建单</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetBindingForm();
+                        setBindingModalOpen(true);
+                      }}
+                      className="oa-btn-transfer h-8 shrink-0 whitespace-nowrap px-2 text-[11px]"
+                      title={`企微群绑定 (${wecomBindings.length})`}
+                    >
+                      <Link2 className="h-3.5 w-3.5 text-[#0284C7]" />
+                      <span className="tabular-nums">{wecomBindings.length}</span>
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* 平板两行右对齐 / 桌面单行完整工具条（零退化） */}
+        <div className="hidden flex-wrap items-center justify-between gap-2 md:flex xl:flex-nowrap">
+          <SegmentedTabs
+            layoutId="svc-hub-tabs"
+            value={viewTab}
+            onChange={(v) => {
+              setViewTab(v as ViewTab);
+              setSortState(null);
+            }}
+            options={tabOptions}
+            className="shrink-0"
+          />
+
+          <div className="flex w-full items-center gap-1.5 xl:w-auto xl:shrink-0 xl:flex-nowrap">
+            <SearchPillInput
+              value={keyword}
+              onChange={setKeyword}
+              placeholder={
+                viewTab === 'msp'
+                  ? '搜索 MSP 单号 / 客户 / 工程师'
+                  : viewTab === 'inspection'
+                  ? '搜索巡检单号 / 客户 / 原厂'
+                  : '搜索工单号 / 客户 / SN 码'
+              }
+              widthClass="w-full xl:w-56"
+              className="min-w-0 flex-1 xl:flex-none"
+            />
+
             <button
               type="button"
               onClick={() => {
-                setNew400Customer('');
-                setNew400Title('');
-                setNew400Sn('');
-                setNew400Desc('');
-                setNew400Priority('常规');
-                setNew400Brand('深信服');
-                setNew400Owner(user?.name || '');
-                setCreate400Open(true);
+                snAttempt.current++;
+                setSnSearching(false);
+                setSnQuery('');
+                setRemoteSnLookup(null);
+                setSnTicketTitle('');
+                setSnTicketPriority('高优');
+                setSnModalOpen(true);
               }}
-              className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
+              className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
             >
-              <Plus className="h-3.5 w-3.5" />
-              新建工单
+              <Search className="h-3.5 w-3.5 text-[#2356D8]" />
+              SN 反查
             </button>
-          )}
 
-          {viewTab === 'msp' && mspEnabled && (
-            <button
-              type="button"
-              onClick={() => {
-                setMspCustomer('');
-                setMspTitle('');
-                setMspSeverity('高危');
-                setMspCategory('威胁处置');
-                setMspModalOpen(true);
-              }}
-              className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              派发 MSP
-            </button>
-          )}
+            {wecomEnabled && viewTab === '400' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetBindingForm();
+                    setBindingModalOpen(true);
+                  }}
+                  className="oa-btn-transfer h-8 whitespace-nowrap px-2.5 text-xs"
+                >
+                  <Link2 className="h-3.5 w-3.5 text-[#0284C7]" />
+                  群绑定 ({wecomBindings.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={openScreenshot}
+                  className="oa-btn-export h-8 whitespace-nowrap px-2.5 text-xs"
+                >
+                  <Camera className="h-3.5 w-3.5 text-[#059669]" />
+                  截图建单
+                </button>
+              </>
+            )}
 
-          {viewTab === 'inspection' && (
-            <button
-              type="button"
-              onClick={() => {
-                setInspCustomer('');
-                setInspTitle('');
-                setInspSummary('');
-                setInspDate(getTodayStr());
-                setInspOwner(user?.name || '');
-                setInspMode('现场巡检');
-                setInspBrand('深信服');
-                setInspSn('');
-                setCreateInspOpen(true);
-              }}
-              className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              新建巡检
-            </button>
-          )}
+            {viewTab === '400' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNew400Customer('');
+                  setNew400Title('');
+                  setNew400Sn('');
+                  setNew400Desc('');
+                  setNew400Priority('常规');
+                  setNew400Brand('深信服');
+                  setNew400Owner(user?.name || '');
+                  setCreate400Open(true);
+                }}
+                className="oa-btn-create h-8 whitespace-nowrap text-xs"
+              >
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
+                新建工单
+              </button>
+            )}
+
+            {viewTab === 'msp' && mspEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMspCustomer('');
+                  setMspTitle('');
+                  setMspSeverity('高危');
+                  setMspCategory('威胁处置');
+                  setMspModalOpen(true);
+                }}
+                className="oa-btn-create h-8 whitespace-nowrap text-xs"
+              >
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
+                派发 MSP
+              </button>
+            )}
+
+            {viewTab === 'inspection' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInspCustomer('');
+                  setInspTitle('');
+                  setInspSummary('');
+                  setInspDate(getTodayStr());
+                  setInspOwner(user?.name || '');
+                  setInspMode('现场巡检');
+                  setInspBrand('深信服');
+                  setInspSn('');
+                  setCreateInspOpen(true);
+                }}
+                className="oa-btn-create h-8 whitespace-nowrap text-xs"
+              >
+                <span className="oa-btn-orb">
+                  <DuoPlusStarIcon className="h-3 w-3" />
+                </span>
+                新建巡检
+              </button>
+            )}
+          </div>
         </div>
       </FilterToolbar>
 
@@ -1461,19 +1655,35 @@ export const ServiceTicketHubPage: React.FC = () => {
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
           >
             <DataTableCard>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-4 py-2">
-                <FilterPillGroup
-                  layoutId="svc-400-status"
-                  value={statusFilter400}
-                  onChange={(v) => setStatusFilter400(v as typeof statusFilter400)}
-                  options={[
-                    { value: '全部', label: '全部', count: tickets400.length },
-                    { value: '处理中', label: '处理中', count: open400Count },
-                    { value: '已完成', label: '已完成', count: closed400Count },
-                  ]}
-                />
+              <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2 md:flex-wrap md:px-4">
+                <div className="-mx-1 min-w-0 flex-1 overflow-x-auto px-1 no-scrollbar md:mx-0 md:flex-none md:overflow-visible md:px-0">
+                  <FilterPillGroup
+                    layoutId="svc-400-status"
+                    value={statusFilter400}
+                    onChange={(v) => setStatusFilter400(v as typeof statusFilter400)}
+                    className="!flex-nowrap w-max md:w-auto md:!flex-wrap"
+                    options={[
+                      { value: '全部', label: '全部', count: tickets400.length },
+                      { value: '处理中', label: '处理中', count: open400Count },
+                      { value: '已完成', label: '已完成', count: closed400Count },
+                    ]}
+                  />
+                </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {/* 手机端紧凑来源下拉（与状态筛选同行，省出整行首屏空间） */}
+                <select
+                  aria-label="报障来源筛选"
+                  value={sourceFilter400}
+                  onChange={(e) => setSourceFilter400(e.target.value)}
+                  className="h-[30px] shrink-0 rounded-lg border border-[#D8E1EE] bg-white px-2 text-[11.5px] font-medium text-slate-700 outline-none focus:border-[#2356D8] md:hidden"
+                >
+                  <option value="全部">全部来源</option>
+                  <option value="400热线">400热线</option>
+                  {wecomEnabled && <option value="企业微信群截图">企微截图</option>}
+                  {mspEnabled && <option value="MSP平台联动">MSP 联动</option>}
+                </select>
+
+                <div className="hidden flex-wrap items-center gap-1.5 text-xs md:flex">
                   {(['全部', '400热线', ...(wecomEnabled ? ['企业微信群截图'] : []), ...(mspEnabled ? ['MSP平台联动'] : [])] as const).map(
                     (src) => {
                       const active = sourceFilter400 === src;
@@ -1490,7 +1700,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                           key={src}
                           type="button"
                           onClick={() => setSourceFilter400(src)}
-                          className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                          className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                             active
                               ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
                               : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
@@ -1504,23 +1714,156 @@ export const ServiceTicketHubPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="oa-table w-full min-w-[840px] text-xs">
+              {/* 手机端（<768px）400 工单精工卡片流（紧凑全宽标签行 + SLA 倒计时 + 来源徽章 + SN 胶囊 + 快速派单/结单） */}
+              <div className="divide-y divide-[#EDF2F7] md:hidden">
+                {filtered400.length === 0 ? (
+                  <div className="px-4 py-12 text-center text-xs text-slate-400">
+                    暂无匹配的 400 售后工单
+                  </div>
+                ) : (
+                  filtered400.map((row: HubRow) => {
+                    const linkedAsset = row.snCode
+                      ? assetBySnMap.get(row.snCode.toLowerCase())
+                      : undefined;
+                    const warranty = linkedAsset ? evaluateAssetWarranty(linkedAsset) : null;
+                    const replyCount = row.wecomReplies?.length || 0;
+                    const sla = resolveTicketSlaBadge(row);
+                    const curIdx = TICKET_400_STAGES.indexOf(
+                      row.status as (typeof TICKET_400_STAGES)[number]
+                    );
+                    const isLastStepBeforeClose =
+                      curIdx >= 0 && curIdx === TICKET_400_STAGES.length - 2;
+
+                    return (
+                      <div
+                        key={row.id}
+                        onClick={() => setActiveRowId(row.id)}
+                        className="bg-white px-3.5 py-3 text-xs transition-colors active:bg-[#F5F8FF]"
+                      >
+                        {/* 顶行：工单标题 + SLA 倒计时徽章 */}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1 line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
+                            {row.title}
+                          </div>
+                          <div className="shrink-0">
+                            <SlaBadge
+                              tone={sla.tone}
+                              label={sla.label}
+                              value={sla.value}
+                              compact
+                            />
+                          </div>
+                        </div>
+
+                        {/* 全宽精炼标签行：编号 + 原厂 + 来源 + SN 胶囊 + 过保预警 */}
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <CodeChip
+                            value={row.code}
+                            onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                          />
+                          {row.brand && (
+                            <VendorLogo brand={row.brand} size="xs" variant="pill" />
+                          )}
+                          <StatusBadge value={row.ticketSource || '400热线'} />
+                          {wecomEnabled && replyCount > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                              <MessageSquare className="h-2.5 w-2.5" />
+                              {replyCount}
+                            </span>
+                          )}
+                          {row.snCode && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] text-slate-600">
+                              <span className="text-slate-400">SN</span>
+                              <span>{row.snCode}</span>
+                            </span>
+                          )}
+                          {warranty?.isExpired && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309] ring-1 ring-amber-200">
+                              <AlertTriangle className="h-2.5 w-2.5" />
+                              已过保
+                            </span>
+                          )}
+                        </div>
+
+                        {/* 中区：客户与进度微条 */}
+                        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-1.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium text-slate-800">{row.customer}</div>
+                            <div className="mt-1 flex items-center gap-1.5">
+                              <StatusBadge value={row.status} />
+                              <ProgressBar value={row.progress || 25} widthClass="w-14" />
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-[11px] tabular-nums text-slate-400">
+                            {row.date.slice(5)}
+                          </span>
+                        </div>
+
+                        {/* 底行：工程师 + 快速派单 / 结单操作 */}
+                        <div
+                          className="mt-2 flex items-center justify-between gap-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <AvatarChip name={row.owner} showName size="sm" />
+                          <div className="flex items-center gap-1.5">
+                            {row.status !== '完成' && mspEnabled && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMspCustomer(row.customer);
+                                  setMspTitle(`[400联动] ${row.title}`);
+                                  setMspModalOpen(true);
+                                }}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#D8E1EE] bg-white px-2.5 text-[11px] font-semibold text-slate-700 active:bg-[#EEF3FF]"
+                              >
+                                <Send className="h-3 w-3 text-[#2356D8]" />
+                                派单
+                              </button>
+                            )}
+                            {row.status !== '完成' && curIdx >= 0 ? (
+                              <button
+                                type="button"
+                                disabled={advancing}
+                                onClick={() => void handleAdvanceRowStage(row)}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] active:bg-[#E0E9FF] disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                {isLastStepBeforeClose ? '结单' : '推进'}
+                              </button>
+                            ) : (
+                              <ActionPill
+                                onClick={() => setActiveRowId(row.id)}
+                                className="min-h-[32px] px-3"
+                              >
+                                <span>详情</span>
+                              </ActionPill>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* 平板列分层（768/1024px 绝不裁切「操作」）& 桌面全量表 */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="oa-table w-full xl:min-w-[840px] text-xs">
                   <thead>
                     <tr>
-                      <th className="whitespace-nowrap pl-4 pr-2 py-2.5">工单编号与标题</th>
-                      <th className="whitespace-nowrap px-2 py-2.5">报障来源</th>
+                      <th className="whitespace-nowrap py-2.5 pl-4 pr-2">工单编号与标题</th>
+                      <th className="hidden whitespace-nowrap px-2 py-2.5 lg:table-cell">报障来源</th>
                       <th className="whitespace-nowrap px-2 py-2.5">客户与设备 SN</th>
-                      <th className="whitespace-nowrap px-2 py-2.5">工程师</th>
+                      <th className="hidden whitespace-nowrap px-2 py-2.5 lg:table-cell">工程师</th>
                       <th className="whitespace-nowrap px-2 py-2.5">阶段进度</th>
                       <SortableTh
                         label="受理日期"
                         sortKey="date"
                         sortState={sortState}
                         onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
-                        className="px-2"
+                        className="hidden px-2 xl:table-cell"
                       />
-                      <th className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">操作</th>
+                      <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1540,7 +1883,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                             onClick={() => setActiveRowId(row.id)}
                             className="oa-row group cursor-pointer"
                           >
-                            <td className="max-w-[250px] pl-4 pr-2 py-2.5">
+                            <td className="max-w-[220px] py-2.5 pl-4 pr-2 xl:max-w-[250px]">
                               <div
                                 className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
                                 title={row.title}
@@ -1555,9 +1898,12 @@ export const ServiceTicketHubPage: React.FC = () => {
                                 {row.brand && (
                                   <VendorLogo brand={row.brand} size="xs" variant="pill" />
                                 )}
+                                <span className="lg:hidden">
+                                  <StatusBadge value={row.ticketSource || '400热线'} />
+                                </span>
                               </div>
                             </td>
-                            <td className="max-w-[210px] px-2 py-2.5">
+                            <td className="hidden max-w-[155px] px-2 py-2.5 lg:table-cell xl:max-w-[210px]">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <StatusBadge value={row.ticketSource || '400热线'} />
                                 {wecomEnabled && replyCount > 0 && (
@@ -1584,7 +1930,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                                 </div>
                               )}
                             </td>
-                            <td className="max-w-[200px] px-2 py-2.5">
+                            <td className="max-w-[165px] px-2 py-2.5 xl:max-w-[200px]">
                               <div
                                 className="truncate font-medium text-slate-800"
                                 title={row.customer}
@@ -1605,23 +1951,27 @@ export const ServiceTicketHubPage: React.FC = () => {
                                 </div>
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-2 py-2.5">
+                            <td className="hidden whitespace-nowrap px-2 py-2.5 lg:table-cell">
                               <AvatarChip name={row.owner} showName size="sm" />
                             </td>
                             <td className="whitespace-nowrap px-2 py-2.5">
                               <div className="flex items-center gap-1.5">
                                 <StatusBadge value={row.status} />
-                                <ProgressBar value={row.progress || 25} widthClass="w-10" />
+                                <span className="hidden xl:inline-flex">
+                                  <ProgressBar value={row.progress || 25} widthClass="w-10" />
+                                </span>
                               </div>
                             </td>
-                            <td className="whitespace-nowrap px-2 py-2.5 tabular-nums text-slate-400">
+                            <td className="hidden whitespace-nowrap px-2 py-2.5 tabular-nums text-slate-400 xl:table-cell">
                               {row.date.slice(5)}
                             </td>
                             <td
-                              className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right"
+                              className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <ActionPill onClick={() => setActiveRowId(row.id)}>详情</ActionPill>
+                              <ActionPill onClick={() => setActiveRowId(row.id)}>
+                                <span>详情</span>
+                              </ActionPill>
                             </td>
                           </tr>
                         );
@@ -1651,59 +2001,129 @@ export const ServiceTicketHubPage: React.FC = () => {
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
           >
             <DataTableCard>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <FilterPillGroup
-                    layoutId="svc-msp-status"
-                    value={mspStatusFilter}
-                    onChange={(v) => setMspStatusFilter(v as typeof mspStatusFilter)}
-                    options={[
-                      { value: '全部', label: '全部', count: mspTickets.length },
-                      ...(['待派发', '待响应', '处理中', '已闭环'] as const).map(status => ({
-                        value: status, label: status, count: mspTickets.filter(t => t.status === status).length,
-                      })),
-                    ]}
+              <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2 md:px-5">
+                <div className="relative min-w-0 flex-1 md:flex-none">
+                  <div className="-mx-1 overflow-x-auto px-1 pr-6 no-scrollbar md:mx-0 md:overflow-visible md:px-0 md:pr-0">
+                    <FilterPillGroup
+                      layoutId="svc-msp-status"
+                      value={mspStatusFilter}
+                      onChange={(v) => setMspStatusFilter(v as typeof mspStatusFilter)}
+                      className="!flex-nowrap w-max [&>button]:!px-2 md:w-auto md:!flex-wrap md:[&>button]:!px-2.5"
+                      options={[
+                        { value: '全部', label: '全部', count: mspTickets.length },
+                        ...(['待派发', '待响应', '处理中', '已闭环'] as const).map(status => ({
+                          value: status, label: status, count: mspTickets.filter(t => t.status === status).length,
+                        })),
+                      ]}
+                    />
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[#FAFBFD] to-transparent md:hidden"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setMspHighOnly((v) => !v)}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                      mspHighOnly
-                        ? 'bg-rose-50 text-[#BE123C] ring-1 ring-rose-200'
-                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
-                    }`}
-                  >
-                    仅看紧急/高危
-                  </button>
                 </div>
-
+                <button
+                  type="button"
+                  onClick={() => setMspHighOnly((v) => !v)}
+                  className={`inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11px] font-semibold transition sm:px-2.5 ${
+                    mspHighOnly
+                      ? 'border-rose-300 bg-rose-50 text-[#BE123C]'
+                      : 'border-[#D8E1EE] bg-white text-slate-600 hover:border-rose-200 hover:text-[#BE123C]'
+                  }`}
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  <span className="sm:hidden">仅高危</span>
+                  <span className="hidden sm:inline">仅看紧急/高危</span>
+                </button>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="oa-table w-full min-w-[840px] text-xs">
+              {/* 手机端（<768px）MSP 托管工单卡片流 */}
+              <div className="divide-y divide-[#EDF2F7] md:hidden">
+                {filteredMsp.length === 0 ? (
+                  <div className="px-4 py-12 text-center text-xs text-slate-400">
+                    暂无匹配的 MSP 托管工单
+                  </div>
+                ) : (
+                  filteredMsp.map((t) => (
+                    <div
+                      key={t.id}
+                      onClick={() => setActiveMspTicket(t)}
+                      className="bg-white px-3.5 py-3.5 text-xs transition-colors active:bg-[#F5F8FF]"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
+                            {t.title}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <CodeChip
+                              value={t.mspTicketNo || '—'}
+                              onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                            />
+                            <MspBadge tenantCode={t.customerCode} compact />
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                              {t.category}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <StatusBadge value={t.severity} />
+                          <StatusBadge value={t.status} />
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 tabular-nums">
+                        <span className="truncate font-medium text-slate-800">
+                          {t.customerName}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="font-bold text-[#2356D8]">
+                            {t.workHours.toFixed(1)} h
+                          </span>
+                          <span className="text-[10.5px] text-slate-400">{t.createdAt}</span>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 flex items-center justify-between gap-2">
+                        <AvatarChip name={t.engineer} showName size="sm" />
+                        <ActionPill
+                          onClick={() => setActiveMspTicket(t)}
+                          className="min-h-[32px] px-3"
+                        >
+                          <span>详情</span>
+                        </ActionPill>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* 平板列分层 & 桌面全量表 */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="oa-table w-full xl:min-w-[840px] text-xs">
                   <thead>
                     <tr>
-                      <th className="pl-5 pr-3 py-2.5">MSP 工单号与标题</th>
-                      <th className="px-3 py-2.5">托管客户</th>
-                      <th className="px-3 py-2.5">服务分类</th>
-                      <th className="px-3 py-2.5">级别</th>
-                      <th className="px-3 py-2.5">值守工程师</th>
+                      <th className="py-2.5 pl-4 pr-2.5 lg:pl-5 lg:pr-3">MSP 工单号与标题</th>
+                      <th className="px-2.5 py-2.5 lg:px-3">托管客户</th>
+                      <th className="hidden px-3 py-2.5 xl:table-cell">服务分类</th>
+                      <th className="px-2.5 py-2.5 lg:px-3">级别</th>
+                      <th className="hidden px-2.5 py-2.5 lg:table-cell lg:px-3">值守工程师</th>
                       <SortableTh
                         label="核定工时"
                         sortKey="workHours"
                         sortState={sortState}
                         onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
                         align="right"
-                        className="px-3"
+                        className="px-2.5 lg:px-3"
                       />
-                      <th className="px-3 py-2.5">状态</th>
+                      <th className="px-2.5 py-2.5 lg:px-3">状态</th>
                       <SortableTh
                         label="创建时间"
                         sortKey="createdAt"
                         sortState={sortState}
                         onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
                         align="right"
-                        className="pl-3 pr-5"
+                        className="hidden pl-3 pr-5 xl:table-cell"
                       />
                     </tr>
                   </thead>
@@ -1717,7 +2137,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                           onClick={() => setActiveMspTicket(t)}
                           className="oa-row group cursor-pointer"
                         >
-                          <td className="max-w-[300px] pl-5 pr-3 py-3">
+                          <td className="max-w-[230px] py-3 pl-4 pr-2.5 xl:max-w-[300px] lg:pl-5 lg:pr-3">
                             <div
                               className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
                               title={t.title}
@@ -1731,28 +2151,28 @@ export const ServiceTicketHubPage: React.FC = () => {
                               />
                             </div>
                           </td>
-                          <td className="px-3 py-3">
+                          <td className="px-2.5 py-3 lg:px-3">
                             <div className="font-medium text-slate-800">{t.customerName}</div>
                             <div className="mt-1">
                               <MspBadge tenantCode={t.customerCode} compact />
                             </div>
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-slate-700">
+                          <td className="hidden whitespace-nowrap px-3 py-3 text-slate-700 xl:table-cell">
                             {t.category}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3">
+                          <td className="whitespace-nowrap px-2.5 py-3 lg:px-3">
                             <StatusBadge value={t.severity} />
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3">
+                          <td className="hidden whitespace-nowrap px-2.5 py-3 lg:table-cell lg:px-3">
                             <AvatarChip name={t.engineer} showName size="sm" />
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-slate-800">
+                          <td className="whitespace-nowrap px-2.5 py-3 text-right font-semibold tabular-nums text-slate-800 lg:px-3">
                             {t.workHours.toFixed(1)} h
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3">
+                          <td className="whitespace-nowrap px-2.5 py-3 lg:px-3">
                             <StatusBadge value={t.status} />
                           </td>
-                          <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right tabular-nums text-slate-400">
+                          <td className="hidden whitespace-nowrap py-3 pl-3 pr-5 text-right tabular-nums text-slate-400 xl:table-cell">
                             {t.createdAt}
                           </td>
                         </tr>
@@ -1790,34 +2210,129 @@ export const ServiceTicketHubPage: React.FC = () => {
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
           >
             <DataTableCard>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-4 py-2">
-                <FilterPillGroup
-                  layoutId="svc-insp-status"
-                  value={inspStatusFilter}
-                  onChange={(v) => setInspStatusFilter(v as typeof inspStatusFilter)}
-                  options={[
-                    { value: '全部', label: '全部', count: inspections.length },
-                    {
-                      value: '进行中',
-                      label: '进行中',
-                      count: Math.max(0, inspections.length - inspCompletedCount),
-                    },
-                    { value: '已完成', label: '已完成', count: inspCompletedCount },
-                  ]}
-                />
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE]">
+              <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2 md:px-4">
+                <div className="-mx-1 min-w-0 flex-1 overflow-x-auto px-1 no-scrollbar md:mx-0 md:flex-none md:overflow-visible md:px-0">
+                  <FilterPillGroup
+                    layoutId="svc-insp-status"
+                    value={inspStatusFilter}
+                    onChange={(v) => setInspStatusFilter(v as typeof inspStatusFilter)}
+                    className="!flex-nowrap w-max md:w-auto md:!flex-wrap"
+                    options={[
+                      { value: '全部', label: '全部', count: inspections.length },
+                      {
+                        value: '进行中',
+                        label: '进行中',
+                        count: Math.max(0, inspections.length - inspCompletedCount),
+                      },
+                      { value: '已完成', label: '已完成', count: inspCompletedCount },
+                    ]}
+                  />
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-[#C7D8FE] sm:px-2.5 sm:text-[11px]">
                   <Shield className="h-3 w-3" />
-                  平均健康度 {inspAvgScore} 分
+                  <span className="sm:hidden">均分 {inspAvgScore}</span>
+                  <span className="hidden sm:inline">平均健康度 {inspAvgScore} 分</span>
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="oa-table w-full min-w-[820px] text-xs">
+              {/* 手机端（<768px）客户巡检卡片流 */}
+              <div className="divide-y divide-[#EDF2F7] md:hidden">
+                {filteredInspections.length === 0 ? (
+                  <div className="px-4 py-12 text-center text-xs text-slate-400">
+                    暂无匹配的客户巡检记录
+                  </div>
+                ) : (
+                  filteredInspections.map((row) => {
+                    const mode = extractInspectMode(row);
+                    const score = extractHealthScore(row);
+                    return (
+                      <div
+                        key={row.id}
+                        onClick={() => setActiveRowId(row.id)}
+                        className="bg-white px-3.5 py-3.5 text-xs transition-colors active:bg-[#F5F8FF]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-slate-900">
+                              {row.title}
+                            </div>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                              <CodeChip
+                                value={row.code}
+                                onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                              />
+                              {row.brand && (
+                                <VendorLogo brand={row.brand} size="xs" variant="pill" />
+                              )}
+                              <span className="inline-flex items-center rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-slate-200/80">
+                                {mode}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 flex-col items-end gap-1">
+                            <StatusBadge value={row.status} />
+                            {score !== null && (
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-bold tabular-nums text-[#0F8A5F] ring-1 ring-emerald-200/80">
+                                健康 {score}分
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium text-slate-800">{row.customer}</div>
+                            {row.snCode && (
+                              <div className="mt-0.5 truncate font-mono text-[10.5px] text-slate-400">
+                                SN: {row.snCode}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 flex-col items-end gap-1 tabular-nums">
+                            <ProgressBar value={row.progress || 25} widthClass="w-14" />
+                            <span className="text-[10.5px] text-slate-400">{row.date}</span>
+                          </div>
+                        </div>
+
+                        <div
+                          className="mt-2.5 flex items-center justify-between gap-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <AvatarChip name={row.owner} showName size="sm" />
+                          <div className="flex items-center gap-1.5">
+                            {row.status !== '完成' && (
+                              <button
+                                type="button"
+                                disabled={advancing}
+                                onClick={() => void handleAdvanceRowStage(row)}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-[11px] font-semibold text-[#1D46B8] active:bg-[#E0E9FF] disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                推进
+                              </button>
+                            )}
+                            <ActionPill
+                              onClick={() => setActiveRowId(row.id)}
+                              className="min-h-[32px] px-3"
+                            >
+                              <span>详情</span>
+                            </ActionPill>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* 平板列分层 & 桌面全量表 */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="oa-table w-full xl:min-w-[820px] text-xs">
                   <thead>
                     <tr>
-                      <th className="whitespace-nowrap pl-4 pr-2 py-2.5">巡检单号与主题</th>
+                      <th className="whitespace-nowrap py-2.5 pl-4 pr-2">巡检单号与主题</th>
                       <th className="whitespace-nowrap px-2 py-2.5">客户与设备</th>
-                      <th className="whitespace-nowrap px-2 py-2.5">巡检方式</th>
+                      <th className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">巡检方式</th>
                       <th className="whitespace-nowrap px-2 py-2.5">巡检工程师</th>
                       <th className="whitespace-nowrap px-2 py-2.5">进度与健康度</th>
                       <SortableTh
@@ -1825,9 +2340,9 @@ export const ServiceTicketHubPage: React.FC = () => {
                         sortKey="date"
                         sortState={sortState}
                         onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
-                        className="px-2"
+                        className="hidden px-2 xl:table-cell"
                       />
-                      <th className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">操作</th>
+                      <th className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1843,7 +2358,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                             onClick={() => setActiveRowId(row.id)}
                             className="oa-row group cursor-pointer"
                           >
-                            <td className="max-w-[260px] pl-4 pr-2 py-2.5">
+                            <td className="max-w-[220px] py-2.5 pl-4 pr-2 xl:max-w-[260px]">
                               <div
                                 className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
                                 title={row.title}
@@ -1860,7 +2375,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                                 )}
                               </div>
                             </td>
-                            <td className="max-w-[200px] px-2 py-2.5">
+                            <td className="max-w-[170px] px-2 py-2.5 xl:max-w-[200px]">
                               <div className="truncate font-medium text-slate-800">
                                 {row.customer}
                               </div>
@@ -1870,7 +2385,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                                 </div>
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-2 py-2.5">
+                            <td className="hidden whitespace-nowrap px-2 py-2.5 xl:table-cell">
                               <span className="inline-flex items-center rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200/80">
                                 {mode}
                               </span>
@@ -1881,7 +2396,9 @@ export const ServiceTicketHubPage: React.FC = () => {
                             <td className="whitespace-nowrap px-2 py-2.5">
                               <div className="flex items-center gap-2">
                                 <StatusBadge value={row.status} />
-                                <ProgressBar value={row.progress || 25} widthClass="w-10" />
+                                <span className="hidden xl:inline-flex">
+                                  <ProgressBar value={row.progress || 25} widthClass="w-10" />
+                                </span>
                                 {score !== null && (
                                   <span className="font-semibold tabular-nums text-[#0F8A5F]">
                                     {score}分
@@ -1889,14 +2406,16 @@ export const ServiceTicketHubPage: React.FC = () => {
                                 )}
                               </div>
                             </td>
-                            <td className="whitespace-nowrap px-2 py-2.5 tabular-nums text-slate-400">
+                            <td className="hidden whitespace-nowrap px-2 py-2.5 tabular-nums text-slate-400 xl:table-cell">
                               {row.date}
                             </td>
                             <td
-                              className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right"
+                              className="whitespace-nowrap py-2.5 pl-2 pr-4 text-right"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <ActionPill onClick={() => setActiveRowId(row.id)}>详情</ActionPill>
+                              <ActionPill onClick={() => setActiveRowId(row.id)}>
+                                <span>详情</span>
+                              </ActionPill>
                             </td>
                           </tr>
                         );
@@ -1948,10 +2467,11 @@ export const ServiceTicketHubPage: React.FC = () => {
             : 'brand'
         }
         widthClass="max-w-3xl"
+        bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
         footer={
           activeRow ? (
-            <div className="flex w-full items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+            <div className="flex w-full items-center justify-between gap-2 pb-1 sm:pb-0">
+              <div className="flex shrink-0 items-center gap-2">
                 {activeRow.subGroup !== '客户巡检' && mspEnabled && (
                   <button
                     type="button"
@@ -1961,10 +2481,11 @@ export const ServiceTicketHubPage: React.FC = () => {
                       setActiveRowId(null);
                       setMspModalOpen(true);
                     }}
-                    className="oa-btn-ghost text-xs"
+                    className="oa-btn-ghost h-9 px-2.5 text-xs sm:h-8 sm:px-3"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    转派至 MSP 平台
+                    <span className="sm:hidden">转派 MSP</span>
+                    <span className="hidden sm:inline">转派至 MSP 平台</span>
                   </button>
                 )}
                 {activeRow.subGroup === '客户巡检' && (
@@ -1981,10 +2502,11 @@ export const ServiceTicketHubPage: React.FC = () => {
                       });
                       setActiveRowId(null);
                     }}
-                    className="oa-btn-ghost text-xs"
+                    className="oa-btn-ghost h-9 px-2.5 text-xs sm:h-8 sm:px-3"
                   >
                     <FileText className="h-3.5 w-3.5" />
-                    发起巡检报告审批
+                    <span className="sm:hidden">报告审批</span>
+                    <span className="hidden sm:inline">发起巡检报告审批</span>
                   </button>
                 )}
               </div>
@@ -1999,13 +2521,13 @@ export const ServiceTicketHubPage: React.FC = () => {
                     type="button"
                     disabled={advancing || curIdx < 0}
                     onClick={() => void handleAdvanceRowStage(activeRow)}
-                    className="oa-btn-brand text-xs"
+                    className="oa-btn-brand h-9 min-w-0 flex-1 justify-center text-xs sm:h-8 sm:flex-none sm:px-4"
                   >
                     推进至「{nextLabel}」
                   </button>
                 );
               })() : (
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F8A5F]">
+                <span className="ml-auto inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F8A5F]">
                   <CheckCircle2 className="h-4 w-4" />
                   已闭环归档
                 </span>
@@ -2042,13 +2564,13 @@ export const ServiceTicketHubPage: React.FC = () => {
                 : [];
 
             return (
-              <div className="space-y-4 text-xs">
+              <div className="space-y-3.5 text-xs">
                 <DrawerSection>
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                  <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center">
                     <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-5">
                       <RingGauge
                         value={gaugeVal}
-                        size={62}
+                        size={60}
                         strokeWidth={5.5}
                         color={activeRow.status === '完成' ? '#0F8A5F' : '#2356D8'}
                         subLabel={isInsp && extractHealthScore(activeRow) !== null ? '健康度' : '进度'}
@@ -2071,50 +2593,82 @@ export const ServiceTicketHubPage: React.FC = () => {
                         </div>
                       </div>
                     </div>
-                    <DrawerKvGrid
-                      cols={3}
-                      className="flex-1"
-                      items={[
-                        {
-                          label: '原厂品牌',
-                          value: activeRow.brand ? (
+
+                    {/* 2×2 扁平极细分割网格（填满第 4 槽位、消除卡片嵌套、零 375px 溢出） */}
+                    <div className="grid flex-1 grid-cols-2 gap-x-4 gap-y-2.5 border-t border-[#EDF2F7] pt-3 sm:border-t-0 sm:pt-0">
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">原厂品牌</div>
+                        <div className="mt-1 font-semibold text-slate-900">
+                          {activeRow.brand ? (
                             <VendorLogo brand={activeRow.brand} size="xs" variant="pill" />
                           ) : (
                             '通用设备'
-                          ),
-                        },
-                        {
-                          label: '设备 SN 码',
-                          value: activeRow.snCode ? (
-                            <CodeChip
-                              value={activeRow.snCode}
-                              onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-                            />
+                          )}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">设备 SN 码</div>
+                        <div className="mt-1 min-w-0">
+                          {activeRow.snCode ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(activeRow.snCode!).catch(() => {});
+                                pushToast(`已复制 ${activeRow.snCode}`, 'info');
+                              }}
+                              className="max-w-full truncate font-mono text-xs font-semibold text-slate-800 hover:text-[#2356D8]"
+                            >
+                              {activeRow.snCode}
+                            </button>
                           ) : (
                             <span className="text-slate-400">未关联 SN</span>
-                          ),
-                        },
-                        {
-                          label: '责任工程师',
-                          value: <AvatarChip name={activeRow.owner} showName size="sm" />,
-                        },
-                      ]}
-                    />
+                          )}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">责任工程师</div>
+                        <div className="mt-1">
+                          <AvatarChip name={activeRow.owner} showName size="sm" />
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-slate-400">
+                          {isInsp ? '巡检日期' : 'SLA 时效'}
+                        </div>
+                        <div className="mt-1">
+                          {isInsp ? (
+                            <span className="font-semibold tabular-nums text-slate-800">
+                              {activeRow.date}
+                            </span>
+                          ) : (
+                            (() => {
+                              const sla = resolveTicketSlaBadge(activeRow);
+                              return (
+                                <SlaBadge
+                                  tone={sla.tone}
+                                  label={sla.label}
+                                  value={sla.value}
+                                  compact
+                                />
+                              );
+                            })()
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   </div>
 
-                  {/* 过保设备提醒条（不阻断售后） */}
+                  {/* 过保设备提醒条（紧凑单行中文排版，不阻断售后） */}
                   {activeRowAsset && activeRowWarranty?.isExpired && (
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/80 bg-amber-50/90 px-3 py-2 text-[#92400E]">
-                      <div className="flex items-center gap-2">
-                        <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97706]" />
-                        <span>
-                          关联设备维保已于{' '}
-                          <strong className="tabular-nums">{activeRowAsset.serviceEnd}</strong> 到期
-                          （{activeRowWarranty.label}）
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/80 bg-amber-50/90 px-3 py-2 text-[11.5px] text-[#92400E]">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                        <span className="tabular-nums">
+                          维保已于 <strong>{activeRowAsset.serviceEnd}</strong> 到期（{activeRowWarranty.label}）
                         </span>
                       </div>
                       {pushedRenewalSns.has(activeRowAsset.snCode.toUpperCase()) ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
                           <CheckCircle2 className="h-3 w-3" />
                           已推送续费线索
                         </span>
@@ -2123,7 +2677,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                           type="button"
                           disabled={pushingRenewalSn === activeRowAsset.snCode.toUpperCase()}
                           onClick={() => void handlePushRenewalLead(activeRowAsset, activeRow.code)}
-                          className="inline-flex items-center gap-1 rounded-full bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-700 disabled:opacity-60"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-700 disabled:opacity-60"
                         >
                           <Sparkles className="h-3 w-3" />
                           推送续费线索
@@ -2133,13 +2687,73 @@ export const ServiceTicketHubPage: React.FC = () => {
                   )}
                 </DrawerSection>
 
-                <DrawerStepRail
-                  steps={stages.map((s) => ({ key: s, label: s }))}
-                  currentIndex={stepIdx}
-                  completedAll={activeRow.status === '完成'}
-                />
+                {/* 手机端防溢出精简进度轨 + 平板桌面 DrawerStepRail */}
+                <div className="rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:hidden">
+                  <div className="relative">
+                    <div
+                      aria-hidden="true"
+                      className="absolute left-4 right-4 top-[11px] h-[2px] rounded-full bg-[#E8EDF5]"
+                    >
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${
+                            activeRow.status === '完成'
+                              ? 100
+                              : stages.length > 1
+                              ? Math.round((stepIdx / (stages.length - 1)) * 100)
+                              : 100
+                          }%`,
+                          background: 'linear-gradient(90deg, #0F8A5F 0%, #2356D8 100%)',
+                        }}
+                      />
+                    </div>
+                    <div
+                      className="relative grid gap-1"
+                      style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` }}
+                    >
+                      {stages.map((s, idx) => {
+                        const isDone = activeRow.status === '完成' || idx < stepIdx;
+                        const isCurrent = activeRow.status !== '完成' && idx === stepIdx;
+                        return (
+                          <div key={s} className="flex min-w-0 flex-col items-center text-center">
+                            <span
+                              className={`relative z-10 flex h-6 w-6 items-center justify-center rounded-[7px] text-[10px] font-bold ${
+                                isDone
+                                  ? 'bg-[#0F8A5F] text-white'
+                                  : isCurrent
+                                  ? 'bg-[#2356D8] text-white ring-4 ring-[#2356D8]/15'
+                                  : 'border border-[#D2DCE9] bg-white text-slate-400'
+                              }`}
+                            >
+                              {isDone ? '✓' : idx + 1}
+                            </span>
+                            <span
+                              className={`mt-1.5 truncate text-[10.5px] leading-none ${
+                                isCurrent
+                                  ? 'font-bold text-[#1D46B8]'
+                                  : isDone
+                                  ? 'font-semibold text-slate-800'
+                                  : 'font-medium text-slate-400'
+                              }`}
+                            >
+                              {s}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+                <div className="hidden sm:block">
+                  <DrawerStepRail
+                    steps={stages.map((s) => ({ key: s, label: s }))}
+                    currentIndex={stepIdx}
+                    completedAll={activeRow.status === '完成'}
+                  />
+                </div>
 
-                {/* 企微群截图解析与直接回复回传 */}
+                {/* 企微群截图解析与直接回复回传（单层极细分割行，零卡片嵌套） */}
                 {showWecomSection && (
                   <DrawerSection
                     title="企微群报障与群内直回"
@@ -2151,24 +2765,28 @@ export const ServiceTicketHubPage: React.FC = () => {
                       </span>
                     }
                   >
-                    <DrawerKvGrid
-                      cols={2}
-                      items={[
-                        {
-                          label: '来源企微群',
-                          value: activeRow.wecomGroupName || '-',
-                        },
-                        {
-                          label: '服务通道',
-                          value: activeRow.wecomChannelName || '企微标准通道',
-                        },
-                        {
-                          label: '故障点摘要',
-                          value: activeRow.wecomIssuePoint || activeRow.title,
-                          span2: true,
-                        },
-                      ]}
-                    />
+                    <div className="divide-y divide-[#EDF2F7]">
+                      <div className="grid grid-cols-2 gap-3 pb-2.5">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400">来源企微群</div>
+                          <div className="mt-0.5 truncate font-semibold text-slate-900">
+                            {activeRow.wecomGroupName || '-'}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400">服务通道</div>
+                          <div className="mt-0.5 truncate font-semibold text-slate-900">
+                            {activeRow.wecomChannelName || '企微标准通道'}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="pt-2.5">
+                        <div className="text-[11px] text-slate-400">故障点摘要</div>
+                        <div className="mt-0.5 font-semibold text-slate-900">
+                          {activeRow.wecomIssuePoint || activeRow.title}
+                        </div>
+                      </div>
+                    </div>
 
                     {activeRow.wecomImageDataUrl && (
                       <div className="mt-3 overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-center">
@@ -2254,14 +2872,14 @@ export const ServiceTicketHubPage: React.FC = () => {
                         ))}
                       </div>
 
-                      {/* 快捷常用答复 */}
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {/* 快捷常用答复（手机单行横滑不换行堆砌） */}
+                      <div className="-mx-0.5 mt-2.5 flex flex-nowrap gap-1.5 overflow-x-auto px-0.5 pb-0.5 no-scrollbar sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
                         {WECOM_QUICK_REPLIES.map((preset) => (
                           <button
                             key={preset}
                             type="button"
                             onClick={() => setWecomReplyDraft(preset)}
-                            className="rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[10.5px] text-slate-600 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                            className="shrink-0 whitespace-nowrap rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[10.5px] text-slate-600 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8] sm:py-0.5"
                           >
                             {preset}
                           </button>
@@ -2278,17 +2896,17 @@ export const ServiceTicketHubPage: React.FC = () => {
                               void handleSendWecomReply();
                             }
                           }}
-                          placeholder="输入答复内容，按 Enter 直接发送至客户企微群..."
-                          className="oa-input h-8 flex-1 py-1 text-xs"
+                          placeholder="输入答复内容，发送至客户企微群..."
+                          className="oa-input h-9 min-w-0 flex-1 py-1 text-xs sm:h-8"
                         />
                         <button
                           type="button"
                           disabled={sendingReply || !wecomReplyDraft.trim()}
                           onClick={() => void handleSendWecomReply()}
-                          className="oa-btn-brand h-8 px-3 text-xs disabled:opacity-50"
+                          className="oa-btn-brand h-9 shrink-0 px-3 text-xs disabled:opacity-50 sm:h-8"
                         >
                           <Send className="h-3 w-3" />
-                          {sendingReply ? '发送中' : '发送至企微群'}
+                          <span>{sendingReply ? '发送中' : isMobile ? '发送' : '发送至企微群'}</span>
                         </button>
                       </div>
                     </div>
@@ -2540,7 +3158,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                       </div>
                       <StatusBadge value={matchedWarranty.status} />
                     </div>
-                    <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 text-slate-700">
+                    <div className="mt-2.5 grid grid-cols-1 gap-x-4 gap-y-2 text-slate-700 sm:grid-cols-2">
                       <div>
                         <span className="text-slate-400">产品设备：</span>
                         <span className="font-medium text-slate-900">
@@ -2635,11 +3253,6 @@ export const ServiceTicketHubPage: React.FC = () => {
           icon={<Camera className="h-4 w-4" />}
           tone="emerald"
           maxWidthClass="max-w-2xl"
-          footerLeft={
-            <span className="text-[11px] text-slate-400">
-              OCR 辅助识别结果支持提交前人工核对修改
-            </span>
-          }
           footer={
             <>
               <button
@@ -2696,12 +3309,22 @@ export const ServiceTicketHubPage: React.FC = () => {
 
               {wecomImgUrl ? (
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                  <img
-                    src={wecomImgUrl}
-                    alt="故障截图预览"
-                    className="h-24 w-36 shrink-0 rounded-lg border border-[#E2E8F0] bg-white object-contain p-1"
-                  />
-                  <div className="min-w-0 flex-1 space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewImgSrc(wecomImgUrl)}
+                    title="点击放大查看故障截图"
+                    className="group relative w-full overflow-hidden rounded-lg border border-[#E2E8F0] bg-white p-1.5 sm:h-24 sm:w-36 sm:shrink-0 sm:p-1"
+                  >
+                    <img
+                      src={wecomImgUrl}
+                      alt="故障截图预览"
+                      className="mx-auto max-h-48 w-full object-contain transition group-hover:opacity-90 sm:h-full"
+                    />
+                    <span className="absolute bottom-2 right-2 rounded-full bg-slate-900/70 px-2 py-0.5 text-[10px] font-medium text-white sm:hidden">
+                      点击放大
+                    </span>
+                  </button>
+                  <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="truncate font-semibold text-slate-800">
                         {wecomFileName || '故障截图.png'}
@@ -2724,14 +3347,14 @@ export const ServiceTicketHubPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => wecomFileInputRef.current?.click()}
-                        className="rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 ring-1 ring-[#E2E8F0] hover:border-[#93B4FD] hover:text-[#1D46B8]"
+                        className="inline-flex h-8 items-center rounded-md bg-white px-3 text-[11px] font-medium text-slate-700 ring-1 ring-[#E2E8F0] hover:border-[#93B4FD] hover:text-[#1D46B8] sm:h-7"
                       >
                         更换图片
                       </button>
                       <button
                         type="button"
                         onClick={resetImage}
-                        className="text-[11px] text-slate-400 hover:text-rose-600"
+                        className="inline-flex h-8 items-center px-2 text-[11px] text-slate-400 hover:text-rose-600 sm:h-7"
                       >
                         移除
                       </button>
@@ -2743,33 +3366,39 @@ export const ServiceTicketHubPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => wecomFileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#EEF3FF]"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-4 text-xs font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#EEF3FF] sm:h-8"
                   >
                     <Upload className="h-3.5 w-3.5" />
                     上传故障截图
                   </button>
                   <div className="text-[11px] text-slate-400">
-                    支持拖拽图片到此处，或直接按 Ctrl+V 粘贴企微截图
+                    支持相册/拍照上传，或拖拽 / Ctrl+V 粘贴截图
                   </div>
                 </div>
               )}
             </div>
 
             {!remote && <>
-            {/* 典型故障快捷填单 */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-medium text-slate-400">常见场景：</span>
-              {WECOM_SCREENSHOT_SAMPLES.map((sample) => (
-                <button
-                  key={sample.id}
-                  type="button"
-                  onClick={() => applyWecomSample(sample)}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
-                >
-                  <VendorLogo brand={sample.brand} size="xs" />
-                  <span>{sample.label}</span>
-                </button>
-              ))}
+            {/* 典型故障快捷填单（手机单行横滑 + 右缘渐隐提示） */}
+            <div className="relative">
+              <div className="-mx-0.5 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-0.5 pb-0.5 pr-7 no-scrollbar sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pr-0">
+                <span className="shrink-0 text-[11px] font-medium text-slate-400">常见场景：</span>
+                {WECOM_SCREENSHOT_SAMPLES.map((sample) => (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    onClick={() => applyWecomSample(sample)}
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                  >
+                    <VendorLogo brand={sample.brand} size="xs" />
+                    <span>{sample.label}</span>
+                  </button>
+                ))}
+              </div>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white to-transparent sm:hidden"
+              />
             </div>
 
             </>}
@@ -2809,7 +3438,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="mb-1 flex items-center justify-between font-medium text-slate-700">
+                <label className="mb-1 flex items-center gap-1.5 font-medium text-slate-700">
                   <span>原厂品牌</span>
                   <VendorLogo brand={wecomBrand} size="xs" />
                 </label>
@@ -2865,7 +3494,7 @@ export const ServiceTicketHubPage: React.FC = () => {
               />
             </div>
 
-            <div>
+            <div className="pb-2">
               <label className="mb-1 block font-medium text-slate-700">截图提取文本</label>
               <textarea
                 rows={2}
@@ -2916,8 +3545,63 @@ export const ServiceTicketHubPage: React.FC = () => {
           }
         >
           <div className="space-y-4 text-xs">
-            {/* 现有群绑定清单 */}
+            {/* 现有群绑定清单（手机卡片流 / 平板桌面表格） */}
             <div className="overflow-hidden rounded-xl border border-[#E2E8F0]">
+              <div className="divide-y divide-[#EDF2F7] md:hidden">
+                {wecomBindings.map((b) => {
+                  const inferred = inferVendorBrandFromText(b.productLine);
+                  return (
+                    <div key={b.id} className="space-y-2 bg-white px-3 py-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-semibold text-slate-900">{b.groupName}</div>
+                          <div className="mt-0.5 truncate text-[10.5px] text-slate-400">
+                            {b.customerName} · {b.channelName}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleBindingAuto(b)}
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 transition ${
+                            b.autoCreate
+                              ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+                              : 'bg-slate-100 text-slate-500 ring-slate-200'
+                          }`}
+                        >
+                          {b.autoCreate ? '已开启' : '已停用'}
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        {!remote ? (
+                          <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                            <VendorLogo brand={inferred} size="xs" />
+                            <span>{b.productLine}</span>
+                          </span>
+                        ) : (
+                          <span />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingBindingId(b.id);
+                            setBindGroupName(b.groupName);
+                            setBindChatId(resolveStoredWecomChatId(b.groupName, b.id) || '');
+                            setBindCustomer(b.customerName);
+                            setBindProduct(b.productLine);
+                            setBindChannel(b.channelName);
+                            setBindAutoCreate(b.autoCreate);
+                          }}
+                          className="font-semibold text-[#2356D8]"
+                        >
+                          编辑配置
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
               <table className="oa-table w-full text-xs">
                 <thead>
                   <tr>
@@ -2979,6 +3663,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {/* 新增 / 编辑绑定表单 */}
@@ -3110,7 +3795,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 flex items-center justify-between font-medium text-slate-700">
                 <span>原厂品牌</span>
@@ -3271,7 +3956,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 flex items-center justify-between font-medium text-slate-700">
                 <span>巡检原厂</span>
@@ -3312,7 +3997,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-700">巡检工程师</label>
               <input
@@ -3421,7 +4106,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block font-medium text-slate-700">服务分类</label>
                   <select
@@ -3477,6 +4162,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             badge={activeMspTicket ? <StatusBadge value={activeMspTicket.status} /> : undefined}
             tone="cyan"
             widthClass="max-w-xl"
+            bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
             footer={
               activeMspTicket ? (
                 <div className="flex w-full items-center justify-between gap-2">

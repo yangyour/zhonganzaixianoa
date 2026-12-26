@@ -386,29 +386,32 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   }
 
   return (
-    <div className={compact ? 'space-y-4 text-xs' : 'space-y-4 p-6 text-xs'}>
+    <div className={compact ? 'space-y-3.5 text-xs' : 'space-y-4 p-3.5 text-xs sm:p-5 lg:p-6'}>
       {/* 顶部保存与切换工具条 */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-        <SegmentedTabs
-          layoutId={compact ? 'ai-cfg-drawer-tab' : 'ai-cfg-admin-tab'}
-          value={tab}
-          onChange={(v) => setTab(v as typeof tab)}
-          options={[
-            {
-              value: 'knowledge',
-              label: '专属知识问答',
-              count: activeKnowledgeItems.length,
-            },
-            { value: 'profile', label: '人设与快捷提问' },
-            { value: 'llm', label: '模型与数据接入' },
-          ]}
-        />
+      <div className="flex flex-col gap-2.5 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
+        <div className="no-scrollbar max-w-full overflow-x-auto">
+          <SegmentedTabs
+            layoutId={compact ? 'ai-cfg-drawer-tab' : 'ai-cfg-admin-tab'}
+            value={tab}
+            onChange={(v) => setTab(v as typeof tab)}
+            className="w-max flex-nowrap sm:flex-wrap"
+            options={[
+              {
+                value: 'knowledge',
+                label: '专属知识问答',
+                count: activeKnowledgeItems.length,
+              },
+              { value: 'profile', label: '人设与快捷提问' },
+              { value: 'llm', label: '模型与数据接入' },
+            ]}
+          />
+        </div>
 
-        <div className="flex items-center gap-2">
+        <div className="hidden flex-wrap items-center gap-2 sm:flex">
           <button
             type="button"
             onClick={addDepartmentAgent}
-            className="oa-btn-subtle h-8 px-2.5 text-xs"
+            className="oa-btn-subtle min-h-[34px] px-2.5 text-xs sm:h-8 sm:min-h-0"
           >
             <Plus className="h-3.5 w-3.5" />
             新建部门助理
@@ -425,7 +428,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
               setNewApiKeyInput('');
               setClearApiKeyFlag(false);
             }}
-            className="oa-btn-ghost h-8 px-2.5 text-xs"
+            className="oa-btn-ghost min-h-[34px] px-2.5 text-xs sm:h-8 sm:min-h-0"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             {isRemoteApiMode() ? '撤销编辑' : '恢复默认'}
@@ -435,7 +438,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             disabled={saving || Boolean(modelError)}
             whileTap={{ scale: 0.97 }}
             onClick={() => void handleSave()}
-            className="oa-btn-brand h-8 px-3.5 text-xs disabled:opacity-60"
+            className="oa-btn-brand ml-auto min-h-[34px] px-3.5 text-xs disabled:opacity-60 sm:ml-0 sm:h-8 sm:min-h-0"
           >
             {savedFlash ? (
               <>
@@ -500,14 +503,14 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 <span className={`min-w-0 flex-1 truncate font-bold ${active ? 'text-[#1D46B8]' : 'text-slate-900'}`}>
                   {ag.name}
                 </span>
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors ${
-                    ag.enabled ? 'bg-[#0F8A5F]' : 'bg-slate-300'
-                  }`}
-                />
+                {!ag.enabled && (
+                  <span className="shrink-0 rounded bg-slate-100 px-1 py-0.5 text-[9.5px] font-medium text-slate-400">
+                    停用
+                  </span>
+                )}
               </div>
-              <div className="relative mt-2 flex items-center justify-between text-[10.5px] text-slate-400">
-                <span className="truncate">{ag.department}</span>
+              <div className="relative mt-2 flex items-center justify-between gap-2 text-[10.5px] text-slate-400">
+                <span className="min-w-0 truncate">{ag.department}</span>
                 <span className="shrink-0 rounded-full bg-[#F1F5F9] px-1.5 py-0.5 font-medium tabular-nums text-slate-500 ring-1 ring-inset ring-slate-200/70">
                   {(Array.isArray(ag.knowledgeItems) ? ag.knowledgeItems : []).length} 条
                 </span>
@@ -561,7 +564,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                     key={entry.id}
                     className={`transition-colors ${expanded ? 'bg-[#FAFBFD]/70' : 'hover:bg-[#FAFBFD]'}`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 sm:px-5">
                       <button
                         type="button"
                         onClick={() =>
@@ -608,7 +611,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
                     {/* 收起态呈现一行规则摘要与触发关键词，方便一眼扫读 */}
                     {!expanded && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-11 pb-3 pt-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pb-3 pt-0 sm:px-11">
                         <p className="min-w-0 flex-1 truncate text-[11.5px] text-slate-500">
                           {(entry.answer || '').replace(/\n+/g, ' ')}
                         </p>
@@ -636,7 +639,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                           className="overflow-hidden"
                         >
-                          <div className="grid grid-cols-1 gap-3 border-t border-[#EDF2F7] bg-white px-5 py-4 sm:grid-cols-3">
+                          <div className="grid grid-cols-1 gap-3 border-t border-[#EDF2F7] bg-white px-3.5 py-4 sm:grid-cols-3 sm:px-5">
                             <div>
                               <label className="mb-1 block text-[11px] font-medium text-slate-500">
                                 知识标题
@@ -702,10 +705,10 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
           )}
         </SurfaceCard>
 
-        {/* 语义检索效果预览（直连 /api/v1/ai/rag-search） */}
+        {/* 知识问答命中测试 */}
         <div className="mt-4">
           <SurfaceCard
-            title="知识命中与语义检索预览"
+            title="知识问答命中测试"
             icon={<Search className="h-3.5 w-3.5" />}
             tone="emerald"
             badge={ragSourceLabel || undefined}
@@ -720,7 +723,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                       : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
-                  仅当前助理
+                  当前助理
                 </button>
                 <button
                   type="button"
@@ -731,26 +734,26 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                       : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
-                  全库检索
+                  全部
                 </button>
               </div>
             }
           >
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void runRagPreview();
                 }}
-                className="flex flex-wrap items-center gap-2"
+                className="flex flex-nowrap items-center gap-2"
               >
-                <div className="relative min-w-[220px] flex-1">
+                <div className="relative min-w-0 flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
                     value={ragQuery}
                     onChange={(e) => setRagQuery(e.target.value)}
-                    placeholder="输入员工常见问法测试知识命中，如：试用期怎么转正、18% 毛利红线..."
-                    className="oa-input h-8 w-full pl-8 pr-7 text-xs"
+                    placeholder="输入常见问法测试命中，如：转正条件..."
+                    className="oa-input h-9 w-full pl-8 pr-7 text-xs sm:h-8"
                   />
                   {ragQuery && (
                     <button
@@ -768,23 +771,23 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 <button
                   type="submit"
                   disabled={!ragQuery.trim() || ragLoading}
-                  className="oa-btn-brand h-8 shrink-0 px-3 text-xs disabled:opacity-45"
+                  className="oa-btn-brand min-h-[36px] shrink-0 whitespace-nowrap px-3 text-xs disabled:border-transparent disabled:bg-slate-200 disabled:bg-none disabled:text-slate-500 disabled:shadow-none disabled:opacity-100 sm:h-8 sm:min-h-0"
                 >
                   {ragLoading ? '检索中...' : '测试检索'}
                 </button>
-                <div className="flex flex-wrap items-center gap-1">
-                  {['转正条件', '发薪日', '毛利红线', 'KCP验收'].map((sample) => (
-                    <button
-                      key={sample}
-                      type="button"
-                      onClick={() => void runRagPreview(sample)}
-                      className="rounded-full border border-[#DCE3EE] bg-[#FAFBFD] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-[#2356D8] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
-                    >
-                      {sample}
-                    </button>
-                  ))}
-                </div>
               </form>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {['转正条件', '发薪日', '毛利红线', 'KCP验收'].map((sample) => (
+                  <button
+                    key={sample}
+                    type="button"
+                    onClick={() => void runRagPreview(sample)}
+                    className="rounded-full border border-[#DCE3EE] bg-[#FAFBFD] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-[#2356D8] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                  >
+                    {sample}
+                  </button>
+                ))}
+              </div>
 
               {ragHits !== null && (
                 ragHits.length === 0 ? (
@@ -792,11 +795,11 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                     未命中匹配制度条目，建议补充对应知识问答或关键词
                   </div>
                 ) : (
-                  <div className="-mx-5 divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
+                  <div className="-mx-3.5 divide-y divide-[#EDF2F7] border-t border-[#EDF2F7] sm:-mx-5">
                     {ragHits.map((hit) => (
                       <div
                         key={`${hit.sourceType}-${hit.id}`}
-                        className="flex items-start justify-between gap-3 px-5 py-2.5 transition hover:bg-[#FAFBFD]"
+                        className="flex flex-col items-start justify-between gap-2.5 px-3.5 py-2.5 transition hover:bg-[#FAFBFD] sm:flex-row sm:gap-3 sm:px-5"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1091,8 +1094,8 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             </AnimatePresence>
 
             <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
-              <div className="flex items-center justify-between py-3">
-                <div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
                   <div className="font-semibold text-slate-900">自动检索公司「公告与知识库」</div>
                   <div className="text-[11px] text-slate-400">新发布的行政/人事/业务制度自动纳入问答范围</div>
                 </div>
@@ -1104,7 +1107,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                       llm: { ...p.llm, includeCompanyArticles: !p.llm.includeCompanyArticles },
                     }))
                   }
-                  className={`relative flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${
+                  className={`relative flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                     draft.llm.includeCompanyArticles ? 'justify-end bg-[#2356D8]' : 'justify-start bg-slate-300'
                   }`}
                 >
@@ -1115,8 +1118,8 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                   />
                 </button>
               </div>
-              <div className="flex items-center justify-between py-3">
-                <div>
+              <div className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
                   <div className="font-semibold text-slate-900">授权读取个人与部门实时业务数据</div>
                   <div className="text-[11px] text-slate-400">按账号权限汇总待办审批、项目进度、客户与资产</div>
                 </div>
@@ -1128,7 +1131,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                       llm: { ...p.llm, includeLiveBusinessData: !p.llm.includeLiveBusinessData },
                     }))
                   }
-                  className={`relative flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${
+                  className={`relative flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                     draft.llm.includeLiveBusinessData ? 'justify-end bg-[#2356D8]' : 'justify-start bg-slate-300'
                   }`}
                 >
@@ -1145,6 +1148,55 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
         </motion.div>
       )}
       </AnimatePresence>
+
+      {/* 手机端吸底快捷保存栏（全宽齐平，避免与顶部按钮重复） */}
+      <div className="sticky bottom-0 z-20 -mx-4 mt-4 flex items-center gap-2 border-t border-[#E2E8F0] bg-white/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-4px_14px_rgba(15,23,42,0.06)] backdrop-blur-md sm:hidden">
+        <button
+          type="button"
+          onClick={() => {
+            aiAssistantApi.clearSessionCustomApiKey();
+            if (isRemoteApiMode()) setDraft(cloneAiPlatformConfig(saved));
+            else {
+              resetAiPlatformConfig();
+              setDraft(sanitizePlatformConfig(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG)));
+            }
+            setNewApiKeyInput('');
+            setClearApiKeyFlag(false);
+          }}
+          title={isRemoteApiMode() ? '撤销编辑' : '恢复默认'}
+          aria-label={isRemoteApiMode() ? '撤销编辑' : '恢复默认'}
+          className="oa-btn-ghost flex h-9 w-9 shrink-0 items-center justify-center p-0 text-xs"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={addDepartmentAgent}
+          className="oa-btn-subtle min-h-[36px] shrink-0 px-3 text-xs"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          新建助理
+        </button>
+        <motion.button
+          type="button"
+          disabled={saving || Boolean(modelError)}
+          whileTap={{ scale: 0.97 }}
+          onClick={() => void handleSave()}
+          className="oa-btn-brand min-h-[36px] flex-1 justify-center px-4 text-xs disabled:opacity-60"
+        >
+          {savedFlash ? (
+            <>
+              <Check className="h-3.5 w-3.5" />
+              已保存生效
+            </>
+          ) : (
+            <>
+              <Save className="h-3.5 w-3.5" />
+              {saving ? '保存中...' : '保存并生效'}
+            </>
+          )}
+        </motion.button>
+      </div>
     </div>
   );
 };
@@ -1165,7 +1217,7 @@ export const AiAgentConfigDrawer: React.FC<AiAgentConfigDrawerProps> = ({
     onClose={onClose}
     title="AI 数字助理与知识库配置"
     badge={
-      <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+      <span className="hidden items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] sm:inline-flex">
         <Bot className="h-3 w-3" />
         自定义制度问答
       </span>

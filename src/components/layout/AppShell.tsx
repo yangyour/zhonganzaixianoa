@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   Loader2,
   LogOut,
+  Menu,
   Monitor,
   Plus,
   Search,
@@ -20,15 +21,18 @@ import {
   ShieldCheck,
   Sparkles,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { BRAND_CONFIG } from '@/config/brand';
 import { EDITION_LIST, EDITION_PACKAGES, type EditionId } from '@/config/editions';
 import {
   filterModulesByFeatures,
   getAllFlatRoutes,
+  isNavGroup,
   resolveActiveModule,
 } from '@/config/navigation';
 import { getModuleAccent, getNavIcon } from '@/config/navIcons';
+import { useViewport } from '@/hooks/useViewport';
 import { filterMyPendingTodos } from '@/services/api/aiAssistant.api';
 import { authApi } from '@/services/api/auth.api';
 import { editionApi } from '@/services/api/edition.api';
@@ -44,10 +48,17 @@ import { Watermark } from '@/components/common/Watermark';
 import { WorkflowDetailDrawer } from '@/components/workflow/WorkflowDetailDrawer';
 import { StartWorkflowDrawer } from '@/components/workflow/StartWorkflowDrawer';
 import { AiAssistantDrawer } from '@/components/ai/AiAssistantDrawer';
+import {
+  DuoAiStarsIcon,
+  DuoCockpitIcon,
+  DuoPlusStarIcon,
+} from '@/components/common/ArtisanIcons';
+import { SlaBadge } from '@/components/common/VisualBadges';
 
 export const AppShell: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
+  const { isMobile, isTablet } = useViewport();
   const {
     user,
     logout,
@@ -80,6 +91,9 @@ export const AppShell: React.FC = () => {
   const [appMenuLeft, setAppMenuLeft] = useState<number>(240);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [allModulesOpen, setAllModulesOpen] = useState(false);
+  const [tabletSidebarOverlay, setTabletSidebarOverlay] = useState(false);
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
   const [oldPwd, setOldPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
@@ -100,8 +114,75 @@ export const AppShell: React.FC = () => {
   );
   const primaryModules = useMemo(() => enabledModules.filter((m) => m.inPrimaryNav), [enabledModules]);
   const ActiveModuleIcon = getNavIcon(activeModule.icon);
+  const activeModuleAccent = getModuleAccent(activeModule.id);
   const totalNoticeCount = todoCount + unreadCount;
   const activeEditionMeta = EDITION_PACKAGES[editionConfig.editionId];
+
+  // 手机端上下文顶栏显示当前页名微标
+  const currentPageLabel = useMemo(() => {
+    const normalize = (p: string) => p.replace(/\/+$/, '').toLowerCase();
+    const cur = normalize(location.pathname);
+    for (const node of activeModule.sidebar) {
+      if (isNavGroup(node)) {
+        const hit = node.children.find((c) => normalize(c.path) === cur);
+        if (hit) return hit.label;
+      } else if (normalize(node.path) === cur) {
+        return node.label;
+      }
+    }
+    return activeModule.name;
+  }, [activeModule, location.pathname]);
+
+  // 手机底部固定 5 槽（前 4 槽核心高频域 + 末槽「全部」）
+  const mobileTabModules = useMemo(() => {
+    const priorityOrder = [
+      'synergy',
+      'workflow-center',
+      'sales',
+      'commerce',
+      'basics',
+      'consign',
+      'operation',
+      'analysis',
+      'hr',
+    ];
+    const picked = priorityOrder
+      .map((id) => enabledModules.find((m) => m.id === id))
+      .filter((m): m is NonNullable<typeof m> => Boolean(m));
+    const extras = enabledModules.filter((m) => !picked.some((p) => p.id === m.id));
+    return [...picked, ...extras].slice(0, 4);
+  }, [enabledModules]);
+
+  const MOBILE_SHORT_LABELS: Record<string, string> = {
+    synergy: '门户',
+    'workflow-center': '流程',
+    basics: '客户',
+    sales: '销售',
+    commerce: '商务',
+    consign: '交付',
+    operation: '经营',
+    analysis: '分析',
+    hr: '人事',
+  };
+
+  const isActiveInMobileTabs = mobileTabModules.some((m) => m.id === activeModule.id);
+
+  // 路由切换或端型切换时自动收起移动抽屉与浮层
+  useEffect(() => {
+    setMobileSidebarOpen(false);
+    setAllModulesOpen(false);
+    setTabletSidebarOverlay(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!isMobile) {
+      setMobileSidebarOpen(false);
+      setAllModulesOpen(false);
+    }
+    if (!isTablet) {
+      setTabletSidebarOverlay(false);
+    }
+  }, [isMobile, isTablet]);
 
   // Priority+ 响应式顶栏测宽：标准宽屏下全部 8 个核心域一行直达，零多余「更多」按钮；仅窄屏自动收纳溢出项
   useEffect(() => {
@@ -260,6 +341,7 @@ export const AppShell: React.FC = () => {
     setAppMenuOpen(false);
     setUserMenuOpen(false);
     setBellOpen(false);
+    setAllModulesOpen(false);
   };
 
   const toggleAppMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -274,19 +356,63 @@ export const AppShell: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen w-full flex-col overflow-hidden bg-[#F7F9FC] text-slate-900">
+    <div className="flex oa-dvh-screen w-full flex-col overflow-hidden bg-[#F7F9FC] text-slate-900">
       <Watermark enabled={watermarkEnabled} userName={user?.name || '演示人员'} />
 
-      {/* 顶部一行：48px 商务蓝铂一级导航栏 */}
-      <header className="relative z-40 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#F3F6FA] px-3.5">
-        <div className="flex h-full min-w-0 flex-1 items-center gap-2.5">
+      {/* 顶部一行：48px 商务蓝铂一级导航栏（手机端为极简上下文顶栏） */}
+      <header className="oa-safe-top relative z-40 flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-[#E2E8F0] bg-[#F3F6FA] px-2.5 md:gap-2 md:px-3.5">
+        {/* 手机端 (<768px) 左侧：汉堡菜单键（唤起左侧滑出二/三级菜单抽屉）+ 当前页上下文微标 */}
+        <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 md:hidden">
+          <button
+            type="button"
+            onClick={() => {
+              closeAllMenus();
+              setMobileSidebarOpen(true);
+            }}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[9px] border border-[#D8E1EE] bg-white text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-95"
+            aria-label="打开模块菜单"
+          >
+            <Menu className="h-[18px] w-[18px]" strokeWidth={2} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              closeAllMenus();
+              setMobileSidebarOpen(true);
+            }}
+            className="flex min-w-0 items-center gap-1.5 rounded-lg px-1 py-1 text-left transition active:bg-white/75"
+          >
+            <span
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] ${activeModuleAccent.solidBg} shadow-xs`}
+            >
+              <ActiveModuleIcon className="h-3.5 w-3.5" strokeWidth={2.1} />
+            </span>
+            <span className="min-w-0">
+              <span className="flex items-center gap-1">
+                <span className="truncate text-[13.5px] font-bold leading-tight text-slate-900">
+                  {currentPageLabel}
+                </span>
+                <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+              </span>
+              {currentPageLabel !== activeModule.name && (
+                <span className="block truncate text-[10px] font-medium leading-tight text-slate-500">
+                  {activeModule.name}
+                </span>
+              )}
+            </span>
+          </button>
+        </div>
+
+        {/* 平板与桌面端 (>=768px) 左侧：品牌标识 + Priority+ 一级导航 */}
+        <div className="hidden h-full min-w-0 flex-1 items-center gap-2.5 md:flex">
           {/* 单行品牌标识 */}
           <Link
             to="/application/synergy/enterprisePortal"
             onClick={closeAllMenus}
             className="group flex shrink-0 items-center gap-2 rounded-lg py-1 pr-1 transition hover:opacity-95"
           >
-            <div className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-[#2356D8] text-white shadow-[0_2px_6px_rgba(35,86,216,0.28)] transition-transform duration-150 group-hover:scale-[1.03]">
+            <div className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[#1D4ED8] bg-gradient-to-br from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] text-white shadow-[0_3px_9px_-2px_rgba(37,99,235,0.42),inset_0_1px_0_rgba(255,255,255,0.34)] transition-transform duration-200 group-hover:scale-[1.05]">
               <svg viewBox="0 0 24 24" fill="none" className="h-4 w-4" aria-hidden="true">
                 <rect x="3.5" y="3.5" width="7.5" height="7.5" rx="2" fill="currentColor" fillOpacity="0.95" />
                 <rect x="13" y="3.5" width="7.5" height="7.5" rx="2" fill="currentColor" fillOpacity="0.55" />
@@ -305,21 +431,10 @@ export const AppShell: React.FC = () => {
             </span>
           </Link>
 
-          <div className="hidden h-4 w-px shrink-0 bg-[#D4DCE8] sm:block" />
-
-          {/* 极窄屏 (< 768px) 应用切换触发 */}
-          <button
-            type="button"
-            onClick={toggleAppMenu}
-            className="flex h-7 items-center gap-1.5 rounded-lg border border-[#D8E0EB] bg-white px-2.5 text-xs font-semibold text-[#1D46B8] shadow-sm md:hidden"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-            <span>应用</span>
-            <ChevronDown className={`h-3 w-3 transition-transform ${appMenuOpen ? 'rotate-180' : ''}`} />
-          </button>
+          <div className="h-4 w-px shrink-0 bg-[#D4DCE8]" />
 
           {/* 一级菜单横向一行（Priority+ 测宽防半字裁切；超出自动收纳进右侧「更多」面板） */}
-          <div ref={navSlotRef} className="hidden h-full min-w-0 flex-1 items-center gap-1 md:flex">
+          <div ref={navSlotRef} className="flex h-full min-w-0 flex-1 items-center gap-1">
             <nav
               aria-label="主应用导航"
               className="flex h-full items-center gap-0.5 overflow-hidden"
@@ -347,12 +462,14 @@ export const AppShell: React.FC = () => {
                       <motion.span
                         layoutId="stripe-top-nav-pill"
                         transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                        className="absolute inset-0 rounded-[8px] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-1 ring-[#C7D8FE]"
+                        className="absolute inset-0 rounded-[8.5px] border border-[#B8D0FE] bg-gradient-to-b from-white to-[#F5F9FF] shadow-[0_1px_3px_rgba(15,23,42,0.07),inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(37,99,235,0.12)]"
                       />
                     )}
                     <span
-                      className={`relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] transition-colors ${
-                        isActive ? 'bg-[#2356D8] text-white' : `${modAccent.softBg} ${modAccent.softText}`
+                      className={`relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-[5.5px] transition-colors ${
+                        isActive
+                          ? 'bg-gradient-to-br from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] text-white shadow-[0_1.5px_4px_rgba(37,99,235,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
+                          : `${modAccent.softBg} ${modAccent.softText}`
                       }`}
                     >
                       <ModIcon className="h-3 w-3" strokeWidth={isActive ? 2.2 : 1.95} />
@@ -360,8 +477,10 @@ export const AppShell: React.FC = () => {
                     <span className="relative z-10">{mod.name}</span>
                     {mod.badgeKey === 'todoCount' && todoCount > 0 && (
                       <span
-                        className={`relative z-10 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums ${
-                          isActive ? 'bg-[#DC2626] text-white' : 'bg-rose-100 text-[#BE123C]'
+                        className={`relative z-10 inline-flex h-[17px] min-w-[17px] items-center justify-center rounded-[5.5px] px-1 text-[10px] font-bold leading-none tabular-nums ${
+                          isActive
+                            ? 'bg-gradient-to-br from-[#F43F5E] to-[#BE123C] text-white shadow-[0_1.5px_4px_rgba(190,18,60,0.35)]'
+                            : 'border border-[#F9B5C4] bg-gradient-to-br from-[#FFF5F7] to-[#FFE4E6] text-[#BE123C]'
                         }`}
                       >
                         {todoCount}
@@ -430,7 +549,7 @@ export const AppShell: React.FC = () => {
                   exit={{ opacity: 0, y: 4, scale: 0.98 }}
                   transition={{ duration: 0.14, ease: [0.24, 1, 0.4, 1] }}
                   style={{ left: appMenuLeft }}
-                  className="fixed top-[52px] z-50 w-[520px] max-w-[calc(100vw-32px)] overflow-hidden rounded-[12px] border border-[#DCE3EE] bg-white shadow-ax-high"
+                  className="fixed top-[52px] z-50 max-h-[calc(100dvh-68px)] w-[520px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-[12px] border border-[#DCE3EE] bg-white shadow-ax-high"
                 >
                   <div className="flex items-center justify-between border-b border-[#E8EDF5] bg-[#F8FAFC] px-4 py-2.5">
                     <div className="flex items-center gap-2">
@@ -573,25 +692,24 @@ export const AppShell: React.FC = () => {
         </div>
 
         {/* 右侧工具区 */}
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 md:gap-1.5">
           <button
             type="button"
             onClick={() => {
               closeAllMenus();
               setCommandOpen(true);
             }}
-            className="group flex h-[30px] items-center gap-1.5 rounded-full border border-[#D8E0EB] bg-white px-2 text-xs text-slate-500 transition hover:border-[#2356D8]/45 hover:text-slate-800 2xl:w-40 2xl:justify-between 2xl:px-2.5"
+            className="oa-btn-ghost group h-9 w-9 !p-0 text-xs !font-medium text-slate-500 md:h-[30px] md:w-auto md:!px-2.5 2xl:w-40 2xl:justify-between"
             title="全局搜索 (⌘K)"
+            aria-label="全局搜索"
           >
             <span className="flex items-center gap-1.5">
-              <Search className="h-3.5 w-3.5 text-slate-400 group-hover:text-[#2356D8]" />
-              <span className="hidden 2xl:inline text-slate-400 group-hover:text-slate-600">
+              <Search className="h-4 w-4 text-slate-500 group-hover:text-[#2356D8] md:h-3.5 md:w-3.5 md:text-slate-400" />
+              <span className="hidden text-slate-400 group-hover:text-slate-600 2xl:inline">
                 搜索页面...
               </span>
             </span>
-            <kbd className="hidden rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-slate-500 xl:inline">
-              ⌘K
-            </kbd>
+            <kbd className="oa-kbd hidden xl:inline-flex">⌘K</kbd>
           </button>
 
           {isFeatureEnabled('analysis.bi') && (
@@ -601,15 +719,12 @@ export const AppShell: React.FC = () => {
                 closeAllMenus();
                 navigate('/screen/command');
               }}
-              className="group inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-xs font-semibold text-[#1D46B8] shadow-[0_1px_2px_rgba(35,86,216,0.08)] transition hover:border-[#2356D8]/50 hover:bg-[#E0E9FF]"
+              className="oa-btn-cockpit-dawn hidden h-[30px] px-2.5 text-xs md:inline-flex"
               title="打开全屏经营指挥大屏"
             >
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#0F8A5F] opacity-60" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#0F8A5F]" />
-              </span>
-              <Monitor className="h-3.5 w-3.5 transition-transform group-hover:scale-105" strokeWidth={2} />
+              <DuoCockpitIcon className="h-3.5 w-3.5" />
               <span className="hidden xl:inline">大屏</span>
+              <span className="oa-live-beacon" />
             </button>
           )}
 
@@ -620,60 +735,55 @@ export const AppShell: React.FC = () => {
                 closeAllMenus();
                 navigate('/workflow-center/start-workflow');
               }}
-              className="inline-flex h-[30px] items-center gap-1 whitespace-nowrap rounded-full bg-[#2356D8] px-3 text-xs font-semibold text-white shadow-[0_1px_4px_rgba(35,86,216,0.26)] transition hover:bg-[#1B44B0] active:scale-[0.98]"
+              className="oa-btn-create hidden h-[30px] !pl-1.5 !pr-2.5 text-xs md:inline-flex"
+              title="发起流程"
             >
-              <Plus className="h-3.5 w-3.5" strokeWidth={2.3} />
-              <span className="hidden sm:inline">发起</span>
+              <span className="oa-btn-orb !h-[18px] !w-[18px]">
+                <DuoPlusStarIcon className="h-3 w-3" />
+              </span>
+              <span className="hidden lg:inline">发起</span>
             </button>
           )}
 
           {/* 全局 AI 数字助理入口（个人助理 + 行政人事/各部门智能体，支持 ⌘J） */}
-          <motion.button
+          <button
             type="button"
-            whileHover={{ y: -0.5 }}
-            whileTap={{ scale: 0.96 }}
             onClick={() => {
               closeAllMenus();
               openAiAssistant();
             }}
-            className={`group relative inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-r from-[#2356D8] to-[#4338CA] px-2.5 text-xs font-semibold text-white transition ${
-              aiDrawerOpen
-                ? 'shadow-[0_2px_10px_rgba(35,86,216,0.38)] ring-2 ring-[#2356D8]/30'
-                : 'shadow-[0_1px_5px_rgba(35,86,216,0.26)] hover:shadow-[0_3px_10px_rgba(35,86,216,0.34)]'
+            className={`oa-btn-ai h-9 w-9 !p-0 text-xs max-md:!border-[#1D4ED8] max-md:!bg-gradient-to-br max-md:!from-[#2356D8] max-md:!to-[#4338CA] max-md:!shadow-[0_2px_8px_-2px_rgba(35,86,216,0.42)] md:h-[30px] md:w-auto md:!px-2.5 ${
+              aiDrawerOpen ? 'ring-2 ring-[#4F46E5]/35' : ''
             }`}
             title="打开个人与部门 AI 数字助理 (Ctrl/⌘+J)"
+            aria-label="打开 AI 助理"
           >
-            <Bot
-              className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-rotate-6 group-hover:scale-110"
-              strokeWidth={2.1}
-            />
-            <span className="hidden sm:inline">AI 助理</span>
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-300 opacity-75" />
-              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-300" />
-            </span>
-          </motion.button>
+            <DuoAiStarsIcon className="h-4 w-4 md:h-3.5 md:w-3.5" />
+            <span className="hidden lg:inline">AI 助理</span>
+            <span className="oa-live-beacon hidden md:inline-flex" />
+          </button>
 
           {/* 通知提醒 */}
-          <div className="relative">
+          <div className="relative md:ml-0.5">
             <button
               type="button"
               onClick={() => {
                 setAppMenuOpen(false);
                 setUserMenuOpen(false);
+                setAllModulesOpen(false);
                 setBellOpen((v) => !v);
               }}
-              className={`relative flex h-[30px] w-[30px] items-center justify-center rounded-full transition ${
+              className={`relative flex h-9 w-9 items-center justify-center rounded-[9px] border transition md:h-8 md:w-8 ${
                 bellOpen
-                  ? 'bg-white text-[#2356D8] shadow-sm ring-1 ring-[#C7D8FE]'
-                  : 'text-slate-500 hover:bg-white hover:text-slate-900'
+                  ? 'border-[#93B4FD] bg-white text-[#1D4ED8] shadow-[0_2px_6px_-2px_rgba(37,99,235,0.22),inset_0_1px_0_#FFFFFF]'
+                  : 'border-[#D8E1EE] bg-white/90 text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-[#C5D2E4] hover:bg-white hover:text-slate-900 md:border-[#DCE3EE]/90 md:bg-white/75 md:text-slate-600 md:hover:border-[#C5D2E4] md:hover:bg-white md:hover:text-[#1D4ED8]'
               }`}
               title="待办与提醒"
               aria-label="待办与提醒"
             >
-              <Bell className="h-4 w-4" strokeWidth={1.9} />
+              <Bell className="h-[17px] w-[17px] md:h-[15px] md:w-[15px]" strokeWidth={1.9} />
               {totalNoticeCount > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#DC2626] px-1 text-[9px] font-bold leading-none text-white ring-2 ring-[#F3F6FA] tabular-nums">
+                <span className="absolute -right-0.5 -top-0.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-[5px] bg-gradient-to-br from-[#F43F5E] to-[#BE123C] px-1 text-[9px] font-bold leading-none text-white ring-2 ring-[#F3F6FA] tabular-nums shadow-[0_1.5px_4px_rgba(190,18,60,0.38)]">
                   {totalNoticeCount > 99 ? '99+' : totalNoticeCount}
                 </span>
               )}
@@ -688,15 +798,15 @@ export const AppShell: React.FC = () => {
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 4, scale: 0.98 }}
                     transition={{ duration: 0.14 }}
-                    className="absolute right-0 top-full z-50 mt-2 w-[340px] overflow-hidden rounded-[12px] border border-[#DCE3EE] bg-white shadow-ax-high"
+                    className="fixed left-3 right-3 top-[54px] z-50 max-h-[calc(100dvh-132px)] overflow-hidden rounded-[12px] border border-[#D8E2EF] bg-white shadow-ax-high sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-[348px]"
                   >
-                    <div className="flex items-center justify-between border-b border-[#E8EDF5] bg-[#F8FAFC] px-4 py-2.5">
+                    <div className="flex items-center justify-between border-b border-[#E8EDF5] bg-gradient-to-b from-[#FAFBFD] to-[#F4F7FB] px-4 py-2.5">
                       <div className="flex items-center gap-1.5">
                         <span className="text-xs font-semibold text-slate-900">待办提醒</span>
-                        <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#BE123C] ring-1 ring-rose-200/70 tabular-nums">
+                        <span className="oa-gb oa-gb-rose !h-[20px] !px-2 !text-[10.5px] tabular-nums">
                           待办 {todoCount}
                         </span>
-                        <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] tabular-nums">
+                        <span className="oa-gb oa-gb-sky !h-[20px] !px-2 !text-[10.5px] tabular-nums">
                           待阅 {unreadCount}
                         </span>
                       </div>
@@ -706,46 +816,51 @@ export const AppShell: React.FC = () => {
                           setBellOpen(false);
                           navigate('/workflow-center/my-unfinished-workitem');
                         }}
-                        className="text-xs font-medium text-[#2356D8] hover:underline"
+                        className="inline-flex min-h-[36px] min-w-[44px] items-center justify-center rounded-lg px-2 text-xs font-medium text-[#2356D8] transition hover:bg-[#EEF3FF] hover:underline sm:min-h-0 sm:min-w-0 sm:px-1"
                       >
                         全部
                       </button>
                     </div>
-                    <div className="max-h-72 divide-y divide-[#EEF2F7] overflow-y-auto">
-                      {pendingTodos.length === 0 ? (
-                        <div className="px-4 py-10 text-center text-xs text-slate-400">
-                          当前暂无待处理审批事项
-                        </div>
-                      ) : (
-                        pendingTodos.map((t) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => {
-                              setBellOpen(false);
-                              openTaskDetail(t);
-                            }}
-                            className="group block w-full px-4 py-2.5 text-left transition hover:bg-[#F5F8FF]"
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[11px]">
-                              <span className="font-medium text-slate-400">{t.templateName}</span>
-                              {t.isOverdue ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#BE123C]">
-                                  <Clock className="h-2.5 w-2.5" />
-                                  已超时
-                                </span>
-                              ) : (
-                                <span className="text-[10.5px] text-slate-400">{t.stayDuration}</span>
-                              )}
-                            </div>
-                            <div className="mt-0.5 line-clamp-1 text-xs font-semibold text-slate-800 group-hover:text-[#2356D8]">
-                              {t.title}
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-slate-400">
-                              {t.initiator} · {t.currentNode}
-                            </div>
-                          </button>
-                        ))
+                    <div className="relative">
+                      <div className="max-h-72 divide-y divide-[#EEF2F7] overflow-y-auto pb-2">
+                        {pendingTodos.length === 0 ? (
+                          <div className="px-4 py-10 text-center text-xs text-slate-400">
+                            当前暂无待处理审批事项
+                          </div>
+                        ) : (
+                          pendingTodos.map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => {
+                                setBellOpen(false);
+                                openTaskDetail(t);
+                              }}
+                              className="group block w-full px-4 py-2.5 text-left transition hover:bg-[#F5F8FF]"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-medium text-slate-400">{t.templateName}</span>
+                                {t.isOverdue ? (
+                                  <SlaBadge tone="overdue" label="已超时" value={t.stayDuration} compact />
+                                ) : (
+                                  <span className="text-[10.5px] text-slate-400">{t.stayDuration}</span>
+                                )}
+                              </div>
+                              <div className="mt-0.5 line-clamp-1 text-xs font-semibold text-slate-800 group-hover:text-[#2356D8]">
+                                {t.title}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-slate-400">
+                                {t.initiator} · {t.currentNode}
+                              </div>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                      {pendingTodos.length > 3 && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-white via-white/75 to-transparent"
+                        />
                       )}
                     </div>
                   </motion.div>
@@ -761,20 +876,24 @@ export const AppShell: React.FC = () => {
               onClick={() => {
                 setAppMenuOpen(false);
                 setBellOpen(false);
+                setAllModulesOpen(false);
                 setUserMenuOpen((v) => !v);
               }}
-              className={`flex h-[30px] items-center gap-1.5 rounded-full pl-1 pr-2 transition ${
-                userMenuOpen ? 'bg-white shadow-sm ring-1 ring-[#C7D8FE]' : 'hover:bg-white/80'
+              aria-label="个人账号菜单"
+              className={`flex h-9 items-center gap-1.5 rounded-[9px] border px-1.5 transition md:h-[30px] md:pl-1 md:pr-2 ${
+                userMenuOpen
+                  ? 'border-[#93B4FD] bg-white shadow-[0_2px_6px_-2px_rgba(37,99,235,0.20),inset_0_1px_0_#FFFFFF]'
+                  : 'border-transparent hover:border-[#D5DFEE] hover:bg-white/90 hover:shadow-[0_1px_2px_rgba(15,23,42,0.05)]'
               }`}
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2356D8] text-[11px] font-bold text-white shadow-sm">
+              <span className="flex h-6 w-6 items-center justify-center rounded-[7px] bg-gradient-to-br from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] text-[11px] font-bold text-white shadow-[0_1.5px_4px_rgba(37,99,235,0.34),inset_0_1px_0_rgba(255,255,255,0.32)] md:h-[22px] md:w-[22px]">
                 {user?.avatarText || '演'}
               </span>
-              <span className="hidden max-w-[72px] truncate text-xs font-semibold text-slate-700 sm:inline">
+              <span className="hidden max-w-[72px] truncate text-xs font-semibold text-slate-700 lg:inline">
                 {user?.name || '演示人员'}
               </span>
               <ChevronDown
-                className={`hidden h-3 w-3 text-slate-400 transition-transform sm:inline ${
+                className={`hidden h-3 w-3 text-slate-400 transition-transform lg:inline ${
                   userMenuOpen ? 'rotate-180 text-[#2356D8]' : ''
                 }`}
               />
@@ -789,7 +908,7 @@ export const AppShell: React.FC = () => {
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 4, scale: 0.98 }}
                     transition={{ duration: 0.14 }}
-                    className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded-[12px] border border-[#DCE3EE] bg-white py-1.5 shadow-ax-high"
+                    className="fixed left-3 right-3 top-[54px] z-50 max-h-[calc(100dvh-132px)] overflow-y-auto rounded-[12px] border border-[#DCE3EE] bg-white py-1.5 shadow-ax-high sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-[calc(100dvh-72px)] sm:w-60"
                   >
                     <div className="border-b border-[#EEF2F7] px-3.5 py-2.5">
                       <div className="flex items-center justify-between gap-2">
@@ -810,11 +929,11 @@ export const AppShell: React.FC = () => {
                       <div className="mb-1.5 flex items-center justify-between px-1 text-[10.5px] font-semibold text-slate-400">
                         <span className="flex items-center gap-1">
                           <UserCheck className="h-3 w-3 text-[#2356D8]" />
-                          切换四层权限视角
+                          体验角色切换
                         </span>
-                        <span className="text-[10px] font-medium text-[#1D46B8]">实时隔离</span>
+                        <span className="text-[10px] font-medium text-[#1D46B8]">即时生效</span>
                       </div>
-                      <div className="grid grid-cols-2 gap-1">
+                      <div className="grid grid-cols-2 gap-1.5 sm:gap-1">
                         {BRAND_CONFIG.demoPersonas.map((p) => {
                           const active = user?.personaId === p.id;
                           return (
@@ -826,7 +945,7 @@ export const AppShell: React.FC = () => {
                                 setUserMenuOpen(false);
                               }}
                               title={p.summary}
-                              className={`truncate rounded-md px-2 py-1 text-left text-[11px] font-medium transition ${
+                              className={`min-h-[36px] truncate rounded-md px-2.5 py-1.5 text-left text-[11.5px] font-medium transition sm:min-h-0 sm:px-2 sm:py-1 sm:text-[11px] ${
                                 active
                                   ? 'bg-[#2356D8] text-white'
                                   : 'bg-white text-slate-600 ring-1 ring-[#E2E8F0] hover:text-[#2356D8]'
@@ -842,7 +961,7 @@ export const AppShell: React.FC = () => {
                         <div className="mb-1.5 px-1 text-[11px] font-semibold text-slate-500">
                           <span>切换套餐</span>
                         </div>
-                        <div className="grid grid-cols-2 gap-1">
+                        <div className="grid grid-cols-2 gap-1.5 sm:gap-1">
                           {EDITION_LIST.map((ed) => {
                             const active = editionConfig.editionId === ed.id;
                             const switching = editionSwitchingId === ed.id;
@@ -852,7 +971,7 @@ export const AppShell: React.FC = () => {
                                 type="button"
                                 disabled={editionSwitchingId !== null}
                                 onClick={() => void handleQuickSwitchEdition(ed.id)}
-                                className={`inline-flex items-center justify-between gap-1 rounded-md px-2 py-1 text-left text-[11px] font-medium transition disabled:opacity-60 ${
+                                className={`inline-flex min-h-[36px] items-center justify-between gap-1 rounded-md px-2.5 py-1.5 text-left text-[11.5px] font-medium transition disabled:opacity-60 sm:min-h-0 sm:px-2 sm:py-1 sm:text-[11px] ${
                                   active
                                     ? 'bg-[#0F8A5F] text-white'
                                     : 'bg-white text-slate-600 ring-1 ring-[#E2E8F0] hover:text-[#0F8A5F]'
@@ -866,7 +985,7 @@ export const AppShell: React.FC = () => {
                         </div>
                       </div>}
                     </div>
-                    <div className="p-1.5 text-xs space-y-0.5">
+                    <div className="space-y-0.5 p-1.5 text-xs">
                       {user?.isAdmin && (
                         <button
                           type="button"
@@ -874,7 +993,7 @@ export const AppShell: React.FC = () => {
                             setUserMenuOpen(false);
                             navigate('/admin/organization/orguser');
                           }}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
+                          className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-2.5 py-2 font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-[#2356D8] sm:min-h-0 sm:py-1.5"
                         >
                           <Settings className="h-3.5 w-3.5 text-slate-400" />
                           <span>管理后台</span>
@@ -886,7 +1005,7 @@ export const AppShell: React.FC = () => {
                           setUserMenuOpen(false);
                           setOnboardingOpen(true);
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
+                        className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-2.5 py-2 font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-[#2356D8] sm:min-h-0 sm:py-1.5"
                       >
                         <Compass className="h-3.5 w-3.5 text-slate-400" />
                         <span>使用引导</span>
@@ -900,7 +1019,7 @@ export const AppShell: React.FC = () => {
                           setNewPwd('');
                           setPwdModalOpen(true);
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
+                        className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-2.5 py-2 font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-[#2356D8] sm:min-h-0 sm:py-1.5"
                       >
                         <KeyRound className="h-3.5 w-3.5 text-slate-400" />
                         <span>修改密码</span>
@@ -908,21 +1027,23 @@ export const AppShell: React.FC = () => {
                       <button
                         type="button"
                         onClick={toggleWatermark}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 font-medium text-slate-700 transition hover:bg-[#F3F6FA]"
+                        className="flex min-h-[38px] w-full items-center justify-between rounded-lg px-2.5 py-2 font-medium text-slate-700 transition hover:bg-[#F3F6FA] sm:min-h-0 sm:py-1.5"
                       >
                         <span className="flex items-center gap-2">
                           <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
                           <span>防泄密水印</span>
                         </span>
                         <span
-                          className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                            watermarkEnabled ? 'bg-[#2356D8]' : 'bg-slate-300'
+                          className={`relative inline-flex h-4 w-7 items-center rounded-full p-[2px] transition-colors ${
+                            watermarkEnabled
+                              ? 'justify-end bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] shadow-[inset_0_1px_1px_rgba(0,0,0,0.12)]'
+                              : 'justify-start bg-slate-300'
                           }`}
                         >
-                          <span
-                            className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-sm transition-transform ${
-                              watermarkEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
-                            }`}
+                          <motion.span
+                            layout
+                            transition={{ type: 'spring', stiffness: 580, damping: 34 }}
+                            className="inline-block h-3 w-3 rounded-full bg-white shadow-sm"
                           />
                         </span>
                       </button>
@@ -934,7 +1055,7 @@ export const AppShell: React.FC = () => {
                           await logout();
                           navigate('/login');
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-[#DC2626] transition hover:bg-rose-50"
+                        className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-2.5 py-2 font-medium text-[#DC2626] transition hover:bg-rose-50 sm:min-h-0 sm:py-1.5"
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         <span>退出登录</span>
@@ -949,25 +1070,79 @@ export const AppShell: React.FC = () => {
       </header>
 
       {/* 下方横竖主工作区：左侧冷铂二/三级菜单 + 右侧淡青灰商务画布 */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <WorkspaceSidebar
-          activeModule={activeModule}
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
-          todoCount={todoCount}
-          unreadCount={unreadCount}
-          isAdmin={Boolean(user?.isAdmin)}
-          onOpenCommand={() => setCommandOpen(true)}
-        />
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* 平板竖屏 (768px - 1023px)：默认 58px 紧凑图标轨，展开以浮层抽屉覆盖不挤压工作区 */}
+        {!isMobile && (
+          <WorkspaceSidebar
+            activeModule={activeModule}
+            collapsed={isTablet ? true : sidebarCollapsed}
+            onToggleCollapse={() => {
+              if (isTablet) {
+                setTabletSidebarOverlay((v) => !v);
+              } else {
+                setSidebarCollapsed(!sidebarCollapsed);
+              }
+            }}
+            todoCount={todoCount}
+            unreadCount={unreadCount}
+            isAdmin={Boolean(user?.isAdmin)}
+            onOpenCommand={() => setCommandOpen(true)}
+          />
+        )}
+
+        {/* 平板竖屏浮层展开侧边栏 */}
+        <AnimatePresence>
+          {isTablet && tabletSidebarOverlay && (
+            <>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                onClick={() => setTabletSidebarOverlay(false)}
+                className="fixed inset-0 top-12 z-40 bg-slate-900/25 backdrop-blur-[1.5px]"
+              />
+              <motion.div
+                initial={{ x: '-100%' }}
+                animate={{ x: 0 }}
+                exit={{ x: '-100%' }}
+                transition={{ type: 'spring', stiffness: 450, damping: 38 }}
+                className="fixed bottom-0 left-0 top-12 z-50 flex w-[232px] shadow-[14px_0_36px_rgba(15,23,42,0.16)]"
+              >
+                <WorkspaceSidebar
+                  activeModule={activeModule}
+                  collapsed={false}
+                  onToggleCollapse={() => setTabletSidebarOverlay(false)}
+                  onNavigate={() => setTabletSidebarOverlay(false)}
+                  todoCount={todoCount}
+                  unreadCount={unreadCount}
+                  isAdmin={Boolean(user?.isAdmin)}
+                  onOpenCommand={() => {
+                    setTabletSidebarOverlay(false);
+                    setCommandOpen(true);
+                  }}
+                />
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>
 
         <main className="relative min-w-0 flex-1 overflow-y-auto bg-[#F7F9FC]">
+          <motion.div
+            key={`route-gleam-${location.pathname}`}
+            aria-hidden="true"
+            initial={{ scaleX: 0, opacity: 0.9 }}
+            animate={{ scaleX: 1, opacity: 0 }}
+            transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none sticky top-0 z-30 h-[2px] w-full origin-left bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]"
+          />
           <ErrorBoundary resetKey={location.pathname}>
             <Suspense fallback={<RouteFallback />}>
               <motion.div
                 key={location.pathname}
-                initial={{ opacity: 0, y: 4 }}
+                initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.14, ease: [0.24, 1, 0.4, 1] }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                 className="min-h-full"
               >
                 <Outlet />
@@ -976,6 +1151,310 @@ export const AppShell: React.FC = () => {
           </ErrorBoundary>
         </main>
       </div>
+
+      {/* 手机端 (<768px) 底部固定毛玻璃 5 槽导航栏 */}
+      <nav
+        aria-label="底部主导航"
+        className="oa-glass-tabbar oa-tabbar-safe-bottom z-30 shrink-0 border-t border-[#D8E2EF] md:hidden"
+      >
+        <div className="grid h-[58px] grid-cols-5 items-stretch px-1">
+          {mobileTabModules.map((mod) => {
+            const isActive = activeModule.id === mod.id && !allModulesOpen;
+            const ModIcon = getNavIcon(mod.icon);
+            const showTodoBadge = mod.badgeKey === 'todoCount' && todoCount > 0;
+            return (
+              <button
+                key={mod.id}
+                type="button"
+                onClick={() => {
+                  closeAllMenus();
+                  setMobileSidebarOpen(false);
+                  navigate(mod.defaultPath);
+                }}
+                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 transition active:scale-95 ${
+                  isActive ? 'text-[#2356D8]' : 'text-slate-500'
+                }`}
+              >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 h-[2.5px] w-7 rounded-b-full bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]"
+                  />
+                )}
+                <span
+                  className={`relative flex h-7 w-10 items-center justify-center rounded-xl transition-colors ${
+                    isActive ? 'bg-[#EEF3FF] text-[#2356D8]' : 'text-slate-500'
+                  }`}
+                >
+                  <ModIcon className="h-[18px] w-[18px]" strokeWidth={isActive ? 2.2 : 1.85} />
+                  {showTodoBadge && (
+                    <span className="absolute -top-0.5 right-0.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-gradient-to-br from-[#F43F5E] to-[#BE123C] px-1 text-[9px] font-bold leading-none text-white ring-2 ring-[#F8FAFD] tabular-nums">
+                      {todoCount > 99 ? '99+' : todoCount}
+                    </span>
+                  )}
+                </span>
+                <span className={`text-[10.5px] leading-none ${isActive ? 'font-bold' : 'font-medium'}`}>
+                  {MOBILE_SHORT_LABELS[mod.id] || mod.name.slice(0, 2)}
+                </span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => {
+              setAppMenuOpen(false);
+              setUserMenuOpen(false);
+              setBellOpen(false);
+              setMobileSidebarOpen(false);
+              setAllModulesOpen((v) => !v);
+            }}
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 transition active:scale-95 ${
+              allModulesOpen || !isActiveInMobileTabs ? 'text-[#2356D8]' : 'text-slate-500'
+            }`}
+          >
+            {(allModulesOpen || !isActiveInMobileTabs) && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 h-[2.5px] w-7 rounded-b-full bg-gradient-to-r from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]"
+              />
+            )}
+            <span
+              className={`flex h-7 w-10 items-center justify-center rounded-xl transition-colors ${
+                allModulesOpen || !isActiveInMobileTabs ? 'bg-[#EEF3FF] text-[#2356D8]' : 'text-slate-500'
+              }`}
+            >
+              <LayoutGrid
+                className="h-[18px] w-[18px]"
+                strokeWidth={allModulesOpen || !isActiveInMobileTabs ? 2.2 : 1.85}
+              />
+            </span>
+            <span
+              className={`text-[10.5px] leading-none ${
+                allModulesOpen || !isActiveInMobileTabs ? 'font-bold' : 'font-medium'
+              }`}
+            >
+              全部
+            </span>
+          </button>
+        </div>
+      </nav>
+
+      {/* 手机端左侧滑出二/三级菜单抽屉 */}
+      <AnimatePresence>
+        {isMobile && mobileSidebarOpen && (
+          <div className="fixed inset-0 z-[74] flex md:hidden">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => setMobileSidebarOpen(false)}
+              className="fixed inset-0 bg-slate-900/35 backdrop-blur-[2px]"
+            />
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="当前模块导航抽屉"
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', stiffness: 430, damping: 38 }}
+              className="oa-safe-top oa-safe-bottom relative z-10 flex h-full w-[min(300px,84vw)] flex-col overflow-hidden border-r border-[#D4DFEE] bg-[#F3F6FA] shadow-2xl"
+            >
+              {/* 顶部快捷域切换横滑条（带右缘渐隐提示） */}
+              <div className="relative shrink-0 border-b border-[#E2E8F0] bg-white/90">
+                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 py-2 pr-7">
+                  {enabledModules.map((mod) => {
+                    const active = mod.id === activeModule.id;
+                    return (
+                      <button
+                        key={mod.id}
+                        type="button"
+                        onClick={() => navigate(mod.defaultPath)}
+                        className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-[11.5px] transition ${
+                          active
+                            ? 'bg-[#2356D8] font-semibold text-white shadow-xs'
+                            : 'bg-[#F3F6FA] font-medium text-slate-600 active:bg-[#E8EEF6]'
+                        }`}
+                      >
+                        <span>{MOBILE_SHORT_LABELS[mod.id] || mod.name}</span>
+                        {mod.badgeKey === 'todoCount' && todoCount > 0 && (
+                          <span
+                            className={`rounded-full px-1 text-[9.5px] font-bold tabular-nums ${
+                              active ? 'bg-white/25 text-white' : 'bg-rose-100 text-[#BE123C]'
+                            }`}
+                          >
+                            {todoCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white via-white/85 to-transparent"
+                />
+              </div>
+
+              <WorkspaceSidebar
+                activeModule={activeModule}
+                collapsed={false}
+                onToggleCollapse={() => setMobileSidebarOpen(false)}
+                mobileMode
+                onNavigate={() => setMobileSidebarOpen(false)}
+                onCloseMobile={() => setMobileSidebarOpen(false)}
+                todoCount={todoCount}
+                unreadCount={unreadCount}
+                isAdmin={Boolean(user?.isAdmin)}
+                onOpenCommand={() => {
+                  setMobileSidebarOpen(false);
+                  setCommandOpen(true);
+                }}
+              />
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* 手机端「全部模块」上滑宫格抽屉 */}
+      <AnimatePresence>
+        {isMobile && allModulesOpen && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center md:hidden">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => setAllModulesOpen(false)}
+              className="fixed inset-0 bg-slate-900/35 backdrop-blur-[2px]"
+            />
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="全部业务模块"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 430, damping: 38 }}
+              className="oa-safe-bottom relative z-10 flex max-h-[84dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-[#DCE3EE] bg-white shadow-[0_-16px_48px_rgba(15,23,42,0.16)]"
+            >
+              <div className="flex shrink-0 justify-center pb-1 pt-2.5" aria-hidden="true">
+                <span className="h-1 w-10 rounded-full bg-slate-300/85" />
+              </div>
+
+              <div className="flex shrink-0 items-center justify-between border-b border-[#EDF2F7] px-4 py-2.5">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-[#2356D8]" />
+                  <span className="text-sm font-bold text-slate-900">全部业务模块</span>
+                  <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] tabular-nums">
+                    {enabledModules.length} 域
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAllModulesOpen(false)}
+                  className="oa-close-key"
+                  aria-label="关闭模块抽屉"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+                {/* 高频快捷入口 */}
+                <div className="grid grid-cols-2 gap-2">
+                  {isFeatureEnabled('sales.priceApproval') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAllModulesOpen(false);
+                        navigate('/workflow-center/start-workflow');
+                      }}
+                      className="oa-btn-create h-10 w-full justify-center text-xs"
+                    >
+                      <span className="oa-btn-orb !h-[18px] !w-[18px]">
+                        <DuoPlusStarIcon className="h-3 w-3" />
+                      </span>
+                      <span>发起审批流程</span>
+                    </button>
+                  )}
+                  {isFeatureEnabled('analysis.bi') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAllModulesOpen(false);
+                        navigate('/screen/command');
+                      }}
+                      className="oa-btn-cockpit-dawn h-10 w-full justify-center text-xs"
+                    >
+                      <DuoCockpitIcon className="h-3.5 w-3.5" />
+                      <span>经营指挥大屏</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* 全部业务域 3 列宫格 */}
+                <div className="grid grid-cols-3 gap-2.5">
+                  {enabledModules.map((mod) => {
+                    const Icon = getNavIcon(mod.icon);
+                    const modAccent = getModuleAccent(mod.id);
+                    const isCurrent = activeModule.id === mod.id;
+                    const showBadge = mod.badgeKey === 'todoCount' && todoCount > 0;
+                    return (
+                      <button
+                        key={mod.id}
+                        type="button"
+                        onClick={() => {
+                          setAllModulesOpen(false);
+                          navigate(mod.defaultPath);
+                        }}
+                        className={`relative flex flex-col items-center gap-2 rounded-xl border px-2 py-3 text-center transition active:scale-[0.97] ${
+                          isCurrent
+                            ? 'border-[#93B4FD] bg-[#EEF3FF]/75 text-[#1D46B8] shadow-xs'
+                            : 'border-[#E6ECF5] bg-[#FAFBFD] text-slate-700 hover:bg-white'
+                        }`}
+                      >
+                        <span
+                          className={`relative flex h-10 w-10 items-center justify-center rounded-xl shadow-sm ${modAccent.solidBg}`}
+                        >
+                          <Icon className="h-5 w-5" strokeWidth={2} />
+                          {showBadge && (
+                            <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-gradient-to-br from-[#F43F5E] to-[#BE123C] px-1 text-[9.5px] font-bold leading-none text-white ring-2 ring-white tabular-nums">
+                              {todoCount > 99 ? '99+' : todoCount}
+                            </span>
+                          )}
+                        </span>
+                        <span className="truncate text-xs font-semibold">{mod.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {user?.isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAllModulesOpen(false);
+                      navigate('/admin/organization/orguser');
+                    }}
+                    className="flex h-11 w-full items-center justify-between rounded-xl border border-[#DCE4F0] bg-[#F8FAFC] px-3.5 text-left transition active:bg-[#EEF3FF]"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#2356D8] text-white">
+                        <Settings className="h-4 w-4" />
+                      </span>
+                      <span className="text-xs font-semibold text-slate-800">进入系统管理后台</span>
+                    </span>
+                    <ChevronRight className="h-4 w-4 text-slate-400" />
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* 全局覆盖层 */}
       <CommandPalette />
@@ -987,6 +1466,8 @@ export const AppShell: React.FC = () => {
         open={pwdModalOpen}
         onClose={closePwdModal}
         title="修改密码"
+        icon={<KeyRound className="h-4 w-4" />}
+        tone="brand"
         footer={
           <>
             <button
@@ -1010,11 +1491,19 @@ export const AppShell: React.FC = () => {
         }
       >
         <div className="space-y-3.5">
-          {pwdError && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-[#BE123C]">
-              {pwdError}
-            </div>
-          )}
+          <AnimatePresence>
+            {pwdError && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16 }}
+                className="rounded-[10px] border border-[#F9B5C4] bg-gradient-to-r from-[#FFF5F7] to-[#FFF9FA] px-3 py-2 text-xs font-medium text-[#BE123C]"
+              >
+                {pwdError}
+              </motion.div>
+            )}
+          </AnimatePresence>
           <div>
             <label className="mb-1.5 block text-xs font-medium text-slate-600">当前密码</label>
             <input

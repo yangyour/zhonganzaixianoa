@@ -12,6 +12,7 @@ import {
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
+import { MobilePaginationBar } from '@/components/admin/AdminMobilePrimitives';
 import {
   ActionPill,
   DataTableCard,
@@ -21,6 +22,7 @@ import {
 } from '@/components/ui/StripeKit';
 import { CodeChip } from '@/components/ui/TableKit';
 import { API_MODE } from '@/services/http';
+import { useViewport } from '@/hooks/useViewport';
 import { useOAStore } from '@/store/OAStoreContext';
 
 const SERVICE_TYPE_OPTIONS: ExternalServiceType[] = [
@@ -44,12 +46,16 @@ const AUTH_TYPE_OPTIONS: ExternalIntegrationItem['authType'][] = [
 
 export const ExternalConfigPage: React.FC = () => {
   const { pushToast } = useOAStore();
+  const { width: viewportWidth } = useViewport();
+  const isWideDesktop = viewportWidth >= 1280;
 
   const [items, setItems] = useState<ExternalIntegrationItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [typeFilter, setTypeFilter] = useState<string>('全部');
   const [keyword, setKeyword] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [mobilePage, setMobilePage] = useState(1);
+  const MOBILE_PAGE_SIZE = 8;
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ExternalIntegrationItem | null>(null);
@@ -251,12 +257,12 @@ export const ExternalConfigPage: React.FC = () => {
       {
         title: '服务名称 / 编码',
         key: 'name',
-        width: 220,
+        width: 184,
         render: (_, rec) => (
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-900">{rec.name}</span>
-              <span className="text-[11px] text-slate-400">{rec.provider}</span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-xs font-semibold text-slate-900">{rec.name}</span>
+              <span className="hidden truncate text-[11px] text-slate-400 xl:inline">{rec.provider}</span>
             </div>
             <div className="mt-1">
               <CodeChip value={rec.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
@@ -268,9 +274,10 @@ export const ExternalConfigPage: React.FC = () => {
         title: '类别',
         dataIndex: 'serviceType',
         key: 'serviceType',
-        width: 96,
+        width: 88,
+        responsive: ['lg'],
         render: (val: string) => (
-          <span className="rounded-md bg-[#F3F6FA] px-2 py-0.5 text-xs font-medium text-slate-600">
+          <span className="whitespace-nowrap rounded-md bg-[#F3F6FA] px-2 py-0.5 text-xs font-medium text-slate-600">
             {val}
           </span>
         ),
@@ -279,9 +286,10 @@ export const ExternalConfigPage: React.FC = () => {
         title: '鉴权方式',
         dataIndex: 'authType',
         key: 'authType',
-        width: 112,
+        width: 108,
+        responsive: ['xl'],
         render: (val: string) => (
-          <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#1D46B8]">
+          <span className="whitespace-nowrap rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#1D46B8]">
             {val}
           </span>
         ),
@@ -290,10 +298,10 @@ export const ExternalConfigPage: React.FC = () => {
         title: '接口地址',
         dataIndex: 'endpoint',
         key: 'endpoint',
-        ellipsis: true,
+        ellipsis: { showTitle: false },
         render: (val: string) => (
           <Tooltip title={val}>
-            <span className="font-mono text-xs text-slate-500">{val}</span>
+            <span className="block max-w-full truncate font-mono text-xs text-slate-500">{val}</span>
           </Tooltip>
         ),
       },
@@ -301,6 +309,7 @@ export const ExternalConfigPage: React.FC = () => {
         title: '密钥指纹',
         key: 'cred',
         width: 150,
+        responsive: ['xl'],
         render: (_, rec) => (
           <div className="font-mono text-[11px] text-slate-500">
             <div>Key: {rec.apiKeyMasked}</div>
@@ -340,15 +349,17 @@ export const ExternalConfigPage: React.FC = () => {
       {
         title: '操作',
         key: 'action',
-        width: 148,
+        width: 132,
         align: 'right',
         render: (_, rec) => (
-          <div className="inline-flex items-center gap-1.5">
-            <ActionPill variant="neutral" disabled={!rec.enabled || !!testingId || updating} onClick={() => void handleTest(rec)}>
-              <RefreshCw className={`h-3 w-3 ${testingId === rec.id ? 'animate-spin' : ''}`} />
-              测试
+          <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <ActionPill variant="neutral" className="whitespace-nowrap" disabled={!rec.enabled || !!testingId || updating} onClick={() => void handleTest(rec)}>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <RefreshCw className={`h-3 w-3 shrink-0 ${testingId === rec.id ? 'animate-spin' : ''}`} />
+                <span>测试</span>
+              </span>
             </ActionPill>
-            <ActionPill disabled={updating || !!testingId} onClick={() => openEditor(rec)}>配置</ActionPill>
+            <ActionPill className="whitespace-nowrap" disabled={updating || !!testingId} onClick={() => openEditor(rec)}>配置</ActionPill>
           </div>
         ),
       },
@@ -356,9 +367,54 @@ export const ExternalConfigPage: React.FC = () => {
     [handleTest, handleToggleEnabled, openEditor, pushToast, testingId, updating]
   );
 
+  const safeMobilePage = Math.min(
+    mobilePage,
+    Math.max(1, Math.ceil(visibleItems.length / MOBILE_PAGE_SIZE))
+  );
+  const mobilePagedItems = useMemo(() => {
+    const start = (safeMobilePage - 1) * MOBILE_PAGE_SIZE;
+    return visibleItems.slice(start, start + MOBILE_PAGE_SIZE);
+  }, [visibleItems, safeMobilePage]);
+
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
+      {/* 手机端黄金双行工具条 */}
+      <FilterToolbar className="flex flex-col gap-2 md:hidden">
+        <div className="flex w-full items-center gap-2">
+          <SearchPillInput
+            value={keyword}
+            onChange={(v) => {
+              setKeyword(v);
+              setMobilePage(1);
+            }}
+            placeholder="编码 / 服务名称 / 地址"
+            widthClass="flex-1 min-w-0"
+          />
+          <button
+            type="button"
+            onClick={() => openEditor(null)}
+            className="oa-btn-brand h-9 shrink-0 px-3 text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>新增</span>
+          </button>
+        </div>
+        <Select
+          aria-label="按服务类别筛选"
+          className="w-full"
+          value={typeFilter}
+          onChange={(v) => {
+            setTypeFilter(v);
+            setMobilePage(1);
+          }}
+          options={['全部', ...SERVICE_TYPE_OPTIONS].map(value => ({
+            value, label: value === '全部' ? '全部服务类别' : value,
+          }))}
+        />
+      </FilterToolbar>
+
+      {/* 平板与桌面端工具条 */}
+      <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2.5 md:flex">
         <Select
           aria-label="按服务类别筛选"
           className="w-44"
@@ -386,14 +442,120 @@ export const ExternalConfigPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
-      <DataTableCard>
+      {/* 手机端外部服务卡片流 (<768px) */}
+      <div className="space-y-2.5 p-3 pb-5 md:hidden">
+        {mobilePagedItems.length === 0 && !loading ? (
+          <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
+            暂无外部服务对接记录
+          </div>
+        ) : (
+          <>
+            {mobilePagedItems.map((rec) => (
+              <div
+                key={rec.id}
+                onClick={() => openEditor(rec)}
+                className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.995]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-[13.5px] font-semibold text-slate-900">
+                        {rec.name}
+                      </span>
+                      <span className="text-[11px] text-slate-400">{rec.provider}</span>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <CodeChip value={rec.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                      <span className="rounded-md bg-[#F3F6FA] px-2 py-0.5 text-[10.5px] font-medium text-slate-600">
+                        {rec.serviceType}
+                      </span>
+                      <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#1D46B8]">
+                        {rec.authType}
+                      </span>
+                    </div>
+                  </div>
+                  <div
+                    className="flex min-h-[36px] shrink-0 items-center gap-2 pl-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Switch
+                      size="small"
+                      checked={rec.enabled}
+                      disabled={updating || !!testingId}
+                      onChange={(checked) => void handleToggleEnabled(rec, checked)}
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3 space-y-1.5 rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs">
+                  <div className="truncate font-mono text-[11px] text-slate-600" title={rec.endpoint}>
+                    {rec.endpoint}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[10.5px] text-slate-400">
+                    <span>Key: {rec.apiKeyMasked}</span>
+                    <span>Sec: {rec.apiSecretMasked}</span>
+                  </div>
+                </div>
+
+                <div
+                  className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <StatusBadge value={rec.enabled ? '生效中' : '已停用'} />
+                    {rec.enabled && rec.latencyMs > 0 && (
+                      <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                        {rec.latencyMs}ms
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <ActionPill
+                      variant="neutral"
+                      className="min-h-[34px] shrink-0 whitespace-nowrap !px-3"
+                      disabled={!rec.enabled || !!testingId || updating}
+                      onClick={() => void handleTest(rec)}
+                    >
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <RefreshCw className={`h-3 w-3 shrink-0 ${testingId === rec.id ? 'animate-spin' : ''}`} />
+                        <span>测试</span>
+                      </span>
+                    </ActionPill>
+                    <ActionPill
+                      className="min-h-[34px] shrink-0 whitespace-nowrap !px-3.5"
+                      disabled={updating || !!testingId}
+                      onClick={() => openEditor(rec)}
+                    >
+                      <span>配置</span>
+                    </ActionPill>
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            {visibleItems.length > MOBILE_PAGE_SIZE && (
+              <MobilePaginationBar
+                className="rounded-xl border border-[#DCE4F0]"
+                page={safeMobilePage}
+                pageSize={MOBILE_PAGE_SIZE}
+                total={visibleItems.length}
+                unitLabel="项服务"
+                onChange={setMobilePage}
+              />
+            )}
+          </>
+        )}
+      </div>
+
+      {/* 平板与桌面端表格 (>=768px) */}
+      <DataTableCard className="hidden md:block">
         <Table<ExternalIntegrationItem>
           rowKey="id"
           size="small"
           loading={loading}
           columns={columns}
           dataSource={visibleItems}
-          scroll={{ x: 'max-content' }}
+          scroll={isWideDesktop ? { x: 'max-content' } : undefined}
           pagination={{
             pageSize: 10,
             showSizeChanger: false,
@@ -413,7 +575,7 @@ export const ExternalConfigPage: React.FC = () => {
         tone="brand"
         widthClass="max-w-lg"
         footer={
-          <>
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
             {editingItem ? (
               <button
                 type="button"
@@ -426,7 +588,7 @@ export const ExternalConfigPage: React.FC = () => {
                   }
                   void handleTest(editingItem);
                 }}
-                className="oa-btn-ghost text-xs"
+                className="oa-btn-ghost min-h-[36px] text-xs md:min-h-0"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${testingId === editingItem.id ? 'animate-spin' : ''}`} />
                 测试连接
@@ -434,21 +596,21 @@ export const ExternalConfigPage: React.FC = () => {
             ) : (
               <span />
             )}
-            <div className="flex items-center gap-2">
-              <button type="button" disabled={saving || updating} onClick={closeEditor} className="oa-btn-ghost text-xs">
+            <div className="ml-auto flex items-center gap-2">
+              <button type="button" disabled={saving || updating} onClick={closeEditor} className="oa-btn-ghost min-h-[36px] text-xs md:min-h-0">
                 取消
               </button>
               <button
                 type="button"
                 disabled={saving || updating || !!testingId}
                 onClick={() => void handleSave()}
-                className="oa-btn-brand text-xs"
+                className="oa-btn-brand min-h-[36px] text-xs md:min-h-0"
               >
                 <Save className="h-3.5 w-3.5" />
                 {saving ? '保存中...' : '保存配置'}
               </button>
             </div>
-          </>
+          </div>
         }
       >
         <div className="space-y-4 text-xs">

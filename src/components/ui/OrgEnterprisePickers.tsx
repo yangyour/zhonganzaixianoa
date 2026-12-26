@@ -1,33 +1,40 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Dropdown,
   Empty,
-  Input,
   Select,
   Spin,
   Tooltip,
   Transfer,
-  Tree,
   TreeSelect,
 } from 'antd';
-import type { MenuProps, TransferProps, TreeDataNode, TreeProps } from 'antd';
+import type { MenuProps, TransferProps } from 'antd';
 import {
   ApartmentOutlined,
   ArrowDownOutlined,
   ArrowUpOutlined,
-  ClusterOutlined,
   DeleteOutlined,
   EditOutlined,
-  MenuFoldOutlined,
-  MenuUnfoldOutlined,
-  MoreOutlined,
   PlusOutlined,
-  SearchOutlined,
   SwapOutlined,
-  TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
+import {
+  Building2,
+  Check,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  GripVertical,
+  MoreHorizontal,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
+import { CraftCheckbox } from '@/components/admin/AdminCraftKit';
 import { getAvatarTone } from '@/components/ui/StripeKit';
+import { useViewport } from '@/hooks/useViewport';
 import {
   collectDescendantDeptIds,
   flattenDeptTree,
@@ -322,54 +329,68 @@ export const DeptTreePanel: React.FC<DeptTreePanelProps> = ({
   className = '',
 }) => {
   const [keyword, setKeyword] = useState('');
-  const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([]);
-  const [autoExpandParent, setAutoExpandParent] = useState(true);
+  const [hideEmptyDepts, setHideEmptyDepts] = useState(false);
+  const [expandedSet, setExpandedSet] = useState<Set<string>>(new Set());
+  const [initializedExpand, setInitializedExpand] = useState(false);
+  const [dragDeptId, setDragDeptId] = useState<string | null>(null);
+  const [dropHint, setDropHint] = useState<{
+    targetId: string;
+    position: 'before' | 'inside' | 'after';
+  } | null>(null);
 
   const flatDepts = useMemo(() => flattenDeptTree(depts), [depts]);
-  const deptMap = useMemo(() => new Map(flatDepts.map((d) => [d.id, d])), [flatDepts]);
   const allExpandableKeys = useMemo(
     () => flatDepts.filter((d) => d.children && d.children.length > 0).map((d) => d.id),
     [flatDepts]
   );
 
-  // 首次载入默认展开全部层级
+  // 首次载入默认展开全部有子级的部门
   useEffect(() => {
-    if (allExpandableKeys.length > 0 && expandedKeys.length === 0) {
-      setExpandedKeys(allExpandableKeys);
+    if (!initializedExpand && allExpandableKeys.length > 0) {
+      setExpandedSet(new Set(allExpandableKeys));
+      setInitializedExpand(true);
     }
-  }, [allExpandableKeys, expandedKeys.length]);
+  }, [allExpandableKeys, initializedExpand]);
 
   const isAllExpanded =
-    allExpandableKeys.length > 0 &&
-    allExpandableKeys.every((key) => expandedKeys.includes(key));
+    allExpandableKeys.length > 0 && allExpandableKeys.every((key) => expandedSet.has(key));
 
   const toggleExpandAll = () => {
-    if (isAllExpanded) {
-      setExpandedKeys([]);
-      setAutoExpandParent(false);
-    } else {
-      setExpandedKeys(allExpandableKeys);
-      setAutoExpandParent(false);
-    }
+    setExpandedSet(isAllExpanded ? new Set() : new Set(allExpandableKeys));
   };
 
-  // 搜索时过滤树并自动展开命中节点的全部祖先
-  const { visibleDepts, searchExpandedKeys } = useMemo(() => {
-    const q = keyword.trim();
-    if (!q) {
-      return { visibleDepts: depts, searchExpandedKeys: null as React.Key[] | null };
-    }
-    const expandSet = new Set<React.Key>();
+  const toggleExpandNode = (id: string) => {
+    setExpandedSet((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
-    const filterNodes = (nodes: OrgDeptNode[]): OrgDeptNode[] => {
+  const { visibleDepts, searchExpandedSet } = useMemo(() => {
+    const q = keyword.trim();
+    const expandAcc = new Set<string>();
+
+    const filterNodes = (nodes: OrgDeptNode[], depth: number): OrgDeptNode[] => {
       const next: OrgDeptNode[] = [];
       for (const node of nodes) {
+        const matchedChildren = node.children?.length ? filterNodes(node.children, depth + 1) : [];
+        const passesEmpty =
+          !hideEmptyDepts || depth === 0 || node.memberCount > 0 || matchedChildren.length > 0;
+        if (!passesEmpty) continue;
+
+        if (!q) {
+          next.push({
+            ...node,
+            children: matchedChildren.length > 0 ? matchedChildren : undefined,
+          });
+          continue;
+        }
+
         const selfMatch = matchPinyinQuery(node.name, q, [node.code, node.leaderName]).matched;
-        const matchedChildren = node.children?.length ? filterNodes(node.children) : [];
         if (selfMatch || matchedChildren.length > 0) {
-          if (matchedChildren.length > 0) {
-            expandSet.add(node.id);
-          }
+          if (matchedChildren.length > 0) expandAcc.add(node.id);
           next.push({
             ...node,
             children: matchedChildren.length > 0 ? matchedChildren : undefined,
@@ -380,10 +401,16 @@ export const DeptTreePanel: React.FC<DeptTreePanelProps> = ({
     };
 
     return {
-      visibleDepts: filterNodes(depts),
-      searchExpandedKeys: Array.from(expandSet),
+      visibleDepts: filterNodes(depts, 0),
+      searchExpandedSet: q ? expandAcc : null,
     };
-  }, [depts, keyword]);
+  }, [depts, keyword, hideEmptyDepts]);
+
+  const visibleCount = useMemo(() => flattenDeptTree(visibleDepts).length, [visibleDepts]);
+  const emptyDeptCount = useMemo(
+    () => flatDepts.filter((d) => d.parentId !== null && d.memberCount === 0).length,
+    [flatDepts]
+  );
 
   const computedTotalCount = useMemo(() => {
     if (totalMemberCount !== undefined) return totalMemberCount;
@@ -395,7 +422,8 @@ export const DeptTreePanel: React.FC<DeptTreePanelProps> = ({
       .filter((d) => (d.parentId || null) === (dept.parentId || null))
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'zh-CN'));
     const idx = siblings.findIndex((s) => s.id === dept.id);
-    const canDelete = !dept.children?.length && dept.directMemberCount === 0 && dept.parentId !== null;
+    const canDelete =
+      !dept.children?.length && dept.directMemberCount === 0 && dept.parentId !== null;
 
     const items: MenuProps['items'] = [
       {
@@ -453,125 +481,215 @@ export const DeptTreePanel: React.FC<DeptTreePanelProps> = ({
     return { items };
   };
 
-  const treeData: TreeDataNode[] = useMemo(() => {
-    const convert = (nodes: OrgDeptNode[], depth: number): TreeDataNode[] =>
-      nodes.map((dept) => {
-        const isSelected = selectedDeptId === dept.id;
-        const menu = buildNodeMenu(dept);
+  const canDrag = editable && Boolean(onDropDept) && !keyword.trim();
 
-        const nodeContent = (
-          <div className="group/dept flex w-full min-w-0 items-center justify-between gap-1.5 pr-0.5">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              <span
-                className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded text-[11px] ${
-                  isSelected
-                    ? 'bg-[#2356D8] text-white'
-                    : depth === 0
-                    ? 'bg-[#EEF3FF] text-[#2356D8]'
-                    : 'text-slate-400 group-hover/dept:text-[#2356D8]'
-                }`}
+  const renderBranch = (nodes: OrgDeptNode[], depth: number): React.ReactNode => {
+    return nodes.map((dept) => {
+      const hasChildren = Boolean(dept.children && dept.children.length > 0);
+      const isExpanded = searchExpandedSet ? searchExpandedSet.has(dept.id) : expandedSet.has(dept.id);
+      const isSelected = selectedDeptId === dept.id;
+      const isEmpty = dept.memberCount === 0;
+      const menu = buildNodeMenu(dept);
+      const isDropTarget = dropHint?.targetId === dept.id;
+
+      const rowBody = (
+        <div
+          draggable={canDrag && dept.parentId !== null}
+          onDragStart={(e) => {
+            if (!canDrag || dept.parentId === null) return;
+            setDragDeptId(dept.id);
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', dept.id);
+          }}
+          onDragEnd={() => {
+            setDragDeptId(null);
+            setDropHint(null);
+          }}
+          onDragOver={(e) => {
+            if (!canDrag || !dragDeptId || dragDeptId === dept.id) return;
+            e.preventDefault();
+            const rect = e.currentTarget.getBoundingClientRect();
+            const ratio = (e.clientY - rect.top) / Math.max(rect.height, 1);
+            const position: 'before' | 'inside' | 'after' =
+              dept.parentId === null
+                ? 'inside'
+                : ratio < 0.25
+                ? 'before'
+                : ratio > 0.75
+                ? 'after'
+                : 'inside';
+            setDropHint((prev) =>
+              prev?.targetId === dept.id && prev.position === position
+                ? prev
+                : { targetId: dept.id, position }
+            );
+          }}
+          onDragLeave={() => {
+            setDropHint((prev) => (prev?.targetId === dept.id ? null : prev));
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (!canDrag || !onDropDept || !dragDeptId || dragDeptId === dept.id) return;
+            const pos = dropHint?.targetId === dept.id ? dropHint.position : 'inside';
+            setDragDeptId(null);
+            setDropHint(null);
+            onDropDept({ dragId: dragDeptId, targetId: dept.id, position: pos });
+          }}
+          onClick={() => onSelect(dept.id, dept)}
+          style={{ paddingLeft: `${depth * 14 + 8}px` }}
+          className={`group/dept relative flex min-h-[40px] cursor-pointer items-center justify-between gap-1 rounded-lg pr-2 text-xs transition-colors duration-150 md:h-[34px] md:min-h-0 ${
+            isSelected
+              ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8]'
+              : isEmpty
+              ? 'font-normal text-slate-400 hover:bg-[#F8FAFC] hover:text-slate-600'
+              : 'font-medium text-slate-700 hover:bg-[#F8FAFC] hover:text-slate-900'
+          } ${
+            isDropTarget && dropHint?.position === 'inside'
+              ? 'ring-2 ring-inset ring-[#2356D8] bg-[#EEF3FF]/90'
+              : ''
+          } ${dragDeptId === dept.id ? 'opacity-45' : ''}`}
+        >
+          {/* Drop indicator lines */}
+          {isDropTarget && dropHint?.position === 'before' && (
+            <span className="pointer-events-none absolute left-2 right-2 top-0 h-[2px] rounded-full bg-[#2356D8]" />
+          )}
+          {isDropTarget && dropHint?.position === 'after' && (
+            <span className="pointer-events-none absolute bottom-0 left-2 right-2 h-[2px] rounded-full bg-[#2356D8]" />
+          )}
+
+          {/* Selected left cobalt indicator */}
+          {isSelected && (
+            <motion.span
+              layoutId="dept-tree-active-bar"
+              transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+              className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#2356D8]"
+            />
+          )}
+
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            {/* Chevron expander or subtle leaf dot */}
+            {hasChildren ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleExpandNode(dept.id);
+                }}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-400 transition hover:bg-white/80 hover:text-slate-700"
+                aria-label={isExpanded ? '收起子部门' : '展开子部门'}
               >
-                {depth === 0 ? (
-                  <ApartmentOutlined />
-                ) : dept.children?.length ? (
-                  <ClusterOutlined />
+                <ChevronRight
+                  className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                    isExpanded ? 'rotate-90 text-slate-600' : ''
+                  }`}
+                />
+              </button>
+            ) : (
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                {canDrag && dept.parentId !== null ? (
+                  <>
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full transition-opacity group-hover/dept:hidden ${
+                        isSelected ? 'bg-[#2356D8]' : isEmpty ? 'bg-slate-200' : 'bg-slate-300'
+                      }`}
+                    />
+                    <GripVertical className="hidden h-3 w-3 cursor-grab text-slate-300 group-hover/dept:block" />
+                  </>
                 ) : (
-                  <TeamOutlined />
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isSelected ? 'bg-[#2356D8]' : 'bg-slate-300'
+                    }`}
+                  />
                 )}
               </span>
-              <Tooltip
-                title={
-                  dept.leaderName
-                    ? `${dept.name} · 负责人：${dept.leaderName}`
-                    : dept.name
-                }
-                mouseEnterDelay={0.6}
-              >
-                <span
-                  className={`truncate text-[12.5px] leading-snug ${
-                    isSelected ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-700'
-                  }`}
-                >
-                  <HighlightMatchText text={dept.name} query={keyword} />
-                </span>
-              </Tooltip>
-            </div>
+            )}
 
-            <div className="flex shrink-0 items-center gap-0.5">
-              {editable && (
-                <div
-                  className="hidden items-center gap-0.5 group-hover/dept:flex"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {onAddDept && (
-                    <Tooltip title="新增下级部门">
-                      <button
-                        type="button"
-                        onClick={() => onAddDept(dept)}
-                        className="flex h-5 w-5 items-center justify-center rounded text-slate-400 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
-                        aria-label={`为${dept.name}新增下级部门`}
-                      >
-                        <PlusOutlined className="text-[11px]" />
-                      </button>
-                    </Tooltip>
-                  )}
-                  <Dropdown menu={menu} trigger={['click']} placement="bottomRight">
+            <Tooltip
+              title={dept.leaderName ? `${dept.name} · 负责人：${dept.leaderName}` : dept.name}
+              mouseEnterDelay={0.55}
+            >
+              <span className="truncate text-[12.5px] leading-snug">
+                <HighlightMatchText text={dept.name} query={keyword} />
+              </span>
+            </Tooltip>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1 md:gap-0.5">
+            {editable && (
+              <div
+                className="flex items-center gap-1 md:hidden md:gap-0.5 md:group-hover/dept:flex"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {onAddDept && (
+                  <Tooltip title="新增下级部门">
                     <button
                       type="button"
-                      className="flex h-5 w-5 items-center justify-center rounded text-slate-400 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
-                      aria-label={`${dept.name}更多操作`}
+                      onClick={() => onAddDept(dept)}
+                      className="flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-[#2356D8] md:h-5 md:w-5 md:rounded"
+                      aria-label={`为${dept.name}新增下级部门`}
                     >
-                      <MoreOutlined className="text-[12px]" />
+                      <Plus className="h-3.5 w-3.5" />
                     </button>
-                  </Dropdown>
-                </div>
-              )}
-              <span
-                className={`inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10.5px] font-medium leading-none tabular-nums ${
-                  isSelected
-                    ? 'bg-[#2356D8]/12 font-semibold text-[#1D46B8]'
-                    : 'bg-[#F1F5F9] text-slate-500 group-hover/dept:hidden'
-                } ${editable ? '' : 'group-hover/dept:inline-flex'}`}
-              >
-                {dept.memberCount}
-              </span>
-            </div>
-          </div>
-        );
+                  </Tooltip>
+                )}
+                <Dropdown menu={menu} trigger={['click']} placement="bottomRight">
+                  <button
+                    type="button"
+                    className="flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-[#2356D8] md:h-5 md:w-5 md:rounded"
+                    aria-label={`${dept.name}更多操作`}
+                  >
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </button>
+                </Dropdown>
+              </div>
+            )}
 
-        return {
-          key: dept.id,
-          title: editable ? (
+            <span
+              className={`min-w-[18px] text-right text-[11px] leading-none tabular-nums ${
+                isSelected
+                  ? 'font-semibold text-[#1D46B8]'
+                  : isEmpty
+                  ? 'text-slate-300 md:group-hover/dept:hidden'
+                  : 'font-medium text-slate-400 md:group-hover/dept:hidden'
+              } ${editable ? '' : 'md:group-hover/dept:inline'}`}
+            >
+              {dept.memberCount}
+            </span>
+          </div>
+        </div>
+      );
+
+      return (
+        <div key={dept.id}>
+          {editable ? (
             <Dropdown menu={menu} trigger={['contextMenu']}>
-              <div className="min-w-0 w-full overflow-hidden">{nodeContent}</div>
+              <div>{rowBody}</div>
             </Dropdown>
           ) : (
-            <div className="min-w-0 w-full overflow-hidden">{nodeContent}</div>
-          ),
-          children: dept.children?.length ? convert(dept.children, depth + 1) : undefined,
-        };
-      });
+            rowBody
+          )}
 
-    return convert(visibleDepts, 0);
-  }, [visibleDepts, selectedDeptId, keyword, editable, flatDepts]);
-
-  const handleDrop: TreeProps['onDrop'] = (info) => {
-    if (!onDropDept) return;
-    const dragId = String(info.dragNode.key);
-    const targetId = String(info.node.key);
-    if (dragId === targetId) return;
-
-    if (!info.dropToGap) {
-      onDropDept({ dragId, targetId, position: 'inside' });
-      return;
-    }
-
-    const dropPos = info.node.pos.split('-');
-    const relativePos = info.dropPosition - Number(dropPos[dropPos.length - 1]);
-    onDropDept({
-      dragId,
-      targetId,
-      position: relativePos < 0 ? 'before' : 'after',
+          <AnimatePresence initial={false}>
+            {hasChildren && isExpanded && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.16, ease: [0.24, 1, 0.4, 1] }}
+                className="relative overflow-hidden"
+              >
+                <span
+                  aria-hidden="true"
+                  style={{ left: `${depth * 14 + 17}px` }}
+                  className="pointer-events-none absolute bottom-2 top-0.5 w-px bg-[#EDF2F7]"
+                />
+                {renderBranch(dept.children!, depth + 1)}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      );
     });
   };
 
@@ -579,68 +697,113 @@ export const DeptTreePanel: React.FC<DeptTreePanelProps> = ({
 
   return (
     <div className={`flex h-full flex-col overflow-hidden bg-white ${className}`}>
-      {/* 顶部搜索与一键展开/新增控制条 */}
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-[#EDF2F7] px-3 py-2.5">
-        <Input
-          size="small"
-          allowClear
-          value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
-          prefix={<SearchOutlined className="text-slate-400" />}
-          placeholder="搜索部门 / 拼音"
-          className="flex-1 rounded-lg text-xs"
-        />
-        <Tooltip title={isAllExpanded ? '一键收起' : '一键展开'}>
-          <button
-            type="button"
-            onClick={toggleExpandAll}
-            className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-slate-500 transition hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#2356D8]"
-            aria-label={isAllExpanded ? '一键收起' : '一键展开'}
-          >
-            {isAllExpanded ? (
-              <MenuFoldOutlined className="text-xs" />
-            ) : (
-              <MenuUnfoldOutlined className="text-xs" />
+      {/* 顶部搜索与控制条 */}
+      <div className="shrink-0 space-y-2 border-b border-[#EDF2F7] px-3 py-2.5">
+        <div className="flex items-center gap-1.5">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              placeholder="搜索部门"
+              className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] pl-8 pr-7 text-xs text-slate-800 outline-none transition placeholder:text-slate-400 hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/12"
+            />
+            {keyword && (
+              <button
+                type="button"
+                onClick={() => setKeyword('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label="清空部门搜索"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             )}
-          </button>
-        </Tooltip>
-        {editable && onAddDept && (
-          <Tooltip title="新增根部门">
+          </div>
+          <Tooltip title={isAllExpanded ? '收起全部层级' : '展开全部层级'}>
             <button
               type="button"
-              onClick={() => onAddDept(null)}
-              className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-lg bg-[#2356D8] text-white shadow-sm transition hover:bg-[#1B44B0]"
-              aria-label="新增根部门"
+              onClick={toggleExpandAll}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-200/60 hover:text-slate-700"
+              aria-label={isAllExpanded ? '收起全部' : '展开全部'}
             >
-              <PlusOutlined className="text-xs" />
+              {isAllExpanded ? (
+                <ChevronsDownUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronsUpDown className="h-3.5 w-3.5" />
+              )}
             </button>
           </Tooltip>
-        )}
+          {editable && onAddDept && (
+            <Tooltip title="新建部门">
+              <button
+                type="button"
+                onClick={() => onAddDept(null)}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+                aria-label="新建部门"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </Tooltip>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-1.5 px-0.5 text-[11px]">
+          <span className="min-w-0 truncate tabular-nums text-slate-400">
+            共 {visibleCount} 部门
+          </span>
+          {flatDepts.length > 1 && (
+            <Tooltip title={emptyDeptCount === 0 ? '当前所有部门均有成员' : `隐藏 ${emptyDeptCount} 个空部门`}>
+              <div
+                onClick={() => setHideEmptyDepts((v) => !v)}
+                className={`inline-flex shrink-0 cursor-pointer select-none items-center gap-1 whitespace-nowrap font-medium transition ${
+                  hideEmptyDepts ? 'text-[#2356D8]' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <CraftCheckbox
+                  size="sm"
+                  checked={hideEmptyDepts}
+                  ariaLabel="仅看有人部门"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setHideEmptyDepts((v) => !v);
+                  }}
+                />
+                <span>仅看有人</span>
+                {emptyDeptCount > 0 && (
+                  <span className="tabular-nums text-[10px] text-slate-400">(-{emptyDeptCount})</span>
+                )}
+              </div>
+            </Tooltip>
+          )}
+        </div>
       </div>
 
       {/* 全部部门快捷入口 */}
-      <div className="shrink-0 border-b border-[#EDF2F7] px-2.5 py-2">
+      <div className="shrink-0 border-b border-[#EDF2F7] px-2 py-1.5">
         <button
           type="button"
           onClick={() => onSelect(null)}
-          className={`relative flex w-full items-center justify-between rounded-lg py-1.5 pl-2.5 pr-2 text-left text-[12.5px] transition ${
+          className={`relative flex h-[34px] w-full items-center justify-between gap-2 overflow-hidden rounded-lg pl-2.5 pr-2 text-left text-[12.5px] transition ${
             allSelected
-              ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+              ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8]'
               : 'font-medium text-slate-700 hover:bg-[#F8FAFC] hover:text-slate-900'
           }`}
         >
           {allSelected && (
-            <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#2356D8]" />
+            <span
+              aria-hidden="true"
+              className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#2356D8]"
+            />
           )}
-          <span className="flex items-center gap-2 truncate">
-            <ApartmentOutlined className={allSelected ? 'text-[#2356D8]' : 'text-slate-400'} />
-            <span className="truncate">全部部门</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <Building2
+              className={`h-3.5 w-3.5 shrink-0 ${allSelected ? 'text-[#2356D8]' : 'text-slate-400'}`}
+            />
+            <span className="truncate whitespace-nowrap">全部部门</span>
           </span>
           <span
-            className={`inline-flex h-[18px] min-w-[22px] items-center justify-center rounded-full px-1.5 text-[10.5px] tabular-nums ${
-              allSelected
-                ? 'bg-white font-semibold text-[#1D46B8] shadow-xs'
-                : 'bg-[#F1F5F9] text-slate-500'
+            className={`shrink-0 text-[11px] tabular-nums ${
+              allSelected ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-400'
             }`}
           >
             {computedTotalCount}
@@ -648,13 +811,13 @@ export const DeptTreePanel: React.FC<DeptTreePanelProps> = ({
         </button>
       </div>
 
-      {/* 部门树主体 */}
+      {/* 无框丝滑部门树主体 */}
       <div className="sidebar-scroll flex-1 overflow-y-auto px-2 py-2">
         {loading ? (
           <div className="flex h-40 items-center justify-center">
             <Spin size="small" />
           </div>
-        ) : treeData.length === 0 ? (
+        ) : visibleDepts.length === 0 ? (
           <div className="py-10">
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -662,29 +825,7 @@ export const DeptTreePanel: React.FC<DeptTreePanelProps> = ({
             />
           </div>
         ) : (
-          <Tree
-            blockNode
-            className="w-full [&_.ant-tree-treenode]:w-full [&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-node-content-wrapper]:flex-1 [&_.ant-tree-node-content-wrapper]:overflow-hidden [&_.ant-tree-title]:block [&_.ant-tree-title]:min-w-0 [&_.ant-tree-title]:overflow-hidden"
-            showLine={{ showLeafIcon: false }}
-            treeData={treeData}
-            selectedKeys={selectedDeptId ? [selectedDeptId] : []}
-            expandedKeys={searchExpandedKeys ?? expandedKeys}
-            autoExpandParent={searchExpandedKeys ? true : autoExpandParent}
-            draggable={
-              editable && Boolean(onDropDept) && !keyword.trim()
-                ? { icon: false }
-                : false
-            }
-            onExpand={(keys) => {
-              setExpandedKeys(keys);
-              setAutoExpandParent(false);
-            }}
-            onSelect={(keys) => {
-              const nextId = keys[0] ? String(keys[0]) : null;
-              onSelect(nextId, nextId ? deptMap.get(nextId) : undefined);
-            }}
-            onDrop={handleDrop}
-          />
+          <div className="space-y-0.5">{renderBranch(visibleDepts, 0)}</div>
         )}
       </div>
     </div>
@@ -817,7 +958,7 @@ export const DeptTreeSelect: React.FC<DeptTreeSelectProps> = ({
           return matchPinyinQuery(record.labelText || '', input, [record.code || '']).matched;
         },
       }}
-      styles={{ popup: { root: { maxHeight: 360, overflow: 'auto' } } }}
+      styles={{ popup: { root: { maxHeight: 360, maxWidth: 'calc(100vw - 24px)', overflow: 'auto' } } }}
     />
   );
 };
@@ -973,7 +1114,7 @@ export const EmployeeSelect: React.FC<EmployeeSelectProps> = ({
           无匹配成员
         </div>
       }
-      styles={{ popup: { root: { minWidth: 300 } } }}
+      styles={{ popup: { root: { minWidth: 260, maxWidth: 'calc(100vw - 24px)' } } }}
     />
   );
 };
@@ -1019,6 +1160,7 @@ export const UserRoleTransfer: React.FC<UserRoleTransferProps> = ({
   height = 360,
   className = '',
 }) => {
+  const { isMobile } = useViewport();
   const [filterDeptId, setFilterDeptId] = useState<string | null>(null);
 
   const disabledSet = useMemo(() => new Set(disabledIds), [disabledIds]);
@@ -1160,11 +1302,18 @@ export const UserRoleTransfer: React.FC<UserRoleTransferProps> = ({
           </div>
         )}
         styles={{
-          root: { display: 'flex', alignItems: 'stretch', width: '100%' },
+          root: {
+            display: 'flex',
+            flexDirection: isMobile ? 'column' : 'row',
+            alignItems: 'stretch',
+            gap: isMobile ? 8 : 0,
+            width: '100%',
+          },
           section: {
             flex: 1,
-            minWidth: 240,
-            height,
+            minWidth: isMobile ? 0 : 240,
+            width: isMobile ? '100%' : undefined,
+            height: isMobile ? Math.min(height, 240) : height,
             borderRadius: 10,
             borderColor: '#E2E8F0',
           },
@@ -1173,7 +1322,11 @@ export const UserRoleTransfer: React.FC<UserRoleTransferProps> = ({
             borderBottomColor: '#EDF2F7',
           },
           actions: {
-            marginInline: 12,
+            marginInline: isMobile ? 0 : 12,
+            display: 'flex',
+            flexDirection: isMobile ? 'row' : 'column',
+            justifyContent: 'center',
+            gap: 8,
           },
         }}
       />

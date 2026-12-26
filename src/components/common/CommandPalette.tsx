@@ -11,6 +11,7 @@ import {
   LayoutGrid,
   Search,
   Settings,
+  X,
 } from 'lucide-react';
 import { getAllFlatRoutes } from '@/config/navigation';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
@@ -258,31 +259,61 @@ export const CommandPalette: React.FC = () => {
     switch (kind) {
       case 'workflow':
         return (
-          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${active ? 'bg-[#2356D8] text-white' : 'bg-[#EEF3FF] text-[#2356D8]'}`}>
+          <span
+            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] transition ${
+              active
+                ? 'bg-gradient-to-br from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] text-white shadow-[0_2px_6px_rgba(37,99,235,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
+                : 'border border-[#B6CEFE] bg-gradient-to-br from-[#F0F7FF] to-[#DBEAFE] text-[#1D4ED8] shadow-[inset_0_1px_0_#FFFFFF]'
+            }`}
+          >
             <GitPullRequestArrow className="h-3.5 w-3.5" />
           </span>
         );
       case 'customer':
         return (
-          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${active ? 'bg-[#0F8A5F] text-white' : 'bg-emerald-50 text-[#0F8A5F]'}`}>
+          <span
+            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] transition ${
+              active
+                ? 'bg-gradient-to-br from-[#10B981] to-[#0D9488] text-white shadow-[0_2px_6px_rgba(13,148,136,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
+                : 'border border-[#96E0C3] bg-gradient-to-br from-[#F0FDF9] to-[#D1FAE5] text-[#047857] shadow-[inset_0_1px_0_#FFFFFF]'
+            }`}
+          >
             <Building2 className="h-3.5 w-3.5" />
           </span>
         );
       case 'project':
         return (
-          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${active ? 'bg-[#D97706] text-white' : 'bg-amber-50 text-[#B45309]'}`}>
+          <span
+            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] transition ${
+              active
+                ? 'bg-gradient-to-br from-[#F59E0B] to-[#EA580C] text-white shadow-[0_2px_6px_rgba(234,88,12,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
+                : 'border border-[#FBC882] bg-gradient-to-br from-[#FFFDF5] to-[#FEF3C7] text-[#B45309] shadow-[inset_0_1px_0_#FFFFFF]'
+            }`}
+          >
             <FolderKanban className="h-3.5 w-3.5" />
           </span>
         );
       case 'admin':
         return (
-          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${active ? 'bg-[#4338CA] text-white' : 'bg-indigo-50 text-[#3730A3]'}`}>
+          <span
+            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] transition ${
+              active
+                ? 'bg-gradient-to-br from-[#6366F1] to-[#7C3AED] text-white shadow-[0_2px_6px_rgba(99,102,241,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
+                : 'border border-[#D5B5FE] bg-gradient-to-br from-[#FAF5FF] to-[#EDE9FE] text-[#5B21B6] shadow-[inset_0_1px_0_#FFFFFF]'
+            }`}
+          >
             <Settings className="h-3.5 w-3.5" />
           </span>
         );
       default:
         return (
-          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${active ? 'bg-[#2356D8] text-white' : 'bg-slate-100 text-slate-600'}`}>
+          <span
+            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[7px] transition ${
+              active
+                ? 'bg-gradient-to-br from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] text-white shadow-[0_2px_6px_rgba(37,99,235,0.34),inset_0_1px_0_rgba(255,255,255,0.32)]'
+                : 'border border-[#CBD5E1] bg-gradient-to-b from-white to-[#EEF2F7] text-slate-600 shadow-[inset_0_1px_0_#FFFFFF]'
+            }`}
+          >
             <LayoutGrid className="h-3.5 w-3.5" />
           </span>
         );
@@ -292,7 +323,10 @@ export const CommandPalette: React.FC = () => {
   return createPortal(
     <AnimatePresence>
       {commandOpen && (
-        <div className="fixed inset-0 z-[70] flex items-start justify-center px-4 pt-[12vh]">
+        <div
+          style={{ paddingTop: 'max(14px, env(safe-area-inset-top, 0px))' }}
+          className="fixed inset-0 z-[70] flex items-start justify-center px-3 sm:px-4 sm:!pt-[12vh]"
+        >
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -302,13 +336,16 @@ export const CommandPalette: React.FC = () => {
             onClick={() => setCommandOpen(false)}
           />
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="全局快捷命令面板"
             initial={{ opacity: 0, scale: 0.97, y: -10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.98, y: -6 }}
             transition={{ duration: 0.16, ease: [0.24, 1, 0.4, 1] }}
-            className="relative z-10 w-full max-w-xl overflow-hidden rounded-2xl border border-[#DCE3EE] bg-white shadow-ax-high"
+            className="relative z-10 flex max-h-[82dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#DCE3EE] bg-white shadow-ax-high sm:max-h-none"
           >
-            <div className="flex items-center gap-3 border-b border-[#E8EDF5] bg-[#F8FAFC] px-4 py-3.5">
+            <div className="flex shrink-0 items-center gap-2.5 border-b border-[#E8EDF5] bg-[#F8FAFC] px-3.5 py-3 sm:gap-3 sm:px-4 sm:py-3.5">
               <Search className="h-4 w-4 shrink-0 text-[#2356D8]" />
               <input
                 ref={inputRef}
@@ -316,14 +353,29 @@ export const CommandPalette: React.FC = () => {
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handleInputKeyDown}
                 placeholder="前往页面、发起流程，或搜索客户与项目..."
-                className="w-full bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400"
+                className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400"
               />
-              <kbd className="rounded-full border border-[#D8E0EB] bg-white px-2 py-0.5 text-[11px] font-medium text-slate-500">
-                ESC
-              </kbd>
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 sm:hidden"
+                  aria-label="清空搜索"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <kbd className="oa-kbd hidden sm:inline-flex">ESC</kbd>
+              <button
+                type="button"
+                onClick={() => setCommandOpen(false)}
+                className="inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-xs font-medium text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 sm:hidden"
+              >
+                取消
+              </button>
             </div>
 
-            <div ref={listRef} className="max-h-[54vh] space-y-2.5 overflow-y-auto p-2">
+            <div ref={listRef} className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-2 sm:max-h-[54vh]">
               {sections.map((sec) => (
                 <div key={sec.name}>
                   <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-400">{sec.name}</div>
@@ -337,13 +389,18 @@ export const CommandPalette: React.FC = () => {
                           data-idx={idx}
                           onMouseEnter={() => setActiveIndex(idx)}
                           onClick={item.onSelect}
-                          className={`flex w-full items-center justify-between rounded-[9px] px-2.5 py-2 text-left text-[13px] transition ${
-                            active
-                              ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
-                              : 'text-slate-600 hover:bg-[#F3F6FA]'
+                          className={`relative flex min-h-[42px] w-full items-center justify-between rounded-[9px] px-2.5 py-2 text-left text-[13px] transition-colors sm:min-h-0 ${
+                            active ? 'text-[#1D46B8]' : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
-                          <div className="flex min-w-0 items-center gap-2.5">
+                          {active && (
+                            <motion.span
+                              layoutId="cmd-palette-active-item"
+                              transition={{ type: 'spring', stiffness: 560, damping: 40 }}
+                              className="pointer-events-none absolute inset-0 rounded-[9px] border border-[#C7D8FE] bg-gradient-to-r from-[#F0F7FF] to-[#EEF3FF] shadow-[0_1px_4px_-1px_rgba(35,86,216,0.14),inset_0_1px_0_#FFFFFF]"
+                            />
+                          )}
+                          <div className="relative z-10 flex min-w-0 items-center gap-2.5">
                             {renderIcon(item.icon, active)}
                             <span className={`truncate font-medium ${active ? 'text-[#1D46B8]' : 'text-slate-900'}`}>
                               {item.title}
@@ -354,17 +411,17 @@ export const CommandPalette: React.FC = () => {
                           </div>
                           {item.rightText ? (
                             <span
-                              className={`ml-3 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${
+                              className={`relative z-10 ml-3 shrink-0 tabular-nums ${
                                 item.icon === 'workflow'
-                                  ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
-                                  : 'text-slate-500'
+                                  ? 'oa-gb oa-gb-sky !h-[21px] !px-2 !text-[10.5px]'
+                                  : 'text-xs font-medium text-slate-500'
                               }`}
                             >
                               {item.rightText}
                             </span>
                           ) : (
                             <ArrowRight
-                              className={`h-3.5 w-3.5 shrink-0 transition ${
+                              className={`relative z-10 h-3.5 w-3.5 shrink-0 transition ${
                                 active ? 'translate-x-0.5 text-[#2356D8]' : 'text-slate-300'
                               }`}
                             />
@@ -377,17 +434,34 @@ export const CommandPalette: React.FC = () => {
               ))}
 
               {items.length === 0 && (
-                <div className="py-12 text-center text-xs text-slate-400">未找到匹配内容</div>
+                <motion.div
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="flex flex-col items-center justify-center py-12 text-center"
+                >
+                  <span className="oa-plinth mb-2.5 !h-10 !w-10">
+                    <Search className="h-4 w-4 text-slate-400" />
+                  </span>
+                  <div className="text-xs font-medium text-slate-500">未找到匹配内容</div>
+                </motion.div>
               )}
             </div>
 
-            <div className="flex items-center justify-between border-t border-[#E8EDF5] bg-[#F8FAFC] px-4 py-2 text-[11px] text-slate-500">
-              <div className="flex items-center gap-3">
-                <span>↑↓ 选择</span>
+            <div className="oa-safe-bottom flex shrink-0 items-center justify-between border-t border-[#E8EDF5] bg-[#F8FAFC] px-4 py-2 text-[11px] text-slate-500">
+              <div className="hidden items-center gap-3 sm:flex">
                 <span className="inline-flex items-center gap-1">
-                  <CornerDownLeft className="h-3 w-3" /> 打开
+                  <kbd className="oa-kbd">↑</kbd>
+                  <kbd className="oa-kbd">↓</kbd>
+                  <span>选择</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <kbd className="oa-kbd">
+                    <CornerDownLeft className="h-2.5 w-2.5" />
+                  </kbd>
+                  <span>打开</span>
                 </span>
               </div>
+              <span className="text-slate-400 sm:hidden">点按直达对应功能</span>
               <span className="tabular-nums">{items.length} 项可用</span>
             </div>
           </motion.div>

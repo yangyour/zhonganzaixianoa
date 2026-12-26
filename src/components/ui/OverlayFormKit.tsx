@@ -120,7 +120,7 @@ export function ChoiceCardGroup<T extends string>({
             key={opt.value}
             type="button"
             onClick={() => onChange(opt.value)}
-            className={`group relative flex items-center gap-2 rounded-xl border transition-all duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
+            className={`group relative flex min-h-[42px] min-w-0 items-center gap-2 rounded-xl border transition-all duration-150 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 sm:min-h-0 ${
               cornerCheck ? 'justify-center px-2 py-2.5 text-center' : compact ? 'px-2.5 py-2 text-left' : 'px-3 py-2.5 text-left'
             } ${
               active
@@ -197,12 +197,12 @@ export const VendorPickerGrid: React.FC<{
   };
 
   return (
-    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
       {allowNone && (
         <button
           type="button"
           onClick={() => onChange([])}
-          className={`flex h-10 items-center justify-center rounded-xl border px-2 text-xs font-medium transition ${
+          className={`flex min-h-[42px] items-center justify-center rounded-xl border px-2 text-xs font-medium transition sm:h-10 sm:min-h-0 ${
             selected.length === 0
               ? 'border-[#2356D8] bg-[#EEF3FF] font-semibold text-[#1D46B8] shadow-sm'
               : 'border-[#E2E8F0] bg-white text-slate-500 hover:border-[#BAC6D8] hover:bg-[#F8FAFC]'
@@ -218,7 +218,7 @@ export const VendorPickerGrid: React.FC<{
             key={v}
             type="button"
             onClick={() => toggle(v)}
-            className={`relative flex h-10 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-medium transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 ${
+            className={`relative flex min-h-[42px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-medium transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2356D8]/30 sm:h-10 sm:min-h-0 ${
               active
                 ? 'border-[#2356D8] bg-[#EEF3FF]/85 font-semibold text-[#1D46B8] shadow-[0_2px_8px_rgba(35,86,216,0.12)]'
                 : 'border-[#E2E8F0] bg-white text-slate-700 hover:border-[#BAC6D8] hover:bg-[#F8FAFC]'
@@ -259,13 +259,13 @@ export const StepperNumberInput: React.FC<{
   const clamp = (v: number) => Math.min(max, Math.max(min, v));
   return (
     <div
-      className={`flex h-9 items-center overflow-hidden rounded-[9px] border border-[#CBD5E1] bg-white transition hover:border-[#94A3B8] focus-within:border-[#2356D8] focus-within:ring-2 focus-within:ring-[#2356D8]/15 ${className}`}
+      className={`flex h-10 items-center overflow-hidden rounded-[9px] border border-[#CBD5E1] bg-white transition hover:border-[#94A3B8] focus-within:border-[#2356D8] focus-within:ring-2 focus-within:ring-[#2356D8]/15 sm:h-9 ${className}`}
     >
       <button
         type="button"
         onClick={() => onChange(clamp(Number((value - step).toFixed(2))))}
         disabled={value <= min}
-        className="flex h-full w-8 shrink-0 items-center justify-center border-r border-[#E2E8F0] bg-[#F8FAFC] text-slate-500 transition hover:bg-[#EEF3FF] hover:text-[#2356D8] disabled:opacity-35"
+        className="flex h-full w-10 shrink-0 items-center justify-center border-r border-[#E2E8F0] bg-[#F8FAFC] text-slate-500 transition hover:bg-[#EEF3FF] hover:text-[#2356D8] disabled:opacity-35 sm:w-8"
         aria-label="减少"
       >
         <Minus className="h-3.5 w-3.5" />
@@ -287,7 +287,7 @@ export const StepperNumberInput: React.FC<{
         type="button"
         onClick={() => onChange(clamp(Number((value + step).toFixed(2))))}
         disabled={value >= max}
-        className="flex h-full w-8 shrink-0 items-center justify-center border-l border-[#E2E8F0] bg-[#F8FAFC] text-slate-500 transition hover:bg-[#EEF3FF] hover:text-[#2356D8] disabled:opacity-35"
+        className="flex h-full w-10 shrink-0 items-center justify-center border-l border-[#E2E8F0] bg-[#F8FAFC] text-slate-500 transition hover:bg-[#EEF3FF] hover:text-[#2356D8] disabled:opacity-35 sm:w-8"
         aria-label="增加"
       >
         <Plus className="h-3.5 w-3.5" />
@@ -342,7 +342,7 @@ export const QuickPresetChips: React.FC<{
           key={item}
           type="button"
           onClick={() => onSelect(item)}
-          className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+          className={`min-h-[32px] rounded-full px-3 py-1.5 text-[11px] font-medium transition sm:min-h-0 sm:px-2.5 sm:py-1 ${
             active
               ? 'bg-[#2356D8] text-white shadow-sm'
               : 'bg-[#F3F6FA] text-slate-600 ring-1 ring-inset ring-[#E2E8F0] hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
@@ -376,11 +376,30 @@ export const MetricSliderRow: React.FC<{
   const beatBench = delta !== null && delta >= 0;
 
   return (
-    <div className="group/slider flex items-center gap-3 text-xs">
-      <span className="w-[88px] shrink-0 font-medium text-slate-700 transition-colors group-hover/slider:text-slate-950">
-        {label}
-      </span>
-      <div className="relative flex h-5 flex-1 items-center">
+    <div className="group/slider flex flex-col gap-1.5 text-xs sm:flex-row sm:items-center sm:gap-3">
+      <div className="flex items-center justify-between gap-2 sm:contents">
+        <span className="shrink-0 font-medium text-slate-700 transition-colors group-hover/slider:text-slate-950 sm:w-[88px]">
+          {label}
+        </span>
+        <div className="flex items-center gap-1.5 sm:order-last">
+          <span className="w-11 text-right font-mono text-xs font-bold text-slate-900 tabular-nums">
+            {value}
+            {unit}
+          </span>
+          {delta !== null && (
+            <span
+              className={`w-10 rounded-full px-1.5 py-0.5 text-center font-mono text-[10px] font-bold tabular-nums ring-1 ring-inset ${
+                delta >= 0
+                  ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/75'
+                  : 'bg-amber-50 text-[#B45309] ring-amber-200/75'
+              }`}
+            >
+              {delta >= 0 ? `+${delta}` : delta}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="relative flex h-7 flex-1 items-center sm:h-5">
         <div className="pointer-events-none h-2 w-full overflow-hidden rounded-full bg-[#E8EDF5]">
           <div
             className={`h-full rounded-full transition-all duration-75 ${
@@ -407,7 +426,7 @@ export const MetricSliderRow: React.FC<{
           className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
         />
         <span
-          className={`pointer-events-none absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-white transition-transform duration-100 group-hover/slider:scale-110 peer-focus-visible:ring-4 peer-focus-visible:ring-[#2356D8]/20 ${
+          className={`pointer-events-none absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-white transition-transform duration-100 group-hover/slider:scale-110 peer-focus-visible:ring-4 peer-focus-visible:ring-[#2356D8]/20 sm:h-4 sm:w-4 ${
             beatBench
               ? 'border-[#0F8A5F] shadow-[0_1px_5px_rgba(15,138,95,0.35)]'
               : 'border-[#2356D8] shadow-[0_1px_5px_rgba(35,86,216,0.35)]'
@@ -415,21 +434,6 @@ export const MetricSliderRow: React.FC<{
           style={{ left: `${pct}%` }}
         />
       </div>
-      <span className="w-11 text-right font-mono text-xs font-bold text-slate-900 tabular-nums">
-        {value}
-        {unit}
-      </span>
-      {delta !== null && (
-        <span
-          className={`w-10 rounded-full px-1.5 py-0.5 text-center font-mono text-[10px] font-bold tabular-nums ring-1 ring-inset ${
-            delta >= 0
-              ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/75'
-              : 'bg-amber-50 text-[#B45309] ring-amber-200/75'
-          }`}
-        >
-          {delta >= 0 ? `+${delta}` : delta}
-        </span>
-      )}
     </div>
   );
 };

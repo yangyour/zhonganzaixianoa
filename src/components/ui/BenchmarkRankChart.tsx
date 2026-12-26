@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { AvatarChip } from '@/components/ui/StripeKit';
+import { useViewport } from '@/hooks/useViewport';
 
 export interface BenchmarkRankItem {
   id: string;
@@ -52,8 +53,8 @@ const FloatingRankTooltip: React.FC<{
   decimals: number;
   warnOnExceed: boolean;
 }> = ({ tip, variant, targetThreshold, unit, thresholdLabel, decimals, warnOnExceed }) => {
-  const width = 246;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const width = Math.min(246, vw - 24);
   const left = Math.max(12, Math.min(vw - width - 12, tip.rect.left + tip.rect.width * 0.55 - width / 2));
   const placeBelow = tip.rect.top < 176;
   const top = placeBelow ? tip.rect.bottom + 8 : tip.rect.top - 8;
@@ -174,6 +175,7 @@ export const BenchmarkRankChart: React.FC<BenchmarkRankChartProps> = ({
   onItemClick,
   className = '',
 }) => {
+  const { isMobile, isTouch } = useViewport();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [tip, setTip] = useState<RankTipState | null>(null);
 
@@ -227,8 +229,8 @@ export const BenchmarkRankChart: React.FC<BenchmarkRankChartProps> = ({
       }}
     >
       {/* 极简编辑式摘要顶栏（零彩色药丸堆砌） */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-        <div className="flex items-center gap-3 tabular-nums text-slate-400">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] sm:text-[11.5px]">
+        <div className="flex items-center gap-2.5 sm:gap-3 tabular-nums text-slate-400">
           {variant === 'attainment' ? (
             <>
               <span>
@@ -317,6 +319,7 @@ export const BenchmarkRankChart: React.FC<BenchmarkRankChartProps> = ({
                 key={`${animateKey || ''}-${item.id}`}
                 onClick={() => onItemClick?.(item)}
                 onMouseEnter={(e) => {
+                  if (isTouch) return;
                   setHoveredId(item.id);
                   setTip({
                     item,
@@ -331,7 +334,7 @@ export const BenchmarkRankChart: React.FC<BenchmarkRankChartProps> = ({
                   setTip(null);
                 }}
                 className={`group relative overflow-hidden rounded-[10px] border transition-all duration-150 ${
-                  dense ? 'h-[40px]' : 'h-[46px]'
+                  dense ? 'min-h-[40px] h-[40px]' : 'min-h-[44px] h-[46px]'
                 } ${onItemClick ? 'cursor-pointer' : 'cursor-default'} ${
                   isHovered
                     ? 'border-[#C7D8FE] bg-white shadow-[0_4px_14px_rgba(35,86,216,0.08)]'
@@ -369,11 +372,11 @@ export const BenchmarkRankChart: React.FC<BenchmarkRankChartProps> = ({
                 )}
 
                 {/* 前景信息层（z-10，永远锐利清晰） */}
-                <div className="relative z-10 flex h-full items-center justify-between gap-3 px-3.5">
+                <div className="relative z-10 flex h-full items-center justify-between gap-2 px-2.5 sm:gap-3 sm:px-3.5">
                   {/* 左侧：极简等宽序号 + 头像 + 名称 */}
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
                     <span
-                      className={`w-5 shrink-0 text-center font-mono text-[11px] tabular-nums ${
+                      className={`w-4 sm:w-5 shrink-0 text-center font-mono text-[10.5px] sm:text-[11px] tabular-nums ${
                         rank === 1
                           ? 'font-bold text-[#2356D8]'
                           : rank <= 3
@@ -386,11 +389,11 @@ export const BenchmarkRankChart: React.FC<BenchmarkRankChartProps> = ({
 
                     {showAvatar && <AvatarChip name={item.name} size="sm" />}
 
-                    <div className="flex min-w-0 items-baseline gap-2">
+                    <div className="flex min-w-0 flex-1 items-baseline gap-2">
                       <span
                         title={item.name}
                         className={`truncate font-semibold transition-colors ${
-                          dense ? 'text-xs' : 'text-[13px]'
+                          dense || isMobile ? 'text-xs' : 'text-[13px]'
                         } ${
                           isHovered
                             ? 'text-[#1D46B8]'
@@ -410,12 +413,12 @@ export const BenchmarkRankChart: React.FC<BenchmarkRankChartProps> = ({
                   </div>
 
                   {/* 右侧：雕塑感主数值 + 克制达标微标 / 占比 */}
-                  <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                  <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 tabular-nums">
                     {variant === 'attainment' ? (
                       <>
                         <span
-                          className={`font-bold tracking-tight ${
-                            dense ? 'text-[13px]' : 'text-[14.5px]'
+                          className={`whitespace-nowrap font-bold tracking-tight ${
+                            dense ? 'text-[12.5px] sm:text-[13px]' : 'text-[13.5px] sm:text-[14.5px]'
                           } ${
                             warnOnExceed && item.value >= targetThreshold
                               ? 'text-[#B45309]'
@@ -450,13 +453,13 @@ export const BenchmarkRankChart: React.FC<BenchmarkRankChartProps> = ({
                     ) : (
                       <>
                         <span
-                          className={`font-bold tracking-tight ${
-                            dense ? 'text-[12.5px]' : 'text-[14px]'
+                          className={`whitespace-nowrap font-bold tracking-tight ${
+                            dense ? 'text-[12px] sm:text-[12.5px]' : 'text-[13px] sm:text-[14px]'
                           } ${isLeader ? 'text-[#1D46B8]' : 'text-slate-900'}`}
                         >
                           {formatWan(item.value)}
                         </span>
-                        <span className="w-9 text-right text-[11px] font-medium text-slate-400">
+                        <span className="min-w-[30px] sm:w-9 text-right text-[10.5px] sm:text-[11px] font-medium text-slate-400">
                           {sharePct.toFixed(0)}%
                         </span>
                       </>

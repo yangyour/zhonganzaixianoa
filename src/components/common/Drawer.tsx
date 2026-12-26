@@ -3,25 +3,32 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Lock, Maximize2, Minimize2, X } from 'lucide-react';
 import { registerOverlay } from '@/utils/overlayStack';
+import { useViewport } from '@/hooks/useViewport';
 
 export type DrawerTone = 'brand' | 'emerald' | 'amber' | 'rose' | 'cyan' | 'indigo';
 
 const HEADER_ACCENT_BAR: Record<DrawerTone, string> = {
-  brand: 'bg-[#2356D8]',
-  emerald: 'bg-[#0F8A5F]',
-  amber: 'bg-[#D97706]',
-  rose: 'bg-[#DC2626]',
-  cyan: 'bg-[#0E7490]',
-  indigo: 'bg-[#4338CA]',
+  brand: 'bg-gradient-to-b from-[#0EA5E9] via-[#2563EB] to-[#4F46E5]',
+  emerald: 'bg-gradient-to-b from-[#10B981] to-[#0D9488]',
+  amber: 'bg-gradient-to-b from-[#F59E0B] to-[#EA580C]',
+  rose: 'bg-gradient-to-b from-[#F43F5E] to-[#BE123C]',
+  cyan: 'bg-gradient-to-b from-[#06B6D4] to-[#0284C7]',
+  indigo: 'bg-gradient-to-b from-[#6366F1] to-[#7C3AED]',
 };
 
 const SECTION_ICON_CHIP: Record<DrawerTone, string> = {
-  brand: 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/75',
-  emerald: 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/75',
-  amber: 'bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200/75',
-  rose: 'bg-rose-50 text-[#BE123C] ring-1 ring-inset ring-rose-200/75',
-  cyan: 'bg-cyan-50 text-[#0E7490] ring-1 ring-inset ring-cyan-200/75',
-  indigo: 'bg-indigo-50 text-[#3730A3] ring-1 ring-inset ring-indigo-200/75',
+  brand:
+    'border border-[#B6CEFE] bg-gradient-to-br from-[#F0F7FF] to-[#DBEAFE] text-[#1D4ED8] shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(37,99,235,0.12)]',
+  emerald:
+    'border border-[#96E0C3] bg-gradient-to-br from-[#F0FDF9] to-[#D1FAE5] text-[#047857] shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(15,138,95,0.12)]',
+  amber:
+    'border border-[#FBC882] bg-gradient-to-br from-[#FFFDF5] to-[#FEF3C7] text-[#B45309] shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(217,119,6,0.12)]',
+  rose:
+    'border border-[#F9B5C4] bg-gradient-to-br from-[#FFF5F7] to-[#FFE4E6] text-[#BE123C] shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(190,18,60,0.12)]',
+  cyan:
+    'border border-[#96DFF2] bg-gradient-to-br from-[#ECFEFF] to-[#CFFAFE] text-[#0E7490] shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(14,116,144,0.12)]',
+  indigo:
+    'border border-[#D5B5FE] bg-gradient-to-br from-[#FAF5FF] to-[#EDE9FE] text-[#5B21B6] shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(109,40,217,0.12)]',
 };
 
 interface DrawerProps {
@@ -62,6 +69,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   children,
 }) => {
   const [fullscreen, setFullscreen] = useState(false);
+  const { isMobile } = useViewport();
   const overlayId = useId();
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -95,36 +103,36 @@ export const Drawer: React.FC<DrawerProps> = ({
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', stiffness: 430, damping: 40 }}
-            className={`relative z-10 flex h-full w-full flex-col border-l border-[#DCE3EE] bg-[#F7F9FC] shadow-[-16px_0_48px_rgba(15,23,42,0.14)] ${
-              fullscreen ? 'max-w-none' : widthClass
+            className={`relative z-10 flex h-full w-full flex-col bg-[#F7F9FC] shadow-[-16px_0_48px_rgba(15,23,42,0.14)] md:border-l md:border-[#DCE3EE] ${
+              fullscreen || isMobile ? 'max-w-none' : widthClass
             }`}
           >
             {/* 精工顶部标题与动作条 */}
-            <div className="relative flex shrink-0 items-center justify-between gap-4 border-b border-[#E2E8F0] bg-white/95 px-6 py-3.5 backdrop-blur-md">
+            <div className="relative flex shrink-0 items-center justify-between gap-2.5 border-b border-[#E2E8F0] bg-white/95 px-4 pb-3 pt-[calc(12px+env(safe-area-inset-top,0px))] backdrop-blur-md md:gap-4 md:px-6 md:py-3.5">
               <span
                 aria-hidden="true"
-                className={`absolute bottom-3 left-0 top-3 w-[3.5px] rounded-r-full ${HEADER_ACCENT_BAR[tone]}`}
+                className={`hidden md:block absolute bottom-3 left-0 top-3 w-[3.5px] rounded-r-full ${HEADER_ACCENT_BAR[tone]}`}
               />
-              <div className="min-w-0 flex-1 pl-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="truncate text-[16px] font-bold tracking-tight text-slate-900">
+              <div className="min-w-0 flex-1 md:pl-1">
+                <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+                  <h2 className="truncate text-[15px] font-bold tracking-tight text-slate-900 md:text-[16px]">
                     {title}
                   </h2>
                   {badge}
                 </div>
                 {subtitle && (
-                  <p className="mt-0.5 truncate text-xs text-slate-500 tabular-nums">{subtitle}</p>
+                  <p className="mt-0.5 truncate text-[11.5px] text-slate-500 tabular-nums md:text-xs">{subtitle}</p>
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1 md:gap-1.5">
                 {headerExtra}
-                {headerExtra && <span className="mx-1 h-4 w-px bg-[#E2E8F0]" aria-hidden="true" />}
-                {allowFullscreen && (
+                {headerExtra && <span className="mx-0.5 h-4 w-px bg-[#E2E8F0] md:mx-1" aria-hidden="true" />}
+                {allowFullscreen && !isMobile && (
                   <button
                     type="button"
                     onClick={() => setFullscreen((v) => !v)}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-slate-500 transition hover:border-[#E2E8F0] hover:bg-[#F3F6FA] hover:text-slate-900"
+                    className="oa-icon-key hidden md:inline-flex"
                     title={fullscreen ? '还原宽度' : '全屏展开'}
                   >
                     {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
@@ -133,8 +141,9 @@ export const Drawer: React.FC<DrawerProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-slate-500 transition hover:border-[#E2E8F0] hover:bg-[#F3F6FA] hover:text-slate-900"
+                  className="oa-close-key"
                   title="关闭 (Esc)"
+                  aria-label="关闭抽屉"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -142,11 +151,11 @@ export const Drawer: React.FC<DrawerProps> = ({
             </div>
 
             {/* 冷铂浅灰滚动主内容区 */}
-            <div className={`flex-1 overflow-y-auto px-6 py-5 ${bodyClassName}`}>{children}</div>
+            <div className={`flex-1 overflow-y-auto px-3.5 py-4 md:px-6 md:py-5 ${bodyClassName}`}>{children}</div>
 
             {/* 固定磨砂操作底栏 */}
             {footer && (
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] bg-white/95 px-6 py-3 shadow-[0_-4px_16px_rgba(15,23,42,0.03)] backdrop-blur-md">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-white/95 px-4 pb-[max(16px,env(safe-area-inset-bottom,0px))] pt-3 shadow-[0_-4px_16px_rgba(15,23,42,0.03)] backdrop-blur-md md:gap-3 md:px-6 md:py-3">
                 {footer}
               </div>
             )}
@@ -173,11 +182,11 @@ export const DrawerSection: React.FC<{
     className={`overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] ${className}`}
   >
     {(title || extra) && (
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 md:px-4">
         <div className="flex min-w-0 items-center gap-2">
           {icon && (
             <span
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${SECTION_ICON_CHIP[tone]}`}
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] ${SECTION_ICON_CHIP[tone]}`}
             >
               {icon}
             </span>
@@ -188,7 +197,7 @@ export const DrawerSection: React.FC<{
         {extra && <div className="flex shrink-0 items-center gap-2">{extra}</div>}
       </div>
     )}
-    <div className={noPadding ? '' : 'p-4'}>{children}</div>
+    <div className={noPadding ? '' : 'p-3.5 md:p-4'}>{children}</div>
   </section>
 );
 
@@ -228,11 +237,14 @@ export const DrawerStepRail: React.FC<{
 
   return (
     <div
-      className={`rounded-xl border px-4 py-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
+      className={`overflow-x-auto no-scrollbar rounded-xl border px-3 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-4 ${
         locked ? 'border-rose-200 bg-rose-50/40' : 'border-[#E2E8F0] bg-white'
       } ${className}`}
     >
-      <div className="relative">
+      <div
+        className="relative"
+        style={{ minWidth: steps.length > 5 ? `${steps.length * 60}px` : undefined }}
+      >
         {/* 背景底轨 + 动态渐变填充轨 */}
         <div
           aria-hidden="true"
@@ -273,14 +285,14 @@ export const DrawerStepRail: React.FC<{
                 } ${isViewing ? 'bg-[#EEF3FF]/80 ring-1 ring-[#C7D8FE]' : ''}`}
               >
                 <span
-                  className={`relative z-10 flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold transition-all ${
+                  className={`relative z-10 flex h-7 w-7 items-center justify-center rounded-[9px] text-[11px] font-bold transition-all ${
                     locked
-                      ? 'border-2 border-rose-300 bg-white text-[#DC2626]'
+                      ? 'border border-[#F9B5C4] bg-gradient-to-br from-[#FFF5F7] to-[#FFE4E6] text-[#BE123C] shadow-[inset_0_1px_0_#FFFFFF]'
                       : isDone
-                      ? 'bg-[#0F8A5F] text-white shadow-[0_2px_6px_rgba(15,138,95,0.28)]'
+                      ? 'border border-[#0F766E] bg-gradient-to-br from-[#10B981] to-[#0D9488] text-white shadow-[0_2px_7px_rgba(13,148,136,0.34),inset_0_1px_0_rgba(255,255,255,0.35),inset_0_-1.5px_0_rgba(6,78,59,0.28)]'
                       : isCurrent
-                      ? 'bg-[#2356D8] text-white shadow-[0_0_0_4px_rgba(35,86,216,0.16)]'
-                      : 'border-2 border-[#DCE3EE] bg-white text-slate-400 group-hover:border-[#9BB8FD]'
+                      ? 'border border-[#1D4ED8] bg-gradient-to-br from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] text-white shadow-[0_0_0_4px_rgba(37,99,235,0.16),0_3px_9px_rgba(37,99,235,0.36),inset_0_1px_0_rgba(255,255,255,0.35)]'
+                      : 'border border-[#D2DCE9] bg-gradient-to-b from-white to-[#F3F6FA] text-slate-400 shadow-[inset_0_1px_0_#FFFFFF,inset_0_-1.5px_0_rgba(15,23,42,0.05)] group-hover:border-[#93B4FD]'
                   }`}
                 >
                   {locked ? (
@@ -335,7 +347,7 @@ export const DrawerKvGrid: React.FC<{
       {items.map((it) => (
         <div
           key={it.label}
-          className={`rounded-lg border border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 ${
+          className={`rounded-[9px] border border-[#E6ECF5] bg-gradient-to-b from-[#FAFBFD] to-[#F5F8FC]/65 px-3.5 py-2.5 shadow-[inset_0_1px_0_#FFFFFF] ${
             it.span2 ? 'sm:col-span-2' : ''
           }`}
         >

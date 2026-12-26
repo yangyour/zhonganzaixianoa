@@ -2,7 +2,8 @@ import { API_MODE } from '@/services/http';
 import { getTodayStr } from '@/utils/date';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Select } from 'antd';
+import { motion } from 'framer-motion';
+import { Popover, Select } from 'antd';
 import type { EChartsOption } from 'echarts';
 import {
   Activity,
@@ -11,11 +12,11 @@ import {
   Award,
   BarChart3,
   Briefcase,
+  ChevronRight,
   ClipboardCheck,
   Filter,
   FolderKanban,
   ShieldCheck,
-  Sparkles,
   Star,
 } from 'lucide-react';
 import { KpiCard } from '@/components/common/KpiCard';
@@ -27,8 +28,9 @@ import {
   vGradient,
 } from '@/components/common/EChart';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { VendorLogo } from '@/components/common/VendorLogo';
 import { KeyProjectBadge, StarRatingChip } from '@/components/common/VisualBadges';
-import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
+import { Drawer } from '@/components/common/Drawer';
 import {
   CategoryBar,
   PipelineFunnel,
@@ -39,13 +41,15 @@ import {
 import {
   FilterToolbar,
   EmptyState,
+  MetricBand,
   PageShell,
-  ProgressBar,
+  PageSkeleton,
   SegmentedTabs,
   SurfaceCard,
 } from '@/components/ui/StripeKit';
 import { AmountCell } from '@/components/ui/TableKit';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
+import { useViewport } from '@/hooks/useViewport';
 import {
   formatSafePercent,
   safeRate,
@@ -172,11 +176,16 @@ function toCustomerRecord(item: RoleRemoteCustomerItem): CustomerRecord {
 
 const SALES_DONUT_COLORS: Record<string, string> = {
   已完成: OA_CHART_COLORS.emerald,
+  待收款: OA_CHART_COLORS.cobalt,
   待收款核销: OA_CHART_COLORS.cobalt,
   待核销收款: OA_CHART_COLORS.cobalt,
+  待开票: '#0E7490',
   待开票归档: '#0E7490',
+  待出库: OA_CHART_COLORS.amber,
   待出库交付: OA_CHART_COLORS.amber,
+  待采购: '#64748B',
   待采购处理: '#64748B',
+  待审批: '#94A3B8',
   待审批启动: '#94A3B8',
 };
 
@@ -191,6 +200,7 @@ interface RoleDashboardPageProps {
 
 export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) => {
   const navigate = useNavigate();
+  const { isMobile } = useViewport();
   const {
     user,
     visibleProjects,
@@ -198,6 +208,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
     visibleDailyReports,
     visibleMspTickets,
     visibleSalesTargets,
+    channels,
     getVisibleHubRows,
     genericData,
     isFeatureEnabled,
@@ -455,11 +466,19 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       (r) => r.workMode === '电话沟通' || r.workMode === '远程会议'
     ).length;
 
-    const targetSumWan = visibleSalesTargets
-      .filter((t) => ownerFilter === '全部可见' || t.owner === ownerFilter)
-      .reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0);
-    const doneSalesWan = scopedSalesContracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000;
-    const targetAchievePct = Math.min(100, Math.round(safeRate(doneSalesWan, targetSumWan, 0)));
+    const periodTargetRatio = period === 'quarter' ? 0.4 : period === 'month' ? 0.12 : 1;
+    const periodChannelRatio = period === 'quarter' ? 0.35 : period === 'month' ? 0.12 : 1;
+    const targetSumWan =
+      visibleSalesTargets
+        .filter((t) => ownerFilter === '全部可见' || t.owner === ownerFilter)
+        .reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0) * periodTargetRatio;
+    const channelWan =
+      channels
+        .filter((c) => ownerFilter === '全部可见' || c.owner === ownerFilter)
+        .reduce((s, c) => s + (c.actualAmount || 0), 0) * periodChannelRatio;
+    const doneSalesWan =
+      scopedSalesContracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000 + channelWan;
+    const targetAchievePct = Math.round(safeRate(doneSalesWan, targetSumWan, 0));
     const custConvPct = Math.min(100, Math.round(safeRate(activeCustWithRev, activeCustWithOpp, 0)));
     const expenseRows = genericData.lx_expense_account || [];
     const totalExpenseWan =
@@ -498,8 +517,10 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
   }, [
     genericData.lx_business_cultivate,
     genericData.lx_expense_account,
+    channels,
     isRemoteActive,
     ownerFilter,
+    period,
     remoteDashboard?.salesStats,
     scoped400,
     scopedCustomers,
@@ -748,11 +769,11 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
     }
     const items = [
       { value: bizStats.doneSales, name: '已完成', color: OA_CHART_COLORS.emerald },
-      { value: bizStats.waitPay, name: '待收款核销', color: OA_CHART_COLORS.cobalt },
-      { value: bizStats.waitInvoice, name: '待开票归档', color: '#0E7490' },
-      { value: bizStats.waitDeliver, name: '待出库交付', color: OA_CHART_COLORS.amber },
-      { value: bizStats.waitProc, name: '待采购处理', color: '#64748B' },
-      { value: bizStats.waitApprove, name: '待审批启动', color: '#94A3B8' },
+      { value: bizStats.waitPay, name: '待收款', color: OA_CHART_COLORS.cobalt },
+      { value: bizStats.waitInvoice, name: '待开票', color: '#0E7490' },
+      { value: bizStats.waitDeliver, name: '待出库', color: OA_CHART_COLORS.amber },
+      { value: bizStats.waitProc, name: '待采购', color: '#64748B' },
+      { value: bizStats.waitApprove, name: '待审批', color: '#94A3B8' },
     ].filter((d) => d.value > 0);
     return items.length > 0 ? items : [{ value: 0, name: '暂无合同', color: '#CBD5E1' }];
   }, [bizStats, isRemoteActive, remoteDashboard?.salesDonutData]);
@@ -801,7 +822,12 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       bizStats.apOverdueCnt,
       2
     );
-    const amtAxisMax = maxAmt < 1 ? Math.ceil(maxAmt * 128) / 100 : Math.ceil(maxAmt * 1.28);
+    const rawStep = maxAmt / 4;
+    const mag = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, 0.01))));
+    const norm = rawStep / mag;
+    const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+    const amtStep = Number((niceNorm * mag).toFixed(2));
+    const amtAxisMax = Number((Math.ceil((maxAmt * 1.18) / amtStep) * amtStep).toFixed(2));
     return {
       tooltip: createRichAxisTooltip({
         pointerType: 'shadow',
@@ -814,28 +840,42 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       legend: {
         top: 2,
         left: 'center',
-        itemGap: 20,
+        itemGap: isMobile ? 14 : 20,
         itemWidth: 10,
         itemHeight: 10,
-        textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted },
+        textStyle: { fontSize: isMobile ? 10.5 : 11.5, color: OA_CHART_COLORS.muted },
       },
-      grid: { left: 12, right: 16, top: 44, bottom: 14, containLabel: true },
+      grid: {
+        left: isMobile ? 4 : 12,
+        right: isMobile ? 6 : 16,
+        top: isMobile ? 38 : 44,
+        bottom: isMobile ? 10 : 14,
+        containLabel: true,
+      },
       xAxis: {
         type: 'category',
-        data: ['应收账款\n7天将到期', '应收账款\n已超期', '应付货款\n7天将到期', '应付货款\n已超期'],
+        data: isMobile
+          ? ['应收\n7天到期', '应收\n已超期', '应付\n7天到期', '应付\n已超期']
+          : ['应收账款\n7天将到期', '应收账款\n已超期', '应付货款\n7天将到期', '应付货款\n已超期'],
         axisLine: { lineStyle: { color: '#E2E8F0' } },
         axisTick: { show: false },
-        axisLabel: { fontSize: 11.5, lineHeight: 16, margin: 12, color: '#475569', interval: 0 },
+        axisLabel: {
+          fontSize: isMobile ? 10.5 : 11.5,
+          lineHeight: isMobile ? 14 : 16,
+          margin: isMobile ? 8 : 12,
+          color: '#475569',
+          interval: 0,
+        },
       },
       yAxis: [
         {
           type: 'value',
-          name: '金额(万)',
+          name: isMobile ? '万' : '金额(万)',
           min: 0,
           max: amtAxisMax,
-          splitNumber: 5,
-          nameTextStyle: { fontSize: 10.5, color: '#94A3B8', padding: [0, 0, 6, 0] },
-          axisLabel: { formatter: '{value}万', fontSize: 11, color: OA_CHART_COLORS.muted },
+          interval: amtStep,
+          nameTextStyle: { fontSize: isMobile ? 10 : 10.5, color: '#94A3B8', padding: [0, 0, 6, 0] },
+          axisLabel: { formatter: '{value}万', fontSize: isMobile ? 10 : 11, color: OA_CHART_COLORS.muted },
           splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
         },
         {
@@ -843,10 +883,10 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           name: '笔数',
           min: 0,
           max: Math.max(5, Math.ceil((maxCnt * 1.6) / 5) * 5),
-          splitNumber: 5,
+          splitNumber: isMobile ? 4 : 5,
           minInterval: 1,
-          nameTextStyle: { fontSize: 10.5, color: '#94A3B8', padding: [0, 0, 6, 0] },
-          axisLabel: { formatter: '{value}笔', fontSize: 11, color: OA_CHART_COLORS.muted },
+          nameTextStyle: { fontSize: isMobile ? 10 : 10.5, color: '#94A3B8', padding: [0, 0, 6, 0] },
+          axisLabel: { formatter: '{value}笔', fontSize: isMobile ? 10 : 11, color: OA_CHART_COLORS.muted },
           splitLine: { show: false },
         },
       ],
@@ -854,9 +894,9 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         {
           name: '未结金额',
           type: 'bar',
-          barMaxWidth: 26,
-          barGap: '46%',
-          barCategoryGap: '30%',
+          barMaxWidth: isMobile ? 20 : 26,
+          barGap: isMobile ? '32%' : '46%',
+          barCategoryGap: isMobile ? '24%' : '30%',
           emphasis: {
             focus: 'series',
             itemStyle: { shadowBlur: 12, shadowColor: 'rgba(35,86,216,0.22)' },
@@ -865,13 +905,13 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           label: {
             show: true,
             position: 'top',
-            distance: 8,
+            distance: isMobile ? 5 : 8,
             formatter: (p: { value?: unknown }) => {
               const value = Number(p.value);
               if (!value) return '';
               return value < 1 ? `¥${Number((value * 10000).toFixed(2))}` : `¥${Number(value.toFixed(2))}万`;
             },
-            fontSize: 10.5,
+            fontSize: isMobile ? 9.5 : 10.5,
             fontWeight: 700,
             color: '#1E293B',
           },
@@ -898,7 +938,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           name: '单据笔数',
           type: 'bar',
           yAxisIndex: 1,
-          barMaxWidth: 24,
+          barMaxWidth: isMobile ? 18 : 24,
           emphasis: { focus: 'series' },
           blur: { itemStyle: { opacity: 0.25 } },
           label: {
@@ -922,7 +962,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         },
       ],
     };
-  }, [bizStats]);
+  }, [bizStats, isMobile]);
 
   // 4. 售后五维满意度与 SLA / 负荷指标
   const effectiveAfterSalesCustomers = useMemo(() => {
@@ -1036,23 +1076,28 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
   if (API_MODE === 'remote' && (!isRemoteActive)) {
     return (
       <PageShell>
-        <EmptyState
-          title={failed ? '加载失败' : '加载中…'}
-          action={failed && (
-            <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
-              重试
-            </button>
-          )}
-        />
+        {failed ? (
+          <EmptyState
+            icon={<Activity className="h-5 w-5" />}
+            title="加载失败"
+            action={
+              <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
+                重试
+              </button>
+            }
+          />
+        ) : (
+          <PageSkeleton variant="dashboard" />
+        )}
       </PageShell>
     );
   }
 
   return (
     <PageShell>
-      {/* 单行口径与成员筛选栏 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* 单行口径与成员筛选栏（全端保持单行紧凑） */}
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2 sm:gap-2.5">
+        <div className="flex w-full items-center justify-between gap-2 md:w-auto md:justify-start">
           <SegmentedTabs
             layoutId={`role-board-period-${role}`}
             value={period}
@@ -1070,11 +1115,11 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             value={ownerFilter}
             options={ownerOptions}
             onChange={(val) => setOwnerFilter(val)}
-            style={{ minWidth: 132, height: 32 }}
+            style={{ minWidth: isMobile ? 104 : 132, height: 32 }}
           />
         </div>
-        <div className="flex items-center gap-2 text-xs tabular-nums text-slate-500">
-          <span className="rounded-full bg-[#F3F6FA] px-2.5 py-0.5 font-medium text-slate-600 ring-1 ring-inset ring-[#DCE3EE]">
+        <div className="hidden items-center justify-end gap-2 text-xs tabular-nums text-slate-500 md:flex">
+          <span className="rounded-full bg-[#F3F6FA] px-2.5 py-0.5 text-[11.5px] font-medium text-slate-600 ring-1 ring-inset ring-[#DCE3EE] sm:text-xs">
             {role === 'sales' ? (
               <>
                 商机 <strong className="font-semibold text-slate-900">{effectiveProjectCount}</strong> 个 ·
@@ -1101,72 +1146,106 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       </FilterToolbar>
 
       {/* ===================== 销售个人看板 ===================== */}
+      <motion.div
+        key={`${role}-${period}-${ownerFilter}`}
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+      >
       {role === 'sales' && (
         <>
-          <div className="grid grid-cols-2 gap-3.5 px-4 pt-4 md:grid-cols-3 lg:px-6 xl:grid-cols-5">
+          <MetricBand
+            cols={5}
+            className="pb-1 [&>div>div]:grid-cols-2 sm:[&>div>div]:grid-cols-6 sm:[&>div>div>*:last-child:nth-child(odd)]:!col-span-2 xl:[&>div>div]:grid-cols-5 xl:[&>div>div>*:last-child:nth-child(odd)]:!col-span-1"
+          >
             <KpiCard
               label="工作日报记录"
               value={salesStats.todayPlanCount}
               unit="条"
               subLabel={`已完成 ${salesStats.todayDoneCount} 条`}
               accent="blue"
+              className="sm:col-span-3 xl:col-span-1"
               onClick={() => navigate('/application/synergy/workReportDashboard')}
             />
-            <div
-              className="relative"
-              onMouseEnter={() => setShowOverduePop(true)}
-              onMouseLeave={() => setShowOverduePop(false)}
-            >
+            {salesStats.overdueProjectList.length > 0 && !isMobile ? (
+              <Popover
+                open={showOverduePop}
+                onOpenChange={setShowOverduePop}
+                placement="bottomLeft"
+                trigger="hover"
+                arrow={false}
+                styles={{ container: { padding: 10, borderRadius: 12 } }}
+                content={
+                  <div className="w-64">
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[#BE123C]">
+                      <span>超 15 天未跟进 Top {Math.min(5, salesStats.overdueProjectList.length)}</span>
+                    </div>
+                    <div className="space-y-1">
+                      {salesStats.overdueProjectList.slice(0, 5).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setShowOverduePop(false);
+                            setInspectProject(p);
+                          }}
+                          className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[11px] hover:bg-rose-50/70"
+                        >
+                          <span className="truncate pr-2 font-medium text-slate-800">{p.name}</span>
+                          <span className="shrink-0 rounded bg-rose-100 px-1.5 py-0.5 font-semibold tabular-nums text-[#DC2626]">
+                            滞留 {p.stagnantDays}天
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                }
+              >
+                <div className="flex h-full flex-col sm:col-span-3 xl:col-span-1">
+                  <KpiCard
+                    label="超期项目"
+                    value={salesStats.overdueProjects}
+                    unit="个"
+                    subLabel="超 15 天未推进"
+                    badge={salesStats.overdueProjects > 0 ? '需关注' : '正常'}
+                    badgeTone={salesStats.overdueProjects > 0 ? 'rose' : 'emerald'}
+                    highlight={salesStats.overdueProjects > 0}
+                    accent="rose"
+                    className="h-full flex-1"
+                    onClick={() => navigate('/application/sales/projectManage')}
+                  />
+                </div>
+              </Popover>
+            ) : (
               <KpiCard
-                label="超期未跟进项目"
+                label="超期项目"
                 value={salesStats.overdueProjects}
                 unit="个"
                 subLabel="超 15 天未推进"
-                trend={salesStats.overdueProjects > 0 ? '需关注' : '正常'}
-                trendUp={salesStats.overdueProjects === 0}
+                badge={salesStats.overdueProjects > 0 ? '需关注' : '正常'}
+                badgeTone={salesStats.overdueProjects > 0 ? 'rose' : 'emerald'}
+                highlight={salesStats.overdueProjects > 0}
                 accent="rose"
+                className="sm:col-span-3 xl:col-span-1"
                 onClick={() => navigate('/application/sales/projectManage')}
               />
-              {showOverduePop && salesStats.overdueProjectList.length > 0 && (
-                <div className="absolute left-0 top-full z-30 mt-1.5 w-72 rounded-xl border border-[#E2E8F0] bg-white p-2.5 shadow-xl">
-                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[#BE123C]">
-                    <span>超 15 天未跟进 Top {Math.min(5, salesStats.overdueProjectList.length)}</span>
-                  </div>
-                  <div className="space-y-1">
-                    {salesStats.overdueProjectList.slice(0, 5).map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          setShowOverduePop(false);
-                          setInspectProject(p);
-                        }}
-                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[11px] hover:bg-rose-50/70"
-                      >
-                        <span className="truncate pr-2 font-medium text-slate-800">{p.name}</span>
-                        <span className="shrink-0 rounded bg-rose-100 px-1.5 py-0.5 font-semibold tabular-nums text-[#DC2626]">
-                          滞留 {p.stagnantDays}天
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+            )}
             <KpiCard
-              label="超期未跟进客户"
+              label="超期客户"
               value={salesStats.overdueCustomers}
               unit="家"
               subLabel="超 15 天未拜访"
               accent="amber"
+              className="sm:col-span-2 xl:col-span-1"
               onClick={() => navigate('/application/basics/CustomerOperationManage')}
             />
             <KpiCard
               label="培训学习记录"
               value={salesStats.trainingCount}
               unit="场"
-              subLabel="业务培训"
+              subLabel="累计参训"
               accent="emerald"
+              className="sm:col-span-2 xl:col-span-1"
               onClick={() =>
                 navigate('/application/synergy/application-list/lx_business_cultivate')
               }
@@ -1175,30 +1254,37 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               label="待处理 / 超时工单"
               value={`${salesStats.openTicketCount} / ${salesStats.overdueTicketCount}`}
               unit="单"
-              accent="violet"
+              badge={salesStats.overdueTicketCount > 0 ? '待催办' : undefined}
+              badgeTone="rose"
+              subLabel={salesStats.overdueTicketCount > 0 ? `超时 ${salesStats.overdueTicketCount} 单待催办` : '无超时工单'}
+              accent={salesStats.overdueTicketCount > 0 ? 'rose' : 'blue'}
+              className="col-span-2 sm:!col-span-2 xl:!col-span-1"
               onClick={() => navigate('/application/consign/serviceManagementOverview')}
             />
-          </div>
+          </MetricBand>
 
-          <div className="space-y-4 p-4 pt-4 lg:p-6 lg:pt-4">
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="space-y-3.5 px-3.5 pb-5 pt-3 sm:space-y-4 sm:p-4 sm:pt-4 lg:p-6 lg:pt-4">
+            <div className="grid grid-cols-1 gap-3.5 sm:gap-4 xl:grid-cols-12">
               <SurfaceCard
                 title="销售管道漏斗"
                 icon={<Filter className="h-3.5 w-3.5" />}
                 tone="brand"
+                noPadding
                 extra={
                   <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#0F8A5F] ring-1 ring-emerald-200">
-                    加权预测 ¥{weightedForecastWan.toFixed(1)}万
+                    加权预测 ¥{weightedForecastWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
                   </span>
                 }
-                className="lg:col-span-5"
+                className="xl:col-span-5"
               >
-                <PipelineFunnel
-                  stages={funnelMetrics}
-                  onSelect={(stage) =>
-                    navigate(`/application/sales/projectManage?stage=${encodeURIComponent(stage)}`)
-                  }
-                />
+                <div className="p-3.5 sm:p-5">
+                  <PipelineFunnel
+                    stages={funnelMetrics}
+                    onSelect={(stage) =>
+                      navigate(`/application/sales/projectManage?stage=${encodeURIComponent(stage)}`)
+                    }
+                  />
+                </div>
               </SurfaceCard>
 
               <SurfaceCard
@@ -1210,16 +1296,66 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   <button
                     type="button"
                     onClick={() => navigate('/application/sales/projectManage')}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#2356D8] hover:underline"
+                    className="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-[#2356D8] hover:underline"
                   >
                     项目管理
                     <ArrowRight className="h-3 w-3" />
                   </button>
                 }
                 noPadding
-                className="lg:col-span-7"
+                className="xl:col-span-7"
               >
-                <div className="overflow-x-auto">
+                {/* 手机端（<768px）精工项目商业卡片流 */}
+                <div className="divide-y divide-[#EDF2F7] md:hidden">
+                  {salesStats.keyFollowingProjects.length === 0 ? (
+                    <div className="px-4 py-10 text-center text-xs text-slate-400">
+                      当前筛选条件下暂无跟进中重点项目
+                    </div>
+                  ) : (
+                    salesStats.keyFollowingProjects.slice(0, 6).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setInspectProject(p)}
+                        className="group block w-full px-3.5 py-3 text-left transition active:bg-[#F5F8FF]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            {p.isKeyProject && (
+                              <KeyProjectBadge
+                                compact
+                                iron={p.operationMode === 'ironTriangle'}
+                              />
+                            )}
+                            <span className="line-clamp-1 text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                              {p.name}
+                            </span>
+                          </div>
+                          <span className="shrink-0">
+                            <StatusBadge value={p.winStatus} />
+                          </span>
+                        </div>
+                        <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge value={p.stage} />
+                            <StatusBadge value={p.riskType} />
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <AmountCell
+                              value={Number((p.expectedAmount / 10000).toFixed(1))}
+                              unit="万"
+                              decimals={1}
+                            />
+                            <ChevronRight className="h-3.5 w-3.5 text-slate-300" />
+                          </div>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+
+                {/* 平板与桌面端（>=768px）表格 */}
+                <div className="hidden overflow-x-auto md:block">
                   <table className="oa-table w-full text-xs">
                     <thead>
                       <tr>
@@ -1245,7 +1381,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                             className="oa-row group cursor-pointer"
                           >
                             <td
-                              className="min-w-[220px] max-w-[340px] truncate pl-4 pr-2 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                              className="min-w-[160px] max-w-[340px] truncate pl-4 pr-2 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8] lg:min-w-[220px]"
                               title={p.name}
                             >
                               <div className="flex items-center gap-1.5">
@@ -1284,101 +1420,108 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             </div>
 
             {/* 三环达成率 + 跟进方式占比 + 业务行为统计 */}
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="grid grid-cols-1 gap-3.5 sm:gap-4 xl:grid-cols-12">
               <SurfaceCard
                 title="个人达成率与费比"
                 icon={<Award className="h-3.5 w-3.5" />}
                 tone="brand"
-                className="lg:col-span-5"
+                noPadding
+                className="xl:col-span-5"
               >
-                <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] text-center">
-                  <div className="flex flex-col items-center py-1">
-                    <RingGauge
-                      value={salesStats.targetAchievePct}
-                      size={76}
-                      strokeWidth={6.5}
-                      color="#2356D8"
-                      subLabel="目标达成"
-                    />
-                    <div className="mt-1.5 text-[11px] font-semibold text-slate-700">业绩目标率</div>
+                <div className="p-3.5 sm:p-5">
+                  <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] text-center">
+                    <div className="flex flex-col items-center px-1 py-1">
+                      <RingGauge
+                        value={Math.min(100, salesStats.targetAchievePct)}
+                        size={isMobile ? 68 : 76}
+                        strokeWidth={6}
+                        color={salesStats.targetAchievePct >= 100 ? '#0F8A5F' : '#2356D8'}
+                        label={`${salesStats.targetAchievePct}%`}
+                        subLabel="目标达成"
+                      />
+                      <div className="mt-1.5 text-[10.5px] font-semibold text-slate-700 sm:text-[11px]">
+                        业绩目标率
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-center px-1 py-1">
+                      <RingGauge
+                        value={salesStats.custConvPct}
+                        size={isMobile ? 68 : 76}
+                        strokeWidth={6}
+                        color="#0F8A5F"
+                        subLabel={`${salesStats.activeCustWithRev}/${Math.max(salesStats.activeCustWithOpp, salesStats.activeCustWithRev)}家`}
+                      />
+                      <div className="mt-1.5 text-[10.5px] font-semibold text-slate-700 sm:text-[11px]">
+                        客户转化率
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-center px-1 py-1">
+                      <RingGauge
+                        value={Math.min(100, salesStats.expenseRatioPct)}
+                        size={isMobile ? 68 : 76}
+                        strokeWidth={6}
+                        color={salesStats.expenseRatioPct > 10 ? '#DC2626' : '#D97706'}
+                        label={formatSafePercent(salesStats.expenseRatioPct, 1)}
+                        subLabel={`¥${salesStats.totalExpenseWan}万`}
+                      />
+                      <div className="mt-1.5 text-[10.5px] font-semibold text-slate-700 sm:text-[11px]">
+                        报销费比
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex flex-col items-center py-1">
-                    <RingGauge
-                      value={salesStats.custConvPct}
-                      size={76}
-                      strokeWidth={6.5}
-                      color="#0F8A5F"
-                      subLabel={`${salesStats.activeCustWithRev}/${Math.max(salesStats.activeCustWithOpp, salesStats.activeCustWithRev)}家`}
+                  <div className="mt-4 border-t border-[#EDF2F7] pt-3">
+                    <div className="mb-1.5 text-xs font-semibold text-slate-700">跟进方式占比</div>
+                    <CategoryBar
+                      height={10}
+                      segments={[
+                        {
+                          label: '主导项目',
+                          value: salesStats.leadModePct,
+                          displayValue: `${salesStats.leadModePct}%`,
+                          color: '#2356D8',
+                        },
+                        {
+                          label: '选型报价',
+                          value: salesStats.quoteModePct,
+                          displayValue: `${salesStats.quoteModePct}%`,
+                          color: '#0F8A5F',
+                        },
+                        {
+                          label: '配合跟进',
+                          value: salesStats.coopModePct,
+                          displayValue: `${salesStats.coopModePct}%`,
+                          color: '#D97706',
+                        },
+                      ]}
                     />
-                    <div className="mt-1.5 text-[11px] font-semibold text-slate-700">客户转化率</div>
                   </div>
-                  <div className="flex flex-col items-center py-1">
-                    <RingGauge
-                      value={Math.min(100, salesStats.expenseRatioPct)}
-                      size={76}
-                      strokeWidth={6.5}
-                      color={salesStats.expenseRatioPct > 10 ? '#DC2626' : '#D97706'}
-                      label={formatSafePercent(salesStats.expenseRatioPct, 1)}
-                      subLabel={`¥${salesStats.totalExpenseWan}万`}
-                    />
-                    <div className="mt-1.5 text-[11px] font-semibold text-slate-700">报销费比</div>
-                  </div>
-                </div>
-                <div className="mt-4 border-t border-[#EDF2F7] pt-3">
-                  <div className="mb-1.5 text-xs font-semibold text-slate-700">跟进方式占比</div>
-                  <CategoryBar
-                    height={10}
-                    segments={[
-                      {
-                        label: '主导项目',
-                        value: salesStats.leadModePct,
-                        displayValue: `${salesStats.leadModePct}%`,
-                        color: '#2356D8',
-                      },
-                      {
-                        label: '选型报价',
-                        value: salesStats.quoteModePct,
-                        displayValue: `${salesStats.quoteModePct}%`,
-                        color: '#0F8A5F',
-                      },
-                      {
-                        label: '配合跟进',
-                        value: salesStats.coopModePct,
-                        displayValue: `${salesStats.coopModePct}%`,
-                        color: '#D97706',
-                      },
-                    ]}
-                  />
                 </div>
               </SurfaceCard>
 
-              <div className="grid grid-cols-2 gap-3.5 lg:col-span-7">
+              <div className="grid grid-cols-2 gap-3 sm:gap-3.5 xl:col-span-7">
                 <KpiCard
                   label="远程 / 电话沟通"
                   value={salesStats.remoteCalls}
                   unit="次"
-                  subLabel="日报统计"
                   accent="blue"
                 />
                 <KpiCard
                   label="现场上门拜访"
                   value={salesStats.onsiteVisits}
                   unit="次"
-                  subLabel="外勤拜访"
                   accent="emerald"
                 />
                 <KpiCard
                   label="在途商机项目"
                   value={effectiveProjectCount}
                   unit="个"
-                  subLabel={`有商机客户 ${salesStats.activeCustWithOpp} 家`}
-                  accent="violet"
+                  subLabel={`覆盖 ${salesStats.activeCustWithOpp} 家客户`}
+                  accent="cyan"
                 />
                 <KpiCard
-                  label="商机总金额"
+                  label="在途商机总额"
                   value={`¥${salesStats.newProjWan.toLocaleString('zh-CN')}`}
                   unit="万"
-                  subLabel="在途商机总额"
                   accent="amber"
                 />
               </div>
@@ -1390,136 +1533,151 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       {/* ===================== 售前个人看板 ===================== */}
       {role === 'presales' && (
         <>
-          <div className="grid grid-cols-2 gap-3.5 px-4 pt-4 lg:grid-cols-4 lg:px-6">
+          <MetricBand
+            cols={4}
+            className="pb-1 [&>div>div]:grid-cols-2 xl:[&>div>div]:grid-cols-4"
+          >
             <KpiCard
               label="支撑项目总数"
               value={preSalesStats.totalCount}
               unit="个"
-              subLabel={`商机总额 ¥${preSalesStats.totalAmtWan}万`}
+              subLabel={`商机总额 ¥${preSalesStats.totalAmtWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万`}
               accent="blue"
               onClick={() => navigate('/application/sales/projectManage')}
             />
             <KpiCard
               label="参与项目赢单额"
-              value={`¥${preSalesStats.signedAmtWan.toLocaleString('zh-CN')}`}
+              value={`¥${preSalesStats.signedAmtWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`}
               unit="万"
-              trend={`赢单率 ${formatSafePercent(preSalesStats.winAmtRate, 1)}`}
+              subLabel={`赢单率 ${formatSafePercent(preSalesStats.winAmtRate, 1)}`}
               accent="emerald"
             />
             <KpiCard
               label="技术认可达成率"
               value={formatSafePercent(preSalesStats.techOkRate, 1)}
               subLabel={`已达成 ${preSalesStats.techOkCount} / ${preSalesStats.totalCount} 项`}
-              accent="violet"
+              accent="cyan"
             />
             <KpiCard
-              label="方案输出 / 培训赋能"
-              value={`${preSalesStats.proposalCount} / ${preSalesStats.trainingCount}`}
-              unit="份/场"
-              subLabel="方案与赋能"
+              label="方案输出"
+              value={preSalesStats.proposalCount}
+              unit="份"
+              subLabel={`赋能培训 ${preSalesStats.trainingCount} 场`}
               accent="amber"
             />
-          </div>
+          </MetricBand>
 
-          <div className="space-y-4 p-4 pt-4 lg:p-6 lg:pt-4">
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="space-y-3.5 px-3.5 pb-5 pt-3 sm:space-y-4 sm:p-4 sm:pt-4 lg:p-6 lg:pt-4">
+            <div className="grid grid-cols-1 gap-3.5 sm:gap-4 xl:grid-cols-12">
               <SurfaceCard
                 title="售前价值与响应耗时"
                 icon={<Award className="h-3.5 w-3.5" />}
                 tone="brand"
-                className="lg:col-span-5"
+                noPadding
+                className="xl:col-span-5"
               >
-                <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] py-1 text-center">
-                  <div className="flex flex-col items-center py-1">
-                    <RingGauge
-                      value={preSalesStats.winAmtRate}
-                      size={78}
-                      strokeWidth={7}
-                      color="#2356D8"
-                      subLabel="金额比"
+                <div className="p-3.5 sm:p-5">
+                  <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] py-1 text-center">
+                    <div className="flex flex-col items-center px-1 py-1">
+                      <RingGauge
+                        value={preSalesStats.winAmtRate}
+                        size={isMobile ? 68 : 78}
+                        strokeWidth={6.5}
+                        color="#2356D8"
+                        subLabel="金额比"
+                      />
+                      <div className="mt-2 text-[11px] font-semibold text-slate-800 sm:text-xs">
+                        赢单金额率
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-center px-1 py-1">
+                      <RingGauge
+                        value={preSalesStats.winCountRate}
+                        size={isMobile ? 68 : 78}
+                        strokeWidth={6.5}
+                        color="#0F8A5F"
+                        subLabel="数量比"
+                      />
+                      <div className="mt-2 text-[11px] font-semibold text-slate-800 sm:text-xs">
+                        赢单项目率
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-center px-1 py-1">
+                      <RingGauge
+                        value={preSalesStats.techOkRate}
+                        size={isMobile ? 68 : 78}
+                        strokeWidth={6.5}
+                        color="#4338CA"
+                        subLabel={`${preSalesStats.techOkCount}/${preSalesStats.totalCount}`}
+                      />
+                      <div className="mt-2 text-[11px] font-semibold text-slate-800 sm:text-xs">
+                        技术认可率
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-4 border-t border-[#EDF2F7] pt-3.5">
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-xs">
+                      <span className="font-semibold text-slate-700">项目响应达标追踪</span>
+                      <span className="text-[11px] font-semibold tabular-nums text-[#0F8A5F] sm:text-xs">
+                        {preSalesStats.slaPassCount}/{preSalesStats.trackerTotal} 项 ·{' '}
+                        {formatSafePercent(preSalesStats.slaPassRate, 1)} 5天内响应
+                      </span>
+                    </div>
+                    <TrackerStrip items={presalesSlaTrackerItems} height={20} className="mb-3.5" />
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-xs">
+                      <span className="font-semibold text-slate-700">单项目耗时分布</span>
+                      <span className="tabular-nums text-[11px] text-slate-400">
+                        &lt;3天 {preSalesStats.lt3Cnt} · 3-5天 {preSalesStats.d3to5Cnt} · &gt;5天{' '}
+                        {preSalesStats.gt5Cnt}
+                      </span>
+                    </div>
+                    <CategoryBar
+                      height={9}
+                      segments={[
+                        {
+                          label: '<3天',
+                          value: preSalesStats.lt3Pct,
+                          displayValue: `${preSalesStats.lt3Pct}%`,
+                          color: '#0F8A5F',
+                        },
+                        {
+                          label: '3-5天',
+                          value: preSalesStats.d3to5Pct,
+                          displayValue: `${preSalesStats.d3to5Pct}%`,
+                          color: '#2356D8',
+                        },
+                        {
+                          label: '>5天',
+                          value: preSalesStats.gt5Pct,
+                          displayValue: `${preSalesStats.gt5Pct}%`,
+                          color: '#D97706',
+                        },
+                      ]}
                     />
-                    <div className="mt-2 text-xs font-semibold text-slate-800">赢单金额率</div>
                   </div>
-                  <div className="flex flex-col items-center py-1">
-                    <RingGauge
-                      value={preSalesStats.winCountRate}
-                      size={78}
-                      strokeWidth={7}
-                      color="#0F8A5F"
-                      subLabel="数量比"
-                    />
-                    <div className="mt-2 text-xs font-semibold text-slate-800">赢单项目率</div>
-                  </div>
-                  <div className="flex flex-col items-center py-1">
-                    <RingGauge
-                      value={preSalesStats.techOkRate}
-                      size={78}
-                      strokeWidth={7}
-                      color="#4338CA"
-                      subLabel={`${preSalesStats.techOkCount}/${preSalesStats.totalCount}`}
-                    />
-                    <div className="mt-2 text-xs font-semibold text-slate-800">技术认可率</div>
-                  </div>
-                </div>
-                <div className="mt-4 border-t border-[#EDF2F7] pt-3.5">
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-700">项目响应达标追踪</span>
-                    <span className="font-semibold tabular-nums text-[#0F8A5F]">
-                      {preSalesStats.slaPassCount}/{preSalesStats.trackerTotal} 项 ·{' '}
-                      {formatSafePercent(preSalesStats.slaPassRate, 1)} 5天内响应
-                    </span>
-                  </div>
-                  <TrackerStrip items={presalesSlaTrackerItems} height={20} className="mb-3.5" />
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-700">单项目耗时分布</span>
-                    <span className="tabular-nums text-[11px] text-slate-400">
-                      &lt;3天 {preSalesStats.lt3Cnt} · 3-5天 {preSalesStats.d3to5Cnt} · &gt;5天{' '}
-                      {preSalesStats.gt5Cnt}
-                    </span>
-                  </div>
-                  <CategoryBar
-                    height={9}
-                    segments={[
-                      {
-                        label: '<3天',
-                        value: preSalesStats.lt3Pct,
-                        displayValue: `${preSalesStats.lt3Pct}%`,
-                        color: '#0F8A5F',
-                      },
-                      {
-                        label: '3-5天',
-                        value: preSalesStats.d3to5Pct,
-                        displayValue: `${preSalesStats.d3to5Pct}%`,
-                        color: '#2356D8',
-                      },
-                      {
-                        label: '>5天',
-                        value: preSalesStats.gt5Pct,
-                        displayValue: `${preSalesStats.gt5Pct}%`,
-                        color: '#D97706',
-                      },
-                    ]}
-                  />
                 </div>
               </SurfaceCard>
 
               <SurfaceCard
                 title="支撑项目漏斗"
                 icon={<Filter className="h-3.5 w-3.5" />}
-                tone="violet"
+                tone="brand"
+                noPadding
                 extra={
                   <span className="rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#1D46B8]">
-                    加权 ¥{weightedForecastWan.toFixed(1)}万
+                    加权 ¥{weightedForecastWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
                   </span>
                 }
-                className="lg:col-span-7"
+                className="xl:col-span-7"
               >
-                <PipelineFunnel
-                  stages={funnelMetrics}
-                  onSelect={(stage) =>
-                    navigate(`/application/sales/projectManage?stage=${encodeURIComponent(stage)}`)
-                  }
-                />
+                <div className="p-3.5 sm:p-5">
+                  <PipelineFunnel
+                    stages={funnelMetrics}
+                    onSelect={(stage) =>
+                      navigate(`/application/sales/projectManage?stage=${encodeURIComponent(stage)}`)
+                    }
+                  />
+                </div>
               </SurfaceCard>
             </div>
 
@@ -1530,7 +1688,82 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               badge={`${preSalesStats.following.length} 项`}
               noPadding
             >
-              <div className="overflow-x-auto">
+              {/* 手机端（<768px）支撑项目商业卡片流 */}
+              <div className="divide-y divide-[#EDF2F7] md:hidden">
+                {preSalesStats.following.length === 0 ? (
+                  <div className="px-4 py-10 text-center text-xs text-slate-400">
+                    当前筛选条件下暂无跟进中支撑项目
+                  </div>
+                ) : (
+                  preSalesStats.following.slice(0, 8).map((p) => {
+                    const stay = p.stageStayDays ?? 3;
+                    const stayCls =
+                      stay < 3
+                        ? 'bg-emerald-50 text-[#0F8A5F]'
+                        : stay <= 5
+                        ? 'bg-[#EEF3FF] text-[#1D46B8]'
+                        : 'bg-amber-50 text-[#B45309]';
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setInspectProject(p)}
+                        className="group block w-full px-3.5 py-3 text-left transition active:bg-[#F5F8FF]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="line-clamp-2 min-w-0 flex-1 text-[13.5px] font-semibold leading-snug text-slate-900 group-hover:text-[#2356D8]">
+                            {p.name}
+                          </span>
+                          <span className="shrink-0">
+                            <VendorLogo brand={p.brand} variant="pill" size="xs" />
+                          </span>
+                        </div>
+                        <div className="mt-2 grid grid-cols-3 gap-2 border-t border-[#F1F5F9] pt-2 text-[11px]">
+                          <div className="min-w-0">
+                            <div className="text-[10px] text-slate-400">阶段</div>
+                            <div className="mt-0.5 truncate font-semibold text-slate-700">{p.stage}</div>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[10px] text-slate-400">阶段耗时</div>
+                            <div className="mt-0.5">
+                              <span className={`inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${stayCls}`}>
+                                {stay} 天
+                              </span>
+                            </div>
+                          </div>
+                          <div className="min-w-0 text-right">
+                            <div className="text-[10px] text-slate-400">预签额</div>
+                            <div className="mt-0.5">
+                              <AmountCell
+                                value={Number((p.expectedAmount / 10000).toFixed(1))}
+                                unit="万"
+                                decimals={1}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                        <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                              p.techApproved
+                                ? 'bg-emerald-50 text-[#0F8A5F]'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            技术{p.techApproved ? '已认可' : '推进中'}
+                          </span>
+                          <span className="truncate text-slate-500">
+                            方案：{p.hasProposalFile ? p.proposalFileName || '已归档' : '待传'}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* 平板与桌面端（>=768px）优先级列分层表格 */}
+              <div className="hidden overflow-x-auto md:block">
                 <table className="oa-table w-full text-xs">
                   <thead>
                     <tr>
@@ -1539,7 +1772,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                       <th className="whitespace-nowrap px-2 py-2.5">阶段</th>
                       <th className="whitespace-nowrap px-2 py-2.5">阶段耗时</th>
                       <th className="whitespace-nowrap px-2 py-2.5">技术认可</th>
-                      <th className="whitespace-nowrap px-2 py-2.5">方案</th>
+                      <th className="hidden whitespace-nowrap px-2 py-2.5 lg:table-cell">方案</th>
                       <th className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">预签额</th>
                     </tr>
                   </thead>
@@ -1566,13 +1799,13 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                           className="oa-row group cursor-pointer"
                         >
                           <td
-                            className="min-w-[240px] max-w-[360px] truncate pl-4 pr-2 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                            className="min-w-[160px] max-w-[360px] truncate pl-4 pr-2 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8] lg:min-w-[240px]"
                             title={p.name}
                           >
                             {p.name}
                           </td>
                           <td className="whitespace-nowrap px-2 py-2.5">
-                            <StatusBadge value={p.brand} />
+                            <VendorLogo brand={p.brand} variant="pill" size="xs" />
                           </td>
                           <td className="whitespace-nowrap px-2 py-2.5">
                             <StatusBadge value={p.stage} />
@@ -1595,7 +1828,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                               {p.techApproved ? '已认可' : '推进中'}
                             </span>
                           </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-[11px] text-slate-600">
+                          <td className="hidden whitespace-nowrap px-2 py-2.5 text-[11px] text-slate-600 lg:table-cell">
                             {p.hasProposalFile ? p.proposalFileName || '已归档' : '待传'}
                           </td>
                           <td className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">
@@ -1620,20 +1853,26 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       {/* ===================== 售后个人看板 ===================== */}
       {role === 'aftersales' && (
         <>
-          <div className="grid grid-cols-2 gap-3.5 px-4 pt-4 md:grid-cols-5 lg:px-6">
+          <MetricBand
+            cols={5}
+            className="pb-1 [&>div>div]:grid-cols-2 sm:[&>div>div]:grid-cols-6 sm:[&>div>div>*:last-child:nth-child(odd)]:!col-span-2 xl:[&>div>div]:grid-cols-5 xl:[&>div>div>*:last-child:nth-child(odd)]:!col-span-1"
+          >
             <KpiCard
               label="在手交付项目"
               value={afterSalesStats.activeDeliveries}
               unit="个"
               subLabel={`已完成 ${afterSalesStats.doneDeliveries} 个`}
               accent="blue"
+              className="sm:col-span-3 xl:col-span-1"
               onClick={() => navigate('/application/consign/projectDeliveryOverview')}
             />
             <KpiCard
               label="待处理 400 工单"
               value={afterSalesStats.active400}
               unit="单"
+              subLabel={afterSalesStats.active400 > 0 ? '待跟进闭环' : '已全部清空'}
               accent="rose"
+              className="sm:col-span-3 xl:col-span-1"
               onClick={() => navigate('/application/consign/serviceManagementOverview')}
             />
             <KpiCard
@@ -1641,7 +1880,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               value={afterSalesStats.activeMsp}
               unit="单"
               subLabel={`累计 ${afterSalesStats.mspTotal} 单`}
-              accent="violet"
+              accent="cyan"
+              className="sm:col-span-2 xl:col-span-1"
               onClick={() => navigate('/application/consign/serviceManagementOverview')}
             />
             <KpiCard
@@ -1649,41 +1889,22 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               value={formatSafePercent(afterSalesStats.slaRate, 1)}
               subLabel={`本月现场/驻场 ${afterSalesStats.onsiteLoadCount} 次`}
               accent="amber"
+              className="sm:col-span-2 xl:col-span-1"
               onClick={() => navigate('/application/consign/serviceManagementOverview')}
             />
-            {hasAfterSalesScore ? (
-              <KpiCard
-                label="五维满意度"
-                value={avgAfterSalesScore}
-                unit="/ 5.0"
-                trend="交付评价"
-                accent="emerald"
-              />
-            ) : (
-              <div className="relative overflow-hidden rounded-xl border border-[#E2E8F0] bg-white py-3.5 pl-4 pr-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-                <span
-                  className="absolute bottom-3 left-0 top-3 w-[3px] rounded-r-full bg-slate-300"
-                  aria-hidden="true"
-                />
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-xs font-medium text-slate-500">五维满意度</span>
-                  <span className="inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-semibold text-slate-500 ring-1 ring-inset ring-slate-200/80">
-                    待评价
-                  </span>
-                </div>
-                <div className="mt-2 flex items-end justify-between gap-2">
-                  <div className="flex min-w-0 items-baseline gap-1.5">
-                    <span className="truncate whitespace-nowrap tabular-nums text-[22px] font-bold leading-none tracking-tight text-slate-900 xl:text-[24px]">
-                      {avgAfterSalesScore}
-                    </span>
-                    <span className="shrink-0 text-xs font-medium text-slate-400">/ 5.0</span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
+            <KpiCard
+              label="客户满意度"
+              value={avgAfterSalesScore}
+              unit="/ 5.0"
+              badge={hasAfterSalesScore ? '交付评价' : '待评价'}
+              badgeTone={hasAfterSalesScore ? 'emerald' : 'slate'}
+              subLabel={hasAfterSalesScore ? '五维综合评分' : '暂无交付评价'}
+              accent={hasAfterSalesScore ? 'emerald' : 'slate'}
+              className="col-span-2 sm:!col-span-2 xl:!col-span-1"
+            />
+          </MetricBand>
 
-          <div className="grid grid-cols-1 gap-4 p-4 pt-4 lg:grid-cols-12 lg:p-6 lg:pt-4">
+          <div className="grid grid-cols-1 gap-3.5 px-3.5 pb-5 pt-3 sm:gap-4 sm:p-4 sm:pt-4 lg:p-6 lg:pt-4 xl:grid-cols-12">
             <SurfaceCard
               title="待巡检与回访客户"
               icon={<ClipboardCheck className="h-3.5 w-3.5" />}
@@ -1697,17 +1918,68 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 </span>
               }
               noPadding
-              className="lg:col-span-7"
+              className="xl:col-span-7"
             >
-              <div className="overflow-x-auto">
-                <table className="oa-table min-w-[540px] text-xs">
+              {/* 手机端（<768px）待巡检客户商业卡片流 */}
+              <div className="divide-y divide-[#EDF2F7] md:hidden">
+                {effectiveAfterSalesCustomers.length === 0 ? (
+                  <div className="px-4 py-10 text-center text-xs text-slate-400">
+                    当前筛选条件下暂无待巡检与回访客户
+                  </div>
+                ) : (
+                  effectiveAfterSalesCustomers.slice(0, 6).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setInspectCustomer(c)}
+                      className="group block w-full px-3.5 py-3 text-left transition active:bg-[#F5F8FF]"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="line-clamp-1 text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                          {c.name}
+                        </span>
+                        <span className="shrink-0">
+                          <StatusBadge value={c.tier} />
+                        </span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-2">
+                          {c.isMspClient ? (
+                            <span className="rounded-full bg-cyan-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0E7490] ring-1 ring-cyan-200">
+                              已上 MSP
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">未开通 MSP</span>
+                          )}
+                          <span className="tabular-nums text-slate-500">拜访 {c.lastVisitAt}</span>
+                        </div>
+                        <span className="inline-flex shrink-0 items-center gap-1 font-semibold tabular-nums text-amber-600">
+                          {c.satisfaction > 0 ? (
+                            <span className="inline-flex items-center gap-0.5">
+                              <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                              {c.satisfaction.toFixed(1)}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">暂无评价</span>
+                          )}
+                          <ChevronRight className="h-3.5 w-3.5 text-slate-300" />
+                        </span>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+
+              {/* 平板与桌面端（>=768px）表格 */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="oa-table w-full text-xs">
                   <thead>
                     <tr>
                       <th className="px-4 py-2.5">客户名称</th>
-                      <th className="px-3 py-2.5">等级</th>
-                      <th className="px-3 py-2.5">MSP 托管</th>
-                      <th className="px-3 py-2.5">最近拜访</th>
-                      <th className="px-4 py-2.5 text-right">满意度</th>
+                      <th className="whitespace-nowrap px-3 py-2.5">等级</th>
+                      <th className="whitespace-nowrap px-3 py-2.5">MSP 托管</th>
+                      <th className="whitespace-nowrap px-3 py-2.5">最近拜访</th>
+                      <th className="whitespace-nowrap px-4 py-2.5 text-right">满意度</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1762,42 +2034,49 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               title="五维服务满意度"
               icon={<ShieldCheck className="h-3.5 w-3.5" />}
               tone={hasAfterSalesRadarData ? 'emerald' : 'slate'}
-              className="lg:col-span-5"
+              noPadding
+              className="xl:col-span-5"
             >
-              {hasAfterSalesRadarData ? (
-                <>
-                  <ScoreRadar items={afterSalesScores} benchmark={4.5} />
-                  <div className="mt-2.5 grid grid-cols-5 divide-x divide-[#EDF2F7] border-t border-[#EDF2F7] pt-2.5 text-center">
-                    {afterSalesScores.map((s) => (
-                      <div key={s.label} className="px-1 py-1">
-                        <div className="text-[10.5px] text-slate-400">{s.label}</div>
-                        <div className="mt-0.5 text-xs font-bold tabular-nums text-[#2356D8]">
-                          {s.score.toFixed(2)}
+              <div className="p-3.5 sm:p-5">
+                {hasAfterSalesRadarData ? (
+                  <>
+                    <ScoreRadar items={afterSalesScores} benchmark={4.5} />
+                    <div className="mt-2.5 grid grid-cols-5 divide-x divide-[#EDF2F7] border-t border-[#EDF2F7] pt-2.5 text-center">
+                      {afterSalesScores.map((s) => (
+                        <div key={s.label} className="px-0.5 py-1 sm:px-1">
+                          <div className="truncate text-[10px] text-slate-400 sm:text-[10.5px]">
+                            {s.label}
+                          </div>
+                          <div className="mt-0.5 text-xs font-bold tabular-nums text-[#2356D8]">
+                            {s.score.toFixed(2)}
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <div className="flex flex-col items-center justify-center pt-10 text-center">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F3F6FA] text-slate-400 ring-1 ring-inset ring-[#E2E8F0]">
-                    <ShieldCheck className="h-5 w-5" />
-                  </div>
-                  <div className="mt-3 text-xs font-semibold text-slate-600">
-                    暂无已回收交付评价
-                  </div>
-                  <div className="mt-10 grid w-full grid-cols-5 divide-x divide-[#EDF2F7] border-t border-[#EDF2F7] pt-2.5 text-center">
-                    {afterSalesScores.map((s) => (
-                      <div key={s.label} className="px-1 py-1">
-                        <div className="text-[10.5px] text-slate-400">{s.label}</div>
-                        <div className="mt-0.5 text-xs font-semibold tabular-nums text-slate-300">
-                          —
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex flex-col items-center justify-center pt-10 text-center">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F3F6FA] text-slate-400 ring-1 ring-inset ring-[#E2E8F0]">
+                      <ShieldCheck className="h-5 w-5" />
+                    </div>
+                    <div className="mt-3 text-xs font-semibold text-slate-600">
+                      暂无已回收交付评价
+                    </div>
+                    <div className="mt-10 grid w-full grid-cols-5 divide-x divide-[#EDF2F7] border-t border-[#EDF2F7] pt-2.5 text-center">
+                      {afterSalesScores.map((s) => (
+                        <div key={s.label} className="px-0.5 py-1 sm:px-1">
+                          <div className="truncate text-[10px] text-slate-400 sm:text-[10.5px]">
+                            {s.label}
+                          </div>
+                          <div className="mt-0.5 text-xs font-semibold tabular-nums text-slate-300">
+                            —
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </SurfaceCard>
           </div>
         </>
@@ -1806,12 +2085,15 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       {/* ===================== 商务个人看板 ===================== */}
       {role === 'business' && (
         <>
-          <div className="grid grid-cols-2 gap-3 px-4 pt-3 md:grid-cols-4 lg:px-6">
+          <MetricBand
+            cols={4}
+            className="pb-1 [&>div>div]:grid-cols-2 xl:[&>div>div]:grid-cols-4"
+          >
             <KpiCard
               label="待处理销售合同"
               value={bizStats.pendingSales}
               unit="单"
-              subLabel={`总计 ${bizStats.salesTotal} 单 · 已完结 ${bizStats.doneSales} 单`}
+              subLabel={`共 ${bizStats.salesTotal} 单 · 已完结 ${bizStats.doneSales} 单`}
               accent="blue"
               onClick={() => navigate('/application/commerce/contractsOverview')}
             />
@@ -1819,17 +2101,16 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               label="待处理采购订单"
               value={bizStats.pendingPurchase}
               unit="单"
-              subLabel={`总计 ${bizStats.purchaseTotal} 单 · 已完结 ${bizStats.donePurchase} 单`}
+              subLabel={`共 ${bizStats.purchaseTotal} 单 · 已完结 ${bizStats.donePurchase} 单`}
               accent="emerald"
               onClick={() => navigate('/application/commerce/purchaseContractsOverview')}
             />
             <KpiCard
               label="已超期应收账款"
-              value={`¥${bizStats.arOverdueWan}`}
+              value={`¥${bizStats.arOverdueWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`}
               unit="万"
-              subLabel={`共 ${bizStats.arOverdueCnt} 笔`}
-              trend="超期"
-              trendUp={false}
+              subLabel={`共 ${bizStats.arOverdueCnt} 笔超期`}
+              highlight={bizStats.arOverdueCnt > 0}
               accent="rose"
               onClick={() => navigate('/application/commerce/contractsOverview')}
             />
@@ -1845,16 +2126,16 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             ) : (
               <KpiCard
                 label="7天将到期应收"
-                value={`¥${bizStats.arDueSoonWan}`}
+                value={`¥${bizStats.arDueSoonWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`}
                 unit="万"
                 subLabel={`共 ${bizStats.arDueSoonCnt} 笔`}
                 accent="amber"
                 onClick={() => navigate('/application/commerce/contractsOverview')}
               />
             )}
-          </div>
+          </MetricBand>
 
-          <div className="space-y-3 px-4 pb-4 pt-3 lg:px-6">
+          <div className="space-y-3.5 px-3.5 pb-5 pt-3 sm:space-y-3 sm:px-4 sm:pb-4 lg:px-6">
             <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
               <SurfaceCard
                 title="销 / 采合同履约分布"
@@ -1864,7 +2145,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   <button
                     type="button"
                     onClick={() => navigate('/application/commerce/contractsOverview')}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#2356D8] hover:underline"
+                    className="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-[#2356D8] hover:underline"
                   >
                     合同总览
                     <ArrowRight className="h-3 w-3" />
@@ -1873,7 +2154,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 noPadding
                 className="xl:col-span-6"
               >
-                <div className="px-5 py-3.5">
+                <div className="px-3.5 py-3.5 sm:px-5">
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:divide-x sm:divide-[#EDF2F7]">
                     <div className="sm:pr-2">
                       <div className="mb-1.5 flex items-center justify-between text-xs">
@@ -1889,11 +2170,11 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                         centerLabel="销售合同"
                         unit="单"
                         layout="stacked"
-                        ringSize={120}
+                        ringSize={isMobile ? 124 : 132}
                         onSelect={() => navigate('/application/commerce/contractsOverview')}
                       />
                     </div>
-                    <div className="sm:pl-5">
+                    <div className="border-t border-[#EDF2F7] pt-3.5 sm:border-t-0 sm:pl-5 sm:pt-0">
                       <div className="mb-1.5 flex items-center justify-between text-xs">
                         <span className="font-semibold text-slate-700">采购订单</span>
                         <span className="font-mono text-[11px] tabular-nums text-slate-400">
@@ -1907,7 +2188,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                         centerLabel="采购订单"
                         unit="单"
                         layout="stacked"
-                        ringSize={120}
+                        ringSize={isMobile ? 124 : 132}
                         onSelect={() => navigate('/application/commerce/purchaseContractsOverview')}
                       />
                     </div>
@@ -1916,7 +2197,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               </SurfaceCard>
 
               <SurfaceCard
-                title="应收 / 应付账款预警（7天将到期 vs 已超期）"
+                title="应收 / 应付账款预警"
                 icon={<BarChart3 className="h-3.5 w-3.5" />}
                 tone="rose"
                 extra={
@@ -1927,16 +2208,16 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 noPadding
                 className="xl:col-span-6"
               >
-                <div className="px-4 py-3">
+                <div className="px-2.5 py-3 sm:px-4">
                   <EChart
-                    key={`biz-ar-ap-chart-${period}-${ownerFilter}`}
+                    key={`biz-ar-ap-chart-${period}-${ownerFilter}-${isMobile ? 'm' : 'd'}`}
                     option={arApAlertOption}
-                    height={240}
+                    height={isMobile ? 225 : 240}
                     empty={bizArApEmpty}
                     emptyText="当前周期暂无到期或超期账款"
                   />
                   {isRemoteActive && remoteDashboard?.bizStats && (
-                    <div className="flex gap-4 text-xs text-slate-600">
+                    <div className="flex flex-wrap gap-3 px-1 text-xs text-slate-600">
                       {remoteDashboard.bizStats.apDueSoonWan === null && <span>应付金额已隐藏</span>}
                       {!!remoteDashboard.bizStats.arUndatedCnt && <span>应收未填到期日 {remoteDashboard.bizStats.arUndatedCnt} 笔</span>}
                       {!!remoteDashboard.bizStats.apUndatedCnt && <span>应付未填到期日 {remoteDashboard.bizStats.apUndatedCnt} 笔</span>}
@@ -1946,40 +2227,40 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               </SurfaceCard>
             </div>
 
-            <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
               <SurfaceCard
                 title="自产与过单业务履约"
                 icon={<Award className="h-3.5 w-3.5" />}
                 tone="emerald"
                 noPadding
-                className="lg:col-span-7"
+                className="xl:col-span-7"
               >
-                <div className="px-5 py-3.5">
-                  <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                <div className="px-3.5 py-3.5 sm:px-5">
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4 sm:gap-0 sm:divide-x sm:divide-[#EDF2F7]">
                     <div className="py-0.5 sm:pr-4">
                       <div className="text-[11px] font-medium text-slate-500">自产业务</div>
-                      <div className="mt-1 whitespace-nowrap text-xl font-bold tabular-nums text-[#2356D8]">
+                      <div className="mt-1 whitespace-nowrap text-lg font-bold tabular-nums text-[#2356D8] sm:text-xl">
                         {bizStats.selfOwnedCount}{' '}
                         <span className="text-xs font-normal text-slate-400">单</span>
                       </div>
                       <div className="mt-0.5 truncate text-[11px] tabular-nums text-slate-400">
-                        ¥{bizStats.selfOwnedWan}万
+                        ¥{bizStats.selfOwnedWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万
                       </div>
                     </div>
-                    <div className="py-0.5 sm:px-4">
+                    <div className="border-l border-[#EDF2F7] py-0.5 pl-4 sm:border-l-0 sm:px-4">
                       <div className="text-[11px] font-medium text-slate-500">过单业务</div>
-                      <div className="mt-1 whitespace-nowrap text-xl font-bold tabular-nums text-slate-900">
+                      <div className="mt-1 whitespace-nowrap text-lg font-bold tabular-nums text-slate-900 sm:text-xl">
                         {bizStats.passThroughCount}{' '}
                         <span className="text-xs font-normal text-slate-400">单</span>
                       </div>
                       <div className="mt-0.5 truncate text-[11px] tabular-nums text-slate-400">
-                        ¥{bizStats.passThroughWan}万
+                        ¥{bizStats.passThroughWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万
                       </div>
                     </div>
-                    <div className="py-0.5 sm:px-4">
+                    <div className="border-t border-[#EDF2F7] pt-3 sm:border-t-0 sm:px-4 sm:py-0.5">
                       <div className="text-[11px] font-medium text-slate-500">ERP 同步率</div>
                       <div
-                        className={`mt-1 whitespace-nowrap text-xl font-bold tabular-nums ${
+                        className={`mt-1 whitespace-nowrap text-lg font-bold tabular-nums sm:text-xl ${
                           bizStats.erpSyncPct >= 80
                             ? 'text-[#0F8A5F]'
                             : bizStats.erpSyncPct > 0
@@ -1993,9 +2274,9 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                         总销单 {bizStats.salesTotal} 份
                       </div>
                     </div>
-                    <div className="py-0.5 sm:pl-4">
+                    <div className="border-l border-t border-[#EDF2F7] pl-4 pt-3 sm:border-l-0 sm:border-t-0 sm:py-0.5 sm:pl-4">
                       <div className="text-[11px] font-medium text-slate-500">履约完结率</div>
-                      <div className="mt-1 whitespace-nowrap text-xl font-bold tabular-nums text-[#2356D8]">
+                      <div className="mt-1 whitespace-nowrap text-lg font-bold tabular-nums text-[#2356D8] sm:text-xl">
                         {formatSafePercent(bizStats.closedRatePct, 1)}
                       </div>
                       <div className="mt-0.5 truncate text-[11px] tabular-nums text-slate-400">
@@ -2007,7 +2288,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     <div className="mb-1.5 flex items-center justify-between text-xs">
                       <span className="font-semibold text-slate-700">自产 / 过单结构占比</span>
                       <span className="tabular-nums text-[11px] text-slate-400">
-                        合同总额 ¥{bizStats.totalSalesAmtWan}万
+                        合同总额 ¥{bizStats.totalSalesAmtWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万
                       </span>
                     </div>
                     <CategoryBar
@@ -2036,26 +2317,36 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 icon={<AlertTriangle className="h-3.5 w-3.5" />}
                 tone="amber"
                 noPadding
-                className="lg:col-span-5"
+                className="xl:col-span-5"
               >
-                <div className="space-y-3.5 px-5 py-3.5 text-xs">
+                <div className="space-y-4 px-3.5 py-4 text-xs sm:px-5">
                   <div>
-                    <div className="mb-1.5 flex items-center justify-between">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
                       <span className="text-slate-600">账期超期合同占比</span>
-                      <span className="font-semibold tabular-nums text-[#DC2626]">
-                        {bizStats.arOverdueCnt} / {bizStats.salesTotal} 单
+                      <span className="shrink-0 font-semibold tabular-nums text-[#DC2626]">
+                        {bizStats.arOverdueCnt} / {bizStats.salesTotal} 单（{bizStats.overdueCntPct}%）
                       </span>
                     </div>
-                    <ProgressBar value={bizStats.overdueCntPct} tone="rose" showLabel={false} />
+                    <div className="h-[6px] w-full overflow-hidden rounded-full bg-[#F1F5F9]">
+                      <div
+                        className="h-full rounded-full bg-[#DC2626] transition-all duration-300"
+                        style={{ width: `${Math.min(100, Math.max(0, bizStats.overdueCntPct))}%` }}
+                      />
+                    </div>
                   </div>
                   <div>
-                    <div className="mb-1.5 flex items-center justify-between">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
                       <span className="text-slate-600">超期应收金额占比</span>
-                      <span className="font-semibold tabular-nums text-[#B45309]">
-                        ¥{bizStats.arOverdueWan}万 / ¥{bizStats.totalSalesAmtWan}万
+                      <span className="shrink-0 font-semibold tabular-nums text-[#B45309]">
+                        ¥{bizStats.arOverdueWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万 / ¥{bizStats.totalSalesAmtWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万
                       </span>
                     </div>
-                    <ProgressBar value={bizStats.overdueAmtPct} tone="amber" showLabel={false} />
+                    <div className="h-[6px] w-full overflow-hidden rounded-full bg-[#F1F5F9]">
+                      <div
+                        className="h-full rounded-full bg-[#D97706] transition-all duration-300"
+                        style={{ width: `${Math.min(100, Math.max(0, bizStats.overdueAmtPct))}%` }}
+                      />
+                    </div>
                   </div>
                 </div>
               </SurfaceCard>
@@ -2063,6 +2354,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           </div>
         </>
       )}
+
+      </motion.div>
 
       {/* 项目快速预览抽屉 */}
       <Drawer
@@ -2075,7 +2368,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         widthClass="max-w-2xl"
         footer={
           inspectProject ? (
-            <div className="flex w-full items-center justify-between gap-2">
+            <div className="grid w-full grid-cols-2 gap-2.5 pb-[env(safe-area-inset-bottom)] sm:flex sm:items-center sm:justify-between">
               {isFeatureEnabled('sales.priceApproval') ? (
                 <button
                   type="button"
@@ -2091,12 +2384,12 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                       linkedProjectId: inspectProject.id,
                     });
                   }}
-                  className="oa-btn-ghost text-xs"
+                  className="oa-btn-ghost min-h-[40px] justify-center text-xs sm:h-8 sm:min-h-0"
                 >
                   发起价格审批
                 </button>
               ) : (
-                <span />
+                <span className="hidden sm:inline" />
               )}
               <button
                 type="button"
@@ -2105,7 +2398,9 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   setInspectProject(null);
                   navigate(`/application/sales/projectManage?q=${encodeURIComponent(p.name)}`);
                 }}
-                className="oa-btn-brand text-xs"
+                className={`oa-btn-brand min-h-[40px] justify-center text-xs sm:h-8 sm:min-h-0 ${
+                  !isFeatureEnabled('sales.priceApproval') ? 'col-span-2' : ''
+                }`}
               >
                 进入项目管理
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -2115,42 +2410,56 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         }
       >
         {inspectProject && (
-          <div className="space-y-4 text-xs">
-            <DrawerSection title="商机概览" icon={<Briefcase className="h-3.5 w-3.5" />} tone="brand">
-              <DrawerKvGrid
-                cols={2}
-                items={[
-                  { label: '当前阶段', value: <StatusBadge value={inspectProject.stage} /> },
-                  { label: '把握度', value: <StatusBadge value={inspectProject.winStatus} /> },
-                  {
-                    label: '预签含税额',
-                    value: (
-                      <span className="text-sm font-bold tabular-nums text-[#2356D8]">
-                        ¥{(inspectProject.expectedAmount / 10000).toFixed(1)}万
-                      </span>
-                    ),
-                  },
-                  {
-                    label: '预签日期',
-                    value: <span className="tabular-nums">{inspectProject.expectedSignDate}</span>,
-                  },
-                  {
-                    label: '销售 / 售前',
-                    value: `${inspectProject.salesOwner} / ${inspectProject.preSalesOwner}`,
-                  },
-                  { label: '风险评估', value: <StatusBadge value={inspectProject.riskType} /> },
-                ]}
-              />
-            </DrawerSection>
-            <DrawerSection
-              title="推进策略与下一步计划"
-              icon={<Sparkles className="h-3.5 w-3.5" />}
-              tone="emerald"
-            >
-              <p className="leading-relaxed text-slate-600">
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 text-xs sm:p-5">
+            <h3 className="mb-3 text-[15px] font-bold leading-snug text-slate-900 sm:hidden">
+              {inspectProject.name}
+            </h3>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-3.5 border-b border-[#EDF2F7] pb-4">
+              <div>
+                <dt className="text-[11px] text-slate-400">当前阶段</dt>
+                <dd className="mt-1">
+                  <StatusBadge value={inspectProject.stage} />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-400">主推品牌</dt>
+                <dd className="mt-1">
+                  <VendorLogo brand={inspectProject.brand} variant="pill" size="xs" />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-400">预签含税额</dt>
+                <dd className="mt-1 text-[15px] font-bold tabular-nums text-[#2356D8]">
+                  ¥{(inspectProject.expectedAmount / 10000).toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-400">预签日期</dt>
+                <dd className="mt-1 font-medium tabular-nums text-slate-800">
+                  {inspectProject.expectedSignDate}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-400">销售 / 售前</dt>
+                <dd className="mt-1 font-medium text-slate-800">
+                  {inspectProject.salesOwner} / {inspectProject.preSalesOwner}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-400">风险评估</dt>
+                <dd className="mt-1">
+                  <StatusBadge value={inspectProject.riskType} />
+                </dd>
+              </div>
+            </dl>
+            <div className="pt-4">
+              <div className="mb-1.5 text-[11px] font-semibold text-slate-500">
+                推进策略与下一步计划
+              </div>
+              <p className="text-[13px] leading-relaxed text-slate-700 sm:text-xs">
                 {inspectProject.strategyPlan || '暂未录入策略计划，可进入项目管理补充。'}
               </p>
-            </DrawerSection>
+            </div>
           </div>
         )}
       </Drawer>
@@ -2166,54 +2475,49 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         widthClass="max-w-xl"
       >
         {inspectCustomer && (
-          <div className="space-y-4 text-xs">
-            <DrawerSection
-              title="客户服务概览"
-              icon={<ShieldCheck className="h-3.5 w-3.5" />}
-              tone="cyan"
-            >
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                <div className="flex shrink-0 items-center gap-3 sm:border-r sm:border-[#EDF2F7] sm:pr-4">
-                  <RingGauge
-                    value={Math.round((inspectCustomer.satisfaction / 5) * 100)}
-                    size={58}
-                    strokeWidth={5.5}
-                    color="#0F8A5F"
-                    label={inspectCustomer.satisfaction > 0 ? inspectCustomer.satisfaction.toFixed(1) : '—'}
-                    subLabel="口碑"
-                  />
-                  <div>
-                    <div className="text-[11px] text-slate-400">五维满意度</div>
-                    <div className="mt-0.5 font-bold text-amber-600">
-                      {inspectCustomer.satisfaction > 0
-                        ? <StarRatingChip score={inspectCustomer.satisfaction} suffix=" / 5.0" />
-                        : <span className="text-slate-500">暂无评价</span>}
-                    </div>
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 text-xs sm:p-5">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+              <div className="flex shrink-0 items-center gap-3 border-b border-[#EDF2F7] pb-3.5 sm:border-b-0 sm:border-r sm:pb-0 sm:pr-5">
+                <RingGauge
+                  value={Math.round((inspectCustomer.satisfaction / 5) * 100)}
+                  size={58}
+                  strokeWidth={5.5}
+                  color="#0F8A5F"
+                  label={inspectCustomer.satisfaction > 0 ? inspectCustomer.satisfaction.toFixed(1) : '—'}
+                  subLabel="口碑"
+                />
+                <div>
+                  <div className="text-[11px] text-slate-400">五维满意度</div>
+                  <div className="mt-0.5 font-bold text-amber-600">
+                    {inspectCustomer.satisfaction > 0
+                      ? <StarRatingChip score={inspectCustomer.satisfaction} suffix=" / 5.0" />
+                      : <span className="text-slate-500">暂无评价</span>}
                   </div>
                 </div>
-                <DrawerKvGrid
-                  cols={2}
-                  className="flex-1"
-                  items={[
-                    {
-                      label: '销售 / 售后负责人',
-                      value: `${inspectCustomer.salesOwner} / ${inspectCustomer.afterSalesOwner}`,
-                    },
-                    {
-                      label: '最近拜访日期',
-                      value: <span className="tabular-nums">{inspectCustomer.lastVisitAt}</span>,
-                    },
-                    {
-                      label: 'MSP 托管状态',
-                      value: inspectCustomer.isMspClient
-                        ? inspectCustomer.mspTenantCode ? `已上线（${inspectCustomer.mspTenantCode}）` : '已上线'
-                        : '未开通',
-                      span2: true,
-                    },
-                  ]}
-                />
               </div>
-            </DrawerSection>
+              <dl className="grid flex-1 grid-cols-2 gap-x-4 gap-y-3">
+                <div>
+                  <dt className="text-[11px] text-slate-400">销售 / 售后负责人</dt>
+                  <dd className="mt-1 font-medium text-slate-800">
+                    {inspectCustomer.salesOwner} / {inspectCustomer.afterSalesOwner}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-slate-400">最近拜访日期</dt>
+                  <dd className="mt-1 font-medium tabular-nums text-slate-800">
+                    {inspectCustomer.lastVisitAt}
+                  </dd>
+                </div>
+                <div className="col-span-2 border-t border-[#EDF2F7] pt-2.5">
+                  <dt className="text-[11px] text-slate-400">MSP 托管状态</dt>
+                  <dd className="mt-1 font-medium text-slate-800">
+                    {inspectCustomer.isMspClient
+                      ? inspectCustomer.mspTenantCode ? `已上线（${inspectCustomer.mspTenantCode}）` : '已上线'
+                      : '未开通'}
+                  </dd>
+                </div>
+              </dl>
+            </div>
           </div>
         )}
       </Drawer>

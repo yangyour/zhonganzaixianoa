@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Check, CheckCircle2, FileSearch, Handshake, MessageSquare, UserCheck, Users } from 'lucide-react';
+import { useViewport } from '@/hooks/useViewport';
 import type { HrCandidateStage, HrRoleTrack } from '@/types/hr';
 
 export interface DualRadarAxis {
@@ -32,7 +33,9 @@ export const DualPortraitRadar: React.FC<{
   className = '',
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const { isMobile } = useViewport();
   const gradId = `hr-radar-${useId().replace(/:/g, '')}`;
+  const effectiveHeight = isMobile ? Math.min(height, 212) : height;
 
   const cx = 190;
   const cy = 116;
@@ -61,11 +64,11 @@ export const DualPortraitRadar: React.FC<{
   const hoveredAxis = hoveredIdx !== null ? axes[hoveredIdx] : null;
 
   return (
-    <div className={`relative flex flex-col items-center select-none ${className}`}>
+    <div className={`relative flex w-full max-w-full flex-col items-center overflow-hidden select-none ${className}`}>
       <svg
-        viewBox="0 0 380 230"
-        style={{ height }}
-        className="w-full max-w-[380px] overflow-visible"
+        viewBox="0 0 380 232"
+        style={{ height: effectiveHeight }}
+        className="w-full max-w-[380px]"
         role="img"
         aria-label="五维能力与画像对比雷达图"
       >
@@ -88,13 +91,13 @@ export const DualPortraitRadar: React.FC<{
           />
         ))}
 
-        {/* 精密刻度值（50 / 75 / 100） */}
+        {/* 精密刻度值（50 / 75，100 偏移至右上方避免与顶部顶点圆点碰撞） */}
         {[0.5, 0.75, 1].map((r) => (
           <text
             key={r}
-            x={cx + 3}
-            y={cy - radius * r + 3}
-            className="fill-slate-300 font-mono text-[8.5px] font-medium"
+            x={r === 1 ? cx + 9 : cx + 4}
+            y={r === 1 ? cy - radius * r + 7 : cy - radius * r + 3}
+            className="fill-slate-400/70 font-mono text-[8.5px] font-medium"
           >
             {Math.round(r * 100)}
           </text>
@@ -157,9 +160,10 @@ export const DualPortraitRadar: React.FC<{
               className="cursor-pointer"
               onMouseEnter={() => setHoveredIdx(i)}
               onMouseLeave={() => setHoveredIdx(null)}
+              onClick={() => setHoveredIdx((prev) => (prev === i ? null : i))}
             >
-              {/* 扩大顶点隐形交互热区，让悬停切换差值更跟手 */}
-              <circle cx={p.x} cy={p.y} r="14" fill="transparent" />
+              {/* 扩大顶点隐形交互热区，让悬停/点触切换差值更跟手 */}
+              <circle cx={p.x} cy={p.y} r="18" fill="transparent" />
               <circle cx={s.x} cy={s.y} r="2.5" fill={secondaryColor} fillOpacity="0.85" />
               {isHovered && (
                 <circle cx={p.x} cy={p.y} r="8.5" fill={primaryColor} fillOpacity="0.16" />
@@ -187,10 +191,10 @@ export const DualPortraitRadar: React.FC<{
         })}
       </svg>
 
-      {/* 固定高度底栏：默认居中图例，悬停维度无缝切换为差值浮标（绝不遮挡任何轴标签） */}
-      <div className="mt-1 flex h-7 items-center justify-center">
+      {/* 固定高度底栏：默认居中图例，悬停/点触维度无缝切换为差值浮标（绝不遮挡任何轴标签） */}
+      <div className="mt-1 flex min-h-[28px] max-w-full flex-wrap items-center justify-center px-1">
         {hoveredAxis ? (
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#DCE3EE] bg-[#F8FAFC] px-3 py-1 text-[11px] shadow-[0_2px_8px_rgba(15,23,42,0.06)]">
+          <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full border border-[#DCE3EE] bg-[#F8FAFC] px-3 py-1 text-[11px] shadow-[0_2px_8px_rgba(15,23,42,0.06)]">
             <span className="font-semibold text-slate-800">{hoveredAxis.label}</span>
             <span className="font-bold tabular-nums" style={{ color: primaryColor }}>
               {hoveredAxis.primary}
@@ -211,7 +215,7 @@ export const DualPortraitRadar: React.FC<{
             </span>
           </div>
         ) : (
-          <div className="flex items-center justify-center gap-4 text-[11px] text-slate-500">
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full" style={{ backgroundColor: primaryColor }} />
               {primaryLabel}
@@ -277,12 +281,37 @@ const RECRUIT_NODES: {
   { key: '已入职', short: '入职', Icon: CheckCircle2 },
 ];
 
-export const RecruitStageTrack: React.FC<{ stage: HrCandidateStage }> = ({ stage }) => {
+export const RecruitStageTrack: React.FC<{ stage: HrCandidateStage; compact?: boolean }> = ({
+  stage,
+  compact = false,
+}) => {
   const isDoneAll = stage === '已入职';
   const curIdx = Math.max(
     0,
     RECRUIT_NODES.findIndex((n) => n.key === stage)
   );
+
+  if (compact) {
+    const activeNode = RECRUIT_NODES[curIdx] || RECRUIT_NODES[0];
+    const ActiveIcon = activeNode.Icon;
+    return (
+      <div className="inline-flex items-center gap-1.5" aria-label={`招聘进度：${stage}`}>
+        <span
+          className={`inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full px-2 text-[10.5px] font-semibold leading-none ${
+            isDoneAll
+              ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/90'
+              : 'bg-[#2356D8] text-white'
+          }`}
+        >
+          <ActiveIcon className="h-3 w-3 shrink-0" />
+          <span>{stage}</span>
+        </span>
+        <span className="font-mono text-[10px] font-semibold text-slate-400 tabular-nums">
+          {curIdx + 1}/{RECRUIT_NODES.length}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div className="inline-flex items-center" aria-label={`招聘进度：${stage}`}>

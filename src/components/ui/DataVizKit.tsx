@@ -65,7 +65,7 @@ export const Sparkline: React.FC<SparklineProps> = ({
       width={width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
-      className={`shrink-0 overflow-visible ${className}`}
+      className={`max-w-full shrink-0 overflow-visible ${className}`}
       aria-hidden="true"
     >
       {showArea && (
@@ -147,6 +147,7 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
                 transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
                 onMouseEnter={() => setHovered(seg.label)}
                 onMouseLeave={() => setHovered(null)}
+                onClick={() => setHovered((prev) => (prev === seg.label ? null : seg.label))}
                 className="h-full cursor-pointer first:rounded-l-full last:rounded-r-full transition-opacity duration-150"
                 style={{
                   background: `linear-gradient(90deg, ${seg.color}E6 0%, ${seg.color} 100%)`,
@@ -157,17 +158,17 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
         </div>
 
         {hoveredSeg && (
-          <div className="pointer-events-none absolute -top-9 right-0 z-20 flex items-center gap-2 rounded-lg border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_6px_18px_rgba(15,23,42,0.1)] backdrop-blur-md">
+          <div className="pointer-events-none absolute -top-9 right-0 z-20 flex max-w-full items-center gap-1.5 sm:gap-2 truncate rounded-lg border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_6px_18px_rgba(15,23,42,0.1)] backdrop-blur-md">
             <span
-              className="h-2 w-2 rounded-full"
+              className="h-2 w-2 shrink-0 rounded-full"
               style={{ backgroundColor: hoveredSeg.color }}
             />
-            <span className="font-medium text-slate-600">{hoveredSeg.label}</span>
-            <span className="font-bold tabular-nums text-slate-900">
+            <span className="truncate font-medium text-slate-600">{hoveredSeg.label}</span>
+            <span className="shrink-0 font-bold tabular-nums text-slate-900">
               {hoveredSeg.displayValue ?? `${hoveredSeg.value}${unit}`}
             </span>
             {!hasPercentValue(hoveredSeg) && (
-              <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
+              <span className="shrink-0 rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
                 {total > 0 ? ((hoveredSeg.value / total) * 100).toFixed(1) : '0.0'}%
               </span>
             )}
@@ -176,7 +177,7 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
       </div>
 
       {showLegend && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px]">
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] sm:gap-x-3.5">
           {segments.map((seg) => {
             const pct = total > 0 ? ((seg.value / total) * 100).toFixed(1) : '0.0';
             const active = hovered === seg.label;
@@ -187,7 +188,8 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
                 key={seg.label}
                 onMouseEnter={() => setHovered(seg.label)}
                 onMouseLeave={() => setHovered(null)}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 transition ${
+                onClick={() => setHovered((prev) => (prev === seg.label ? null : seg.label))}
+                className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 transition ${
                   active ? 'bg-[#EEF3FF] text-slate-900 ring-1 ring-[#C7D8FE]' : 'text-slate-600'
                 } ${dimmed ? 'opacity-45' : ''}`}
               >
@@ -195,11 +197,11 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
                   className="h-2 w-2 shrink-0 rounded-full"
                   style={{ backgroundColor: seg.color }}
                 />
-                <span>{seg.label}</span>
-                <span className="font-semibold tabular-nums text-slate-900">
+                <span className="truncate">{seg.label}</span>
+                <span className="shrink-0 font-semibold tabular-nums text-slate-900">
                   {seg.displayValue ?? `${seg.value}${unit}`}
                 </span>
-                {!hidePct && <span className="tabular-nums text-slate-400">{pct}%</span>}
+                {!hidePct && <span className="shrink-0 tabular-nums text-slate-400">{pct}%</span>}
               </span>
             );
           })}
@@ -232,8 +234,8 @@ export const BarList: React.FC<BarListProps> = ({ items, showRank = false, class
         const pct = Math.min(100, Math.max(8, (item.value / maxVal) * 100));
         const fill = item.color || '#2356D8';
         return (
-          <div key={item.label} className="group flex items-center justify-between gap-3 text-xs">
-            <div className="relative min-w-0 flex-1 overflow-hidden rounded-lg border border-transparent bg-[#F8FAFC] py-1.5 px-2.5 transition group-hover:border-[#DCE3EE] group-hover:bg-white">
+          <div key={item.label} className="group flex items-center justify-between gap-2 text-xs sm:gap-3">
+            <div className="relative min-w-0 flex-1 overflow-hidden rounded-lg border border-transparent bg-[#F8FAFC] px-2 py-1.5 transition group-hover:border-[#DCE3EE] group-hover:bg-white sm:px-2.5">
               <motion.div
                 initial={{ width: 0 }}
                 animate={{ width: `${pct}%` }}
@@ -264,10 +266,10 @@ export const BarList: React.FC<BarListProps> = ({ items, showRank = false, class
                 <span className="block truncate font-medium text-slate-800">{item.label}</span>
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2 tabular-nums">
-              <span className="font-bold text-slate-900">{item.displayValue}</span>
+            <div className="flex shrink-0 items-center gap-1.5 tabular-nums sm:gap-2">
+              <span className="whitespace-nowrap font-bold text-slate-900">{item.displayValue}</span>
               {item.badge && (
-                <span className="min-w-[46px] rounded-full bg-[#EEF3FF] px-2 py-0.5 text-center text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/70">
+                <span className="min-w-[40px] whitespace-nowrap rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-center text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/70 sm:min-w-[46px] sm:px-2">
                   {item.badge}
                 </span>
               )}
@@ -354,7 +356,7 @@ export const RingGauge: React.FC<RingGaugeProps> = ({
   const isLarge = size >= 76;
 
   return (
-    <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
+    <div className="relative inline-flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90">
         <defs>
           <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
@@ -477,14 +479,14 @@ export const PipelineFunnel: React.FC<PipelineFunnelProps> = ({
             onMouseEnter={() => setHovered(s.stage)}
             onMouseLeave={() => setHovered(null)}
             onClick={() => onSelect?.(s.stage)}
-            className={`group flex w-full items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-all duration-150 ${
+            className={`group flex min-h-[38px] w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition-all duration-150 sm:gap-2.5 sm:px-2 ${
               onSelect ? 'cursor-pointer hover:bg-[#F5F8FF]' : 'cursor-default'
             } ${isActive ? 'bg-[#EEF3FF] ring-1 ring-[#C7D8FE]' : ''} ${
               isDimmed ? 'opacity-45' : 'opacity-100'
             }`}
           >
             {/* 阶段序号与名称 */}
-            <div className="flex w-[84px] shrink-0 items-center gap-1.5">
+            <div className="flex w-[68px] shrink-0 items-center gap-1 sm:w-[84px] sm:gap-1.5">
               <span
                 className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold text-white shadow-sm"
                 style={{
@@ -496,7 +498,7 @@ export const PipelineFunnel: React.FC<PipelineFunnelProps> = ({
                 {idx + 1}
               </span>
               <span
-                className={`truncate text-xs font-semibold ${
+                className={`truncate text-[11.5px] font-semibold sm:text-xs ${
                   isEmpty
                     ? 'text-slate-400 group-hover:text-slate-600'
                     : 'text-slate-800 group-hover:text-[#1D46B8]'
@@ -507,7 +509,7 @@ export const PipelineFunnel: React.FC<PipelineFunnelProps> = ({
             </div>
 
             {/* 渐进转化条（纯视觉比例条，配合右侧对齐指标列实现全阶统一排布） */}
-            <div className="relative h-5 min-w-0 flex-1 overflow-hidden rounded-md bg-[#F1F5F9]">
+            <div className="relative h-5 min-w-[28px] flex-1 overflow-hidden rounded-md bg-[#F1F5F9]">
               {!isEmpty && (
                 <motion.div
                   initial={{ width: 0 }}
@@ -521,14 +523,14 @@ export const PipelineFunnel: React.FC<PipelineFunnelProps> = ({
 
             {/* 统一右对齐等宽指标列（数量 + 金额） */}
             <span
-              className={`w-[36px] shrink-0 whitespace-nowrap text-right text-[11px] font-semibold tabular-nums ${
+              className={`w-[30px] shrink-0 whitespace-nowrap text-right text-[10.5px] font-semibold tabular-nums sm:w-[36px] sm:text-[11px] ${
                 isEmpty ? 'text-slate-400' : 'text-slate-700'
               }`}
             >
-              {safeCount} 个
+              {safeCount}个
             </span>
             <span
-              className={`w-[62px] shrink-0 whitespace-nowrap text-right text-[11.5px] font-bold tabular-nums ${
+              className={`w-[54px] shrink-0 whitespace-nowrap text-right text-[11px] font-bold tabular-nums sm:w-[62px] sm:text-[11.5px] ${
                 isEmpty ? 'text-slate-400 font-medium' : 'text-slate-900'
               }`}
             >
@@ -537,7 +539,7 @@ export const PipelineFunnel: React.FC<PipelineFunnelProps> = ({
 
             {/* 右侧赢率权重徽标 */}
             <span
-              className={`w-[44px] shrink-0 rounded-full py-0.5 text-center font-mono text-[10.5px] font-bold tabular-nums ring-1 ring-inset ${
+              className={`w-[38px] shrink-0 rounded-full py-0.5 text-center font-mono text-[10px] font-bold tabular-nums ring-1 ring-inset sm:w-[44px] sm:text-[10.5px] ${
                 s.winRate >= 90
                   ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
                   : s.winRate >= 60
@@ -582,10 +584,10 @@ export const TrackerStrip: React.FC<{
   return (
     <div className={`relative ${className}`}>
       {hovered && (
-        <div className="pointer-events-none absolute -top-9 right-0 z-20 flex items-center gap-2 rounded-lg border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_6px_18px_rgba(15,23,42,0.1)] backdrop-blur-md">
-          <span className={`h-2 w-2 rounded-full ${TRACKER_TONE[hovered.status]}`} />
-          <span className="font-semibold text-slate-800">{hovered.label}</span>
-          {hovered.detail && <span className="tabular-nums text-slate-500">{hovered.detail}</span>}
+        <div className="pointer-events-none absolute -top-9 right-0 z-20 flex max-w-full items-center gap-2 truncate rounded-lg border border-[#DCE3EE] bg-white/95 px-2.5 py-1 text-[11px] shadow-[0_6px_18px_rgba(15,23,42,0.1)] backdrop-blur-md">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${TRACKER_TONE[hovered.status]}`} />
+          <span className="truncate font-semibold text-slate-800">{hovered.label}</span>
+          {hovered.detail && <span className="shrink-0 tabular-nums text-slate-500">{hovered.detail}</span>}
         </div>
       )}
       <div className="flex w-full items-center gap-[3px]" style={{ height }}>
@@ -594,6 +596,7 @@ export const TrackerStrip: React.FC<{
             key={it.id}
             onMouseEnter={() => setHovered(it)}
             onMouseLeave={() => setHovered(null)}
+            onClick={() => setHovered((prev) => (prev?.id === it.id ? null : it))}
             className={`h-full flex-1 cursor-pointer rounded-[3px] transition-all duration-150 hover:scale-y-110 hover:brightness-110 ${TRACKER_TONE[it.status]} ${
               hovered && hovered.id !== it.id ? 'opacity-50' : 'opacity-90'
             }`}
@@ -660,8 +663,8 @@ export const ScoreRadar: React.FC<{
       )}
 
       <svg
-        viewBox="0 0 340 222"
-        className="h-[222px] w-full max-w-[340px] overflow-visible"
+        viewBox="-14 0 368 226"
+        className="h-[212px] w-full max-w-[340px] sm:h-[222px]"
         role="img"
         aria-label="五维服务满意度雷达图"
       >
@@ -736,6 +739,7 @@ export const ScoreRadar: React.FC<{
               className="cursor-pointer"
               onMouseEnter={() => setHoveredIdx(i)}
               onMouseLeave={() => setHoveredIdx(null)}
+              onClick={() => setHoveredIdx((prev) => (prev === i ? null : i))}
             >
               {isHovered && (
                 <circle cx={p.x} cy={p.y} r="8" fill="#2356D8" fillOpacity="0.16" />

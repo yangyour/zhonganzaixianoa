@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Loader2, Upload } from 'lucide-react';
+import { Download, FileText, Loader2, Upload } from 'lucide-react';
 import { isRemoteApiMode } from '@/services/api/auth.api';
 import { API_BASE_URL, getAuthToken, request } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
@@ -113,28 +113,63 @@ export const HrOriginalFiles: React.FC<{
 
   if (!editable && !files.length) return null;
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1 text-xs">
-      {editable && <>
-        <input ref={input} className="hidden" type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (file) void upload(file);
-          }} />
-        <button type="button" onClick={() => input.current?.click()} disabled={!!busy}
-          className="inline-flex items-center gap-1 py-1 font-medium text-[#2356D8] transition hover:text-[#1B44B0] disabled:opacity-60"
-          title="PDF、Word、PNG、JPG，最大 10 MB">
-          {busy === 'upload' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-          {busy === 'upload' ? '上传中' : `上传${label}`}
-        </button>
-      </>}
+    <div className="mt-2 flex min-w-0 flex-col gap-2 text-xs sm:mt-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-1.5 sm:py-1">
+      {editable && (
+        <>
+          <input
+            ref={input}
+            className="hidden"
+            type="file"
+            accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (file) void upload(file);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => input.current?.click()}
+            disabled={!!busy}
+            className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#9BB8FD] bg-[#F4F7FF] px-3 font-semibold text-[#2356D8] transition hover:bg-[#EEF3FF] hover:text-[#1B44B0] disabled:opacity-60 sm:h-auto sm:w-auto sm:border-0 sm:bg-transparent sm:px-0 sm:py-1 sm:font-medium"
+            title="PDF、Word、PNG、JPG，最大 10 MB"
+          >
+            {busy === 'upload' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+            {busy === 'upload' ? '上传中' : `上传${label}`}
+          </button>
+        </>
+      )}
       {files.map((file) => (
-        <button type="button" key={file.id} disabled={!!busy} onClick={() => download(file)}
-          title={`${file.name} · ${file.uploadedAt.slice(0, 10)}`} aria-label={`下载${label} ${file.name}`}
-          className="inline-flex min-w-0 max-w-full items-center gap-1 py-1 text-slate-600 transition hover:text-[#2356D8] disabled:opacity-60">
-          {busy === file.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 shrink-0" />}
-          <span className="max-w-48 truncate">{file.name}</span>
-          <span className="shrink-0 text-slate-500 tabular-nums">{Math.ceil(file.sizeBytes / 1024)} KB</span>
+        <button
+          type="button"
+          key={file.id}
+          disabled={!!busy}
+          onClick={() => download(file)}
+          title={`${file.name} · ${file.uploadedAt.slice(0, 10)}`}
+          aria-label={`下载${label} ${file.name}`}
+          className="flex min-h-[38px] w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-1.5 text-left text-slate-700 transition hover:border-[#9BB8FD] hover:text-[#2356D8] disabled:opacity-60 sm:inline-flex sm:min-h-0 sm:w-auto sm:max-w-full sm:justify-start sm:gap-1 sm:border-0 sm:bg-transparent sm:px-0 sm:py-1 sm:text-slate-600"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <FileText className="h-3.5 w-3.5 shrink-0 text-[#2356D8] sm:hidden" />
+            <span className="hidden sm:inline-flex">
+              {busy === file.id ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5 shrink-0" />
+              )}
+            </span>
+            <span className="truncate font-medium sm:max-w-48 sm:font-normal">{file.name}</span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-slate-500 tabular-nums">
+            <span>{Math.ceil(file.sizeBytes / 1024)} KB</span>
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-white text-[#2356D8] ring-1 ring-inset ring-[#DCE3EE] sm:hidden">
+              {busy === file.id ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Download className="h-3 w-3" />
+              )}
+            </span>
+          </span>
         </button>
       ))}
     </div>

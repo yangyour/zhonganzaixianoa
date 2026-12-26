@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { EChartsOption } from 'echarts';
@@ -14,7 +14,9 @@ import {
   ChevronsUpDown,
   Download,
   Layers,
+  Minus,
   PieChart,
+  Plus,
   SlidersHorizontal,
   Sparkles,
   Target,
@@ -31,6 +33,7 @@ import {
 import { KpiCard } from '@/components/common/KpiCard';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { DuoExportDocIcon, DuoSlidersIcon } from '@/components/common/ArtisanIcons';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { BulletBar } from '@/components/ui/DataVizKit';
 import {
@@ -60,6 +63,7 @@ import {
 } from '@/services/api/analyticsKpi.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
+import { useViewport } from '@/hooks/useViewport';
 import { exportSafeCsv } from '@/utils/exportCsv';
 
 export type AnalysisMode =
@@ -132,7 +136,28 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
   onToggleExpandAll,
   layoutIdPrefix,
 }) => {
+  const { isMobile, isTablet } = useViewport();
   const [viewMode, setViewMode] = useState<PivotViewMode>('overview');
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [scrollHints, setScrollHints] = useState({ left: false, right: false });
+
+  const syncScrollHints = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setScrollHints({
+      left: el.scrollLeft > 4,
+      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
+    });
+  }, []);
+
+  useEffect(() => {
+    syncScrollHints();
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => syncScrollHints());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [brands.length, nodes.length, syncScrollHints]);
 
   const allExpandableIds = useMemo(() => {
     const ids: string[] = [];
@@ -162,8 +187,14 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
     };
   }, [brands]);
 
-  const gridTemplate = 'minmax(220px, 1.45fr) minmax(136px, 1fr)' +
-    (brands.length ? ` repeat(${brands.length}, minmax(128px, 1fr))` : '');
+  const gridTemplate = isMobile
+    ? 'minmax(146px, 154px) minmax(100px, 1fr)' +
+      (brands.length ? ` repeat(${brands.length}, minmax(94px, 1fr))` : '')
+    : isTablet
+    ? 'minmax(142px, 1.15fr) minmax(96px, 0.9fr)' +
+      (brands.length ? ` repeat(${brands.length}, minmax(90px, 0.85fr))` : '')
+    : 'minmax(220px, 1.45fr) minmax(136px, 1fr)' +
+      (brands.length ? ` repeat(${brands.length}, minmax(128px, 1fr))` : '');
 
   const renderMetricCell = (
     cell: AnalyticsPivotCell,
@@ -183,7 +214,7 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
 
     return (
       <div
-        className={`flex flex-col items-end justify-center border-r border-[#EDF2F7] px-3.5 py-2.5 text-right tabular-nums last:border-r-0 ${
+        className={`flex flex-col items-end justify-center border-r border-[#EDF2F7] px-2.5 py-2 sm:px-3.5 sm:py-2.5 text-right tabular-nums last:border-r-0 ${
           opts.isTotalCol ? 'border-r-[#DCE3EE]' : ''
         } ${tint}`}
       >
@@ -191,16 +222,16 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
           <span className="text-xs text-slate-300">—</span>
         ) : viewMode === 'overview' ? (
           <>
-            <div className="flex w-full items-baseline justify-end gap-1.5 text-right tabular-nums">
+            <div className="flex w-full items-baseline justify-end gap-1 sm:gap-1.5 text-right tabular-nums">
               <span
-                className={`text-[13px] font-bold leading-tight ${
+                className={`text-[12px] sm:text-[13px] font-bold leading-tight ${
                   opts.emphasize ? 'text-[#1D46B8]' : 'text-slate-900'
                 }`}
               >
                 {cell.a.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
               </span>
               <span
-                className={`text-[10.5px] font-semibold leading-none ${getRateColorClass(
+                className={`text-[10px] sm:text-[10.5px] font-semibold leading-none ${getRateColorClass(
                   pct,
                   hasTarget
                 )}`}
@@ -208,17 +239,17 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
                 {hasTarget ? `${pct.toFixed(1)}%` : '—'}
               </span>
             </div>
-            <div className="mt-0.5 text-[10px] leading-none text-slate-400">
+            <div className="mt-0.5 text-[9.5px] sm:text-[10px] leading-none text-slate-400">
               目标 {cell.t.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
             </div>
           </>
         ) : viewMode === 'bullet' ? (
           <div className="w-full space-y-1.5 text-right tabular-nums">
-            <div className="flex items-baseline justify-end gap-1 text-[11.5px]">
+            <div className="flex items-baseline justify-end gap-1 text-[11px] sm:text-[11.5px]">
               <span className={`font-bold ${opts.emphasize ? 'text-[#1D46B8]' : 'text-slate-900'}`}>
                 {cell.a.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
               </span>
-              <span className="text-[10.5px] text-slate-400">
+              <span className="text-[10px] sm:text-[10.5px] text-slate-400">
                 / {cell.t.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
               </span>
             </div>
@@ -227,14 +258,14 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
         ) : (
           <div className="flex w-full flex-col items-end text-right tabular-nums">
             <span
-              className={`text-[12.5px] font-bold leading-tight ${
+              className={`text-[12px] sm:text-[12.5px] font-bold leading-tight ${
                 gap >= 0 ? 'text-[#0F8A5F]' : 'text-[#DC2626]'
               }`}
             >
               {gap >= 0 ? '+' : ''}
               {gap.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
             </span>
-            <span className="mt-0.5 text-[10px] leading-none text-slate-400">
+            <span className="mt-0.5 text-[9.5px] sm:text-[10px] leading-none text-slate-400">
               实 {cell.a.toLocaleString('zh-CN', { maximumFractionDigits: 6 })} / 标 {cell.t.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
             </span>
           </div>
@@ -270,14 +301,20 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
       >
         <div
           onClick={() => hasChildren && onToggleNode(node.id)}
-          className={`group/row grid border-b border-[#EDF2F7] transition-colors ${
+          className={`group/row grid min-h-[44px] border-b border-[#EDF2F7] transition-colors md:min-h-0 ${
             hasChildren ? 'cursor-pointer' : ''
           } ${rowBg}`}
           style={{ gridTemplateColumns: gridTemplate }}
         >
           <div
-            className={`sticky left-0 z-10 flex items-center gap-2 border-r border-[#E2E8F0] py-2.5 pr-3 transition-colors ${stickyBg} ${
-              node.level === 'dept' ? 'pl-4' : node.level === 'team' ? 'pl-8' : 'pl-12'
+            className={`sticky left-0 z-10 flex items-center gap-1.5 sm:gap-2 border-r border-[#E2E8F0] py-2.5 pr-2 sm:pr-3 transition-colors ${
+              scrollHints.left ? 'shadow-[4px_0_10px_-4px_rgba(15,23,42,0.12)]' : ''
+            } ${stickyBg} ${
+              node.level === 'dept'
+                ? 'pl-3 md:pl-4'
+                : node.level === 'team'
+                ? 'pl-5 md:pl-8'
+                : 'pl-7 md:pl-12'
             }`}
           >
             {node.level === 'team' && (
@@ -287,32 +324,34 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
               <span aria-hidden="true" className="h-4 w-0.5 shrink-0 rounded-full bg-[#E2E8F0]" />
             )}
             {hasChildren ? (
-              <ChevronRight
-                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
-                  isOpen
-                    ? 'rotate-90 text-[#2356D8]'
-                    : 'text-slate-400 group-hover/row:text-slate-700'
-                }`}
-              />
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition group-hover/row:bg-slate-100 md:h-4 md:w-4">
+                <ChevronRight
+                  className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                    isOpen
+                      ? 'rotate-90 text-[#2356D8]'
+                      : 'text-slate-400 group-hover/row:text-slate-700'
+                  }`}
+                />
+              </span>
             ) : (
               <AvatarChip name={node.name} size="sm" />
             )}
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 lg:flex-nowrap">
                 <span
                   title={node.name}
-                  className={`truncate ${
+                  className={`line-clamp-2 leading-tight lg:truncate ${
                     node.level === 'dept'
-                      ? 'text-[12.5px] font-bold text-slate-900'
+                      ? 'text-[12px] font-bold text-slate-900 lg:text-[12.5px]'
                       : node.level === 'team'
-                      ? 'text-xs font-semibold text-slate-800'
-                      : 'text-xs font-medium text-slate-700 group-hover/row:text-[#1D46B8]'
+                      ? 'text-[11.5px] font-semibold text-slate-800 lg:text-xs'
+                      : 'text-[11.5px] font-medium text-slate-700 group-hover/row:text-[#1D46B8] lg:text-xs'
                   }`}
                 >
                   {node.name}
                 </span>
                 {hasChildren && node.children && (
-                  <span className="shrink-0 rounded-full bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-slate-500">
+                  <span className="shrink-0 rounded-full bg-[#F1F5F9] px-1.5 py-0.5 text-[9.5px] font-medium tabular-nums text-slate-500 lg:text-[10px]">
                     {node.children.length}
                     {node.level === 'dept' ? '组' : '人'}
                   </span>
@@ -357,18 +396,23 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
 
   return (
     <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#FAFBFD] px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E2E8F0] bg-[#FAFBFD] px-3.5 py-2.5 sm:px-5 sm:py-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]">
             <Layers className="h-3.5 w-3.5" />
           </span>
-          <h2 className="text-[13.5px] font-semibold text-slate-900">{title}</h2>
-          <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-500">
+          <h2 className="text-[13px] font-semibold text-slate-900 sm:text-[13.5px]">{title}</h2>
+          <span className="hidden rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-500 sm:inline-flex">
             单位：万元
           </span>
+          {scrollHints.right && (
+            <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10px] font-medium text-[#1D46B8] md:hidden">
+              左右滑看品牌 →
+            </span>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center rounded-lg bg-[#EEF2F7] p-0.5 text-[11px]">
             {(
               [
@@ -406,7 +450,7 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
             <button
               type="button"
               onClick={() => onToggleExpandAll(!isAllExpanded)}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-600 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-900"
+              className="inline-flex h-8 sm:h-7 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-600 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-900"
             >
               {isAllExpanded ? (
                 <>
@@ -424,16 +468,27 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
         </div>
       </div>
 
-      <div className="max-h-[520px] overflow-auto">
+      <div className="relative">
+        {scrollHints.right && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-7 bg-gradient-to-l from-white via-white/75 to-transparent"
+          />
+        )}
+      <div ref={scrollRef} onScroll={syncScrollHints} className="max-h-[520px] overflow-auto">
         <div className="min-w-fit w-full">
           <div
-            className="sticky top-0 z-30 grid border-b border-[#CBD5E1] bg-[#F3F6FA] text-[11.5px] font-semibold text-slate-600 shadow-[0_1px_0_rgba(203,213,225,0.7)]"
+            className="sticky top-0 z-30 grid border-b border-[#CBD5E1] bg-[#F3F6FA] text-[11px] sm:text-[11.5px] font-semibold text-slate-600 shadow-[0_1px_0_rgba(203,213,225,0.7)]"
             style={{ gridTemplateColumns: gridTemplate }}
           >
-            <div className="sticky left-0 z-40 flex items-center border-r border-[#DCE3EE] bg-[#F3F6FA] px-4 py-2.5 text-slate-700">
-              组织层级 / 人员
+            <div
+              className={`sticky left-0 z-40 flex items-center border-r border-[#DCE3EE] bg-[#F3F6FA] px-3 py-2.5 text-slate-700 md:px-4 ${
+                scrollHints.left ? 'shadow-[4px_0_10px_-4px_rgba(15,23,42,0.12)]' : ''
+              }`}
+            >
+              组织 / 人员
             </div>
-            <div className="flex items-center justify-end border-r border-[#DCE3EE] bg-[#EEF3FF] px-3.5 py-2.5 text-right text-[#1D46B8]">
+            <div className="flex items-center justify-end border-r border-[#DCE3EE] bg-[#EEF3FF] px-2.5 py-2.5 text-right text-[#1D46B8] sm:px-3.5">
               {brandFilterLabel && brandFilterLabel !== '全部品牌'
                 ? `${brandFilterLabel}小计`
                 : '全品牌合计'}
@@ -441,10 +496,10 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
             {brands.map((b) => (
               <div
                 key={b.key}
-                className="flex items-center justify-end gap-1.5 border-r border-[#E2E8F0] px-3.5 py-2.5 text-right last:border-r-0"
+                className="flex items-center justify-end gap-1 sm:gap-1.5 border-r border-[#E2E8F0] px-2.5 py-2.5 text-right sm:px-3.5 last:border-r-0"
               >
                 <VendorLogo brand={b.label} size="xs" />
-                <span>{b.label}</span>
+                <span className="truncate">{b.label}</span>
               </div>
             ))}
           </div>
@@ -460,9 +515,13 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
               className="sticky bottom-0 z-20 grid border-t-2 border-[#CBD5E1] bg-[#F3F6FA] shadow-[0_-4px_12px_rgba(15,23,42,0.06)]"
               style={{ gridTemplateColumns: gridTemplate }}
             >
-              <div className="sticky left-0 z-30 flex items-center justify-between border-r border-[#DCE3EE] bg-[#F3F6FA] px-4 py-2.5 text-xs font-bold text-slate-900">
-                <span>全司合计</span>
-                <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-[#C7D8FE]">
+              <div
+                className={`sticky left-0 z-30 flex items-center justify-between gap-1 border-r border-[#DCE3EE] bg-[#F3F6FA] px-3 py-2.5 text-xs font-bold text-slate-900 md:px-4 ${
+                  scrollHints.left ? 'shadow-[4px_0_10px_-4px_rgba(15,23,42,0.12)]' : ''
+                }`}
+              >
+                <span className="truncate">全司合计</span>
+                <span className="shrink-0 rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-[#C7D8FE]">
                   {safePercent(companyTotals.total.a, companyTotals.total.t, 1).toFixed(1)}%
                 </span>
               </div>
@@ -482,6 +541,7 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
           )}
         </div>
       </div>
+      </div>
     </section>
   );
 };
@@ -499,6 +559,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     pushToast,
   } = useOAStore();
 
+  const { isMobile } = useViewport();
   const [year, setYear] = useState<'2026' | '2025'>('2026');
   const [contractType, setContractType] = useState<'全部' | '新购' | '续费'>('全部');
   const [quarter, setQuarter] = useState<'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4'>('ALL');
@@ -671,7 +732,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     const opps = rows.map((b) => b.opp);
     const achieveRates = rows.map((b) => b.achievePct);
     const peakRate = Math.max(...achieveRates, 100);
-    const rateAxisMax = Math.max(120, Math.ceil((peakRate + 15) / 20) * 20);
+    const rateAxisMax = Math.max(130, Math.ceil((peakRate + 25) / 20) * 20);
 
     return {
       tooltip: createRichAxisTooltip({
@@ -696,21 +757,30 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       }),
       legend: {
         bottom: 0,
-        itemGap: 18,
-        textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted },
+        type: isMobile ? 'scroll' : 'plain',
+        itemGap: isMobile ? 10 : 18,
+        textStyle: { fontSize: isMobile ? 10.5 : 11.5, color: OA_CHART_COLORS.muted },
       },
-      grid: { left: 10, right: 20, top: 34, bottom: 34, containLabel: true },
+      grid: isMobile
+        ? { left: 4, right: 8, top: 14, bottom: 34, containLabel: true }
+        : { left: 10, right: 20, top: 28, bottom: 34, containLabel: true },
       xAxis: {
         type: 'category',
         data: rows.map((b) => b.label),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { interval: 0, color: OA_CHART_COLORS.ink, fontSize: 12, fontWeight: 600 },
+        axisLabel: {
+          interval: 0,
+          rotate: isMobile && rows.length > 4 ? 22 : 0,
+          color: OA_CHART_COLORS.ink,
+          fontSize: isMobile ? 10.5 : 12,
+          fontWeight: 600,
+        },
       },
       yAxis: [
         {
           type: 'value',
-          axisLabel: { formatter: '{value}万', color: OA_CHART_COLORS.muted, fontSize: 11 },
+          axisLabel: { formatter: '{value}万', color: OA_CHART_COLORS.muted, fontSize: isMobile ? 10 : 11 },
           splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
         },
         {
@@ -718,7 +788,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           min: 0,
           max: rateAxisMax,
           splitNumber: 4,
-          axisLabel: { formatter: '{value}%', color: OA_CHART_COLORS.muted, fontSize: 10.5 },
+          axisLabel: { formatter: '{value}%', color: OA_CHART_COLORS.muted, fontSize: isMobile ? 9.5 : 10.5 },
           splitLine: { show: false },
         },
       ],
@@ -726,7 +796,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
         {
           name: '目标',
           type: 'bar',
-          barMaxWidth: 26,
+          barMaxWidth: isMobile ? 18 : 26,
           barGap: '20%',
           data: targets,
           itemStyle: { color: '#DCE6F9', borderRadius: [6, 6, 0, 0] },
@@ -736,7 +806,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
         {
           name: includeOpp ? '签约' : '实际',
           type: 'bar',
-          barMaxWidth: 26,
+          barMaxWidth: isMobile ? 18 : 26,
           data: actuals,
           itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [6, 6, 0, 0] },
           emphasis: {
@@ -750,7 +820,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               {
                 name: '商机',
                 type: 'bar' as const,
-                barMaxWidth: 26,
+                barMaxWidth: isMobile ? 18 : 26,
                 data: opps,
                 itemStyle: { color: vGradient('#0E7490', '#22B8CF'), borderRadius: [6, 6, 0, 0] },
                 emphasis: { focus: 'series' as const },
@@ -782,8 +852,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             silent: true,
             lineStyle: { color: '#94A3B8', type: 'dashed', width: 1.2 },
             label: {
-              position: 'insideStartTop',
-              distance: [8, 4],
+              position: 'insideEndTop',
+              distance: [6, 4],
               formatter: '100% 达标线',
               fontSize: 10.5,
               fontWeight: 600,
@@ -803,12 +873,14 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
 
   const brandBarOption = useMemo(
     () => buildBrandComboOption(visibleBrands, mode === 'strategicTarget'),
-    [mode, visibleBrands]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mode, visibleBrands, isMobile]
   );
 
   const productBarOption = useMemo(
     () => buildBrandComboOption(visibleBrands, false),
-    [visibleBrands]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [visibleBrands, isMobile]
   );
 
   if (API_MODE === 'remote' && (fetchFailed || !remoteMatrix)) {
@@ -1029,14 +1101,14 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
         pointerType: 'shadow',
         valueFormatter: (v) => `¥${Number(v).toLocaleString('zh-CN')}万`,
       }),
-      grid: { left: 8, right: 64, top: 8, bottom: 8, containLabel: true },
+      grid: { left: 6, right: isMobile ? 54 : 64, top: 8, bottom: 8, containLabel: true },
       xAxis: { type: 'value', show: false },
       yAxis: {
         type: 'category',
         data: topIndustries.map((i) => i.name),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: OA_CHART_COLORS.ink, fontSize: 11.5, fontWeight: 600 },
+        axisLabel: { color: OA_CHART_COLORS.ink, fontSize: isMobile ? 10.5 : 11.5, fontWeight: 600 },
       },
       series: [
         {
@@ -1053,7 +1125,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               return `¥${val.toLocaleString('zh-CN')}万`;
             },
             color: OA_CHART_COLORS.ink,
-            fontSize: 11,
+            fontSize: isMobile ? 10.5 : 11,
             fontWeight: 700,
           },
         },
@@ -1062,32 +1134,47 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
 
     return (
       <PageShell>
-        <MetricBand cols={4}>
-          <KpiCard label="客户总家数" value={totalCustomers} unit="家" accent="blue" />
+        <MetricBand
+          cols={4}
+          className="max-sm:px-3 max-sm:py-2.5 [&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4"
+        >
+          <KpiCard
+            label="客户总家数"
+            value={totalCustomers}
+            unit="家"
+            subLabel={`已签约占比 ${safePercent(signedCustomers, totalCustomers, 1)}%`}
+            accent="blue"
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
+          />
           <KpiCard
             label="跟单中客户"
             value={activeCustomers}
             unit="家"
             subLabel={`覆盖 ${safePercent(activeCustomers, totalCustomers, 1)}%`}
             accent="violet"
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
           <KpiCard
             label="老客复购家数"
             value={repeatCustomers}
             unit="家"
-            trend={`复购 ${safePercent(repeatCustomers, totalCustomers, 0)}%`}
+            badge={`复购 ${safePercent(repeatCustomers, totalCustomers, 0)}%`}
+            badgeTone="emerald"
+            subLabel={`占总客户 ${safePercent(repeatCustomers, totalCustomers, 1)}%`}
             accent="emerald"
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
           <KpiCard
             label="累计签约客户"
             value={signedCustomers}
             unit="家"
-            subLabel={`满意度 ${avgSat}`}
+            subLabel={`满意度 ${avgSat} / 5.0`}
             accent="amber"
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
         </MetricBand>
 
-        <div className="space-y-4 px-4 pb-6 pt-1 lg:px-6">
+        <div className="space-y-4 px-3 pb-6 pt-1 sm:px-4 lg:px-6">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <SurfaceCard
               title="核心客户价值贡献 TOP 8"
@@ -1099,76 +1186,133 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               {top8Rows.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-400">暂无客户产出记录</div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="oa-table w-full min-w-[540px] text-xs">
-                    <thead>
-                      <tr>
-                        <th className="w-10 whitespace-nowrap pl-3 pr-1.5 py-2.5 text-center">排名</th>
-                        <th className="whitespace-nowrap px-2 py-2.5">客户名称</th>
-                        <th className="whitespace-nowrap px-2 py-2.5">客户等级</th>
-                        <th className="whitespace-nowrap px-2 py-2.5">负责人</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right">年度目标</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right">本年产出</th>
-                        <th className="whitespace-nowrap pl-2 pr-3.5 py-2.5 text-right">占比</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {top8Rows.map((item, idx) => (
-                        <tr key={item.id} className="oa-row">
-                          <td className="whitespace-nowrap pl-3 pr-1.5 py-2.5 text-center font-mono text-[11px] font-bold tabular-nums">
+                <>
+                  {/* 手机端 TOP 8 卡片流 (<768px) */}
+                  <div className="divide-y divide-[#EDF2F7] md:hidden">
+                    {top8Rows.map((item, idx) => (
+                      <div key={item.id} className="space-y-2 px-3.5 py-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 flex-1 items-start gap-2">
                             <span
-                              className={
+                              className={`mt-0.5 w-5 shrink-0 font-mono text-[11px] font-bold tabular-nums ${
                                 idx === 0
                                   ? 'text-[#2356D8]'
                                   : idx < 3
                                   ? 'text-slate-700'
                                   : 'text-slate-400'
-                              }
+                              }`}
                             >
                               {String(idx + 1).padStart(2, '0')}
                             </span>
-                          </td>
-                          <td className="max-w-[168px] px-2 py-2.5">
-                            <div
-                              className="max-w-[152px] truncate font-semibold text-slate-900"
-                              title={item.fullName}
-                            >
-                              {item.displayName}
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-bold text-slate-900">
+                                {item.displayName}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-400">
+                                <StatusBadge value={item.tier} />
+                                <span className="truncate">{item.industry}</span>
+                              </div>
                             </div>
-                            <div className="max-w-[152px] truncate text-[10.5px] text-slate-400">
-                              {item.industry}
+                          </div>
+                          <div className="shrink-0 text-right tabular-nums">
+                            <div className="text-[13.5px] font-bold text-slate-900">
+                              ¥{item.signedWan.toLocaleString('zh-CN')}万
                             </div>
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5">
-                            <StatusBadge value={item.tier} />
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5">
-                            <AvatarChip name={item.owner} showName size="sm" />
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-slate-500">
-                            {item.targetWan > 0 ? `¥${item.targetWan.toLocaleString('zh-CN')}万` : '—'}
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right font-bold tabular-nums text-slate-900">
-                            ¥{item.signedWan.toLocaleString('zh-CN')}万
-                          </td>
-                          <td className="whitespace-nowrap pl-2 pr-3.5 py-2.5 text-right">
-                            <div className="inline-flex items-center justify-end gap-1.5">
-                              <ProgressBar
-                                value={item.sharePct}
-                                showLabel={false}
-                                widthClass="w-10"
-                                tone={idx === 0 ? 'brand' : 'emerald'}
-                              />
-                              <span className="w-10 text-right font-semibold tabular-nums text-slate-600">
-                                {item.sharePct.toFixed(1)}%
-                              </span>
+                            <div className="text-[10px] text-slate-400">
+                              目标 {item.targetWan > 0 ? `¥${item.targetWan.toLocaleString('zh-CN')}万` : '—'}
                             </div>
-                          </td>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 pl-7">
+                          <AvatarChip name={item.owner} showName size="sm" />
+                          <div className="flex items-center gap-2">
+                            <ProgressBar
+                              value={item.sharePct}
+                              showLabel={false}
+                              widthClass="w-16"
+                              tone={idx === 0 ? 'brand' : 'emerald'}
+                            />
+                            <span className="w-10 text-right text-[11px] font-semibold tabular-nums text-slate-600">
+                              {item.sharePct.toFixed(1)}%
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* 平板与桌面端表格 (>=768px) */}
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="oa-table w-full min-w-[540px] text-xs">
+                      <thead>
+                        <tr>
+                          <th className="w-10 whitespace-nowrap pl-3 pr-1.5 py-2.5 text-center">排名</th>
+                          <th className="whitespace-nowrap px-2 py-2.5">客户名称</th>
+                          <th className="whitespace-nowrap px-2 py-2.5">客户等级</th>
+                          <th className="whitespace-nowrap px-2 py-2.5">负责人</th>
+                          <th className="whitespace-nowrap px-2 py-2.5 text-right">年度目标</th>
+                          <th className="whitespace-nowrap px-2 py-2.5 text-right">本年产出</th>
+                          <th className="whitespace-nowrap pl-2 pr-3.5 py-2.5 text-right">占比</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {top8Rows.map((item, idx) => (
+                          <tr key={item.id} className="oa-row">
+                            <td className="whitespace-nowrap pl-3 pr-1.5 py-2.5 text-center font-mono text-[11px] font-bold tabular-nums">
+                              <span
+                                className={
+                                  idx === 0
+                                    ? 'text-[#2356D8]'
+                                    : idx < 3
+                                    ? 'text-slate-700'
+                                    : 'text-slate-400'
+                                }
+                              >
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                            </td>
+                            <td className="max-w-[168px] px-2 py-2.5">
+                              <div
+                                className="max-w-[152px] truncate font-semibold text-slate-900"
+                                title={item.fullName}
+                              >
+                                {item.displayName}
+                              </div>
+                              <div className="max-w-[152px] truncate text-[10.5px] text-slate-400">
+                                {item.industry}
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5">
+                              <StatusBadge value={item.tier} />
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5">
+                              <AvatarChip name={item.owner} showName size="sm" />
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-slate-500">
+                              {item.targetWan > 0 ? `¥${item.targetWan.toLocaleString('zh-CN')}万` : '—'}
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5 text-right font-bold tabular-nums text-slate-900">
+                              ¥{item.signedWan.toLocaleString('zh-CN')}万
+                            </td>
+                            <td className="whitespace-nowrap pl-2 pr-3.5 py-2.5 text-right">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <ProgressBar
+                                  value={item.sharePct}
+                                  showLabel={false}
+                                  widthClass="w-10"
+                                  tone={idx === 0 ? 'brand' : 'emerald'}
+                                />
+                                <span className="w-10 text-right font-semibold tabular-nums text-slate-600">
+                                  {item.sharePct.toFixed(1)}%
+                                </span>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </SurfaceCard>
 
@@ -1186,8 +1330,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                     centerValue={`¥${revTotalWan.toLocaleString('zh-CN')}`}
                     centerLabel="总产出(万)"
                     unit="万"
-                    layout="side"
-                    ringSize={152}
+                    layout={isMobile ? 'stacked' : 'side'}
+                    ringSize={isMobile ? 136 : 152}
                     className="w-full justify-center"
                   />
                 </div>
@@ -1224,7 +1368,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               className="lg:col-span-7"
             >
               {topIndustries.length > 0 ? (
-                <EChart option={industryBarOption} height={212} />
+                <EChart option={industryBarOption} height={isMobile ? 220 : 212} />
               ) : (
                 <div className="flex h-[212px] items-center justify-center text-xs text-slate-400">
                   暂无行业产出记录
@@ -1239,7 +1383,33 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               noPadding
               className="lg:col-span-5"
             >
-              <div className="overflow-x-auto">
+              {/* 手机端分层卡片流 (<768px) */}
+              <div className="divide-y divide-[#EDF2F7] md:hidden">
+                {tierStats.map((t) => (
+                  <div key={t.tier} className="flex items-center justify-between gap-2 px-3.5 py-3 text-xs tabular-nums">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <StatusBadge value={t.tier} />
+                        <span className="font-semibold text-slate-800">{t.count} 家</span>
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-400">
+                        户均 ¥{t.avgWan.toLocaleString('zh-CN')}万 · 满意度{' '}
+                        <span className="font-semibold text-[#0F8A5F]">{t.sat}</span>
+                      </div>
+                    </div>
+                    <div className="text-right font-bold text-slate-900">
+                      ¥{t.sumWan.toLocaleString('zh-CN')}万
+                    </div>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between bg-[#F6F8FB] px-3.5 py-2.5 text-xs font-bold tabular-nums">
+                  <span className="text-slate-900">全部客户（{totalCustomers} 家）</span>
+                  <span className="text-[#1D46B8]">¥{tierTotalWan.toLocaleString('zh-CN')}万</span>
+                </div>
+              </div>
+
+              {/* 平板与桌面端表格 (>=768px) */}
+              <div className="hidden overflow-x-auto md:block">
                 <table className="oa-table w-full text-xs">
                   <thead>
                     <tr>
@@ -1309,7 +1479,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       allowClear
       maxTagCount={1}
       placeholder="全部品牌"
-      className="w-48 shrink-0"
+      className="min-w-[132px] flex-1 sm:w-44 sm:flex-none lg:w-48 shrink-0"
       popupMatchSelectWidth={false}
       optionFilterProp="value"
       value={selectedBrands}
@@ -1331,12 +1501,54 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
 
     return (
       <PageShell>
-        <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
+        <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
+          {/* 手机端黄金双行 Row 1：季度胶囊 + 年度下拉，零裁切 */}
+          <div className="flex items-center justify-between gap-2 md:hidden">
+            <SegmentedTabs
+              layoutId="prod-op-q-m"
+              value={quarter}
+              onChange={(v) => setQuarter(v as 'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4')}
+              className="shrink-0 flex-nowrap [&>button]:px-2"
+              options={(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => ({
+                value: q,
+                label: q === 'ALL' ? '全年' : q,
+              }))}
+            />
+            <select
+              aria-label="筛选年度"
+              value={year}
+              onChange={(e) => setYear(e.target.value as '2026' | '2025')}
+              className="oa-input h-8 w-auto shrink-0 py-0 text-xs font-semibold"
+            >
+              <option value="2026">2026年</option>
+              <option value="2025">2025年</option>
+            </select>
+          </div>
+          {/* 手机端黄金双行 Row 2：合同类型 + 品牌筛选 + 覆盖统计 */}
+          <div className="flex items-center gap-1.5 md:hidden">
+            <select
+              aria-label="筛选合同类型"
+              value={contractType}
+              onChange={(e) => setContractType(e.target.value as '全部' | '新购' | '续费')}
+              className="oa-input h-8 w-auto shrink-0 py-0 text-xs"
+            >
+              <option value="全部">全部</option>
+              <option value="新购">新购</option>
+              <option value="续费">续费</option>
+            </select>
+            {brandPicker}
+            <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-slate-500">
+              {uniqueCoveredClients}/{totalCustomerBase} 家
+            </span>
+          </div>
+
+          {/* 平板与桌面端 (>=768px) */}
+          <div className="hidden flex-wrap items-center gap-1.5 md:flex">
             <SegmentedTabs
               layoutId="prod-op-q"
               value={quarter}
               onChange={(v) => setQuarter(v as 'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4')}
+              className="shrink-0 flex-nowrap [&>button]:px-2"
               options={(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => ({
                 value: q,
                 label:
@@ -1349,6 +1561,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               layoutId="prod-op-year"
               value={year}
               onChange={(v) => setYear(v as '2026' | '2025')}
+              className="shrink-0 flex-nowrap [&>button]:px-2"
               options={[
                 { value: '2026', label: '2026' },
                 { value: '2025', label: '2025' },
@@ -1358,34 +1571,42 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               layoutId="prod-op-type"
               value={contractType}
               onChange={(v) => setContractType(v as '全部' | '新购' | '续费')}
+              className="shrink-0 flex-nowrap [&>button]:px-2"
               options={[
                 { value: '全部', label: '全部合同' },
                 { value: '新购', label: '新购' },
                 { value: '续费', label: '续费' },
               ]}
             />
-            {brandPicker}
           </div>
-          <span className="text-xs tabular-nums text-slate-500">
-            客户总库 {totalCustomerBase} 家 · 已成交及跟单覆盖 {uniqueCoveredClients} 家
-          </span>
+          <div className="hidden items-center justify-between gap-2 md:flex">
+            {brandPicker}
+            <span className="shrink-0 text-xs tabular-nums text-slate-500">
+              覆盖 {uniqueCoveredClients}/{totalCustomerBase} 家
+            </span>
+          </div>
         </FilterToolbar>
 
-        <MetricBand cols={4} className="pb-1">
+        <MetricBand
+          cols={4}
+          className="pb-1 max-sm:px-3 max-sm:py-2.5 [&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4"
+        >
           <MetricTile
             label="品牌考核目标"
-            value={`¥${totalT.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
+            value={`¥${totalT.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
             unit="万"
             icon={<Target className="h-3.5 w-3.5" />}
             tone="brand"
             highlight
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
           <MetricTile
             label="品牌实际完成"
-            value={`¥${totalA.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
+            value={`¥${totalA.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
             unit="万"
             icon={<CheckCircle2 className="h-3.5 w-3.5" />}
             tone="emerald"
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
           <MetricTile
             label="综合达成率"
@@ -1393,31 +1614,90 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             icon={<TrendingUp className="h-3.5 w-3.5" />}
             tone={totalPct >= 100 ? 'emerald' : 'amber'}
             progress={totalPct}
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
           <MetricTile
             label="去重覆盖客户"
             value={uniqueCoveredClients}
-            unit={`家 / 库内 ${totalCustomerBase} 家`}
+            unit="家"
+            subLabel={`库内共 ${totalCustomerBase} 家`}
             icon={<Building2 className="h-3.5 w-3.5" />}
             tone="brand"
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
         </MetricBand>
 
-        <div className="space-y-4 p-4 lg:p-6">
+        <div className="space-y-4 p-3 sm:p-4 lg:p-6">
           <SurfaceCard title="品牌目标与实绩对比" icon={<TrendingUp className="h-3.5 w-3.5" />} tone="brand">
-            <EChart option={productBarOption} height={248} />
+            <EChart option={productBarOption} height={isMobile ? 224 : 248} />
           </SurfaceCard>
           <SurfaceCard title="品牌经营明细" icon={<Layers className="h-3.5 w-3.5" />} tone="emerald" noPadding>
-            <div className="overflow-x-auto">
-              <table className="oa-table w-full min-w-[700px] text-xs">
+            {/* 手机端品牌经营卡片流 (<768px) */}
+            <div className="divide-y divide-[#EDF2F7] md:hidden">
+              {visibleBrands.map((row) => (
+                <div key={row.key} className="space-y-2 px-3.5 py-3 tabular-nums">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <VendorLogo brand={row.label} size="sm" variant="tile" showName />
+                      <span className="shrink-0 text-[11px] text-slate-400">{row.clientCount} 家</span>
+                    </div>
+                    <span
+                      className={`text-sm font-bold ${
+                        row.achievePct >= 100 ? 'text-[#0F8A5F]' : 'text-[#B45309]'
+                      }`}
+                    >
+                      {row.achievePct.toFixed(1)}%
+                    </span>
+                  </div>
+                  <ProgressBar
+                    value={Math.min(100, row.achievePct)}
+                    showLabel={false}
+                    widthClass="w-full"
+                    tone={row.achievePct >= 100 ? 'emerald' : 'amber'}
+                  />
+                  <div className="grid grid-cols-3 gap-2 border-t border-[#EDF2F7] pt-2 text-[11px]">
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-slate-400">考核目标</div>
+                      <div className="mt-0.5 truncate font-semibold text-slate-800">
+                        ¥{row.target.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}万
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-slate-400">实际完成</div>
+                      <div className="mt-0.5 truncate font-bold text-[#0F8A5F]">
+                        ¥{row.actual.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}万
+                      </div>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <div className="text-[10px] text-slate-400">新购 / 续费</div>
+                      <div className="mt-0.5 truncate font-medium text-slate-700">
+                        {row.newAchievePct.toFixed(0)}% / {row.renewAchievePct.toFixed(0)}%
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#F6F8FB] px-3.5 py-2.5 text-xs font-bold tabular-nums">
+                <span className="text-slate-900">
+                  {selectedBrands.length ? '所选合计' : '全品牌去重合计'}（{uniqueCoveredClients} 家）
+                </span>
+                <span className="text-[#2356D8]">
+                  ¥{totalA.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万 · {totalPct.toFixed(1)}%
+                </span>
+              </div>
+            </div>
+
+            {/* 平板与桌面端表格 (>=768px) */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="oa-table w-full min-w-[600px] lg:min-w-[700px] text-xs">
                 <thead>
                   <tr>
                     <th className="whitespace-nowrap px-5 py-2.5">原厂品牌</th>
                     <th className="whitespace-nowrap px-3 py-2.5 text-right">覆盖客户</th>
                     <th className="whitespace-nowrap px-3 py-2.5 text-right">考核目标</th>
                     <th className="whitespace-nowrap px-3 py-2.5 text-right">实际完成</th>
-                    <th className="whitespace-nowrap px-3 py-2.5 text-right">新购达成</th>
-                    <th className="whitespace-nowrap px-3 py-2.5 text-right">续费达成</th>
+                    <th className="hidden whitespace-nowrap px-3 py-2.5 text-right lg:table-cell">新购达成</th>
+                    <th className="hidden whitespace-nowrap px-3 py-2.5 text-right lg:table-cell">续费达成</th>
                     <th className="whitespace-nowrap px-5 py-2.5 text-right">综合达成</th>
                   </tr>
                 </thead>
@@ -1436,10 +1716,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                       <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-slate-900">
                         ¥{row.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-slate-700">
+                      <td className="hidden whitespace-nowrap px-3 py-3 text-right tabular-nums text-slate-700 lg:table-cell">
                         {row.newAchievePct.toFixed(1)}%
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-slate-700">
+                      <td className="hidden whitespace-nowrap px-3 py-3 text-right tabular-nums text-slate-700 lg:table-cell">
                         {row.renewAchievePct.toFixed(1)}%
                       </td>
                       <td className="whitespace-nowrap px-5 py-3 text-right">
@@ -1474,10 +1754,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">
                       ¥{totalA.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
+                    <td className="hidden px-3 py-2.5 text-right tabular-nums text-slate-600 lg:table-cell">
                       {safePercent(newWan, totalT).toFixed(1)}%
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
+                    <td className="hidden px-3 py-2.5 text-right tabular-nums text-slate-600 lg:table-cell">
                       {safePercent(renewWan, totalT).toFixed(1)}%
                     </td>
                     <td className="px-5 py-2.5 text-right font-bold tabular-nums text-[#2356D8]">
@@ -1568,13 +1848,72 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
 
   return (
     <PageShell>
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2 xl:flex-nowrap">
-        <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
+      <FilterToolbar className="flex flex-col gap-2 xl:flex-row xl:flex-nowrap xl:items-center xl:justify-between">
+        {/* 手机端黄金双行 Row 1：季度胶囊 + 年度下拉，零裁切 */}
+        <div className="flex items-center justify-between gap-2 md:hidden">
+          <SegmentedTabs
+            layoutId={`ana-q-m-${mode}`}
+            value={quarter}
+            onChange={(v) => setQuarter(v as 'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4')}
+            className="shrink-0 flex-nowrap [&>button]:px-2"
+            options={(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => ({
+              value: q,
+              label: q === 'ALL' ? '全年' : q,
+            }))}
+          />
+          <select
+            aria-label="筛选年度"
+            value={year}
+            onChange={(e) => setYear(e.target.value as '2026' | '2025')}
+            className="oa-input h-8 w-auto shrink-0 py-0 text-xs font-semibold"
+          >
+            <option value="2026">2026年</option>
+            <option value="2025">2025年</option>
+          </select>
+        </div>
+
+        {/* 手机端黄金双行 Row 2：合同类型 + 品牌筛选 + 比例/导出 */}
+        <div className="flex items-center gap-1.5 md:hidden">
+          <select
+            aria-label="筛选合同类型"
+            value={contractType}
+            onChange={(e) => setContractType(e.target.value as '全部' | '新购' | '续费')}
+            className="oa-input h-8 w-auto shrink-0 py-0 text-xs"
+          >
+            <option value="全部">全部</option>
+            <option value="新购">新购</option>
+            <option value="续费">续费</option>
+          </select>
+          {brandPicker}
+          <button
+            type="button"
+            disabled={API_MODE === 'remote' && (!remoteRatios || !hasPermission('kpi:manage'))}
+            onClick={() => {
+              setRatioDraft(activeRatios);
+              setRatioOpen(true);
+            }}
+            className="oa-btn-filter h-8 shrink-0 whitespace-nowrap px-2 text-xs"
+          >
+            <DuoSlidersIcon className="h-3.5 w-3.5" />
+            <span>比例</span>
+          </button>
+          <button
+            type="button"
+            onClick={exportPivotCsv}
+            className="oa-btn-export h-8 shrink-0 whitespace-nowrap px-2.5 text-xs"
+          >
+            <DuoExportDocIcon className="h-3.5 w-3.5" />
+            <span>导出</span>
+          </button>
+        </div>
+
+        {/* 平板与桌面端 (>=768px) */}
+        <div className="hidden flex-wrap items-center gap-1.5 md:flex xl:flex-nowrap">
           <SegmentedTabs
             layoutId={`ana-q-${mode}`}
             value={quarter}
             onChange={(v) => setQuarter(v as 'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4')}
-            className="flex-nowrap [&>button]:px-2"
+            className="shrink-0 flex-nowrap [&>button]:px-2"
             options={(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => ({
               value: q,
               label:
@@ -1587,7 +1926,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             layoutId={`ana-year-${mode}`}
             value={year}
             onChange={(v) => setYear(v as '2026' | '2025')}
-            className="flex-nowrap [&>button]:px-2"
+            className="shrink-0 flex-nowrap [&>button]:px-2"
             options={[
               { value: '2026', label: '2026' },
               { value: '2025', label: '2025' },
@@ -1597,7 +1936,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             layoutId={`ana-type-${mode}`}
             value={contractType}
             onChange={(v) => setContractType(v as '全部' | '新购' | '续费')}
-            className="flex-nowrap [&>button]:px-2"
+            className="shrink-0 flex-nowrap [&>button]:px-2"
             options={[
               { value: '全部', label: '全部' },
               { value: '新购', label: '新购' },
@@ -1606,7 +1945,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
+        <div className="hidden items-center gap-1.5 md:flex xl:flex-nowrap">
           {brandPicker}
           <button
             type="button"
@@ -1615,72 +1954,91 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               setRatioDraft(activeRatios);
               setRatioOpen(true);
             }}
-            className="oa-btn-ghost h-8 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            className="oa-btn-filter h-8 shrink-0 whitespace-nowrap px-2.5 text-xs"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            季度比例
+            <DuoSlidersIcon className="h-3.5 w-3.5" />
+            <span>季度比例</span>
           </button>
           <button
             type="button"
             onClick={exportPivotCsv}
-            className="oa-btn-brand h-8 shrink-0 whitespace-nowrap px-3 text-xs"
+            className="oa-btn-export h-8 shrink-0 whitespace-nowrap px-3 text-xs"
           >
-            <Download className="h-3.5 w-3.5" />
-            导出 CSV
+            <DuoExportDocIcon className="h-3.5 w-3.5" />
+            <span>导出 CSV</span>
           </button>
         </div>
       </FilterToolbar>
 
       {/* 顶部四联指标带：原厂视角突出品牌达标数与头部品牌贡献，销售/战略视角突出总额与差额 */}
       {isOriginalMode ? (
-        <MetricBand cols={4} className="pb-1">
+        <MetricBand
+          cols={4}
+          className="pb-1 max-sm:px-3 max-sm:py-2.5 [&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4"
+        >
           <MetricTile
             label="原厂考核目标总额"
-            value={`¥${companyTotal.target.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
+            value={`¥${companyTotal.target.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
             unit="万"
+            subLabel={`覆盖 ${visibleBrands.length} 个原厂品牌`}
             icon={<Target className="h-3.5 w-3.5" />}
             tone="brand"
             highlight
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
           <MetricTile
             label="原厂实际签约总额"
-            value={`¥${companyTotal.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
-            unit={`万 · 达成 ${companyTotal.achievePct.toFixed(1)}%`}
+            value={`¥${companyTotal.actual.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
+            unit="万"
+            subLabel={`综合达成 ${companyTotal.achievePct.toFixed(1)}%`}
             icon={<CheckCircle2 className="h-3.5 w-3.5" />}
             tone="emerald"
             progress={companyTotal.achievePct}
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
           <MetricTile
             label="原厂达标品牌"
             value={`${hitVendorCount} / ${visibleBrands.length}`}
-            unit="个品牌已达标"
+            unit="个"
+            subLabel="已达成考核目标"
             icon={<Award className="h-3.5 w-3.5" />}
             tone={hitVendorCount > 0 ? 'emerald' : 'amber'}
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
           <MetricTile
             label="头部原厂贡献"
             value={topVendor ? `${topVendorShare.toFixed(1)}%` : '—'}
-            unit={topVendor ? `${topVendor.label} · ¥${topVendor.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万` : ''}
+            subLabel={
+              topVendor
+                ? `${topVendor.label} · ¥${topVendor.actual.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}万`
+                : '暂无签约数据'
+            }
             icon={<PieChart className="h-3.5 w-3.5" />}
             tone="brand"
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
         </MetricBand>
       ) : (
-        <MetricBand cols={4} className="pb-1">
+        <MetricBand
+          cols={4}
+          className="pb-1 max-sm:px-3 max-sm:py-2.5 [&>div>div]:grid-cols-2 lg:[&>div>div]:grid-cols-4"
+        >
           <MetricTile
             label={mode === 'strategicTarget' ? '战略产品考核目标' : '考核目标合计'}
-            value={`¥${companyTotal.target.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
+            value={`¥${companyTotal.target.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
             unit="万"
             icon={<Target className="h-3.5 w-3.5" />}
             tone="brand"
             highlight
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
           <MetricTile
             label={mode === 'strategicTarget' ? '战略产品签约完成' : '实际签约完成'}
-            value={`¥${companyTotal.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
+            value={`¥${companyTotal.actual.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
             unit="万"
             icon={<CheckCircle2 className="h-3.5 w-3.5" />}
             tone="emerald"
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
           <MetricTile
             label="目标差额"
@@ -1688,6 +2046,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             unit="万"
             icon={<TrendingUp className="h-3.5 w-3.5" />}
             tone={companyTotal.gap >= 0 ? 'emerald' : 'amber'}
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
           <MetricTile
             label="综合达成率"
@@ -1695,11 +2054,12 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             icon={<BarChart3 className="h-3.5 w-3.5" />}
             tone={companyTotal.achievePct >= 100 ? 'emerald' : 'brand'}
             progress={companyTotal.achievePct}
+            className="min-w-0 max-sm:!px-3 max-sm:!py-2.5 max-sm:[&_span.text-\[23px\]]:!text-[18px]"
           />
         </MetricBand>
       )}
 
-      <div className="space-y-3.5 px-4 py-3.5 lg:px-6 lg:py-4">
+      <div className="space-y-3.5 px-3 py-3 sm:px-4 sm:py-3.5 lg:px-6 lg:py-4">
         {isOriginalMode ? (
           <>
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -1709,7 +2069,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                 tone="brand"
                 className="lg:col-span-7"
               >
-                <EChart option={brandBarOption} height={216} />
+                <EChart option={brandBarOption} height={isMobile ? 224 : 216} />
               </SurfaceCard>
               <SurfaceCard
                 title="原厂签约占比分布"
@@ -1723,8 +2083,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                     centerValue={`¥${companyTotal.actual.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}`}
                     centerLabel="原厂实绩(万)"
                     unit="万"
-                    layout="side"
-                    ringSize={150}
+                    layout={isMobile ? 'stacked' : 'side'}
+                    ringSize={isMobile ? 136 : 150}
                     activeName={selectedBrands.length === 1 ? selectedBrands[0] : undefined}
                     onSelect={(name) =>
                       setSelectedBrands((prev) => prev.includes(name) ? prev.filter(item => item !== name) : [...prev, name])
@@ -1741,16 +2101,73 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               tone="brand"
               noPadding
             >
-              <div className="overflow-x-auto">
-                <table className="oa-table w-full min-w-[720px] text-xs">
+              {/* 手机端原厂达成卡片流 (<768px) */}
+              <div className="divide-y divide-[#EDF2F7] md:hidden">
+                {visibleBrands.map((b) => {
+                  const diff = safeRound(b.actual - b.target, 6);
+                  const share = safePercent(b.actual, companyTotal.actual, 1);
+                  return (
+                    <div key={b.key} className="space-y-2 px-3.5 py-3 tabular-nums">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <VendorLogo brand={b.label} size="sm" variant="tile" showName />
+                          <span className="text-[11px] text-slate-400">占 {share.toFixed(1)}%</span>
+                        </div>
+                        <span
+                          className={`text-sm font-bold ${getRateColorClass(
+                            b.achievePct,
+                            b.target > 0
+                          )}`}
+                        >
+                          {b.target > 0 ? `${b.achievePct.toFixed(1)}%` : '—'}
+                        </span>
+                      </div>
+                      <ProgressBar
+                        value={Math.min(100, b.achievePct)}
+                        showLabel={false}
+                        widthClass="w-full"
+                        tone={b.achievePct >= 100 ? 'emerald' : b.achievePct >= 80 ? 'brand' : 'amber'}
+                      />
+                      <div className="grid grid-cols-3 gap-2 border-t border-[#EDF2F7] pt-2 text-[11px]">
+                        <div className="min-w-0">
+                          <div className="text-[10px] text-slate-400">原厂目标</div>
+                          <div className="mt-0.5 truncate font-semibold text-slate-800">
+                            ¥{b.target.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}万
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] text-slate-400">实际签约</div>
+                          <div className="mt-0.5 truncate font-bold text-slate-900">
+                            ¥{b.actual.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}万
+                          </div>
+                        </div>
+                        <div className="min-w-0 text-right">
+                          <div className="text-[10px] text-slate-400">差额 / 在途</div>
+                          <div
+                            className={`mt-0.5 truncate font-semibold ${
+                              diff >= 0 ? 'text-[#0F8A5F]' : 'text-[#DC2626]'
+                            }`}
+                          >
+                            {formatSignedCurrency(diff, '万')}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* 平板与桌面端表格 (>=768px) */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="oa-table w-full min-w-[600px] lg:min-w-[720px] text-xs">
                   <thead>
                     <tr>
                       <th className="whitespace-nowrap pl-5 pr-3 py-2">原厂品牌</th>
                       <th className="whitespace-nowrap px-3 py-2 text-right">原厂目标</th>
                       <th className="whitespace-nowrap px-3 py-2 text-right">实际签约</th>
                       <th className="whitespace-nowrap px-3 py-2 text-right">目标差额</th>
-                      <th className="whitespace-nowrap px-3 py-2 text-right">在途商机</th>
-                      <th className="whitespace-nowrap px-3 py-2 text-right">签约占比</th>
+                      <th className="hidden whitespace-nowrap px-3 py-2 text-right lg:table-cell">在途商机</th>
+                      <th className="hidden whitespace-nowrap px-3 py-2 text-right lg:table-cell">签约占比</th>
                       <th className="whitespace-nowrap pl-3 pr-5 py-2 text-right">原厂达标率</th>
                     </tr>
                   </thead>
@@ -1776,10 +2193,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                           >
                             {formatSignedCurrency(diff, '万')}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[#1D46B8]">
+                          <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-[#1D46B8] lg:table-cell">
                             ¥{b.opp.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}万
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-slate-600">
+                          <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-slate-600 lg:table-cell">
                             {share.toFixed(1)}%
                           </td>
                           <td className="whitespace-nowrap pl-3 pr-5 py-2.5 text-right">
@@ -1814,7 +2231,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             icon={<BarChart3 className="h-3.5 w-3.5" />}
             tone="brand"
           >
-            <EChart option={brandBarOption} height={236} />
+            <EChart option={brandBarOption} height={isMobile ? 224 : 236} />
           </SurfaceCard>
         )}
 
@@ -1896,7 +2313,20 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                   {ratioDraft[k]}%
                 </span>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label={`降低 ${k} 权重`}
+                  onClick={() =>
+                    setRatioDraft((prev) => ({
+                      ...prev,
+                      [k]: Math.max(0, prev[k] - 5),
+                    }))
+                  }
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] text-slate-600 active:scale-95"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
                 <input
                   type="range"
                   min={0}
@@ -1910,6 +2340,19 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                   }
                   className="flex-1 accent-[#2356D8]"
                 />
+                <button
+                  type="button"
+                  aria-label={`提高 ${k} 权重`}
+                  onClick={() =>
+                    setRatioDraft((prev) => ({
+                      ...prev,
+                      [k]: Math.min(100, prev[k] + 5),
+                    }))
+                  }
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] text-slate-600 active:scale-95"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
                 <input
                   type="number"
                   min={0}
@@ -1921,7 +2364,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                       [k]: Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))),
                     }))
                   }
-                  className="oa-input h-7 w-16 py-0 text-right tabular-nums"
+                  className="oa-input h-8 w-16 py-0 text-right tabular-nums"
                 />
               </div>
             </div>

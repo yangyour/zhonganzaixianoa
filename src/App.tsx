@@ -1,9 +1,15 @@
-import React, { Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
-import { Lock } from 'lucide-react';
+import React, { Suspense, useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { OAStoreProvider, useOAStore } from '@/store/OAStoreContext';
 import { HRStoreProvider } from '@/store/HRStoreContext';
-import { ErrorBoundary, ForbiddenPage, NotFoundPage, RouteFallback } from '@/components/common/ErrorBoundary';
+import { ArtisanSvgDefs } from '@/components/common/ArtisanIcons';
+import {
+  ErrorBoundary,
+  FeatureLockedPage,
+  ForbiddenPage,
+  NotFoundPage,
+  RouteFallback,
+} from '@/components/common/ErrorBoundary';
 import { AntdThemeProvider } from '@/components/ui/AntdThemeProvider';
 import { LoginPage } from '@/pages/LoginPage';
 import { EDITION_PACKAGES, FEATURE_META_LIST, type FeatureKey } from '@/config/editions';
@@ -72,7 +78,6 @@ const FeatureRouteGuard: React.FC<{ featureKey: FeatureKey; children: React.Reac
   children,
 }) => {
   const { isFeatureEnabled, editionConfig, user } = useOAStore();
-  const navigate = useNavigate();
 
   if (isFeatureEnabled(featureKey)) return children;
 
@@ -80,44 +85,34 @@ const FeatureRouteGuard: React.FC<{ featureKey: FeatureKey; children: React.Reac
   const edition = EDITION_PACKAGES[editionConfig.editionId];
 
   return (
-    <div className="flex min-h-[420px] items-center justify-center p-6">
-      <div className="max-w-md rounded-2xl border border-[#DCE3EE] bg-white p-7 text-center shadow-sm">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#2356D8] ring-1 ring-[#C7D8FE]">
-          <Lock className="h-5 w-5" />
-        </div>
-        <h2 className="mt-4 text-base font-bold text-slate-900">
-          {meta?.label || '该功能模块'}在当前版本未启用
-        </h2>
-        <p className="mt-2 text-xs leading-relaxed text-slate-500">
-          当前运行套餐：<strong className="text-slate-800">{edition.name}</strong>。
-          {meta?.bypassNote || '关闭此模块不会影响其余已启用模块的业务闭环流转。'}
-        </p>
-        <div className="mt-5 flex items-center justify-center gap-2">
-          <button
-            type="button"
-            onClick={() => navigate('/application/synergy/enterprisePortal')}
-            className="oa-btn-ghost text-xs"
-          >
-            返回企业门户
-          </button>
-          {user?.isAdmin && (
-            <button
-              type="button"
-              onClick={() => navigate('/admin/system/portal-auth')}
-              className="oa-btn-brand text-xs"
-            >
-              前往商业套餐与开关开启
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+    <FeatureLockedPage
+      featureLabel={meta?.label || '该功能模块'}
+      editionName={edition.name}
+      isAdmin={Boolean(user?.isAdmin)}
+    />
   );
 };
 
+const SPOTLIGHT_BTN_SELECTOR =
+  '.oa-btn-primary,.oa-btn-brand,.oa-btn-create,.oa-btn-save,.oa-btn-approve,.oa-btn-addsign,.oa-btn-transfer,.oa-btn-urge,.oa-btn-seal,.oa-btn-reject,.oa-btn-withdraw,.oa-btn-destroy,.oa-btn-ai,.oa-btn-cockpit-dark,.oa-btn-cockpit-dawn,.oa-btn-export,.oa-btn-import,.oa-btn-filter,.oa-btn-refresh,.oa-btn-print,.oa-btn-ghost,.oa-btn-subtle,.oa-rk,.oa-metric-interactive';
+
 export const App: React.FC = () => {
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      const el = target?.closest?.(SPOTLIGHT_BTN_SELECTOR) as HTMLElement | null;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      el.style.setProperty('--mx', `${e.clientX - r.left}px`);
+      el.style.setProperty('--my', `${e.clientY - r.top}px`);
+    };
+    document.addEventListener('pointermove', onMove, { passive: true });
+    return () => document.removeEventListener('pointermove', onMove);
+  }, []);
+
   return (
     <AntdThemeProvider>
+    <ArtisanSvgDefs />
     <ErrorBoundary>
       <OAStoreProvider>
         <HRStoreProvider>

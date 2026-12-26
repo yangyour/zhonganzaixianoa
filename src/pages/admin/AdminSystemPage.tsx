@@ -80,8 +80,10 @@ import {
 } from '@/services/api/adminSystem.api';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { AdminSidebar } from '@/components/layout/AdminSidebar';
-import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
+import { MobilePaginationBar } from '@/components/admin/AdminMobilePrimitives';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
+import { useViewport } from '@/hooks/useViewport';
 import {
   ActionPill,
   AvatarChip,
@@ -275,6 +277,8 @@ export const AdminSystemPage: React.FC = () => {
   const { sub = 'common-setting' } = useParams();
   const navigate = useNavigate();
   const { watermarkEnabled, setWatermarkEnabled, pushToast } = useOAStore();
+  const { width: viewportWidth } = useViewport();
+  const isWideDesktop = viewportWidth >= 1280;
   const [watermarkSaving, setWatermarkSaving] = useState(false);
 
   useEffect(() => {
@@ -363,6 +367,11 @@ export const AdminSystemPage: React.FC = () => {
   const [auditModuleFilter, setAuditModuleFilter] = useState<string | undefined>(undefined);
   const [loginSourceFilter, setLoginSourceFilter] = useState<string | undefined>(undefined);
   const [logKw, setLogKw] = useState('');
+  const [mobileLogFilterOpen, setMobileLogFilterOpen] = useState(false);
+  const [dictMobilePage, setDictMobilePage] = useState(1);
+  const [auditMobilePage, setAuditMobilePage] = useState(1);
+  const [loginMobilePage, setLoginMobilePage] = useState(1);
+  const [oauthMobilePage, setOauthMobilePage] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [auditPage, setAuditPage] = useState(1);
   const [auditTotal, setAuditTotal] = useState(0);
@@ -1035,7 +1044,8 @@ export const AdminSystemPage: React.FC = () => {
         title: '字典编码',
         dataIndex: 'code',
         key: 'code',
-        width: 170,
+        width: 152,
+        responsive: ['lg'],
         sorter: (a, b) => a.code.localeCompare(b.code),
         render: (val: string) => (
           <CodeChip value={val} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
@@ -1045,16 +1055,21 @@ export const AdminSystemPage: React.FC = () => {
         title: '字典名称',
         dataIndex: 'name',
         key: 'name',
-        width: 190,
+        width: 168,
         sorter: (a, b) => a.name.localeCompare(b.name, 'zh-CN'),
         render: (val: string, rec) => (
-          <div className="flex items-center gap-1.5">
-            <span className="font-semibold text-slate-900">{val}</span>
-            {rec.ruleProtected && (
-              <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
-                规则联动
-              </span>
-            )}
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate font-semibold text-slate-900">{val}</span>
+              {rec.ruleProtected && (
+                <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                  规则联动
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 truncate font-mono text-[10.5px] text-slate-400 lg:hidden">
+              {rec.code}
+            </div>
           </div>
         ),
       },
@@ -1062,10 +1077,10 @@ export const AdminSystemPage: React.FC = () => {
         title: '业务分类',
         dataIndex: 'category',
         key: 'category',
-        width: 120,
+        width: 102,
         sorter: (a, b) => a.category.localeCompare(b.category, 'zh-CN'),
         render: (val: string) => (
-          <span className="rounded-md bg-[#F3F6FA] px-2 py-0.5 text-xs font-medium text-slate-600">
+          <span className="whitespace-nowrap rounded-md bg-[#F3F6FA] px-2 py-0.5 text-xs font-medium text-slate-600">
             {val}
           </span>
         ),
@@ -1082,7 +1097,7 @@ export const AdminSystemPage: React.FC = () => {
               {shown.map((e) => (
                 <span
                   key={e.id}
-                  className="max-w-[110px] truncate rounded bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] text-slate-600 ring-1 ring-inset ring-[#E2E8F0]"
+                  className="max-w-[100px] truncate rounded bg-[#F8FAFC] px-1.5 py-0.5 text-[11px] text-slate-600 ring-1 ring-inset ring-[#E2E8F0]"
                   title={`${e.label} (${e.code})`}
                 >
                   {e.label}
@@ -1100,8 +1115,9 @@ export const AdminSystemPage: React.FC = () => {
       {
         title: '选项数',
         key: 'count',
-        width: 88,
+        width: 72,
         align: 'right',
+        responsive: ['lg'],
         sorter: (a, b) => a.entries.length - b.entries.length,
         render: (_, rec) => {
           const enabledCount = rec.entries.filter((e) => e.enabled).length;
@@ -1118,7 +1134,7 @@ export const AdminSystemPage: React.FC = () => {
         title: '启用',
         dataIndex: 'status',
         key: 'status',
-        width: 78,
+        width: 66,
         filters: [
           { text: '启用', value: '有效' },
           { text: '停用', value: '停用' },
@@ -1138,7 +1154,8 @@ export const AdminSystemPage: React.FC = () => {
         title: '更新时间',
         dataIndex: 'updatedAt',
         key: 'updatedAt',
-        width: 136,
+        width: 124,
+        responsive: ['xl'],
         sorter: (a, b) => (a.updatedAt || '').localeCompare(b.updatedAt || ''),
         render: (val: string) => (
           <span className="text-xs tabular-nums text-slate-400">{val || '—'}</span>
@@ -1147,11 +1164,13 @@ export const AdminSystemPage: React.FC = () => {
       {
         title: '操作',
         key: 'actions',
-        width: 100,
+        width: 96,
         align: 'right',
         render: (_, rec) => (
           <span onClick={(e) => e.stopPropagation()}>
-            <ActionPill onClick={() => openDictDrawer(rec)}>维护选项</ActionPill>
+            <ActionPill className="whitespace-nowrap" onClick={() => openDictDrawer(rec)}>
+              维护选项
+            </ActionPill>
           </span>
         ),
       },
@@ -1165,7 +1184,7 @@ export const AdminSystemPage: React.FC = () => {
         title: '账号',
         dataIndex: 'username',
         key: 'username',
-        width: adminTab === 'sys' ? 176 : 150,
+        width: 132,
         render: (val: string) => (
           <CodeChip value={val} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
         ),
@@ -1174,14 +1193,15 @@ export const AdminSystemPage: React.FC = () => {
         title: '姓名',
         dataIndex: 'name',
         key: 'name',
-        width: adminTab === 'sys' ? 156 : 136,
+        width: 118,
         render: (val: string) => <AvatarChip name={val} showName />,
       },
       {
         title: '所属部门',
         dataIndex: 'org',
         key: 'org',
-        width: adminTab === 'sys' ? 200 : 156,
+        width: 148,
+        ellipsis: true,
         render: (val: string) => <span className="text-xs text-slate-600">{val}</span>,
       },
     ];
@@ -1189,12 +1209,15 @@ export const AdminSystemPage: React.FC = () => {
       cols.push({
         title: '权限范围',
         key: 'scope',
+        width: 176,
         render: (_, rec) => (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/75">
+            <span className="whitespace-nowrap rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/75">
               全模块权限
             </span>
-            <span className="text-xs text-slate-500">{rec.orgScope || '全公司'}</span>
+            <span className="whitespace-nowrap text-xs text-slate-500">
+              {rec.orgScope || '全公司'}
+            </span>
           </div>
         ),
       });
@@ -1209,7 +1232,7 @@ export const AdminSystemPage: React.FC = () => {
               {mods.map((m) => (
                 <span
                   key={m}
-                  className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/75"
+                  className="whitespace-nowrap rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/75"
                 >
                   {m}
                 </span>
@@ -1221,7 +1244,8 @@ export const AdminSystemPage: React.FC = () => {
           title: '管辖范围',
           dataIndex: 'orgScope',
           key: 'orgScope',
-          width: 170,
+          width: 150,
+          responsive: ['xl'],
           render: (val: string) => <span className="text-xs text-slate-500">{val}</span>,
         }
       );
@@ -1231,13 +1255,14 @@ export const AdminSystemPage: React.FC = () => {
         title: '授权日期',
         dataIndex: 'grantedAt',
         key: 'grantedAt',
-        width: adminTab === 'sys' ? 132 : 112,
-        render: (val: string) => <span className="text-xs tabular-nums text-slate-400">{val}</span>,
+        width: 108,
+        responsive: ['lg'],
+        render: (val: string) => <span className="whitespace-nowrap text-xs tabular-nums text-slate-400">{val}</span>,
       },
       {
         title: '操作',
         key: 'action',
-        width: 96,
+        width: 82,
         align: 'right',
         render: (_, rec) => {
           const isLastSystemAdmin = rec.isSystem && systemAdminCount <= 1;
@@ -1266,7 +1291,7 @@ export const AdminSystemPage: React.FC = () => {
               onConfirm={() => void handleRemoveAdmin(rec.id)}
             >
               <span className="inline-flex">
-                <ActionPill variant="danger">移除</ActionPill>
+                <ActionPill variant="danger" className="whitespace-nowrap">移除</ActionPill>
               </span>
             </Popconfirm>
           );
@@ -1281,10 +1306,10 @@ export const AdminSystemPage: React.FC = () => {
       {
         title: '客户端',
         key: 'client',
-        width: 220,
+        width: 184,
         render: (_, rec) => (
-          <div>
-            {!remote && <div className="text-xs font-semibold text-slate-900">{rec.name}</div>}
+          <div className="min-w-0">
+            {!remote && <div className="truncate text-xs font-semibold text-slate-900">{rec.name}</div>}
             <div className="mt-1">
               <CodeChip value={rec.clientId} onCopied={() => pushToast('已复制 Client ID', 'info')} />
             </div>
@@ -1295,7 +1320,8 @@ export const AdminSystemPage: React.FC = () => {
         title: '密钥',
         dataIndex: 'clientSecretMasked',
         key: 'secret',
-        width: 148,
+        width: 136,
+        responsive: ['xl'],
         render: (val: string) => (
           <span className="font-mono text-xs text-slate-500">{val}</span>
         ),
@@ -1304,7 +1330,8 @@ export const AdminSystemPage: React.FC = () => {
         title: remote ? '权限范围' : '授权模式',
         dataIndex: remote ? 'scopes' : 'grantTypes',
         key: 'grantTypes',
-        width: 210,
+        width: 184,
+        responsive: ['lg'],
         render: (types: string[]) => (
           <div className="flex flex-wrap gap-1">
             {types.map((t) => (
@@ -1322,10 +1349,10 @@ export const AdminSystemPage: React.FC = () => {
         title: '回调地址',
         dataIndex: 'redirectUri',
         key: 'redirectUri',
-        ellipsis: true,
+        ellipsis: { showTitle: false },
         render: (val: string) => (
           <Tooltip title={val}>
-            <span className="font-mono text-xs text-slate-500">{val}</span>
+            <span className="block max-w-full truncate font-mono text-xs text-slate-500">{val}</span>
           </Tooltip>
         ),
       },
@@ -1334,7 +1361,8 @@ export const AdminSystemPage: React.FC = () => {
         dataIndex: 'accessTokenValidity',
         key: 'validity',
         hidden: remote,
-        width: 108,
+        responsive: ['xl'],
+        width: 92,
         align: 'center',
         render: (val: number) => (
           <span className="whitespace-nowrap text-xs tabular-nums text-slate-600">{val} 秒</span>
@@ -1344,7 +1372,7 @@ export const AdminSystemPage: React.FC = () => {
         title: '状态',
         dataIndex: 'status',
         key: 'status',
-        width: 108,
+        width: 84,
         align: 'center',
         render: (val: '启用' | '停用') => (
           <StatusBadge value={val === '启用' ? '生效中' : '已停用'} />
@@ -1353,13 +1381,15 @@ export const AdminSystemPage: React.FC = () => {
       {
         title: '操作',
         key: 'action',
-        width: 196,
+        width: 180,
         align: 'right',
         render: (_, rec) => (
-          <div className="inline-flex items-center gap-1.5">
-            <ActionPill variant="neutral" onClick={() => copyText(rec.clientId, ' Client ID')}>
-              <Copy className="h-3 w-3" />
-              ID
+          <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <ActionPill variant="neutral" className="whitespace-nowrap" onClick={() => copyText(rec.clientId, ' Client ID')}>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <Copy className="h-3 w-3 shrink-0" />
+                <span>ID</span>
+              </span>
             </ActionPill>
             <Popconfirm
               title="重置客户端密钥？"
@@ -1369,9 +1399,11 @@ export const AdminSystemPage: React.FC = () => {
               onConfirm={() => handleRotateSecret(rec)}
             >
               <span className="inline-flex">
-                <ActionPill>
-                  <RotateCcw className="h-3 w-3" />
-                  重置
+                <ActionPill className="whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                    <RotateCcw className="h-3 w-3 shrink-0" />
+                    <span>重置</span>
+                  </span>
                 </ActionPill>
               </span>
             </Popconfirm>
@@ -1383,7 +1415,7 @@ export const AdminSystemPage: React.FC = () => {
               onConfirm={() => handleDeleteClient(rec.id)}
             >
               <span className="inline-flex">
-                <ActionPill variant="danger">删除</ActionPill>
+                <ActionPill variant="danger" className="whitespace-nowrap">删除</ActionPill>
               </span>
             </Popconfirm>
           </div>
@@ -1399,7 +1431,8 @@ export const AdminSystemPage: React.FC = () => {
         title: '#',
         dataIndex: 'seqNo',
         key: 'seqNo',
-        width: 56,
+        width: 52,
+        responsive: ['xl'],
         sorter: (a, b) => a.seqNo - b.seqNo,
         render: (val: number) => (
           <span className="font-mono text-xs tabular-nums text-slate-400">#{val}</span>
@@ -1409,16 +1442,16 @@ export const AdminSystemPage: React.FC = () => {
         title: '操作人',
         dataIndex: 'operator',
         key: 'operator',
-        width: 120,
+        width: 98,
         render: (val: string) => <AvatarChip name={val} showName />,
       },
       {
         title: '模块',
         dataIndex: 'module',
         key: 'module',
-        width: 100,
+        width: 78,
         render: (val: string) => (
-          <span className="rounded-md bg-[#F3F6FA] px-2 py-0.5 text-xs font-medium text-slate-700">
+          <span className="whitespace-nowrap rounded-md bg-[#F3F6FA] px-2 py-0.5 text-xs font-medium text-slate-700">
             {val}
           </span>
         ),
@@ -1427,7 +1460,8 @@ export const AdminSystemPage: React.FC = () => {
         title: '动作',
         dataIndex: 'action',
         key: 'action',
-        width: 150,
+        width: 118,
+        ellipsis: true,
         render: (val: string) => <span className="text-xs font-semibold text-slate-900">{val}</span>,
       },
       {
@@ -1445,15 +1479,17 @@ export const AdminSystemPage: React.FC = () => {
         title: '时间',
         dataIndex: 'time',
         key: 'time',
-        width: 150,
+        width: 138,
+        responsive: ['lg'],
         sorter: (a, b) => a.time.localeCompare(b.time),
-        render: (val: string) => <span className="text-xs tabular-nums text-slate-500">{val}</span>,
+        render: (val: string) => <span className="whitespace-nowrap text-xs tabular-nums text-slate-500">{val}</span>,
       },
       {
         title: '来源 IP',
         dataIndex: 'ip',
         key: 'ip',
-        width: 158,
+        width: 152,
+        responsive: ['xl'],
         render: (val: string) => (
           <CodeChip
             value={val}
@@ -1465,21 +1501,22 @@ export const AdminSystemPage: React.FC = () => {
       {
         title: '哈希链',
         key: 'hash',
-        width: 155,
+        responsive: ['lg'],
+        width: isWideDesktop ? 148 : 74,
         render: (_, rec) => (
-          <div className="inline-flex items-center gap-1.5">
+          <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
             {rec.hashVerified ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
-                <ShieldCheck className="h-3 w-3" />
-                完整
+                <ShieldCheck className="h-3 w-3 shrink-0" />
+                <span>完整</span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-[#BE123C] ring-1 ring-inset ring-rose-200/80">
-                <ShieldAlert className="h-3 w-3" />
-                异常
+                <ShieldAlert className="h-3 w-3 shrink-0" />
+                <span>异常</span>
               </span>
             )}
-            <span className="font-mono text-[11px] text-slate-400">
+            <span className="hidden font-mono text-[11px] text-slate-400 xl:inline">
               {rec.currHash.slice(0, 8)}
             </span>
           </div>
@@ -1488,11 +1525,12 @@ export const AdminSystemPage: React.FC = () => {
       {
         title: '变更详情',
         key: 'detail',
-        width: 96,
+        width: 112,
         align: 'right',
         render: (_, rec) => (
           <span onClick={(e) => e.stopPropagation()}>
             <ActionPill
+              className="whitespace-nowrap"
               onClick={() => {
                 setDiffMode('table');
                 setAuditDetail(rec);
@@ -1504,7 +1542,7 @@ export const AdminSystemPage: React.FC = () => {
         ),
       },
     ],
-    [pushToast]
+    [isWideDesktop, pushToast]
   );
 
   const loginColumns: TableColumnsType<LoginLogRecord> = useMemo(
@@ -1513,23 +1551,24 @@ export const AdminSystemPage: React.FC = () => {
         title: '姓名',
         dataIndex: 'name',
         key: 'name',
-        width: 120,
+        width: 112,
         render: (val: string) => <AvatarChip name={val} showName />,
       },
       {
         title: '账号',
         dataIndex: 'username',
         key: 'username',
-        width: 135,
+        width: 124,
+        responsive: ['lg'],
         render: (val: string) => <CodeChip value={val} copyable={false} />,
       },
       {
         title: '入口',
         dataIndex: 'source',
         key: 'source',
-        width: 96,
+        width: 88,
         render: (val: string) => (
-          <span className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-xs font-medium text-[#1D46B8]">
+          <span className="whitespace-nowrap rounded-md bg-[#EEF3FF] px-2 py-0.5 text-xs font-medium text-[#1D46B8]">
             {val}
           </span>
         ),
@@ -1538,15 +1577,15 @@ export const AdminSystemPage: React.FC = () => {
         title: '结果',
         dataIndex: 'status',
         key: 'status',
-        width: 84,
+        width: 80,
         render: (val: '成功' | '失败') =>
           val === '成功' ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11.5px] font-medium text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11.5px] font-medium text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
               <CheckCircle2 className="h-3 w-3" />
               成功
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-inset ring-rose-200/80">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-rose-50 px-2 py-0.5 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-inset ring-rose-200/80">
               <XCircle className="h-3 w-3" />
               失败
             </span>
@@ -1556,21 +1595,23 @@ export const AdminSystemPage: React.FC = () => {
         title: '时间',
         dataIndex: 'time',
         key: 'time',
-        width: 155,
+        width: 144,
         sorter: (a, b) => a.time.localeCompare(b.time),
-        render: (val: string) => <span className="text-xs tabular-nums text-slate-500">{val}</span>,
+        render: (val: string) => <span className="whitespace-nowrap text-xs tabular-nums text-slate-500">{val}</span>,
       },
       {
         title: '终端',
         dataIndex: 'browser',
         key: 'browser',
+        responsive: ['xl'],
+        ellipsis: true,
         render: (val: string) => <span className="text-xs text-slate-600">{val}</span>,
       },
       {
         title: '来源 IP',
         dataIndex: 'ip',
         key: 'ip',
-        width: 158,
+        width: 146,
         render: (val: string) => (
           <CodeChip
             value={val}
@@ -1583,7 +1624,8 @@ export const AdminSystemPage: React.FC = () => {
         title: '属地',
         dataIndex: 'location',
         key: 'location',
-        width: 100,
+        width: 92,
+        responsive: ['xl'],
         render: (val: string) => <span className="text-xs text-slate-500">{val}</span>,
       },
     ],
@@ -1595,15 +1637,15 @@ export const AdminSystemPage: React.FC = () => {
       {
         title: '组件',
         key: 'name',
-        width: 210,
+        width: 174,
         render: (_, rec) => (
           <div className="flex items-center gap-2">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/75">
               {getRuntimeComponentIcon(rec.key)}
             </span>
-            <div>
-              <div className="text-xs font-semibold text-slate-900">{rec.name}</div>
-              <div className="text-[11px] text-slate-400">{rec.engine}</div>
+            <div className="min-w-0">
+              <div className="truncate text-xs font-semibold text-slate-900">{rec.name}</div>
+              <div className="truncate text-[11px] text-slate-400">{rec.engine}</div>
             </div>
           </div>
         ),
@@ -1613,7 +1655,8 @@ export const AdminSystemPage: React.FC = () => {
         dataIndex: 'container',
         key: 'container',
         hidden: !runtime?.components.some(item => item.container != null),
-        width: 195,
+        responsive: ['xl'],
+        width: 184,
         render: (val: string) => <CodeChip value={val} copyable={false} />,
       },
       {
@@ -1621,9 +1664,10 @@ export const AdminSystemPage: React.FC = () => {
         dataIndex: 'endpoint',
         key: 'endpoint',
         hidden: !runtime?.components.some(item => item.endpoint != null),
-        width: 145,
+        responsive: ['lg'],
+        width: 136,
         render: (val: string) => (
-          <span className="font-mono text-xs tabular-nums text-slate-600">{val}</span>
+          <span className="whitespace-nowrap font-mono text-xs tabular-nums text-slate-600">{val}</span>
         ),
       },
       {
@@ -1631,8 +1675,11 @@ export const AdminSystemPage: React.FC = () => {
         dataIndex: 'isolation',
         key: 'isolation',
         hidden: !runtime?.components.some(item => item.isolation != null),
+        ellipsis: { showTitle: false },
         render: (val: string) => (
-          <span className="font-mono text-xs text-slate-700">{val}</span>
+          <Tooltip title={val}>
+            <span className="block max-w-full truncate font-mono text-xs text-slate-700">{val}</span>
+          </Tooltip>
         ),
       },
       {
@@ -1640,10 +1687,10 @@ export const AdminSystemPage: React.FC = () => {
         dataIndex: 'latencyMs',
         key: 'latencyMs',
         hidden: !runtime?.components.some(item => item.latencyMs != null),
-        width: 82,
+        width: 72,
         align: 'right',
         render: (val: number, rec) => (
-          <span className="text-xs font-medium tabular-nums text-slate-600">
+          <span className="whitespace-nowrap text-xs font-medium tabular-nums text-slate-600">
             {rec.status === 'online' && val != null ? `${val} ms` : '—'}
           </span>
         ),
@@ -1652,7 +1699,7 @@ export const AdminSystemPage: React.FC = () => {
         title: '状态',
         dataIndex: 'status',
         key: 'status',
-        width: 96,
+        width: 92,
         align: 'right',
         render: (val: RuntimeComponentStatus['status']) => (
           <StatusBadge value={mapComponentStatusLabel(val)} />
@@ -1679,9 +1726,55 @@ export const AdminSystemPage: React.FC = () => {
     [runtime]
   );
 
+  const MOBILE_DICT_SIZE = 12;
+  const safeDictMobilePage = Math.min(
+    dictMobilePage,
+    Math.max(1, Math.ceil(visibleDicts.length / MOBILE_DICT_SIZE))
+  );
+  const mobilePagedDicts = useMemo(() => {
+    const start = (safeDictMobilePage - 1) * MOBILE_DICT_SIZE;
+    return visibleDicts.slice(start, start + MOBILE_DICT_SIZE);
+  }, [visibleDicts, safeDictMobilePage]);
+
+  const MOBILE_LOG_SIZE = 10;
+  const safeAuditMobilePage = remote
+    ? auditPage
+    : Math.min(auditMobilePage, Math.max(1, Math.ceil(auditLogs.length / MOBILE_LOG_SIZE)));
+  const mobilePagedAuditLogs = useMemo(() => {
+    if (remote) return auditLogs;
+    const start = (safeAuditMobilePage - 1) * MOBILE_LOG_SIZE;
+    return auditLogs.slice(start, start + MOBILE_LOG_SIZE);
+  }, [auditLogs, remote, safeAuditMobilePage]);
+
+  const safeLoginMobilePage = Math.min(
+    loginMobilePage,
+    Math.max(1, Math.ceil(loginLogs.length / MOBILE_LOG_SIZE))
+  );
+  const mobilePagedLoginLogs = useMemo(() => {
+    const start = (safeLoginMobilePage - 1) * MOBILE_LOG_SIZE;
+    return loginLogs.slice(start, start + MOBILE_LOG_SIZE);
+  }, [loginLogs, safeLoginMobilePage]);
+
+  const MOBILE_OAUTH_SIZE = 8;
+  const safeOauthMobilePage = Math.min(
+    oauthMobilePage,
+    Math.max(1, Math.ceil(visibleOAuthClients.length / MOBILE_OAUTH_SIZE))
+  );
+  const mobilePagedOauthClients = useMemo(() => {
+    const start = (safeOauthMobilePage - 1) * MOBILE_OAUTH_SIZE;
+    return visibleOAuthClients.slice(start, start + MOBILE_OAUTH_SIZE);
+  }, [visibleOAuthClients, safeOauthMobilePage]);
+
+  const activeLogFilterCount =
+    (dateRangeStr[0] || dateRangeStr[1] ? 1 : 0) +
+    (logTab === 'audit' ? (auditModuleFilter ? 1 : 0) : loginSourceFilter ? 1 : 0);
+
+  const showSystemSidebar =
+    !isMenuDomain && !isDictDomain && !isAuthDomain && !isMethodologyDomain && !isAiAgentsDomain;
+
   return (
     <div className="flex h-full w-full overflow-hidden bg-[#F7F9FC]">
-      {!isMenuDomain && !isDictDomain && !isAuthDomain && !isMethodologyDomain && !isAiAgentsDomain && (
+      {showSystemSidebar && (
         <AdminSidebar
           title={isConnectDomain ? '通知与接口' : '系统审计'}
           icon={isConnectDomain ? 'Plug' : 'SlidersHorizontal'}
@@ -1693,8 +1786,14 @@ export const AdminSystemPage: React.FC = () => {
         />
       )}
 
-      <div className="flex-1 overflow-y-auto bg-[#F7F9FC]">
-        {/* 0. 菜单管理（全宽树形工作台） */}
+      <div
+        className={`min-h-0 min-w-0 flex-1 bg-[#F7F9FC] ${
+          sub === 'menu-manage'
+            ? 'flex flex-col overflow-hidden'
+            : 'overflow-y-auto overflow-x-hidden'
+        }`}
+      >
+        {/* 0. 菜单管理（M1 实时导航画布 + M2 空间拓扑蓝图） */}
         {sub === 'menu-manage' && <AdminMenuManagePage />}
 
         {/* 0.1 参数配置（系统配置工作台） */}
@@ -1792,12 +1891,12 @@ export const AdminSystemPage: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 flex items-center justify-between font-medium text-slate-600">
-                      <span>AppSecret（已脱敏 {settings.orgSync.appSecretMasked}）</span>
+                    <label className="mb-1.5 flex flex-wrap items-center justify-between gap-1 font-medium text-slate-600">
+                      <span className="min-w-0 truncate">AppSecret（已脱敏 {settings.orgSync.appSecretMasked}）</span>
                       {!remote && <button
                         type="button"
                         onClick={() => setShowOrgSecretInput((v) => !v)}
-                        className="text-slate-400 hover:text-slate-800"
+                        className="shrink-0 text-slate-400 hover:text-slate-800"
                         title={showOrgSecretInput ? '隐藏输入' : '查看新密钥输入'}
                       >
                         {showOrgSecretInput ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -1918,7 +2017,37 @@ export const AdminSystemPage: React.FC = () => {
         {/* 2. 管理员设置 */}
         {sub === 'manager-setting' && (
           <div>
-            <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
+            {/* 手机端双行工具条 */}
+            <FilterToolbar className="flex flex-col gap-2 md:hidden">
+              <div className="flex w-full items-center gap-2">
+                <SearchPillInput
+                  value={adminKw}
+                  onChange={setAdminKw}
+                  placeholder="姓名 / 账号 / 部门"
+                  widthClass="flex-1 min-w-0"
+                />
+                <button
+                  type="button"
+                  onClick={() => setAddAdminOpen(true)}
+                  className="oa-btn-brand h-9 shrink-0 px-3 text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>新增</span>
+                </button>
+              </div>
+              <SegmentedTabs
+                layoutId="admin-mgr-tab-m"
+                value={adminTab}
+                onChange={(v) => setAdminTab(v as 'sys' | 'sub')}
+                options={[
+                  { value: 'sys', label: '系统管理员', count: admins.filter((a) => a.isSystem).length },
+                  { value: 'sub', label: '分管管理员', count: admins.filter((a) => !a.isSystem).length },
+                ]}
+              />
+            </FilterToolbar>
+
+            {/* 平板与桌面端工具条 */}
+            <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2.5 md:flex">
               <SegmentedTabs
                 layoutId="admin-mgr-tab"
                 value={adminTab}
@@ -1946,14 +2075,103 @@ export const AdminSystemPage: React.FC = () => {
               </div>
             </FilterToolbar>
 
-            <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden">
+            {/* 手机端管理员卡片流 (<768px) */}
+            <div className="space-y-2.5 p-3 pb-5 md:hidden">
+              {visibleAdmins.length === 0 && !adminsLoading ? (
+                <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
+                  暂无管理员记录
+                </div>
+              ) : (
+                visibleAdmins.map((rec) => {
+                  const isLastSystemAdmin = rec.isSystem && systemAdminCount <= 1;
+                  return (
+                    <div
+                      key={rec.id}
+                      className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <AvatarChip name={rec.name} size="sm" />
+                          <div className="min-w-0">
+                            <div className="truncate text-[13.5px] font-semibold text-slate-900">
+                              {rec.name}
+                            </div>
+                            <div className="mt-1">
+                              <CodeChip value={rec.username} onCopied={() => pushToast(`已复制 ${rec.username}`, 'info')} />
+                            </div>
+                          </div>
+                        </div>
+
+                        {isLastSystemAdmin ? (
+                          <span className="inline-flex h-8 shrink-0 items-center rounded-full bg-slate-100 px-2.5 text-[11px] font-medium text-slate-400">
+                            主管理员
+                          </span>
+                        ) : (
+                          <Popconfirm
+                            title={`确认移除管理员「${rec.name}」？`}
+                            okText="移除"
+                            cancelText="取消"
+                            okButtonProps={{ danger: true }}
+                            onConfirm={() => void handleRemoveAdmin(rec.id)}
+                          >
+                            <span className="inline-flex shrink-0">
+                              <ActionPill variant="danger" className="min-h-[34px] !px-3">
+                                移除
+                              </ActionPill>
+                            </span>
+                          </Popconfirm>
+                        )}
+                      </div>
+
+                      <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="text-[10.5px] text-slate-400">所属部门</div>
+                          <div className="mt-0.5 truncate font-medium text-slate-800">{rec.org}</div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10.5px] text-slate-400">管辖范围</div>
+                          <div className="mt-0.5 truncate font-medium text-slate-800">
+                            {rec.orgScope || '全公司'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5">
+                        <div className="flex flex-wrap gap-1">
+                          {rec.isSystem ? (
+                            <span className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/75">
+                              全模块权限
+                            </span>
+                          ) : (
+                            rec.modules.map((m) => (
+                              <span
+                                key={m}
+                                className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/75"
+                              >
+                                {m}
+                              </span>
+                            ))
+                          )}
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
+                          {rec.grantedAt}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* 平板与桌面端表格 (>=768px) */}
+            <DataTableCard className="hidden md:block [&_.ant-table-thead_th::before]:!hidden">
               <Table<AdminAccountItem>
                 rowKey="id"
                 size="small"
                 loading={adminsLoading}
                 columns={adminColumns}
                 dataSource={visibleAdmins}
-                scroll={{ x: 820 }}
+                scroll={isWideDesktop ? { x: 820 } : undefined}
                 pagination={{
                   pageSize: 10,
                   showSizeChanger: false,
@@ -1968,24 +2186,27 @@ export const AdminSystemPage: React.FC = () => {
         {sub === 'integration-setting-external' && <ExternalConfigPage />}
         {sub === 'integration-setting' && settings && (
           <div>
-            <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-              <SegmentedTabs
-                layoutId="sys-int-tab"
-                value={intTab}
-                onChange={(v) => setIntTab(v as typeof intTab)}
-                options={[
-                  { value: 'storage', label: '文件存储' },
-                  { value: 'preview', label: '附件预览' },
-                  { value: 'mail', label: '邮件服务' },
-                  { value: 'notify', label: '消息与短信' },
-                ]}
-              />
-              <div className="flex items-center gap-2">
+            <FilterToolbar className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5">
+              <div className="no-scrollbar -mx-1 w-full overflow-x-auto px-1 md:mx-0 md:w-auto md:px-0">
+                <SegmentedTabs
+                  layoutId="sys-int-tab"
+                  className="!flex-nowrap shrink-0"
+                  value={intTab}
+                  onChange={(v) => setIntTab(v as typeof intTab)}
+                  options={[
+                    { value: 'storage', label: '文件存储' },
+                    { value: 'preview', label: '附件预览' },
+                    { value: 'mail', label: '邮件服务' },
+                    { value: 'notify', label: '消息与短信' },
+                  ]}
+                />
+              </div>
+              <div className="flex w-full items-center gap-2 md:w-auto">
                 <button
                   type="button"
                   disabled={testingChannel || settingsSaving}
                   onClick={() => void handleTestChannel()}
-                  className="oa-btn-ghost h-8 px-3 text-xs"
+                  className="oa-btn-ghost h-9 flex-1 px-3 text-xs md:h-8 md:flex-none"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${testingChannel ? 'animate-spin' : ''}`} />
                   测试连接
@@ -1994,7 +2215,7 @@ export const AdminSystemPage: React.FC = () => {
                   type="button"
                   disabled={settingsSaving || testingChannel || watermarkSaving}
                   onClick={() => void handleSaveIntegrationSettings()}
-                  className="oa-btn-brand h-8 px-3.5 text-xs"
+                  className="oa-btn-brand h-9 flex-1 px-3.5 text-xs md:h-8 md:flex-none"
                 >
                   <Save className="h-3.5 w-3.5" />
                   保存配置
@@ -2002,7 +2223,7 @@ export const AdminSystemPage: React.FC = () => {
               </div>
             </FilterToolbar>
 
-            <div className="w-full space-y-5 px-4 py-5 text-xs lg:px-6">
+            <div className="w-full space-y-4 p-3 pb-6 text-xs sm:space-y-5 sm:px-4 sm:py-5 lg:px-6">
               {intTab === 'storage' && runtime && (
                 <SurfaceCard
                   title="服务状态"
@@ -2014,16 +2235,18 @@ export const AdminSystemPage: React.FC = () => {
                     />
                   }
                 >
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5">
-                    {runtime.components.map((comp, idx) => (
-                      <div
-                        key={comp.key}
-                        className={`flex flex-col justify-between px-4 py-3.5 ${
-                          idx > 0 ? 'border-t border-[#EDF2F7] xl:border-t-0 xl:border-l' : ''
-                        } ${idx === 1 ? 'sm:border-t-0 sm:border-l' : ''} ${
-                          idx >= 2 && idx % 2 === 1 ? 'sm:border-l' : ''
-                        }`}
-                      >
+                  <div className="-ml-px -mt-px grid grid-cols-2 xl:grid-cols-5">
+                    {runtime.components.map((comp, idx) => {
+                      const isLastOddMobile =
+                        runtime.components.length % 2 === 1 &&
+                        idx === runtime.components.length - 1;
+                      return (
+                        <div
+                          key={comp.key}
+                          className={`flex flex-col justify-between border-l border-t border-[#EDF2F7] px-3.5 py-3 sm:px-4 sm:py-3.5 ${
+                            isLastOddMobile ? 'col-span-2 xl:col-span-1' : ''
+                          }`}
+                        >
                         <div>
                           <div className="flex items-center justify-between gap-2">
                             <span className="flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-slate-900">
@@ -2057,11 +2280,12 @@ export const AdminSystemPage: React.FC = () => {
                             {comp.isolation}
                           </div>}
                         </div>
-                        {comp.endpoint && <div className="mt-2.5 font-mono text-[11px] tabular-nums text-slate-400">
+                        {comp.endpoint && <div className="mt-2.5 truncate font-mono text-[11px] tabular-nums text-slate-400">
                           {comp.endpoint}
                         </div>}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </SurfaceCard>
               )}
@@ -2362,7 +2586,64 @@ export const AdminSystemPage: React.FC = () => {
         {/* 4. 全宽数据字典（103 组无侧栏高密度工作台） */}
         {sub === 'dataDictionary' && (
           <div>
-            <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
+            {/* 手机端黄金双行工具条 */}
+            <FilterToolbar className="flex flex-col gap-2 md:hidden">
+              <div className="flex w-full items-center gap-2">
+                <SearchPillInput
+                  value={dictKw}
+                  onChange={(v) => {
+                    setDictKw(v);
+                    setDictMobilePage(1);
+                  }}
+                  placeholder="编码 / 名称 / 选项"
+                  widthClass="flex-1 min-w-0"
+                />
+                <button
+                  type="button"
+                  onClick={() => navigate('/admin/system/param-config')}
+                  className="oa-btn-ghost h-9 shrink-0 px-2.5 text-xs"
+                  title="参数配置"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewDictOpen(true)}
+                  className="oa-btn-brand h-9 shrink-0 px-3 text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>新增</span>
+                </button>
+              </div>
+              <div
+                style={{
+                  maskImage:
+                    'linear-gradient(to right, black 0%, black calc(100% - 18px), transparent 100%)',
+                  WebkitMaskImage:
+                    'linear-gradient(to right, black 0%, black calc(100% - 18px), transparent 100%)',
+                }}
+                className="no-scrollbar -mx-1 flex w-full items-center gap-2 overflow-x-auto px-1 pb-0.5 pr-4"
+              >
+                <FilterPillGroup
+                  layoutId="admin-dict-domain-m"
+                  className="shrink-0 !flex-nowrap"
+                  value={dictDomain}
+                  onChange={(v) => {
+                    setDictDomain(v as DictDomainKey);
+                    setDictCategory(undefined);
+                    setDictMobilePage(1);
+                  }}
+                  options={DICT_DOMAINS.map((d) => ({
+                    value: d.key,
+                    label: d.label,
+                    count: domainCounts[d.key],
+                  }))}
+                />
+              </div>
+            </FilterToolbar>
+
+            {/* 平板与桌面端工具条 */}
+            <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2.5 md:flex">
               <FilterPillGroup
                 layoutId="admin-dict-domain"
                 value={dictDomain}
@@ -2413,14 +2694,115 @@ export const AdminSystemPage: React.FC = () => {
               </div>
             </FilterToolbar>
 
-            <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden">
+            {/* 手机端数据字典商业卡片流 (<768px) */}
+            <div className="space-y-2.5 p-3 pb-5 md:hidden">
+              {mobilePagedDicts.length === 0 && !dictLoading ? (
+                <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
+                  暂无匹配字典
+                </div>
+              ) : (
+                <>
+                  {mobilePagedDicts.map((rec) => {
+                    const activeEntries = rec.entries.filter((e) => e.enabled);
+                    const shown = activeEntries.slice(0, 4);
+                    const extra = activeEntries.length - shown.length;
+                    return (
+                      <div
+                        key={rec.id}
+                        onClick={() => openDictDrawer(rec)}
+                        className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.995]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-[13.5px] font-semibold text-slate-900">
+                                {rec.name}
+                              </span>
+                              {rec.ruleProtected && (
+                                <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                                  规则联动
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                              <CodeChip value={rec.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                              <span className="rounded-md bg-[#F3F6FA] px-2 py-0.5 text-[10.5px] font-medium text-slate-600">
+                                {rec.category}
+                              </span>
+                              <span className="text-[11px] font-semibold tabular-nums text-slate-500">
+                                {activeEntries.length}/{rec.entries.length} 项
+                              </span>
+                            </div>
+                          </div>
+                          <div
+                            className="flex min-h-[36px] shrink-0 items-center pl-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <Switch
+                              size="small"
+                              checked={rec.status === '有效'}
+                              onChange={(checked) => void handleToggleDictStatus(rec, checked)}
+                            />
+                          </div>
+                        </div>
+
+                        {shown.length > 0 && (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-1 rounded-lg bg-[#F8FAFC] px-2.5 py-2">
+                            {shown.map((e) => (
+                              <span
+                                key={e.id}
+                                className="max-w-[110px] truncate rounded bg-white px-1.5 py-0.5 text-[11px] text-slate-600 ring-1 ring-inset ring-[#E2E8F0]"
+                              >
+                                {e.label}
+                              </span>
+                            ))}
+                            {extra > 0 && (
+                              <span className="text-[11px] font-medium tabular-nums text-slate-400">
+                                +{extra}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <div
+                          className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <span className="text-[11px] tabular-nums text-slate-400">
+                            {rec.updatedAt || '—'}
+                          </span>
+                          <ActionPill
+                            className="min-h-[34px] !px-3.5"
+                            onClick={() => openDictDrawer(rec)}
+                          >
+                            维护选项
+                          </ActionPill>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  <MobilePaginationBar
+                    className="rounded-xl border border-[#DCE4F0]"
+                    page={safeDictMobilePage}
+                    pageSize={MOBILE_DICT_SIZE}
+                    total={visibleDicts.length}
+                    unitLabel="组字典"
+                    onChange={setDictMobilePage}
+                  />
+                </>
+              )}
+            </div>
+
+            {/* 平板与桌面端表格 (>=768px) */}
+            <DataTableCard className="hidden md:block [&_.ant-table-thead_th::before]:!hidden">
               <Table<SystemDictionary>
                 rowKey="id"
                 size="small"
                 loading={dictLoading}
                 columns={dictColumns}
                 dataSource={visibleDicts}
-                scroll={{ x: 'max-content' }}
+                scroll={isWideDesktop ? { x: 'max-content' } : undefined}
                 onRow={(record) => ({
                   onClick: () => openDictDrawer(record),
                   className: 'cursor-pointer',
@@ -2439,36 +2821,153 @@ export const AdminSystemPage: React.FC = () => {
         {/* 5. 开放接口 */}
         {sub === 'apiConfiguration' && (
           <div>
-            <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-3">
+            <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:flex-none">
                 <SearchPillInput
                   value={oauthKw}
-                  onChange={setOauthKw}
+                  onChange={(v) => {
+                    setOauthKw(v);
+                    setOauthMobilePage(1);
+                  }}
                   placeholder={remote ? 'Client ID' : 'Client ID / 客户端名称'}
-                  widthClass="w-56"
+                  widthClass="flex-1 min-w-0 sm:w-56 sm:flex-none"
                 />
-                <span className="text-xs font-medium tabular-nums text-slate-500">
+                <span className="hidden shrink-0 text-xs font-medium tabular-nums text-slate-500 sm:inline">
                   共 {visibleOAuthClients.length} 个客户端
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setNewClientOpen(true)}
-                className="oa-btn-brand h-8 px-3.5 text-xs"
+                className="oa-btn-brand h-9 shrink-0 px-3 text-xs md:h-8 md:px-3.5"
               >
                 <Plus className="h-3.5 w-3.5" />
-                新增客户端
+                <span>新增客户端</span>
               </button>
             </FilterToolbar>
 
-            <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden">
+            {/* 手机端开放接口卡片流 (<768px) */}
+            <div className="space-y-2.5 p-3 pb-5 md:hidden">
+              {mobilePagedOauthClients.length === 0 && !oauthLoading ? (
+                <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
+                  暂无开放接口客户端
+                </div>
+              ) : (
+                <>
+                  {mobilePagedOauthClients.map((rec) => (
+                    <div
+                      key={rec.id}
+                      className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          {!remote && (
+                            <div className="truncate text-[13.5px] font-semibold text-slate-900">
+                              {rec.name}
+                            </div>
+                          )}
+                          <div className="mt-1">
+                            <CodeChip
+                              value={rec.clientId}
+                              onCopied={() => pushToast('已复制 Client ID', 'info')}
+                            />
+                          </div>
+                        </div>
+                        <StatusBadge value={rec.status === '启用' ? '生效中' : '已停用'} />
+                      </div>
+
+                      <div className="mt-3 space-y-1.5 rounded-lg bg-[#F8FAFC] px-3 py-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[11px] text-slate-500">
+                          <span>密钥: {rec.clientSecretMasked}</span>
+                          {!remote && (
+                            <span className="tabular-nums text-slate-600">
+                              有效期 {rec.accessTokenValidity} 秒
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {(remote ? rec.scopes : rec.grantTypes).map((t) => (
+                            <span
+                              key={t}
+                              className="rounded bg-white px-1.5 py-0.5 font-mono text-[10.5px] text-slate-600 ring-1 ring-inset ring-slate-200/80"
+                            >
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                        {rec.redirectUri && (
+                          <div className="break-all font-mono text-[11px] text-slate-400">
+                            {rec.redirectUri}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t border-[#EDF2F7] pt-2.5">
+                        <ActionPill
+                          variant="neutral"
+                          className="min-h-[34px] shrink-0 whitespace-nowrap !px-3"
+                          onClick={() => copyText(rec.clientId, ' Client ID')}
+                        >
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                            <Copy className="h-3 w-3 shrink-0" />
+                            <span>ID</span>
+                          </span>
+                        </ActionPill>
+                        <Popconfirm
+                          title="重置客户端密钥？"
+                          description="旧密钥将立即失效，请及时复制新密钥。"
+                          okText="重置"
+                          cancelText="取消"
+                          onConfirm={() => handleRotateSecret(rec)}
+                        >
+                          <span className="inline-flex">
+                            <ActionPill className="min-h-[34px] shrink-0 whitespace-nowrap !px-3">
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                <RotateCcw className="h-3 w-3 shrink-0" />
+                                <span>重置</span>
+                              </span>
+                            </ActionPill>
+                          </span>
+                        </Popconfirm>
+                        <Popconfirm
+                          title={`确认删除客户端「${rec.clientId}」？`}
+                          okText="删除"
+                          cancelText="取消"
+                          okButtonProps={{ danger: true }}
+                          onConfirm={() => handleDeleteClient(rec.id)}
+                        >
+                          <span className="inline-flex">
+                            <ActionPill variant="danger" className="min-h-[34px] shrink-0 whitespace-nowrap !px-3">
+                              <span>删除</span>
+                            </ActionPill>
+                          </span>
+                        </Popconfirm>
+                      </div>
+                    </div>
+                  ))}
+                  {visibleOAuthClients.length > MOBILE_OAUTH_SIZE && (
+                    <MobilePaginationBar
+                      className="rounded-xl border border-[#DCE4F0]"
+                      page={safeOauthMobilePage}
+                      pageSize={MOBILE_OAUTH_SIZE}
+                      total={visibleOAuthClients.length}
+                      unitLabel="个客户端"
+                      onChange={setOauthMobilePage}
+                    />
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* 平板与桌面端表格 (>=768px) */}
+            <DataTableCard className="hidden md:block [&_.ant-table-thead_th::before]:!hidden">
               <Table<OAuthClientItem>
                 rowKey="id"
                 size="small"
                 loading={oauthLoading}
                 columns={oauthColumns}
                 dataSource={visibleOAuthClients}
-                scroll={{ x: 1080 }}
+                scroll={isWideDesktop ? { x: 1080 } : undefined}
                 pagination={{
                   pageSize: 10,
                   showSizeChanger: false,
@@ -2482,7 +2981,142 @@ export const AdminSystemPage: React.FC = () => {
         {/* 6. 防篡改审计日志 & 登录日志 */}
         {sub === 'log' && (
           <div>
-            <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
+            {/* 手机端黄金双行工具条 + 可折叠高级筛选 */}
+            <FilterToolbar className="flex flex-col gap-2 md:hidden">
+              <div className="flex w-full items-center justify-between gap-2">
+                <SegmentedTabs
+                  layoutId="admin-log-tab-m"
+                  value={logTab}
+                  onChange={(v) => {
+                    setLogTab(v as 'audit' | 'login');
+                    setAuditMobilePage(1);
+                    setLoginMobilePage(1);
+                  }}
+                  options={[
+                    { value: 'audit', label: '操作审计', count: auditTotal },
+                    { value: 'login', label: '登录日志', count: logTab === 'login' ? loginLogs.length : undefined },
+                  ]}
+                />
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {logTab === 'audit' && auditSummary && (
+                    <button
+                      type="button"
+                      disabled={verifyingChain}
+                      onClick={() => void handleReverifyChain()}
+                      className={`inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-medium ring-1 ring-inset transition ${
+                        auditSummary.allValid
+                          ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+                          : 'bg-rose-50 text-[#BE123C] ring-rose-200'
+                      }`}
+                    >
+                      {verifyingChain ? (
+                        <RefreshCw className="h-3 w-3 animate-spin" />
+                      ) : auditSummary.allValid ? (
+                        <ShieldCheck className="h-3 w-3" />
+                      ) : (
+                        <ShieldAlert className="h-3 w-3" />
+                      )}
+                      <span className="tabular-nums">
+                        {auditSummary.allValid ? `${auditSummary.verifiedCount}` : `异常`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex w-full items-center gap-2">
+                <SearchPillInput
+                  value={logKw}
+                  onChange={(v) => {
+                    setAuditPage(1);
+                    setAuditMobilePage(1);
+                    setLoginMobilePage(1);
+                    setLogKw(v);
+                  }}
+                  placeholder={logTab === 'login' ? '搜姓名、账号或 IP' : '操作人 / 对象 / IP'}
+                  widthClass="flex-1 min-w-0"
+                />
+                <button
+                  type="button"
+                  onClick={() => setMobileLogFilterOpen((v) => !v)}
+                  className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition ${
+                    mobileLogFilterOpen || activeLogFilterCount > 0
+                      ? 'border-[#93B4FD] bg-[#EEF3FF] font-semibold text-[#1D46B8]'
+                      : 'border-[#DCE3EE] bg-white text-slate-600'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>筛选</span>
+                  {activeLogFilterCount > 0 && (
+                    <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2356D8] px-1 text-[10px] font-semibold tabular-nums text-white">
+                      {activeLogFilterCount}
+                    </span>
+                  )}
+                </button>
+                {remote && logTab === 'audit' && (
+                  <button
+                    type="button"
+                    className="oa-btn-brand h-9 shrink-0 px-2.5 text-xs"
+                    disabled={logsLoading || exporting || !auditSummary}
+                    onClick={() => void handleExport()}
+                  >
+                    {exporting ? '导出…' : '导出'}
+                  </button>
+                )}
+              </div>
+
+              {mobileLogFilterOpen && (
+                <div className="grid w-full grid-cols-1 gap-2 border-t border-[#EDF2F7] pt-2">
+                  <DatePicker.RangePicker
+                    className="w-full"
+                    allowClear
+                    value={dateRangeVal}
+                    placeholder={['开始日期', '结束日期']}
+                    onChange={(dates, strings) => {
+                      setAuditPage(1);
+                      setAuditMobilePage(1);
+                      setLoginMobilePage(1);
+                      setDateRangeVal(dates);
+                      setDateRangeStr([strings[0] || '', strings[1] || '']);
+                    }}
+                  />
+                  {logTab === 'audit' ? (
+                    <Select
+                      allowClear
+                      placeholder="按业务模块筛选"
+                      value={auditModuleFilter}
+                      onChange={(v) => {
+                        setAuditPage(1);
+                        setAuditMobilePage(1);
+                        setAuditModuleFilter(v);
+                      }}
+                      className="w-full"
+                      options={auditModuleOptions}
+                    />
+                  ) : (
+                    <Select
+                      allowClear
+                      placeholder="按登录入口筛选"
+                      value={loginSourceFilter}
+                      onChange={(v) => {
+                        setLoginMobilePage(1);
+                        setLoginSourceFilter(v);
+                      }}
+                      className="w-full"
+                      options={[
+                        { value: 'PC门户', label: 'PC门户' },
+                        { value: '移动端', label: '移动端' },
+                        { value: '管理后台', label: '管理后台' },
+                      ]}
+                    />
+                  )}
+                </div>
+              )}
+            </FilterToolbar>
+
+            {/* 平板与桌面端工具条 */}
+            <FilterToolbar className="hidden flex-wrap items-center justify-between gap-2.5 md:flex">
               <SegmentedTabs
                 layoutId="admin-log-tab"
                 value={logTab}
@@ -2574,15 +3208,172 @@ export const AdminSystemPage: React.FC = () => {
               </div>
             </FilterToolbar>
 
-            <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden">
+            {/* 手机端审计日志 / 登录日志卡片流 (<768px) */}
+            <div className="space-y-2.5 p-3 pb-5 md:hidden">
+              {logTab === 'audit' ? (
+                mobilePagedAuditLogs.length === 0 && !logsLoading ? (
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
+                    暂无操作审计记录
+                  </div>
+                ) : (
+                  <>
+                    {mobilePagedAuditLogs.map((rec) => (
+                      <div
+                        key={rec.id}
+                        onClick={() => {
+                          setDiffMode('table');
+                          setAuditDetail(rec);
+                        }}
+                        className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.995]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                                #{rec.seqNo}
+                              </span>
+                              <span className="truncate text-[13px] font-semibold text-slate-900">
+                                {rec.action}
+                              </span>
+                            </div>
+                            <p className="mt-1 line-clamp-2 text-xs text-slate-600">{rec.target}</p>
+                          </div>
+                          {rec.hashVerified ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-medium text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                              <ShieldCheck className="h-3 w-3" />
+                              完整
+                            </span>
+                          ) : (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-medium text-[#BE123C] ring-1 ring-inset ring-rose-200/80">
+                              <ShieldAlert className="h-3 w-3" />
+                              异常
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-2.5 grid grid-cols-2 gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 text-xs">
+                          <div className="min-w-0">
+                            <div className="text-[10.5px] text-slate-400">操作人</div>
+                            <div className="mt-0.5 truncate font-medium text-slate-800">
+                              {rec.operator}
+                            </div>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[10.5px] text-slate-400">业务模块</div>
+                            <div className="mt-0.5 truncate font-medium text-slate-800">
+                              {rec.module}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5">
+                          <div className="min-w-0 truncate font-mono text-[11px] tabular-nums text-slate-400">
+                            {rec.time} · {rec.ip}
+                          </div>
+                          <ActionPill
+                            className="min-h-[34px] shrink-0 !px-3"
+                            onClick={() => {
+                              setDiffMode('table');
+                              setAuditDetail(rec);
+                            }}
+                          >
+                            变更详情
+                          </ActionPill>
+                        </div>
+                      </div>
+                    ))}
+                    <MobilePaginationBar
+                      className="rounded-xl border border-[#DCE4F0]"
+                      page={safeAuditMobilePage}
+                      pageSize={remote ? 12 : MOBILE_LOG_SIZE}
+                      total={remote ? auditTotal : auditLogs.length}
+                      unitLabel="条日志"
+                      onChange={(p) => (remote ? setAuditPage(p) : setAuditMobilePage(p))}
+                    />
+                  </>
+                )
+              ) : mobilePagedLoginLogs.length === 0 && !logsLoading ? (
+                <div className="rounded-xl border border-[#E2E8F0] bg-white py-10 text-center text-xs text-slate-400">
+                  暂无登录日志记录
+                </div>
+              ) : (
+                <>
+                  {mobilePagedLoginLogs.map((rec) => (
+                    <div
+                      key={rec.id}
+                      className="rounded-xl border border-[#DCE4F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <AvatarChip name={rec.name} size="sm" />
+                          <div className="min-w-0 leading-tight">
+                            <div className="truncate text-[13px] font-semibold text-slate-900">
+                              {rec.name}
+                            </div>
+                            <div className="truncate font-mono text-[11px] text-slate-400">
+                              @{rec.username}
+                            </div>
+                          </div>
+                        </div>
+                        {rec.status === '成功' ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                            <CheckCircle2 className="h-3 w-3" />
+                            成功
+                          </span>
+                        ) : (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-[#BE123C] ring-1 ring-inset ring-rose-200/80">
+                            <XCircle className="h-3 w-3" />
+                            失败
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-2.5 grid grid-cols-2 gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="text-[10.5px] text-slate-400">入口与属地</div>
+                          <div className="mt-0.5 truncate font-medium text-slate-800">
+                            {rec.source} · {rec.location}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10.5px] text-slate-400">终端</div>
+                          <div className="mt-0.5 truncate text-slate-700">{rec.browser}</div>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2.5 text-[11px]">
+                        <span className="font-mono tabular-nums text-slate-400">{rec.time}</span>
+                        <CodeChip
+                          value={rec.ip}
+                          className="pr-5"
+                          onCopied={(v) => pushToast(`已复制 IP ${v}`, 'info')}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                  <MobilePaginationBar
+                    className="rounded-xl border border-[#DCE4F0]"
+                    page={safeLoginMobilePage}
+                    pageSize={MOBILE_LOG_SIZE}
+                    total={loginLogs.length}
+                    unitLabel="条记录"
+                    onChange={setLoginMobilePage}
+                  />
+                </>
+              )}
+            </div>
+
+            {/* 平板与桌面端表格 (>=768px) */}
+            <DataTableCard className="hidden md:block [&_.ant-table-thead_th::before]:!hidden">
               {logTab === 'audit' ? (
                 <Table<AuditLogRecord>
                   rowKey="id"
                   size="small"
+                  tableLayout="fixed"
                   loading={logsLoading}
                   columns={auditColumns}
                   dataSource={auditLogs}
-                  scroll={{ x: 1080 }}
+                  scroll={isWideDesktop ? { x: 1080 } : undefined}
                   onRow={(rec) => ({
                     onClick: () => {
                       setDiffMode('table');
@@ -2604,7 +3395,7 @@ export const AdminSystemPage: React.FC = () => {
                   loading={logsLoading}
                   columns={loginColumns}
                   dataSource={loginLogs}
-                  scroll={{ x: 960 }}
+                  scroll={isWideDesktop ? { x: 960 } : undefined}
                   pagination={{
                     defaultPageSize: 12,
                     showSizeChanger: true,
@@ -2625,7 +3416,7 @@ export const AdminSystemPage: React.FC = () => {
         {sub === 'license' && runtime && (
           <div>
             <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                 <StatusBadge
                   value={
                     onlineComponentCount === runtime.components.length ? '运行正常' : '待响应'
@@ -2645,59 +3436,108 @@ export const AdminSystemPage: React.FC = () => {
                   void loadRuntime();
                   void loadSettings();
                 }}
-                className="oa-btn-ghost h-8 px-3 text-xs"
+                className="oa-btn-ghost h-9 px-3 text-xs md:h-8"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${runtimeLoading ? 'animate-spin' : ''}`} />
                 重新检测
               </button>
             </FilterToolbar>
 
-            <MetricBand cols={4}>
+            <MetricBand
+              cols={4}
+              className="[&>div>div]:!grid-cols-2 lg:[&>div>div]:!grid-cols-4"
+            >
               <MetricTile
                 label={runtime.licensedSeats == null ? '启用部门' : '授权席位'}
                 value={(runtime.licensedSeats ?? runtime.activeDepts).toLocaleString('zh-CN')}
                 unit={runtime.licensedSeats == null ? '个' : '人'}
+                icon={<Layers className="h-3.5 w-3.5" />}
                 tone="brand"
               />
               <MetricTile
-                label="隔离组件在线"
+                label="核心服务在线"
                 value={`${onlineComponentCount} / ${runtime.components.length}`}
+                unit="项"
+                icon={<Server className="h-3.5 w-3.5" />}
                 tone={onlineComponentCount === runtime.components.length ? 'emerald' : 'amber'}
-                highlight={onlineComponentCount === runtime.components.length}
+                progress={
+                  runtime.components.length
+                    ? Math.round((onlineComponentCount / runtime.components.length) * 100)
+                    : 0
+                }
               />
               <MetricTile
                 label="业务数据字典"
                 value={runtime.dictionaryCount}
                 unit="组"
+                icon={<Database className="h-3.5 w-3.5" />}
                 tone="teal"
               />
               <MetricTile
                 label="防泄密暗水印"
                 value={(settings ? settings.security.watermarkEnabled : watermarkEnabled) ? '已开启' : '已关闭'}
+                icon={<ShieldCheck className="h-3.5 w-3.5" />}
                 tone={(settings ? settings.security.watermarkEnabled : watermarkEnabled) ? 'emerald' : 'slate'}
               />
             </MetricBand>
 
-            <div className="space-y-4 px-4 pb-6 lg:px-6">
+            <div className="space-y-4 px-3 pb-6 sm:px-4 lg:px-6">
               <SurfaceCard
                 title="基础设施组件状态"
                 icon={<Server className="h-3.5 w-3.5" />}
                 noPadding
                 className="[&_.ant-table-thead_th::before]:!hidden"
               >
-                <Table<RuntimeComponentStatus>
-                  rowKey="key"
-                  size="small"
-                  loading={runtimeLoading}
-                  columns={runtimeColumns}
-                  dataSource={runtime.components}
-                  pagination={false}
-                  scroll={{ x: 860 }}
-                />
+                {/* 手机端组件健康卡片流 (<768px) */}
+                <div className="divide-y divide-[#EDF2F7] md:hidden">
+                  {runtime.components.map((rec) => (
+                    <div key={rec.key} className="space-y-2 px-3.5 py-3 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/75">
+                            {getRuntimeComponentIcon(rec.key)}
+                          </span>
+                          <div className="min-w-0 leading-tight">
+                            <div className="truncate font-semibold text-slate-900">{rec.name}</div>
+                            <div className="truncate text-[11px] text-slate-400">{rec.engine}</div>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {rec.status === 'online' && rec.latencyMs != null && (
+                            <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                              {rec.latencyMs} ms
+                            </span>
+                          )}
+                          <StatusBadge value={mapComponentStatusLabel(rec.status)} />
+                        </div>
+                      </div>
+                      {(rec.endpoint || rec.isolation || rec.container) && (
+                        <div className="space-y-1 rounded-lg bg-[#F8FAFC] px-2.5 py-2 font-mono text-[11px] text-slate-600">
+                          {rec.container && <div className="truncate">实例: {rec.container}</div>}
+                          {rec.endpoint && <div className="truncate tabular-nums">地址: {rec.endpoint}</div>}
+                          {rec.isolation && <div className="break-words text-slate-500">{rec.isolation}</div>}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* 平板与桌面端组件表 (>=768px) */}
+                <div className="hidden md:block">
+                  <Table<RuntimeComponentStatus>
+                    rowKey="key"
+                    size="small"
+                    loading={runtimeLoading}
+                    columns={runtimeColumns}
+                    dataSource={runtime.components}
+                    pagination={false}
+                    scroll={isWideDesktop ? { x: 860 } : undefined}
+                  />
+                </div>
               </SurfaceCard>
 
               <SurfaceCard title="运行节点参数" badge={runtime.version && formatVersionTag(runtime.version)} noPadding>
-                <dl className="grid grid-cols-2 divide-y divide-[#EDF2F7] text-xs sm:grid-cols-3 sm:divide-y-0">
+                <dl className="-ml-px -mt-px grid grid-cols-2 text-xs sm:grid-cols-3">
                   {[
                     ['后端服务', runtime.serviceName],
                     ['API 监听', runtime.apiListen],
@@ -2705,16 +3545,14 @@ export const AdminSystemPage: React.FC = () => {
                     ['主机系统', runtime.hostOs],
                     ['计算规格', runtime.hostSpec],
                     ['持续运行', runtime.uptime],
-                  ].filter(([, value]) => value).map(([k, v], idx) => (
+                  ].filter(([, value]) => value).map(([k, v]) => (
                     <div
                       key={k}
-                      className={`px-5 py-3.5 ${
-                        idx >= 3 ? 'sm:border-t sm:border-[#EDF2F7]' : ''
-                      } ${idx % 3 !== 0 ? 'sm:border-l sm:border-[#EDF2F7]' : ''}`}
+                      className="min-w-0 border-l border-t border-[#EDF2F7] px-3.5 py-3 sm:px-5 sm:py-3.5"
                     >
                       <dt className="text-[11px] font-medium text-slate-400">{k}</dt>
                       <dd
-                        className="mt-1 truncate font-mono text-[12.5px] font-semibold text-slate-900"
+                        className="mt-1 truncate font-mono text-[12px] font-semibold text-slate-900 sm:text-[12.5px]"
                         title={v}
                       >
                         {v}
@@ -2833,7 +3671,142 @@ export const AdminSystemPage: React.FC = () => {
                 </span>
               </div>
 
-              <table className="oa-table text-xs">
+              {/* 手机端字典选项卡片清单 (<640px) */}
+              <div className="divide-y divide-[#EDF2F7] sm:hidden">
+                {activeDict.entries.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-400">
+                    暂无字典选项，请在上方添加
+                  </div>
+                ) : (
+                  activeDict.entries.map((entry, idx) => {
+                    const isEditing = editingItemId === entry.id;
+                    return (
+                      <div key={entry.id} className="space-y-2 px-3.5 py-3">
+                        {isEditing ? (
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                value={editItemCode}
+                                onChange={(e) => setEditItemCode(e.target.value)}
+                                placeholder="编码"
+                                className="oa-input py-1.5 font-mono text-xs"
+                              />
+                              <input
+                                value={editItemLabel}
+                                onChange={(e) => setEditItemLabel(e.target.value)}
+                                placeholder="显示名称"
+                                className="oa-input py-1.5 text-xs"
+                              />
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <InputNumber
+                                size="small"
+                                min={1}
+                                max={999}
+                                value={editItemSort}
+                                onChange={(v) => setEditItemSort(Number(v) || 1)}
+                                style={{ width: 80 }}
+                              />
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingItemId(null)}
+                                  className="oa-btn-ghost h-8 px-2.5 text-xs"
+                                >
+                                  取消
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveEditEntry(entry.id)}
+                                  className="oa-btn-brand h-8 px-3 text-xs"
+                                >
+                                  保存
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <span
+                                  className={`block truncate text-[13px] font-medium ${
+                                    entry.enabled ? 'text-slate-900' : 'text-slate-400 line-through'
+                                  }`}
+                                >
+                                  {entry.label}
+                                </span>
+                                <span
+                                  className={`block truncate font-mono text-[11px] ${
+                                    entry.enabled ? 'text-[#2356D8]' : 'text-slate-400 line-through'
+                                  }`}
+                                >
+                                  {entry.code}
+                                </span>
+                              </div>
+                              <Switch
+                                size="small"
+                                checked={entry.enabled}
+                                onChange={(checked) => void handleToggleDictEntry(entry, checked)}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                              <div className="inline-flex items-center gap-1 tabular-nums text-[11px] text-slate-500">
+                                <span>排序 #{entry.sort}</span>
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => void handleMoveDictEntry(idx, -1)}
+                                  className="flex h-7 w-7 items-center justify-center rounded-md border border-[#E2E8F0] bg-white text-slate-500 disabled:opacity-35"
+                                  title="上移"
+                                >
+                                  <ArrowUp className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === activeDict.entries.length - 1}
+                                  onClick={() => void handleMoveDictEntry(idx, 1)}
+                                  className="flex h-7 w-7 items-center justify-center rounded-md border border-[#E2E8F0] bg-white text-slate-500 disabled:opacity-35"
+                                  title="下移"
+                                >
+                                  <ArrowDown className="h-3 w-3" />
+                                </button>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditEntry(entry)}
+                                  className="inline-flex h-8 items-center gap-1 rounded-md border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-600"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  编辑
+                                </button>
+                                <Popconfirm
+                                  title={`删除选项「${entry.label}」？`}
+                                  okText="删除"
+                                  cancelText="取消"
+                                  okButtonProps={{ danger: true }}
+                                  onConfirm={() => handleDeleteDictEntry(entry.id)}
+                                >
+                                  <button
+                                    type="button"
+                                    className="inline-flex h-8 items-center gap-1 rounded-md border border-rose-200 bg-rose-50/70 px-2.5 text-[11px] font-medium text-[#DC2626]"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                    删除
+                                  </button>
+                                </Popconfirm>
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <table className="oa-table hidden text-xs sm:table">
                 <thead>
                   <tr>
                     <th className="w-20 py-2.5 pl-4">排序</th>
@@ -3014,19 +3987,41 @@ export const AdminSystemPage: React.FC = () => {
       >
         {auditDetail && (
           <div className="space-y-4 text-xs">
-            <DrawerSection title="审计上下文" tone="cyan">
-              <DrawerKvGrid
-                cols={2}
-                items={[
-                  { label: '操作人', value: `${auditDetail.operator} (${auditDetail.username})` },
-                  { label: '操作时间', value: <span className="tabular-nums">{auditDetail.time}</span> },
-                  { label: '所属模块', value: auditDetail.module },
-                  { label: '来源 IP', value: <span className="font-mono">{auditDetail.ip}</span> },
-                  { label: '操作对象', value: auditDetail.target, span2: true },
-                ]}
-              />
+            <DrawerSection title="审计上下文" tone="cyan" noPadding>
+              <dl className="-ml-px -mt-px grid grid-cols-2 text-xs">
+                <div className="min-w-0 border-l border-t border-[#EDF2F7] px-3.5 py-2.5">
+                  <dt className="text-[10.5px] text-slate-400">操作人</dt>
+                  <dd className="mt-0.5 truncate font-medium text-slate-900">
+                    {auditDetail.operator} ({auditDetail.username})
+                  </dd>
+                </div>
+                <div className="min-w-0 border-l border-t border-[#EDF2F7] px-3.5 py-2.5">
+                  <dt className="text-[10.5px] text-slate-400">所属模块</dt>
+                  <dd className="mt-0.5 truncate font-medium text-slate-900">
+                    {auditDetail.module}
+                  </dd>
+                </div>
+                <div className="min-w-0 border-l border-t border-[#EDF2F7] px-3.5 py-2.5">
+                  <dt className="text-[10.5px] text-slate-400">操作时间</dt>
+                  <dd className="mt-0.5 truncate font-mono tabular-nums text-slate-700">
+                    {auditDetail.time}
+                  </dd>
+                </div>
+                <div className="min-w-0 border-l border-t border-[#EDF2F7] px-3.5 py-2.5">
+                  <dt className="text-[10.5px] text-slate-400">来源 IP</dt>
+                  <dd className="mt-0.5 truncate font-mono tabular-nums text-slate-700">
+                    {auditDetail.ip}
+                  </dd>
+                </div>
+                <div className="col-span-2 min-w-0 border-l border-t border-[#EDF2F7] px-3.5 py-2.5">
+                  <dt className="text-[10.5px] text-slate-400">操作对象</dt>
+                  <dd className="mt-0.5 break-words font-medium text-slate-900">
+                    {auditDetail.target}
+                  </dd>
+                </div>
+              </dl>
               {auditDetail.detail && (
-                <div className="mt-3 rounded-lg border border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 leading-relaxed text-slate-700">
+                <div className="border-t border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 leading-relaxed text-slate-600">
                   {auditDetail.detail}
                 </div>
               )}
@@ -3049,7 +4044,48 @@ export const AdminSystemPage: React.FC = () => {
               noPadding={diffMode === 'table'}
             >
               {diffMode === 'table' ? (
-                <table className="oa-table text-xs">
+                <>
+                  {/* 手机端变更前后堆叠卡片 (<640px) */}
+                  <div className="divide-y divide-[#EDF2F7] sm:hidden">
+                    {auditDiffRows.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-slate-400">无字段级变更明细</div>
+                    ) : (
+                      auditDiffRows.map((row) => (
+                        <div
+                          key={row.key}
+                          className={`space-y-1.5 px-3.5 py-3 text-xs ${
+                            row.kind === 'added'
+                              ? 'bg-emerald-50/45'
+                              : row.kind === 'removed'
+                              ? 'bg-rose-50/45'
+                              : row.kind === 'changed'
+                              ? 'bg-amber-50/45'
+                              : ''
+                          }`}
+                        >
+                          <div className={`font-semibold text-slate-800 ${row.isTranslated ? '' : 'font-mono'}`}>
+                            {row.label}
+                          </div>
+                          <div className="grid grid-cols-1 gap-1 text-[11px]">
+                            <div className="break-all font-mono">
+                              <span className="mr-1.5 font-sans text-slate-400">前:</span>
+                              <span className={row.kind === 'removed' || row.kind === 'changed' ? 'text-[#BE123C]' : 'text-slate-500'}>
+                                {row.beforeText}
+                              </span>
+                            </div>
+                            <div className="break-all font-mono">
+                              <span className="mr-1.5 font-sans text-slate-400">后:</span>
+                              <span className={row.kind === 'added' || row.kind === 'changed' ? 'font-semibold text-[#0F8A5F]' : 'text-slate-700'}>
+                                {row.afterText}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <table className="oa-table hidden text-xs sm:table">
                   <thead>
                     <tr>
                       <th className="w-36 py-2.5 pl-4">字段</th>
@@ -3107,6 +4143,7 @@ export const AdminSystemPage: React.FC = () => {
                     ))}
                   </tbody>
                 </table>
+                </>
               ) : (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
@@ -3261,7 +4298,7 @@ export const AdminSystemPage: React.FC = () => {
         }
       >
         <div className="space-y-3.5 text-xs">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">姓名 *</label>
               <input value={naName} onChange={(e) => setNaName(e.target.value)} placeholder="姓名" className="oa-input" />
@@ -3320,7 +4357,7 @@ export const AdminSystemPage: React.FC = () => {
         }
       >
         <div className="space-y-3.5 text-xs">
-          <div className={remote ? '' : 'grid grid-cols-2 gap-3'}>
+          <div className={remote ? '' : 'grid grid-cols-1 gap-3 sm:grid-cols-2'}>
             <div>
               <label className="mb-1 block font-medium text-slate-600">Client ID *</label>
               <input
@@ -3360,8 +4397,8 @@ export const AdminSystemPage: React.FC = () => {
               options={SCOPE_OPTIONS}
             />
           </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div className={remote ? 'col-span-3' : 'col-span-2'}>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className={remote ? 'sm:col-span-3' : 'sm:col-span-2'}>
               <label className="mb-1 block font-medium text-slate-600">回调地址</label>
               <input
                 value={ncRedirect}

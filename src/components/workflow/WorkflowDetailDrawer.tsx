@@ -1,25 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Select } from 'antd';
 import {
-  AlertTriangle,
-  BellRing,
   Check,
   Clock,
   Copy,
   Download,
   FileText,
-  Forward,
   Loader2,
+  MoreHorizontal,
   Paperclip,
   Printer,
-  RotateCcw,
-  Send,
   ShieldCheck,
-  Stamp,
   UserPlus,
   X,
 } from 'lucide-react';
+import { useViewport } from '@/hooks/useViewport';
 import { useOAStore } from '@/store/OAStoreContext';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
 import { API_MODE } from '@/services/http';
@@ -35,6 +32,17 @@ import type { WorkflowTaskItem } from '@/types/oa';
 import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { isKnownVendor, VendorLogo } from '@/components/common/VendorLogo';
+import { SlaBadge } from '@/components/common/VisualBadges';
+import {
+  DuoAddSignerIcon,
+  DuoApproveSealIcon,
+  DuoChopSealIcon,
+  DuoGoldBellIcon,
+  DuoPaperJetIcon,
+  DuoRecallArcIcon,
+  DuoReturnRibbonIcon,
+} from '@/components/common/ArtisanIcons';
 import { AvatarChip, SegmentedTabs } from '@/components/ui/StripeKit';
 import { WorkflowFlowchart } from './WorkflowFlowchart';
 import { PriceApprovalDecisionPanel } from './PriceApprovalDecisionPanel';
@@ -56,6 +64,7 @@ function shortDept(dept: string): string {
 type ActiveSubPanel = 'none' | 'transfer' | 'addSign' | 'reject' | 'forward';
 
 export const WorkflowDetailDrawer: React.FC = () => {
+  const { isMobile } = useViewport();
   const {
     user,
     activeTaskModal,
@@ -77,6 +86,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
   const [subTab, setSubTab] = useState<'purchase' | 'credit' | 'invoice' | 'delivery'>('purchase');
   const [comment, setComment] = useState('');
   const [activePanel, setActivePanel] = useState<ActiveSubPanel>('none');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [transferTo, setTransferTo] = useState<string>('周明辉');
   const [addSigner, setAddSigner] = useState<string>('林婉晴');
   const [rejectNode, setRejectNode] = useState<string>('');
@@ -123,6 +133,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
     setSubTab('purchase');
     setComment('');
     setActivePanel('none');
+    setMoreMenuOpen(false);
     setSealStamped(false);
     setSubmittingAction(null);
     setApprovingOverlay(false);
@@ -233,6 +244,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
     }
     setComment('');
     setActivePanel('none');
+    setMoreMenuOpen(false);
     setSealStamped(false);
     setSubmittingAction(null);
     setApprovingOverlay(false);
@@ -240,7 +252,17 @@ export const WorkflowDetailDrawer: React.FC = () => {
   };
 
   const togglePanel = (panel: ActiveSubPanel) => {
+    setMoreMenuOpen(false);
     setActivePanel((prev) => (prev === panel ? 'none' : panel));
+  };
+
+  const handleCopyDocLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      pushToast('已复制链接', 'info');
+    } catch {
+      pushToast('复制失败', 'error');
+    }
   };
 
   const triggerCeremonialApprove = async () => {
@@ -526,19 +548,14 @@ export const WorkflowDetailDrawer: React.FC = () => {
           : 'brand'
       }
       widthClass="max-w-4xl"
+      allowFullscreen={!isMobile}
+      bodyClassName="!px-3.5 !py-3.5 sm:!px-6 sm:!py-5"
       headerExtra={
-        task ? (
-          <div className="hidden items-center gap-1 sm:flex">
+        task && !isMobile ? (
+          <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(window.location.href);
-                  pushToast('已复制链接', 'info');
-                } catch {
-                  pushToast('复制失败', 'error');
-                }
-              }}
+              onClick={() => void handleCopyDocLink()}
               className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-slate-700"
               title="复制链接"
             >
@@ -553,7 +570,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
               <Printer className="h-4 w-4" />
             </button>
           </div>
-        ) : null
+        ) : undefined
       }
       footer={
         API_MODE === 'remote' && (detailFailed || !hydratedTask || hydratedTask.id !== task?.id) ? (
@@ -566,7 +583,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
             ) : '加载中…'}
           </div>
         ) : task && isPending ? (
-          <div className="flex w-full flex-col gap-2.5">
+          <div className="flex w-full flex-col gap-2 pb-[env(safe-area-inset-bottom)] sm:gap-2.5 sm:pb-0">
             {/* 二级指派面板（转办 / 加签 / 退回节点），空间连续平滑展开 */}
             <AnimatePresence initial={false}>
               {activePanel !== 'none' && activePanel !== 'forward' && (
@@ -578,30 +595,40 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   className="overflow-hidden"
                 >
                   <div
-                    className={`flex flex-wrap items-center justify-between gap-2.5 rounded-lg border px-3 py-2 text-xs ${
+                    className={`flex flex-col gap-2 rounded-lg border px-3 py-2.5 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:py-2 ${
                       activePanel === 'reject'
                         ? 'border-rose-200 bg-rose-50/70'
                         : 'border-[#C7D8FE] bg-[#EEF3FF]/70'
                     }`}
                   >
-                    <div className="flex flex-1 flex-wrap items-center gap-2.5">
-                      <span
-                        className={`shrink-0 font-semibold ${
-                          activePanel === 'reject' ? 'text-[#BE123C]' : 'text-[#1D46B8]'
-                        }`}
-                      >
-                        {activePanel === 'transfer'
-                          ? '转办给'
-                          : activePanel === 'addSign'
-                          ? '加签会签人'
-                          : '退回至节点'}
-                      </span>
+                    <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`shrink-0 font-semibold ${
+                            activePanel === 'reject' ? 'text-[#BE123C]' : 'text-[#1D46B8]'
+                          }`}
+                        >
+                          {activePanel === 'transfer'
+                            ? '转办给'
+                            : activePanel === 'addSign'
+                            ? '加签会签人'
+                            : '退回至节点'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setActivePanel('none')}
+                          className="rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700 sm:hidden"
+                          title="收起"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
 
                       {activePanel === 'transfer' && (
                         <Select
-                          size="small"
+                          size={isMobile ? 'middle' : 'small'}
                           showSearch
-                          className="min-w-[240px] flex-1 sm:max-w-xs"
+                          className="w-full sm:min-w-[240px] sm:max-w-xs sm:flex-1"
                           value={transferTo}
                           onChange={(val) => setTransferTo(val)}
                           placeholder="搜索接收人姓名或部门"
@@ -613,9 +640,9 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
                       {activePanel === 'addSign' && (
                         <Select
-                          size="small"
+                          size={isMobile ? 'middle' : 'small'}
                           showSearch
-                          className="min-w-[240px] flex-1 sm:max-w-xs"
+                          className="w-full sm:min-w-[240px] sm:max-w-xs sm:flex-1"
                           value={addSigner}
                           onChange={(val) => setAddSigner(val)}
                           placeholder="搜索加签人姓名或岗位"
@@ -627,8 +654,8 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
                       {activePanel === 'reject' && (
                         <Select
-                          size="small"
-                          className="min-w-[220px] flex-1 sm:max-w-xs"
+                          size={isMobile ? 'middle' : 'small'}
+                          className="w-full sm:min-w-[220px] sm:max-w-xs sm:flex-1"
                           value={rejectNode}
                           onChange={(val) => setRejectNode(val)}
                           options={rejectNodeOptions}
@@ -642,7 +669,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                           type="button"
                           disabled={isBusy || !transferTo}
                           onClick={() => void handleConfirmTransfer()}
-                          className="oa-btn-primary h-7 px-3 text-xs"
+                          className="oa-btn-primary h-9 flex-1 px-3 text-xs sm:h-7 sm:flex-none"
                         >
                           {submittingAction === 'transfer' && <Loader2 className="h-3 w-3 animate-spin" />}
                           确认转办
@@ -653,7 +680,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                           type="button"
                           disabled={isBusy || !addSigner}
                           onClick={() => void handleConfirmAddSign()}
-                          className="oa-btn-primary h-7 px-3 text-xs"
+                          className="oa-btn-primary h-9 flex-1 px-3 text-xs sm:h-7 sm:flex-none"
                         >
                           {submittingAction === 'addSign' && <Loader2 className="h-3 w-3 animate-spin" />}
                           确认加签
@@ -664,7 +691,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                           type="button"
                           disabled={isBusy || !rejectNode}
                           onClick={() => void handleConfirmReject()}
-                          className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#DC2626] px-3 text-xs font-medium text-white transition hover:bg-[#B91C1C] disabled:opacity-50"
+                          className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-lg bg-[#DC2626] px-3 text-xs font-medium text-white transition hover:bg-[#B91C1C] disabled:opacity-50 sm:h-7 sm:flex-none"
                         >
                           {submittingAction === 'reject' && <Loader2 className="h-3 w-3 animate-spin" />}
                           确认退回
@@ -673,7 +700,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setActivePanel('none')}
-                        className="rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700"
+                        className="hidden rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700 sm:inline-flex"
                         title="收起"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -684,8 +711,8 @@ export const WorkflowDetailDrawer: React.FC = () => {
               )}
             </AnimatePresence>
 
-            {/* 快捷审批常用语胶囊 */}
-            <div className="flex flex-wrap items-center gap-1.5">
+            {/* 快捷审批常用语胶囊（手机端单行横滑真遮罩渐隐，大屏自动换排） */}
+            <div className="oa-scroll-fade-r sm:oa-scroll-fade-none no-scrollbar -mx-1 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pr-7 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pr-0">
               {QUICK_COMMENTS.map((phrase) => {
                 const active = comment === phrase;
                 return (
@@ -693,10 +720,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
                     key={phrase}
                     type="button"
                     onClick={() => setComment(active ? '' : phrase)}
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                    className={`shrink-0 whitespace-nowrap rounded-[7px] border px-2.5 py-1 text-[11px] font-medium transition ${
                       active
-                        ? 'border-[#2356D8] bg-[#EEF3FF] font-medium text-[#1D46B8]'
-                        : 'border-[#D8E0EB] bg-white text-slate-600 hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
+                        ? 'border-[#93B4FD] bg-gradient-to-r from-[#EFF6FF] to-[#EEF2FF] text-[#1D46B8] shadow-[inset_0_1px_0_#fff]'
+                        : 'border-[#D8E0EB] bg-white text-slate-600 hover:border-[#93B4FD] hover:bg-[#F5F8FF] hover:text-[#1D46B8]'
                     }`}
                   >
                     {phrase}
@@ -705,72 +732,121 @@ export const WorkflowDetailDrawer: React.FC = () => {
               })}
             </div>
 
-            {/* 意见输入框与主动作栏 */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <input
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                placeholder="填写审批意见（选填）"
-                className="oa-input min-w-[220px] flex-1 py-1.5 text-xs"
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                {API_MODE !== 'remote' && <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => setSealStamped((v) => !v)}
-                  className={`oa-btn-ghost py-1.5 text-xs ${sealStamped ? 'border-rose-200 text-[#BE123C]' : ''}`}
-                >
-                  <Stamp className="h-3.5 w-3.5" />
-                  {sealStamped ? '撤章' : '盖章'}
-                </button>}
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => togglePanel('addSign')}
-                  className={`oa-btn-ghost py-1.5 text-xs ${
-                    activePanel === 'addSign' ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]' : ''
-                  }`}
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  加签
-                </button>
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => togglePanel('transfer')}
-                  className={`oa-btn-ghost py-1.5 text-xs ${
-                    activePanel === 'transfer' ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]' : ''
-                  }`}
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  转办
-                </button>
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => togglePanel('reject')}
-                  className={`rounded-lg border px-3.5 py-1.5 text-xs font-medium transition ${
-                    activePanel === 'reject'
-                      ? 'border-[#DC2626] bg-rose-50 text-[#BE123C]'
-                      : 'border-rose-200 bg-white text-[#DC2626] hover:bg-rose-50'
-                  }`}
-                >
-                  退回
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void triggerCeremonialApprove()}
-                  disabled={isBusy}
-                  className="oa-btn-brand px-4 py-1.5 text-xs"
-                >
-                  {submittingAction === 'approve' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {submittingAction === 'approve' ? '提交中' : '同意'}
-                </button>
+            {/* 意见输入框与主次分层动作栏 */}
+            {isMobile ? (
+              <div className="space-y-2">
+                <input
+                  value={comment}
+                  onChange={(e) => setComment(e.target.value)}
+                  placeholder="填写审批意见（选填）"
+                  className="oa-input h-9 w-full py-1.5 text-xs"
+                />
+                {/* 手机端主次分层：更多（上滑菜单）+ 核心双动作（退回 / 同意），严禁 5 键挤成两行 */}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setMoreMenuOpen(true)}
+                    className="oa-btn-ghost h-10 shrink-0 px-3 text-xs"
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                    <span>更多</span>
+                    {(sealStamped || activePanel === 'addSign' || activePanel === 'transfer') && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => togglePanel('reject')}
+                    className={`oa-btn-reject h-10 flex-1 text-xs ${activePanel === 'reject' ? 'is-on' : ''}`}
+                  >
+                    <DuoReturnRibbonIcon className="h-3.5 w-3.5" />
+                    退回
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void triggerCeremonialApprove()}
+                    disabled={isBusy}
+                    className="oa-btn-approve h-10 flex-[1.35] px-4 text-xs"
+                  >
+                    {submittingAction === 'approve' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <DuoApproveSealIcon className="h-3.5 w-3.5" />
+                    )}
+                    {submittingAction === 'approve' ? '提交中' : '同意'}
+                  </button>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <input
+                  value={comment}
+                  onChange={(e) => setComment(e.target.value)}
+                  placeholder="填写审批意见（选填）"
+                  className="oa-input min-w-[220px] flex-1 py-1.5 text-xs"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  {API_MODE !== 'remote' && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setSealStamped((v) => !v)}
+                      className={`oa-btn-seal h-8 text-xs ${sealStamped ? 'is-stamped' : ''}`}
+                    >
+                      <span className="oa-btn-chop">
+                        <DuoChopSealIcon className="h-3 w-3" />
+                      </span>
+                      {sealStamped ? '已落章' : '盖章'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => togglePanel('addSign')}
+                    className={`oa-btn-addsign h-8 text-xs ${activePanel === 'addSign' ? 'is-on' : ''}`}
+                  >
+                    <DuoAddSignerIcon className="h-3.5 w-3.5" />
+                    加签
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => togglePanel('transfer')}
+                    className={`oa-btn-transfer h-8 text-xs ${activePanel === 'transfer' ? 'is-on' : ''}`}
+                  >
+                    <DuoPaperJetIcon className="h-3.5 w-3.5" />
+                    转办
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => togglePanel('reject')}
+                    className={`oa-btn-reject h-8 text-xs ${activePanel === 'reject' ? 'is-on' : ''}`}
+                  >
+                    <DuoReturnRibbonIcon className="h-3.5 w-3.5" />
+                    退回
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void triggerCeremonialApprove()}
+                    disabled={isBusy}
+                    className="oa-btn-approve h-8 px-4 text-xs"
+                  >
+                    {submittingAction === 'approve' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <DuoApproveSealIcon className="h-3.5 w-3.5" />
+                    )}
+                    {submittingAction === 'approve' ? '提交中' : '同意'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : task ? (
-          <div className="flex w-full flex-col gap-2">
+          <div className="flex w-full flex-col gap-2 pb-[env(safe-area-inset-bottom)] sm:pb-0">
             <AnimatePresence initial={false}>
               {activePanel === 'forward' && (
                 <motion.div
@@ -780,13 +856,22 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   transition={{ duration: 0.18 }}
                   className="overflow-hidden"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF]/70 px-3 py-2 text-xs">
-                    <div className="flex flex-1 flex-wrap items-center gap-2">
-                      <span className="font-semibold text-[#1D46B8]">传阅给</span>
+                  <div className="flex flex-col gap-2 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF]/70 px-3 py-2.5 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:py-2">
+                    <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-[#1D46B8]">传阅给</span>
+                        <button
+                          type="button"
+                          onClick={() => setActivePanel('none')}
+                          className="rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700 sm:hidden"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                       <Select
-                        size="small"
+                        size={isMobile ? 'middle' : 'small'}
                         showSearch
-                        className="min-w-[220px] flex-1 sm:max-w-xs"
+                        className="w-full sm:min-w-[220px] sm:max-w-xs sm:flex-1"
                         value={forwardUser}
                         onChange={(val) => setForwardUser(val)}
                         placeholder="搜索同事姓名或部门"
@@ -800,7 +885,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         type="button"
                         disabled={isBusy || !forwardUser}
                         onClick={() => void handleConfirmForward()}
-                        className="oa-btn-primary h-7 px-3 text-xs"
+                        className="oa-btn-primary h-9 flex-1 px-3 text-xs sm:h-7 sm:flex-none"
                       >
                         {submittingAction === 'forward' && <Loader2 className="h-3 w-3 animate-spin" />}
                         确认传阅
@@ -808,7 +893,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setActivePanel('none')}
-                        className="rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700"
+                        className="hidden rounded-md p-1 text-slate-400 hover:bg-white hover:text-slate-700 sm:inline-flex"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -818,138 +903,247 @@ export const WorkflowDetailDrawer: React.FC = () => {
               )}
             </AnimatePresence>
 
-            <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-              <div className="flex items-center gap-3">
-                <StatusBadge value={task.workflowStatus} />
-                <span>结果：{resolvedFooterResult}</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {task.isUnread && (
+            {isMobile ? (
+              <div className="flex items-center gap-2">
+                {(task.isUnread || (canManageInstance && task.workflowStatus === '进行中')) && (
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => void handleMarkSingleRead()}
-                    className="oa-btn-brand py-1 text-xs"
+                    onClick={() => setMoreMenuOpen(true)}
+                    className="oa-btn-ghost h-10 shrink-0 px-3 text-xs"
                   >
-                    {submittingAction === 'read' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    标记已阅
+                    <MoreHorizontal className="h-4 w-4" />
+                    <span>更多</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => togglePanel('forward')}
-                  className="oa-btn-ghost py-1 text-xs"
-                >
-                  <Forward className="h-3.5 w-3.5" />
-                  二次传阅
-                </button>
-                {canManageInstance && task.workflowStatus === '进行中' && (
+                {task.isUnread ? (
                   <>
-                    {(user?.isAdmin || (API_MODE !== 'remote' && user?.personaId === 'director')) && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleSimpleAction('forceComplete')}
-                        className="oa-btn-brand py-1 text-xs"
-                      >
-                        {submittingAction === 'forceComplete' && <Loader2 className="h-3 w-3 animate-spin" />}
-                        终审放行
-                      </button>
-                    )}
+                    <button type="button" onClick={resetAndClose} className="oa-btn-ghost h-10 px-4 text-xs">
+                      关闭
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleMarkSingleRead()}
+                      className="oa-btn-brand h-10 flex-1 text-xs"
+                    >
+                      {submittingAction === 'read' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      标记已阅
+                    </button>
+                  </>
+                ) : canManageInstance && task.workflowStatus === '进行中' ? (
+                  <>
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleSimpleAction('urge')}
-                      className="oa-btn-ghost py-1 text-xs"
+                      className="oa-btn-urge h-10 flex-1 text-xs"
                     >
                       {submittingAction === 'urge' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
-                        <BellRing className="h-3.5 w-3.5" />
+                        <DuoGoldBellIcon className="h-3.5 w-3.5" />
                       )}
                       催办
                     </button>
+                    <button type="button" onClick={resetAndClose} className="oa-btn-ghost h-10 px-4 text-xs">
+                      关闭
+                    </button>
+                  </>
+                ) : (
+                  <>
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => void handleSimpleAction('withdraw')}
-                      className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-[#DC2626] hover:bg-rose-50 disabled:opacity-50"
+                      onClick={() => togglePanel('forward')}
+                      className="oa-btn-transfer h-10 flex-1 text-xs"
                     >
-                      <RotateCcw className="mr-1 inline h-3 w-3" />
-                      撤回
+                      <DuoPaperJetIcon className="h-3.5 w-3.5" />
+                      二次传阅
+                    </button>
+                    <button type="button" onClick={resetAndClose} className="oa-btn-ghost h-10 px-5 text-xs">
+                      关闭
                     </button>
                   </>
                 )}
-                <button type="button" onClick={resetAndClose} className="oa-btn-ghost py-1 text-xs">
-                  关闭
-                </button>
               </div>
-            </div>
+            ) : (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <div className="flex items-center gap-3">
+                  <StatusBadge value={task.workflowStatus} />
+                  <span>结果：{resolvedFooterResult}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {task.isUnread && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleMarkSingleRead()}
+                      className="oa-btn-brand py-1 text-xs"
+                    >
+                      {submittingAction === 'read' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      标记已阅
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => togglePanel('forward')}
+                    className="oa-btn-transfer h-8 px-3 text-xs"
+                  >
+                    <DuoPaperJetIcon className="h-3.5 w-3.5" />
+                    二次传阅
+                  </button>
+                  {canManageInstance && task.workflowStatus === '进行中' && (
+                    <>
+                      {(user?.isAdmin || (API_MODE !== 'remote' && user?.personaId === 'director')) && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleSimpleAction('forceComplete')}
+                          className="oa-btn-approve h-8 px-3 text-xs"
+                        >
+                          {submittingAction === 'forceComplete' ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <DuoApproveSealIcon className="h-3.5 w-3.5" />
+                          )}
+                          终审放行
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleSimpleAction('urge')}
+                        className="oa-btn-urge h-8 px-3 text-xs"
+                      >
+                        {submittingAction === 'urge' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <DuoGoldBellIcon className="h-3.5 w-3.5" />
+                        )}
+                        催办
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleSimpleAction('withdraw')}
+                        className="oa-btn-withdraw h-8 px-3 text-xs"
+                      >
+                        <DuoRecallArcIcon className="h-3.5 w-3.5" />
+                        撤回
+                      </button>
+                    </>
+                  )}
+                  <button type="button" onClick={resetAndClose} className="oa-btn-ghost py-1 text-xs">
+                    关闭
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : null
       }
     >
       {task && (
-        <div className="relative space-y-4">
-          {/* 关键时刻的克制仪式感：审批通过动态确认层 */}
+        <div className="relative space-y-3.5 sm:space-y-4">
+          {/* 关键时刻的克制仪式感：审批通过与电子落章动态确认层（全视口居中比例完美） */}
           <AnimatePresence>
             {approvingOverlay && (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="fixed inset-0 z-50 flex items-center justify-center bg-white/80 backdrop-blur-sm"
+                className="fixed inset-0 z-[80] flex items-center justify-center bg-white/85 px-6 backdrop-blur-sm"
               >
                 <motion.div
                   initial={{ scale: 0.86, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
                   transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                  className="flex flex-col items-center gap-3"
+                  className="flex max-w-[260px] flex-col items-center gap-3 text-center"
                 >
-                  <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#0F8A5F] text-white shadow-md">
-                    <Check className="h-8 w-8 stroke-[2.5]" />
+                  <div className="relative flex h-16 w-16 items-center justify-center rounded-full bg-[#0F8A5F] text-white shadow-[0_10px_28px_-6px_rgba(15,138,95,0.45)] sm:h-[72px] sm:w-[72px]">
+                    <Check className="h-8 w-8 stroke-[2.5] sm:h-9 sm:w-9" />
+                    {sealStamped && (
+                      <motion.span
+                        initial={{ scale: 1.6, opacity: 0, rotate: -26 }}
+                        animate={{ scale: 1, opacity: 1, rotate: -14 }}
+                        transition={{ type: 'spring', stiffness: 380, damping: 20, delay: 0.08 }}
+                        className="absolute -bottom-2 -right-3 flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#DC2626] bg-rose-50 text-[#DC2626] shadow-sm"
+                      >
+                        <ShieldCheck className="h-4 w-4" />
+                      </motion.span>
+                    )}
                   </div>
-                  <div className="text-base font-semibold text-slate-900">已同意</div>
+                  <div className="text-base font-semibold text-slate-900">
+                    {sealStamped ? '已落章并同意' : '已同意'}
+                  </div>
                   <div className="text-xs text-slate-400">正在流转至下一节点</div>
                 </motion.div>
               </motion.div>
             )}
           </AnimatePresence>
 
-          {/* 单据核心摘要浮卡 */}
-          <div className="relative rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge value={task.workflowStatus} />
+          {/* 单据核心摘要浮卡（手机端扁平无套盒、零重复徽标，释放首屏空间给表单/价格面板/流程图） */}
+          <div className="relative rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:p-5">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
+              <div className={`min-w-0 flex-1 ${sealStamped ? 'pr-[72px] sm:pr-0' : ''}`}>
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  <span className="hidden sm:inline-flex">
+                    <StatusBadge value={task.workflowStatus} />
+                  </span>
                   {task.isOverdue && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-[#BE123C] ring-1 ring-inset ring-rose-200">
-                      <AlertTriangle className="h-3 w-3 text-[#DC2626]" />
-                      已超时
-                    </span>
+                    <SlaBadge tone="overdue" label="已超时" value={task.stayDuration} compact />
                   )}
-                  <span className="rounded-full bg-[#F3F6FA] px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                  <span className="rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[11px] font-medium text-slate-600">
                     {task.category}
                   </span>
                 </div>
-                <h3 className="mt-2 text-[17px] font-bold leading-snug tracking-tight text-slate-900">
+                <h3 className="mt-1.5 text-[15px] font-bold leading-snug tracking-tight text-slate-900 [text-wrap:balance] sm:mt-2 sm:text-[17px]">
                   {task.title}
                 </h3>
               </div>
               {task.summaryAmount !== undefined && (
-                <div className="shrink-0 rounded-xl border border-[#C7D8FE]/70 bg-[#EEF3FF]/50 px-4 py-2 text-right">
+                <div className="flex w-full shrink-0 items-center justify-between rounded-lg bg-[#EEF3FF]/60 px-3 py-1.5 sm:block sm:w-auto sm:rounded-xl sm:border sm:border-[#C7D8FE]/70 sm:bg-[#EEF3FF]/50 sm:px-4 sm:py-2 sm:text-right">
                   <div className="text-[11px] font-medium text-[#1D46B8]">单据含税金额</div>
-                  <div className="mt-0.5 tabular-nums text-xl font-bold text-[#2356D8]">
+                  <div className="tabular-nums text-[17px] font-bold text-[#2356D8] sm:mt-0.5 sm:text-xl">
                     ¥{task.summaryAmount.toLocaleString('zh-CN')}
                   </div>
                 </div>
               )}
             </div>
 
+            {/* 手机端无边框极细分割 2×2 元数据网格（告别 4 个嵌套小卡片） */}
+            <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-[#EDF2F7] pt-2.5 text-xs sm:hidden">
+              <div className="min-w-0">
+                <div className="text-[10.5px] text-slate-400">当前节点</div>
+                <div className="mt-0.5 truncate font-semibold text-slate-800">{task.currentNode}</div>
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10.5px] text-slate-400">当前处理人</div>
+                <div className="mt-0.5 truncate font-semibold text-slate-800">{task.assignee}</div>
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10.5px] text-slate-400">节点停留时间</div>
+                <div
+                  className={`mt-0.5 inline-flex max-w-full items-center gap-1 font-semibold tabular-nums ${
+                    task.isOverdue ? 'text-[#DC2626]' : 'text-slate-800'
+                  }`}
+                >
+                  <Clock className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{task.stayDuration}</span>
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10.5px] text-slate-400">接收时间</div>
+                <div className="mt-0.5 truncate font-medium tabular-nums text-slate-600">{task.receivedAt}</div>
+              </div>
+            </div>
+
+            {/* 平板与桌面端键值网格 */}
             <DrawerKvGrid
               cols={4}
-              className="mt-4"
+              className="mt-4 hidden sm:grid"
               items={[
                 { label: '当前节点', value: task.currentNode },
                 { label: '当前处理人', value: task.assignee },
@@ -961,8 +1155,8 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         task.isOverdue ? 'text-[#DC2626]' : 'text-slate-800'
                       }`}
                     >
-                      <Clock className="h-3 w-3" />
-                      {task.stayDuration}
+                      <Clock className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{task.stayDuration}</span>
                     </span>
                   ),
                 },
@@ -980,10 +1174,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   animate={{ scale: 1, opacity: 1, rotate: -14 }}
                   exit={{ scale: 0.9, opacity: 0 }}
                   transition={{ type: 'spring', stiffness: 360, damping: 22 }}
-                  className="pointer-events-none absolute right-40 top-4 flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 border-[#DC2626]/80 bg-rose-50/30 text-[#DC2626]"
+                  className="pointer-events-none absolute right-3 top-2.5 flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-[#DC2626]/80 bg-rose-50/85 text-[#DC2626] shadow-xs sm:right-40 sm:top-4 sm:h-20 sm:w-20 sm:bg-rose-50/30"
                 >
-                  <ShieldCheck className="h-4 w-4" />
-                  <span className="text-[9px] font-bold tracking-wider">电子业务章</span>
+                  <ShieldCheck className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                  <span className="text-[8px] font-bold tracking-wider sm:text-[9px]">电子业务章</span>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -991,25 +1185,28 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
           {/* 空间连续页签与主体内容浮卡（细分割线 + SegmentedTabs，零容器套容器） */}
           <DrawerSection noPadding>
-            <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-2.5">
-              <SegmentedTabs
-                layoutId="wf-detail-main-tab"
-                value={mainTab}
-                onChange={(val) => setMainTab(val as typeof mainTab)}
-                options={[
-                  { value: 'form', label: '申请表单' },
-                  { value: 'track', label: '流程跟踪图' },
-                  { value: 'logs', label: '审批记录', count: safeLogs.length },
-                ]}
-              />
+            <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 sm:px-5">
+              <div className="no-scrollbar w-full overflow-x-auto sm:w-auto">
+                <SegmentedTabs
+                  layoutId="wf-detail-main-tab"
+                  value={mainTab}
+                  onChange={(val) => setMainTab(val as typeof mainTab)}
+                  className="grid w-full grid-cols-3 !flex-nowrap sm:inline-flex sm:w-max [&>button]:justify-center"
+                  options={[
+                    { value: 'form', label: '申请表单' },
+                    { value: 'track', label: '流程跟踪图' },
+                    { value: 'logs', label: '审批记录', count: safeLogs.length },
+                  ]}
+                />
+              </div>
               {task.dueDate && task.dueDate !== '-' && (
-                <span className="hidden text-[11px] tabular-nums text-slate-400 sm:inline">
+                <span className="hidden shrink-0 text-[11px] tabular-nums text-slate-400 sm:inline">
                   截止时间 {task.dueDate}
                 </span>
               )}
             </div>
 
-            <div className="p-5">
+            <div className="p-3.5 sm:p-5">
               {mainTab === 'form' && (
                 <div className="space-y-6">
                   {/* 《项目价格审批》损益决策头部 */}
@@ -1074,9 +1271,9 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* 子清单切换 */}
-                      <div className="border-t border-[#EDF2F7] pt-5">
-                        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                      {/* 子清单切换（手机端单行横滑，设备清单卡片化） */}
+                      <div className="border-t border-[#EDF2F7] pt-4 sm:pt-5">
+                        <div className="no-scrollbar -mx-1 mb-3 flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
                           {[
                             { id: 'purchase', label: `设备清单 (${safeContractItems.length})` },
                             { id: 'credit', label: `账期计划 (${safePaymentPlan.length})` },
@@ -1087,7 +1284,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                               key={st.id}
                               type="button"
                               onClick={() => setSubTab(st.id as typeof subTab)}
-                              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                              className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium transition sm:py-1 ${
                                 subTab === st.id
                                   ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
                                   : 'text-slate-500 hover:bg-[#F3F6FA] hover:text-slate-900'
@@ -1099,66 +1296,130 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         </div>
 
                         {subTab === 'purchase' && (
-                          <div className="overflow-x-auto border-y border-[#EDF2F7]">
-                            <table className="oa-table min-w-[680px] text-xs">
-                              <thead>
-                                <tr>
-                                  <th className="py-2 pl-2 pr-3">品牌</th>
-                                  <th className="px-3 py-2">产品与规格</th>
-                                  <th className="px-3 py-2">型号</th>
-                                  <th className="px-3 py-2 text-right">数量</th>
-                                  <th className="px-3 py-2 text-right">含税单价</th>
-                                  <th className="py-2 pl-3 pr-2 text-right">含税小计</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {safeContractItems.map((item) => (
-                                  <tr key={item.id} className="oa-row">
-                                    <td className="py-2.5 pl-2 pr-3">
-                                      <StatusBadge value={item.brand} />
+                          <>
+                            {/* 手机端设备清单卡片流 */}
+                            <div className="divide-y divide-[#EDF2F7] border-y border-[#EDF2F7] md:hidden">
+                              {safeContractItems.map((item) => (
+                                <div key={item.id} className="space-y-2 py-3">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        {isKnownVendor(item.brand) ? (
+                                          <VendorLogo brand={item.brand} size="xs" showName />
+                                        ) : (
+                                          <StatusBadge value={item.brand} />
+                                        )}
+                                        <span className="font-mono text-[10.5px] text-slate-400">
+                                          {item.model}
+                                        </span>
+                                      </div>
+                                      <div className="mt-1 text-xs font-semibold leading-snug text-slate-900">
+                                        {item.productName}
+                                      </div>
+                                      {item.spec && (
+                                        <div className="mt-0.5 text-[11px] text-slate-400">{item.spec}</div>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="grid grid-cols-3 gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] tabular-nums">
+                                    <div>
+                                      <div className="text-[10px] text-slate-400">数量</div>
+                                      <div className="font-semibold text-slate-700">
+                                        {item.qty} {item.unit}
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <div className="text-[10px] text-slate-400">含税单价</div>
+                                      <div className="font-medium text-slate-700">
+                                        ¥{item.unitPrice.toLocaleString()}
+                                      </div>
+                                    </div>
+                                    <div className="text-right">
+                                      <div className="text-[10px] text-slate-400">含税小计</div>
+                                      <div className="font-bold text-slate-900">
+                                        ¥{(item.qty * item.unitPrice).toLocaleString()}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                              <div className="flex items-center justify-between py-2.5 text-xs">
+                                <span className="font-medium text-slate-500">含税合计</span>
+                                <span className="text-sm font-bold tabular-nums text-[#2356D8]">
+                                  ¥{equipmentTotal.toLocaleString('zh-CN')}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* 平板与桌面端设备清单表 */}
+                            <div className="hidden overflow-x-auto border-y border-[#EDF2F7] md:block">
+                              <table className="oa-table min-w-[640px] text-xs">
+                                <thead>
+                                  <tr>
+                                    <th className="py-2 pl-2 pr-3">品牌</th>
+                                    <th className="px-3 py-2">产品与规格</th>
+                                    <th className="px-3 py-2">型号</th>
+                                    <th className="px-3 py-2 text-right">数量</th>
+                                    <th className="px-3 py-2 text-right">含税单价</th>
+                                    <th className="py-2 pl-3 pr-2 text-right">含税小计</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {safeContractItems.map((item) => (
+                                    <tr key={item.id} className="oa-row">
+                                      <td className="py-2.5 pl-2 pr-3">
+                                        {isKnownVendor(item.brand) ? (
+                                          <VendorLogo brand={item.brand} size="xs" showName />
+                                        ) : (
+                                          <StatusBadge value={item.brand} />
+                                        )}
+                                      </td>
+                                      <td className="px-3 py-2.5">
+                                        <div className="font-semibold text-slate-900">{item.productName}</div>
+                                        <div className="text-[11px] text-slate-400">{item.spec}</div>
+                                      </td>
+                                      <td className="px-3 py-2.5 font-mono text-slate-500">{item.model}</td>
+                                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">
+                                        {item.qty} {item.unit}
+                                      </td>
+                                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
+                                        ¥{item.unitPrice.toLocaleString()}
+                                      </td>
+                                      <td className="py-2.5 pl-3 pr-2 text-right font-semibold tabular-nums text-slate-900">
+                                        ¥{(item.qty * item.unitPrice).toLocaleString()}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                                <tfoot>
+                                  <tr>
+                                    <td colSpan={5} className="py-2.5 text-right text-slate-500">
+                                      含税合计
                                     </td>
-                                    <td className="px-3 py-2.5">
-                                      <div className="font-semibold text-slate-900">{item.productName}</div>
-                                      <div className="text-[11px] text-slate-400">{item.spec}</div>
-                                    </td>
-                                    <td className="px-3 py-2.5 font-mono text-slate-500">{item.model}</td>
-                                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">
-                                      {item.qty} {item.unit}
-                                    </td>
-                                    <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">
-                                      ¥{item.unitPrice.toLocaleString()}
-                                    </td>
-                                    <td className="py-2.5 pl-3 pr-2 text-right font-semibold tabular-nums text-slate-900">
-                                      ¥{(item.qty * item.unitPrice).toLocaleString()}
+                                    <td className="py-2.5 pl-3 pr-2 text-right text-sm font-bold tabular-nums text-[#2356D8]">
+                                      ¥{equipmentTotal.toLocaleString('zh-CN')}
                                     </td>
                                   </tr>
-                                ))}
-                              </tbody>
-                              <tfoot>
-                                <tr>
-                                  <td colSpan={5} className="py-2.5 text-right text-slate-500">
-                                    含税合计
-                                  </td>
-                                  <td className="py-2.5 pl-3 pr-2 text-right text-sm font-bold tabular-nums text-[#2356D8]">
-                                    ¥{equipmentTotal.toLocaleString('zh-CN')}
-                                  </td>
-                                </tr>
-                              </tfoot>
-                            </table>
-                          </div>
+                                </tfoot>
+                              </table>
+                            </div>
+                          </>
                         )}
 
                         {subTab === 'credit' && (
                           <div className="divide-y divide-[#EDF2F7] text-xs">
                             {safePaymentPlan.map((plan) => (
-                              <div key={plan.stage} className="flex items-center justify-between py-3">
-                                <div>
+                              <div
+                                key={plan.stage}
+                                className="flex flex-col gap-1.5 py-3 sm:flex-row sm:items-center sm:justify-between"
+                              >
+                                <div className="min-w-0">
                                   <div className="font-medium text-slate-900">{plan.stage}</div>
                                   <div className="mt-0.5 text-[11px] tabular-nums text-slate-400">
                                     到期日 {plan.dueDate} · {plan.ratio}
                                   </div>
                                 </div>
-                                <div className="flex items-center gap-4">
+                                <div className="flex items-center justify-between gap-4 sm:justify-end">
                                   <span className="font-semibold tabular-nums text-slate-900">
                                     ¥{plan.amount.toLocaleString()}
                                   </span>
@@ -1221,7 +1482,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                     </>
                   ) : (
                     <div className="space-y-4">
-                      <div className="grid grid-cols-2 gap-x-8 gap-y-3 text-xs sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-x-8 gap-y-2.5 text-xs sm:grid-cols-3 sm:gap-y-3">
                         <div className="border-b border-[#EDF2F7] pb-2.5">
                           <div className="text-slate-400">流程模板</div>
                           <div className="mt-1 font-medium text-slate-900">{task.templateName}</div>
@@ -1342,11 +1603,11 @@ export const WorkflowDetailDrawer: React.FC = () => {
               <FileText className="h-4 w-4 text-[#2356D8]" />
               <span className="font-semibold">{contract.projectName}</span>
             </div>
-            <div className="grid grid-cols-2 gap-2.5 text-slate-600">
+            <div className="grid grid-cols-1 gap-2 text-slate-600 sm:grid-cols-2 sm:gap-2.5">
               <div>签约客户：{contract.customerName}</div>
-              <div>含税总额：¥{equipmentTotal.toLocaleString('zh-CN')}</div>
+              <div>含税总额：<span className="tabular-nums">¥{equipmentTotal.toLocaleString('zh-CN')}</span></div>
               <div>付款周期：{contract.paymentCycle}</div>
-              <div>服务到期：{contract.serviceEndDate}</div>
+              <div>服务到期：<span className="tabular-nums">{contract.serviceEndDate}</span></div>
             </div>
             <div className="border-t border-[#EDF2F7] pt-2.5 leading-relaxed text-slate-600">
               {contract.contractRemark}
@@ -1354,6 +1615,195 @@ export const WorkflowDetailDrawer: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      {/* 手机端次要审批操作上滑菜单（Portal 渲染，确保覆盖抽屉顶层且具备空间连续性） */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {isMobile && moreMenuOpen && task && (
+              <div className="fixed inset-0 z-[75] flex items-end justify-center">
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                  onClick={() => setMoreMenuOpen(false)}
+                  className="fixed inset-0 bg-slate-900/35 backdrop-blur-[2px]"
+                />
+                <motion.div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="更多操作"
+                  initial={{ y: '100%' }}
+                  animate={{ y: 0 }}
+                  exit={{ y: '100%' }}
+                  transition={{ type: 'spring', stiffness: 440, damping: 38 }}
+                  className="relative z-10 w-full rounded-t-2xl border-t border-[#DCE3EE] bg-white px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 shadow-[0_-16px_40px_rgba(15,23,42,0.16)]"
+                >
+                  <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-slate-200" />
+                  <div className="mb-2 flex items-center justify-between px-1">
+                    <span className="text-[13.5px] font-semibold text-slate-900">更多操作</span>
+                    <button
+                      type="button"
+                      onClick={() => setMoreMenuOpen(false)}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      aria-label="关闭菜单"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#FAFBFD]">
+                    {isPending ? (
+                      <>
+                        {API_MODE !== 'remote' && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setSealStamped((v) => !v);
+                              setMoreMenuOpen(false);
+                            }}
+                            className="flex min-h-[54px] w-full items-center justify-between gap-3 bg-white px-3.5 py-2.5 text-left transition active:bg-[#F3F6FA]"
+                          >
+                            <div className="flex items-center gap-3">
+                              <span className="oa-btn-chop">
+                                <DuoChopSealIcon className="h-3 w-3" />
+                              </span>
+                              <div>
+                                <div className="text-[13px] font-semibold text-slate-900">
+                                  {sealStamped ? '取消电子落章' : '加盖电子业务章'}
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  {sealStamped ? '当前单据已落章' : '同意审批时同步展示电子印章'}
+                                </div>
+                              </div>
+                            </div>
+                            {sealStamped && (
+                              <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#BE123C]">
+                                已落章
+                              </span>
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => togglePanel('addSign')}
+                          className="flex min-h-[54px] w-full items-center gap-3 bg-white px-3.5 py-2.5 text-left transition active:bg-[#F3F6FA]"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#4338CA]">
+                            <UserPlus className="h-4 w-4" />
+                          </span>
+                          <div>
+                            <div className="text-[13px] font-semibold text-slate-900">加签会签</div>
+                            <div className="text-[11px] text-slate-400">增加协同审批人会签核对</div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => togglePanel('transfer')}
+                          className="flex min-h-[54px] w-full items-center gap-3 bg-white px-3.5 py-2.5 text-left transition active:bg-[#F3F6FA]"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#E8F8FD] text-[#0B5874]">
+                            <DuoPaperJetIcon className="h-4 w-4" />
+                          </span>
+                          <div>
+                            <div className="text-[13px] font-semibold text-slate-900">转办他人</div>
+                            <div className="text-[11px] text-slate-400">将当前审批任务移交同事处理</div>
+                          </div>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => togglePanel('forward')}
+                          className="flex min-h-[48px] w-full items-center gap-3 bg-white px-3.5 py-2.5 text-left transition active:bg-[#F3F6FA]"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#E8F8FD] text-[#0B5874]">
+                            <DuoPaperJetIcon className="h-4 w-4" />
+                          </span>
+                          <div>
+                            <div className="text-[13px] font-semibold text-slate-900">二次传阅</div>
+                            <div className="text-[11px] text-slate-400">抄送相关同事知悉审批进展</div>
+                          </div>
+                        </button>
+                        {canManageInstance && task.workflowStatus === '进行中' && (
+                          <>
+                            {(user?.isAdmin || (API_MODE !== 'remote' && user?.personaId === 'director')) && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  setMoreMenuOpen(false);
+                                  void handleSimpleAction('forceComplete');
+                                }}
+                                className="flex min-h-[48px] w-full items-center gap-3 bg-white px-3.5 py-2.5 text-left transition active:bg-[#F3F6FA]"
+                              >
+                                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#0F8A5F]">
+                                  <DuoApproveSealIcon className="h-4 w-4" />
+                                </span>
+                                <div>
+                                  <div className="text-[13px] font-semibold text-slate-900">终审放行</div>
+                                  <div className="text-[11px] text-slate-400">特批直接归档生效</div>
+                                </div>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setMoreMenuOpen(false);
+                                void handleSimpleAction('withdraw');
+                              }}
+                              className="flex min-h-[48px] w-full items-center gap-3 bg-white px-3.5 py-2.5 text-left transition active:bg-[#F3F6FA]"
+                            >
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-50 text-[#C2410C]">
+                                <DuoRecallArcIcon className="h-4 w-4" />
+                              </span>
+                              <div>
+                                <div className="text-[13px] font-semibold text-slate-900">撤回流程</div>
+                                <div className="text-[11px] text-slate-400">收回当前审批单并终止流转</div>
+                              </div>
+                            </button>
+                          </>
+                        )}
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void handleCopyDocLink();
+                      }}
+                      className="flex min-h-[54px] w-full items-center gap-3 bg-white px-3.5 py-2.5 text-left transition active:bg-[#F3F6FA]"
+                    >
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F3F6FA] text-slate-600">
+                        <Copy className="h-4 w-4" />
+                      </span>
+                      <div>
+                        <div className="text-[13px] font-semibold text-slate-800">复制单据链接</div>
+                        <div className="text-[11px] text-slate-400">复制当前流程访问地址分享同事</div>
+                      </div>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setMoreMenuOpen(false)}
+                    className="oa-btn-ghost mt-3 h-10 w-full text-xs"
+                  >
+                    取消
+                  </button>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
     </Drawer>
   );
 };

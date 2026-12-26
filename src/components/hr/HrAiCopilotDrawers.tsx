@@ -26,7 +26,15 @@ import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo, isKnownVendor } from '@/components/common/VendorLogo';
 import { TalentRoiQuadrantChart } from '@/components/hr/HrAdvancedCharts';
+import {
+  HR_DRAWER_BODY_CLS,
+  HR_HSCROLL_TABS_CLS,
+  HR_PILL_INLINE_CLS,
+  HrCardMetricStrip,
+  HrHScrollFade,
+} from '@/components/hr/HrMobileKit';
 import { DualPortraitRadar, RecruitStageTrack, TrackLevelChip } from '@/components/hr/HrVizWidgets';
+import { useViewport } from '@/hooks/useViewport';
 import { BulletBar, RingGauge } from '@/components/ui/DataVizKit';
 import { FormField, LivePreviewStrip, MetricSliderRow } from '@/components/ui/OverlayFormKit';
 import { ActionPill, AvatarChip, SegmentedTabs } from '@/components/ui/StripeKit';
@@ -130,7 +138,7 @@ export const ResumeSmartParseBox: React.FC<{
       </div>
 
       <div className="p-3">
-        <div className="flex gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row">
           <textarea
             rows={2}
             value={rawText}
@@ -145,7 +153,7 @@ export const ResumeSmartParseBox: React.FC<{
             type="button"
             onClick={() => runParse(rawText)}
             disabled={!rawText.trim() || parsing}
-            className="oa-btn-brand h-auto shrink-0 px-3 text-xs disabled:opacity-45"
+            className="oa-btn-brand h-9 shrink-0 justify-center px-3 text-xs disabled:opacity-45 sm:h-auto"
           >
             <FileText className="h-3.5 w-3.5 shrink-0" />
             {parsing ? '提取中' : '提取填入'}
@@ -192,6 +200,7 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
   onClose: () => void;
 }> = ({ open, onClose }) => {
   const navigate = useNavigate();
+  const { isMobile } = useViewport();
   const {
     employees,
     portraitMolds,
@@ -252,23 +261,25 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
       subtitle={`临期资质 ${expiringCerts.length} 项 · 序列缺口 ${missingTrackCount} 处 · 重点保留 ${highRiskCount} 人`}
       tone={expiringCerts.length > 0 ? 'amber' : 'brand'}
       widthClass="max-w-3xl"
+      allowFullscreen={!isMobile}
+      bodyClassName={HR_DRAWER_BODY_CLS}
       footer={
-        <div className="flex w-full items-center justify-between gap-2">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-slate-500 tabular-nums">
-            在岗覆盖 {employees.filter((e) => e.status !== '已离职').length} 人 · 5 条岗位序列
+            在岗覆盖 {employees.filter((e) => e.status !== '已离职').length} 人 · 5 条序列
           </span>
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2">
             {tab === 'certs' && expiringCerts.length > 1 && (
               <button
                 type="button"
                 onClick={handleRenewAll}
-                className="oa-btn-subtle h-8 px-3 text-xs"
+                className="oa-btn-subtle h-9 px-3 text-xs sm:h-8"
               >
                 <CheckCheck className="h-3.5 w-3.5 shrink-0" />
-                全部续期两年 ({expiringCerts.length})
+                全部续期 ({expiringCerts.length})
               </button>
             )}
-            <button type="button" onClick={onClose} className="oa-btn-ghost h-8 px-3 text-xs">
+            <button type="button" onClick={onClose} className="oa-btn-ghost h-9 px-3 text-xs sm:h-8">
               关闭
             </button>
           </div>
@@ -276,57 +287,60 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
       }
     >
       <div className="space-y-4">
-        {/* 顶部三联摘要带 */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div>
-              <div className="text-[11px] font-medium text-slate-400">120 天内临期证书</div>
-              <div className="mt-1 text-lg font-bold text-[#B45309] tabular-nums">
+        {/* 顶部三联摘要带（手机统一 3 列等分细线条，消除 2+1 不对称留白） */}
+        <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white sm:gap-3 sm:divide-x-0 sm:overflow-visible sm:rounded-none sm:border-0 sm:bg-transparent">
+          <div className="flex items-center justify-between px-3 py-2.5 sm:rounded-xl sm:border sm:border-[#E2E8F0] sm:bg-white sm:px-4 sm:py-3 sm:shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <div className="min-w-0">
+              <div className="truncate text-[10.5px] font-medium text-slate-400 sm:text-[11px]">120天临期</div>
+              <div className="mt-1 text-base font-bold text-[#B45309] tabular-nums sm:text-lg">
                 {expiringCerts.length}
-                <span className="ml-1 text-xs font-medium text-slate-400">张</span>
+                <span className="ml-0.5 text-[11px] font-medium text-slate-400">张</span>
               </div>
             </div>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-[#D97706] ring-1 ring-inset ring-amber-200/80">
+            <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-[#D97706] ring-1 ring-inset ring-amber-200/80 sm:flex">
               <Clock className="h-4 w-4" />
             </span>
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div>
-              <div className="text-[11px] font-medium text-slate-400">序列原厂缺口</div>
-              <div className="mt-1 text-lg font-bold text-[#2356D8] tabular-nums">
+          <div className="flex items-center justify-between px-3 py-2.5 sm:rounded-xl sm:border sm:border-[#E2E8F0] sm:bg-white sm:px-4 sm:py-3 sm:shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <div className="min-w-0">
+              <div className="truncate text-[10.5px] font-medium text-slate-400 sm:text-[11px]">原厂缺口</div>
+              <div className="mt-1 text-base font-bold text-[#2356D8] tabular-nums sm:text-lg">
                 {missingTrackCount}
-                <span className="ml-1 text-xs font-medium text-slate-400">条序列</span>
+                <span className="ml-0.5 text-[11px] font-medium text-slate-400">序列</span>
               </div>
             </div>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/80">
+            <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/80 sm:flex">
               <FileBadge2 className="h-4 w-4" />
             </span>
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div>
-              <div className="text-[11px] font-medium text-slate-400">重点保留与高负荷</div>
-              <div className="mt-1 text-lg font-bold text-[#BE123C] tabular-nums">
-                {retentionPlans.length}
-                <span className="ml-1 text-xs font-medium text-slate-400">人</span>
+          <div className="flex items-center justify-between px-3 py-2.5 sm:rounded-xl sm:border sm:border-[#E2E8F0] sm:bg-white sm:px-4 sm:py-3 sm:shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <div className="min-w-0">
+              <div className="truncate text-[10.5px] font-medium text-slate-400 sm:text-[11px]">重点保留</div>
+              <div className="mt-1 text-base font-bold text-[#BE123C] tabular-nums sm:text-lg">
+                {highRiskCount}
+                <span className="ml-0.5 text-[11px] font-medium text-slate-400">人</span>
               </div>
             </div>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-50 text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
+            <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-[#DC2626] ring-1 ring-inset ring-rose-200/80 sm:flex">
               <ShieldAlert className="h-4 w-4" />
             </span>
           </div>
         </div>
 
-        <SegmentedTabs
-          layoutId="hr-org-inspect-tabs"
-          value={tab}
-          onChange={(v) => setTab(v as typeof tab)}
-          options={[
-            { value: 'certs', label: '原厂与专业资质效期', count: expiringCerts.length },
-            { value: 'retention', label: '骨干保留与负荷关注', count: retentionPlans.length },
-          ]}
-        />
+        <HrHScrollFade>
+          <SegmentedTabs
+            layoutId="hr-org-inspect-tabs"
+            value={tab}
+            onChange={(v) => setTab(v as typeof tab)}
+            className={`w-full pr-4 ${HR_HSCROLL_TABS_CLS}`}
+            options={[
+              { value: 'certs', label: '原厂与专业资质效期', count: expiringCerts.length },
+              { value: 'retention', label: '骨干保留与负荷关注', count: retentionPlans.length },
+            ]}
+          />
+        </HrHScrollFade>
 
         <AnimatePresence mode="wait">
           <motion.div
@@ -350,7 +364,72 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
                       <span>全部在档原厂与行业资质均在有效期内</span>
                     </div>
                   ) : (
-                    <div className="overflow-x-auto">
+                    <>
+                    {/* 手机端卡片流 */}
+                    <div className="divide-y divide-[#EDF2F7] md:hidden">
+                      {expiringCerts.map((item) => {
+                        const nextTwoYears = `${
+                          Number(item.cert.expireDate?.slice(0, 4) || 2027) + 2
+                        }${item.cert.expireDate?.slice(4) || '-12-31'}`;
+                        return (
+                          <div key={item.cert.id} className="space-y-2 p-3.5 text-xs">
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  openEmployee360(item.empId);
+                                }}
+                                className="min-w-0 text-left"
+                              >
+                                <AvatarChip name={item.empName} showName />
+                              </button>
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ring-1 ring-inset ${
+                                  item.urgency === 'expired' || item.urgency === 'critical'
+                                    ? 'bg-rose-50 text-[#BE123C] ring-rose-200/80'
+                                    : 'bg-amber-50 text-[#B45309] ring-amber-200/80'
+                                }`}
+                              >
+                                <AlertTriangle className="h-3 w-3 shrink-0" />
+                                {item.daysLeft < 0
+                                  ? `逾期 ${Math.abs(item.daysLeft)} 天`
+                                  : `剩 ${item.daysLeft} 天`}
+                              </span>
+                            </div>
+                            <div className="font-semibold text-slate-900">{item.cert.name}</div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {item.cert.vendor && isKnownVendor(item.cert.vendor) ? (
+                                <VendorLogo brand={item.cert.vendor} size="xs" variant="pill" />
+                              ) : (
+                                <StatusBadge value={item.cert.category} />
+                              )}
+                              <CodeChip value={item.cert.certNo} />
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                到期：{item.cert.expireDate}
+                              </span>
+                              <ActionPill
+                                className={`!h-9 !px-3 ${HR_PILL_INLINE_CLS}`}
+                                onClick={() =>
+                                  renewEmployeeCertificate(
+                                    item.empId,
+                                    item.cert.id,
+                                    nextTwoYears
+                                  )
+                                }
+                              >
+                                <RefreshCw className="h-3 w-3 shrink-0" />
+                                续期两年
+                              </ActionPill>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="hidden overflow-x-auto md:block">
                       <table className="oa-table text-xs">
                         <thead>
                           <tr>
@@ -415,6 +494,7 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
                                 </td>
                                 <td className="whitespace-nowrap px-4 py-3 text-right">
                                   <ActionPill
+                                    className={HR_PILL_INLINE_CLS}
                                     onClick={() =>
                                       renewEmployeeCertificate(
                                         item.empId,
@@ -433,6 +513,7 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
                         </tbody>
                       </table>
                     </div>
+                    </>
                   )}
                 </DrawerSection>
 
@@ -449,7 +530,7 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
                           key={g.track}
                           className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
                         >
-                          <div className="min-w-[240px] flex-1 space-y-1.5">
+                          <div className="min-w-0 flex-1 space-y-1.5">
                             <div className="flex items-center gap-2.5">
                               <TrackLevelChip track={g.track} />
                               <div className="w-28">
@@ -562,6 +643,7 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
                                 360° 档案
                               </ActionPill>
                               <ActionPill
+                                className={HR_PILL_INLINE_CLS}
                                 onClick={() => {
                                   onClose();
                                   navigate('/application/hr/compensation');
@@ -573,7 +655,7 @@ export const OrgCredentialAndRetentionDrawer: React.FC<{
                             </div>
                           </div>
 
-                          <div className="mt-2 flex flex-wrap gap-1.5 pl-9">
+                          <div className="mt-2 flex flex-wrap gap-1.5 pl-0 sm:pl-9">
                             {plan.riskReasons.map((r) => (
                               <span
                                 key={r}
@@ -621,6 +703,7 @@ export const CandidateInterviewDrawer: React.FC<{
   onClose: () => void;
   onOnboard: (id: string) => void;
 }> = ({ candidate, onClose, onOnboard }) => {
+  const { isMobile } = useViewport();
   const { employees, portraitMolds: drafts, recruitmentMolds, updateCandidateInterview } = useHRStore();
   const portraitMolds = recruitmentMolds || drafts;
   const originals = useHrOriginals('candidates', candidate?.id);
@@ -717,11 +800,13 @@ export const CandidateInterviewDrawer: React.FC<{
       onClose={onClose}
       title={`${candidate.name} · 面试评估与画像诊断`}
       subtitle={`${candidate.code} · ${candidate.applyTitle} · ${candidate.education} / ${candidate.school}（${candidate.workYears}年）`}
-      badge={<RecruitStageTrack stage={candidate.stage} />}
+      badge={isMobile ? <StatusBadge value={candidate.stage} /> : <RecruitStageTrack stage={candidate.stage} />}
       tone={copilot.matchScore >= 85 ? 'emerald' : 'brand'}
       widthClass="max-w-4xl"
+      allowFullscreen={!isMobile}
+      bodyClassName={HR_DRAWER_BODY_CLS}
       footer={
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+        <div className="flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
             <span>画像契合度</span>
             <strong className="text-sm font-bold text-slate-900">{copilot.matchScore}%</strong>
@@ -741,15 +826,15 @@ export const CandidateInterviewDrawer: React.FC<{
               STAR 核验 {checkedQIds.length}/{copilot.starQuestions.length}
             </span>
           </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={onClose} className="oa-btn-ghost text-xs">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button type="button" onClick={onClose} className="oa-btn-ghost h-9 text-xs sm:h-8">
               关闭
             </button>
             <button
               type="button"
               disabled={candidate.stage === '已入职'}
               onClick={() => handleSave(false)}
-              className="oa-btn-subtle text-xs"
+              className="oa-btn-subtle h-9 text-xs sm:h-8"
             >
               <Save className="h-3.5 w-3.5 shrink-0" />
               保存复评
@@ -760,7 +845,7 @@ export const CandidateInterviewDrawer: React.FC<{
                 onClick={async () => {
                   if (await handleSave(false)) onOnboard(candidate.id);
                 }}
-                className="oa-btn-brand text-xs"
+                className="oa-btn-brand h-9 text-xs sm:h-8"
               >
                 <UserCheck className="h-3.5 w-3.5 shrink-0" />
                 确认并办理入职
@@ -770,9 +855,9 @@ export const CandidateInterviewDrawer: React.FC<{
                 <button
                   type="button"
                   onClick={() => handleSave(true)}
-                  className="oa-btn-brand text-xs"
+                  className="oa-btn-brand h-9 text-xs sm:h-8"
                 >
-                  保存并推进下一阶段
+                  保存并推进
                   <ArrowRight className="h-3.5 w-3.5 shrink-0" />
                 </button>
               )
@@ -782,6 +867,12 @@ export const CandidateInterviewDrawer: React.FC<{
       }
     >
       <div className="space-y-4">
+        {isMobile && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-xs">
+            <span className="font-medium text-slate-500">当前进度</span>
+            <RecruitStageTrack stage={candidate.stage} compact />
+          </div>
+        )}
         {originals.path && (
           <div key={candidate.id} className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-[#EDF2F7] pb-3">
             <HrOriginalFiles originals={originals} editable={candidate.stage !== '已入职'} />
@@ -809,47 +900,69 @@ export const CandidateInterviewDrawer: React.FC<{
           </DrawerSection>
 
           <DrawerSection
-            title="契合亮点、短板与谈薪参考"
+            title="契合评估与谈薪参考"
             icon={<Sparkles className="h-3.5 w-3.5" />}
             tone="emerald"
             className="lg:col-span-7"
           >
             <div className="space-y-3.5 text-xs">
-              <LivePreviewStrip
-                tone={copilot.matchScore >= 85 ? 'emerald' : 'brand'}
-                icon={<Wallet className="h-4 w-4" />}
-                title={`期望薪资 ${candidate.expectedSalaryK} · ${copilot.salaryInsight.tag}`}
-                detail={copilot.salaryInsight.detail}
-                right={
+              {/* 单层无套盒期望薪资 + 契合度并排对齐条 */}
+              <div className="flex items-center justify-between gap-3 border-b border-[#EDF2F7] pb-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <Wallet className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                    <span>期望 {candidate.expectedSalaryK}</span>
+                    <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                      {copilot.salaryInsight.tag}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[11px] leading-snug text-slate-500">
+                    {copilot.salaryInsight.detail}
+                  </div>
+                </div>
+                <div className="shrink-0">
                   <RingGauge
                     value={copilot.matchScore}
-                    size={42}
+                    size={44}
                     strokeWidth={4}
                     color={copilot.matchScore >= 85 ? '#0F8A5F' : '#2356D8'}
                     label={`${copilot.matchScore}%`}
                   />
-                }
-              />
+                </div>
+              </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
-                    突出长板维度
-                  </div>
-                  <div className="divide-y divide-[#EDF2F7] border-l-2 border-[#0F8A5F] pl-2.5">
-                    {copilot.strengths.map((st) => (
-                      <div
-                        key={st.label}
-                        className="flex items-center justify-between py-1.5 text-[11.5px]"
-                      >
-                        <span className="font-medium text-slate-800">{st.label}</span>
-                        <span className="font-mono font-bold text-[#0F8A5F] tabular-nums">
-                          {st.score} ({st.delta >= 0 ? `+${st.delta}` : st.delta})
-                        </span>
+                {(() => {
+                  const hasPositiveStrength = copilot.strengths.some((st) => st.delta >= 0);
+                  return (
+                    <div>
+                      <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
+                        {hasPositiveStrength ? '优势长板维度' : '相对靠前维度'}
                       </div>
-                    ))}
-                  </div>
-                </div>
+                      <div
+                        className={`divide-y divide-[#EDF2F7] border-l-2 pl-2.5 ${
+                          hasPositiveStrength ? 'border-[#0F8A5F]' : 'border-slate-300'
+                        }`}
+                      >
+                        {copilot.strengths.map((st) => (
+                          <div
+                            key={st.label}
+                            className="flex items-center justify-between py-1.5 text-[11.5px]"
+                          >
+                            <span className="font-medium text-slate-800">{st.label}</span>
+                            <span
+                              className={`font-mono font-bold tabular-nums ${
+                                st.delta >= 0 ? 'text-[#0F8A5F]' : 'text-slate-600'
+                              }`}
+                            >
+                              {st.score} ({st.delta >= 0 ? `+${st.delta}` : st.delta})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div>
                   <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
@@ -918,7 +1031,7 @@ export const CandidateInterviewDrawer: React.FC<{
                     type="button"
                     onClick={() => toggleQuestion(item.id)}
                     title={verified ? '取消已核验标记' : '标记此题已追问核验'}
-                    className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg font-mono text-[11px] font-bold transition active:scale-95 ${
+                    className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-[11px] font-bold transition active:scale-95 sm:h-6 sm:w-6 ${
                       verified
                         ? 'bg-[#0F8A5F] text-white shadow-[0_1px_2px_rgba(15,138,95,0.3)]'
                         : 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE] hover:bg-[#DCE7FE]'
@@ -1078,6 +1191,7 @@ export const TeamMeritMatrixDrawer: React.FC<{
   onClose: () => void;
   onPickEmployeeForRaise: (plan: MeritAndRetentionPlan) => void;
 }> = ({ open, onClose, onPickEmployeeForRaise }) => {
+  const { isMobile } = useViewport();
   const { employees, salaryHonorLogs, attendanceList, getLiveOaMetrics } = useHRStore();
   const [filterTab, setFilterTab] = useState<'all' | 'high' | 'below' | 'watch'>('all');
 
@@ -1135,79 +1249,162 @@ export const TeamMeritMatrixDrawer: React.FC<{
       subtitle={`在岗 ${plans.length} 人 · 重点保留 ${highCount} 人 · 低于序列中位 ${belowCount} 人`}
       tone="emerald"
       widthClass="max-w-5xl"
+      allowFullscreen={!isMobile}
+      bodyClassName={HR_DRAWER_BODY_CLS}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-slate-500 tabular-nums">
-            当前列表 {filteredPlans.length} 人 · 预计月增资合计{' '}
+            当前列表 {filteredPlans.length} 人 · 月增资{' '}
             <strong className="font-bold text-[#0F8A5F]">
               +¥{filteredMonthlyDelta.toLocaleString()}
             </strong>
           </span>
-          <button type="button" onClick={onClose} className="oa-btn-ghost h-8 px-3 text-xs">
+          <button type="button" onClick={onClose} className="oa-btn-ghost ml-auto h-9 px-3 text-xs sm:h-8">
             关闭
           </button>
         </div>
       }
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div>
-              <div className="text-[11px] font-medium text-slate-400">重点保留优先调薪</div>
-              <div className="mt-1 text-lg font-bold text-[#BE123C] tabular-nums">
+        {/* 手机统一 3 列等分细线摘要条，消除 2+1 不对称 */}
+        <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white sm:gap-3 sm:divide-x-0 sm:overflow-visible sm:rounded-none sm:border-0 sm:bg-transparent">
+          <div className="flex items-center justify-between px-3 py-2.5 sm:rounded-xl sm:border sm:border-[#E2E8F0] sm:bg-white sm:px-4 sm:py-3 sm:shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <div className="min-w-0">
+              <div className="truncate text-[10.5px] font-medium text-slate-400 sm:text-[11px]">重点保留</div>
+              <div className="mt-1 text-base font-bold text-[#BE123C] tabular-nums sm:text-lg">
                 {highCount}
-                <span className="ml-1 text-xs font-medium text-slate-400">人</span>
+                <span className="ml-0.5 text-[11px] font-medium text-slate-400">人</span>
               </div>
             </div>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-50 text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
+            <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-[#DC2626] ring-1 ring-inset ring-rose-200/80 sm:flex">
               <ShieldAlert className="h-4 w-4" />
             </span>
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div>
-              <div className="text-[11px] font-medium text-slate-400">低于序列中位 (&lt;95%)</div>
-              <div className="mt-1 text-lg font-bold text-[#2356D8] tabular-nums">
+          <div className="flex items-center justify-between px-3 py-2.5 sm:rounded-xl sm:border sm:border-[#E2E8F0] sm:bg-white sm:px-4 sm:py-3 sm:shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <div className="min-w-0">
+              <div className="truncate text-[10.5px] font-medium text-slate-400 sm:text-[11px]">低于中位</div>
+              <div className="mt-1 text-base font-bold text-[#2356D8] tabular-nums sm:text-lg">
                 {belowCount}
-                <span className="ml-1 text-xs font-medium text-slate-400">人</span>
+                <span className="ml-0.5 text-[11px] font-medium text-slate-400">人</span>
               </div>
             </div>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/80">
+            <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/80 sm:flex">
               <TrendingUp className="h-4 w-4" />
             </span>
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div>
-              <div className="text-[11px] font-medium text-slate-400">重点池月增资测算</div>
-              <div className="mt-1 text-lg font-bold text-[#0F8A5F] tabular-nums">
+          <div className="flex items-center justify-between px-3 py-2.5 sm:rounded-xl sm:border sm:border-[#E2E8F0] sm:bg-white sm:px-4 sm:py-3 sm:shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <div className="min-w-0">
+              <div className="truncate text-[10.5px] font-medium text-slate-400 sm:text-[11px]">月增资测算</div>
+              <div className="mt-1 truncate text-sm font-bold text-[#0F8A5F] tabular-nums sm:text-lg">
                 +¥{totalMonthlyDelta.toLocaleString()}
               </div>
             </div>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+            <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80 sm:flex">
               <Wallet className="h-4 w-4" />
             </span>
           </div>
         </div>
 
-        <SegmentedTabs
-          layoutId="hr-merit-filter-tabs"
-          value={filterTab}
-          onChange={(v) => setFilterTab(v as typeof filterTab)}
-          options={[
-            { value: 'all', label: '全部在岗', count: plans.length },
-            { value: 'high', label: '重点保留', count: highCount },
-            { value: 'below', label: '低于中位', count: belowCount },
-            { value: 'watch', label: '持续关注', count: watchCount },
-          ]}
-        />
+        <HrHScrollFade>
+          <SegmentedTabs
+            layoutId="hr-merit-filter-tabs"
+            value={filterTab}
+            onChange={(v) => setFilterTab(v as typeof filterTab)}
+            className={`w-full pr-4 ${HR_HSCROLL_TABS_CLS}`}
+            options={[
+              { value: 'all', label: '全部', count: plans.length },
+              { value: 'high', label: '重点保留', count: highCount },
+              { value: 'below', label: '低于中位', count: belowCount },
+              { value: 'watch', label: '持续关注', count: watchCount },
+            ]}
+          />
+        </HrHScrollFade>
 
         <DrawerSection
           title="在岗员工薪酬分位与调薪测算清单"
           icon={<Wallet className="h-3.5 w-3.5" />}
           noPadding
         >
-          <div className="overflow-x-auto">
+          {/* 手机端扁平细线清单 (<768px，单层白卡零套盒) */}
+          <div className="divide-y divide-[#EDF2F7] md:hidden">
+            {filteredPlans.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">当前筛选条件下暂无员工</div>
+            ) : (
+              filteredPlans.map((p) => {
+                const emp = employees.find((e) => e.id === p.empId);
+                return (
+                  <div key={p.empId} className="px-3.5 py-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <AvatarChip name={p.empName} size="sm" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-bold text-slate-900">{p.empName}</span>
+                            {emp && <StatusBadge value={emp.currentPerfGrade} />}
+                          </div>
+                          <div className="mt-0.5">
+                            <TrackLevelChip track={p.track} level={emp?.level} compact />
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset ${
+                          p.retentionLevel === '重点保留'
+                            ? 'bg-rose-50 text-[#BE123C] ring-rose-200/80'
+                            : p.retentionLevel === '持续关注'
+                            ? 'bg-amber-50 text-[#B45309] ring-amber-200/80'
+                            : 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
+                        }`}
+                      >
+                        {p.retentionLevel}
+                      </span>
+                    </div>
+
+                    <HrCardMetricStrip
+                      className="mt-2.5"
+                      items={[
+                        {
+                          label: '当前月薪',
+                          value: `¥${p.currentSalary.toLocaleString()}`,
+                          sub: `中位 ¥${p.trackMedianSalary.toLocaleString()}`,
+                        },
+                        {
+                          label: '序列分位',
+                          value: `${p.compaRatioPct}%`,
+                          sub: p.bandLabel,
+                        },
+                        {
+                          label: '建议调薪',
+                          value: <span className="text-[#0F8A5F]">+{p.suggestedMinPct}%~{p.suggestedMaxPct}%</span>,
+                          sub: `¥${p.suggestedSalary.toLocaleString()}`,
+                        },
+                      ]}
+                    />
+
+                    <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2">
+                      <span className="min-w-0 truncate text-[11px] text-slate-500">
+                        {p.riskReasons[0] || '薪酬结构稳健'}
+                      </span>
+                      <ActionPill
+                        className={`!h-9 shrink-0 !px-3 ${HR_PILL_INLINE_CLS}`}
+                        onClick={() => {
+                          onPickEmployeeForRaise(p);
+                          onClose();
+                        }}
+                      >
+                        <TrendingUp className="h-3 w-3 shrink-0" />
+                        带入调薪
+                      </ActionPill>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="oa-table text-xs">
               <thead>
                 <tr>
@@ -1310,6 +1507,7 @@ export const TeamMeritMatrixDrawer: React.FC<{
                         </td>
                         <td className="whitespace-nowrap py-3 pl-2.5 pr-4 text-right">
                           <ActionPill
+                            className={HR_PILL_INLINE_CLS}
                             onClick={() => {
                               onPickEmployeeForRaise(p);
                               onClose();
@@ -1363,6 +1561,7 @@ export const EmployeeIdpDrawer: React.FC<{
   employee: HrEmployeeArchive | null;
   onClose: () => void;
 }> = ({ employee, onClose }) => {
+  const { isMobile } = useViewport();
   const { employees, portraitMolds, getLiveOaMetrics, saveEmployeeIdp } = useHRStore();
 
   const [planDraft, setPlanDraft] = useState<EmployeeIdpPlan | null>(null);
@@ -1418,17 +1617,19 @@ export const EmployeeIdpDrawer: React.FC<{
       }
       tone="brand"
       widthClass="max-w-2xl"
+      allowFullscreen={!isMobile}
+      bodyClassName={HR_DRAWER_BODY_CLS}
       footer={
-        <div className="flex w-full items-center justify-between gap-2">
-          <button type="button" onClick={handleRegenerate} className="oa-btn-ghost text-xs">
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <button type="button" onClick={handleRegenerate} className="oa-btn-ghost h-9 text-xs sm:h-8">
             <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
             按能力短板重算
           </button>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={onClose} className="oa-btn-ghost text-xs">
+          <div className="ml-auto flex items-center gap-2">
+            <button type="button" onClick={onClose} className="oa-btn-ghost h-9 text-xs sm:h-8">
               取消
             </button>
-            <button type="button" onClick={handleSave} className="oa-btn-brand text-xs">
+            <button type="button" onClick={handleSave} className="oa-btn-brand h-9 text-xs sm:h-8">
               <Save className="h-3.5 w-3.5 shrink-0" />
               保存至员工档案
             </button>
@@ -1554,6 +1755,7 @@ export const TalentRoiAnalyticsDrawer: React.FC<{
   open: boolean;
   onClose: () => void;
 }> = ({ open, onClose }) => {
+  const { isMobile } = useViewport();
   const { projects } = useOAStore();
   const { employees, payrollSlips, getLiveOaMetrics, openEmployee360 } = useHRStore();
   const [quadFilter, setQuadFilter] = useState<string>('全部');
@@ -1608,63 +1810,64 @@ export const TalentRoiAnalyticsDrawer: React.FC<{
       subtitle={`在岗 ${roiReport.rows.length} 人 · 平均人效 ${roiReport.avgRoiMultiple}x · 高产低薪洼地 ${quadCounts.value} 人`}
       tone="brand"
       widthClass="max-w-5xl"
+      allowFullscreen={!isMobile}
+      bodyClassName={HR_DRAWER_BODY_CLS}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-slate-500 tabular-nums">
-            当前列表 {filteredRows.length} 人 · 年化成本{' '}
-            <strong className="text-slate-800">¥{filteredCostWan} 万</strong> · 关联产出{' '}
-            <strong className="text-[#2356D8]">¥{filteredOutputWan} 万</strong>
+            {filteredRows.length} 人 · 成本 <strong className="text-slate-800">¥{filteredCostWan}万</strong> · 产出{' '}
+            <strong className="text-[#2356D8]">¥{filteredOutputWan}万</strong>
           </span>
-          <button type="button" onClick={onClose} className="oa-btn-ghost h-8 px-3 text-xs">
+          <button type="button" onClick={onClose} className="oa-btn-ghost ml-auto h-9 px-3 text-xs sm:h-8">
             关闭
           </button>
         </div>
       }
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div>
-              <div className="text-[11px] font-medium text-slate-400">在岗年化总包</div>
-              <div className="mt-1 text-base font-bold text-slate-900 tabular-nums">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
+            <div className="min-w-0">
+              <div className="truncate text-[11px] font-medium text-slate-400">在岗年化总包</div>
+              <div className="mt-1 text-[15px] font-bold text-slate-900 tabular-nums sm:text-base">
                 ¥{roiReport.totalAnnualCostWan} 万
               </div>
             </div>
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
+            <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600 sm:flex">
               <Wallet className="h-4 w-4" />
             </span>
           </div>
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div>
-              <div className="text-[11px] font-medium text-slate-400">关联业务产出</div>
-              <div className="mt-1 text-base font-bold text-[#2356D8] tabular-nums">
+          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
+            <div className="min-w-0">
+              <div className="truncate text-[11px] font-medium text-slate-400">关联业务产出</div>
+              <div className="mt-1 text-[15px] font-bold text-[#2356D8] tabular-nums sm:text-base">
                 ¥{roiReport.totalAttributedWan} 万
               </div>
             </div>
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/80">
+            <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/80 sm:flex">
               <TrendingUp className="h-4 w-4" />
             </span>
           </div>
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div>
-              <div className="text-[11px] font-medium text-slate-400">平均投入产出比</div>
-              <div className="mt-1 text-base font-bold text-[#0F8A5F] tabular-nums">
+          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
+            <div className="min-w-0">
+              <div className="truncate text-[11px] font-medium text-slate-400">平均投入产出比</div>
+              <div className="mt-1 text-[15px] font-bold text-[#0F8A5F] tabular-nums sm:text-base">
                 {roiReport.avgRoiMultiple}x
               </div>
             </div>
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+            <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80 sm:flex">
               <Award className="h-4 w-4" />
             </span>
           </div>
-          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div>
-              <div className="text-[11px] font-medium text-slate-400">高产低薪洼地</div>
-              <div className="mt-1 text-base font-bold text-[#B45309] tabular-nums">
+          <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:px-4 sm:py-3">
+            <div className="min-w-0">
+              <div className="truncate text-[11px] font-medium text-slate-400">高产低薪洼地</div>
+              <div className="mt-1 text-[15px] font-bold text-[#B45309] tabular-nums sm:text-base">
                 {quadCounts.value}
                 <span className="ml-1 text-xs font-medium text-slate-400">人</span>
               </div>
             </div>
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-[#D97706] ring-1 ring-inset ring-amber-200/80">
+            <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-[#D97706] ring-1 ring-inset ring-amber-200/80 sm:flex">
               <Sparkles className="h-4 w-4" />
             </span>
           </div>
@@ -1679,25 +1882,115 @@ export const TalentRoiAnalyticsDrawer: React.FC<{
           }}
         />
 
-        <SegmentedTabs
-          layoutId="hr-roi-quad-tabs"
-          value={quadFilter}
-          onChange={setQuadFilter}
-          options={[
-            { value: '全部', label: '全员人效榜', count: roiReport.rows.length },
-            { value: '高产领航标杆', label: '高产领航标杆', count: quadCounts.star },
-            { value: '高产低薪洼地', label: '高产低薪洼地', count: quadCounts.value },
-            { value: '新锐蓄力成长', label: '新锐蓄力成长', count: quadCounts.grow },
-            { value: '高薪低效关注', label: '效能激活关注', count: quadCounts.watch },
-          ]}
-        />
+        <HrHScrollFade>
+          <SegmentedTabs
+            layoutId="hr-roi-quad-tabs"
+            value={quadFilter}
+            onChange={setQuadFilter}
+            className={`w-full pr-4 ${HR_HSCROLL_TABS_CLS}`}
+            options={[
+              { value: '全部', label: '全员', count: roiReport.rows.length },
+              { value: '高产领航标杆', label: '领航标杆', count: quadCounts.star },
+              { value: '高产低薪洼地', label: '低薪洼地', count: quadCounts.value },
+              { value: '新锐蓄力成长', label: '新锐成长', count: quadCounts.grow },
+              { value: '高薪低效关注', label: '效能关注', count: quadCounts.watch },
+            ]}
+          />
+        </HrHScrollFade>
 
         <DrawerSection
           title="个人薪酬投入与业务产出效能对照表"
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           noPadding
         >
-          <div className="overflow-x-auto">
+          {/* 手机端扁平细线清单 (<768px，单层白卡零套盒) */}
+          <div className="divide-y divide-[#EDF2F7] md:hidden">
+            {filteredRows.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">当前人效象限下暂无员工</div>
+            ) : (
+              filteredRows.map((row) => (
+                <div
+                  key={row.empId}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    onClose();
+                    openEmployee360(row.empId);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onClose();
+                      openEmployee360(row.empId);
+                    }
+                  }}
+                  className="cursor-pointer px-3.5 py-3 transition active:bg-[#F8FAFF]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <AvatarChip name={row.name} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-bold text-slate-900">{row.name}</span>
+                          <StatusBadge value={row.perfGrade} />
+                        </div>
+                        <div className="mt-0.5">
+                          <TrackLevelChip track={row.track} compact />
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset ${
+                        row.quadrant === '高产领航标杆'
+                          ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
+                          : row.quadrant === '高产低薪洼地'
+                          ? 'bg-amber-50 text-[#B45309] ring-amber-200/80'
+                          : row.quadrant === '高薪低效关注'
+                          ? 'bg-rose-50 text-[#BE123C] ring-rose-200/80'
+                          : 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]/80'
+                      }`}
+                    >
+                      {row.quadrant}
+                    </span>
+                  </div>
+
+                  <HrCardMetricStrip
+                    className="mt-2.5"
+                    items={[
+                      { label: '年化成本', value: `¥${row.annualCostWan}万` },
+                      {
+                        label: '业务产出',
+                        value: <span className="text-[#2356D8]">¥{row.attributedOutputWan}万</span>,
+                      },
+                      {
+                        label: '投入产出比',
+                        value: (
+                          <span
+                            className={
+                              row.roiMultiple >= 5
+                                ? 'text-[#0F8A5F]'
+                                : row.roiMultiple >= 3.8
+                                ? 'text-[#1D46B8]'
+                                : 'text-[#B45309]'
+                            }
+                          >
+                            {row.roiMultiple}x
+                          </span>
+                        ),
+                      },
+                    ]}
+                  />
+
+                  <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2 text-[11px] text-slate-500">
+                    <span className="min-w-0 truncate">{row.outputNote}</span>
+                    <span className="shrink-0 font-semibold text-[#2356D8]">360° →</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
             <table className="oa-table text-xs">
               <thead>
                 <tr>
@@ -1705,7 +1998,7 @@ export const TalentRoiAnalyticsDrawer: React.FC<{
                   <th className="whitespace-nowrap px-2.5 py-2.5 text-right">年化成本</th>
                   <th className="whitespace-nowrap px-2.5 py-2.5 text-right">业务产出</th>
                   <th className="whitespace-nowrap px-2.5 py-2.5">投入产出比</th>
-                  <th className="whitespace-nowrap px-2.5 py-2.5">实绩构成</th>
+                  <th className="hidden whitespace-nowrap px-2.5 py-2.5 lg:table-cell">实绩构成</th>
                   <th className="whitespace-nowrap px-2.5 py-2.5">人效象限</th>
                   <th className="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right">档案</th>
                 </tr>
@@ -1775,7 +2068,7 @@ export const TalentRoiAnalyticsDrawer: React.FC<{
                           />
                         </div>
                       </td>
-                      <td className="max-w-[220px] px-2.5 py-3 text-[11px] leading-snug text-slate-500">
+                      <td className="hidden max-w-[220px] px-2.5 py-3 text-[11px] leading-snug text-slate-500 lg:table-cell">
                         {row.outputNote}
                       </td>
                       <td className="whitespace-nowrap px-2.5 py-3">

@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Eye,
   FileImage,
   Gift,
@@ -12,6 +14,7 @@ import {
   Upload,
   Wallet,
 } from 'lucide-react';
+import { useViewport } from '@/hooks/useViewport';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { isKnownVendor, VendorLogo } from '@/components/common/VendorLogo';
 import { PriceVoucherCell } from '@/components/crm/PriceVoucher';
@@ -62,8 +65,37 @@ function formatCurrency(amount: number): string {
 }
 
 export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProps> = (props) => {
+  const { isMobile } = useViewport();
   const [taxMode, setTaxMode] = useState<PriceTaxMode>('incl');
   const [previewLine, setPreviewLine] = useState<PurchasePaymentLine | null>(null);
+  const [itemsOpen, setItemsOpen] = useState<boolean>(() => !isMobile);
+  const [purchaseOpen, setPurchaseOpen] = useState<boolean>(() => !isMobile);
+  const itemsSectionRef = useRef<HTMLDivElement>(null);
+  const purchaseSectionRef = useRef<HTMLDivElement>(null);
+
+  const toggleItemsOpen = () => {
+    setItemsOpen((prev) => {
+      const next = !prev;
+      if (next && isMobile) {
+        window.setTimeout(() => {
+          itemsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 230);
+      }
+      return next;
+    });
+  };
+
+  const togglePurchaseOpen = () => {
+    setPurchaseOpen((prev) => {
+      const next = !prev;
+      if (next && isMobile) {
+        window.setTimeout(() => {
+          purchaseSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 230);
+      }
+      return next;
+    });
+  };
   const [uploadedVouchers, setUploadedVouchers] = useState<
     Record<string, { name: string; previewUrl?: string }>
   >({});
@@ -102,11 +134,16 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
     ]
   );
 
-  // 切换单据时重置口径与凭证
+  // 切换单据时重置口径与凭证；端型切换时同步默认折叠态（手机端折叠明细、平板/桌面展开）
   useEffect(() => {
     setTaxMode('incl');
     setPreviewLine(null);
   }, [props.docNo]);
+
+  useEffect(() => {
+    setItemsOpen(!isMobile);
+    setPurchaseOpen(!isMobile);
+  }, [isMobile, props.docNo]);
 
   const localCalc = useMemo(
     () =>
@@ -184,11 +221,13 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
     Math.max(0, Math.round((Math.max(0, calc.grossMarginRate) / 40) * 100))
   );
   const taxBasisLabel = taxMode === 'incl' ? '含税' : '不含税';
+  const hasSalesCycle = Boolean(meta.salesPaymentCycle && meta.salesPaymentCycle !== '—' && meta.salesPaymentCycle !== '-');
+  const hasPurchaseCycle = Boolean(calc.primaryPurchaseCycle && calc.primaryPurchaseCycle !== '—' && calc.primaryPurchaseCycle !== '-');
 
   return (
-    <div className="space-y-4 text-xs">
+    <div className="space-y-3 text-xs sm:space-y-4">
       {/* 顶部单行口径与关键商务标签条 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[#EDF2F7] pb-2 sm:gap-2 sm:pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
           {!masked && <StatusBadge value={calc.isSpecialPrice} />}
           {(!masked || props.financials) && <StatusBadge value={meta.serviceType} />}
@@ -255,31 +294,31 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
         </div>
       ) : (
         <>
-          {/* 管理层首屏四联损益决策卡 */}
+          {/* 管理层首屏四联损益决策卡（手机端 2×2 高可读财务指标卡，平板/桌面自适应 2/4 列） */}
           <div
-            className={`grid grid-cols-1 gap-3 ${
+            className={`grid grid-cols-2 gap-2.5 sm:gap-3 ${
               props.compact ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-4'
             }`}
           >
             {/* 卡 1：净赚毛利额 */}
             <div
-              className={`rounded-xl border p-3.5 ${
+              className={`min-w-0 rounded-xl border p-2.5 sm:p-3.5 ${
                 calc.isHealthy
                   ? 'border-emerald-200/90 bg-emerald-50/40'
                   : 'border-rose-200 bg-rose-50/60'
               }`}
             >
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold text-slate-700">
-                  <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
-                  净赚毛利额
+              <div className="flex items-center justify-between gap-1">
+                <span className="inline-flex min-w-0 items-center gap-1 truncate text-[11px] font-semibold text-slate-700 sm:text-xs">
+                  <TrendingUp className="hidden h-3.5 w-3.5 shrink-0 text-[#0F8A5F] sm:inline-block" />
+                  <span className="truncate">净赚毛利额</span>
                 </span>
-                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-[#DCE7FE]">
+                <span className="hidden shrink-0 items-center whitespace-nowrap rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-[#DCE7FE] sm:inline-flex">
                   战略 {calc.strategicProductRatio.toFixed(1)}%
                 </span>
               </div>
               <div
-                className={`mt-2 text-2xl font-bold tracking-tight tabular-nums ${
+                className={`mt-1.5 truncate text-[18px] font-bold tracking-tight tabular-nums sm:mt-2 sm:text-2xl ${
                   calc.grossProfitAmount >= 0 && calc.isHealthy
                     ? 'text-[#0F8A5F]'
                     : 'text-[#DC2626]'
@@ -287,16 +326,19 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
               >
                 {formatWan(calc.grossProfitAmount)}
               </div>
-              <div className="mt-2 flex items-center justify-between gap-1 border-t border-black/5 pt-2 text-[11px] tabular-nums text-slate-600">
-                <span className="whitespace-nowrap">
+              <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-black/5 pt-1.5 text-[10.5px] tabular-nums text-slate-600 sm:mt-2 sm:pt-2 sm:text-[11px]">
+                <span className="truncate sm:hidden">
+                  战略 {calc.strategicProductRatio.toFixed(1)}%
+                </span>
+                <span className="hidden whitespace-nowrap sm:inline">
                   {taxBasisLabel} {formatCurrency(calc.grossProfitAmount)}
                 </span>
                 {showLineCosts && calc.giftCostAmount > 0 ? (
-                  <span className="truncate font-medium text-[#B45309]">
+                  <span className="shrink-0 truncate font-medium text-[#B45309]">
                     赠品 -{formatWan(calc.giftCostAmount)}
                   </span>
                 ) : (
-                  <span className="whitespace-nowrap text-slate-500">
+                  <span className="hidden whitespace-nowrap text-slate-500 sm:inline">
                     战略 {formatWan(calc.strategicSalesAmount)}
                   </span>
                 )}
@@ -305,47 +347,47 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
 
             {/* 卡 2：综合毛利率 vs 公司红线预警 */}
             <div
-              className={`rounded-xl border p-3.5 ${
+              className={`min-w-0 rounded-xl border p-2.5 sm:p-3.5 ${
                 calc.isHealthy
                   ? 'border-[#E2E8F0] bg-white'
                   : 'border-rose-200 bg-rose-50/50'
               }`}
             >
               <div className="flex items-center justify-between gap-1.5">
-                <span className="shrink-0 whitespace-nowrap font-semibold text-slate-700">
+                <span className="truncate text-[11px] font-semibold text-slate-700 sm:text-xs">
                   综合毛利率
                 </span>
                 <span
-                  className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-bold tabular-nums ${
+                  className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums sm:gap-1 sm:px-2 sm:text-[10.5px] ${
                     calc.isHealthy
                       ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
                       : 'bg-[#DC2626] text-white'
                   }`}
                 >
                   {calc.isHealthy ? (
-                    <CheckCircle2 className="h-3 w-3 shrink-0" />
+                    <CheckCircle2 className="hidden h-3 w-3 shrink-0 sm:inline-block" />
                   ) : (
-                    <ShieldAlert className="h-3 w-3 shrink-0" />
+                    <ShieldAlert className="h-2.5 w-2.5 shrink-0 sm:h-3 sm:w-3" />
                   )}
                   {calc.isHealthy
                     ? `+${calc.marginRedlineDiff.toFixed(1)}%`
                     : `${calc.marginRedlineDiff.toFixed(1)}%`}
                 </span>
               </div>
-              <div className="mt-2 flex items-baseline justify-between gap-2 tabular-nums">
+              <div className="mt-1.5 flex items-baseline justify-between gap-1 tabular-nums sm:mt-2 sm:gap-2">
                 <span
-                  className={`text-2xl font-bold tracking-tight ${
+                  className={`text-[18px] font-bold tracking-tight sm:text-2xl ${
                     calc.isHealthy ? 'text-[#0F8A5F]' : 'text-[#DC2626]'
                   }`}
                 >
                   {calc.grossMarginRate.toFixed(1)}%
                 </span>
-                <span className="whitespace-nowrap text-[11px] font-medium text-slate-500">
-                  红线 {calc.companyMarginRedline.toFixed(1)}%
+                <span className="whitespace-nowrap text-[10.5px] font-medium text-slate-500 sm:text-[11px]">
+                  红线 {calc.companyMarginRedline.toFixed(0)}%
                 </span>
               </div>
               {/* 红线对照进度轨 */}
-              <div className="relative mt-2.5 h-2 w-full rounded-full bg-[#EDF2F7]">
+              <div className="relative mt-2 h-2 w-full rounded-full bg-[#EDF2F7] sm:mt-2.5">
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${
                     calc.isHealthy ? 'bg-[#0F8A5F]' : 'bg-[#DC2626]'
@@ -361,17 +403,18 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             </div>
 
             {/* 卡 3：销售额 vs 采购成本 + 报销瀑布 */}
-            <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
+            <div className="min-w-0 rounded-xl border border-[#E2E8F0] bg-white p-2.5 sm:p-3.5">
               <div className="flex items-center justify-between gap-1.5">
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold text-slate-700">
-                  <Wallet className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
-                  收支成本瀑布
+                <span className="inline-flex min-w-0 items-center gap-1 truncate text-[11px] font-semibold text-slate-700 sm:text-xs">
+                  <Wallet className="hidden h-3.5 w-3.5 shrink-0 text-[#2356D8] sm:inline-block" />
+                  <span className="truncate sm:hidden">成本瀑布</span>
+                  <span className="hidden truncate sm:inline">收支成本瀑布</span>
                 </span>
-                <span className="whitespace-nowrap font-bold tabular-nums text-[#2356D8]">
+                <span className="shrink-0 whitespace-nowrap text-[11.5px] font-bold tabular-nums text-[#2356D8] sm:text-xs">
                   {formatWan(calc.salesAmount)}
                 </span>
               </div>
-              <div className="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-[#EDF2F7]">
+              <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full bg-[#EDF2F7] sm:mt-3 sm:h-2.5">
                 <div
                   className="bg-slate-600 transition-all duration-300"
                   style={{ width: `${calc.purchaseSharePct}%` }}
@@ -390,7 +433,24 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                   title={`净毛利 ${calc.profitSharePct}%`}
                 />
               </div>
-              <div className="mt-2.5 grid grid-cols-3 gap-1 border-t border-[#EDF2F7] pt-2 text-[10.5px] tabular-nums">
+              {/* 手机端 2 列精炼读数，标明采购与含费总占比 */}
+              <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-[#EDF2F7] pt-1.5 text-[10.5px] tabular-nums sm:hidden">
+                <div className="min-w-0">
+                  <div className="text-slate-400">采购成本</div>
+                  <div className="truncate font-semibold text-slate-800">
+                    {formatWan(calc.purchaseTotalAmount)}
+                  </div>
+                </div>
+                <div className="min-w-0 text-right">
+                  <div className="text-slate-400">
+                    {calc.estimatedExpenseAmount > 0 ? '含费成本' : '成本占比'}
+                  </div>
+                  <div className="font-semibold text-slate-800">
+                    {Math.min(100, calc.purchaseSharePct + calc.expenseSharePct)}%
+                  </div>
+                </div>
+              </div>
+              <div className="mt-2.5 hidden grid-cols-3 gap-1 border-t border-[#EDF2F7] pt-2 text-[10.5px] tabular-nums sm:grid">
                 <div>
                   <div className="whitespace-nowrap text-slate-400">采购成本</div>
                   <div className="whitespace-nowrap font-semibold text-slate-800">
@@ -413,67 +473,98 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             </div>
 
             {/* 卡 4：对客折扣 vs 原厂折扣 & 账期对照 */}
-            <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
+            <div
+              className={`min-w-0 rounded-xl border p-2.5 sm:p-3.5 ${
+                Number.isFinite(calc.discountSpread) && calc.discountSpread < 0
+                  ? 'border-amber-300 bg-amber-50/40'
+                  : 'border-[#E2E8F0] bg-white'
+              }`}
+            >
               <div className="flex items-center justify-between gap-1.5">
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold text-slate-700">
-                  <Percent className="h-3.5 w-3.5 shrink-0 text-[#4338CA]" />
-                  双折扣与账期
+                <span className="inline-flex min-w-0 items-center gap-1 truncate text-[11px] font-semibold text-slate-700 sm:text-xs">
+                  <Percent className="hidden h-3.5 w-3.5 shrink-0 text-[#4338CA] sm:inline-block" />
+                  <span className="truncate sm:hidden">双折扣</span>
+                  <span className="hidden truncate sm:inline">双折扣与账期</span>
                 </span>
                 <span
-                  className={`whitespace-nowrap font-mono text-[11px] font-bold tabular-nums ${
-                    calc.discountSpread >= 0 ? 'text-[#0F8A5F]' : 'text-[#DC2626]'
+                  className={`shrink-0 whitespace-nowrap rounded px-1 py-0.5 font-mono text-[10.5px] font-bold tabular-nums sm:text-[11px] ${
+                    calc.discountSpread >= 0
+                      ? 'text-[#0F8A5F]'
+                      : 'bg-rose-100 text-[#DC2626]'
                   }`}
                 >
-                  {Number.isFinite(calc.discountSpread) && <>{calc.discountSpread >= 0
-                    ? `+${calc.discountSpread.toFixed(1)}`
-                    : calc.discountSpread.toFixed(1)}
-                  pt</>}
+                  {Number.isFinite(calc.discountSpread) && (
+                    <>
+                      {calc.discountSpread >= 0
+                        ? `+${calc.discountSpread.toFixed(1)}`
+                        : calc.discountSpread.toFixed(1)}
+                      pt
+                    </>
+                  )}
                 </span>
               </div>
-              <div className="mt-2 grid grid-cols-2 divide-x divide-[#EDF2F7] tabular-nums">
-                <div className="pr-2">
-                  <div className="whitespace-nowrap text-[10.5px] text-slate-400">对客折扣</div>
-                  <div className="text-base font-bold text-slate-900">
+              <div className="mt-1.5 grid grid-cols-2 divide-x divide-[#EDF2F7] tabular-nums sm:mt-2">
+                <div className="min-w-0 pr-1.5 sm:pr-2">
+                  <div className="whitespace-nowrap text-[10px] text-slate-400 sm:text-[10.5px]">对客折扣</div>
+                  <div className="truncate text-[14px] font-bold text-slate-900 sm:text-base">
                     {Number.isFinite(calc.salesDiscountRate) ? calc.salesDiscountRate.toFixed(1) + '%' : '—'}
                   </div>
                 </div>
-                <div className="pl-2.5">
-                  <div className="whitespace-nowrap text-[10.5px] text-slate-400">原厂折扣</div>
-                  <div className="text-base font-bold text-[#1D46B8]">
+                <div className="min-w-0 pl-2 sm:pl-2.5">
+                  <div className="whitespace-nowrap text-[10px] text-slate-400 sm:text-[10.5px]">原厂折扣</div>
+                  <div className="truncate text-[14px] font-bold text-[#1D46B8] sm:text-base">
                     {Number.isFinite(calc.avgPurchaseDiscountRate) ? calc.avgPurchaseDiscountRate.toFixed(1) + '%' : '—'}
                   </div>
                 </div>
               </div>
-              <div className="mt-2 space-y-1 border-t border-[#EDF2F7] pt-2 text-[10.5px] leading-snug">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="shrink-0 whitespace-nowrap text-slate-400">收款</span>
-                  <span
-                    className="truncate font-medium text-slate-700"
-                    title={meta.salesPaymentCycle}
-                  >
-                    {meta.salesPaymentCycle}
-                  </span>
+              {(hasSalesCycle || hasPurchaseCycle) && (
+                <div className="mt-1.5 space-y-0.5 border-t border-[#EDF2F7] pt-1.5 text-[10px] leading-snug sm:mt-2 sm:space-y-1 sm:pt-2 sm:text-[10.5px]">
+                  {hasSalesCycle && (
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="shrink-0 whitespace-nowrap text-slate-400">收款</span>
+                      <span
+                        className="min-w-0 truncate font-medium text-slate-700"
+                        title={meta.salesPaymentCycle}
+                      >
+                        {meta.salesPaymentCycle}
+                      </span>
+                    </div>
+                  )}
+                  {hasPurchaseCycle && (
+                    <div className="hidden items-center justify-between gap-2 sm:flex">
+                      <span className="shrink-0 whitespace-nowrap text-slate-400">付款</span>
+                      <span
+                        className="min-w-0 truncate font-medium text-slate-600"
+                        title={calc.primaryPurchaseCycle}
+                      >
+                        {calc.primaryPurchaseCycle}
+                      </span>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="shrink-0 whitespace-nowrap text-slate-400">付款</span>
-                  <span
-                    className="truncate font-medium text-slate-600"
-                    title={calc.primaryPurchaseCycle}
-                  >
-                    {calc.primaryPurchaseCycle}
-                  </span>
-                </div>
-              </div>
+              )}
             </div>
           </div>
 
-          {!calc.isHealthy && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-rose-800">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-[#DC2626]" />
-              <span className="tabular-nums">
-                {taxBasisLabel}综合毛利率 <strong>{calc.grossMarginRate.toFixed(1)}%</strong> 低于公司红线{' '}
-                <strong>{calc.companyMarginRedline.toFixed(1)}%</strong>，需总经理终审并核验原厂特价批复。
-              </span>
+          {(!calc.isHealthy || (Number.isFinite(calc.discountSpread) && calc.discountSpread < 0)) && (
+            <div className="space-y-2">
+              {!calc.isHealthy && (
+                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11.5px] leading-relaxed text-rose-800 sm:items-center sm:px-3.5 sm:text-xs">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626] sm:mt-0" />
+                  <span className="tabular-nums">
+                    {taxBasisLabel}综合毛利率 <strong>{calc.grossMarginRate.toFixed(1)}%</strong> 低于公司红线{' '}
+                    <strong>{calc.companyMarginRedline.toFixed(1)}%</strong>，需总经理终审并核验原厂特价批复。
+                  </span>
+                </div>
+              )}
+              {Number.isFinite(calc.discountSpread) && calc.discountSpread < 0 && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11.5px] leading-relaxed text-amber-900 sm:items-center sm:px-3.5 sm:text-xs">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706] sm:mt-0" />
+                  <span className="tabular-nums">
+                    对客折扣低于原厂采购折扣 <strong>{Math.abs(calc.discountSpread).toFixed(1)}pt</strong>，存在折扣倒挂风险，请复核单品底价。
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </>
@@ -486,201 +577,415 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
         </div>
       )}
 
-      {/* 清单 1：报价与单品毛利明细 */}
-      <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#F8FAFC] px-4 py-2.5">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-800">
+      {/* 清单 1：报价与单品毛利明细（手机端默认折叠，零嵌套极细分割线列表，展开自动柔滑滚入视口） */}
+      <div ref={itemsSectionRef} className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+        <button
+          type="button"
+          onClick={toggleItemsOpen}
+          className="flex min-h-[42px] w-full items-center justify-between gap-2 bg-[#F8FAFC] px-3.5 py-2.5 text-left transition hover:bg-[#F3F6FA] sm:px-4"
+        >
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            <span className="truncate font-semibold text-slate-800">
               报价与单品毛利明细（{calc.lineResults.length} 项）
             </span>
-            <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
+            <span className="hidden shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D46B8] sm:inline-block">
               {taxBasisLabel}口径
             </span>
           </div>
-          <span className="text-[11px] tabular-nums text-slate-500">
-            目录总价 {formatCurrency(calc.salesStandardPriceTotal)} · 销售总额{' '}
-            {formatCurrency(masked ? props.salesAmount : calc.salesAmount)}
-            {!masked && ` · 采购成本 ${formatCurrency(calc.purchaseTotalAmount)}`}
-          </span>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="oa-table w-full text-[11.5px]">
-            <thead>
-              <tr>
-                <th className="w-[34px] whitespace-nowrap py-2 pl-2.5 pr-1 text-center">序号</th>
-                <th className="min-w-[168px] whitespace-nowrap px-1.5 py-2">品牌 / 产品型号</th>
-                <th className="whitespace-nowrap px-1.5 py-2 text-right">数量</th>
-                <th className="whitespace-nowrap px-1.5 py-2 text-right">目录单价</th>
-                {showLineCosts && (
-                  <th className="whitespace-nowrap px-1.5 py-2 text-right">采购成本</th>
-                )}
-                <th className="whitespace-nowrap px-1.5 py-2 text-right">
-                  {taxMode === 'incl' ? '含税单价' : '未税单价'}
-                </th>
-                <th className="whitespace-nowrap px-1.5 py-2 text-right">折扣</th>
-                <th className="whitespace-nowrap px-1.5 py-2 text-right">销售小计</th>
-                {showLineCosts && (
-                  <th className="whitespace-nowrap py-2 pl-1.5 pr-2.5 text-right">单品毛利</th>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {calc.lineResults.map((line, idx) => {
-                const it = line.item;
-                return (
-                  <tr
-                    key={line.id}
-                    className={`oa-row ${line.isGift ? 'bg-amber-50/25' : ''}`}
-                  >
-                    <td className="whitespace-nowrap py-2 pl-2.5 pr-1 text-center font-mono text-[11px] text-slate-400">
-                      {idx + 1}
-                    </td>
-                    <td className="px-1.5 py-2">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <VendorLogo brand={it.brand} size="xs" showName />
-                        <span className="font-semibold text-slate-900">{it.productName}</span>
-                        <span className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-500">
-                          {line.taxRate}%
-                        </span>
-                        {line.isStrategic && !line.isGift && (
-                          <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
-                            战略
-                          </span>
-                        )}
-                        {line.isGift && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309]">
-                            <Gift className="h-2.5 w-2.5" />
-                            赠送
-                          </span>
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <span className="whitespace-nowrap text-[11px] font-medium tabular-nums text-slate-600 sm:font-normal sm:text-slate-500">
+              <span className="sm:hidden">
+                {formatWan(masked ? props.salesAmount : calc.salesAmount)}
+              </span>
+              <span className="hidden sm:inline">
+                目录总价 {formatCurrency(calc.salesStandardPriceTotal)} · 销售总额{' '}
+                {formatCurrency(masked ? props.salesAmount : calc.salesAmount)}
+                {!masked && ` · 采购成本 ${formatCurrency(calc.purchaseTotalAmount)}`}
+              </span>
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+                itemsOpen ? 'rotate-180 text-[#2356D8]' : ''
+              }`}
+            />
+          </div>
+        </button>
+
+        <AnimatePresence initial={false}>
+          {itemsOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden border-t border-[#EDF2F7]"
+            >
+              {/* 手机端单品毛利精工列表（扁平细分割线，杜绝多层套盒） */}
+              <div className="divide-y divide-[#EDF2F7] md:hidden">
+                {calc.lineResults.map((line, idx) => {
+                  const it = line.item;
+                  return (
+                    <div
+                      key={line.id}
+                      className={`space-y-2 px-3.5 py-3 ${line.isGift ? 'bg-amber-50/25' : ''}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[10.5px] text-slate-400">#{idx + 1}</span>
+                            <VendorLogo brand={it.brand} size="xs" showName />
+                            {line.isStrategic && !line.isGift && (
+                              <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                                战略
+                              </span>
+                            )}
+                            {line.isGift && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309]">
+                                <Gift className="h-2.5 w-2.5" />
+                                赠送
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 text-[12.5px] font-semibold leading-snug text-slate-900">
+                            {it.productName}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] text-slate-400">
+                            <span>{it.model}</span>
+                            {it.spec && <span>· {it.spec}</span>}
+                            <span className="whitespace-nowrap">· {line.taxRate}%税</span>
+                          </div>
+                        </div>
+                        {showLineCosts && (
+                          <div className="shrink-0 text-right tabular-nums">
+                            <div className="text-[10px] text-slate-400">单品毛利</div>
+                            {line.isGift ? (
+                              <div className="text-xs font-bold text-[#DC2626]">
+                                {formatCurrency(line.lineGrossProfit)}
+                              </div>
+                            ) : (
+                              <div
+                                className={`text-sm font-bold ${
+                                  line.lineMarginRate >= calc.companyMarginRedline
+                                    ? 'text-[#0F8A5F]'
+                                    : 'text-[#DC2626]'
+                                }`}
+                              >
+                                {line.lineMarginRate.toFixed(1)}%
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
-                      <div className="mt-0.5 text-[10.5px] leading-snug text-slate-400">
-                        {it.model} · {it.spec}
+
+                      <div className="grid grid-cols-3 gap-2 border-t border-[#EDF2F7] pt-2 text-[10.5px] tabular-nums">
+                        <div>
+                          <div className="text-slate-400">数量 / 折扣</div>
+                          <div className="mt-0.5 font-semibold text-slate-800">
+                            {line.qty} {it.unit} ·{' '}
+                            <span className="text-[#1D46B8]">
+                              {line.isGift || line.listUnitPrice <= 0
+                                ? '—'
+                                : `${line.lineSalesDiscountRate.toFixed(1)}%`}
+                            </span>
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-slate-400">
+                            {taxMode === 'incl' ? '含税单价' : '未税单价'}
+                          </div>
+                          <div className="mt-0.5 font-semibold text-slate-800">
+                            {line.isGift ? (
+                              <span className="text-[#B45309]">¥0</span>
+                            ) : (
+                              formatCurrency(line.salesUnitPrice)
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-slate-400">销售小计</div>
+                          <div className="mt-0.5 font-bold text-slate-900">
+                            {formatCurrency(line.lineSalesTotal)}
+                          </div>
+                        </div>
                       </div>
-                    </td>
-                    <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-700">
-                      {line.qty} {it.unit}
-                    </td>
-                    <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-400">
-                      {formatCurrency(line.listUnitPrice)}
-                    </td>
-                    {showLineCosts && (
-                      <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-600">
-                        {formatCurrency(line.costUnitPrice)}
-                      </td>
-                    )}
-                    <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-800">
-                      {line.isGift ? (
-                        <span className="font-medium text-[#B45309]">¥0</span>
-                      ) : (
-                        formatCurrency(line.salesUnitPrice)
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* 平板与桌面端完整表格 */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="oa-table w-full text-[11.5px]">
+                  <thead>
+                    <tr>
+                      <th className="w-[34px] whitespace-nowrap py-2 pl-2.5 pr-1 text-center">序号</th>
+                      <th className="min-w-[168px] whitespace-nowrap px-1.5 py-2">品牌 / 产品型号</th>
+                      <th className="whitespace-nowrap px-1.5 py-2 text-right">数量</th>
+                      <th className="hidden whitespace-nowrap px-1.5 py-2 text-right lg:table-cell">目录单价</th>
+                      {showLineCosts && (
+                        <th className="hidden whitespace-nowrap px-1.5 py-2 text-right lg:table-cell">采购成本</th>
                       )}
-                    </td>
-                    <td className="whitespace-nowrap px-1.5 py-2 text-right font-semibold tabular-nums text-[#1D46B8]">
-                      {line.isGift || line.listUnitPrice <= 0 ? '—' : `${line.lineSalesDiscountRate.toFixed(1)}%`}
-                    </td>
-                    <td className="whitespace-nowrap px-1.5 py-2 text-right font-semibold tabular-nums text-slate-900">
-                      {formatCurrency(line.lineSalesTotal)}
-                    </td>
-                    {showLineCosts && (
-                      <td className="whitespace-nowrap py-2 pl-1.5 pr-2.5 text-right font-bold tabular-nums">
-                        {line.isGift ? (
-                          <span className="text-[#DC2626]">
-                            {formatCurrency(line.lineGrossProfit)}
-                          </span>
-                        ) : (
-                          <span
-                            className={
-                              line.lineMarginRate >= calc.companyMarginRedline
-                                ? 'text-[#0F8A5F]'
-                                : 'text-[#DC2626]'
-                            }
-                          >
-                            {line.lineMarginRate.toFixed(1)}%
-                          </span>
-                        )}
-                      </td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                      <th className="whitespace-nowrap px-1.5 py-2 text-right">
+                        {taxMode === 'incl' ? '含税单价' : '未税单价'}
+                      </th>
+                      <th className="whitespace-nowrap px-1.5 py-2 text-right">折扣</th>
+                      <th className="whitespace-nowrap px-1.5 py-2 text-right">销售小计</th>
+                      {showLineCosts && (
+                        <th className="whitespace-nowrap py-2 pl-1.5 pr-2.5 text-right">单品毛利</th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {calc.lineResults.map((line, idx) => {
+                      const it = line.item;
+                      return (
+                        <tr
+                          key={line.id}
+                          className={`oa-row ${line.isGift ? 'bg-amber-50/25' : ''}`}
+                        >
+                          <td className="whitespace-nowrap py-2 pl-2.5 pr-1 text-center font-mono text-[11px] text-slate-400">
+                            {idx + 1}
+                          </td>
+                          <td className="px-1.5 py-2">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <VendorLogo brand={it.brand} size="xs" showName />
+                              <span className="font-semibold text-slate-900">{it.productName}</span>
+                              <span className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-500">
+                                {line.taxRate}%
+                              </span>
+                              {line.isStrategic && !line.isGift && (
+                                <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                                  战略
+                                </span>
+                              )}
+                              {line.isGift && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309]">
+                                  <Gift className="h-2.5 w-2.5" />
+                                  赠送
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 text-[10.5px] leading-snug text-slate-400">
+                              {it.model} · {it.spec}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-700">
+                            {line.qty} {it.unit}
+                          </td>
+                          <td className="hidden whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-400 lg:table-cell">
+                            {formatCurrency(line.listUnitPrice)}
+                          </td>
+                          {showLineCosts && (
+                            <td className="hidden whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-600 lg:table-cell">
+                              {formatCurrency(line.costUnitPrice)}
+                            </td>
+                          )}
+                          <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-800">
+                            {line.isGift ? (
+                              <span className="font-medium text-[#B45309]">¥0</span>
+                            ) : (
+                              formatCurrency(line.salesUnitPrice)
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-1.5 py-2 text-right font-semibold tabular-nums text-[#1D46B8]">
+                            {line.isGift || line.listUnitPrice <= 0 ? '—' : `${line.lineSalesDiscountRate.toFixed(1)}%`}
+                          </td>
+                          <td className="whitespace-nowrap px-1.5 py-2 text-right font-semibold tabular-nums text-slate-900">
+                            {formatCurrency(line.lineSalesTotal)}
+                          </td>
+                          {showLineCosts && (
+                            <td className="whitespace-nowrap py-2 pl-1.5 pr-2.5 text-right font-bold tabular-nums">
+                              {line.isGift ? (
+                                <span className="text-[#DC2626]">
+                                  {formatCurrency(line.lineGrossProfit)}
+                                </span>
+                              ) : (
+                                <span
+                                  className={
+                                    line.lineMarginRate >= calc.companyMarginRedline
+                                      ? 'text-[#0F8A5F]'
+                                      : 'text-[#DC2626]'
+                                  }
+                                >
+                                  {line.lineMarginRate.toFixed(1)}%
+                                </span>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
-      {/* 清单 2：上游供应商采购付款与原厂批复 */}
+      {/* 清单 2：上游供应商采购付款与原厂批复（手机端默认折叠，极细分割线列表，展开自动柔滑滚入视口） */}
       {!masked && bundle.purchaseLines.length > 0 && (
-        <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-          <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#F8FAFC] px-4 py-2.5">
-            <span className="font-semibold text-slate-800">
+        <div ref={purchaseSectionRef} className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+          <button
+            type="button"
+            onClick={togglePurchaseOpen}
+            className="flex min-h-[42px] w-full items-center justify-between gap-2 bg-[#F8FAFC] px-3.5 py-2.5 text-left transition hover:bg-[#F3F6FA] sm:px-4"
+          >
+            <span className="truncate font-semibold text-slate-800">
               上游采购与原厂特价批复（{bundle.purchaseLines.length} 条）
             </span>
-            <span className="text-[11px] tabular-nums text-slate-500">
-              付款合计 {bundle.purchaseLines.every(line => Number.isFinite(line.purchaseAmount))
-                ? formatCurrency(calc.paymentsTotalAmount) : '—'}
-            </span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="oa-table w-full text-[11.5px]">
-              <thead>
-                <tr>
-                  <th className="whitespace-nowrap py-2 pl-3 pr-2">供应商名称</th>
-                  <th className="whitespace-nowrap px-2 py-2">品牌线 / 联系人</th>
-                  <th className="whitespace-nowrap px-2 py-2">采购账期</th>
-                  <th className="whitespace-nowrap px-2 py-2 text-right">采购折扣</th>
-                  <th className="whitespace-nowrap px-2 py-2 text-right">采购金额</th>
-                  <th className="whitespace-nowrap py-2 pl-2 pr-3 text-right">原厂批复</th>
-                </tr>
-              </thead>
-              <tbody>
-                {bundle.purchaseLines.map((pl) => (
-                  <tr key={pl.id} className="oa-row">
-                    <td className="py-2.5 pl-4 pr-2.5 font-semibold text-slate-900">
-                      <div>{pl.supplierName}</div>
-                      {pl.customOrderNo && (
-                        <div className="font-mono text-[10.5px] font-normal text-slate-400">
-                          {pl.customOrderNo}
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <span className="whitespace-nowrap text-[11px] font-medium tabular-nums text-slate-600 sm:font-normal sm:text-slate-500">
+                付款{' '}
+                {bundle.purchaseLines.every((line) => Number.isFinite(line.purchaseAmount))
+                  ? formatWan(calc.paymentsTotalAmount)
+                  : '—'}
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+                  purchaseOpen ? 'rotate-180 text-[#2356D8]' : ''
+                }`}
+              />
+            </div>
+          </button>
+
+          <AnimatePresence initial={false}>
+            {purchaseOpen && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden border-t border-[#EDF2F7]"
+              >
+                {/* 手机端上游采购与批复扁平列表 */}
+                <div className="divide-y divide-[#EDF2F7] md:hidden">
+                  {bundle.purchaseLines.map((pl) => (
+                    <div key={pl.id} className="space-y-2 px-3.5 py-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-slate-900">{pl.supplierName}</div>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                            {isKnownVendor(pl.brandLine) ? (
+                              <VendorLogo brand={pl.brandLine} size="xs" showName />
+                            ) : (
+                              <span>{pl.brandLine}</span>
+                            )}
+                            {pl.customOrderNo && (
+                              <span className="font-mono text-[10.5px] text-slate-400">
+                                {pl.customOrderNo}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                      )}
-                    </td>
-                    <td className="px-2.5 py-2.5 text-slate-600">
-                      <div className="flex items-center gap-1.5">
-                        {isKnownVendor(pl.brandLine) ? (
-                          <VendorLogo brand={pl.brandLine} size="xs" showName />
-                        ) : (
-                          <span>{pl.brandLine}</span>
-                        )}
+                        <div className="shrink-0">
+                          {API_MODE === 'remote' ? (
+                            <PriceVoucherCell line={pl} />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewLine(pl)}
+                              className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#EEF3FF] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white"
+                            >
+                              <Eye className="h-3 w-3" />
+                              凭证
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="mt-0.5 text-[11px] text-slate-400">
-                        {[pl.supplierContact, pl.supplierPhone].filter(Boolean).join(' · ')}
+
+                      <div className="grid grid-cols-3 gap-2 border-t border-[#EDF2F7] pt-2 text-[10.5px] tabular-nums">
+                        <div className="min-w-0">
+                          <div className="text-slate-400">采购账期</div>
+                          <div className="mt-0.5 truncate font-medium text-slate-700">
+                            {pl.paymentCycle || '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-slate-400">采购折扣</div>
+                          <div className="mt-0.5 font-semibold text-[#1D46B8]">
+                            {Number.isFinite(pl.purchaseDiscountRate)
+                              ? pl.purchaseDiscountRate.toFixed(1) + '%'
+                              : '—'}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-slate-400">采购金额</div>
+                          <div className="mt-0.5 font-bold text-slate-900">
+                            {Number.isFinite(pl.purchaseAmount)
+                              ? formatWan(pl.purchaseAmount)
+                              : '—'}
+                          </div>
+                        </div>
                       </div>
-                    </td>
-                    <td className="whitespace-nowrap px-2.5 py-2.5 text-slate-700">
-                      {pl.paymentCycle || '—'}
-                    </td>
-                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold tabular-nums text-[#1D46B8]">
-                      {Number.isFinite(pl.purchaseDiscountRate) ? pl.purchaseDiscountRate.toFixed(1) + '%' : '—'}
-                    </td>
-                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold tabular-nums text-slate-900">
-                      {Number.isFinite(pl.purchaseAmount) ? formatCurrency(pl.purchaseAmount) : '—'}
-                    </td>
-                    <td className="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right">
-                      {API_MODE === 'remote' ? <PriceVoucherCell line={pl} /> : (
-                      <button
-                        type="button"
-                        onClick={() => setPreviewLine(pl)}
-                        className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white"
-                      >
-                        <Eye className="h-3 w-3" />
-                        {pl.vendorApprovalNo || '查看凭证'}
-                      </button>)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* 平板与桌面端完整表格 */}
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="oa-table w-full text-[11.5px]">
+                    <thead>
+                      <tr>
+                        <th className="whitespace-nowrap py-2 pl-3 pr-2">供应商名称</th>
+                        <th className="whitespace-nowrap px-2 py-2">品牌线 / 联系人</th>
+                        <th className="hidden whitespace-nowrap px-2 py-2 lg:table-cell">采购账期</th>
+                        <th className="whitespace-nowrap px-2 py-2 text-right">采购折扣</th>
+                        <th className="whitespace-nowrap px-2 py-2 text-right">采购金额</th>
+                        <th className="whitespace-nowrap py-2 pl-2 pr-3 text-right">原厂批复</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bundle.purchaseLines.map((pl) => (
+                        <tr key={pl.id} className="oa-row">
+                          <td className="py-2.5 pl-4 pr-2.5 font-semibold text-slate-900">
+                            <div>{pl.supplierName}</div>
+                            {pl.customOrderNo && (
+                              <div className="font-mono text-[10.5px] font-normal text-slate-400">
+                                {pl.customOrderNo}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2.5 py-2.5 text-slate-600">
+                            <div className="flex items-center gap-1.5">
+                              {isKnownVendor(pl.brandLine) ? (
+                                <VendorLogo brand={pl.brandLine} size="xs" showName />
+                              ) : (
+                                <span>{pl.brandLine}</span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-slate-400">
+                              {[pl.supplierContact, pl.supplierPhone].filter(Boolean).join(' · ')}
+                            </div>
+                          </td>
+                          <td className="hidden whitespace-nowrap px-2.5 py-2.5 text-slate-700 lg:table-cell">
+                            {pl.paymentCycle || '—'}
+                          </td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold tabular-nums text-[#1D46B8]">
+                            {Number.isFinite(pl.purchaseDiscountRate) ? pl.purchaseDiscountRate.toFixed(1) + '%' : '—'}
+                          </td>
+                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold tabular-nums text-slate-900">
+                            {Number.isFinite(pl.purchaseAmount) ? formatCurrency(pl.purchaseAmount) : '—'}
+                          </td>
+                          <td className="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right">
+                            {API_MODE === 'remote' ? <PriceVoucherCell line={pl} /> : (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewLine(pl)}
+                              className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white"
+                            >
+                              <Eye className="h-3 w-3" />
+                              {pl.vendorApprovalNo || '查看凭证'}
+                            </button>)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
 
@@ -701,7 +1006,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             const uploaded = uploadedVouchers[previewLine.id];
             return (
               <div className="space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-x-6 gap-y-2.5 border-b border-[#EDF2F7] pb-3 text-slate-600">
+                <div className="grid grid-cols-1 gap-x-6 gap-y-2 border-b border-[#EDF2F7] pb-3 text-slate-600 sm:grid-cols-2 sm:gap-y-2.5">
                   <div>
                     客户：<strong className="text-slate-900">{props.customerName}</strong>
                   </div>

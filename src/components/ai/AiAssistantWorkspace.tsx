@@ -8,6 +8,7 @@ import {
   BriefcaseBusiness,
   CalendarCheck2,
   Check,
+  ChevronDown,
   Compass,
   Copy,
   Cpu,
@@ -28,6 +29,7 @@ import {
   ThumbsUp,
   TrendingUp,
   UserCheck,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -50,6 +52,7 @@ import { dailyReportApi, type CreateDailyReportInput } from '@/services/api/dail
 import { WORKFLOW_MUTATED_EVENT, listTasks } from '@/services/api/workflow.api';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
+import { useViewport } from '@/hooks/useViewport';
 import type { WorkflowTaskItem } from '@/types/oa';
 import { getTodayStr } from '@/utils/date';
 
@@ -439,7 +442,7 @@ const AssistantReplyCard: React.FC<{
         }`}
       />
 
-      <div className="p-4">
+      <div className="p-3 sm:p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span
@@ -492,73 +495,9 @@ const AssistantReplyCard: React.FC<{
                 <span>立即展开</span>
               </button>
             ) : (
-              <>
-                <AnimatePresence>
-                  {voteAck && (
-                    <motion.span
-                      initial={{ opacity: 0, x: 4 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: 4 }}
-                      transition={{ duration: 0.16 }}
-                      className="mr-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-[#0F8A5F]"
-                    >
-                      已记录反馈
-                    </motion.span>
-                  )}
-                </AnimatePresence>
-                <span className="mr-1 text-[10.5px] tabular-nums text-slate-400">
-                  {msg.timestamp}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10.5px] text-slate-400 transition hover:bg-[#F3F6FA] hover:text-slate-700"
-                  title="复制回答"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="h-3 w-3 text-[#0F8A5F]" />
-                      <span className="text-[#0F8A5F]">已复制</span>
-                    </>
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                </button>
-                {onRegenerate && (
-                  <button
-                    type="button"
-                    onClick={onRegenerate}
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
-                    title="重新生成"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleVote('up')}
-                  className={`flex h-6 w-6 items-center justify-center rounded-md transition active:scale-90 ${
-                    vote === 'up'
-                      ? 'bg-emerald-50 text-[#0F8A5F]'
-                      : 'text-slate-400 hover:bg-[#F3F6FA] hover:text-slate-700'
-                  }`}
-                  title="有帮助"
-                >
-                  <ThumbsUp className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleVote('down')}
-                  className={`flex h-6 w-6 items-center justify-center rounded-md transition active:scale-90 ${
-                    vote === 'down'
-                      ? 'bg-rose-50 text-[#DC2626]'
-                      : 'text-slate-400 hover:bg-[#F3F6FA] hover:text-slate-700'
-                  }`}
-                  title="待优化"
-                >
-                  <ThumbsDown className="h-3 w-3" />
-                </button>
-              </>
+              <span className="text-[10.5px] tabular-nums text-slate-400">
+                {msg.timestamp}
+              </span>
             )}
           </div>
         </div>
@@ -569,7 +508,7 @@ const AssistantReplyCard: React.FC<{
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2, delay: 0.04 }}
-            className={`mb-3.5 grid grid-cols-1 divide-y divide-[#E2E8F0] overflow-hidden rounded-xl border border-[#EDF2F7] bg-[#F8FAFC] sm:divide-x sm:divide-y-0 ${
+            className={`mb-3.5 grid grid-cols-1 divide-y divide-[#E2E8F0] overflow-hidden rounded-lg bg-[#F8FAFC] sm:divide-x sm:divide-y-0 ${
               msg.highlights.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
             }`}
           >
@@ -654,7 +593,7 @@ const AssistantReplyCard: React.FC<{
                   whileHover={isActionBusy ? undefined : { y: -1 }}
                   whileTap={isActionBusy ? undefined : { scale: 0.97 }}
                   onClick={() => onAction(act)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[11.5px] font-semibold transition disabled:opacity-60 ${
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-[11.5px] font-semibold transition disabled:opacity-60 sm:h-8 sm:min-h-0 ${
                     act.type === 'start_hr_conversion' || act.type === 'sync_daily_report'
                       ? 'bg-[#2356D8] text-white shadow-[0_2px_8px_rgba(35,86,216,0.24)] hover:bg-[#1B44B0]'
                       : 'border border-[#C7D8FE] bg-[#EEF3FF] text-[#1D46B8] hover:bg-[#E1EAFF]'
@@ -678,6 +617,82 @@ const AssistantReplyCard: React.FC<{
               );
             })}
           </motion.div>
+        )}
+
+        {/* 回复底栏：复制 / 重新生成 / 有帮助反馈 */}
+        {!isStreaming && (
+          <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#EDF2F7] pt-2">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-slate-400 transition hover:bg-[#F3F6FA] hover:text-slate-700"
+                title="复制回答"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3 w-3 text-[#0F8A5F]" />
+                    <span className="text-[#0F8A5F]">已复制</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>复制</span>
+                  </>
+                )}
+              </button>
+              {onRegenerate && (
+                <button
+                  type="button"
+                  onClick={onRegenerate}
+                  className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-slate-400 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
+                  title="重新生成"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>重写</span>
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1">
+              <AnimatePresence>
+                {voteAck && (
+                  <motion.span
+                    initial={{ opacity: 0, x: 4 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 4 }}
+                    transition={{ duration: 0.16 }}
+                    className="mr-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-[#0F8A5F]"
+                  >
+                    已记录反馈
+                  </motion.span>
+                )}
+              </AnimatePresence>
+              <button
+                type="button"
+                onClick={() => handleVote('up')}
+                className={`flex h-7 w-7 items-center justify-center rounded-md transition active:scale-90 ${
+                  vote === 'up'
+                    ? 'bg-emerald-50 text-[#0F8A5F]'
+                    : 'text-slate-400 hover:bg-[#F3F6FA] hover:text-slate-700'
+                }`}
+                title="有帮助"
+              >
+                <ThumbsUp className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleVote('down')}
+                className={`flex h-7 w-7 items-center justify-center rounded-md transition active:scale-90 ${
+                  vote === 'down'
+                    ? 'bg-rose-50 text-[#DC2626]'
+                    : 'text-slate-400 hover:bg-[#F3F6FA] hover:text-slate-700'
+                }`}
+                title="待优化"
+              >
+                <ThumbsDown className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </motion.div>
@@ -829,9 +844,20 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   );
   const [leftRailOpen, setLeftRailOpen] = useState(true);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [railSearch, setRailSearch] = useState('');
   const [probationChecked, setProbationChecked] = useState<string[]>(isRemoteApiMode() ? [] : ['c1', 'c3']);
   const chatAbortRef = useRef<AbortController | null>(null);
+  const { width: viewportWidth } = useViewport();
+  const isXlDesktop = viewportWidth >= 1280;
+
+  useEffect(() => {
+    if (isXlDesktop) {
+      setMobileRailOpen(false);
+      setMobileInspectorOpen(false);
+    }
+  }, [isXlDesktop]);
 
   useEffect(() => {
     if (!isRemoteApiMode()) return;
@@ -954,7 +980,10 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   // 实时个人状态微胶囊（用于个人助理零态快捷直达，待办数严格按本人过滤）
   const todoCount = isRemoteApiMode() ? remoteTodos?.total : myPendingTodos.length;
   const livePersonalBadges = useMemo(() => {
-    const todoBadge = todoCount == null ? [] : [{ label: `待办审批 ${todoCount} 项`, prompt: '我今天有哪些待办审批和重点跟进项目？' }];
+    const todoBadge: { label: string; prompt: string; dotCls?: string }[] =
+      todoCount == null
+        ? []
+        : [{ label: `待办审批 ${todoCount} 项`, prompt: '我今天有哪些待办审批和重点跟进项目？' }];
     if (isRemoteApiMode()) return todoBadge;
     const activePrjCnt = visibleProjects.filter((p) => p.projectStatus === '跟单中').length;
     const warnDays = methodologyConfig.stageWarnDays || 14;
@@ -964,7 +993,11 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     return [
       ...todoBadge,
       { label: `在跟商机 ${activePrjCnt} 个`, prompt: '我的业绩目标达成怎么样？还差多少？' },
-      { label: `滞留预警 ${stagnantCnt} 个`, prompt: '哪些项目停留超期需要提前预警？' },
+      {
+        label: `滞留预警 ${stagnantCnt} 个`,
+        prompt: '哪些项目停留超期需要提前预警？',
+        dotCls: stagnantCnt > 0 ? 'bg-[#D97706]' : undefined,
+      },
     ];
   }, [todoCount, visibleProjects, methodologyConfig.stageWarnDays]);
 
@@ -1236,10 +1269,10 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
         aria-hidden="true"
       />
 
-      {/* 顶部精炼单行状态条（含左/右侧栏专注模式切换） */}
-      <div className="relative z-10 flex h-[50px] shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0]/90 bg-white/88 px-4 backdrop-blur-md">
-        <div className="flex min-w-0 items-center gap-2">
-          {mode === 'page' && (
+      {/* 顶部精炼单行状态条（手机/平板滑出抽屉选择器，宽屏桌面左右栏专注模式切换） */}
+      <div className="relative z-10 flex h-[50px] shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0]/90 bg-white/88 px-3 backdrop-blur-md sm:px-4">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+          {mode === 'page' && isXlDesktop && (
             <button
               type="button"
               onClick={() => setLeftRailOpen((v) => !v)}
@@ -1253,40 +1286,59 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
               <PanelLeft className="h-4 w-4" />
             </button>
           )}
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeAgent.id}
-              initial={{ opacity: 0, x: -6 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 6 }}
-              transition={{ duration: 0.16, ease: EASE_OUT }}
-              className="flex min-w-0 items-center gap-2"
+          {mode === 'page' && !isXlDesktop ? (
+            <button
+              type="button"
+              onClick={() => setMobileRailOpen(true)}
+              aria-label="切换数字助理与历史会话"
+              className="flex min-h-[36px] min-w-0 items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] pl-1.5 pr-2.5 transition hover:border-[#9BB8FD] hover:bg-white active:scale-[0.98]"
             >
               <span
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${activeStyle.gradient} text-white shadow-[0_2px_6px_rgba(35,86,216,0.2)]`}
               >
                 <ActiveIcon className="h-3.5 w-3.5" />
               </span>
-              <span className="truncate text-[13.5px] font-bold text-slate-900">
+              <span className="truncate text-[13px] font-bold text-slate-900">
                 {displayAgentTitle}
               </span>
-              <span className="hidden shrink-0 rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-inset ring-[#E2E8F0] sm:inline">
-                {activeAgent.kind === 'personal'
-                  ? user?.department || '个人专属'
-                  : activeAgent.department}
-              </span>
-              <span className="hidden items-center gap-1.5 text-[11px] font-medium text-[#0F8A5F] md:inline-flex">
-                <span className="relative flex h-1.5 w-1.5">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#0F8A5F] opacity-50" />
-                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#0F8A5F]" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            </button>
+          ) : (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeAgent.id}
+                initial={{ opacity: 0, x: -6 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 6 }}
+                transition={{ duration: 0.16, ease: EASE_OUT }}
+                className="flex min-w-0 items-center gap-2"
+              >
+                <span
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${activeStyle.gradient} text-white shadow-[0_2px_6px_rgba(35,86,216,0.2)]`}
+                >
+                  <ActiveIcon className="h-3.5 w-3.5" />
                 </span>
-                在线
-              </span>
-            </motion.div>
-          </AnimatePresence>
+                <span className="truncate text-[13.5px] font-bold text-slate-900">
+                  {displayAgentTitle}
+                </span>
+                <span className="hidden shrink-0 rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-inset ring-[#E2E8F0] sm:inline">
+                  {activeAgent.kind === 'personal'
+                    ? user?.department || '个人专属'
+                    : activeAgent.department}
+                </span>
+                <span className="hidden items-center gap-1.5 text-[11px] font-medium text-[#0F8A5F] md:inline-flex">
+                  <span className="relative flex h-1.5 w-1.5">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#0F8A5F] opacity-50" />
+                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#0F8A5F]" />
+                  </span>
+                  在线
+                </span>
+              </motion.div>
+            </AnimatePresence>
+          )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           <AnimatePresence>
             {hasConversation && (
               <motion.button
@@ -1295,10 +1347,11 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                 exit={{ opacity: 0, scale: 0.92 }}
                 type="button"
                 onClick={() => clearConversation(activeAgent.id)}
-                className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                className="oa-btn-ghost min-h-[34px] px-2 text-[11px] sm:h-7 sm:min-h-0 sm:px-2.5"
+                title="新对话"
               >
-                <RotateCcw className="h-3 w-3" />
-                新对话
+                <RotateCcw className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+                <span className="hidden sm:inline">新对话</span>
               </motion.button>
             )}
           </AnimatePresence>
@@ -1306,10 +1359,11 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
             <button
               type="button"
               onClick={openAgentConfig}
-              className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+              className="oa-btn-ghost min-h-[34px] px-2 text-[11px] sm:h-7 sm:min-h-0 sm:px-2.5"
+              title="自定义知识"
             >
-              <Settings2 className="h-3 w-3 text-[#2356D8]" />
-              <span>自定义知识</span>
+              <Settings2 className="h-3.5 w-3.5 text-[#2356D8] sm:h-3 sm:w-3" />
+              <span className="hidden sm:inline">自定义知识</span>
               {activeKnowledgeItems.length > 0 && (
                 <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.2 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
                   {activeKnowledgeItems.length}
@@ -1320,10 +1374,20 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
           {mode === 'page' && (
             <button
               type="button"
-              onClick={() => setRightPanelOpen((v) => !v)}
-              title={rightPanelOpen ? '收起实时参考面板（专注模式）' : '展开实时参考面板'}
-              className={`hidden h-7 w-7 items-center justify-center rounded-lg transition xl:inline-flex ${
-                rightPanelOpen
+              onClick={() => {
+                if (isXlDesktop) setRightPanelOpen((v) => !v);
+                else setMobileInspectorOpen(true);
+              }}
+              title={
+                isXlDesktop
+                  ? rightPanelOpen
+                    ? '收起实时参考面板（专注模式）'
+                    : '展开实时参考面板'
+                  : '打开业务速览与制度词条'
+              }
+              aria-label="打开业务速览与制度词条"
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition sm:h-7 sm:w-7 ${
+                (isXlDesktop && rightPanelOpen) || (!isXlDesktop && mobileInspectorOpen)
                   ? 'bg-[#EEF3FF] text-[#2356D8]'
                   : 'text-slate-500 hover:bg-[#F3F6FA] hover:text-slate-900'
               }`}
@@ -1338,10 +1402,10 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                 onCloseDrawer?.();
                 navigate('/application/synergy/aiAssistant');
               }}
-              className="oa-btn-ghost h-7 px-2 text-[11px]"
+              className="oa-btn-ghost min-h-[32px] px-2 text-[11px] sm:h-7 sm:min-h-0"
               title="在全屏工作台打开"
             >
-              <Maximize2 className="h-3 w-3" />
+              <Maximize2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
             </button>
           )}
         </div>
@@ -1351,7 +1415,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       <div
         ref={scrollAreaRef}
         onScroll={handleScroll}
-        className="relative z-10 min-h-0 flex-1 overflow-y-auto px-5 py-5"
+        className="relative z-10 min-h-0 flex-1 overflow-y-auto px-3 py-3.5 sm:px-5 sm:py-5"
       >
         <AnimatePresence mode="wait">
           <motion.div
@@ -1361,16 +1425,16 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.2, ease: EASE_OUT }}
-            className="mx-auto max-w-3xl"
+            className={`mx-auto max-w-3xl ${!hasConversation ? 'flex min-h-full flex-col justify-center' : ''}`}
           >
             {!hasConversation ? (
               /* 零态呼吸感欢迎画布 */
               <div
-                className={`flex flex-col items-center text-center ${
-                  mode === 'page' ? 'pt-7 pb-4' : 'pt-4 pb-2'
+                className={`my-auto flex flex-col items-center text-center ${
+                  mode === 'page' ? 'py-4 sm:py-6' : 'py-3 sm:py-4'
                 }`}
               >
-                <div className="relative mb-4">
+                <div className="relative mb-3.5 sm:mb-4">
                   <motion.span
                     animate={{ scale: [1, 1.16, 1], opacity: [0.22, 0.06, 0.22] }}
                     transition={{ duration: 3.6, repeat: Infinity, ease: 'easeInOut' }}
@@ -1386,10 +1450,10 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                   </motion.div>
                 </div>
 
-                <h2 className="text-[18px] font-bold tracking-tight text-slate-900">
+                <h2 className="hidden text-[18px] font-bold tracking-tight text-slate-900 sm:block">
                   {displayAgentTitle}
                 </h2>
-                <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-slate-500 [text-wrap:balance]">
+                <p className="mt-1 max-w-lg text-xs leading-relaxed text-slate-500 [text-wrap:balance] sm:mt-1.5">
                   {formatWelcomeSubtitle(activeAgent.welcomeMessage)}
                 </p>
 
@@ -1408,7 +1472,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                           onClick={() => void sendQuestion(b.prompt)}
                           className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE3EE] bg-white/90 px-3 py-1 text-[11px] font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition hover:border-[#2356D8]/50 hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
                         >
-                          <span className={`h-1.5 w-1.5 rounded-full ${activeStyle.dot}`} />
+                          <span className={`h-1.5 w-1.5 rounded-full ${b.dotCls || activeStyle.dot}`} />
                           <span className="tabular-nums">{b.label}</span>
                         </motion.button>
                       ))
@@ -1442,7 +1506,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                         whileHover={{ y: -2 }}
                         whileTap={{ scale: 0.985 }}
                         onClick={() => void sendQuestion(prompt)}
-                        className="group flex items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 text-xs font-medium text-slate-700 shadow-[0_1px_3px_rgba(15,23,42,0.03)] transition-colors hover:border-[#2356D8]/50 hover:bg-[#FAFBFD] hover:text-[#1D46B8] hover:shadow-[0_6px_18px_rgba(35,86,216,0.08)]"
+                        className="group flex min-h-[48px] items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-3 text-left text-xs font-medium text-slate-700 shadow-[0_1px_3px_rgba(15,23,42,0.03)] transition-colors hover:border-[#2356D8]/50 hover:bg-[#FAFBFD] hover:text-[#1D46B8] hover:shadow-[0_6px_18px_rgba(35,86,216,0.08)] sm:px-4"
                       >
                         <div className="flex min-w-0 items-start gap-2.5">
                           <span
@@ -1473,7 +1537,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                         initial={{ opacity: 0, y: 8, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         transition={{ duration: 0.18, ease: EASE_OUT }}
-                        className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-gradient-to-br from-[#2356D8] to-[#1D46B8] px-4 py-2.5 text-[12.5px] leading-relaxed text-white shadow-[0_4px_14px_rgba(35,86,216,0.22)]"
+                        className="max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-gradient-to-br from-[#2356D8] to-[#1D46B8] px-3.5 py-2.5 text-[13px] leading-relaxed text-white shadow-[0_4px_14px_rgba(35,86,216,0.22)] sm:max-w-[80%] sm:px-4 sm:text-[12.5px]"
                       >
                         {msg.content}
                       </motion.div>
@@ -1522,8 +1586,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
         </AnimatePresence>
       </div>
 
-      {/* 底部悬浮感自适应多行输入舱 + 弹性追问建议胶囊 */}
-      <div className="relative z-10 shrink-0 border-t border-[#E8EDF5] bg-gradient-to-t from-[#F7F9FC] via-[#F7F9FC] to-[#F7F9FC]/85 px-5 pb-4 pt-2.5">
+      {/* 底部悬浮感自适应多行输入舱 + 安全区留白 + 弹性追问建议胶囊 */}
+      <div className="relative z-10 shrink-0 border-t border-[#E8EDF5] bg-gradient-to-t from-[#F7F9FC] via-[#F7F9FC] to-[#F7F9FC]/85 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-5 sm:pb-4 sm:pt-2.5">
         <div className="mx-auto max-w-3xl space-y-2">
           <AnimatePresence initial={false}>
             {hasConversation && unaskedFollowUps.length > 0 && (
@@ -1532,27 +1596,33 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 4 }}
-                className="flex flex-wrap items-center gap-1.5"
+                className="relative"
               >
-                <AnimatePresence mode="popLayout">
-                  {unaskedFollowUps.map((p) => (
-                    <motion.button
-                      key={p}
-                      layout
-                      type="button"
-                      initial={{ opacity: 0, scale: 0.94 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.9 }}
-                      transition={{ duration: 0.16 }}
-                      whileHover={{ y: -0.5 }}
-                      whileTap={{ scale: 0.97 }}
-                      onClick={() => void sendQuestion(p)}
-                      className="max-w-full truncate rounded-full border border-[#DCE3EE] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.02)] transition hover:border-[#2356D8]/50 hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
-                    >
-                      {p}
-                    </motion.button>
-                  ))}
-                </AnimatePresence>
+                <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pr-7 sm:flex-wrap sm:pr-0">
+                  <AnimatePresence mode="popLayout">
+                    {unaskedFollowUps.map((p) => (
+                      <motion.button
+                        key={p}
+                        layout
+                        type="button"
+                        initial={{ opacity: 0, scale: 0.94 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.9 }}
+                        transition={{ duration: 0.16 }}
+                        whileHover={{ y: -0.5 }}
+                        whileTap={{ scale: 0.97 }}
+                        onClick={() => void sendQuestion(p)}
+                        className="max-w-[85vw] shrink-0 truncate rounded-full border border-[#DCE3EE] bg-white px-3 py-1.5 text-[11px] font-medium text-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.02)] transition hover:border-[#2356D8]/50 hover:bg-[#EEF3FF] hover:text-[#1D46B8] sm:max-w-full sm:px-2.5 sm:py-1"
+                      >
+                        {p}
+                      </motion.button>
+                    ))}
+                  </AnimatePresence>
+                </div>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-[#F7F9FC] to-transparent sm:hidden"
+                />
               </motion.div>
             )}
           </AnimatePresence>
@@ -1562,7 +1632,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
               e.preventDefault();
               void sendQuestion(inputText);
             }}
-            className="flex items-end gap-2 rounded-2xl border border-[#DCE3EE] bg-white p-1.5 pl-4 shadow-[0_4px_20px_rgba(15,23,42,0.06)] transition focus-within:border-[#2356D8] focus-within:ring-4 focus-within:ring-[#2356D8]/10"
+            className="flex items-end gap-2 rounded-2xl border border-[#DCE3EE] bg-white p-1.5 pl-3.5 shadow-[0_4px_20px_rgba(15,23,42,0.06)] transition focus-within:border-[#2356D8] focus-within:ring-4 focus-within:ring-[#2356D8]/10 sm:pl-4"
           >
             <textarea
               ref={textareaRef}
@@ -1577,10 +1647,10 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                 }
               }}
               placeholder={composerPlaceholder}
-              className="max-h-[112px] min-h-[36px] flex-1 resize-none bg-transparent py-2 text-xs leading-5 text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              className="max-h-[112px] min-h-[38px] flex-1 resize-none bg-transparent py-2 text-[13.5px] leading-5 text-slate-900 placeholder:text-slate-400 focus:outline-none sm:min-h-[36px] sm:text-xs"
             />
             {!inputText.trim() && !thinking && (
-              <span className="mb-2.5 hidden shrink-0 select-none text-[10.5px] leading-none text-slate-300 sm:inline">
+              <span className="mb-2.5 hidden shrink-0 select-none text-[10.5px] leading-none text-slate-300 xl:inline">
                 Enter 发送
               </span>
             )}
@@ -1589,7 +1659,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
               disabled={!inputText.trim() || thinking}
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.95 }}
-              className="group inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2356D8] to-[#1D46B8] px-4 text-xs font-semibold text-white shadow-[0_2px_8px_rgba(35,86,216,0.28)] transition hover:opacity-95 disabled:opacity-40"
+              className="group inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2356D8] to-[#1D46B8] px-3.5 text-xs font-semibold text-white shadow-[0_2px_8px_rgba(35,86,216,0.28)] transition hover:opacity-95 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-500 disabled:shadow-none sm:px-4"
             >
               <Send className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
               <span>{thinking ? '思考中' : '发送'}</span>
@@ -1614,33 +1684,41 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   if (mode === 'drawer') {
     return (
       <div className="flex h-full min-h-0 flex-col overflow-hidden">
-        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-[#E2E8F0] bg-[#F3F6FA] px-3 py-2">
-          {enabledAgents.map((ag) => {
-            const Icon = AGENT_ICON_MAP[ag.icon] || Bot;
-            const active = ag.id === activeAgent.id;
-            return (
-              <button
-                key={ag.id}
-                type="button"
-                disabled={thinking}
-                onClick={() => chooseAgent(ag.id)}
-                title={ag.name}
-                className={`relative inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                  active ? 'font-semibold text-white' : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="ai-drawer-agent-pill"
-                    transition={SPRING_FAST}
-                    className="absolute inset-0 rounded-full bg-[#2356D8] shadow-[0_2px_8px_rgba(35,86,216,0.26)]"
-                  />
-                )}
-                <Icon className="relative z-10 h-3 w-3" />
-                <span className="relative z-10">{getDrawerShortLabel(ag)}</span>
-              </button>
-            );
-          })}
+        <div className="relative shrink-0 border-b border-[#E2E8F0] bg-[#F3F6FA]">
+          <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto px-3 py-2 pr-7 sm:flex-wrap sm:pr-3">
+            {enabledAgents.map((ag) => {
+              const Icon = AGENT_ICON_MAP[ag.icon] || Bot;
+              const active = ag.id === activeAgent.id;
+              return (
+                <button
+                  key={ag.id}
+                  type="button"
+                  disabled={thinking}
+                  onClick={() => chooseAgent(ag.id)}
+                  title={ag.name}
+                  className={`relative inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors sm:min-h-0 ${
+                    active
+                      ? 'font-semibold text-white'
+                      : 'bg-transparent text-slate-600 [@media(hover:hover)]:hover:bg-white/70 [@media(hover:hover)]:hover:text-slate-900'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="ai-drawer-agent-pill"
+                      transition={SPRING_FAST}
+                      className="absolute inset-0 rounded-full bg-[#2356D8] shadow-[0_2px_8px_rgba(35,86,216,0.26)]"
+                    />
+                  )}
+                  <Icon className="relative z-10 h-3 w-3" />
+                  <span className="relative z-10">{getDrawerShortLabel(ag)}</span>
+                </button>
+              );
+            })}
+          </div>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-[#F3F6FA] to-transparent sm:hidden"
+          />
         </div>
         {chatBody}
       </div>
@@ -1648,7 +1726,11 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   }
 
   // 全屏工作台模式：左侧铂灰浮卡空间连续导航 + 最近会话预览 + 右侧对话区
-  const renderAgentNavButton = (ag: AiAgentProfile, isPersonal: boolean) => {
+  const renderAgentNavButton = (
+    ag: AiAgentProfile,
+    isPersonal: boolean,
+    inOverlay = false
+  ) => {
     const Icon = AGENT_ICON_MAP[ag.icon] || Bot;
     const active = ag.id === activeAgent.id;
     const st = AGENT_ACCENT_MAP[ag.accent] || AGENT_ACCENT_MAP.brand;
@@ -1661,23 +1743,26 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
         key={ag.id}
         type="button"
         disabled={thinking}
-        onClick={() => chooseAgent(ag.id)}
-        className={`group relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors ${
+        onClick={() => {
+          chooseAgent(ag.id);
+          if (inOverlay) setMobileRailOpen(false);
+        }}
+        className={`group relative flex min-h-[46px] w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors ${
           active ? 'text-[#1D46B8]' : 'text-slate-700 hover:bg-white/80'
         }`}
       >
         {active && (
           <motion.span
-            layoutId="ai-page-active-agent-bg"
+            layoutId={inOverlay ? 'ai-mobile-active-agent-bg' : 'ai-page-active-agent-bg'}
             transition={SPRING_FAST}
             className="absolute inset-0 rounded-xl bg-white shadow-[0_2px_10px_rgba(15,23,42,0.06)] ring-1 ring-[#C7D8FE]"
           />
         )}
         {active && (
           <motion.span
-            layoutId="ai-page-active-agent-bar"
+            layoutId={inOverlay ? 'ai-mobile-active-agent-bar' : 'ai-page-active-agent-bar'}
             transition={SPRING_FAST}
-            className="absolute left-0 top-2.5 bottom-2.5 z-10 w-[3px] rounded-r-full bg-[#2356D8]"
+            className="absolute left-1 top-2.5 bottom-2.5 z-10 w-[3px] rounded-full bg-[#2356D8]"
           />
         )}
         <span
@@ -1690,17 +1775,17 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
           <Icon className="h-4 w-4" />
         </span>
         <div className="relative z-10 min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-1">
+          <div className="flex items-center justify-between gap-1.5">
             <span className="truncate text-xs font-bold text-slate-900">
               {isPersonal && user?.name ? `${user.name}的个人助理` : ag.name}
             </span>
             {msgCnt > 0 ? (
               <span className="shrink-0 rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums text-[#2356D8]">
-                {Math.ceil(msgCnt / 2)}轮
+                {Math.ceil(msgCnt / 2)} 轮
               </span>
             ) : !isPersonal ? (
               <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[9.5px] font-medium tabular-nums text-slate-500">
-                {(Array.isArray(ag.knowledgeItems) ? ag.knowledgeItems : []).length}条
+                {(Array.isArray(ag.knowledgeItems) ? ag.knowledgeItems : []).length} 条
               </span>
             ) : null}
           </div>
@@ -1772,10 +1857,153 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
         .slice(0, 6)
     : [];
 
+  const renderLeftRailInner = (inOverlay: boolean) => (
+    <>
+      {/* 顶部 50px 搜索槽（与中栏/右栏 50px 顶栏严格平齐） */}
+      <div className="flex h-[50px] shrink-0 items-center gap-2 border-b border-[#E2E8F0] bg-white/88 px-2.5 backdrop-blur-md">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            value={railSearch}
+            onChange={(e) => setRailSearch(e.target.value)}
+            placeholder="搜索助理或制度..."
+            className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F7F9FC] pl-8 pr-2.5 text-[11.5px] text-slate-800 placeholder:text-slate-400 transition focus:border-[#2356D8] focus:bg-white focus:outline-none"
+          />
+        </div>
+        {inOverlay && (
+          <button
+            type="button"
+            onClick={() => setMobileRailOpen(false)}
+            aria-label="关闭助理列表"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-[#F3F6FA] hover:text-slate-700"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-2.5">
+        {filteredPersonalAgents.length > 0 && (
+          <div>
+            <div className="mb-1 px-2 text-[10.5px] font-semibold tracking-wide text-slate-400">
+              个人数字助理
+            </div>
+            <div className="space-y-1">
+              {filteredPersonalAgents.map((ag) => renderAgentNavButton(ag, true, inOverlay))}
+            </div>
+          </div>
+        )}
+
+        {filteredDeptAgents.length > 0 && (
+          <div>
+            <div className="mb-1 flex items-center justify-between px-2 text-[10.5px] font-semibold tracking-wide text-slate-400">
+              <span>部门数字助理</span>
+              <span className="tabular-nums">{filteredDeptAgents.length} 个</span>
+            </div>
+            <div className="space-y-1">
+              {filteredDeptAgents.map((ag) => renderAgentNavButton(ag, false, inOverlay))}
+            </div>
+          </div>
+        )}
+
+        {/* 搜索时直出跨部门制度词条命中结果 */}
+        {railQ && matchedGlobalKnowledge.length > 0 && (
+          <div>
+            <div className="mb-1 px-2 text-[10.5px] font-semibold tracking-wide text-slate-400">
+              匹配制度 ({matchedGlobalKnowledge.length})
+            </div>
+            <div className="space-y-1">
+              {matchedGlobalKnowledge.map(({ agent, entry }) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => {
+                    setRailSearch('');
+                    if (inOverlay) setMobileRailOpen(false);
+                    void sendQuestion(entry.title, agent);
+                  }}
+                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-left transition hover:border-[#9BB8FD] hover:bg-[#EEF3FF]/40"
+                >
+                  <div className="truncate text-[11.5px] font-semibold text-slate-800">
+                    {entry.title}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-slate-400">
+                    {agent.name} · {entry.category}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 常态下展示高频跨部门场景快捷入口 */}
+        {!railQ && (
+          <div className="border-t border-[#E8EDF5] pt-3">
+            <div className="mb-1.5 flex items-center gap-1 px-2 text-[10.5px] font-semibold tracking-wide text-slate-400">
+              <Zap className="h-3 w-3 text-[#2356D8]" />
+              <span>高频场景直达</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {quickScenarios.map((sc) => (
+                <button
+                  key={sc.label}
+                  type="button"
+                  onClick={() => {
+                    const target = enabledAgents.find((a) => a.id === sc.agentId);
+                    if (inOverlay) setMobileRailOpen(false);
+                    void sendQuestion(sc.prompt, target);
+                  }}
+                  className="min-h-[34px] rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-center text-[11px] font-medium text-slate-700 transition hover:border-[#2356D8]/50 hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                >
+                  {sc.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-2 border-t border-[#E8EDF5] bg-white/85 p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+        <div className="flex items-center justify-between px-1 text-[10.5px] text-slate-400">
+          <span className="inline-flex items-center gap-1 truncate">
+            <Cpu className="h-3 w-3 shrink-0 text-[#2356D8]" />
+            <span className="truncate">
+              {replyChannel === 'remote'
+                ? '企业数字助理'
+                : aiPlatformConfig.llm.mode === 'custom_api'
+                ? '外部模型接入'
+                : '企业知识库'}
+            </span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-[#0F8A5F]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#0F8A5F]" />
+            {replyChannel === 'fallback' ? '本地就绪' : '就绪'}
+          </span>
+        </div>
+        {user?.isAdmin && (
+          <motion.button
+            type="button"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.98 }}
+            onClick={() => {
+              if (inOverlay) setMobileRailOpen(false);
+              openAgentConfig();
+            }}
+            className="oa-btn-ghost min-h-[36px] w-full justify-center text-[11.5px] sm:h-8 sm:min-h-0"
+          >
+            <Settings2 className="h-3.5 w-3.5 text-[#2356D8]" />
+            配置助理与知识库
+          </motion.button>
+        )}
+      </div>
+    </>
+  );
+
   return (
-    <div className="flex h-full min-h-0 w-full overflow-hidden bg-[#F7F9FC]">
+    <div className="relative flex h-full min-h-0 w-full overflow-hidden bg-[#F7F9FC]">
+      {/* 宽屏桌面端（>=1280px）常驻可折叠左侧智能体轨道 */}
       <AnimatePresence initial={false}>
-        {leftRailOpen && (
+        {isXlDesktop && leftRailOpen && (
           <motion.aside
             initial={{ width: 0, opacity: 0 }}
             animate={{ width: 228, opacity: 1 }}
@@ -1783,137 +2011,16 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
             transition={{ duration: 0.22, ease: EASE_OUT }}
             className="flex h-full shrink-0 flex-col overflow-hidden border-r border-[#E2E8F0] bg-[#FAFBFD]"
           >
-            {/* 顶部 50px 搜索槽（与中栏/右栏 50px 顶栏严格平齐） */}
-            <div className="flex h-[50px] shrink-0 items-center border-b border-[#E2E8F0] bg-white/88 px-2.5 backdrop-blur-md">
-              <div className="relative w-full">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                <input
-                  value={railSearch}
-                  onChange={(e) => setRailSearch(e.target.value)}
-                  placeholder="搜索助理或制度..."
-                  className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F7F9FC] pl-8 pr-2.5 text-[11.5px] text-slate-800 placeholder:text-slate-400 transition focus:border-[#2356D8] focus:bg-white focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-2.5">
-              {filteredPersonalAgents.length > 0 && (
-                <div>
-                  <div className="mb-1 px-2 text-[10.5px] font-semibold tracking-wide text-slate-400">
-                    个人数字助理
-                  </div>
-                  <div className="space-y-1">
-                    {filteredPersonalAgents.map((ag) => renderAgentNavButton(ag, true))}
-                  </div>
-                </div>
-              )}
-
-              {filteredDeptAgents.length > 0 && (
-                <div>
-                  <div className="mb-1 flex items-center justify-between px-2 text-[10.5px] font-semibold tracking-wide text-slate-400">
-                    <span>部门数字助理</span>
-                    <span className="tabular-nums">{filteredDeptAgents.length} 个</span>
-                  </div>
-                  <div className="space-y-1">
-                    {filteredDeptAgents.map((ag) => renderAgentNavButton(ag, false))}
-                  </div>
-                </div>
-              )}
-
-              {/* 搜索时直出跨部门制度词条命中结果 */}
-              {railQ && matchedGlobalKnowledge.length > 0 && (
-                <div>
-                  <div className="mb-1 px-2 text-[10.5px] font-semibold tracking-wide text-slate-400">
-                    匹配制度 ({matchedGlobalKnowledge.length})
-                  </div>
-                  <div className="space-y-1">
-                    {matchedGlobalKnowledge.map(({ agent, entry }) => (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        onClick={() => {
-                          setRailSearch('');
-                          void sendQuestion(entry.title, agent);
-                        }}
-                        className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-left transition hover:border-[#9BB8FD] hover:bg-[#EEF3FF]/40"
-                      >
-                        <div className="truncate text-[11.5px] font-semibold text-slate-800">
-                          {entry.title}
-                        </div>
-                        <div className="mt-0.5 text-[10px] text-slate-400">
-                          {agent.name} · {entry.category}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* 常态下展示高频跨部门场景快捷入口 */}
-              {!railQ && (
-                <div className="border-t border-[#E8EDF5] pt-3">
-                  <div className="mb-1.5 flex items-center gap-1 px-2 text-[10.5px] font-semibold tracking-wide text-slate-400">
-                    <Zap className="h-3 w-3 text-[#2356D8]" />
-                    <span>高频场景直达</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {quickScenarios.map((sc) => (
-                      <button
-                        key={sc.label}
-                        type="button"
-                        onClick={() => {
-                          const target = enabledAgents.find((a) => a.id === sc.agentId);
-                          void sendQuestion(sc.prompt, target);
-                        }}
-                        className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-center text-[11px] font-medium text-slate-700 transition hover:border-[#2356D8]/50 hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
-                      >
-                        {sc.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-2 border-t border-[#E8EDF5] bg-white/85 p-2.5">
-              <div className="flex items-center justify-between px-1 text-[10.5px] text-slate-400">
-                <span className="inline-flex items-center gap-1 truncate">
-                  <Cpu className="h-3 w-3 shrink-0 text-[#2356D8]" />
-                  <span className="truncate">
-                    {replyChannel === 'remote'
-                      ? '企业数字助理'
-                      : aiPlatformConfig.llm.mode === 'custom_api'
-                      ? '外部模型接入'
-                      : '企业内置引擎'}
-                  </span>
-                </span>
-                <span className="inline-flex shrink-0 items-center gap-1 text-[#0F8A5F]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#0F8A5F]" />
-                  {replyChannel === 'fallback' ? '本地就绪' : '就绪'}
-                </span>
-              </div>
-              {user?.isAdmin && (
-                <motion.button
-                  type="button"
-                  whileHover={{ y: -1 }}
-                  whileTap={{ scale: 0.98 }}
-                  onClick={openAgentConfig}
-                  className="oa-btn-ghost h-8 w-full justify-center text-[11.5px]"
-                >
-                  <Settings2 className="h-3.5 w-3.5 text-[#2356D8]" />
-                  配置助理与知识库
-                </motion.button>
-              )}
-            </div>
+            {renderLeftRailInner(false)}
           </motion.aside>
         )}
       </AnimatePresence>
 
       {chatBody}
 
-      {/* 右侧可折叠实时参考面板（1280px+ 桌面端默认呈现，可一键切专注模式） */}
+      {/* 宽屏桌面端（>=1280px）可折叠右侧实时参考面板 */}
       <AnimatePresence initial={false}>
-        {rightPanelOpen && (
+        {isXlDesktop && rightPanelOpen && (
           <AiContextInspector
             activeAgent={activeAgent}
             myTodos={myPendingTodos}
@@ -1924,6 +2031,68 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
             onAskPrompt={(prompt) => void sendQuestion(prompt)}
             onOpenConfig={openAgentConfig}
           />
+        )}
+      </AnimatePresence>
+
+      {/* 手机 / 平板（<1280px）滑出式智能体与历史会话抽屉 */}
+      <AnimatePresence>
+        {!isXlDesktop && mobileRailOpen && (
+          <div className="fixed inset-0 z-[75] flex justify-start">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => setMobileRailOpen(false)}
+              className="fixed inset-0 bg-slate-900/30 backdrop-blur-[1.5px]"
+            />
+            <motion.aside
+              role="dialog"
+              aria-modal="true"
+              aria-label="选择数字助理"
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', stiffness: 430, damping: 38 }}
+              className="relative z-10 flex h-[100dvh] w-[min(296px,86vw)] shrink-0 flex-col overflow-hidden border-r border-[#DCE3EE] bg-[#FAFBFD] pt-[env(safe-area-inset-top)] shadow-[14px_0_40px_rgba(15,23,42,0.16)]"
+            >
+              {renderLeftRailInner(true)}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* 手机 / 平板（<1280px）滑出式业务速览与制度词条参考抽屉 */}
+      <AnimatePresence>
+        {!isXlDesktop && mobileInspectorOpen && (
+          <div className="fixed inset-0 z-[75] flex justify-end">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => setMobileInspectorOpen(false)}
+              className="fixed inset-0 bg-slate-900/30 backdrop-blur-[1.5px]"
+            />
+            <AiContextInspector
+              mode="drawer"
+              onClose={() => setMobileInspectorOpen(false)}
+              activeAgent={activeAgent}
+              myTodos={myPendingTodos}
+              todoCount={todoCount}
+              todoError={todoError}
+              probationChecked={probationChecked}
+              onToggleProbationCheck={toggleProbationCheck}
+              onAskPrompt={(prompt) => {
+                setMobileInspectorOpen(false);
+                void sendQuestion(prompt);
+              }}
+              onOpenConfig={() => {
+                setMobileInspectorOpen(false);
+                openAgentConfig();
+              }}
+            />
+          </div>
         )}
       </AnimatePresence>
     </div>

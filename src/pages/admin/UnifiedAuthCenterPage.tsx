@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Button,
   Empty,
@@ -36,6 +37,7 @@ import {
   SurfaceCard,
 } from '@/components/ui/StripeKit';
 import { PermissionMatrixStudio } from '@/components/ui/PermissionMatrixStudio';
+import { MobilePaginationBar } from '@/components/admin/AdminMobilePrimitives';
 import { CodeChip } from '@/components/ui/TableKit';
 import { authApi, type OnlineSessionRecord } from '@/services/api/auth.api';
 import type { RbacMatrixSnapshot } from '@/services/api/edition.api';
@@ -394,6 +396,10 @@ export const UnifiedAuthCenterPage: React.FC = () => {
 
   const sessionTotalPages = Math.max(1, Math.ceil(filteredSessions.length / 6));
   const safeSessionPage = Math.min(sessionPage, sessionTotalPages);
+  const mobilePagedSessions = useMemo(() => {
+    const start = (safeSessionPage - 1) * 6;
+    return filteredSessions.slice(start, start + 6);
+  }, [filteredSessions, safeSessionPage]);
 
   const sessionColumns: TableProps<OnlineSessionRecord>['columns'] = [
     {
@@ -496,22 +502,41 @@ export const UnifiedAuthCenterPage: React.FC = () => {
   return (
     <PageShell>
       {/* 单行工具条承载 3 个清晰视角，顶部零大标题横幅 */}
-      <FilterToolbar className="flex flex-wrap items-center gap-2.5">
-        <SegmentedTabs
-          layoutId="unified-auth-tabs"
-          value={tab}
-          onChange={(v) => setTab(v as typeof tab)}
-          options={[
-            { value: 'rbac', label: '角色权限管理', count: roleCount },
-            { value: 'edition', label: '模块开关与套餐', count: enabledCount },
-            { value: 'security', label: '登录安全与在线会话', count: sessions.length },
-          ]}
-        />
+      <FilterToolbar className="flex items-center gap-2.5 overflow-hidden">
+        <div
+          style={{
+            maskImage:
+              'linear-gradient(to right, black 0%, black calc(100% - 24px), transparent 100%)',
+            WebkitMaskImage:
+              'linear-gradient(to right, black 0%, black calc(100% - 24px), transparent 100%)',
+          }}
+          className="no-scrollbar -mx-1 flex w-full overflow-x-auto px-1 pr-6 md:mx-0 md:w-auto md:px-0 md:pr-0"
+        >
+          <SegmentedTabs
+            layoutId="unified-auth-tabs"
+            className="!flex-nowrap shrink-0"
+            value={tab}
+            onChange={(v) => setTab(v as typeof tab)}
+            options={[
+              { value: 'rbac', label: '角色权限管理', count: roleCount },
+              { value: 'edition', label: '模块开关与套餐', count: enabledCount },
+              { value: 'security', label: '登录安全与在线会话', count: sessions.length },
+            ]}
+          />
+        </div>
       </FilterToolbar>
 
+      <AnimatePresence mode="wait">
       {/* 视角 1：角色权限管理（默认首屏即用，最大化视口利用率） */}
       {tab === 'rbac' && (
-        <div className="px-4 py-4 lg:px-6">
+        <motion.div
+          key="auth-tab-rbac"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="p-3 sm:px-4 sm:py-4 lg:px-6"
+        >
           <PermissionMatrixStudio
             currentPersonaId={user?.personaId}
             editionFeatures={editionConfig.features}
@@ -523,14 +548,21 @@ export const UnifiedAuthCenterPage: React.FC = () => {
             onRolesLoaded={setRoleCount}
             onNotify={pushToast}
           />
-        </div>
+        </motion.div>
       )}
 
       {/* 视角 2：模块开关与套餐 */}
       {tab === 'edition' && (
-        <div className="space-y-4 px-4 py-4 pb-6 lg:px-6">
+        <motion.div
+          key="auth-tab-edition"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="space-y-4 p-3 pb-6 sm:px-4 sm:py-4 lg:px-6"
+        >
           {/* 4 套商业版本一键切换 */}
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {EDITION_LIST.map((ed) => {
               const active = editionConfig.editionId === ed.id;
               const edCount = countEnabledFeatures(ed.features);
@@ -607,7 +639,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                 placeholder="筛选模块名称"
                 value={featureKeyword}
                 onChange={(e) => setFeatureKeyword(e.target.value)}
-                style={{ width: 220 }}
+                className="w-full sm:w-[220px]"
               />
             }
           >
@@ -639,7 +671,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                               <div
                                 key={item.key}
                                 onClick={() => void handleToggleFeature(item.key)}
-                                className={`flex cursor-pointer items-start justify-between gap-3 border-b border-r border-[#EDF2F7] px-5 py-3.5 transition-colors ${
+                                className={`flex min-h-[56px] cursor-pointer items-center justify-between gap-3 border-b border-r border-[#EDF2F7] px-4 py-3 transition-colors sm:items-start sm:px-5 sm:py-3.5 ${
                                   on
                                     ? 'bg-white hover:bg-[#F8FAFF]'
                                     : 'bg-[#FCFDFE] hover:bg-[#F8FAFC]'
@@ -677,7 +709,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                                 </div>
                                 <span
                                   onClick={(e) => e.stopPropagation()}
-                                  className="mt-0.5 shrink-0"
+                                  className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end sm:mt-0.5 sm:min-h-0 sm:min-w-0"
                                 >
                                   <Switch
                                     size="small"
@@ -698,12 +730,19 @@ export const UnifiedAuthCenterPage: React.FC = () => {
               </div>
             )}
           </SurfaceCard>
-        </div>
+        </motion.div>
       )}
 
       {/* 视角 3：登录安全与在线会话 */}
       {tab === 'security' && (
-        <div className="space-y-3.5 px-4 py-3.5 pb-5 lg:px-6">
+        <motion.div
+          key="auth-tab-security"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="space-y-3.5 p-3 pb-6 sm:px-4 sm:py-3.5 lg:px-6"
+        >
           {/* 在线登录会话（当前会话置顶保护） */}
           <SurfaceCard
             title="在线登录会话"
@@ -712,7 +751,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
             noPadding
             className="[&_.ant-table-thead_th::before]:!hidden [&_.ant-table-tbody>tr>td]:!py-1.5 [&_.ant-table-pagination]:!my-2 [&_.ant-table-pagination]:!px-4"
             extra={
-              <div className="flex items-center gap-2">
+              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                 <Input
                   size="small"
                   allowClear
@@ -723,7 +762,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                     setSessionKeyword(e.target.value);
                     setSessionPage(1);
                   }}
-                  style={{ width: 220 }}
+                  className="w-full sm:w-[210px]"
                 />
                 <Popconfirm
                   title={`确认下线其余 ${otherSessions.length} 条在线会话？`}
@@ -738,7 +777,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                     icon={<LogOut className="h-3 w-3" />}
                     loading={batchKicking}
                     disabled={otherSessions.length === 0 || sessionsLoading}
-                    className="inline-flex items-center hover:!border-rose-300 hover:!bg-rose-50 hover:!text-[#DC2626] disabled:hover:!border-[#d9d9d9] disabled:hover:!bg-transparent disabled:hover:!text-[rgba(0,0,0,0.25)]"
+                    className="inline-flex min-h-[32px] items-center hover:!border-rose-300 hover:!bg-rose-50 hover:!text-[#DC2626] disabled:hover:!border-[#d9d9d9] disabled:hover:!bg-transparent disabled:hover:!text-[rgba(0,0,0,0.25)] sm:min-h-0"
                   >
                     下线其他会话
                   </Button>
@@ -748,38 +787,140 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                   icon={<ReloadOutlined />}
                   loading={sessionsLoading}
                   onClick={() => void loadSessions()}
+                  className="min-h-[32px] sm:min-h-0"
                 >
                   刷新
                 </Button>
               </div>
             }
           >
-            <Table<OnlineSessionRecord>
-              size="small"
-              rowKey="id"
-              loading={sessionsLoading || batchKicking}
-              columns={sessionColumns}
-              dataSource={filteredSessions}
-              rowClassName={(record) => (record.isCurrent ? 'bg-[#F5F8FF]/65' : '')}
-              pagination={
-                filteredSessions.length > 0
-                  ? {
-                      current: safeSessionPage,
-                      pageSize: 6,
-                      size: 'small',
-                      showSizeChanger: false,
-                      showTotal: (total) => `共 ${total} 条会话`,
-                      onChange: (page) => setSessionPage(page),
-                    }
-                  : false
-              }
-              scroll={{ x: 960 }}
-              locale={{
-                emptyText: (
+            {/* 手机端在线会话操作卡片流 (<768px) */}
+            <div className="divide-y divide-[#EDF2F7] md:hidden">
+              {mobilePagedSessions.length === 0 ? (
+                <div className="py-10">
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前无在线会话记录" />
-                ),
-              }}
-            />
+                </div>
+              ) : (
+                <>
+                  {mobilePagedSessions.map((s) => (
+                    <div
+                      key={s.id}
+                      className={`space-y-2.5 px-3.5 py-3 ${
+                        s.isCurrent ? 'bg-[#F5F8FF]/70' : 'bg-white'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <AvatarChip name={s.user} size="sm" />
+                          <div className="min-w-0 leading-tight">
+                            <div className="truncate text-[13px] font-semibold text-slate-900">
+                              {s.user}
+                            </div>
+                            {s.username && (
+                              <div className="truncate font-mono text-[11px] text-slate-400">
+                                @{s.username}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="shrink-0">
+                          {s.isCurrent ? (
+                            <span className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#EEF3FF] px-2.5 text-[11.5px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
+                              <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />
+                              当前会话
+                            </span>
+                          ) : (
+                            <Popconfirm
+                              title={`确认强制下线 ${s.user} 的登录会话？`}
+                              okText="确认下线"
+                              cancelText="取消"
+                              okButtonProps={{ danger: true }}
+                              onConfirm={() => handleKickSession(s)}
+                            >
+                              <button
+                                type="button"
+                                className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 text-xs font-medium text-[#DC2626] transition active:scale-[0.98]"
+                              >
+                                <LogOut className="h-3.5 w-3.5" />
+                                <span>强制下线</span>
+                              </button>
+                            </Popconfirm>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 rounded-lg bg-[#F8FAFC] px-2.5 py-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="text-[10.5px] text-slate-400">岗位角色</div>
+                          <div className="mt-0.5 truncate font-medium text-slate-800">
+                            {s.role.split('（')[0]}
+                          </div>
+                          {s.department && (
+                            <div className="truncate text-[10.5px] text-slate-400">
+                              {s.department}
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10.5px] text-slate-400">认证方式</div>
+                          <div className="mt-0.5">
+                            <CodeChip value={s.method} copyable={false} />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span className="min-w-0 truncate font-mono tabular-nums">
+                          {s.ip} · {formatDeviceUA(s.device)}
+                        </span>
+                        <span className="shrink-0 font-mono tabular-nums text-slate-400">
+                          {formatSessionTime(s.loginAt)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                  {filteredSessions.length > 6 && (
+                    <MobilePaginationBar
+                      page={safeSessionPage}
+                      pageSize={6}
+                      total={filteredSessions.length}
+                      unitLabel="条会话"
+                      onChange={setSessionPage}
+                    />
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* 平板与桌面端表格 (>=768px) */}
+            <div className="hidden md:block">
+              <Table<OnlineSessionRecord>
+                size="small"
+                rowKey="id"
+                loading={sessionsLoading || batchKicking}
+                columns={sessionColumns}
+                dataSource={filteredSessions}
+                rowClassName={(record) => (record.isCurrent ? 'bg-[#F5F8FF]/65' : '')}
+                pagination={
+                  filteredSessions.length > 0
+                    ? {
+                        current: safeSessionPage,
+                        pageSize: 6,
+                        size: 'small',
+                        showSizeChanger: false,
+                        showTotal: (total) => `共 ${total} 条会话`,
+                        onChange: (page) => setSessionPage(page),
+                      }
+                    : false
+                }
+                scroll={{ x: 960 }}
+                locale={{
+                  emptyText: (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前无在线会话记录" />
+                  ),
+                }}
+              />
+            </div>
           </SurfaceCard>
 
           {/* 单点登录应用 */}
@@ -793,20 +934,22 @@ export const UnifiedAuthCenterPage: React.FC = () => {
               {apps.map((app) => (
                 <div
                   key={app.id}
-                  className={`flex flex-wrap items-center justify-between gap-4 px-5 py-2.5 transition-colors hover:bg-[#F8FAFF] ${
+                  className={`flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-[#F8FAFF] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4 sm:px-5 sm:py-2.5 ${
                     app.enabled ? '' : 'opacity-65'
                   }`}
                 >
-                  <div className="flex min-w-[260px] flex-1 items-center gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
                     <span
                       className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${app.tone}`}
                     >
                       <KeyRound className="h-4 w-4" />
                     </span>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[13px] font-semibold text-slate-900">{app.name}</span>
-                        <span className="rounded bg-[#F3F6FA] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500">
+                        <span className="truncate text-[13px] font-semibold text-slate-900">
+                          {app.name}
+                        </span>
+                        <span className="shrink-0 rounded bg-[#F3F6FA] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500">
                           {app.category}
                         </span>
                       </div>
@@ -816,19 +959,23 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-5">
-                    <CodeChip value={app.protocol} copyable={false} />
-                    <span className="w-24 text-right text-xs font-medium tabular-nums text-slate-600">
-                      今日 {app.todayLogins} 次
-                    </span>
-                    <StatusBadge value={app.enabled ? '生效中' : '已停用'} />
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 sm:justify-end sm:gap-4">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CodeChip value={app.protocol} copyable={false} />
+                      <span className="text-xs font-medium tabular-nums text-slate-600 sm:w-20 sm:text-right">
+                        今日 {app.todayLogins} 次
+                      </span>
+                      <StatusBadge value={app.enabled ? '生效中' : '已停用'} />
+                    </div>
                     <div className="flex items-center gap-3">
-                      <Switch size="small" checked={app.enabled} onChange={() => toggleApp(app.id)} />
+                      <span className="flex min-h-[44px] min-w-[44px] items-center justify-center sm:min-h-0 sm:min-w-0">
+                        <Switch size="small" checked={app.enabled} onChange={() => toggleApp(app.id)} />
+                      </span>
                       {app.entryUrl.startsWith('/') && (
                         <button
                           type="button"
                           onClick={() => navigate(app.entryUrl)}
-                          className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#2356D8] hover:underline"
+                          className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold text-[#2356D8] hover:underline sm:min-h-0 sm:px-0"
                         >
                           <span>进入</span>
                           <ExternalLink className="h-3 w-3" />
@@ -840,8 +987,9 @@ export const UnifiedAuthCenterPage: React.FC = () => {
               ))}
             </div>
           </SurfaceCard>}
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </PageShell>
   );
 };
