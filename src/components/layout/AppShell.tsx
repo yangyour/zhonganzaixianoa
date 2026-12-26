@@ -28,6 +28,8 @@ import {
   resolveActiveModule,
 } from '@/config/navigation';
 import { getModuleAccent, getNavIcon } from '@/config/navIcons';
+import { filterMyPendingTodos } from '@/services/api/aiAssistant.api';
+import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import { WorkspaceSidebar } from '@/components/layout/WorkspaceSidebar';
 import { CommandPalette } from '@/components/common/CommandPalette';
@@ -62,6 +64,8 @@ export const AppShell: React.FC = () => {
     setOnboardingOpen,
     todoCount,
     unreadCount,
+    remotePendingTodos,
+    refreshWorkflowBadges,
     tasks,
     openTaskDetail,
     pushToast,
@@ -149,10 +153,15 @@ export const AppShell: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [sidebarCollapsed, setSidebarCollapsed]);
 
-  const pendingTodos = useMemo(
-    () => tasks.filter((t) => !t.isUnread && !t.isRead && t.result === '待处理').slice(0, 6),
-    [tasks]
-  );
+  // AppShell 挂载在登录后的路由内，登录跳转或切换账号后立即同步最新流程待办/待阅角标
+  useEffect(() => {
+    refreshWorkflowBadges();
+  }, [user?.id, user?.username, user?.personaId, refreshWorkflowBadges]);
+
+  const pendingTodos = useMemo(() => {
+    if (API_MODE === 'remote') return remotePendingTodos.slice(0, 6);
+    return filterMyPendingTodos(tasks, user).slice(0, 6);
+  }, [remotePendingTodos, tasks, user]);
 
   const closeAllMenus = () => {
     setAppMenuOpen(false);

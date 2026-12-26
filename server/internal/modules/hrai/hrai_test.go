@@ -653,7 +653,24 @@ func TestAIAgentsSchemaAndAdminConfigEndpoints(t *testing.T) {
 	callWanghy("PUT", "/ai/knowledge/sales-claim", `{"title":"越权","content":"内容"}`, 403)
 	callWanghy("DELETE", "/ai/knowledge/sales-claim", "", 403)
 
-	// 3. 管理员保存并读取 LLM 配置：严格掩码脱敏，绝不回传明文 Key
+	// 3. 管理员读取默认 LLM 配置：默认模型名必须为可用单模型名 deepseek-chat，且自动清洗历史复合示例值
+	defaultLLMBody := callAdmin("GET", "/ai/llm-config", "", 200)
+	if !strings.Contains(defaultLLMBody, `"modelName":"deepseek-chat"`) || strings.Contains(defaultLLMBody, "deepseek-chat / qwen-max") {
+		t.Fatalf("default GET /ai/llm-config expected single modelName deepseek-chat, got: %s", defaultLLMBody)
+	}
+	if err := db.Exec(`INSERT INTO ai_llm_configs (id, mode, provider_name, endpoint_url, model_name, api_key_enc, include_company_articles, include_live_business_data, updated_at) VALUES ('default','local_rag','企业内置知识库与实时数据引擎','','deepseek-chat / qwen-max','',1,1,'2026-12-26')`).Error; err != nil {
+		t.Fatalf("seed legacy composite model_name: %v", err)
+	}
+	normalizedLegacyBody := callAdmin("GET", "/ai/llm-config", "", 200)
+	if !strings.Contains(normalizedLegacyBody, `"modelName":"deepseek-chat"`) || strings.Contains(normalizedLegacyBody, "deepseek-chat / qwen-max") {
+		t.Fatalf("GET /ai/llm-config should normalize legacy composite modelName, got: %s", normalizedLegacyBody)
+	}
+	emptyModelPut := callAdmin("PUT", "/ai/llm-config", `{"mode":"local_rag","modelName":""}`, 200)
+	if !strings.Contains(emptyModelPut, `"modelName":"deepseek-chat"`) {
+		t.Fatalf("PUT /ai/llm-config empty modelName should default to deepseek-chat, got: %s", emptyModelPut)
+	}
+
+	// 4. 管理员保存并读取 LLM 配置：严格掩码脱敏，绝不回传明文 Key
 	plainKey := "sk-live-secret-998877665544332211"
 	putBody := callAdmin("PUT", "/ai/llm-config", fmt.Sprintf(`{"mode":"custom_api","providerName":"DeepSeek","endpointUrl":"https://api.deepseek.com/v1/chat/completions","modelName":"deepseek-chat","apiKey":%q,"includeCompanyArticles":true,"includeLiveBusinessData":true}`, plainKey), 200)
 	if strings.Contains(putBody, plainKey) || !strings.Contains(putBody, maskedKey) || !strings.Contains(putBody, `"hasApiKey":true`) {

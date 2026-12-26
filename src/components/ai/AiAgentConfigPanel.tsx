@@ -62,6 +62,27 @@ const STUDIO_ACCENT_BADGE: Record<
   cyan: { soft: 'bg-cyan-50 text-[#0E7490]', active: 'bg-gradient-to-br from-[#0E7490] to-[#2356D8] text-white' },
 };
 
+const LEGACY_COMPOSITE_MODEL = 'deepseek-chat / qwen-max';
+
+function normalizeLlmModelName(modelName?: string): string {
+  const trimmed = (modelName || '').trim();
+  if (!trimmed || trimmed === LEGACY_COMPOSITE_MODEL) {
+    return 'deepseek-chat';
+  }
+  return trimmed;
+}
+
+function sanitizeDraftConfig(cfg: AiPlatformConfig): AiPlatformConfig {
+  const sanitized = sanitizePlatformConfig(cfg);
+  return {
+    ...sanitized,
+    llm: {
+      ...sanitized.llm,
+      modelName: normalizeLlmModelName(sanitized.llm.modelName),
+    },
+  };
+}
+
 interface AiAgentConfigPanelProps {
   initialAgentId?: string;
   compact?: boolean;
@@ -77,7 +98,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     useOAStore();
 
   const [draft, setDraft] = useState<AiPlatformConfig>(() =>
-    sanitizePlatformConfig(cloneAiPlatformConfig(aiPlatformConfig))
+    sanitizeDraftConfig(cloneAiPlatformConfig(aiPlatformConfig))
   );
   const [selectedAgentId, setSelectedAgentId] = useState<string>(
     initialAgentId || aiPlatformConfig.agents[1]?.id || aiPlatformConfig.agents[0]?.id || ''
@@ -99,7 +120,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   const [ragSourceLabel, setRagSourceLabel] = useState<string>('');
 
   useEffect(() => {
-    setDraft(sanitizePlatformConfig(cloneAiPlatformConfig(aiPlatformConfig)));
+    setDraft(sanitizeDraftConfig(cloneAiPlatformConfig(aiPlatformConfig)));
     setNewApiKeyInput('');
     setClearApiKeyFlag(false);
   }, [aiPlatformConfig]);
@@ -119,14 +140,14 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             ? normalizeAiAgentsList(agentsRes.data, aiPlatformConfig.agents)
             : normalizeAiAgentsList(aiPlatformConfig.agents);
         const nextLlm = llmRes.source === 'remote' ? llmRes.data : aiPlatformConfig.llm;
-        const merged = sanitizePlatformConfig({
+        const merged = sanitizeDraftConfig({
           ...cloneAiPlatformConfig(aiPlatformConfig),
           agents: nextAgents,
           llm: nextLlm,
         });
         setDraft(merged);
         if (agentsRes.source === 'remote' || llmRes.source === 'remote') {
-          updateAiPlatformConfig(() => merged);
+          updateAiPlatformConfig(() => merged, { silent: true });
         }
       })
       .catch(() => {
@@ -271,7 +292,10 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     setSaving(true);
     try {
       const llmRes = await aiAssistantApi.saveAiLlmConfig({
-        llm: draft.llm,
+        llm: {
+          ...draft.llm,
+          modelName: normalizeLlmModelName(draft.llm.modelName),
+        },
         newPlainApiKey: newApiKeyInput,
         clearApiKey: clearApiKeyFlag,
       });
@@ -307,7 +331,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
         });
       }
 
-      const finalConfig = sanitizePlatformConfig({
+      const finalConfig = sanitizeDraftConfig({
         ...cloneAiPlatformConfig(draft),
         agents: syncedAgents,
         llm: llmRes.data,
@@ -320,7 +344,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
       }
       setNewApiKeyInput('');
       setClearApiKeyFlag(false);
-      updateAiPlatformConfig(() => finalConfig);
+      updateAiPlatformConfig(() => finalConfig, { silent: true });
       setSavedFlash(true);
       window.setTimeout(() => setSavedFlash(false), 1600);
       if (hadRemoteFailure && isRemoteApiMode()) {
@@ -988,7 +1012,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                         onChange={(e) =>
                           setDraft((p) => ({ ...p, llm: { ...p.llm, modelName: e.target.value } }))
                         }
-                        placeholder="deepseek-chat"
+                        placeholder="如 deepseek-chat / qwen-max"
                         className="oa-input font-mono"
                       />
                     </div>

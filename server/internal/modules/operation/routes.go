@@ -29,10 +29,26 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 			}
 		}
 	}
+	featureOnly := func(feature string) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			u := shared.CurrentUser(c)
+			if u == nil || u.ID == "" {
+				response.Unauthorized(c, "请先登录")
+				c.Abort()
+				return
+			}
+			ctx := c.Request.Context()
+			if deps.Features == nil || !deps.Features.IsEnabled(ctx, feature) {
+				response.Forbidden(c, "此功能未开通")
+				c.Abort()
+			}
+		}
+	}
 	op.GET("/renewals", access(renewalFeature, "view"), s.renewals)
 	op.PATCH("/renewals/:id", access(renewalFeature, "update"), s.updateRenewal)
 	op.POST("/renewals/generate", access(renewalFeature, "create"), s.generateRenewals)
-	op.GET("/vendor-matrix", access(matrixFeature, "view"), s.vendorMatrix)
+	// 20 原厂矩阵只读视图对已登录员工开放（handler/service 已按 field:unmaskAmount 自动脱敏金额与数据范围）
+	op.GET("/vendor-matrix", featureOnly(matrixFeature), s.vendorMatrix)
 	op.POST("/brand-actions", access(matrixFeature, "convert"), s.brandActions)
 	op.GET("/customer-ops", access(matrixFeature, "view"), s.customerOps)
 	op.POST("/customer-ops", access(matrixFeature, "create"), s.createOp)

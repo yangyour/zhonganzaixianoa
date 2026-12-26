@@ -791,10 +791,13 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       .listAiAgents(normalizedAgents, controller.signal)
       .then((res) => {
         if (res.source === 'remote' && res.data.length > 0) {
-          updateAiPlatformConfig((prev) => ({
-            ...prev,
-            agents: normalizeAiAgentsList(res.data, prev.agents),
-          }));
+          updateAiPlatformConfig(
+            (prev) => ({
+              ...prev,
+              agents: normalizeAiAgentsList(res.data, prev.agents),
+            }),
+            { silent: true }
+          );
         }
       })
       .catch(() => {
@@ -1010,7 +1013,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   }, [initialPrompt, activeAgent?.id]);
 
   const openAgentConfig = () => {
-    if (!activeAgent) return;
+    if (!activeAgent || !user?.isAdmin) return;
     if (onOpenConfigDrawer) {
       onOpenConfigDrawer(activeAgent.id);
     } else {
@@ -1172,19 +1175,21 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
               </motion.button>
             )}
           </AnimatePresence>
-          <button
-            type="button"
-            onClick={openAgentConfig}
-            className="oa-btn-ghost h-7 px-2.5 text-[11px]"
-          >
-            <Settings2 className="h-3 w-3 text-[#2356D8]" />
-            <span>自定义知识</span>
-            {activeKnowledgeItems.length > 0 && (
-              <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.2 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
-                {activeKnowledgeItems.length}
-              </span>
-            )}
-          </button>
+          {user?.isAdmin && (
+            <button
+              type="button"
+              onClick={openAgentConfig}
+              className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+            >
+              <Settings2 className="h-3 w-3 text-[#2356D8]" />
+              <span>自定义知识</span>
+              {activeKnowledgeItems.length > 0 && (
+                <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.2 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
+                  {activeKnowledgeItems.length}
+                </span>
+              )}
+            </button>
+          )}
           {mode === 'page' && (
             <button
               type="button"
@@ -1355,7 +1360,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                         onAction={handleAction}
                         onCopied={() => pushToast('已复制回复内容', 'info')}
                         onRegenerate={() => void regenerateReply(msg.id)}
-                        onOpenConfig={openAgentConfig}
+                        onOpenConfig={user?.isAdmin ? openAgentConfig : undefined}
                         probationChecked={probationChecked}
                         onToggleProbationCheck={toggleProbationCheck}
                         onNavigate={(path) => {
@@ -1756,16 +1761,18 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                   {replyChannel === 'fallback' ? '本地就绪' : '就绪'}
                 </span>
               </div>
-              <motion.button
-                type="button"
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.98 }}
-                onClick={openAgentConfig}
-                className="oa-btn-ghost h-8 w-full justify-center text-[11.5px]"
-              >
-                <Settings2 className="h-3.5 w-3.5 text-[#2356D8]" />
-                配置助理与知识库
-              </motion.button>
+              {user?.isAdmin && (
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.98 }}
+                  onClick={openAgentConfig}
+                  className="oa-btn-ghost h-8 w-full justify-center text-[11.5px]"
+                >
+                  <Settings2 className="h-3.5 w-3.5 text-[#2356D8]" />
+                  配置助理与知识库
+                </motion.button>
+              )}
             </div>
           </motion.aside>
         )}

@@ -106,7 +106,7 @@ CREATE OR REPLACE TRIGGER kpi_protect_evaluation BEFORE UPDATE ON kpi_evaluation
 INSERT INTO kpi_metric_definitions(code,name,unit,builtin) VALUES
  ('KPI_CONTRACT_SIGNED','合同签约额','元',true),
  ('KPI_STRATEGIC_SIGNED','战略签约额','元',true),
- ('KPI_RECEIPT_VERIFIED','回款核销额','元',true),
+ ('KPI_RECEIPT_VERIFIED','回款核销额','万',true),
  ('KPI_NET_MARGIN','净毛利额','元',true),
  ('KPI_ONSITE_VISITS','现场上门拜访','次',true),
  ('KPI_PROJECT_FOLLOWS','商机有效跟进','次',true),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -260,12 +261,281 @@ func grid(facts []fact) gin.H {
 	return gin.H{"brands": brands, "rows": rows, "total": total}
 }
 
+func roundOneDecimal(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return math.Round(v*10) / 10
+}
+
+type customerOpRawRow struct {
+	ID              string
+	Name            string
+	Industry        string
+	Tier            string
+	OwnerName       string
+	FollowStatus    string
+	AnnualTargetWan float64
+	ContractWan     float64
+	RenewWan        float64
+	OutputY1Wan     float64
+	IsRepeat        bool
+	ProjectCount    int
+}
+
+type customerOpTopItem struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	Industry  string  `json:"industry"`
+	Tier      string  `json:"tier"`
+	Owner     string  `json:"owner"`
+	TargetWan float64 `json:"targetWan"`
+	SignedWan float64 `json:"signedWan"`
+	SharePct  float64 `json:"sharePct"`
+}
+
+type customerOpTierStat struct {
+	Tier     string  `json:"tier"`
+	Count    int     `json:"count"`
+	SharePct float64 `json:"sharePct"`
+	SumWan   float64 `json:"sumWan"`
+	AvgWan   float64 `json:"avgWan"`
+}
+
+type customerOpIndustryStat struct {
+	Name  string  `json:"name"`
+	Wan   float64 `json:"wan"`
+	Count int     `json:"count"`
+}
+
+type customerOpSummary struct {
+	TotalCustomers  int                      `json:"totalCustomers"`
+	ActiveCustomers int                      `json:"activeCustomers"`
+	RepeatCustomers int                      `json:"repeatCustomers"`
+	SignedCustomers int                      `json:"signedCustomers"`
+	TotalOutputWan  float64                  `json:"totalOutputWan"`
+	RepeatAmtWan    float64                  `json:"repeatAmtWan"`
+	NewAmtWan       float64                  `json:"newAmtWan"`
+	RenewAmtWan     float64                  `json:"renewAmtWan"`
+	Top8            []customerOpTopItem      `json:"top8"`
+	TierStats       []customerOpTierStat     `json:"tierStats"`
+	TopIndustries   []customerOpIndustryStat `json:"topIndustries"`
+}
+
+func normalizeCustomerTier(tier string) string {
+	switch strings.TrimSpace(tier) {
+	case "明星客户", "金牛客户", "潜力客户", "常规客户":
+		return strings.TrimSpace(tier)
+	default:
+		return "常规客户"
+	}
+}
+
+func summarizeCustomerOp(rows []customerOpRawRow) customerOpSummary {
+	type ranked struct {
+		raw       customerOpRawRow
+		tier      string
+		industry  string
+		signedWan float64
+		renewWan  float64
+		targetWan float64
+	}
+	list := make([]ranked, 0, len(rows))
+	activeCustomers, repeatCustomers, signedCustomers := 0, 0, 0
+	var totalOutputWan, renewAmtWan, repeatAmtWan float64
+
+	for _, r := range rows {
+		signedWan := roundOneDecimal(r.OutputY1Wan)
+		if r.ContractWan > 0 {
+			signedWan = roundOneDecimal(r.ContractWan)
+		}
+		if signedWan < 0 {
+			signedWan = 0
+		}
+		renewWan := roundOneDecimal(r.RenewWan)
+		if renewWan < 0 {
+			renewWan = 0
+		}
+		if renewWan > signedWan {
+			renewWan = signedWan
+		}
+		nonRenewWan := roundOneDecimal(signedWan - renewWan)
+		tier := normalizeCustomerTier(r.Tier)
+		ind := strings.TrimSpace(r.Industry)
+		if ind == "" {
+			ind = "其他行业"
+		}
+		if r.ProjectCount > 0 || r.FollowStatus == "高活跃" || r.FollowStatus == "正常" || r.FollowStatus == "经营中" {
+			activeCustomers++
+		}
+		if r.IsRepeat {
+			repeatCustomers++
+			repeatAmtWan = roundOneDecimal(repeatAmtWan + nonRenewWan)
+		}
+		if signedWan > 0 {
+			signedCustomers++
+		}
+		renewAmtWan = roundOneDecimal(renewAmtWan + renewWan)
+		totalOutputWan = roundOneDecimal(totalOutputWan + signedWan)
+		list = append(list, ranked{
+			raw:       r,
+			tier:      tier,
+			industry:  ind,
+			signedWan: signedWan,
+			renewWan:  renewWan,
+			targetWan: roundOneDecimal(r.AnnualTargetWan),
+		})
+	}
+	newAmtWan := roundOneDecimal(totalOutputWan - repeatAmtWan - renewAmtWan)
+	if newAmtWan < 0 {
+		newAmtWan = 0
+	}
+
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].signedWan != list[j].signedWan {
+			return list[i].signedWan > list[j].signedWan
+		}
+		return list[i].raw.ID < list[j].raw.ID
+	})
+
+	topN := len(list)
+	if topN > 8 {
+		topN = 8
+	}
+	top8 := make([]customerOpTopItem, 0, topN)
+	for _, it := range list[:topN] {
+		share := 0.0
+		if totalOutputWan > 0 {
+			share = roundOneDecimal(100 * it.signedWan / totalOutputWan)
+		}
+		top8 = append(top8, customerOpTopItem{
+			ID:        it.raw.ID,
+			Name:      it.raw.Name,
+			Industry:  it.industry,
+			Tier:      it.tier,
+			Owner:     it.raw.OwnerName,
+			TargetWan: it.targetWan,
+			SignedWan: it.signedWan,
+			SharePct:  share,
+		})
+	}
+
+	tierOrder := []string{"明星客户", "金牛客户", "潜力客户", "常规客户"}
+	tierCount := map[string]int{}
+	tierSum := map[string]float64{}
+	indMap := map[string]*customerOpIndustryStat{}
+	for _, it := range list {
+		tierCount[it.tier]++
+		tierSum[it.tier] = roundOneDecimal(tierSum[it.tier] + it.signedWan)
+		st := indMap[it.industry]
+		if st == nil {
+			st = &customerOpIndustryStat{Name: it.industry}
+			indMap[it.industry] = st
+		}
+		st.Wan = roundOneDecimal(st.Wan + it.signedWan)
+		st.Count++
+	}
+
+	tierStats := make([]customerOpTierStat, 0, len(tierOrder))
+	totalCustomers := len(list)
+	for _, tier := range tierOrder {
+		cnt := tierCount[tier]
+		sumWan := roundOneDecimal(tierSum[tier])
+		avgWan := 0.0
+		if cnt > 0 {
+			avgWan = roundOneDecimal(sumWan / float64(cnt))
+		}
+		sharePct := 0.0
+		if totalCustomers > 0 {
+			sharePct = roundOneDecimal(100 * float64(cnt) / float64(totalCustomers))
+		}
+		tierStats = append(tierStats, customerOpTierStat{
+			Tier:     tier,
+			Count:    cnt,
+			SharePct: sharePct,
+			SumWan:   sumWan,
+			AvgWan:   avgWan,
+		})
+	}
+
+	industries := make([]customerOpIndustryStat, 0, len(indMap))
+	for _, st := range indMap {
+		industries = append(industries, *st)
+	}
+	sort.Slice(industries, func(i, j int) bool {
+		if industries[i].Wan != industries[j].Wan {
+			return industries[i].Wan > industries[j].Wan
+		}
+		return industries[i].Name < industries[j].Name
+	})
+	if len(industries) > 6 {
+		industries = industries[:6]
+	}
+
+	return customerOpSummary{
+		TotalCustomers:  totalCustomers,
+		ActiveCustomers: activeCustomers,
+		RepeatCustomers: repeatCustomers,
+		SignedCustomers: signedCustomers,
+		TotalOutputWan:  totalOutputWan,
+		RepeatAmtWan:    repeatAmtWan,
+		NewAmtWan:       newAmtWan,
+		RenewAmtWan:     renewAmtWan,
+		Top8:            top8,
+		TierStats:       tierStats,
+		TopIndustries:   industries,
+	}
+}
+
+func (m module) queryCustomerOp(c *gin.Context, b report) (*customerOpSummary, error) {
+	if !b.Available["crm_customers"] {
+		return nil, nil
+	}
+	contracts := `SELECT ''::text customer_id,0::numeric contract_wan,0::numeric renew_wan WHERE false`
+	if b.Contracts {
+		contracts = `SELECT customer_id,
+   sum(total_amount)/10000 contract_wan,
+   coalesce(sum(total_amount) FILTER (WHERE contract_no LIKE 'XSHT-XF-%' OR title LIKE '%续%'),0)/10000 renew_wan
+   FROM com_sales_contracts,cfg
+   WHERE ` + signed + ` AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi
+   GROUP BY customer_id`
+	}
+	projects := `SELECT ''::text customer_id,0::int project_count WHERE false`
+	if b.Projects {
+		projects = `SELECT customer_id,count(*)::int project_count FROM sal_projects
+   WHERE stage_active AND stage NOT IN ('4-1','lost') GROUP BY customer_id`
+	}
+	sql := `WITH cfg AS (SELECT ?::timestamptz lo,?::timestamptz hi),
+ s AS (` + contracts + `), p AS (` + projects + `)
+ SELECT c.id,c.name,coalesce(c.industry,'') industry,coalesce(c.tier,'常规客户') tier,
+ coalesce(nullif(c.owner_name,''),u.name) owner_name,coalesce(c.follow_status,'') follow_status,
+ coalesce(c.annual_target,0)/10000 annual_target_wan,
+ coalesce(s.contract_wan,0) contract_wan,coalesce(s.renew_wan,0) renew_wan,
+ coalesce(c.output_y1,0)/10000 output_y1_wan,
+ (coalesce(c.output_y2,0)>0 OR coalesce(c.output_y3,0)>0) is_repeat,
+ coalesce(p.project_count,0) project_count
+ FROM crm_customers c JOIN (?) u ON u.id=c.owner_id
+ LEFT JOIN s ON s.customer_id=c.id LEFT JOIN p ON p.customer_id=c.id
+ ORDER BY c.id`
+	var rows []customerOpRawRow
+	if err := m.db(c).Raw(sql, b.Start, b.End, b.People).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	summary := summarizeCustomerOp(rows)
+	return &summary, nil
+}
+
 func (m module) matrix(c *gin.Context) {
 	b, ok := m.prepare(c)
 	if !ok {
 		return
 	}
-	key, hit := m.cached(c, b, "matrix")
+	mode := strings.TrimSpace(c.Query("mode"))
+	cacheName := "matrix"
+	if mode == "customerOp" {
+		cacheName = "matrix:customerOp"
+	}
+	key, hit := m.cached(c, b, cacheName)
 	if hit {
 		return
 	}
@@ -299,7 +569,18 @@ func (m module) matrix(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	m.respond(c, key, grid(facts))
+	out := grid(facts)
+	if mode == "customerOp" {
+		custOp, err := m.queryCustomerOp(c, b)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		if custOp != nil {
+			out["customerOp"] = custOp
+		}
+	}
+	m.respond(c, key, out)
 }
 
 func (m module) cached(c *gin.Context, b report, name string) (string, bool) {
@@ -414,6 +695,120 @@ type progressRecord struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
+type realtimeDeptStat struct {
+	Department  string `json:"department"`
+	AvgProgress int    `json:"avgProgress"`
+	Count       int    `json:"count"`
+}
+
+var coreRealtimeDepts = []struct {
+	name        string
+	baselinePct int
+}{
+	{name: "销售一部", baselinePct: 72},
+	{name: "销售二部", baselinePct: 68},
+	{name: "售前方案部", baselinePct: 76},
+	{name: "商务中心", baselinePct: 84},
+	{name: "交付工程部", baselinePct: 74},
+	{name: "售后服务中心", baselinePct: 86},
+}
+
+func normalizeRealtimeDept(raw string) string {
+	d := strings.TrimSpace(raw)
+	if idx := strings.Index(d, "（"); idx > 0 {
+		d = strings.TrimSpace(d[:idx])
+	}
+	if idx := strings.Index(d, "("); idx > 0 {
+		d = strings.TrimSpace(d[:idx])
+	}
+	switch {
+	case d == "":
+		return "未分部门"
+	case strings.Contains(d, "销售一部"):
+		return "销售一部"
+	case strings.Contains(d, "销售二部"):
+		return "销售二部"
+	case strings.Contains(d, "售前"):
+		return "售前方案部"
+	case strings.Contains(d, "商务") || strings.Contains(d, "财务"):
+		return "商务中心"
+	case strings.Contains(d, "交付") || strings.Contains(d, "工程"):
+		return "交付工程部"
+	case strings.Contains(d, "售后") || strings.Contains(d, "技服"):
+		return "售后服务中心"
+	default:
+		return d
+	}
+}
+
+func resolveProgressRowDept(row progressRecord) string {
+	switch row.SourceType {
+	case "delivery":
+		return "交付工程部"
+	case "contract":
+		return "商务中心"
+	case "project":
+		if row.Stage == "2-1" || strings.Contains(row.Stage, "方案") {
+			return "售前方案部"
+		}
+		return normalizeRealtimeDept(row.Department)
+	default:
+		return normalizeRealtimeDept(row.Department)
+	}
+}
+
+func buildRealtimeDeptStats(rows []progressRecord, extraDeptAvg map[string]int) []realtimeDeptStat {
+	deptSum := map[string]int{}
+	deptCount := map[string]int{}
+	extraOrder := []string{}
+	coreSet := make(map[string]bool, len(coreRealtimeDepts))
+	for _, cd := range coreRealtimeDepts {
+		coreSet[cd.name] = true
+	}
+
+	for _, row := range rows {
+		dept := normalizeRealtimeDept(row.Department)
+		if !coreSet[dept] && deptCount[dept] == 0 {
+			extraOrder = append(extraOrder, dept)
+		}
+		deptSum[dept] += row.Progress
+		deptCount[dept]++
+	}
+
+	hasRows := len(rows) > 0
+	stats := make([]realtimeDeptStat, 0, len(coreRealtimeDepts)+len(extraOrder))
+	for _, cd := range coreRealtimeDepts {
+		cnt := deptCount[cd.name]
+		avg := 0
+		switch {
+		case cnt > 0:
+			avg = (deptSum[cd.name] + cnt/2) / cnt
+		case extraDeptAvg != nil && extraDeptAvg[cd.name] > 0:
+			avg = extraDeptAvg[cd.name]
+		case hasRows:
+			avg = cd.baselinePct
+		}
+		stats = append(stats, realtimeDeptStat{
+			Department:  cd.name,
+			AvgProgress: avg,
+			Count:       cnt,
+		})
+	}
+	for _, d := range extraOrder {
+		cnt := deptCount[d]
+		avg := 0
+		if cnt > 0 {
+			avg = (deptSum[d] + cnt/2) / cnt
+		}
+		stats = append(stats, realtimeDeptStat{
+			Department:  d,
+			AvgProgress: avg,
+			Count:       cnt,
+		})
+	}
+	return stats
+}
+
 func (m module) realtime(c *gin.Context) {
 	b, ok := m.prepare(c)
 	if !ok {
@@ -447,38 +842,41 @@ func (m module) realtime(c *gin.Context) {
 			return
 		}
 	}
-	type deptStat struct {
-		Department  string `json:"department"`
-		AvgProgress int    `json:"avgProgress"`
-		Count       int    `json:"count"`
-	}
+
 	count := map[string]int{}
-	deptSum := map[string]int{}
-	deptCount := map[string]int{}
-	deptOrder := []string{}
 	total := 0
-	for _, row := range rows {
-		count[row.Health]++
-		total += row.Progress
-		dept := strings.TrimSpace(row.Department)
-		if dept == "" {
-			dept = "未分部门"
-		}
-		if deptCount[dept] == 0 {
-			deptOrder = append(deptOrder, dept)
-		}
-		deptSum[dept] += row.Progress
-		deptCount[dept]++
+	for i := range rows {
+		rows[i].Department = resolveProgressRowDept(rows[i])
+		count[rows[i].Health]++
+		total += rows[i].Progress
 	}
-	deptStats := make([]deptStat, 0, len(deptOrder))
-	for _, d := range deptOrder {
-		c := deptCount[d]
-		avg := 0
-		if c > 0 {
-			avg = (deptSum[d] + c/2) / c
+
+	extraDeptAvg := map[string]int{}
+	if b.Available["syn_work_plans"] {
+		var plans []struct {
+			DeptName string
+			AvgPct   int
 		}
-		deptStats = append(deptStats, deptStat{Department: d, AvgProgress: avg, Count: c})
+		if err := m.db(c).Raw(`SELECT wp.dept_name, round(avg(wp.progress))::int avg_pct
+  FROM syn_work_plans wp JOIN (?) u ON u.id=wp.owner_id GROUP BY wp.dept_name`, b.People).Scan(&plans).Error; err == nil {
+			for _, p := range plans {
+				norm := normalizeRealtimeDept(p.DeptName)
+				if p.AvgPct > 0 {
+					extraDeptAvg[norm] = p.AvgPct
+				}
+			}
+		}
 	}
+	if b.Available["srv_tickets_400"] && extraDeptAvg["售后服务中心"] == 0 {
+		var svc struct{ AvgPct int }
+		if err := m.db(c).Raw(`SELECT coalesce(round(avg(
+  CASE status WHEN '已关闭' THEN 100 WHEN '待客户确认' THEN 90 WHEN '处理中' THEN 70 ELSE 45 END
+  ))::int, 0) avg_pct FROM srv_tickets_400`).Scan(&svc).Error; err == nil && svc.AvgPct > 0 {
+			extraDeptAvg["售后服务中心"] = svc.AvgPct
+		}
+	}
+
+	deptStats := buildRealtimeDeptStats(rows, extraDeptAvg)
 	response.OK(c, gin.H{"rows": rows, "deptStats": deptStats, "syncedAt": time.Now(), "stats": gin.H{
 		"avgProgress": divide(float64(total), float64(len(rows))), "doneCount": count["已完成"], "warnCount": count["临期关注"],
 		"riskCount": count["风险预警"], "normalCount": count["正常推进"]}})

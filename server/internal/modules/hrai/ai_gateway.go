@@ -466,7 +466,7 @@ func ensureAISchema(db *gorm.DB) {
 			mode text NOT NULL DEFAULT 'local_rag',
 			provider_name text NOT NULL DEFAULT '企业内置知识库与实时数据引擎',
 			endpoint_url text NOT NULL DEFAULT '',
-			model_name text NOT NULL DEFAULT 'deepseek-chat / qwen-max',
+			model_name text NOT NULL DEFAULT 'deepseek-chat',
 			api_key_enc text NOT NULL DEFAULT '',
 			include_company_articles boolean NOT NULL DEFAULT true,
 			include_live_business_data boolean NOT NULL DEFAULT true,
@@ -948,12 +948,22 @@ type llmConfigResponse struct {
 	UpdatedAt               string `json:"updatedAt"`
 }
 
+const defaultLLMModelName = "deepseek-chat"
+
+func normalizeLLMModelName(v string) string {
+	s := strings.TrimSpace(v)
+	if s == "" || s == "deepseek-chat / qwen-max" {
+		return defaultLLMModelName
+	}
+	return s
+}
+
 func defaultLLMConfigResponse() llmConfigResponse {
 	return llmConfigResponse{
 		Mode:                    "local_rag",
 		ProviderName:            "企业内置知识库与实时数据引擎",
 		EndpointURL:             "",
-		ModelName:               "deepseek-chat / qwen-max",
+		ModelName:               defaultLLMModelName,
 		APIKey:                  "",
 		APIKeyMasked:            "",
 		HasAPIKey:               false,
@@ -990,7 +1000,7 @@ func (m module) getLLMConfig(c *gin.Context) {
 		Mode:                    row.Mode,
 		ProviderName:            redact(row.ProviderName),
 		EndpointURL:             redact(row.EndpointURL),
-		ModelName:               redact(row.ModelName),
+		ModelName:               redact(normalizeLLMModelName(row.ModelName)),
 		APIKey:                  masked,
 		APIKeyMasked:            masked,
 		HasAPIKey:               hasKey,
@@ -1066,10 +1076,7 @@ func (m module) saveLLMConfig(c *gin.Context) {
 			providerName = "企业内置知识库与实时数据引擎"
 		}
 	}
-	modelName := strings.TrimSpace(in.ModelName)
-	if modelName == "" {
-		modelName = "deepseek-chat / qwen-max"
-	}
+	modelName := normalizeLLMModelName(in.ModelName)
 	endpointURL := strings.TrimSpace(in.EndpointURL)
 	if rawKey != "" && !isMaskedInput(rawKey) {
 		providerName = strings.ReplaceAll(providerName, rawKey, maskedKey)

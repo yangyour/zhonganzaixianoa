@@ -358,7 +358,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
               value={keyword}
               onChange={setKeyword}
               placeholder="搜索编号、事项或负责人"
-              className="w-48"
+              widthClass="w-48"
             />
           </div>
 

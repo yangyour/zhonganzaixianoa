@@ -450,12 +450,15 @@ function adaptRemoteSalesSandbox(
       brandTargets,
     };
 
-    const productTargetWan = safeRound(record.productTargetWan * periodFactor, 1);
+    const rawProductWan = safeRound(record.productTargetWan * periodFactor, 1);
     const renewTargetWan = safeRound(record.renewTargetWan * periodFactor, 1);
+    const rawStrategicWan = safeRound(record.strategicTargetWan * periodFactor, 1);
     const totalTargetWan = safeRound(
-      safeNumber(progRaw.totalTargetWan, productTargetWan + renewTargetWan),
+      safeNumber(progRaw.totalTargetWan, rawProductWan + renewTargetWan + rawStrategicWan),
       1
     );
+    // 后端总目标包含战略产品目标（product + renew + strategic），新签口径涵盖战略新签，确保 新签 + 续费 === 总目标
+    const productTargetWan = safeRound(Math.max(0, totalTargetWan - renewTargetWan), 1);
     const signedWan = safeRound(safeNumber(progRaw.signedWan), 1);
     const gapWan = safeRound(safeNumber(progRaw.gapWan, Math.max(0, totalTargetWan - signedWan)), 1);
     const mustWinWan = safeRound(safeNumber(progRaw.mustWinWan), 1);
@@ -1113,6 +1116,45 @@ export interface BusinessAnalyticsMatrixContext {
   quarterRatios: QuarterRatioConfig;
 }
 
+export interface CustomerOpTopItem {
+  id: string;
+  name: string;
+  industry: string;
+  tier: string;
+  owner: string;
+  targetWan: number;
+  signedWan: number;
+  sharePct: number;
+}
+
+export interface CustomerOpTierStat {
+  tier: string;
+  count: number;
+  sharePct: number;
+  sumWan: number;
+  avgWan: number;
+}
+
+export interface CustomerOpIndustryStat {
+  name: string;
+  wan: number;
+  count: number;
+}
+
+export interface CustomerOpAnalyticsData {
+  totalCustomers: number;
+  activeCustomers: number;
+  repeatCustomers: number;
+  signedCustomers: number;
+  totalOutputWan: number;
+  repeatAmtWan: number;
+  newAmtWan: number;
+  renewAmtWan: number;
+  top8: CustomerOpTopItem[];
+  tierStats: CustomerOpTierStat[];
+  topIndustries: CustomerOpIndustryStat[];
+}
+
 export interface BusinessAnalyticsMatrixData {
   nodes: AnalyticsPivotNode[];
   brands: AnalyticsBrandSummary[];
@@ -1126,6 +1168,7 @@ export interface BusinessAnalyticsMatrixData {
     achievePct: number;
   };
   multiplier: number;
+  customerOp?: CustomerOpAnalyticsData;
 }
 
 const BRAND_LABELS: readonly { key: AnalyticsMatrixBrandKey; label: string }[] = [
@@ -1431,7 +1474,57 @@ function adaptRemoteBusinessMatrix(
   };
 
   const nodes = raw.rows.map((r, i) => mapNode(r, i));
-  return finalizeBusinessMatrix(nodes, params, ctx, qFactor * typeFactor, qFactor);
+  const finalized = finalizeBusinessMatrix(nodes, params, ctx, qFactor * typeFactor, qFactor);
+
+  if (raw.customerOp && typeof raw.customerOp === 'object' && !Array.isArray(raw.customerOp)) {
+    const co = raw.customerOp as Record<string, unknown>;
+    const top8Raw = Array.isArray(co.top8) ? co.top8 : [];
+    const tierRaw = Array.isArray(co.tierStats) ? co.tierStats : [];
+    const indRaw = Array.isArray(co.topIndustries) ? co.topIndustries : [];
+    finalized.customerOp = {
+      totalCustomers: Math.max(0, Math.round(safeNumber(co.totalCustomers))),
+      activeCustomers: Math.max(0, Math.round(safeNumber(co.activeCustomers))),
+      repeatCustomers: Math.max(0, Math.round(safeNumber(co.repeatCustomers))),
+      signedCustomers: Math.max(0, Math.round(safeNumber(co.signedCustomers))),
+      totalOutputWan: safeRound(safeNumber(co.totalOutputWan), 1),
+      repeatAmtWan: safeRound(safeNumber(co.repeatAmtWan), 1),
+      newAmtWan: safeRound(safeNumber(co.newAmtWan), 1),
+      renewAmtWan: safeRound(safeNumber(co.renewAmtWan), 1),
+      top8: top8Raw.map((entry, idx) => {
+        const it = (entry || {}) as Record<string, unknown>;
+        return {
+          id: String(it.id || `co-top-${idx}`),
+          name: String(it.name || '未命名客户'),
+          industry: String(it.industry || '其他行业'),
+          tier: String(it.tier || '常规客户'),
+          owner: String(it.owner || '负责人'),
+          targetWan: safeRound(safeNumber(it.targetWan), 1),
+          signedWan: safeRound(safeNumber(it.signedWan), 1),
+          sharePct: safeRound(safeNumber(it.sharePct), 1),
+        };
+      }),
+      tierStats: tierRaw.map((entry) => {
+        const ts = (entry || {}) as Record<string, unknown>;
+        return {
+          tier: String(ts.tier || '常规客户'),
+          count: Math.max(0, Math.round(safeNumber(ts.count))),
+          sharePct: safeRound(safeNumber(ts.sharePct), 1),
+          sumWan: safeRound(safeNumber(ts.sumWan), 1),
+          avgWan: safeRound(safeNumber(ts.avgWan), 1),
+        };
+      }),
+      topIndustries: indRaw.map((entry) => {
+        const ind = (entry || {}) as Record<string, unknown>;
+        return {
+          name: String(ind.name || '其他行业'),
+          wan: safeRound(safeNumber(ind.wan), 1),
+          count: Math.max(0, Math.round(safeNumber(ind.count))),
+        };
+      }),
+    };
+  }
+
+  return finalized;
 }
 
 /**
@@ -2041,6 +2134,12 @@ export function computeCommandScreenSnapshot(ctx: CommandScreenContext): Command
     { region: '华南大区', amountWan: Math.round(5485 * (channelEnabled ? 1 : 0.56)) },
   ];
 
+  const shortOrgTitle = (raw: string): string => {
+    const trimmed = String(raw || '').trim();
+    const cleaned = trimmed.replace(/(?:技术|科技|信息|网络|电子|集团)?(?:股份)?有限公司$/, '');
+    return cleaned || trimmed;
+  };
+
   const riskAlerts: CommandScreenRiskItem[] = [];
   if (contractEnabled) {
     signedContracts.forEach((sc) => {
@@ -2053,7 +2152,7 @@ export function computeCommandScreenSnapshot(ctx: CommandScreenContext): Command
       if (rem > 0 && (sc.extra?.includes('逾期') || sc.subGroup?.includes('预警'))) {
         riskAlerts.push({
           id: `risk-sc-${sc.id}`,
-          name: `${sc.customer.slice(0, 7)}待收尾款`,
+          name: `${shortOrgTitle(sc.customer)} · 待收尾款`,
           status: `待收 ¥${(rem / 10000).toFixed(1)}万`,
           tone: 'rose',
         });
@@ -2066,7 +2165,7 @@ export function computeCommandScreenSnapshot(ctx: CommandScreenContext): Command
       .forEach((c) => {
         riskAlerts.push({
           id: `risk-ch-${c.id}`,
-          name: `${c.name.slice(0, 8)}渠道回访`,
+          name: `${shortOrgTitle(c.name)} · 渠道回访`,
           status: `超 ${c.overdueFollowDays} 天未访`,
           tone: 'amber',
         });
@@ -2079,17 +2178,20 @@ export function computeCommandScreenSnapshot(ctx: CommandScreenContext): Command
         const doneDocs = (d.deliveryChecks || []).filter(Boolean).length;
         riskAlerts.push({
           id: `risk-del-${d.id}`,
-          name: d.title.slice(0, 10),
+          name: String(d.title || '').trim(),
           status: `验收件 ${doneDocs}/4`,
           tone: 'sky',
         });
       });
   }
 
+  const scopedEvents = channelEnabled
+    ? ctx.liveEvents
+    : ctx.liveEvents.filter((e) => e.tag !== '渠道' && !e.text.includes('渠道'));
   const visibleEvents =
     activeRegion === '全部大区'
-      ? ctx.liveEvents
-      : ctx.liveEvents.filter((e) => e.region === activeRegion);
+      ? scopedEvents
+      : scopedEvents.filter((e) => e.region === activeRegion);
 
   return {
     activeRegion,
@@ -2186,6 +2288,13 @@ function adaptRemoteCommandScreen(
       ]
     : local.regionRanking;
 
+  const visibleEvents = channelEnabled
+    ? local.visibleEvents
+    : local.visibleEvents.filter((e) => e.tag !== '渠道' && !e.text.includes('渠道'));
+  const riskAlerts = channelEnabled
+    ? local.riskAlerts
+    : local.riskAlerts.filter((a) => !a.id.startsWith('risk-ch-'));
+
   return {
     ...local,
     activeRegion,
@@ -2207,6 +2316,8 @@ function adaptRemoteCommandScreen(
     quarterDirect,
     quarterChannel,
     regionRanking,
+    visibleEvents,
+    riskAlerts,
     syncedAt: formatRemoteDateTime(r.asOf || r.syncedAt, local.syncedAt),
   };
 }
@@ -2323,6 +2434,15 @@ const EVIDENCE_SOURCE_LABELS: Record<string, string> = {
   KA产值: 'KA产值',
 };
 
+export function normalizeKpiMetricCode(code: string): string {
+  const trimmed = String(code || '').trim();
+  return KPI_GO_TO_FE_CODE[trimmed] || trimmed;
+}
+
+export function isSameKpiMetricCode(a: string, b: string): boolean {
+  return normalizeKpiMetricCode(a) === normalizeKpiMetricCode(b);
+}
+
 export function resolveKpiMetricDefinition(
   code: string,
   library: KpiMetricDefinition[]
@@ -2349,7 +2469,12 @@ function enrichRemoteKpiMetric(raw: unknown): KpiMetricDefinition | null {
   const feCode = KPI_GO_TO_FE_CODE[code] || code;
   const base = KPI_METRIC_LIBRARY.find((x) => x.code === code || x.code === feCode);
   const unit = String(m.unit || base?.unit || '项');
-  const displayUnit = unit === '元' && base?.unit === '万' ? '万' : unit;
+  const displayUnit =
+    code === 'KPI_RECEIPT_VERIFIED'
+      ? '万'
+      : unit === '元' && base?.unit === '万'
+      ? '万'
+      : unit;
   return {
     code,
     name: String(m.name || base?.name || code),

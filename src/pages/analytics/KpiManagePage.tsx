@@ -43,6 +43,7 @@ import {
   createKpiMetric,
   dispatchKpiTemplate,
   getKpiEvidenceRecords,
+  isSameKpiMetricCode,
   listKpiEvaluations,
   listKpiMetrics,
   listKpiTemplates,
@@ -334,9 +335,12 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
 
   const toggleMetricInDraft = (def: KpiMetricDefinition) => {
     setTplDraft((prev) => {
-      const exists = prev.items.some((it) => it.metricCode === def.code);
+      const exists = prev.items.some((it) => isSameKpiMetricCode(it.metricCode, def.code));
       if (exists) {
-        return { ...prev, items: prev.items.filter((it) => it.metricCode !== def.code) };
+        return {
+          ...prev,
+          items: prev.items.filter((it) => !isSameKpiMetricCode(it.metricCode, def.code)),
+        };
       }
       return {
         ...prev,
@@ -357,7 +361,9 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   const updateDraftItem = (code: string, patch: Partial<KpiTemplateItem>) => {
     setTplDraft((prev) => ({
       ...prev,
-      items: prev.items.map((it) => (it.metricCode === code ? { ...it, ...patch } : it)),
+      items: prev.items.map((it) =>
+        isSameKpiMetricCode(it.metricCode, code) ? { ...it, ...patch } : it
+      ),
     }));
   };
 
@@ -970,7 +976,9 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               {allMetricLibrary
                 .filter((m) => builderCat === '全部' || m.category === builderCat)
                 .map((m) => {
-                  const picked = tplDraft.items.some((it) => it.metricCode === m.code);
+                  const picked = tplDraft.items.some((it) =>
+                    isSameKpiMetricCode(it.metricCode, m.code)
+                  );
                   return (
                     <button
                       key={m.code}
@@ -1048,7 +1056,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             className="lg:col-span-7"
           >
             <div className="space-y-4 text-xs">
-              <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="shrink-0 whitespace-nowrap text-slate-500">已有模板：</span>
                 {effectiveTemplates.map((t) => (
                   <button
@@ -1181,7 +1189,9 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                                   onClick={() =>
                                     setTplDraft((prev) => ({
                                       ...prev,
-                                      items: prev.items.filter((x) => x.metricCode !== it.metricCode),
+                                      items: prev.items.filter(
+                                        (x) => !isSameKpiMetricCode(x.metricCode, it.metricCode)
+                                      ),
                                     }))
                                   }
                                   className="rounded px-1.5 py-0.5 text-[10.5px] text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
@@ -1340,8 +1350,13 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                     {
                       label: '核算得分',
                       value: (
-                        <span className="font-bold tabular-nums text-[#0F8A5F]">
-                          {drillMetric.score.toFixed(1)} 分（权重 {drillMetric.item.weight}%）
+                        <span className="inline-flex flex-wrap items-baseline gap-x-0.5 font-bold tabular-nums text-[#0F8A5F]">
+                          <span className="whitespace-nowrap">
+                            {drillMetric.score.toFixed(1)} 分
+                          </span>
+                          <span className="whitespace-nowrap">
+                            （权重 {drillMetric.item.weight}%）
+                          </span>
                         </span>
                       ),
                     },

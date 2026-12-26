@@ -58,6 +58,7 @@ import {
   WORKFLOW_TEMPLATES,
 } from '@/mock/workflows';
 import { API_MODE, getAuthToken, setAuthToken } from '@/services/http';
+import { isTodoAssignedToCurrentUser } from '@/services/api/aiAssistant.api';
 import { WORKFLOW_MUTATED_EVENT, workflowApi } from '@/services/api/workflow.api';
 import { getNowDateTimeStr, getNowMinuteStr, getTodayStr } from '@/utils/date';
 import type {
@@ -277,6 +278,22 @@ function buildInitialGenericData(): Record<string, GenericRow[]> {
   return map;
 }
 
+const LEGACY_COMPOSITE_LLM_MODEL = 'deepseek-chat / qwen-max';
+
+function normalizeAiPlatformLlm(cfg: AiPlatformConfig): AiPlatformConfig {
+  const modelName = (cfg.llm?.modelName || '').trim();
+  if (!modelName || modelName === LEGACY_COMPOSITE_LLM_MODEL) {
+    return {
+      ...cfg,
+      llm: {
+        ...cfg.llm,
+        modelName: 'deepseek-chat',
+      },
+    };
+  }
+  return cfg;
+}
+
 function getDefaultState(): PersistedState {
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -332,7 +349,7 @@ function getDefaultState(): PersistedState {
     genericData: buildInitialGenericData(),
     targetRatios: { q1: 15, q2: 15, q3: 30, q4: 40 },
     methodologyConfig: cloneMethodologyConfig(C631S_PRESET_CONFIG),
-    aiPlatformConfig: cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG),
+    aiPlatformConfig: normalizeAiPlatformLlm(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG)),
     customerClaimRequests: INITIAL_CUSTOMER_CLAIMS,
     customerTransfers: INITIAL_CUSTOMER_TRANSFERS,
   };
@@ -378,7 +395,7 @@ function loadState(): PersistedState {
         ...(parsed.genericData || {}),
       },
       methodologyConfig: parsed.methodologyConfig || defaults.methodologyConfig,
-      aiPlatformConfig: parsed.aiPlatformConfig || defaults.aiPlatformConfig,
+      aiPlatformConfig: normalizeAiPlatformLlm(parsed.aiPlatformConfig || defaults.aiPlatformConfig),
       customerClaimRequests: parsed.customerClaimRequests || defaults.customerClaimRequests,
       customerTransfers: parsed.customerTransfers || defaults.customerTransfers,
     };
@@ -837,13 +854,18 @@ interface OAStoreValue {
   customerTransfers: CustomerTransferRecord[];
   todoCount: number;
   unreadCount: number;
+  remotePendingTodos: WorkflowTaskItem[];
+  refreshWorkflowBadges: () => void;
 
   // AI Digital Assistants & Department Agents
   setAiDrawerOpen: (v: boolean) => void;
   setActiveAiAgentId: (id: string) => void;
   clearAiPrefillPrompt: () => void;
   openAiAssistant: (agentId?: string, prefillPrompt?: string) => void;
-  updateAiPlatformConfig: (updater: (prev: AiPlatformConfig) => AiPlatformConfig) => void;
+  updateAiPlatformConfig: (
+    updater: (prev: AiPlatformConfig) => AiPlatformConfig,
+    options?: { silent?: boolean }
+  ) => void;
   upsertAiAgent: (agent: AiAgentProfile) => void;
   deleteAiAgent: (agentId: string) => void;
   upsertAgentKnowledge: (agentId: string, entry: AiKnowledgeEntry) => void;
@@ -1105,6 +1127,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [startTemplateModal, setStartTemplateModal] = useState<WorkflowTemplate | null>(null);
   const [startWorkflowPreset, setStartWorkflowPreset] = useState<StartWorkflowPreset | null>(null);
   const [remoteBadgeCounts, setRemoteBadgeCounts] = useState<{ todo: number; unread: number } | null>(null);
+  const [remotePendingTodos, setRemotePendingTodos] = useState<WorkflowTaskItem[]>([]);
+  const badgeFetchSeqRef = useRef(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
 
@@ -1129,15 +1153,16 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   useEffect(() => {
     const onExpired = () => {
+      badgeFetchSeqRef.current += 1;
       setRemoteBadgeCounts(null);
+      setRemotePendingTodos([]);
       setState((prev) => ({ ...prev, user: null }));
     };
     window.addEventListener('oa:auth-expired', onExpired);
     return () => window.removeEventListener('oa:auth-expired', onExpired);
   }, []);
 
-  // 远程模式下同步侧栏/顶栏真实待办与待阅角标，并监听流程变更事件实时刷新
-  useEffect(() => {
+  const refreshWorkflowBadges = useCallback(() => {
     if (API_MODE !== 'remote') return;
     const token = getAuthToken()?.trim();
     const hasValidToken = Boolean(
@@ -1147,35 +1172,47 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       typeof window !== 'undefined' &&
       (window.location.pathname === '/login' || window.location.pathname.startsWith('/login/'));
     if (!state.user?.id || !hasValidToken || onLoginPage) {
+      badgeFetchSeqRef.current += 1;
       setRemoteBadgeCounts(null);
+      setRemotePendingTodos([]);
       return;
     }
 
-    let cancelled = false;
-    const syncRemoteBadges = () => {
-      void Promise.all([
-        workflowApi.listTasks('todo', { page: 1, pageSize: 1 }),
-        workflowApi.listTasks('unread', { page: 1, pageSize: 1 }),
-      ])
-        .then(([todoRes, unreadRes]) => {
-          if (cancelled) return;
-          setRemoteBadgeCounts({
-            todo: todoRes.meta.total,
-            unread: unreadRes.meta.total,
-          });
-        })
-        .catch(() => {
-          // 远端不可达时保持现有值，不回退到 mock 假数字
+    const seq = ++badgeFetchSeqRef.current;
+    const currentUserName = state.user.name;
+    void Promise.all([
+      workflowApi.listTasks('todo', { page: 1, pageSize: 6 }, { currentUserName }),
+      workflowApi.listTasks('unread', { page: 1, pageSize: 1 }, { currentUserName }),
+    ])
+      .then(([todoRes, unreadRes]) => {
+        if (badgeFetchSeqRef.current !== seq) return;
+        setRemoteBadgeCounts({
+          todo: todoRes.meta.total,
+          unread: unreadRes.meta.total,
         });
-    };
+        setRemotePendingTodos(Array.isArray(todoRes.items) ? todoRes.items : []);
+      })
+      .catch(() => {
+        if (badgeFetchSeqRef.current !== seq) return;
+        setRemoteBadgeCounts({ todo: 0, unread: 0 });
+        setRemotePendingTodos([]);
+      });
+  }, [state.user?.id, state.user?.username, state.user?.name]);
 
-    syncRemoteBadges();
-    window.addEventListener(WORKFLOW_MUTATED_EVENT, syncRemoteBadges);
+  // 远程模式下同步侧栏/顶栏真实待办与待阅角标，用户切换时立即重置并重拉
+  useEffect(() => {
+    badgeFetchSeqRef.current += 1;
+    setRemoteBadgeCounts(null);
+    setRemotePendingTodos([]);
+    if (API_MODE !== 'remote') return;
+
+    refreshWorkflowBadges();
+    window.addEventListener(WORKFLOW_MUTATED_EVENT, refreshWorkflowBadges);
     return () => {
-      cancelled = true;
-      window.removeEventListener(WORKFLOW_MUTATED_EVENT, syncRemoteBadges);
+      badgeFetchSeqRef.current += 1;
+      window.removeEventListener(WORKFLOW_MUTATED_EVENT, refreshWorkflowBadges);
     };
-  }, [state.user, state.user?.id, state.user?.username, state.user?.personaId]);
+  }, [state.user?.id, state.user?.username, state.user?.personaId, refreshWorkflowBadges]);
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -1214,6 +1251,9 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return false;
       }
       const nextUser = buildUserFromPersona(matchedPersona.id, '账号密码');
+      badgeFetchSeqRef.current += 1;
+      setRemoteBadgeCounts(null);
+      setRemotePendingTodos([]);
       setState((prev) => ({ ...prev, user: nextUser }));
       if (!localStorage.getItem('zhonganoa_onboarding_seen')) {
         localStorage.setItem('zhonganoa_onboarding_seen', '1');
@@ -1228,6 +1268,9 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const loginWithSSO = useCallback(
     (method: NonNullable<UserProfile['authMethod']>, personaId: RolePersonaId = 'admin') => {
       const nextUser = buildUserFromPersona(personaId, method);
+      badgeFetchSeqRef.current += 1;
+      setRemoteBadgeCounts(null);
+      setRemotePendingTodos([]);
       setState((prev) => ({ ...prev, user: nextUser }));
       pushToast(`已通过「${method}」完成统一门户鉴权（${nextUser.name} · ${nextUser.role}）`, 'success');
     },
@@ -1236,6 +1279,9 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const switchPersona = useCallback(
     (personaId: RolePersonaId) => {
+      badgeFetchSeqRef.current += 1;
+      setRemoteBadgeCounts(null);
+      setRemotePendingTodos([]);
       setState((prev) => {
         const nextUser = buildUserFromPersona(personaId, prev.user?.authMethod || '账号密码');
         return { ...prev, user: nextUser };
@@ -1521,7 +1567,9 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const logout = useCallback(() => {
     setAuthToken(null);
+    badgeFetchSeqRef.current += 1;
     setRemoteBadgeCounts(null);
+    setRemotePendingTodos([]);
     setState((prev) => ({ ...prev, user: null }));
     pushToast('已安全退出系统', 'info');
   }, [pushToast]);
@@ -2744,7 +2792,10 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const updateAiPlatformConfig = useCallback(
-    (updater: (prev: AiPlatformConfig) => AiPlatformConfig) => {
+    (
+      updater: (prev: AiPlatformConfig) => AiPlatformConfig,
+      options?: { silent?: boolean }
+    ) => {
       setState((prev) => ({
         ...prev,
         aiPlatformConfig: {
@@ -2752,7 +2803,9 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           updatedAt: getTodayStr(),
         },
       }));
-      pushToast('AI 智能体与知识库配置已保存生效', 'success');
+      if (!options?.silent) {
+        pushToast('AI 智能体与知识库配置已保存生效', 'success');
+      }
     },
     [pushToast]
   );
@@ -2838,7 +2891,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setState((prev) => ({
       ...prev,
       aiPlatformConfig: {
-        ...cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG),
+        ...normalizeAiPlatformLlm(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG)),
         updatedAt: getTodayStr(),
       },
     }));
@@ -4913,13 +4966,22 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const todoCount = useMemo(() => {
     if (API_MODE === 'remote') return remoteBadgeCounts?.todo ?? 0;
-    return state.tasks.filter((t) => !t.isUnread && !t.isRead && t.result === '待处理').length;
-  }, [remoteBadgeCounts, state.tasks]);
+    if (!state.user) return 0;
+    return state.tasks.filter((t) => isTodoAssignedToCurrentUser(t, state.user)).length;
+  }, [remoteBadgeCounts, state.tasks, state.user]);
 
   const unreadCount = useMemo(() => {
     if (API_MODE === 'remote') return remoteBadgeCounts?.unread ?? 0;
-    return state.tasks.filter((t) => t.isUnread).length;
-  }, [remoteBadgeCounts, state.tasks]);
+    if (!state.user) return 0;
+    if (state.user.isAdmin) {
+      return state.tasks.filter((t) => t.isUnread).length;
+    }
+    return state.tasks.filter(
+      (t) =>
+        t.isUnread &&
+        ((t.assignee && t.assignee.includes(state.user!.name)) || t.initiator === state.user!.name)
+    ).length;
+  }, [remoteBadgeCounts, state.tasks, state.user]);
 
   const value: OAStoreValue = useMemo(
     () => ({
@@ -4972,6 +5034,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       customerTransfers: state.customerTransfers || [],
       todoCount,
       unreadCount,
+      remotePendingTodos,
+      refreshWorkflowBadges,
       setAiDrawerOpen,
       setActiveAiAgentId,
       clearAiPrefillPrompt,
@@ -5120,6 +5184,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       toasts,
       todoCount,
       unreadCount,
+      remotePendingTodos,
+      refreshWorkflowBadges,
       isFeatureEnabled,
       switchEdition,
       toggleFeature,

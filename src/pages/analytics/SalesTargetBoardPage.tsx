@@ -35,8 +35,10 @@ import { TableEmptyState, TableFooter } from '@/components/ui/TableKit';
 import {
   COVERAGE_ALERT_THRESHOLD,
   computeSalesTargetSandbox,
+  getQuarterRatios,
   getSalesTargetSandbox,
   upsertSalesTarget as upsertSalesTargetApi,
+  type QuarterRatioConfig,
   type SalesTargetPeriod,
   type SalesTargetSandboxData,
 } from '@/services/api/analyticsKpi.api';
@@ -66,6 +68,14 @@ const PERIOD_LABELS: Record<SalesTargetPeriod, string> = {
   MONTH: '本月冲刺目标',
 };
 
+const fmtWan = (v: number): string =>
+  v.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+const fmtSubWan = (v: number): string =>
+  Number.isInteger(v)
+    ? v.toLocaleString('zh-CN')
+    : v.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
 export const SalesTargetBoardPage: React.FC = () => {
   const {
     visibleSalesTargets,
@@ -84,9 +94,25 @@ export const SalesTargetBoardPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [newBrandName, setNewBrandName] = useState('安恒');
   const [remoteSandbox, setRemoteSandbox] = useState<SalesTargetSandboxData | null>(null);
+  const [remoteRatios, setRemoteRatios] = useState<QuarterRatioConfig | null>(null);
 
+  const activeRatios = remoteRatios ?? targetRatios;
   const salesContracts = getVisibleHubRows('salesContracts');
   const contractEnabled = isFeatureEnabled('commerce.salesContract');
+
+  useEffect(() => {
+    if (API_MODE !== 'remote') {
+      setRemoteRatios(null);
+      return;
+    }
+    const ac = new AbortController();
+    getQuarterRatios(targetRatios, ac.signal)
+      .then((res) => {
+        if (res.source === 'remote') setRemoteRatios(res.data);
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [targetRatios]);
 
   const localSandbox = useMemo(
     () =>
@@ -96,7 +122,7 @@ export const SalesTargetBoardPage: React.FC = () => {
           salesTargets: visibleSalesTargets,
           salesContracts,
           projects: visibleProjects,
-          quarterRatios: targetRatios,
+          quarterRatios: activeRatios,
           contractModuleEnabled: contractEnabled,
         }
       ),
@@ -107,7 +133,7 @@ export const SalesTargetBoardPage: React.FC = () => {
       visibleSalesTargets,
       salesContracts,
       visibleProjects,
-      targetRatios,
+      activeRatios,
       contractEnabled,
     ]
   );
@@ -124,7 +150,7 @@ export const SalesTargetBoardPage: React.FC = () => {
         salesTargets: visibleSalesTargets,
         salesContracts,
         projects: visibleProjects,
-        quarterRatios: targetRatios,
+        quarterRatios: activeRatios,
         contractModuleEnabled: contractEnabled,
       },
       ac.signal
@@ -141,7 +167,7 @@ export const SalesTargetBoardPage: React.FC = () => {
     visibleSalesTargets,
     salesContracts,
     visibleProjects,
-    targetRatios,
+    activeRatios,
     contractEnabled,
   ]);
 
@@ -326,12 +352,12 @@ export const SalesTargetBoardPage: React.FC = () => {
               ? '缺口已清零'
               : summary.isCoverageAlert
               ? `低于 ${COVERAGE_ALERT_THRESHOLD}x 预警`
-              : `必签 ¥${summary.totalMustWinWan}万`
+              : `必签 ¥${fmtWan(summary.totalMustWinWan)}万`
           }
           subLabel={
             summary.alertOwnerCount > 0
-              ? `${summary.alertOwnerCount} 人覆盖低于 ${COVERAGE_ALERT_THRESHOLD}x · 在途 ¥${summary.totalPipelineWan}万`
-              : `在途总商机 ¥${summary.totalPipelineWan}万`
+              ? `${summary.alertOwnerCount} 人覆盖低于 ${COVERAGE_ALERT_THRESHOLD}x · 在途 ¥${fmtWan(summary.totalPipelineWan)}万`
+              : `在途总商机 ¥${fmtWan(summary.totalPipelineWan)}万`
           }
           icon={
             summary.isCoverageAlert ? (
@@ -352,10 +378,10 @@ export const SalesTargetBoardPage: React.FC = () => {
           onChange={(v) => setPeriod(v as SalesTargetPeriod)}
           options={[
             { value: 'YEAR', label: '全年' },
-            { value: 'Q1', label: `Q1 (${targetRatios.q1}%)` },
-            { value: 'Q2', label: `Q2 (${targetRatios.q2}%)` },
-            { value: 'Q3', label: `Q3 (${targetRatios.q3}%)` },
-            { value: 'Q4', label: `Q4 (${targetRatios.q4}%)` },
+            { value: 'Q1', label: `Q1 (${activeRatios.q1}%)` },
+            { value: 'Q2', label: `Q2 (${activeRatios.q2}%)` },
+            { value: 'Q3', label: `Q3 (${activeRatios.q3}%)` },
+            { value: 'Q4', label: `Q4 (${activeRatios.q4}%)` },
             { value: 'MONTH', label: '月度' },
           ]}
         />
@@ -425,23 +451,23 @@ export const SalesTargetBoardPage: React.FC = () => {
                       <div className="mt-0.5 text-[10.5px] text-slate-400">{row.record.dept}</div>
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-3 text-right font-bold tabular-nums text-slate-900">
-                      ¥{row.totalTargetWan.toFixed(1)}万
+                      ¥{fmtWan(row.totalTargetWan)}万
                       <div className="text-[10px] font-normal text-slate-400">
-                        新签 {row.productTargetWan.toFixed(0)} / 续费 {row.renewTargetWan.toFixed(0)}
+                        新签 {fmtSubWan(row.productTargetWan)} / 续费 {fmtSubWan(row.renewTargetWan)}
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-3 text-right font-bold tabular-nums text-[#0F8A5F]">
-                      ¥{row.signedWan.toFixed(1)}万
+                      ¥{fmtWan(row.signedWan)}万
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-3 text-right font-bold tabular-nums">
                       <span className={row.gapWan > 0 ? 'text-[#D97706]' : 'text-[#0F8A5F]'}>
-                        {row.gapWan > 0 ? `-¥${row.gapWan.toFixed(1)}万` : '已达标'}
+                        {row.gapWan > 0 ? `-¥${fmtWan(row.gapWan)}万` : '已达标'}
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-3 text-right tabular-nums">
                       <div className="flex items-center justify-end gap-1.5">
                         <span className="font-semibold text-slate-800">
-                          ¥{row.mustWinWan.toFixed(1)}万
+                          ¥{fmtWan(row.mustWinWan)}万
                         </span>
                         {row.mustWinCoverage === null ? (
                           <span className="inline-flex rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0F8A5F] ring-1 ring-emerald-200">
@@ -461,7 +487,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                         )}
                       </div>
                       <div className="mt-0.5 text-[10px] text-slate-400">
-                        在途 ¥{row.pipelineWan.toFixed(1)}万
+                        在途 ¥{fmtWan(row.pipelineWan)}万
                       </div>
                     </td>
                     <td className="px-2.5 py-3">
@@ -477,7 +503,9 @@ export const SalesTargetBoardPage: React.FC = () => {
                           >
                             <VendorLogo brand={bt.brand} size="xs" />
                             <span>{bt.brand}</span>
-                            <span className="font-mono">{Math.round(bt.targetWan * periodFactor)}万</span>
+                            <span className="font-mono">
+                              {Math.round(bt.targetWan * periodFactor).toLocaleString('zh-CN')}万
+                            </span>
                           </span>
                         ))}
                       </div>
@@ -517,24 +545,24 @@ export const SalesTargetBoardPage: React.FC = () => {
                 <tr className="border-t border-[#DCE3EE] bg-[#F6F8FB] font-bold text-slate-900">
                   <td className="pl-4 pr-2 py-2.5">合计（{enrichedRows.length} 人）</td>
                   <td className="px-2.5 py-2.5 text-right tabular-nums">
-                    ¥{summary.totalTargetWan.toFixed(1)}万
+                    ¥{fmtWan(summary.totalTargetWan)}万
                   </td>
                   <td className="px-2.5 py-2.5 text-right tabular-nums text-[#0F8A5F]">
-                    ¥{summary.totalSignedWan.toFixed(1)}万
+                    ¥{fmtWan(summary.totalSignedWan)}万
                   </td>
                   <td className="px-2.5 py-2.5 text-right tabular-nums text-[#D97706]">
-                    {summary.totalGapWan > 0 ? `-¥${summary.totalGapWan.toFixed(1)}万` : '已达标'}
+                    {summary.totalGapWan > 0 ? `-¥${fmtWan(summary.totalGapWan)}万` : '已达标'}
                   </td>
                   <td className="px-2.5 py-2.5 text-right tabular-nums">
                     <span className={summary.isCoverageAlert ? 'text-[#DC2626]' : 'text-[#0F8A5F]'}>
-                      ¥{summary.totalMustWinWan.toFixed(1)}万 ·{' '}
+                      ¥{fmtWan(summary.totalMustWinWan)}万 ·{' '}
                       {summary.mustWinCoverage === null
                         ? '达标'
                         : `${summary.mustWinCoverage.toFixed(2)}x`}
                     </span>
                   </td>
                   <td className="px-2.5 py-2.5 text-slate-400 font-normal">
-                    在途总商机 ¥{summary.totalPipelineWan.toFixed(1)}万
+                    在途总商机 ¥{fmtWan(summary.totalPipelineWan)}万
                   </td>
                   <td className="px-2.5 py-2.5 text-right tabular-nums text-[#2356D8]">
                     {summary.achievePct.toFixed(1)}%

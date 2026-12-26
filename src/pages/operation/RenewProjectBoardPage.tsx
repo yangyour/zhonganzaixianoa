@@ -591,7 +591,7 @@ export const RenewProjectBoardPage: React.FC = () => {
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜客户、续费号、SN 或原合同号..."
+            placeholder="搜客户 / 续费号 / SN"
             widthClass="w-56"
           />
           <button

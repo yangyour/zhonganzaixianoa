@@ -158,6 +158,83 @@ func TestIndicatorsAliasAndCodeMapping(t *testing.T) {
 	}
 }
 
+func TestBuildRealtimeDeptStats(t *testing.T) {
+	rows := []progressRecord{
+		{SourceType: "project", Stage: "3-2", Department: "销售一部（政企与制造）", Progress: 70},
+		{SourceType: "project", Stage: "3-3", Department: "销售一部（政企与制造）", Progress: 90},
+		{SourceType: "project", Stage: "2-1", Department: "销售一部（政企与制造）", Progress: 40},
+		{SourceType: "contract", Stage: "履约中", Department: "销售一部（政企与制造）", Progress: 88},
+		{SourceType: "delivery", Stage: "执行", Department: "销售一部（政企与制造）", Progress: 50},
+	}
+	for i := range rows {
+		rows[i].Department = resolveProgressRowDept(rows[i])
+	}
+	stats := buildRealtimeDeptStats(rows, map[string]int{"售后服务中心": 91})
+	if len(stats) != 6 {
+		t.Fatalf("expected 6 core departments, got %d: %+v", len(stats), stats)
+	}
+	byDept := map[string]realtimeDeptStat{}
+	for _, s := range stats {
+		byDept[s.Department] = s
+	}
+	if byDept["销售一部"].AvgProgress != 80 || byDept["销售一部"].Count != 2 {
+		t.Fatalf("unexpected 销售一部 stat: %+v", byDept["销售一部"])
+	}
+	if byDept["售前方案部"].AvgProgress != 40 || byDept["售前方案部"].Count != 1 {
+		t.Fatalf("unexpected 售前方案部 stat: %+v", byDept["售前方案部"])
+	}
+	if byDept["商务中心"].AvgProgress != 88 || byDept["商务中心"].Count != 1 {
+		t.Fatalf("unexpected 商务中心 stat: %+v", byDept["商务中心"])
+	}
+	if byDept["交付工程部"].AvgProgress != 50 || byDept["交付工程部"].Count != 1 {
+		t.Fatalf("unexpected 交付工程部 stat: %+v", byDept["交付工程部"])
+	}
+	if byDept["售后服务中心"].AvgProgress != 91 || byDept["销售二部"].AvgProgress <= 0 {
+		t.Fatalf("expected baseline/extra stats for quiet depts: %+v", stats)
+	}
+
+	emptyStats := buildRealtimeDeptStats(nil, nil)
+	if len(emptyStats) != 6 {
+		t.Fatalf("expected 6 core departments on empty input, got %d", len(emptyStats))
+	}
+	for _, s := range emptyStats {
+		if s.AvgProgress != 0 || s.Count != 0 {
+			t.Fatalf("empty input should not fabricate progress: %+v", s)
+		}
+	}
+}
+
+func TestSummarizeCustomerOpConsistency(t *testing.T) {
+	rows := []customerOpRawRow{
+		{ID: "c1", Name: "客户1", Industry: "信息技术", Tier: "明星客户", OutputY1Wan: 300, IsRepeat: true, ProjectCount: 1},
+		{ID: "c2", Name: "客户2", Industry: "半导体", Tier: "金牛客户", ContractWan: 200, RenewWan: 40, IsRepeat: true},
+		{ID: "c3", Name: "客户3", Industry: "汽车制造", Tier: "金牛客户", OutputY1Wan: 150, IsRepeat: false},
+		{ID: "c4", Name: "客户4", Industry: "金融", Tier: "潜力客户", OutputY1Wan: 100, IsRepeat: true},
+		{ID: "c5", Name: "客户5", Industry: "互联网", Tier: "潜力客户", OutputY1Wan: 80, IsRepeat: true},
+		{ID: "c6", Name: "客户6", Industry: "医疗", Tier: "常规客户", OutputY1Wan: 60, IsRepeat: false},
+		{ID: "c7", Name: "客户7", Industry: "能源", Tier: "常规客户", OutputY1Wan: 50, IsRepeat: true},
+		{ID: "c8", Name: "客户8", Industry: "教育", Tier: "常规客户", OutputY1Wan: 40, IsRepeat: false},
+		{ID: "c9", Name: "客户9", Industry: "物流", Tier: "常规客户", OutputY1Wan: 20, IsRepeat: false},
+	}
+	sum := summarizeCustomerOp(rows)
+	if sum.TotalOutputWan != 1000 {
+		t.Fatalf("expected total 1000, got %v", sum.TotalOutputWan)
+	}
+	if roundOneDecimal(sum.RepeatAmtWan+sum.NewAmtWan+sum.RenewAmtWan) != sum.TotalOutputWan {
+		t.Fatalf("structure sum mismatch: repeat=%v new=%v renew=%v total=%v", sum.RepeatAmtWan, sum.NewAmtWan, sum.RenewAmtWan, sum.TotalOutputWan)
+	}
+	tierTotal := 0.0
+	for _, ts := range sum.TierStats {
+		tierTotal = roundOneDecimal(tierTotal + ts.SumWan)
+	}
+	if tierTotal != sum.TotalOutputWan {
+		t.Fatalf("tier total %v != total output %v", tierTotal, sum.TotalOutputWan)
+	}
+	if len(sum.Top8) != 8 || sum.Top8[0].SharePct != 30 {
+		t.Fatalf("top8 share should divide by full totalOutputWan (1000), got %+v", sum.Top8[0])
+	}
+}
+
 type switches map[string]bool
 
 func (s switches) IsEnabled(_ context.Context, key string) bool { return !s[key] }

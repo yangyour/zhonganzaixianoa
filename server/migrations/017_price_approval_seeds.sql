@@ -251,9 +251,9 @@ BEGIN
         VALUES
         ('pa-seed-01', '溢信科技华南总代',       'IP-guard', '货到30天电汇',  DATE '2027-01-20', 674000.00::numeric(18,2), 0.5655::numeric(8,4), false, '',                   ''),
         ('pa-seed-02', '神州数码（深圳）有限公司', '深信服',   '货到60天电汇',  DATE '2027-02-28', 672000.00::numeric(18,2), 0.5793::numeric(8,4), true,  'SF-SP-202612-8812',  ''),
-        ('pa-seed-03', '深圳市深信服渠道中心',     '深信服',   '3-6-1 节点结算', DATE '2027-01-15', 474000.00::numeric(18,2), 0.5544::numeric(8,4), false, '',                   ''),
+        ('pa-seed-03', '深圳市深信服生态服务部',   '深信服',   '3-6-1 节点结算', DATE '2027-01-15', 474000.00::numeric(18,2), 0.5544::numeric(8,4), false, '',                   ''),
         ('pa-seed-04', '伟仕佳杰（深圳）华为总代', '华为',     '货到45天电汇',  DATE '2027-02-15', 442000.00::numeric(18,2), 0.5778::numeric(8,4), true,  'HW-SP-202612-5509',  ''),
-        ('pa-seed-05', '长亭科技华南核心渠道',     '长亭',     '验收后15天电汇', DATE '2027-01-25', 320000.00::numeric(18,2), 0.5818::numeric(8,4), false, '',                   '')
+        ('pa-seed-05', '长亭科技华南服务中心',     '长亭',     '验收后15天电汇', DATE '2027-01-25', 320000.00::numeric(18,2), 0.5818::numeric(8,4), false, '',                   '')
     )
     INSERT INTO sal_price_purchase_payments (
         approval_id, supplier_name, brand_line, payment_cycle, due_date,

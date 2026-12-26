@@ -615,8 +615,45 @@ function adaptEmployeesFromRaw(
   const idpMap = groupByEmp(aux.idp);
   const payrollMap = groupByEmp(aux.payroll);
 
+  const resolvedSeeds = rawEmployees.map((raw) => findSeedEmployee(raw));
+  const usedCodes = new Set<string>();
+  const assignedCodes: string[] = new Array(rawEmployees.length).fill('');
+
+  // 第一轮：优先保留数据库显式工号（若源数据本身撞号则去重）
+  rawEmployees.forEach((raw, idx) => {
+    const explicitCode = strVal(raw.empCode || raw.emp_code || raw.employeeCode);
+    if (explicitCode && !usedCodes.has(explicitCode)) {
+      assignedCodes[idx] = explicitCode;
+      usedCodes.add(explicitCode);
+    }
+  });
+
+  // 第二轮：保留匹配到的种子员工工号（如王海洋 ZA-005）
+  rawEmployees.forEach((_, idx) => {
+    if (assignedCodes[idx]) return;
+    const seedCode = resolvedSeeds[idx]?.empCode?.trim();
+    if (seedCode && !usedCodes.has(seedCode)) {
+      assignedCodes[idx] = seedCode;
+      usedCodes.add(seedCode);
+    }
+  });
+
+  // 第三轮：为缺省员工分配绝对不重复的递增工号 ZA-00X
+  let nextCodeNum = 1;
+  rawEmployees.forEach((_, idx) => {
+    if (assignedCodes[idx]) return;
+    let candidate = `ZA-${String(nextCodeNum).padStart(3, '0')}`;
+    while (usedCodes.has(candidate)) {
+      nextCodeNum += 1;
+      candidate = `ZA-${String(nextCodeNum).padStart(3, '0')}`;
+    }
+    assignedCodes[idx] = candidate;
+    usedCodes.add(candidate);
+    nextCodeNum += 1;
+  });
+
   return rawEmployees.map((raw, idx) => {
-    const seed = findSeedEmployee(raw);
+    const seed = resolvedSeeds[idx];
     const id = strVal(raw.id || raw.employeeId, seed?.id || `emp-remote-${idx + 1}`);
     const name = strVal(raw.name || raw.empName, seed?.name || `员工${idx + 1}`);
     const username =
@@ -833,7 +870,7 @@ function adaptEmployeesFromRaw(
 
     return {
       id,
-      empCode: strVal(raw.empCode, seed?.empCode || `ZA-${String(idx + 1).padStart(3, '0')}`),
+      empCode: assignedCodes[idx],
       name,
       username,
       dept,

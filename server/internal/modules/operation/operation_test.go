@@ -201,6 +201,65 @@ func TestConfirmRenewalWinRouteAndValidation(t *testing.T) {
 	}
 }
 
+type restrictedSalesAccess struct {
+	*rbac.Module
+	featureEnabled bool
+}
+
+func (a restrictedSalesAccess) IsEnabled(context.Context, string) bool { return a.featureEnabled }
+func (a restrictedSalesAccess) HasAction(_ context.Context, _ *shared.AuthUser, _, _ string) bool {
+	return false
+}
+
+func TestVendorMatrixSalesReadAccess(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	build := func(enabled bool, user *shared.AuthUser) *gin.Engine {
+		perm := restrictedSalesAccess{Module: &rbac.Module{}, featureEnabled: enabled}
+		deps := &shared.Deps{Features: perm, Perm: perm}
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			if user != nil {
+				c.Set(shared.ContextUserKey, user)
+			}
+		})
+		RegisterRoutes(r.Group("/api/v1"), deps)
+		return r
+	}
+
+	salesUser := &shared.AuthUser{ID: "user:wanghy", Name: "王海洋", DeptID: "dept:sales-1", DataScope: shared.ScopeBusinessRelated}
+
+	// 1. 未登录返回 401
+	rec := httptest.NewRecorder()
+	build(true, nil).ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/operations/vendor-matrix", nil))
+	if rec.Code != 401 {
+		t.Fatalf("expected 401 unauthenticated, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. 特性关闭时返回 403
+	rec = httptest.NewRecorder()
+	build(false, salesUser).ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/operations/vendor-matrix", nil))
+	if rec.Code != 403 {
+		t.Fatalf("expected 403 when feature disabled, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. 普通销售无 operation.brandMatrix:view 权限仍可放行进入 vendorMatrix 只读脱敏处理器（传非法 sortBy 到达 handler 校验返回 400 而非 403）
+	rec = httptest.NewRecorder()
+	build(true, salesUser).ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/operations/vendor-matrix?sortBy=invalid", nil))
+	if rec.Code != 400 {
+		t.Fatalf("expected 400 from vendorMatrix handler (bypassing 403), got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 4. 写接口 brand-actions 依然严格受 RBAC 保护返回 403
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/v1/operations/brand-actions", strings.NewReader(`{"actionType":"lead","items":[{"id":"a0"}]}`))
+	req.Header.Set("Content-Type", "application/json")
+	build(true, salesUser).ServeHTTP(rec, req)
+	if rec.Code != 403 {
+		t.Fatalf("expected 403 for brand-actions without convert perm, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 type testAccess struct{ *rbac.Module }
 
 func (testAccess) IsEnabled(context.Context, string) bool { return true }
