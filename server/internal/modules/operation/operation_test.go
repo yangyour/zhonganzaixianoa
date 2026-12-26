@@ -309,6 +309,8 @@ func TestOperationPostgres(t *testing.T) {
 	exec(strings.SplitN(migration(t, "012"), ";", 2)[0])
 	exec(migration(t, "013"))
 	exec(migration(t, "013"))
+	exec(migration(t, "021"))
+	exec(migration(t, "021"))
 	cfg.RedisKeyPrefix = "zhonganoa:" + schema + ":"
 	client, err := infra.ConnectRedis(cfg)
 	if err != nil {
@@ -403,6 +405,14 @@ func TestOperationPostgres(t *testing.T) {
 	if err := tx.Raw("SELECT id FROM op_renewal_projects WHERE asset_id='a30' AND target_year=extract(year FROM service_end)").Scan(&id).Error; err != nil || id == "" {
 		t.Fatal("目标年度错误")
 	}
+	call("PATCH", "/renewals/"+id, `{"amount":88,"snCode":"SN-NEW","linkedContractCode":"HT-NEW","expiryDate":"2027-01-03","progress":30}`, 200)
+	var saved renewal
+	if err := tx.Table("op_renewal_projects").Select("sn_code,orig_contract_no,estimated_amount,stage,service_end::text AS service_end").Where("id=?", id).Take(&saved).Error; err != nil || saved.SNCode != "SN-NEW" || saved.OrigContractNo != "HT-NEW" || *saved.EstimatedAmount != 88 || saved.Stage != "初谈摸底" || saved.ServiceEnd != "2027-01-03" {
+		t.Fatal(saved, err)
+	}
+	call("PATCH", "/renewals/"+id, `{"progress":100}`, 400)
+	call("PATCH", "/renewals/"+id, `{"stage":"已签约"}`, 400)
+	call("PATCH", "/renewals/"+id, `{"expiryDate":"2027-02-30"}`, 400)
 	call("PATCH", "/renewals/"+id, `{"winStatus":"必签","stage":"报价","estimatedAmount":100,"progress":60,"renewalChecks":[true,false],"extra":"下周回访"}`, 200)
 	pools := call("GET", "/renewals", "", 200)["pools"].(map[string]any)
 	if len(pools) != 3 || pools["必签"].(map[string]any)["amount"] != float64(100) {
@@ -431,6 +441,16 @@ func TestOperationPostgres(t *testing.T) {
 	}
 	// 幂等重复确认仍返回 200 且只存在一份续约合同
 	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,true]}`, 200)
+	retry := call("POST", "/renewals/"+id+"/confirm-win", `{"amount":98765}`, 200)
+	if retry["contractCode"] != winData["contractCode"] || retry["confirmedAt"] != winData["confirmedAt"] {
+		t.Fatal("重复确认改变合同", retry)
+	}
+	call("PATCH", "/renewals/"+id, `{"status":"参与","progress":20}`, 409)
+	call("PATCH", "/renewals/"+id, `{"extra":"跟进完成"}`, 200)
+	var amount float64
+	if err := tx.Table("op_renewal_projects").Where("id=?", id).Select("estimated_amount").Scan(&amount).Error; err != nil || amount != 128000 {
+		t.Fatal(amount, err)
+	}
 	var renewContractCount int64
 	if err := tx.Table("com_sales_contracts").Where("contract_no=?", winData["contractCode"]).Count(&renewContractCount).Error; err != nil || renewContractCount != 1 {
 		t.Fatalf("expected 1 renewal contract, got %d (%v)", renewContractCount, err)
@@ -450,6 +470,20 @@ func TestOperationPostgres(t *testing.T) {
 	if err := tx.Raw("SELECT sn_code FROM srv_tickets_400 WHERE sn_code<>''").Scan(&sn).Error; err != nil || sn != "SN0" {
 		t.Fatal("设备 SN 未写入工单", sn)
 	}
+	newOp := call("POST", "/customer-operations", `{"customerId":"c","title":"终端续保","brand":"ipg","amount":800}`, 200)
+	p := "/customer-operations/" + newOp["id"].(string)
+	call("PATCH", p, `{"title":"续保核对","amount":900}`, 200)
+	call("PATCH", p+"/stage", `{"stage":"机会验证","note":"已回访","progress":45}`, 200)
+	var opRow customerOp
+	if err := tx.Table("op_customer_operations").Where("id=?", newOp["id"]).Take(&opRow).Error; err != nil || opRow.Note != "已回访" || opRow.Title != "续保核对" || opRow.Progress == nil || *opRow.Progress != 45 || *opRow.EstimatedAmount != 900 || opRow.VendorBrand != "IP-guard" {
+		t.Fatal(opRow, err)
+	}
+	call("PATCH", p+"/stage", `{"stage":"机会跟进","progress":100}`, 400)
+	matrix := call("GET", "/vendor-matrix?sourceType=productOp&brand=ipg", "", 200)
+	if len(matrix["detailRows"].([]any)) != 3 || matrix["summary"].(map[string]any)["totalCustomers"] != float64(1) {
+		t.Fatal(matrix)
+	}
+	call("POST", "/brand-actions", `{"actionType":"lead","items":[{"sourceType":"productOp","id":"`+newOp["id"].(string)+`"}]}`, 200)
 	op := call("POST", "/customer-ops", `{"customerId":"c","title":"二次经营","vendorBrand":"H3C"}`, 200)
 	path := "/customer-ops/" + op["id"].(string)
 	call("PATCH", path, `{"stage":"机会成交"}`, 400)
@@ -458,6 +492,8 @@ func TestOperationPostgres(t *testing.T) {
 	}
 	call("GET", "/customer-ops", "", 200)
 	u.ID = "x"
+	call("PATCH", p, `{"note":"越权"}`, 404)
+	call("PATCH", "/renewals/"+id, `{"amount":9}`, 403)
 	if call("GET", "/renewals", "", 200)["total"] != float64(0) {
 		t.Fatal("越权读取")
 	}

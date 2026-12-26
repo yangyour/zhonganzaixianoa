@@ -2,6 +2,7 @@ package operation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"time"
@@ -84,18 +85,28 @@ const brandNamesSQL = `WITH names AS (
 // 无产品明细时仅将整单计入首个品牌，避免重复记账。
 const matrixSQL = brandNamesSQL + `, contracts AS (
  SELECT n.vendor_code,count(*) AS contract_count,sum(c.total_amount) AS signed,
+ jsonb_agg(DISTINCT c.customer_name) AS names,
  jsonb_agg(jsonb_build_object('sourceType','contract','sourceLabel','销售合同','id',c.id,
  'code',c.contract_no,'contractCode',c.contract_no,'customerId',c.customer_id,'customer',c.customer_name,
  'title',c.title,'amount',CASE WHEN ? THEN c.total_amount END,'status',c.status,
  'owner',c.owner_name,'date',to_char(c.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')) ORDER BY c.id) AS details
  FROM (?) c JOIN names n ON n.name=lower(btrim(c.brand)) GROUP BY n.vendor_code
 ), projects AS (
- SELECT n.vendor_code,count(DISTINCT p.id) AS pipeline_count,sum(coalesce(i.subtotal,p.expected_amount)) AS pipeline
+ SELECT n.vendor_code,count(DISTINCT p.id) AS pipeline_count,sum(coalesce(i.subtotal,p.expected_amount)) AS pipeline,
+ jsonb_agg(DISTINCT p.customer_name) AS names
  FROM (?) p LEFT JOIN sal_project_products i ON i.project_id=p.id
  JOIN names n ON n.name=lower(btrim(coalesce(i.vendor_brand,p.vendor_brands_json->>0)))
  GROUP BY n.vendor_code
+), operations AS (
+ SELECT n.vendor_code,count(*) AS op_count,sum(o.estimated_amount) AS op_amount,
+ jsonb_agg(DISTINCT o.customer_name) AS names,
+ jsonb_agg(jsonb_build_object('sourceType','productOp','sourceLabel','经营跟进','id',o.id,
+ 'code',o.operation_no,'customerId',o.customer_id,'customer',o.customer_name,'owner',o.owner_name,
+ 'title',o.title,'status',o.stage,'date',to_char(o.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),
+ 'amount',CASE WHEN ? THEN o.estimated_amount END) ORDER BY o.id) AS details
+ FROM (?) o JOIN names n ON n.name=lower(btrim(o.vendor_brand)) GROUP BY n.vendor_code
 ), assets AS (
- SELECT n.vendor_code,count(DISTINCT a.customer_id) AS customers,
+ SELECT n.vendor_code,jsonb_agg(DISTINCT a.customer_name) AS names,
  sum(a.quantity) FILTER (WHERE ` + today + ` BETWEEN a.service_start AND a.service_end) AS qty,
  sum(a.quantity) FILTER (WHERE a.service_start<=` + today + ` AND a.service_end BETWEEN ` + today + ` AND ` + today + `+90) AS expiring,
  jsonb_agg(jsonb_build_object('sourceType','asset','sourceLabel','客户资产','id',a.id,
@@ -110,12 +121,12 @@ const matrixSQL = brandNamesSQL + `, contracts AS (
 SELECT v.vendor_code,v.display_name AS brand,v.sort_order,v.required_certs_count,
  CASE WHEN ? THEN v.tier_target_amount END AS tier_target_amount,
  CASE WHEN ? THEN coalesce(signed,0) END AS contract_amount,
- CASE WHEN ? THEN coalesce(pipeline,0) END AS pipeline_amount,
- coalesce(contract_count,0) AS contract_count,coalesce(pipeline_count,0) AS pipeline_count,
- coalesce(customers,0) AS customer_count,coalesce(qty,0) AS asset_count,coalesce(expiring,0) AS expiring_asset_count,
- (coalesce(c.details,'[]') || coalesce(a.details,'[]'))::text AS details
+ CASE WHEN ? THEN coalesce(pipeline,0)+coalesce(op_amount,0) END AS pipeline_amount,
+ coalesce(contract_count,0) AS contract_count,coalesce(pipeline_count,0)+coalesce(op_count,0) AS pipeline_count,
+ (coalesce(c.names,'[]') || coalesce(p.names,'[]') || coalesce(a.names,'[]') || coalesce(o.names,'[]'))::text AS customer_names,coalesce(qty,0) AS asset_count,coalesce(expiring,0) AS expiring_asset_count,
+ (coalesce(c.details,'[]') || coalesce(a.details,'[]') || coalesce(o.details,'[]'))::text AS details
 FROM sys_upstream_vendors v LEFT JOIN contracts c USING (vendor_code)
- LEFT JOIN projects p USING (vendor_code) LEFT JOIN assets a USING (vendor_code)
+ LEFT JOIN projects p USING (vendor_code) LEFT JOIN assets a USING (vendor_code) LEFT JOIN operations o USING (vendor_code)
 ORDER BY v.sort_order,v.vendor_code`
 
 func (s service) contracts(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
@@ -125,8 +136,28 @@ func (s service) contracts(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 func (s service) matrix(db *gorm.DB, u *shared.AuthUser, by string) ([]vendor, error) {
 	show := s.deps.Perm.HasAction(db.Statement.Context, u, "field", "unmaskAmount")
 	projects := s.scoped(db, u, "sal_projects").Where("stage_active AND stage NOT IN ('4-1','lost')")
+	operations := s.scoped(db, u, "op_customer_operations").Where("stage NOT IN ('机会成交','机会关闭')")
+	if !s.deps.Perm.HasAction(db.Statement.Context, u, matrixFeature, "view") {
+		operations = operations.Where("false")
+	}
 	var rows []vendor
-	err := db.Raw(matrixSQL, show, s.contracts(db, u), projects, s.assets(db, u), show, show, show).Scan(&rows).Error
+	err := db.Raw(matrixSQL, show, s.contracts(db, u), projects, show, operations, s.assets(db, u), show, show, show).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		var names []string
+		if err := json.Unmarshal([]byte(rows[i].CustomerNames), &names); err != nil {
+			return nil, err
+		}
+		rows[i].Customers = map[string]bool{}
+		for _, name := range names {
+			if name != "" {
+				rows[i].Customers[name] = true
+			}
+		}
+		rows[i].CustomerCount = len(rows[i].Customers)
+	}
 	sortMatrix(rows, by)
 	return rows, err
 }
@@ -179,7 +210,7 @@ func (s service) convert(db *gorm.DB, u *shared.AuthUser, action string, items [
 		if item.SourceType == "" {
 			item.SourceType = "asset"
 		}
-		if item.ID == "" || (item.SourceType != "asset" && item.SourceType != "contract") {
+		if item.ID == "" || (item.SourceType != "asset" && item.SourceType != "contract" && item.SourceType != "productOp") {
 			return nil, errInvalidItem
 		}
 		if !seen[item] {
@@ -201,6 +232,16 @@ func (s service) convert(db *gorm.DB, u *shared.AuthUser, action string, items [
 				Where("id IN ?", list).Find(&contracts).Error; err != nil {
 				return err
 			}
+		}
+		if list := ids["productOp"]; len(list) > 0 {
+			if !s.deps.Perm.HasAction(tx.Statement.Context, u, matrixFeature, "view") {
+				return gorm.ErrRecordNotFound
+			}
+			var ops []brandSource
+			if err := s.scoped(tx, u, "op_customer_operations").Select("id,customer_id,customer_name,vendor_brand").Where("id IN ? AND stage NOT IN ('机会成交','机会关闭')", list).Find(&ops).Error; err != nil {
+				return err
+			}
+			contracts = append(contracts, ops...)
 		}
 		if len(assets)+len(contracts) != len(seen) {
 			return gorm.ErrRecordNotFound
@@ -238,4 +279,4 @@ func (s service) convert(db *gorm.DB, u *shared.AuthUser, action string, items [
 	return created, err
 }
 
-var errInvalidItem = errors.New("请选择有效的合同或资产")
+var errInvalidItem = errors.New("请选择有效的合同、资产或经营机会")

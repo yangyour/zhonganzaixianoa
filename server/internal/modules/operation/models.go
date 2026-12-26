@@ -55,31 +55,34 @@ func expiryBucket(days int) string {
 }
 
 type renewal struct {
-	PoolAmount      *float64 `json:"-"`
-	Progress        int      `json:"progress"`
-	RenewalChecks   []bool   `json:"renewalChecks" gorm:"serializer:json"`
-	Extra           string   `json:"extra"`
-	ID              string   `json:"id"`
-	RenewalNo       string   `json:"renewalNo"`
-	AssetID         string   `json:"assetId"`
-	TargetYear      int      `json:"targetYear"`
-	CustomerID      string   `json:"customerId"`
-	CustomerName    string   `json:"customerName"`
-	OrigContractNo  string   `json:"origContractNo"`
-	VendorBrand     string   `json:"vendorBrand"`
-	SNCode          string   `gorm:"column:sn_code" json:"snCode"`
-	ServiceEnd      string   `json:"serviceEnd"`
-	WinStatus       string   `json:"winStatus"`
-	Stage           string   `json:"stage"`
-	EstimatedAmount *float64 `json:"estimatedAmount"`
-	OwnerID         string   `json:"ownerId"`
-	OwnerName       string   `json:"ownerName"`
-	DeptID          string   `json:"deptId"`
-	DaysToExpiry    int      `json:"daysToExpiry"`
-	ExpiryBucket    string   `gorm:"-" json:"expiryBucket"`
+	UpdatedAt       time.Time `json:"-"`
+	PoolAmount      *float64  `json:"-"`
+	Progress        int       `json:"progress"`
+	RenewalChecks   []bool    `json:"renewalChecks" gorm:"serializer:json"`
+	Extra           string    `json:"extra"`
+	ID              string    `json:"id"`
+	RenewalNo       string    `json:"renewalNo"`
+	AssetID         string    `json:"assetId"`
+	TargetYear      int       `json:"targetYear"`
+	CustomerID      string    `json:"customerId"`
+	CustomerName    string    `json:"customerName"`
+	OrigContractNo  string    `json:"origContractNo"`
+	VendorBrand     string    `json:"vendorBrand"`
+	SNCode          string    `gorm:"column:sn_code" json:"snCode"`
+	ServiceEnd      string    `json:"serviceEnd"`
+	WinStatus       string    `json:"winStatus"`
+	Stage           string    `json:"stage"`
+	EstimatedAmount *float64  `json:"estimatedAmount"`
+	OwnerID         string    `json:"ownerId"`
+	OwnerName       string    `json:"ownerName"`
+	DeptID          string    `json:"deptId"`
+	DaysToExpiry    int       `json:"daysToExpiry"`
+	ExpiryBucket    string    `gorm:"-" json:"expiryBucket"`
 }
 
 type customerOp struct {
+	Note            string    `json:"note"`
+	Progress        *int      `json:"progress,omitempty"`
 	ID              string    `json:"id"`
 	OperationNo     string    `json:"operationNo"`
 	Title           string    `json:"title"`
@@ -96,21 +99,23 @@ type customerOp struct {
 }
 
 type vendor struct {
-	VendorCode         string   `json:"vendorCode"`
-	Brand              string   `json:"brand"`
-	SortOrder          int      `json:"sortOrder"`
-	TierTargetAmount   *float64 `json:"tierTargetAmount"`
-	RequiredCertsCount int      `json:"requiredCertsCount"`
-	ContractAmount     *float64 `json:"contractAmount"`
-	PipelineAmount     *float64 `json:"pipelineAmount"`
-	ContractAmountWan  *float64 `json:"contractAmountWan"`
-	PipelineAmountWan  *float64 `json:"pipelineAmountWan"`
-	ContractCount      int      `json:"contractCount"`
-	PipelineCount      int      `json:"pipelineCount"`
-	CustomerCount      int      `json:"customerCount"`
-	AssetCount         int      `json:"assetCount"`
-	ExpiringAssetCount int      `json:"expiringAssetCount"`
-	Details            string   `json:"-"`
+	CustomerNames      string          `json:"-"`
+	Customers          map[string]bool `json:"-" gorm:"-"`
+	VendorCode         string          `json:"vendorCode"`
+	Brand              string          `json:"brand"`
+	SortOrder          int             `json:"sortOrder"`
+	TierTargetAmount   *float64        `json:"tierTargetAmount"`
+	RequiredCertsCount int             `json:"requiredCertsCount"`
+	ContractAmount     *float64        `json:"contractAmount"`
+	PipelineAmount     *float64        `json:"pipelineAmount"`
+	ContractAmountWan  *float64        `json:"contractAmountWan"`
+	PipelineAmountWan  *float64        `json:"pipelineAmountWan"`
+	ContractCount      int             `json:"contractCount"`
+	PipelineCount      int             `json:"pipelineCount"`
+	CustomerCount      int             `json:"customerCount"`
+	AssetCount         int             `json:"assetCount"`
+	ExpiringAssetCount int             `json:"expiringAssetCount"`
+	Details            string          `json:"-"`
 }
 
 type brandDetail struct {

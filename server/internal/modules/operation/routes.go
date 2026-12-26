@@ -60,5 +60,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	op.POST("/renewals/scan-expiring", access(renewalFeature, "create"), s.generateRenewals)
 	op.POST("/renewals/:id/confirm-win", access(renewalFeature, "update"), s.confirmRenewalWin)
 	op.GET("/customer-operations", access(matrixFeature, "view"), s.customerOps)
+	op.POST("/customer-operations", access(matrixFeature, "create"), s.createOp)
+	op.PATCH("/customer-operations/:id", access(matrixFeature, "update"), s.updateOp)
 	op.PATCH("/customer-operations/:id/stage", access(matrixFeature, "update"), s.updateOp)
 }

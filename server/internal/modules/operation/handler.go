@@ -12,10 +12,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
 
+var errContractExists = errors.New("续约合同编号已占用，请核对合同")
 var errChecksIncomplete = errors.New("请先完成两项续签核验，再确认赢单")
 
 func buildRenewalContractNo(renewalNo string) string {
@@ -68,7 +70,7 @@ func failed(c *gin.Context, err error) bool {
 		return false
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.NotFound(c, "记录不存在或无权访问")
-	case errors.Is(err, errBusy):
+	case errors.Is(err, errBusy), errors.Is(err, errContractExists):
 		response.Fail(c, http.StatusConflict, 40901, err.Error())
 	case errors.Is(err, errInvalidItem):
 		response.BadRequest(c, err.Error())
@@ -290,6 +292,10 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 		response.BadRequest(c, "请检查续费核验项")
 		return
 	}
+	if in.Amount != nil && !s.showAmount(c) {
+		response.Forbidden(c, "无权修改续费金额")
+		return
+	}
 	if in.Amount != nil && (*in.Amount < 0 || *in.Amount >= 1e16) {
 		response.BadRequest(c, "请检查续费金额")
 		return
@@ -312,13 +318,21 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var row renewal
 		err := s.scoped(tx, u, "op_renewal_projects").
-			Select("id,renewal_no,asset_id,target_year,customer_id,customer_name,orig_contract_no,vendor_brand,sn_code,service_end::text AS service_end,win_status,stage,progress,renewal_checks,extra,estimated_amount,owner_id,owner_name,dept_id").
-			Where("id=?", id).
+			Select("id,renewal_no,asset_id,target_year,customer_id,customer_name,orig_contract_no,vendor_brand,sn_code,service_end::text AS service_end,win_status,stage,progress,renewal_checks,extra,estimated_amount,owner_id,owner_name,dept_id,updated_at").
+			Where("id=?", id).Clauses(clause.Locking{Strength: "UPDATE"}).
 			Take(&row).Error
 		if err != nil {
 			return err
 		}
 
+		// 行锁串行化赢单与更新。重复确认直接返回原合同，避免金额、时间与合同脱节。
+		if row.Stage == "已签约" {
+			if row.EstimatedAmount != nil && *row.EstimatedAmount > 0 {
+				contractCode = buildRenewalContractNo(row.RenewalNo)
+			}
+			now = row.UpdatedAt
+			return nil
+		}
 		checks := row.RenewalChecks
 		if in.RenewalChecks != nil {
 			checks = in.RenewalChecks
@@ -367,13 +381,17 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 			contractCode = buildRenewalContractNo(row.RenewalNo)
 			brand := NormalizeVendorBrand(row.VendorBrand)
 			title := strings.TrimSpace(row.CustomerName + " " + brand + " 续约合同")
-			if err := tx.Exec(`INSERT INTO com_sales_contracts
+			created := tx.Exec(`INSERT INTO com_sales_contracts
  (id,contract_no,title,project_id,customer_id,customer_name,owner_id,owner_name,dept_id,brand,contract_mode,total_amount,fulfillment_node,progress_pct,status)
  VALUES (?,?,?,?,?,?,?,?,?,?,'自产',?,'待审批',15,'履约中')
  ON CONFLICT (contract_no) DO NOTHING`,
 				uuid.NewString(), contractCode, title, row.ID, row.CustomerID, row.CustomerName,
-				row.OwnerID, row.OwnerName, row.DeptID, brand, finalAmount).Error; err != nil {
-				return err
+				row.OwnerID, row.OwnerName, row.DeptID, brand, finalAmount)
+			if created.Error != nil {
+				return created.Error
+			}
+			if created.RowsAffected == 0 {
+				return errContractExists
 			}
 		}
 		return nil
@@ -400,13 +418,17 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 
 func (s service) updateRenewal(c *gin.Context) {
 	var in struct {
-		Progress        *int     `json:"progress"`
-		RenewalChecks   []bool   `json:"renewalChecks"`
-		Extra           *string  `json:"extra"`
-		WinStatus       string   `json:"winStatus"`
-		Status          string   `json:"status"`
-		Stage           *string  `json:"stage"`
-		EstimatedAmount *float64 `json:"estimatedAmount"`
+		Progress           *int     `json:"progress"`
+		RenewalChecks      []bool   `json:"renewalChecks"`
+		Extra              *string  `json:"extra"`
+		WinStatus          string   `json:"winStatus"`
+		Status             string   `json:"status"`
+		Stage              *string  `json:"stage"`
+		EstimatedAmount    *float64 `json:"estimatedAmount,omitempty"`
+		Amount             *float64 `json:"amount,omitempty"`
+		ExpiryDate         *string  `json:"expiryDate,omitempty"`
+		SNCode             *string  `json:"snCode,omitempty"`
+		LinkedContractCode *string  `json:"linkedContractCode,omitempty"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		response.BadRequest(c, "请检查续费信息")
@@ -425,11 +447,18 @@ func (s service) updateRenewal(c *gin.Context) {
 		return
 	}
 	if in.Progress != nil {
+		if *in.Progress == 100 {
+			response.BadRequest(c, "请通过确认续签完成赢单")
+			return
+		}
 		if *in.Progress < 0 || *in.Progress > 100 {
 			response.BadRequest(c, "进度应在 0 到 100 之间")
 			return
 		}
 		patch["progress"] = *in.Progress
+		if stage := map[int]string{30: "初谈摸底", 60: "方案报价", 85: "预算锁定"}[*in.Progress]; stage != "" {
+			patch["stage"] = stage
+		}
 	}
 	if in.RenewalChecks != nil {
 		if len(in.RenewalChecks) != 2 {
@@ -444,13 +473,38 @@ func (s service) updateRenewal(c *gin.Context) {
 	}
 	if in.Stage != nil {
 		stage := strings.TrimSpace(*in.Stage)
+		switch stage {
+		case "已签约", "已续签", "续签成功", "签约", "成交", "已成交", "已续费":
+			response.BadRequest(c, "请通过确认续签完成赢单")
+			return
+		}
 		if stage == "" {
 			response.BadRequest(c, "请填写续费阶段")
 			return
 		}
 		patch["stage"] = stage
 	}
+	if in.ExpiryDate != nil {
+		if _, err := time.Parse(time.DateOnly, *in.ExpiryDate); err != nil {
+			response.BadRequest(c, "到期日期无效")
+			return
+		}
+		patch["service_end"] = *in.ExpiryDate
+	}
+	if in.SNCode != nil {
+		patch["sn_code"] = strings.TrimSpace(*in.SNCode)
+	}
+	if in.LinkedContractCode != nil {
+		patch["orig_contract_no"] = strings.TrimSpace(*in.LinkedContractCode)
+	}
+	if in.Amount != nil {
+		in.EstimatedAmount = in.Amount
+	}
 	if in.EstimatedAmount != nil {
+		if !s.showAmount(c) {
+			response.Forbidden(c, "无权修改续费金额")
+			return
+		}
 		if *in.EstimatedAmount < 0 || *in.EstimatedAmount >= 1e16 {
 			response.BadRequest(c, "请检查续费金额")
 			return
@@ -464,11 +518,23 @@ func (s service) updateRenewal(c *gin.Context) {
 	id := c.Param("id")
 	now := time.Now()
 	patch["updated_at"] = now
-	result := s.scoped(s.db(c), shared.CurrentUser(c), "op_renewal_projects").Where("id=?", id).Updates(patch)
+	q := s.scoped(s.db(c), shared.CurrentUser(c), "op_renewal_projects").Where("id=?", id)
+	if len(patch) != 2 || in.Extra == nil {
+		q = q.Where("stage <> ?", "已签约")
+	}
+	result := q.Updates(patch)
 	if failed(c, result.Error) {
 		return
 	}
 	if result.RowsAffected == 0 {
+		var count int64
+		if err := s.scoped(s.db(c), shared.CurrentUser(c), "op_renewal_projects").Where("id=? AND stage='已签约'", id).Count(&count).Error; failed(c, err) {
+			return
+		}
+		if count > 0 {
+			response.Fail(c, http.StatusConflict, 40902, "已签约的续费项目仅能更新备注")
+			return
+		}
 		response.NotFound(c, "未找到续费项目")
 		return
 	}
@@ -507,19 +573,20 @@ func (s service) vendorMatrix(c *gin.Context) {
 		if v.PipelineAmountWan != nil {
 			pipeline += *v.PipelineAmountWan
 		}
+		for name := range v.Customers {
+			customers[name] = true
+		}
 		var list []brandDetail
 		if failed(c, json.Unmarshal([]byte(v.Details), &list)) {
 			return
 		}
 		for _, d := range list {
 			kind := d.SourceType
-			if kind == "asset" {
-				customers[d.CustomerID] = true
-			}
+
 			if brand != "" && brand != v.Brand {
 				continue
 			}
-			if keyword != "" && !strings.Contains(strings.ToLower(d.Customer+" "+d.Title+" "+d.Code), keyword) {
+			if keyword != "" && !strings.Contains(strings.ToLower(d.Customer+" "+d.Title+" "+d.Code+" "+d.SNCode+" "+d.ContractCode+" "+d.Owner), keyword) {
 				continue
 			}
 			counts["all"]++
@@ -590,7 +657,7 @@ func (s service) customerOps(c *gin.Context) {
 		}
 		if legacy {
 			items = append(items, gin.H{"id": row.ID, "code": row.OperationNo, "title": row.Title, "customer": row.CustomerName,
-				"brand": row.VendorBrand, "status": row.Stage, "owner": row.OwnerName, "amount": row.EstimatedAmount, "date": row.CreatedAt.Format(time.DateOnly)})
+				"extra": row.Note, "progress": row.Progress, "brand": row.VendorBrand, "status": row.Stage, "owner": row.OwnerName, "amount": row.EstimatedAmount, "date": row.CreatedAt.Format(time.DateOnly)})
 		}
 	}
 	if legacy {
@@ -602,12 +669,25 @@ func (s service) customerOps(c *gin.Context) {
 
 func (s service) createOp(c *gin.Context) {
 	var in struct {
-		CustomerID      string  `json:"customerId"`
-		Title           string  `json:"title"`
-		VendorBrand     string  `json:"vendorBrand"`
-		EstimatedAmount float64 `json:"estimatedAmount"`
+		CustomerID      string   `json:"customerId"`
+		Title           string   `json:"title"`
+		VendorBrand     string   `json:"vendorBrand"`
+		EstimatedAmount float64  `json:"estimatedAmount"`
+		Amount          *float64 `json:"amount"`
+		Brand           string   `json:"brand"`
+		Note            string   `json:"note"`
 	}
-	if c.ShouldBindJSON(&in) != nil || in.CustomerID == "" || strings.TrimSpace(in.Title) == "" || in.EstimatedAmount < 0 || in.EstimatedAmount >= 1e16 {
+	if c.ShouldBindJSON(&in) != nil {
+		response.BadRequest(c, "请检查经营机会")
+		return
+	}
+	if in.Amount != nil {
+		in.EstimatedAmount = *in.Amount
+	}
+	if in.VendorBrand == "" {
+		in.VendorBrand = in.Brand
+	}
+	if in.CustomerID == "" || strings.TrimSpace(in.Title) == "" || in.EstimatedAmount < 0 || in.EstimatedAmount >= 1e16 {
 		response.BadRequest(c, "请检查客户、机会名称和金额")
 		return
 	}
@@ -617,6 +697,7 @@ func (s service) createOp(c *gin.Context) {
 		return
 	}
 	op := newCustomerOp(u, in.CustomerID, customer.Name, in.VendorBrand, strings.TrimSpace(in.Title), &in.EstimatedAmount)
+	op.Note = strings.TrimSpace(in.Note)
 	if failed(c, db.Table("op_customer_operations").Create(&op).Error) {
 		return
 	}
@@ -629,10 +710,17 @@ func (s service) createOp(c *gin.Context) {
 
 func (s service) updateOp(c *gin.Context) {
 	var in struct {
-		ID    string `json:"id"`
-		Stage string `json:"stage"`
+		ID              string   `json:"id"`
+		Stage           string   `json:"stage"`
+		Note            *string  `json:"note"`
+		Progress        *int     `json:"progress"`
+		Title           *string  `json:"title"`
+		VendorBrand     *string  `json:"vendorBrand"`
+		Brand           *string  `json:"brand"`
+		Amount          *float64 `json:"amount"`
+		EstimatedAmount *float64 `json:"estimatedAmount"`
 	}
-	if c.ShouldBindJSON(&in) != nil || in.Stage == "" {
+	if c.ShouldBindJSON(&in) != nil || (strings.HasSuffix(c.FullPath(), "/stage") && in.Stage == "") {
 		response.BadRequest(c, "请选择经营阶段")
 		return
 	}
@@ -649,12 +737,61 @@ func (s service) updateOp(c *gin.Context) {
 	if failed(c, q.Session(&gorm.Session{}).Select("stage").Take(&op).Error) {
 		return
 	}
-	if !validTransition(op.Stage, in.Stage) {
+	patch := map[string]any{}
+	if in.Stage != "" && !validTransition(op.Stage, in.Stage) {
 		response.BadRequest(c, "当前机会无法转入该阶段")
 		return
 	}
+	if in.Stage != "" {
+		patch["stage"] = in.Stage
+		patch["progress"] = nil
+	} else {
+		in.Stage = op.Stage
+	}
+	if in.Progress != nil {
+		if *in.Progress < 0 || *in.Progress > 100 || (in.Stage == "机会成交" && *in.Progress != 100) || (in.Stage == "机会关闭" && *in.Progress != 0) || (*in.Progress == 100 && in.Stage != "机会成交") {
+			response.BadRequest(c, "请核对经营阶段与进度")
+			return
+		}
+		patch["progress"] = *in.Progress
+	}
+	if in.Note != nil {
+		patch["note"] = strings.TrimSpace(*in.Note)
+	}
+	if in.Title != nil {
+		if strings.TrimSpace(*in.Title) == "" {
+			response.BadRequest(c, "请填写机会名称")
+			return
+		}
+		patch["title"] = strings.TrimSpace(*in.Title)
+	}
+	if in.VendorBrand == nil {
+		in.VendorBrand = in.Brand
+	}
+	if in.VendorBrand != nil {
+		patch["vendor_brand"] = NormalizeVendorBrand(*in.VendorBrand)
+	}
+	if in.Amount == nil {
+		in.Amount = in.EstimatedAmount
+	}
+	if in.Amount != nil {
+		if !s.showAmount(c) {
+			response.Forbidden(c, "无权修改金额")
+			return
+		}
+		if *in.Amount < 0 || *in.Amount >= 1e16 {
+			response.BadRequest(c, "请检查金额")
+			return
+		}
+		patch["estimated_amount"] = *in.Amount
+	}
+	if len(patch) == 0 {
+		response.BadRequest(c, "请选择要更新的内容")
+		return
+	}
 	now := time.Now()
-	result := q.Where("stage=?", op.Stage).Updates(map[string]any{"stage": in.Stage, "updated_at": now})
+	patch["updated_at"] = now
+	result := q.Where("stage=?", op.Stage).Updates(patch)
 	if failed(c, result.Error) {
 		return
 	}
@@ -662,6 +799,6 @@ func (s service) updateOp(c *gin.Context) {
 		response.Fail(c, http.StatusConflict, 40902, "阶段已变更，请刷新")
 		return
 	}
-	s.audit(c, "customer.stage", in.ID, gin.H{"from": op.Stage, "to": in.Stage})
+	s.audit(c, "customer.update", in.ID, gin.H{"from": op.Stage, "changes": patch})
 	response.OK(c, gin.H{"id": in.ID, "stage": in.Stage, "updatedAt": now})
 }
