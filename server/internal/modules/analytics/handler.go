@@ -131,6 +131,64 @@ func (m module) quarters(c *gin.Context) {
 	response.OK(c, r)
 }
 
+func (m module) invalidateReports(c *gin.Context) {
+	if m.deps.Redis != nil && m.deps.Cfg != nil {
+		m.deps.Redis.Incr(c.Request.Context(), m.deps.RedisKey("bi_cache:revision"))
+	}
+}
+
+func (m module) deleteSales(c *gin.Context) {
+	db := m.db(c)
+	// Product allocations are owned by this annual target (ON DELETE CASCADE).
+	res := db.Exec("DELETE FROM tgt_sales_targets WHERE id=? AND owner_id IN (?)", c.Param("id"), m.people(db, shared.CurrentUser(c)).Select("u.id"))
+	if res.Error != nil {
+		fail(c, res.Error)
+		return
+	}
+	if res.RowsAffected == 0 {
+		fail(c, gorm.ErrRecordNotFound)
+		return
+	}
+	m.invalidateReports(c)
+	response.OK(c, gin.H{"id": c.Param("id")})
+}
+
+func (m module) deleteKA(c *gin.Context) {
+	id := c.Param("id")
+	var p period
+	if c.ShouldBindQuery(&p) != nil || p.Year == 0 {
+		response.BadRequest(c, "请指定要删除的目标年度")
+		return
+	}
+	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		var client struct {
+			ID           string
+			AnnualTarget float64
+		}
+		if err := tx.Table("crm_customers").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id,annual_target").Where("id=? AND owner_id IN (?)", id, m.people(tx, shared.CurrentUser(c)).Select("u.id")).Take(&client).Error; err != nil {
+			return err
+		}
+		res := tx.Exec("DELETE FROM tgt_ka_client_targets WHERE year=? AND customer_id=?", p.Year, id)
+		if res.Error != nil {
+			return res.Error
+		}
+		if p.Year == defaultYear(0) && client.AnnualTarget != 0 {
+			return tx.Table("crm_customers").Where("id=?", id).Update("annual_target", 0).Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	m.invalidateReports(c)
+	response.OK(c, gin.H{"customerId": id, "year": p.Year})
+}
+
 func (m module) putSales(c *gin.Context) {
 	var t salesTarget
 	if c.ShouldBindJSON(&t) != nil || (t.OwnerID == "" && strings.TrimSpace(t.Owner) == "") || t.ProductTargetWan < 0 || t.RenewTargetWan < 0 || t.StrategicTargetWan < 0 {
@@ -170,9 +228,13 @@ func (m module) putSales(c *gin.Context) {
 		}
 		owner := owners[0]
 		t.OwnerID, t.Owner, t.Dept = owner.ID, owner.Name, owner.DeptName
-		if err := tx.Raw(`INSERT INTO tgt_sales_targets(id,year,owner_id,product_target_wan,renew_target_wan,strategic_target_wan)
-   VALUES(?,?,?,?,?,?) ON CONFLICT(year,owner_id) DO UPDATE SET product_target_wan=excluded.product_target_wan,
-   renew_target_wan=excluded.renew_target_wan,strategic_target_wan=excluded.strategic_target_wan RETURNING id`,
+		sql := `INSERT INTO tgt_sales_targets(id,year,owner_id,product_target_wan,renew_target_wan,strategic_target_wan)
+   VALUES(?,?,?,?,?,?)`
+		if c.Request.Method == "PUT" {
+			sql += ` ON CONFLICT(year,owner_id) DO UPDATE SET product_target_wan=excluded.product_target_wan,
+   renew_target_wan=excluded.renew_target_wan,strategic_target_wan=excluded.strategic_target_wan`
+		}
+		if err := tx.Raw(sql+" RETURNING id",
 			uuid.NewString(), t.Year, t.OwnerID, t.ProductTargetWan, t.RenewTargetWan, t.StrategicTargetWan).Row().Scan(&t.ID); err != nil {
 			return err
 		}
@@ -191,9 +253,7 @@ func (m module) putSales(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	if m.deps.Redis != nil && m.deps.Cfg != nil {
-		m.deps.Redis.Incr(c.Request.Context(), m.deps.RedisKey("bi_cache:revision"))
-	}
+	m.invalidateReports(c)
 	response.OK(c, t)
 }
 
@@ -288,9 +348,7 @@ func (m module) putKA(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	if m.deps.Redis != nil && m.deps.Cfg != nil {
-		m.deps.Redis.Incr(c.Request.Context(), m.deps.RedisKey("bi_cache:revision"))
-	}
+	m.invalidateReports(c)
 	response.OK(c, in)
 }
 

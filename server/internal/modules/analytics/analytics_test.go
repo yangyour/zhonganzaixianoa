@@ -565,3 +565,52 @@ func TestAdminKPIAndReportContracts(t *testing.T) {
 	}
 	get("/analytics/command-screen?year=2026")
 }
+
+func TestScopedTargetDeletionAndBrandFilters(t *testing.T) {
+	db := postgresDB(t)
+	deps := &shared.Deps{DB: db, Features: switches{}}
+	r := router(deps, &shared.AuthUser{ID: "admin", IsAdmin: true})
+	self := router(deps, &shared.AuthUser{ID: "user:wanghy"})
+	get := func(path string) []byte { return request(t, r, "GET", path, "", 200) }
+	const payload = `{"year":2094,"ownerId":"user:wanghy","productTargetWan":100,"brandTargets":[{"brand":"华为","targetWan":10},{"brand":"深信服","targetWan":30},{"brand":"华三","targetWan":60}]}`
+	sale := decode[salesTarget](t, request(t, r, "POST", "/targets/sales", payload, 200))
+	if sale.ID == "" {
+		t.Fatal("missing ID")
+	}
+	request(t, r, "POST", "/targets/sales", payload, 400)
+	for _, suffix := range []string{"brand=深信服&brand=华为", "brands=华为,深信服,华为"} {
+		m := decode[struct {
+			Total  node
+			Brands []string
+		}](t, get("/analytics/bi-matrix?year=2094&"+suffix))
+		if len(m.Brands) != 2 || m.Total.Total.TargetWan != 40 {
+			t.Fatalf("multi brand total: %v %v", m.Brands, m.Total.Total)
+		}
+	}
+	path := "/targets/sales/" + sale.ID
+	request(t, self, "DELETE", path, "", 403)
+	request(t, r, "DELETE", path, "", 200)
+	request(t, r, "DELETE", path, "", 404)
+	var n int64
+	if err := db.Table("tgt_sales_product_lines").Where("target_id=?", sale.ID).Count(&n).Error; err != nil || n != 0 {
+		t.Fatal("allocations remain", err, n)
+	}
+	const ka = "/targets/ka-clients/crm:002082"
+	request(t, r, "PUT", ka, `{"annualTargetWan":45,"quarterTargetWan":10}`, 200)
+	request(t, r, "PUT", ka, `{"year":1998,"annualTargetWan":72}`, 200)
+	request(t, r, "DELETE", ka, "", 400)
+	request(t, self, "DELETE", ka+"?year=1998", "", 403)
+	request(t, r, "DELETE", ka+"?year=1998", "", 200)
+	check := func(expected int64) {
+		t.Helper()
+		var target int64
+		if err := db.Table("crm_customers").Select("annual_target::bigint").Where("id=?", "crm:002082").Row().Scan(&target); err != nil || target != expected {
+			t.Fatal(err, target)
+		}
+	}
+	check(450000)
+	url := fmt.Sprintf("%s?year=%d", ka, defaultYear(0))
+	request(t, r, "DELETE", url, "", 200)
+	check(0)
+	request(t, r, "DELETE", url, "", 404)
+}

@@ -508,7 +508,7 @@ func (m module) queryCustomerOp(c *gin.Context, b report) (*customerOpSummary, e
    sum(total_amount)/10000 contract_wan,
    coalesce(sum(total_amount) FILTER (WHERE contract_no LIKE 'XSHT-XF-%' OR title LIKE '%续%'),0)/10000 renew_wan
    FROM com_sales_contracts,cfg
-   WHERE ` + signed + contractFilter(c.Query("contractType")) + ` AND owner_id IN (SELECT id FROM people) AND (filter_brand='' OR brand=filter_brand) AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi
+   WHERE ` + signed + contractFilter(c.Query("contractType")) + ` AND owner_id IN (SELECT id FROM people) AND (filter_brand='' OR brand=ANY(string_to_array(filter_brand,','))) AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi
    GROUP BY customer_id`
 	}
 	projects := `SELECT ''::text customer_id,0::int project_count WHERE false`
@@ -553,9 +553,22 @@ func (m module) matrix(c *gin.Context) {
 		response.BadRequest(c, "合同类型无效")
 		return
 	}
-	if b.Brand == "全部品牌" {
-		b.Brand = ""
+	// Accept repeated query parameters and comma-separated filters with a single cache identity.
+	names := map[string]bool{}
+	for _, raw := range append(c.QueryArray("brand"), c.QueryArray("brands")...) {
+		for _, v := range strings.Split(raw, ",") {
+			v = strings.TrimSpace(v)
+			if v != "" && v != "全部品牌" {
+				names[v] = true
+			}
+		}
 	}
+	brands := make([]string, 0, len(names))
+	for v := range names {
+		brands = append(brands, v)
+	}
+	sort.Strings(brands)
+	b.Brand = strings.Join(brands, ",")
 	cacheName := "matrix:" + mode + ":" + contractType
 	key, hit := m.cached(c, b, cacheName)
 	if hit {
@@ -592,7 +605,7 @@ func (m module) matrix(c *gin.Context) {
  t AS (` + targets + `),s AS (` + contracts + `),
  f AS (SELECT owner_id,brand,sum(target) target,sum(amount) amount FROM (
  SELECT owner_id,brand,target,0 amount FROM t UNION ALL SELECT owner_id,brand,0,amount FROM s
- ) x WHERE (?='' OR brand=?) GROUP BY owner_id,brand)
+ ) x WHERE (?='' OR brand=ANY(string_to_array(?,','))) GROUP BY owner_id,brand)
  SELECT coalesce(parent.id,u.dept_id) dept_id,coalesce(parent.name,nullif(u.dept_name,''),'未分部门') dept,
  CASE WHEN parent.id IS NULL THEN u.manager_id ELSE d.id END team_id,
  CASE WHEN parent.id IS NULL THEN coalesce(leader.name||'组','未分组') ELSE d.name END team,
