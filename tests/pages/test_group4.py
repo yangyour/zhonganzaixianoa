@@ -277,3 +277,178 @@ def test_group4_pmp(page, login, base_url, delivery):
     assert current["review"]["timeliness"] == 1
     expect(drawer.get_by_role("checkbox", disabled=False)).to_have_count(0)
     evidence(page, "m11-complete-" + order["orderType"])
+
+
+SERVICE = "consign/serviceManagement"
+
+
+def service_tab(page, label):
+    page.get_by_role("button", name=re.compile("^" + label)).first.click()
+
+
+@pytest.mark.parametrize("inspection", [False, True])
+def test_group4_ticket(page, login, base_url, inspection):
+    login(page, "admin")
+    api = "service-tickets/" + ("inspections" if inspection else "400")
+    create = "新建巡检" if inspection else "新建工单"
+    title = create + uuid4().hex[:10]
+    sn = "G4-" + uuid4().hex[:12]
+    visit(page, base_url, SERVICE, api)
+    if inspection:
+        service_tab(page, "客户巡检")
+    button(page, create).click()
+    dialog = page.get_by_role("dialog")
+    field = dialog.get_by_placeholder(re.compile("例如.*巡检" if inspection else "例如.*丢包"))
+    field.fill(title)
+    button(dialog, "取消").click()
+    expect(dialog).to_be_hidden()
+    button(page, create).click()
+    expect(field).to_have_value("")
+    choose(dialog.locator("select").first)
+    field.fill(title)
+    if inspection:
+        dialog.get_by_placeholder("选填关联核心设备 SN").fill(sn)
+    else:
+        dialog.get_by_placeholder(re.compile("^补充报错")).fill(sn)
+    item = submit_once(page, dialog, "创建巡检单" if inspection else "创建工单", api)
+    assert item["customerId"]
+    if inspection:
+        assert item["snCode"] == sn and item["brand"]
+    else:
+        assert sn in item["description"]
+
+    def reopen():
+        rows = visit(page, base_url, SERVICE, api)
+        if inspection:
+            service_tab(page, "客户巡检")
+        records = [r for r in rows if r["title"] == title]
+        assert len(records) == 1 and records[0]["id"] == item["id"]
+        page.locator("tbody tr").filter(has_text=title).click()
+        expect(dialog).to_be_visible()
+        return records[0]
+
+    before = reopen()
+    assert before["status"] == ("待巡检" if inspection else "待受理")
+    page.context.set_offline(True)
+    try:
+        button(dialog, "推进至「执行」").click()
+        expect(page.get_by_text("未能推进，请刷新核对")).to_be_visible()
+        expect(button(dialog, "推进至「执行」")).to_be_enabled()
+    finally:
+        page.context.set_offline(False)
+    steps = [("执行", "巡检中"), ("完成", "已完成")] if inspection else [
+        ("执行", "处理中"), ("复核", "待客户确认"), ("完成", "已关闭")]
+    if inspection:
+        stale = page.context.new_page()
+        visit(stale, base_url, SERVICE, api)
+        service_tab(stale, "客户巡检")
+        stale.locator("tbody tr").filter(has_text=title).click()
+        expect(button(stale, "推进至「执行」")).to_be_visible()
+    writes = []
+    page.on("request", lambda r: writes.append(r.url) if r.method == "PUT" and item["id"] in r.url else None)
+    for stage, status in steps:
+        with page.expect_response(lambda r: r.url.endswith(item["id"]) and r.request.method == "PUT") as event:
+            button(dialog, f"推进至「{stage}」").dblclick()
+        assert data(event.value)["status"] == status
+    assert len(writes) == len(steps)
+    if inspection:
+        try:
+            button(stale, "推进至「执行」").click()
+            expect(stale.get_by_text("未能推进，请刷新核对")).to_be_visible()
+        finally:
+            stale.close()
+    after = reopen()
+    assert after["status"] == steps[-1][1]
+    if inspection:
+        assert after["snCode"] == sn and after["report"] == item["report"]
+    expect(dialog.get_by_text("已闭环归档")).to_be_visible()
+    evidence(page, "m12-inspection" if inspection else "m12-ticket")
+
+
+def test_group4_msp_pending(page, login, base_url):
+    login(page, "admin")
+    visit(page, base_url, SERVICE, "service-tickets/msp")
+    service_tab(page, "MSP 托管")
+    button(page, "派发 MSP").click()
+    title = "托管联调" + uuid4().hex[:10]
+    dialog = page.get_by_role("dialog")
+    choose(dialog.locator("select").first)
+    dialog.get_by_placeholder(re.compile("例如.*重保")).fill(title)
+    ticket = submit_once(page, dialog, "确认派发", "service-tickets/msp/dispatch")
+    assert not ticket["externalTicketId"] and ticket["status"] == "待派发"
+    expect(page.get_by_text("MSP 平台已连接")).to_have_count(0)
+    row = page.locator("tbody tr").filter(has_text=title)
+    expect(row.get_by_text("待派发")).to_be_visible()
+    rows = visit(page, base_url, SERVICE, "service-tickets/msp")
+    assert len([r for r in rows if r["title"] == title]) == 1
+    service_tab(page, "MSP 托管")
+    expect(row.get_by_text("待派发")).to_be_visible()
+    service_tab(page, "处理中")
+    expect(row).to_have_count(0)
+    service_tab(page, "待派发")
+    expect(row).to_be_visible()
+    evidence(page, "m12-msp")
+
+
+def test_group4_warranty(page, login, base_url):
+    login(page, "admin")
+    visit(page, base_url, SERVICE, "service-tickets/400")
+    button(page, "SN 反查").click()
+    dialog = page.get_by_role("dialog", name="SN 码反查建单")
+    search = dialog.get_by_placeholder(re.compile("^输入设备序列号"))
+    for query in ["GW-SL-01", uuid4().hex, "IPG-V4-25087"]:
+        search.fill(query)
+        with page.expect_response(lambda r: "assets/sn-lookup?" in r.url) as event:
+            button(dialog, "实时反查").click()
+        if len(query) == 32:
+            assert event.value.status == 404
+            expect(button(dialog, "确认创建 400 工单")).to_have_count(0)
+            continue
+        asset = data(event.value)
+        if query.startswith("GW"):
+            expect(button(dialog, "确认创建 400 工单")).to_be_enabled()
+        else:
+            assert asset["warrantyStatus"] == "expired"
+            expect(dialog.get_by_text(re.compile("该设备维保已到期"))).to_be_visible()
+            evidence(page, "m12-expired")
+            dialog.get_by_label("工单标题").fill("过保紧急受理" + uuid4().hex[:10])
+            item = submit_once(page, dialog, "紧急受理并建单", "service-tickets/400")
+            assert item["snCode"] == query and item["customerId"] == asset["customerId"]
+
+
+def test_group4_ocr_unavailable(page, login, base_url):
+    login(page, "admin")
+    visit(page, base_url, SERVICE, "service-tickets/wecom/bindings")
+    group = "隔离故障群" + uuid4().hex[:10]
+    page.get_by_role("button", name=re.compile("^群绑定")).click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_placeholder(re.compile("^如.*支持群")).fill(group)
+    choose(dialog.locator("select").first)
+    expect(button(dialog, "保存新绑定")).to_be_disabled()
+    dialog.get_by_label("企微群标识").fill("isolated-" + uuid4().hex)
+    with page.expect_response(lambda r: r.url.endswith("/wecom/bindings") and r.request.method == "POST") as saved:
+        button(dialog, "保存新绑定").click()
+    binding = data(saved.value)
+    assert binding["active"] and binding["groupName"] == group
+    button(dialog, "关闭").click()
+    expect(dialog).to_be_hidden()
+    rows = visit(page, base_url, SERVICE, "service-tickets/wecom/bindings")
+    assert any(r["id"] == binding["id"] for r in rows)
+    button(page, "截图建单").click()
+    expect(button(dialog, "确认创建 400 工单")).to_be_disabled()
+    dialog.get_by_label("来源企微群").select_option(label=group)
+    image = dialog.get_by_text("故障点摘要 *", exact=True).screenshot()
+    with page.expect_response(lambda r: r.url.endswith("/wecom/parse-screenshot")) as event:
+        dialog.locator('input[type="file"]').set_input_files({
+            "name": "isolated.png", "mimeType": "image/png", "buffer": image,
+        })
+    assert event.value.status == 503
+    expect(dialog.get_by_text("截图未识别")).to_be_visible()
+    expect(dialog.get_by_text(re.compile("置信度"))).to_have_count(0)
+    expect(button(dialog, "确认创建 400 工单")).to_be_disabled()
+    evidence(page, "m12-ocr-offline")
+    button(dialog, "取消").click()
+    expect(dialog).to_be_hidden()
+    button(page, "截图建单").click()
+    expect(dialog.get_by_label("来源企微群")).to_have_value("")
+    expect(dialog.get_by_text("isolated.png")).to_have_count(0)

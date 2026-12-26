@@ -6,7 +6,7 @@ import type {
   ApiMeta,
   CustomerAssetItem,
   HubRow,
-  MspSyncedTicket,
+  MspSyncedTicket as StoredMspTicket,
   WecomGroupBinding,
   WecomReplyItem,
 } from '@/types/oa';
@@ -17,6 +17,9 @@ import { getNowMinuteStr, getTodayStr } from '@/utils/date';
  * 与 Go 后端 server/internal/modules/serviceticket/routes.go 契约 100% 对齐
  * ========================================================================== */
 
+export type MspSyncedTicket = Omit<StoredMspTicket, 'status'> & {
+  status: StoredMspTicket['status'] | '待派发';
+};
 export type ApiDataSource = 'remote' | 'mock' | 'fallback';
 
 export interface ApiCallResult<T> {
@@ -221,6 +224,7 @@ interface BackendMspTicketDto {
 }
 
 interface BackendReplyDto {
+  pushStatus?: string;
   id: string;
   sender?: string;
   text?: string;
@@ -486,15 +490,7 @@ function buildQuery(params: Record<string, string | number | boolean | undefined
   return qs ? `?${qs}` : '';
 }
 
-function isAbortError(err: unknown): boolean {
-  return err instanceof DOMException && err.name === 'AbortError';
-}
-
-function getErrMessage(err: unknown): string {
-  return err instanceof Error ? err.message : '服务暂不可用，已切换本地数据';
-}
-
-function makeIdempotencyKey(prefix: string): string {
+export function makeIdempotencyKey(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
@@ -508,6 +504,7 @@ function makeStableChatId(groupName: string, provided?: string, bindingId?: stri
   if (provided?.trim()) return provided.trim();
   const stored = resolveStoredWecomChatId(groupName, bindingId);
   if (stored) return stored;
+  if (API_MODE === 'remote') throw new Error('请填写企微群标识');
   const sample = WECOM_SCREENSHOT_SAMPLES.find((s) => s.groupName === groupName);
   if (sample) return sample.chatId;
   let hash = 0;
@@ -616,7 +613,7 @@ function mapBackendTicketToHubRow(dto: BackendTicketDto): HubRow {
     code: dto.ticketNo || dto.code || dto.id,
     title: dto.title,
     customer: dto.customerName || dto.customer || '-',
-    owner: dto.assigneeName || dto.owner || '何志伟',
+    owner: dto.assigneeName || dto.owner || '未分配',
     status: mapped.status,
     subGroup: '400工单问题',
     brand: dto.vendorBrand || dto.brand || undefined,
@@ -627,7 +624,7 @@ function mapBackendTicketToHubRow(dto: BackendTicketDto): HubRow {
     wecomGroupName: dto.wecomGroupName || (dto.wecomChatId ? `企微群 (${dto.wecomChatId})` : undefined),
     wecomChannelName: dto.channelName || undefined,
     wecomIssuePoint: ocr?.fault || undefined,
-    wecomScreenshotNote: noteParts.length > 0 ? noteParts.join(' / ') : undefined,
+    wecomScreenshotNote: [ocr?.source, ...noteParts].filter(Boolean).join(' / ') || undefined,
     wecomReplies: Array.isArray(dto.wecomReplies)
       ? dto.wecomReplies.map((rep) => mapBackendReply(rep, rep.sender || '工程师', rep.text || ''))
       : undefined,
@@ -640,9 +637,9 @@ function mapBackendBinding(dto: BackendBindingDto): WecomGroupBinding {
   return {
     id: dto.id,
     groupName: dto.groupName,
-    channelName: dto.channelName || '企微群-标准通道',
+    channelName: dto.channelName || '',
     customerName: dto.customerName,
-    productLine: dto.productLine || dto.channelName || '安全维保',
+    productLine: dto.productLine || '',
     autoCreate: dto.autoCreate ?? dto.active ?? true,
   };
 }
@@ -654,7 +651,7 @@ function mapBackendInspectionToHubRow(dto: BackendInspectionDto): HubRow {
     code: dto.code || `XJ-${(dto.scheduledDate || getTodayStr()).slice(0, 7).replace('-', '')}-${dto.id.slice(0, 4).toUpperCase()}`,
     title: dto.title,
     customer: dto.customerName || dto.customer || '-',
-    owner: dto.engineerName || dto.owner || '何志伟',
+    owner: dto.engineerName || dto.owner || '未分配',
     status: mapped.status,
     subGroup: '客户巡检',
     brand: dto.brand || inferVendorBrandFromText(dto.title),
@@ -685,7 +682,9 @@ function mapBackendMspTicket(dto: BackendMspTicketDto): MspSyncedTicket {
     : '常规';
 
   const status: MspSyncedTicket['status'] =
-    dto.status === '已闭环' || dto.status === '已完成' || dto.status === '已关闭'
+    dto.status === '待派发' || (!dto.externalTicketId && !dto.mspTicketNo)
+      ? '待派发'
+      : dto.status === '已闭环' || dto.status === '已完成' || dto.status === '已关闭'
       ? '已闭环'
       : dto.status === '待响应' || dto.status === '待受理'
       ? '待响应'
@@ -693,14 +692,14 @@ function mapBackendMspTicket(dto: BackendMspTicketDto): MspSyncedTicket {
 
   return {
     id: dto.id,
-    mspTicketNo: dto.mspTicketNo || dto.externalTicketId || dto.id,
+    mspTicketNo: dto.mspTicketNo || dto.externalTicketId || '',
     customerName: dto.customerName,
     customerCode: dto.customerCode || dto.customerId || 'MSP',
     title: dto.title,
     category,
     severity,
     status,
-    engineer: dto.engineerName || dto.engineer || '何志伟',
+    engineer: dto.engineerName || dto.engineer || '未分配',
     workHours: Number(dto.workHours || 0),
     createdAt:
       dto.createdAt ||
@@ -718,6 +717,7 @@ function mapBackendReply(dto: BackendReplyDto, fallbackSender: string, fallbackT
       (dto.createdAt ? dto.createdAt.replace('T', ' ').slice(0, 16) : getNowMinuteStr()),
     text: dto.text || fallbackText,
     side: dto.side || 'oa',
+    ...(dto.pushStatus ? { pushStatus: dto.pushStatus } : {}),
   };
 }
 
@@ -741,6 +741,7 @@ function writeLocalInspections(rows: HubRow[]): void {
 }
 
 export function getPushedRenewalSnSet(): Set<string> {
+  if (API_MODE === 'remote') return new Set();
   try {
     const raw = localStorage.getItem(LOCAL_PUSHED_RENEWAL_SNS_KEY);
     if (!raw) return new Set();
@@ -843,7 +844,7 @@ export function evaluateAssetWarranty(
   }
 
   const remainDays = Math.ceil((endMs - todayMs) / 86400000);
-  if (remainDays < 0 || asset.status === '已过保') {
+  if (remainDays < 0) {
     const daysExpired = Math.max(1, Math.abs(Math.min(0, remainDays)));
     return {
       status: '已过保',
@@ -858,9 +859,9 @@ export function evaluateAssetWarranty(
 
   if (remainDays === 0) {
     return {
-      status: '已过保',
-      isExpired: true,
-      isExpiringSoon: false,
+      status: '即将过保',
+      isExpired: false,
+      isExpiringSoon: true,
       remainDays: 0,
       daysExpired: 0,
       serviceEnd: asset.serviceEnd,
@@ -922,11 +923,10 @@ export function matchAssetBySnLocal(
   };
 }
 
-function parseHealthScoreFromExtra(row: HubRow): number {
+function parseHealthScoreFromExtra(row: HubRow): number | null {
   const match = (row.extra || '').match(/健康度\s*(\d{2,3})\s*分/);
   if (match) return Math.min(100, Math.max(0, Number(match[1])));
-  if (row.status === '完成') return 94;
-  return row.progress ? Math.min(100, Math.max(70, row.progress)) : 88;
+  return null;
 }
 
 function build400Metrics(rows: HubRow[]): Ticket400Metrics {
@@ -937,7 +937,7 @@ function build400Metrics(rows: HubRow[]): Ticket400Metrics {
     openCount: Math.max(0, rows.length - closedCount),
     closedCount,
     wecomCount,
-    avgResponseMinutes: rows.length > 0 ? 12 : 0,
+    avgResponseMinutes: 0,
   };
 }
 
@@ -945,10 +945,8 @@ function buildInspectionMetrics(rows: HubRow[]): InspectionMetrics {
   const completedCount = rows.filter((r) => r.status === '完成').length;
   const total = rows.length;
   const completionRate = total > 0 ? Math.round((completedCount / total) * 100) : 0;
-  const avgHealthScore =
-    total > 0
-      ? Math.round(rows.reduce((sum, r) => sum + parseHealthScoreFromExtra(r), 0) / total)
-      : 0;
+  const scores = rows.map(parseHealthScoreFromExtra).filter((value): value is number => value !== null);
+  const avgHealthScore = scores.length ? Math.round(scores.reduce((sum, value) => sum + value, 0) / scores.length) : 0;
   return {
     total,
     completedCount,
@@ -1024,29 +1022,24 @@ export async function list400Tickets(
     return { data: filterItems(fallbackRows), source: 'mock' };
   }
 
-  try {
-    const qs = buildQuery({
-      keyword: params.keyword,
-      status: params.status,
-      ticketSource: params.ticketSource,
-      brand: params.brand,
-      customer: params.customer,
-      page: params.page,
-      pageSize: params.pageSize,
-    });
-    const res = await request<BackendTicketDto[] | Ticket400ListResult>(
-      `${SERVICE_TICKET_ENDPOINTS.tickets400}${qs}`,
-      { method: 'GET', signal }
-    );
-    if (Array.isArray(res.data)) {
-      const mapped = res.data.map(mapBackendTicketToHubRow);
-      return { data: filterItems(mapped), source: 'remote' };
-    }
-    return { data: res.data, source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: filterItems(fallbackRows), source: 'fallback', fallbackReason: getErrMessage(err) };
+  const qs = buildQuery({
+    keyword: params.keyword,
+    status: params.status,
+    ticketSource: params.ticketSource,
+    brand: params.brand,
+    customer: params.customer,
+    page: params.page,
+    pageSize: params.pageSize,
+  });
+  const res = await request<BackendTicketDto[] | Ticket400ListResult>(
+    `${SERVICE_TICKET_ENDPOINTS.tickets400}${qs}`,
+    { method: 'GET', signal }
+  );
+  if (Array.isArray(res.data)) {
+    const mapped = res.data.map(mapBackendTicketToHubRow);
+    return { data: filterItems(mapped), source: 'remote' };
   }
+  return { data: res.data, source: 'remote' };
 }
 
 export async function create400Ticket(
@@ -1088,33 +1081,28 @@ export async function create400Ticket(
       return { data: localRow, source: 'mock' };
     }
 
-    try {
-      const backendSource =
-        payload.fromSnLookup && payload.snCode?.trim()
-          ? 'SN反查'
-          : payload.ticketSource === '400热线'
-          ? '400热线'
-          : '人工建单';
-      const res = await request<BackendTicketDto>(SERVICE_TICKET_ENDPOINTS.tickets400, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': key },
-        body: JSON.stringify({
-          customerId: payload.customerId,
-          customerName: customer,
-          vendorBrand: normalizedBrand,
-          snCode: payload.snCode?.trim() || '',
-          source: backendSource,
-          severity: payload.priority || '常规',
-          title,
-          description: localRow.extra,
-          assigneeName: localRow.owner,
-        }),
-      });
-      return { data: mapBackendTicketToHubRow(res.data), source: 'remote' };
-    } catch (err) {
-      if (isAbortError(err)) throw err;
-      return { data: localRow, source: 'fallback', fallbackReason: getErrMessage(err) };
-    }
+    const backendSource =
+      payload.fromSnLookup && payload.snCode?.trim()
+        ? 'SN反查'
+        : payload.ticketSource === '400热线'
+        ? '400热线'
+        : '人工建单';
+    const res = await request<BackendTicketDto>(SERVICE_TICKET_ENDPOINTS.tickets400, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({
+        customerId: payload.customerId,
+        customerName: customer,
+        vendorBrand: normalizedBrand,
+        snCode: payload.snCode?.trim() || '',
+        source: backendSource,
+        severity: payload.priority || '常规',
+        title,
+        description: localRow.extra,
+        assigneeName: localRow.owner,
+      }),
+    });
+    return { data: mapBackendTicketToHubRow(res.data), source: 'remote' };
   });
 }
 
@@ -1194,46 +1182,42 @@ export async function previewWecomScreenshotParse(
     return { data: buildLocal(), source: 'mock' };
   }
 
-  try {
-    const res = await request<BackendTicketDto>(SERVICE_TICKET_ENDPOINTS.wecomParseScreenshot, {
-      method: 'POST',
-      signal,
-      body: JSON.stringify({
-        chatId: payload.chatId || (payload.groupName ? makeStableChatId(payload.groupName) : ''),
-        text: payload.rawText || payload.fileName || '',
-        ocrText: payload.rawText || '',
-        imageBase64: stripDataUrlPrefix(payload.imageDataUrl),
-      }),
-    });
-    const t = res.data;
-    const assets = context.assets?.length ? context.assets : INITIAL_CUSTOMER_ASSETS;
-    const snCode = t.snCode || t.ocrExtractedJson?.snCode || '';
-    const matchedAsset = snCode
-      ? assets.find((a) => a.snCode.toLowerCase() === snCode.toLowerCase()) || null
-      : null;
+  const res = await request<BackendTicketDto>(SERVICE_TICKET_ENDPOINTS.wecomParseScreenshot, {
+    method: 'POST',
+    signal,
+    body: JSON.stringify({
+      chatId: payload.chatId || (payload.groupName ? makeStableChatId(payload.groupName) : ''),
+      text: payload.rawText || payload.fileName || '',
+      ocrText: payload.rawText || '',
+      imageBase64: stripDataUrlPrefix(payload.imageDataUrl),
+    }),
+  });
+  const t = res.data;
+  if (t?.ocrExtractedJson?.source !== '截图辅助识别') throw new Error('截图未识别');
+  const assets = context.assets ?? [];
+  const snCode = t.snCode || t.ocrExtractedJson?.snCode || '';
+  const matchedAsset = snCode
+    ? assets.find((a) => a.snCode.toLowerCase() === snCode.toLowerCase()) || null
+    : null;
 
-    return {
-      data: {
-        customerName: t.customerName || buildLocal().customerName,
-        channelName: t.channelName || buildLocal().channelName,
-        groupName: payload.groupName || buildLocal().groupName,
-        brand: t.vendorBrand || matchedAsset?.brand || inferVendorBrandFromText(t.title || ''),
-        snCode,
-        issuePoint: t.ocrExtractedJson?.fault || t.title || buildLocal().issuePoint,
-        note: [t.ocrExtractedJson?.model, t.ocrExtractedJson?.errorCode, snCode && `SN ${snCode}`]
-          .filter(Boolean)
-          .join(' / ') || buildLocal().note,
-        confidence: snCode ? 96 : 90,
-        assistedLabel: 'OCR 辅助识别（可手动核对修正）',
-        matchedAsset,
-        warranty: matchedAsset ? evaluateAssetWarranty(matchedAsset) : null,
-      },
-      source: 'remote',
-    };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: buildLocal(), source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  return {
+    data: {
+      customerName: t.customerName || '',
+      channelName: t.channelName || '',
+      groupName: payload.groupName || '',
+      brand: t.vendorBrand || matchedAsset?.brand || inferVendorBrandFromText(t.title || ''),
+      snCode,
+      issuePoint: t.ocrExtractedJson?.fault || t.title || '',
+      note: [t.ocrExtractedJson?.model, t.ocrExtractedJson?.errorCode, snCode && `SN ${snCode}`]
+        .filter(Boolean)
+        .join(' / '),
+      confidence: 0,
+      assistedLabel: 'OCR 辅助识别（可手动核对修正）',
+      matchedAsset,
+      warranty: matchedAsset ? evaluateAssetWarranty(matchedAsset) : null,
+    },
+    source: 'remote',
+  };
 }
 
 export async function parseWecomScreenshotAndCreate(
@@ -1248,7 +1232,7 @@ export async function parseWecomScreenshotAndCreate(
   const msgId = payload.msgId || payload.idempotencyKey || makeIdempotencyKey('wcmsg');
 
   return runIdempotent(`wecomCreate:${msgId}`, async () => {
-    const existed = processedWecomMsgMap.get(msgId);
+    const existed = API_MODE !== 'remote' && processedWecomMsgMap.get(msgId);
     if (existed) {
       return {
         data: { ticket: existed, deduplicated: true, msgId },
@@ -1301,48 +1285,39 @@ export async function parseWecomScreenshotAndCreate(
       };
     }
 
-    try {
-      const chatId = makeStableChatId(payload.groupName, payload.chatId);
-      const res = await request<BackendTicketDto>(SERVICE_TICKET_ENDPOINTS.tickets400, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': msgId },
-        body: JSON.stringify({
-          source: '企微群截图',
-          customerId: payload.customerId,
-          customerName,
-          channelName: payload.channelName,
-          vendorBrand: resolvedBrand,
-          snCode: payload.snCode?.trim() || '',
-          title: localTicket.title,
-          description: payload.note?.trim() || issuePoint,
-          assigneeName: localTicket.owner,
-          chatId,
-          msgId,
-          text: issuePoint,
-          ocrText: payload.note?.trim() || issuePoint,
-          imageBase64: stripDataUrlPrefix(payload.imageDataUrl),
-        }),
-      });
+    if (!payload.chatId || !payload.imageDataUrl) throw new Error('请先选择企微群并上传截图');
+    const chatId = payload.chatId;
+    const res = await request<BackendTicketDto>(SERVICE_TICKET_ENDPOINTS.tickets400, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': msgId },
+      body: JSON.stringify({
+        source: '企微群截图',
+        customerId: payload.customerId,
+        customerName,
+        channelName: payload.channelName,
+        vendorBrand: resolvedBrand,
+        snCode: payload.snCode?.trim() || '',
+        title: localTicket.title,
+        description: payload.note?.trim() || issuePoint,
+        assigneeName: localTicket.owner,
+        chatId,
+        msgId,
+        text: issuePoint,
+        ocrText: payload.note?.trim() || issuePoint,
+        imageBase64: stripDataUrlPrefix(payload.imageDataUrl),
+      }),
+    });
 
-      const mapped = {
-        ...mapBackendTicketToHubRow(res.data),
-        wecomGroupName: payload.groupName.trim() || undefined,
-        wecomImageDataUrl: payload.imageDataUrl,
-      };
-      processedWecomMsgMap.set(msgId, mapped);
-      return {
-        data: { ticket: mapped, deduplicated: false, msgId },
-        source: 'remote',
-      };
-    } catch (err) {
-      if (isAbortError(err)) throw err;
-      processedWecomMsgMap.set(msgId, localTicket);
-      return {
-        data: { ticket: localTicket, deduplicated: false, msgId },
-        source: 'fallback',
-        fallbackReason: getErrMessage(err),
-      };
-    }
+    const mapped = {
+      ...mapBackendTicketToHubRow(res.data),
+      wecomGroupName: res.data.wecomChatId ? payload.groupName.trim() : undefined,
+      wecomImageDataUrl: payload.imageDataUrl,
+    };
+
+    return {
+      data: { ticket: mapped, deduplicated: false, msgId },
+      source: 'remote',
+    };
   });
 }
 
@@ -1370,20 +1345,16 @@ export async function replyTicketToWecom(
       return { data: localReply, source: 'mock' };
     }
 
-    try {
-      const res = await request<BackendReplyDto>(
-        SERVICE_TICKET_ENDPOINTS.ticketWecomReply(ticketId),
-        {
-          method: 'POST',
-          headers: { 'Idempotency-Key': key },
-          body: JSON.stringify({ text }),
-        }
-      );
-      return { data: mapBackendReply(res.data, sender, text), source: 'remote' };
-    } catch (err) {
-      if (isAbortError(err)) throw err;
-      return { data: localReply, source: 'fallback', fallbackReason: getErrMessage(err) };
-    }
+    const res = await request<BackendReplyDto>(
+      SERVICE_TICKET_ENDPOINTS.ticketWecomReply(ticketId),
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({ text }),
+      }
+    );
+    if (!res.data?.id || !['已回推', '已入队', '待投递'].includes(res.data.pushStatus || '')) throw new Error('未确认回复状态');
+    return { data: mapBackendReply(res.data, sender, text), source: 'remote' };
   });
 }
 
@@ -1413,24 +1384,15 @@ export async function listWecomBindings(
     return { data: filterItems(fallbackBindings), source: 'mock' };
   }
 
-  try {
-    const qs = buildQuery({
-      keyword: params.keyword,
-      customerName: params.customerName,
-    });
-    const res = await request<BackendBindingDto[]>(
-      `${SERVICE_TICKET_ENDPOINTS.wecomBindings}${qs}`,
-      { method: 'GET', signal }
-    );
-    return { data: filterItems(res.data.map(mapBackendBinding)), source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return {
-      data: filterItems(fallbackBindings),
-      source: 'fallback',
-      fallbackReason: getErrMessage(err),
-    };
-  }
+  const qs = buildQuery({
+    keyword: params.keyword,
+    customerName: params.customerName,
+  });
+  const res = await request<BackendBindingDto[]>(
+    `${SERVICE_TICKET_ENDPOINTS.wecomBindings}${qs}`,
+    { method: 'GET', signal }
+  );
+  return { data: filterItems(res.data.map(mapBackendBinding)), source: 'remote' };
 }
 
 export async function upsertWecomBinding(
@@ -1455,30 +1417,19 @@ export async function upsertWecomBinding(
     return { data: localBinding, source: 'mock' };
   }
 
-  try {
-    const chatId = makeStableChatId(groupName, payload.chatId, payload.id);
-    const res = await request<BackendBindingDto>(SERVICE_TICKET_ENDPOINTS.wecomBindings, {
-      method: 'POST',
-      body: JSON.stringify({
-        chatId,
-        groupName,
-        customerId: payload.customerId,
-        customerName,
-        channelName: localBinding.channelName,
-        active: payload.autoCreate,
-      }),
-    });
-    return {
-      data: {
-        ...mapBackendBinding(res.data),
-        productLine: localBinding.productLine,
-      },
-      source: 'remote',
-    };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: localBinding, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const chatId = makeStableChatId(groupName, payload.chatId, payload.id);
+  const res = await request<BackendBindingDto>(SERVICE_TICKET_ENDPOINTS.wecomBindings, {
+    method: 'POST',
+    body: JSON.stringify({
+      chatId,
+      groupName,
+      customerId: payload.customerId,
+      customerName,
+      channelName: payload.channelName.trim(),
+      active: payload.autoCreate,
+    }),
+  });
+  return { data: mapBackendBinding(res.data), source: 'remote' };
 }
 
 /* ============================================================================
@@ -1540,28 +1491,19 @@ export async function listInspections(
     return { data: filterItems(mergeLocalInspections(fallbackRows)), source: 'mock' };
   }
 
-  try {
-    const qs = buildQuery({
-      keyword: params.keyword,
-      status: params.status,
-      customer: params.customer,
-    });
-    const res = await request<BackendInspectionDto[] | InspectionListResult>(
-      `${SERVICE_TICKET_ENDPOINTS.inspections}${qs}`,
-      { method: 'GET', signal }
-    );
-    if (Array.isArray(res.data)) {
-      return { data: filterItems(res.data.map(mapBackendInspectionToHubRow)), source: 'remote' };
-    }
-    return { data: res.data, source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return {
-      data: filterItems(mergeLocalInspections(fallbackRows)),
-      source: 'fallback',
-      fallbackReason: getErrMessage(err),
-    };
+  const qs = buildQuery({
+    keyword: params.keyword,
+    status: params.status,
+    customer: params.customer,
+  });
+  const res = await request<BackendInspectionDto[] | InspectionListResult>(
+    `${SERVICE_TICKET_ENDPOINTS.inspections}${qs}`,
+    { method: 'GET', signal }
+  );
+  if (Array.isArray(res.data)) {
+    return { data: filterItems(res.data.map(mapBackendInspectionToHubRow)), source: 'remote' };
   }
+  return { data: res.data, source: 'remote' };
 }
 
 export async function createInspection(
@@ -1608,34 +1550,25 @@ export async function createInspection(
       return { data: localRow, source: 'mock' };
     }
 
-    try {
-      const res = await request<BackendInspectionDto>(SERVICE_TICKET_ENDPOINTS.inspections, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': key },
-        body: JSON.stringify({
-          customerId: payload.customerId,
-          customerName: customer,
-          title,
-          scheduledDate: dateStr,
-          engineerName: localRow.owner,
-          status: '待巡检',
-          report: localRow.extra,
-        }),
-      });
-      return {
-        data: {
-          ...mapBackendInspectionToHubRow(res.data),
-          brand: normalizedBrand,
-          snCode: localRow.snCode,
-        },
-        source: 'remote',
-      };
-    } catch (err) {
-      if (isAbortError(err)) throw err;
-      const existing = readLocalInspections();
-      writeLocalInspections([localRow, ...existing]);
-      return { data: localRow, source: 'fallback', fallbackReason: getErrMessage(err) };
-    }
+    const res = await request<BackendInspectionDto>(SERVICE_TICKET_ENDPOINTS.inspections, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({
+        customerId: payload.customerId,
+        customerName: customer,
+        title,
+        scheduledDate: dateStr,
+        snCode: payload.snCode?.trim() || '',
+        brand: normalizedBrand,
+        engineerName: localRow.owner,
+        status: '待巡检',
+        report: localRow.extra,
+      }),
+    });
+    return {
+      data: mapBackendInspectionToHubRow(res.data),
+      source: 'remote',
+    };
   });
 }
 
@@ -1674,41 +1607,21 @@ export async function advanceLocalOrRemoteTicketStage(
     };
   }
 
-  try {
-    if (isInspection) {
-      await request<BackendInspectionDto>(SERVICE_TICKET_ENDPOINTS.inspectionById(ticketId), {
-        method: 'PUT',
-        body: JSON.stringify({
-          customerName: rowContext?.customer || '',
-          title: rowContext?.title || '',
-          scheduledDate: rowContext?.date || getTodayStr(),
-          engineerName: rowContext?.owner || '何志伟',
-          status: mapInspectionStatusToBackend(nextStatus),
-          report: rowContext?.extra || '',
-        }),
-      });
-    } else {
-      await request<BackendTicketDto>(SERVICE_TICKET_ENDPOINTS.ticket400ById(ticketId), {
-        method: 'PUT',
-        body: JSON.stringify({
-          id: ticketId,
-          status: mapTicketStatusToBackend(nextStatus),
-        }),
-      });
+  const endpoint = isInspection ? SERVICE_TICKET_ENDPOINTS.inspectionById(ticketId)
+    : SERVICE_TICKET_ENDPOINTS.ticket400ById(ticketId);
+  const status = isInspection ? mapInspectionStatusToBackend(nextStatus) : mapTicketStatusToBackend(nextStatus);
+  if (isInspection) {
+    const current = await request<BackendInspectionDto>(endpoint);
+    if (current.data.status !== mapInspectionStatusToBackend(rowContext?.status || '')) {
+      throw new Error('巡检阶段已变化，请刷新');
     }
-    return {
-      data: { id: ticketId, status: nextStatus, progress: nextProgress },
-      source: 'remote',
-    };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    updatePersistedInspection();
-    return {
-      data: { id: ticketId, status: nextStatus, progress: nextProgress },
-      source: 'fallback',
-      fallbackReason: getErrMessage(err),
-    };
   }
+  const { data } = await request<BackendInspectionDto | BackendTicketDto>(endpoint, {
+    method: 'PUT', body: JSON.stringify({ status }),
+  });
+  if (data?.id !== ticketId || data.status !== status) throw new Error('未确认最新阶段');
+  const mapped = isInspection ? mapInspectionStatusFromBackend(data.status) : mapTicketStatusFromBackend(data.status);
+  return { data: { id: ticketId, ...mapped }, source: 'remote' };
 }
 
 /* ============================================================================
@@ -1753,28 +1666,19 @@ export async function listMspTickets(
     return { data: filterItems(fallbackTickets), source: 'mock' };
   }
 
-  try {
-    const qs = buildQuery({
-      keyword: params.keyword,
-      status: params.status,
-      customerName: params.customerName,
-    });
-    const res = await request<BackendMspTicketDto[] | MspTicketListResult>(
-      `${SERVICE_TICKET_ENDPOINTS.mspTickets}${qs}`,
-      { method: 'GET', signal }
-    );
-    if (Array.isArray(res.data)) {
-      return { data: filterItems(res.data.map(mapBackendMspTicket)), source: 'remote' };
-    }
-    return { data: res.data, source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return {
-      data: filterItems(fallbackTickets),
-      source: 'fallback',
-      fallbackReason: getErrMessage(err),
-    };
+  const qs = buildQuery({
+    keyword: params.keyword,
+    status: params.status,
+    customerName: params.customerName,
+  });
+  const res = await request<BackendMspTicketDto[] | MspTicketListResult>(
+    `${SERVICE_TICKET_ENDPOINTS.mspTickets}${qs}`,
+    { method: 'GET', signal }
+  );
+  if (Array.isArray(res.data)) {
+    return { data: filterItems(res.data.map(mapBackendMspTicket)), source: 'remote' };
   }
+  return { data: res.data, source: 'remote' };
 }
 
 export async function dispatchMspTicket(
@@ -1808,25 +1712,20 @@ export async function dispatchMspTicket(
       return { data: localTicket, source: 'mock' };
     }
 
-    try {
-      const res = await request<BackendMspTicketDto>(SERVICE_TICKET_ENDPOINTS.mspDispatch, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': key },
-        body: JSON.stringify({
-          customerId: payload.customerId,
-          customerName,
-          title,
-          eventType: payload.category,
-          severity: payload.severity,
-          engineerName: localTicket.engineer,
-          direction: 'outbound',
-        }),
-      });
-      return { data: mapBackendMspTicket(res.data), source: 'remote' };
-    } catch (err) {
-      if (isAbortError(err)) throw err;
-      return { data: localTicket, source: 'fallback', fallbackReason: getErrMessage(err) };
-    }
+    const res = await request<BackendMspTicketDto>(SERVICE_TICKET_ENDPOINTS.mspDispatch, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({
+        customerId: payload.customerId,
+        customerName,
+        title,
+        eventType: payload.category,
+        severity: payload.severity,
+        engineerName: localTicket.engineer,
+        direction: 'outbound',
+      }),
+    });
+    return { data: mapBackendMspTicket(res.data), source: 'remote' };
   });
 }
 
@@ -1886,27 +1785,22 @@ export async function lookupSnWarranty(
   fallbackAssets: CustomerAssetItem[] = INITIAL_CUSTOMER_ASSETS,
   signal?: AbortSignal
 ): Promise<ApiCallResult<SnWarrantyLookupResult>> {
-  const local = matchAssetBySnLocal(snQuery, fallbackAssets);
+  const local = matchAssetBySnLocal(snQuery, API_MODE === 'remote' ? [] : fallbackAssets);
   const q = snQuery.trim();
 
   if (API_MODE !== 'remote' || !q) {
     return { data: local, source: 'mock' };
   }
 
-  try {
-    const qs = buildQuery({ q });
-    const res = await request<SnWarrantyLookupResult | BackendAssetLookupDto>(
-      `${SERVICE_TICKET_ENDPOINTS.snLookup}${qs}`,
-      { method: 'GET', signal }
-    );
-    if (res.data && 'snCode' in res.data && !('asset' in res.data)) {
-      return { data: mapBackendAssetLookup(res.data, q), source: 'remote' };
-    }
-    return { data: res.data as SnWarrantyLookupResult, source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
+  const qs = buildQuery({ q });
+  const res = await request<SnWarrantyLookupResult | BackendAssetLookupDto>(
+    `${SERVICE_TICKET_ENDPOINTS.snLookup}${qs}`,
+    { method: 'GET', signal }
+  );
+  if (res.data && 'snCode' in res.data && !('asset' in res.data)) {
+    return { data: mapBackendAssetLookup(res.data, q), source: 'remote' };
   }
+  return { data: res.data as SnWarrantyLookupResult, source: 'remote' };
 }
 
 export async function pushWarrantyRenewalLead(
@@ -1935,40 +1829,30 @@ export async function pushWarrantyRenewalLead(
       return { data: localResult, source: 'mock' };
     }
 
-    try {
-      const res = await request<RenewalLeadPushResult | { code?: string; leadNo?: string }>(
-        SERVICE_TICKET_ENDPOINTS.renewalLeads,
-        {
-          method: 'POST',
-          headers: { 'Idempotency-Key': key },
-          body: JSON.stringify({
-            title: `${payload.customerName} ${payload.brand} 维保续费提醒`,
-            customerName: payload.customerName,
-            customer: payload.customerName,
-            source: '售后过保续费提醒',
-            vendorBrand: payload.brand,
-            note: `设备 ${payload.brand} ${payload.productName}（SN: ${snCode}）维保已于 ${payload.serviceEnd} 到期${payload.ticketRef ? `，关联工单 ${payload.ticketRef}` : ''}`,
-          }),
-        }
-      );
-      markRenewalSnPushed(snCode);
-      const leadCode =
-        'leadNo' in res.data && res.data.leadNo
-          ? res.data.leadNo
-          : 'leadCode' in res.data && res.data.leadCode
-          ? res.data.leadCode
-          : 'code' in res.data && res.data.code
-          ? res.data.code
-          : localResult.leadCode;
-      return { data: { ...localResult, leadCode }, source: 'remote' };
-    } catch (err) {
-      if (isAbortError(err)) throw err;
-      markRenewalSnPushed(snCode);
-      return { data: localResult, source: 'fallback', fallbackReason: getErrReasonSafe(err) };
-    }
+    const res = await request<RenewalLeadPushResult | { code?: string; leadNo?: string }>(
+      SERVICE_TICKET_ENDPOINTS.renewalLeads,
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({
+          title: `${payload.customerName} ${payload.brand} 维保续费提醒`,
+          customerName: payload.customerName,
+          customer: payload.customerName,
+          source: '售后过保续费提醒',
+          vendorBrand: payload.brand,
+          note: `设备 ${payload.brand} ${payload.productName}（SN: ${snCode}）维保已于 ${payload.serviceEnd} 到期${payload.ticketRef ? `，关联工单 ${payload.ticketRef}` : ''}`,
+        }),
+      }
+    );
+    const leadCode =
+      'leadNo' in res.data && res.data.leadNo
+        ? res.data.leadNo
+        : 'leadCode' in res.data && res.data.leadCode
+        ? res.data.leadCode
+        : 'code' in res.data && res.data.code
+        ? res.data.code
+        : '';
+    if (!leadCode) throw new Error('未确认线索编号，请刷新核对');
+    return { data: { ...localResult, leadCode }, source: 'remote' };
   });
-}
-
-function getErrReasonSafe(err: unknown): string {
-  return getErrMessage(err);
 }
