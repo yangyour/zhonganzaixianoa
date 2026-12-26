@@ -1,0 +1,47 @@
+package operation
+
+import (
+	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+const (
+	renewalFeature = "operation.renewal"
+	matrixFeature  = "operation.brandMatrix"
+)
+
+func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
+	s := service{deps}
+	op := r.Group("/operations")
+	access := func(feature, action string) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			u := shared.CurrentUser(c)
+			if u == nil || u.ID == "" {
+				response.Unauthorized(c, "请先登录")
+				c.Abort()
+				return
+			}
+			ctx := c.Request.Context()
+			if deps.Features == nil || deps.Perm == nil || !deps.Features.IsEnabled(ctx, feature) || !deps.Perm.HasAction(ctx, u, feature, action) {
+				response.Forbidden(c, "无权执行此操作")
+				c.Abort()
+			}
+		}
+	}
+	op.GET("/renewals", access(renewalFeature, "view"), s.renewals)
+	op.PATCH("/renewals/:id", access(renewalFeature, "update"), s.updateRenewal)
+	op.POST("/renewals/generate", access(renewalFeature, "create"), s.generateRenewals)
+	op.GET("/vendor-matrix", access(matrixFeature, "view"), s.vendorMatrix)
+	op.POST("/brand-actions", access(matrixFeature, "convert"), s.brandActions)
+	op.GET("/customer-ops", access(matrixFeature, "view"), s.customerOps)
+	op.POST("/customer-ops", access(matrixFeature, "create"), s.createOp)
+	op.PATCH("/customer-ops/:id", access(matrixFeature, "update"), s.updateOp)
+	op.PATCH("/customer-ops", access(matrixFeature, "update"), s.updateOp)
+
+	// 兼容工作台服务层的行列表和阶段更新路径。
+	op.GET("/renewals/board", access(renewalFeature, "view"), s.renewals)
+	op.POST("/renewals/scan-expiring", access(renewalFeature, "create"), s.generateRenewals)
+	op.GET("/customer-operations", access(matrixFeature, "view"), s.customerOps)
+	op.PATCH("/customer-operations/:id/stage", access(matrixFeature, "update"), s.updateOp)
+}

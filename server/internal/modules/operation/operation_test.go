@@ -1,0 +1,300 @@
+package operation
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"zhonganoa-server/internal/config"
+	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/infra"
+	"zhonganoa-server/internal/modules/rbac"
+	"zhonganoa-server/internal/shared"
+)
+
+func TestNormalizeVendorBrand(t *testing.T) {
+	cases := map[string]string{
+		"IPG": "IP-guard", "  iP-gUaRd  ": "IP-guard", "ipguard": "IP-guard", "溢信": "IP-guard", "h3C": "华三", "新华三": "华三",
+		"sAnGFor": "深信服", "Huawei": "华为", "DJI": "大疆", "tencent cloud": "腾讯云", " 阿里云 ": "阿里云", " Other ": "Other", " ": "",
+	}
+	for raw, want := range cases {
+		if got := NormalizeVendorBrand(raw); got != want {
+			t.Errorf("%q => %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestExpiryBucket(t *testing.T) {
+	for days, want := range map[int]string{-1: "expired", 0: "30d", 30: "30d", 31: "60d", 60: "60d", 61: "90d", 90: "90d", 91: "later"} {
+		if got := expiryBucket(days); got != want {
+			t.Errorf("days=%d got %s want %s", days, got, want)
+		}
+	}
+}
+
+func migration(t *testing.T, prefix string) string {
+	t.Helper()
+	paths, err := filepath.Glob("../../../migrations/" + prefix + "_*.sql")
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("找不到唯一的 %s 迁移", prefix)
+	}
+	raw, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestVendorMatrixZeroAndSort(t *testing.T) {
+	names := strings.Fields("深信服 华为 腾讯云 阿里云 天融信 安恒 长亭 青藤云 IP-guard 华三 思科 山石网科 科士达 闪捷 昂楷 吉大正元 派拉 大疆 瀚特云 文亭")
+	seeds := regexp.MustCompile(`\('([^']+)', '([^']+)', '(\[.*?\])', (\d+)\)`).FindAllStringSubmatch(migration(t, "013"), -1)
+	if len(seeds) != 20 {
+		t.Fatalf("原厂数=%d", len(seeds))
+	}
+	rows := make([]vendor, 20)
+	for i, v := range seeds {
+		if v[2] != names[i] || v[4] != fmt.Sprint(i+1) {
+			t.Fatal(v)
+		}
+		var aliases []string
+		if err := json.Unmarshal([]byte(v[3]), &aliases); err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range aliases {
+			if NormalizeVendorBrand(a) != v[2] {
+				t.Fatalf("别名不一致 %s", a)
+			}
+		}
+		rows[i] = vendor{Brand: v[2], SortOrder: i + 1, ContractAmount: new(float64), PipelineAmount: new(float64)}
+	}
+	sortMatrix(rows, "contract")
+	for i, v := range rows {
+		if v.Brand != names[i] || *v.ContractAmountWan != 0 || *v.PipelineAmountWan != 0 || v.CustomerCount != 0 || v.AssetCount != 0 {
+			t.Fatal(v)
+		}
+	}
+	*rows[8].ContractAmount = 12500
+	*rows[9].PipelineAmount = 20000
+	rows[3].CustomerCount = 2
+	rows[4].AssetCount = 3
+	for by, want := range map[string]string{"contract": "IP-guard", "pipeline": "华三", "customer": "阿里云", "asset": "天融信"} {
+		sortMatrix(rows, by)
+		if rows[0].Brand != want {
+			t.Errorf("%s: %s", by, rows[0].Brand)
+		}
+	}
+}
+
+func TestCustomerStages(t *testing.T) {
+	for _, edge := range [][2]string{{"机会分析", "机会验证"}, {"机会验证", "机会跟进"}, {"机会跟进", "机会成交"}, {"机会跟进", "机会关闭"}} {
+		if !validTransition(edge[0], edge[1]) {
+			t.Fatal(edge)
+		}
+	}
+	if validTransition("机会分析", "机会成交") || validTransition("机会成交", "机会关闭") || validTransition("机会关闭", "机会分析") {
+		t.Fatal("非法流转")
+	}
+}
+
+type testAccess struct{ *rbac.Module }
+
+func (testAccess) IsEnabled(context.Context, string) bool { return true }
+func (testAccess) HasAction(_ context.Context, u *shared.AuthUser, resource, action string) bool {
+	return resource != "field" || u.ID == "u"
+}
+
+// 显式启用真实 PostgreSQL 和 Redis 验证。所有 DDL、业务写入均在独立 schema 内回滚。
+func TestOperationPostgres(t *testing.T) {
+	if os.Getenv("OPERATION_TEST_PG") != "1" {
+		t.Skip("设置 OPERATION_TEST_PG=1 运行隔离集成测试")
+	}
+	cfg := config.Load()
+	cfg.AppEnv = "test"
+	if cfg.PGDatabase != "zhonganoa" || cfg.PGUser != "zhonganoa_app" || cfg.RedisDB != 6 {
+		t.Fatal("请检查测试库配置")
+	}
+	db, err := database.ConnectPostgres(cfg)
+	if err != nil {
+		t.Fatal("测试库连接失败")
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	exec := func(sql string) {
+		t.Helper()
+		if err := tx.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	schema := "be13_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	exec("CREATE SCHEMA " + schema)
+	exec("SET LOCAL search_path TO " + schema)
+	for _, prefix := range []string{"001", "006", "007", "008", "010"} {
+		sql := migration(t, prefix)
+		// 只使用依赖表结构，移除各模块的演示数据。
+		ddl := regexp.MustCompile(`(?m)^(INSERT INTO|WITH )`).Split(sql, 2)[0]
+		exec(ddl)
+	}
+	exec(strings.SplitN(migration(t, "012"), ";", 2)[0])
+	exec(migration(t, "013"))
+	exec(migration(t, "013"))
+	cfg.RedisKeyPrefix = "zhonganoa:" + schema + ":"
+	client, err := infra.ConnectRedis(cfg)
+	if err != nil {
+		t.Fatal("Redis 连接失败")
+	}
+	defer client.Close()
+	perm := testAccess{&rbac.Module{}}
+	deps := &shared.Deps{DB: tx, Cfg: cfg, Redis: client, Features: perm, Perm: perm}
+	u := &shared.AuthUser{ID: "u", Name: "负责人", DeptID: "d", DataScope: shared.ScopeBusinessRelated}
+	s := service{deps}
+	rows, err := s.matrix(tx, u, "contract")
+	if err != nil || len(rows) != 20 {
+		t.Fatalf("空矩阵 %v %d", err, len(rows))
+	}
+	for i, r := range rows {
+		if r.SortOrder != i+1 || *r.ContractAmount != 0 || *r.PipelineAmount != 0 || r.CustomerCount != 0 || r.AssetCount != 0 {
+			t.Fatal(r)
+		}
+	}
+	exec(`INSERT INTO sys_users(id,username,password_hash,name) VALUES ('u','u','test','负责人');
+ INSERT INTO crm_customers(id,code,name,normalized_name,owner_id) VALUES ('c','C','客户','c','u'),('other','O','其他','o','x');
+ INSERT INTO crm_customer_assets(id,customer_id,customer_name,contract_no,vendor_brand,product_model,sn_code,quantity,service_start,service_end,owner_id,dept_id)
+ SELECT 'a'||n,'c','客户','HT','ipg','M','SN'||n,2,current_date-10,current_date+n,'u','d'
+ FROM unnest(ARRAY[-1,0,30,31,60,61,90,91]) AS t(n);
+ INSERT INTO com_sales_contracts(id,contract_no,title,project_id,customer_id,customer_name,owner_id,owner_name,dept_id,brand,contract_mode,total_amount,status)
+ VALUES ('s','S','合同','p','c','客户','u','负责人','d','IP-guard','自产',123.45,'履约中'),
+ ('s2','S2','未生效','p','c','客户','u','负责人','d','IPG','自产',999,'待审批'),
+ ('s3','S3','其他','p','other','其他','x','其他','d','IPG','自产',999,'已完成');
+ INSERT INTO sal_projects(id,project_no,name,customer_name,owner_id,owner_name,dept_id,dept_name,expected_amount,risk_type,vendor_brands_json,stage)
+ VALUES ('p','P','商机','客户','u','负责人','d','业务部',200,'常规','["IPG","H3C"]','2-1'),
+ ('p2','P2','丢单','客户','u','负责人','d','业务部',999,'常规','["IPG"]','lost'),
+ ('p3','P3','在途','客户','u','负责人','d','业务部',35,'常规','["IPG"]','1-1');
+ INSERT INTO sal_project_products(id,project_id,vendor_brand,product_model,quantity,unit_price,subtotal)
+ VALUES ('i','p','ipg','M',1,80,80),('j','p','H3C','N',1,120,120)`)
+	rows, err = s.matrix(tx, u, "contract")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := rows[0]
+	if v.Brand != "IP-guard" || *v.ContractAmount != 123.45 || *v.PipelineAmount != 115 || v.CustomerCount != 1 || v.AssetCount != 14 || v.ExpiringAssetCount != 12 || rows[1].Brand != "华三" || *rows[1].PipelineAmount != 120 {
+		t.Fatalf("聚合错误 %+v", v)
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) { c.Set(shared.ContextUserKey, u) })
+	RegisterRoutes(r.Group("/operations-test"), deps)
+	call := func(method, path, body string, want int) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/operations-test/operations"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: %d %s", method, path, rec.Code, rec.Body.String())
+		}
+		var env struct {
+			Data any `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := env.Data.(map[string]any)
+		return data
+	}
+	ctx := context.Background()
+	key := deps.RedisKey("cron:renewal_lock")
+	if err := client.Set(ctx, key, "other", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	defer client.Del(ctx, key)
+	call("POST", "/renewals/generate", "", 409)
+	if client.Get(ctx, key).Val() != "other" {
+		t.Fatal("释放了其他实例持有的锁")
+	}
+	client.Del(ctx, key)
+	if call("POST", "/renewals/generate", "", 200)["createdCount"] != float64(6) {
+		t.Fatal("派生数不正确")
+	}
+	if n, err := GenerateRenewals(ctx, deps); err != nil || n != 0 {
+		t.Fatalf("重复派生 %d %v", n, err)
+	}
+	if client.Exists(ctx, key).Val() != 0 {
+		t.Fatal("锁未释放")
+	}
+	for bucket, count := range map[string]float64{"30d": 2, "60d": 2, "90d": 2, "expired": 0} {
+		if call("GET", "/renewals?expiryBucket="+bucket, "", 200)["total"] != count {
+			t.Fatal(bucket)
+		}
+	}
+	var id string
+	if err := tx.Raw("SELECT id FROM op_renewal_projects WHERE asset_id='a30' AND target_year=extract(year FROM service_end)").Scan(&id).Error; err != nil || id == "" {
+		t.Fatal("目标年度错误")
+	}
+	call("PATCH", "/renewals/"+id, `{"winStatus":"必签","stage":"报价","estimatedAmount":100,"progress":60,"renewalChecks":[true,false],"extra":"下周回访"}`, 200)
+	pools := call("GET", "/renewals", "", 200)["pools"].(map[string]any)
+	if len(pools) != 3 || pools["必签"].(map[string]any)["amount"] != float64(100) {
+		t.Fatal(pools)
+	}
+	board := pools["必签"].(map[string]any)["items"].([]any)[0].(map[string]any)
+	if board["progress"] != float64(60) || board["extra"] != "下周回访" || board["renewalChecks"].([]any)[0] != true {
+		t.Fatal(board)
+	}
+	exec("UPDATE op_renewal_projects SET service_end=current_date-1 WHERE asset_id='a0'")
+	if call("GET", "/renewals?expiryBucket=expired", "", 200)["total"] != float64(1) {
+		t.Fatal("已过保未归类")
+	}
+	call("GET", "/renewals/board?expiryFilter=60天内", "", 200)
+	if got := call("GET", "/vendor-matrix?brand=ipg&sortBy=pipeline", "", 200)["detailRows"].([]any); len(got) != 9 {
+		t.Fatal(got)
+	}
+	call("POST", "/brand-actions", `{"actionType":"lead","items":[{"id":"a0"},{"id":"unknown"}]}`, 404)
+	for action, table := range map[string]string{"ticket": "srv_tickets_400", "lead": "sal_leads", "operate": "op_customer_operations"} {
+		data := call("POST", "/brand-actions", `{"actionType":"`+action+`","items":[{"id":"a0"},{"id":"a0"},{"sourceType":"contract","id":"s"}]}`, 200)
+		var n int64
+		if err := tx.Table(table).Where("customer_id='c' AND vendor_brand='IP-guard'").Count(&n).Error; err != nil || n != 2 || data["processedCount"] != float64(2) {
+			t.Fatal(action, n, err)
+		}
+	}
+	var sn string
+	if err := tx.Raw("SELECT sn_code FROM srv_tickets_400 WHERE sn_code<>''").Scan(&sn).Error; err != nil || sn != "SN0" {
+		t.Fatal("设备 SN 未写入工单", sn)
+	}
+	op := call("POST", "/customer-ops", `{"customerId":"c","title":"二次经营","vendorBrand":"H3C"}`, 200)
+	path := "/customer-ops/" + op["id"].(string)
+	call("PATCH", path, `{"stage":"机会成交"}`, 400)
+	for _, stage := range []string{"机会验证", "机会跟进", "机会成交"} {
+		call("PATCH", path, `{"stage":"`+stage+`"}`, 200)
+	}
+	call("GET", "/customer-ops", "", 200)
+	u.ID = "x"
+	if call("GET", "/renewals", "", 200)["total"] != float64(0) {
+		t.Fatal("越权读取")
+	}
+	call("PATCH", "/renewals/"+id, `{"winStatus":"可控"}`, 404)
+	call("POST", "/brand-actions", `{"actionType":"ticket","items":[{"id":"a0"}]}`, 404)
+	masked := call("GET", "/vendor-matrix", "", 200)["vendors"].([]any)
+	for _, v := range masked {
+		if v.(map[string]any)["contractAmount"] != nil {
+			t.Fatal("未隐藏金额")
+		}
+	}
+}
