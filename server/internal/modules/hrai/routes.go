@@ -59,6 +59,17 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 		group.DELETE(path+"/:id", h)
 	}
 	core.GET("/bootstrap", m.hrBootstrap)
+	core.POST("/employees/:id/certificates", hr, m.employeeCertificate)
+	core.PUT("/employees/:id/certificates/:certId/renew", hr, m.renewCertificate)
+	core.POST("/employees/:id/lifecycle", hr, m.lifecycle)
+	core.PUT("/candidates/:id/interview", hr, m.interview)
+	core.POST("/candidates/:id/advance", hr, m.interview)
+	core.POST("/leaves/:id/decision", hr, m.decideLeave)
+	talent.POST("/performance/:id/calibrate", hr, m.calibrate)
+	talent.POST("/performance/archive", hr, m.archivePerformance)
+	talent.POST("/contributions/:id", hr, m.addContribution)
+	talent.PUT("/employees/:id/idp", hr, m.saveIDP)
+	talent.POST("/portrait-molds/:id/sync-recruitment", hr, m.syncMold)
 	core.GET("/employees/:id/360", m.employee360)
 	core.POST("/candidates/:id/onboard", hr, m.onboard)
 	core.POST("/employees/:id/offboard-handover", hr, m.offboard)
@@ -72,7 +83,12 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	talent.GET("/roi", hr, m.roi)
 	talent.GET("/ai/org-roi", hr, m.roi)
 	talent.GET("/ai/talent-roi", hr, m.roi)
-	portraitMoldSpec := resourceSpec{"portraits", "hr_role_portrait_molds", "track traits benchmark_scores", true, true}
+	var portraitMoldSpec resourceSpec
+	for _, spec := range resources {
+		if spec.path == "portraits" {
+			portraitMoldSpec = spec
+		}
+	}
 	portraitHandler := m.resource(portraitMoldSpec)
 	talentHR := talent.Group("", hr)
 	talentHR.GET("/portrait-molds", portraitHandler)

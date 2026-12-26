@@ -219,6 +219,8 @@ func TestPostgres(t *testing.T) {
 	exec("SET LOCAL search_path TO " + schema + ",public")
 	migrate("015_hr_ai_erp")
 	migrate("015_hr_ai_erp")
+	migrate("023_hr_lifecycle_talent")
+	migrate("023_hr_lifecycle_talent")
 	assert("(SELECT count(*)=6 FROM ai_agent_profiles) AND (SELECT count(*)=4 FROM hr_role_portrait_molds)")
 	flags := featureFlags{"hr.core": true, "hr.talent": true, "synergy.portal": true, "basics.customer": true, "sales.projects": true, "consign.pmpDelivery": true, erpFeature: true}
 	d := &shared.Deps{DB: tx, Cfg: cfg, Features: flags, Perm: ownScope{}}
@@ -295,6 +297,7 @@ func TestPostgres(t *testing.T) {
 	}
 	assert("EXISTS(SELECT 1 FROM sys_auth_sessions WHERE id=? AND revoked) AND EXISTS(SELECT 1 FROM sys_audit_logs WHERE target_id=? AND curr_hash<>'')", sid, id)
 	assert("(SELECT owner_id='user:fangm' FROM crm_customers WHERE id='crm:002082') AND (SELECT owner_id='user:fangm' FROM sal_projects WHERE id='sal-p-1') AND (SELECT owner_id=? FROM sal_projects WHERE id='sal-p-2')", id)
+	testPersonnel(t, d, call)
 	testRetrieval(t, d, call)
 	testFinance(t, d, call)
 }
@@ -476,7 +479,9 @@ func (adminAllOrSelfScope) ApplyDataScope(q *gorm.DB, u *shared.AuthUser, cols s
 	}
 	return q.Where(cols.OwnerCol+"=?", u.ID)
 }
-func (adminAllOrSelfScope) HasAction(context.Context, *shared.AuthUser, string, string) bool { return true }
+func (adminAllOrSelfScope) HasAction(context.Context, *shared.AuthUser, string, string) bool {
+	return true
+}
 
 func TestHRBootstrapIsolationAndAliases(t *testing.T) {
 	db := newSQLiteHRAIDB(t)
@@ -591,6 +596,14 @@ func TestHRBootstrapIsolationAndAliases(t *testing.T) {
 		t.Fatalf("unexpected release-all: %s", body)
 	}
 	// 验证 release-all 后，wanghy 的 12 月工资条已发放并可见（依然仅限本人）
+	callAdmin("POST", "/hr/payroll/release-all", `{}`, 400)
+	callAdmin("POST", "/hr/payroll/release-all", `{"month":`, 400)
+	if b := callWanghy("GET", "/hr/payroll", "", 200); strings.Contains(b, "pay-w-pub") || !strings.Contains(b, "pay-w-draft") {
+		t.Fatal(b)
+	}
+	if b := callWanghy("GET", "/hr/payroll?month=2026-11", "", 200); !strings.Contains(b, "pay-w-pub") || strings.Contains(b, "pay-w-draft") {
+		t.Fatal(b)
+	}
 	rawWAfter := callWanghy("GET", "/hr/bootstrap", "", 200)
 	var bootWAfter struct {
 		Data struct {
@@ -598,8 +611,8 @@ func TestHRBootstrapIsolationAndAliases(t *testing.T) {
 		} `json:"data"`
 	}
 	_ = json.Unmarshal([]byte(rawWAfter), &bootWAfter)
-	if len(bootWAfter.Data.Payroll) != 2 {
-		t.Fatalf("expected 2 published slips for wanghy after release-all, got %+v", bootWAfter.Data.Payroll)
+	if len(bootWAfter.Data.Payroll) != 1 || bootWAfter.Data.Payroll[0]["id"] != "pay-w-draft" {
+		t.Fatalf("expected only the latest published slip for wanghy after release-all, got %+v", bootWAfter.Data.Payroll)
 	}
 	if body := callAdmin("GET", "/hr/ai/talent-roi", "", 200); !strings.Contains(body, `"requiresHumanConfirmation":true`) {
 		t.Fatalf("unexpected talent-roi: %s", body)

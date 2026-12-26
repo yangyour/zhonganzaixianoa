@@ -1,7 +1,6 @@
 package hrai
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -53,32 +52,24 @@ func (m module) onboard(c *gin.Context) {
 		if !strings.EqualFold(person.Status, "offer") {
 			return errConflict
 		}
-		role := map[string]string{"销售序列": "sales", "售前方案": "presales", "交付售后": "delivery", "技术开发": "development"}[person.Track]
-		roles := []string{}
-		if role != "" {
-			roles = append(roles, "role:"+role)
-		}
-		roleIDs, _ := json.Marshal(roles)
-		if e := tx.Exec(`INSERT INTO sys_users(id,username,password_hash,name,dept_id,dept_name,title,role_ids)
- VALUES(?,?,?,?,?,coalesce((SELECT name FROM sys_depts WHERE id=?),''),?,?::jsonb)`,
-			id, strings.TrimSpace(in.Username), string(hash), person.Name, person.DeptID, person.DeptID, person.Title, string(roleIDs)).Error; e != nil {
+		if e := provision(tx, id, in.Username, string(hash), person, *in.BaseSalary); e != nil {
 			return e
 		}
-		if e := tx.Exec("INSERT INTO hr_employee_archives(id,name,dept_id,track,title) VALUES(?,?,?,?,?)", id, person.Name, person.DeptID, person.Track, person.Title).Error; e != nil {
-			return e
-		}
-		if e := tx.Exec("INSERT INTO hr_attendance_monthly(id,employee_id) VALUES(?,?)", uuid.NewString(), id).Error; e != nil {
-			return e
-		}
-		if e := tx.Exec("INSERT INTO hr_payroll_slips(id,employee_id,base_salary) VALUES(?,?,?)", uuid.NewString(), id, *in.BaseSalary).Error; e != nil {
-			return e
-		}
-		if e := milestone(tx, id, "入职"); e != nil {
+		if e := tx.Exec(`UPDATE hr_employee_archives a SET education=c.education,school=c.school,work_years=c.work_years,
+            previous_company=c.last_company FROM hr_candidates c WHERE c.id=? AND a.id=?`, c.Param("id"), id).Error; e != nil {
 			return e
 		}
 		return changed(tx.Exec("UPDATE hr_candidates SET status='onboarded',employee_id=? WHERE id=?", id, c.Param("id")))
 	})
-	result(c, gin.H{"employeeId": id, "candId": c.Param("id"), "passwordResetRequired": resetRequired}, err)
+	if err != nil {
+		result(c, nil, err)
+		return
+	}
+	employee, e := employeeByID(m.db(c), id)
+	if e == nil {
+		employee["baseMonthlySalary"] = *in.BaseSalary
+	}
+	result(c, gin.H{"employeeId": id, "employee": employee, "candId": c.Param("id"), "passwordResetRequired": resetRequired}, e)
 }
 
 func milestone(tx *gorm.DB, id, event string) error {
@@ -88,70 +79,78 @@ func milestone(tx *gorm.DB, id, event string) error {
 const activeProjects = "stage_active AND stage NOT IN ('lost','4-1')"
 
 func (m module) offboard(c *gin.Context) {
-	var in struct{ SuccessorID, SuccessorName string }
+	var in struct{ SuccessorID, SuccessorName, Detail string }
 	id := c.Param("id")
 	if c.ShouldBindJSON(&in) != nil || (in.SuccessorID == "" && strings.TrimSpace(in.SuccessorName) == "") || id == in.SuccessorID || id == shared.CurrentUser(c).ID {
 		response.BadRequest(c, "请选择其他在职接棒人")
 		return
 	}
+	m.archiveEmployee(c, id, in.SuccessorID, in.SuccessorName, in.Detail)
+}
+
+func (m module) archiveEmployee(c *gin.Context, id, successorID, successorName, detail string) {
 	ctx := c.Request.Context()
-	data := gin.H{"successorId": in.SuccessorID}
+	data := gin.H{"empId": id, "archivedAt": time.Now().UTC(), "action": "离职归档", "date": time.Now().Format(time.DateOnly), "handedOverCount": 0}
 	err := m.db(c).Transaction(func(tx *gorm.DB) error {
-		q := tx.Table("sys_users").Select("id,name,dept_id,dept_name").Where("status='active' AND role_ids @> '[\"role:sales\"]'::jsonb")
-		if in.SuccessorID != "" {
-			q = q.Where("id=?", in.SuccessorID)
+		var next successor
+		if successorID != "" || successorName != "" {
+			q := tx.Table("sys_users").Select("id,name,dept_id,dept_name").Where("status='active' AND role_ids @> '[\"role:sales\"]'::jsonb")
+			if successorID != "" {
+				q = q.Where("id=?", successorID)
+			}
+			if successorName != "" {
+				q = q.Where("name=?", strings.TrimSpace(successorName))
+			}
+			var candidates []successor
+			if e := q.Clauses(clause.Locking{Strength: "UPDATE"}).Limit(2).Find(&candidates).Error; e != nil {
+				return e
+			}
+			if len(candidates) == 0 {
+				return gorm.ErrRecordNotFound
+			}
+			if len(candidates) != 1 || candidates[0].ID == id {
+				return errInvalid
+			}
+			next = candidates[0]
+			data["successorId"] = next.ID
+		} else {
+			var busy bool
+			if e := tx.Raw("SELECT EXISTS(SELECT 1 FROM crm_customers WHERE owner_id=?) OR EXISTS(SELECT 1 FROM sal_projects WHERE owner_id=? AND "+activeProjects+")", id, id).Row().Scan(&busy); e != nil {
+				return e
+			}
+			if busy {
+				return errConflict
+			}
 		}
-		if in.SuccessorName != "" {
-			q = q.Where("name=?", strings.TrimSpace(in.SuccessorName))
-		}
-		var candidates []successor
-		if e := q.Clauses(clause.Locking{Strength: "UPDATE"}).Limit(2).Find(&candidates).Error; e != nil {
-			return e
-		}
-		if len(candidates) == 0 {
-			return gorm.ErrRecordNotFound
-		}
-		if len(candidates) != 1 || candidates[0].ID == id {
-			return errInvalid
-		}
-		next := candidates[0]
-		data["successorId"] = next.ID
-		data["empId"] = id
 		if e := changed(tx.Exec("UPDATE sys_users SET status='resigned',updated_at=now() WHERE id=? AND status='active'", id)); e != nil {
 			return e
 		}
-		if e := changed(tx.Exec("UPDATE hr_employee_archives SET status='resigned',offboard_date=current_date,successor_id=? WHERE id=? AND status='active'", next.ID, id)); e != nil {
+		if e := changed(tx.Exec("UPDATE hr_employee_archives SET status='resigned',offboard_date=current_date,successor_id=nullif(?,''),leave_reason=? WHERE id=? AND status='active'", next.ID, detail, id)); e != nil {
 			return e
 		}
-		if e := milestone(tx, id, "离职交接"); e != nil {
+		if e := tx.Exec("INSERT INTO hr_lifecycle_milestones(id,employee_id,event,detail) VALUES(?,?,'离职归档',?)", uuid.NewString(), id, detail).Error; e != nil {
 			return e
 		}
-		owner := map[string]any{"owner_id": next.ID, "owner_name": next.Name, "dept_id": next.DeptID, "dept_name": next.DeptName, "updated_at": gorm.Expr("now()")}
-		customers := tx.Table("crm_customers").Where("owner_id=?", id).Updates(owner)
-		if customers.Error != nil {
-			return customers.Error
+		if next.ID != "" {
+			owner := map[string]any{"owner_id": next.ID, "owner_name": next.Name, "dept_id": next.DeptID, "dept_name": next.DeptName, "updated_at": gorm.Expr("now()")}
+			customers := tx.Table("crm_customers").Where("owner_id=?", id).Updates(owner)
+			if customers.Error != nil {
+				return customers.Error
+			}
+			projects := tx.Table("sal_projects").Where("owner_id=?", id).Where(activeProjects).Updates(owner)
+			if projects.Error != nil {
+				return projects.Error
+			}
+			data["handedOverCount"] = customers.RowsAffected
+			data["customers"], data["projects"] = customers.RowsAffected, projects.RowsAffected
 		}
-		projects := tx.Table("sal_projects").Where("owner_id=?", id).Where(activeProjects).Updates(owner)
-		if projects.Error != nil {
-			return projects.Error
-		}
-		data["handedOverCount"] = customers.RowsAffected
-		data["customers"], data["projects"] = customers.RowsAffected, projects.RowsAffected
 		var sessions []string
 		if e := tx.Raw("UPDATE sys_auth_sessions SET revoked=true WHERE user_id=? AND NOT revoked RETURNING id", id).Scan(&sessions).Error; e != nil {
 			return e
 		}
-		// The shared writer logs errors without returning them. Verify this exact
-		// append inside the same transaction before invalidating any Redis keys.
-		ref := uuid.NewString()
-		data["handoverId"] = ref
-		org.NewAuditService(tx).Record(ctx, shared.CurrentUser(c), "hr", "offboard-handover", id, data, c.ClientIP())
-		var recorded bool
-		if e := tx.Raw("SELECT EXISTS(SELECT 1 FROM sys_audit_logs WHERE target_id=? AND detail->>'handoverId'=?)", id, ref).Row().Scan(&recorded); e != nil {
+		data["handoverId"] = uuid.NewString()
+		if e := org.AppendAudit(tx, shared.CurrentUser(c), "hr", "offboard-handover", id, data, c.ClientIP()); e != nil {
 			return e
-		}
-		if !recorded {
-			return errors.New("handover audit missing")
 		}
 		if len(sessions) == 0 {
 			return nil
@@ -199,7 +198,7 @@ func (m module) adjust(c *gin.Context) {
 		if e := tx.Exec("INSERT INTO hr_salary_honor_logs(id,employee_id,previous_salary,new_salary,reason,confirmed_by) VALUES(?,?,?,?,?,?)", id, in.EmployeeID, slip.BaseSalary, *in.NewSalary, in.Reason, shared.CurrentUser(c).ID).Error; e != nil {
 			return e
 		}
-		if e := changed(tx.Exec("UPDATE hr_payroll_slips SET base_salary=? WHERE id=?", *in.NewSalary, slip.ID)); e != nil {
+		if e := changed(tx.Exec("UPDATE hr_payroll_slips SET base_salary=?,net_pay=NULL WHERE id=? AND NOT published", *in.NewSalary, slip.ID)); e != nil {
 			return e
 		}
 		return milestone(tx, in.EmployeeID, "薪酬调整")
@@ -266,7 +265,7 @@ func advice(c *gin.Context, items any, basis string, err error) {
 func (m module) radar(c *gin.Context) {
 	var rows []certificate
 	db := m.db(c).Table("hr_employee_certificates AS cert").Select("cert.employee_id,cert.name,cert.vendor_brand,cert.expire_date").
-		Joins("JOIN hr_employee_archives a ON a.id=cert.employee_id AND a.status='active'")
+		Joins("JOIN hr_employee_archives a ON a.id=cert.employee_id AND a.status='active' AND cert.expire_date IS NOT NULL")
 	if brand := c.Query("vendorBrand"); brand != "" {
 		db = db.Where("cert.vendor_brand=?", brand)
 	}

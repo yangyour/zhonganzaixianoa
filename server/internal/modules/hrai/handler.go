@@ -2,6 +2,8 @@ package hrai
 
 import (
 	"encoding/json"
+	"errors"
+	"gorm.io/gorm/clause"
 	"net/http"
 	"strings"
 	"time"
@@ -21,17 +23,17 @@ type resourceSpec struct {
 }
 
 var resources = []resourceSpec{
-	{"employees", "hr_employee_archives", "name dept_id track title hire_date", false, false},
-	{"candidates", "hr_candidates", "name dept_id track title status resume_key", false, true},
-	{"certificates", "hr_employee_certificates", "employee_id vendor_brand name expire_date file_key", false, false},
+	{"employees", "hr_employee_archives", "name dept_id track title hire_date education school major work_years previous_company resume_summary", false, false},
+	{"candidates", "hr_candidates", "name dept_id track title status resume_key education school work_years last_company expected_salary_k vendor_certs cert_summary interviewer cand_scores interview_note", false, true},
+	{"certificates", "hr_employee_certificates", "employee_id vendor_brand name expire_date file_key category level cert_no issue_date", false, false},
 	{"attendance", "hr_attendance_monthly", "employee_id month days", false, false},
-	{"leaves", "hr_leave_requests", "employee_id start_date end_date reason status", false, false},
-	{"payroll", "hr_payroll_slips", "employee_id month base_salary net_pay published", false, false},
+	{"leaves", "hr_leave_requests", "employee_id start_date end_date reason status type days approver", false, false},
+	{"payroll", "hr_payroll_slips", "employee_id month base_salary net_pay perf_bonus contribution_bonus social_deduction", false, false},
 	{"performance", "hr_annual_growth_records", "employee_id year grade score summary", true, false},
 	{"competency", "hr_competency_assessments", "employee_id year dimensions composite_score", true, false},
 	{"contributions", "hr_contribution_records", "employee_id description points", true, false},
 	{"idp", "hr_idp_plans", "employee_id mentor_id day30 day60 day90", true, false},
-	{"portraits", "hr_role_portrait_molds", "track traits benchmark_scores", true, true},
+	{"portraits", "hr_role_portrait_molds", "track traits benchmark_scores mold_name dimension_labels education_req exp_req core_vendors required_certs contribution_standards hiring_traits", true, true},
 }
 
 func camel(s string) string {
@@ -129,7 +131,11 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 		db := m.db(c)
 		q := db.Table(s.table + " AS t")
 		if id != "" {
-			q = q.Where("t.id=?", id)
+			if s.path == "portraits" && c.FullPath() != "" && strings.Contains(c.FullPath(), "/portrait-molds/") {
+				q = q.Where("(t.track=? OR t.id=?)", id, id)
+			} else {
+				q = q.Where("t.id=?", id)
+			}
 		}
 		if !s.private && target != "" {
 			if s.path == "employees" {
@@ -144,9 +150,32 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 		}
 		if !staff && s.path == "payroll" {
 
-			q = q.Where("published")
+			q = q.Where("t.published").Order("t.month DESC").Limit(1)
 		}
 		if read {
+			if s.path == "employees" || s.path == "candidates" {
+				if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
+					q = q.Where("(t.name LIKE ? OR t.title LIKE ?)", "%"+kw+"%", "%"+kw+"%")
+				}
+				if track := c.Query("track"); track != "" && track != "ALL" {
+					q = q.Where("t.track=?", track)
+				}
+				if s.path == "employees" {
+					switch c.Query("status") {
+					case "在职", "active":
+						q = q.Where("t.status='active'")
+					case "试用期":
+						q = q.Where("t.status='active' AND t.regular_date IS NULL")
+					case "已离职", "resigned":
+						q = q.Where("t.status='resigned'")
+					}
+				} else if stage := c.Query("stage"); stage != "" && stage != "ALL" {
+					q = q.Where("t.status=?", candidateStatus(stage))
+					if candidateStatus(stage) == "interview" {
+						q = q.Where("coalesce(nullif(t.interview_stage,''),'业务一面')=?", stage)
+					}
+				}
+			}
 			if month := c.Query("month"); month != "" && (s.path == "payroll" || s.path == "attendance") {
 				if _, e := time.Parse("2006-01", month); e != nil {
 					response.BadRequest(c, "请检查月份")
@@ -155,6 +184,9 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 				q = q.Where("t.month=?", month+"-01")
 			}
 			rows, err := records(q)
+			if err == nil {
+				err = enrichRecords(db, s.path, rows)
+			}
 			if id != "" && err == nil {
 				if len(rows) == 0 && !staff && s.path == "payroll" {
 					response.Forbidden(c, "仅可查看本人的已发工资条")
@@ -169,6 +201,12 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 			}
 			result(c, rows, err)
 			return
+		}
+		if s.path == "leaves" && staff {
+			q = q.Where("status='pending'")
+		}
+		if s.path == "performance" {
+			q = q.Where("archived_at IS NULL")
 		}
 		if s.path == "candidates" {
 			q = q.Where("status <> 'onboarded'")
@@ -199,6 +237,58 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 			response.BadRequest(c, "请填写记录")
 			return
 		}
+		if s.path == "employees" && id == "" && body["employeeId"] == nil {
+			m.createEmployee(c, body)
+			return
+		}
+		if s.path == "competency" && id != "" && body["scores"] != nil {
+			m.saveScores(c, body)
+			return
+		}
+		if s.path == "leaves" && id == "" {
+			if err := resolveLeaveOwner(db, u, body); err != nil {
+				result(c, nil, err)
+				return
+			}
+			delete(body, "status")
+		}
+		if s.path == "leaves" && !staff && (body["empId"] != nil && body["empId"] != u.ID || body["empName"] != nil && u.Name != "" && body["empName"] != u.Name) {
+			response.Forbidden(c, "仅可提交本人请假")
+			return
+		}
+		if s.path == "employees" && id != "" && body["deptId"] == nil && body["dept"] != nil {
+			var ids []string
+			if e := db.Table("sys_depts").Where("status='active' AND name=?", body["dept"]).Limit(2).Pluck("id", &ids).Error; e != nil || len(ids) != 1 {
+				result(c, nil, errInvalid)
+				return
+			}
+			body["deptId"] = ids[0]
+		}
+		if s.path == "portraits" && body["hiringTraits"] != nil {
+			traits, err := textList(body["hiringTraits"])
+			if err != nil {
+				result(c, nil, err)
+				return
+			}
+			body["traits"] = strings.Join(traits, "、")
+		}
+		if s.path == "certificates" && body["vendorBrand"] == nil && body["vendor"] != nil {
+			body["vendorBrand"] = body["vendor"]
+		}
+		if s.path == "attendance" && body["actualDays"] != nil {
+			body["days"] = body["actualDays"]
+		}
+		if s.path == "payroll" || s.path == "attendance" {
+			if body["basePay"] != nil {
+				body["baseSalary"] = body["basePay"]
+			}
+			if body["empId"] != nil {
+				body["employeeId"] = body["empId"]
+			}
+			if month, ok := body["month"].(string); ok && len(month) == 7 {
+				body["month"] = month + "-01"
+			}
+		}
 		if s.path == "candidates" {
 			if body["title"] == nil {
 				if title, ok := body["applyTitle"].(string); ok {
@@ -227,24 +317,39 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 			if !exists {
 				continue
 			}
-			if field == "dimensions" || field == "benchmark_scores" {
-				scores, ok := v.([]any)
-				if !ok || len(scores) != 5 {
-					response.BadRequest(c, "请提供五项评分")
+			switch field {
+			case "dimensions", "benchmark_scores", "cand_scores":
+				scores, err := fiveScores(v)
+				if err != nil {
+					response.BadRequest(c, "请提供五项 0 到 100 的评分")
 					return
 				}
-				for _, score := range scores {
-					if n, ok := score.(float64); !ok || n < 0 || n > 100 {
-						response.BadRequest(c, "评分须在 0 到 100 之间")
-						return
-					}
+				v = asJSON(scores)
+				if field == "dimensions" && body["compositeScore"] == nil {
+					values["composite_score"] = average(scores)
 				}
-				raw, _ := json.Marshal(v)
-				v = string(raw)
+			case "vendor_certs", "dimension_labels", "core_vendors", "required_certs", "hiring_traits":
+				list, err := textList(v)
+				if err != nil || field == "dimension_labels" && len(list) != 5 {
+					result(c, nil, errInvalid)
+					return
+				}
+				v = asJSON(list)
+			case "contribution_standards":
+				if _, ok := v.([]any); !ok {
+					result(c, nil, errInvalid)
+					return
+				}
+				v = asJSON(v)
+			case "expire_date", "issue_date":
+				if v == "" {
+					v = nil
+				}
 			}
 			values[field] = v
 		}
 		if !staff {
+			delete(values, "approver")
 			if emp, ok := values["employee_id"]; ok && emp != u.ID {
 				response.Forbidden(c, "仅可提交本人请假")
 				return
@@ -252,9 +357,15 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 			delete(values, "status")
 			values["employee_id"] = u.ID
 		}
-		if len(values) == 0 {
+		if len(values) == 0 && !(s.path == "employees" && id != "" && body["phone"] != nil) {
 			response.BadRequest(c, "请填写记录")
 			return
+		}
+		if s.path == "candidates" || s.path == "portraits" {
+			values["updated_at"] = time.Now()
+		}
+		if s.path == "payroll" && (values["perf_bonus"] != nil || values["contribution_bonus"] != nil || values["social_deduction"] != nil) {
+			values["net_pay"] = nil
 		}
 		var err error
 		if id == "" {
@@ -279,11 +390,63 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 				delete(values, "base_salary")
 				delete(values, "month")
 			}
-			if len(values) == 0 {
+			if len(values) == 0 && !(s.path == "employees" && body["phone"] != nil) {
 				response.BadRequest(c, "请填写变更内容")
 				return
 			}
-			err = changed(q.Updates(values))
+			if s.path == "employees" {
+				err = db.Transaction(func(tx *gorm.DB) error {
+					updates := map[string]any{}
+					for _, k := range []string{"name", "title", "dept_id"} {
+						if val, ok := values[k]; ok {
+							updates[k] = val
+						}
+					}
+					if dept, ok := updates["dept_id"]; ok {
+						var name string
+						if e := tx.Table("sys_depts").Select("name").Where("id=? AND status='active'", dept).Row().Scan(&name); e != nil {
+							return errInvalid
+						}
+						updates["dept_name"] = name
+					}
+					if phone, ok := body["phone"].(string); ok {
+						updates["phone"] = phone
+					}
+					if len(updates) > 0 {
+						updates["updated_at"] = time.Now()
+						if e := changed(tx.Table("sys_users").Where("id=? AND status='active'", id).Updates(updates)); e != nil {
+							return e
+						}
+					}
+					if len(updates) == 0 && len(values) == 0 {
+						return errInvalid
+					}
+					if len(values) == 0 {
+						return nil
+					}
+					return changed(tx.Table(s.table).Where("id=? AND status='active'", id).Updates(values))
+				})
+			} else {
+				err = changed(q.Updates(values))
+			}
+		}
+		if err == nil && (s.path == "leaves" || s.path == "candidates" || s.path == "portraits") {
+			readBack := db.Table(s.table+" AS t").Where("t.id=?", id)
+			if s.path == "portraits" {
+				readBack = db.Table(s.table+" AS t").Where("t.id=? OR t.track=?", id, id)
+			}
+			rows, e := records(readBack)
+			if e == nil {
+				e = enrichRecords(db, s.path, rows)
+			}
+			if e != nil {
+				result(c, nil, e)
+				return
+			}
+			if len(rows) > 0 {
+				response.OK(c, rows[0])
+				return
+			}
 		}
 		result(c, gin.H{"id": id}, err)
 	}
@@ -315,9 +478,20 @@ func (m module) employee360(c *gin.Context) {
 		result(c, nil, err)
 		return
 	}
+	if err = enrichRecords(db, "employees", employees); err != nil {
+		result(c, nil, err)
+		return
+	}
+	for k, v := range employees[0] {
+		data[k] = v
+	}
 	data["employee"] = employees[0]
 	for key, table := range tables {
-		data[key], err = records(db.Table(table+" AS t").Where("employee_id=?", id))
+		rows, e := records(db.Table(table+" AS t").Where("employee_id=?", id))
+		if e == nil {
+			e = enrichRecords(db, key, rows)
+		}
+		data[key], err = rows, e
 		if err != nil {
 			result(c, nil, err)
 			return
@@ -384,7 +558,7 @@ func (m module) hrBootstrap(c *gin.Context) {
 	if staff {
 		payroll, err = records(db.Table("hr_payroll_slips AS t"))
 	} else {
-		payroll, err = records(db.Table("hr_payroll_slips AS t").Where("t.employee_id=? AND t.published=?", u.ID, true))
+		payroll, err = records(db.Table("hr_payroll_slips AS t").Where("t.employee_id=? AND t.published=?", u.ID, true).Order("t.month DESC").Limit(1))
 	}
 	if err != nil {
 		result(c, nil, err)
@@ -442,6 +616,12 @@ func (m module) hrBootstrap(c *gin.Context) {
 		}
 	}
 
+	for path, rows := range map[string][]gin.H{"employees": employees, "candidates": candidates, "certificates": certificates, "leaves": leaves, "idp": idp, "contributions": contributions, "milestones": milestones, "portraits": portraits} {
+		if err = enrichRecords(db, path, rows); err != nil {
+			result(c, nil, err)
+			return
+		}
+	}
 	roleName := strings.TrimSpace(u.Role)
 	if roleName == "" {
 		if u.IsAdmin {
@@ -477,7 +657,10 @@ func (m module) releaseAllPayrolls(c *gin.Context) {
 	var in struct {
 		Month string `json:"month"`
 	}
-	_ = c.ShouldBindJSON(&in)
+	if c.ShouldBindJSON(&in) != nil || strings.TrimSpace(in.Month) == "" {
+		response.BadRequest(c, "请指定发薪月份")
+		return
+	}
 	db := m.db(c)
 	q := db.Table("hr_payroll_slips").Where("published = ?", false)
 	month := strings.TrimSpace(in.Month)
@@ -489,7 +672,7 @@ func (m module) releaseAllPayrolls(c *gin.Context) {
 		q = q.Where("month = ?", month+"-01")
 	}
 	res := q.Updates(map[string]any{
-		"net_pay":   gorm.Expr("COALESCE(net_pay, base_salary)"),
+		"net_pay":   netPayExpr(m.db(c)),
 		"published": true,
 	})
 	if res.Error != nil {
@@ -505,8 +688,8 @@ func (m module) releaseAllPayrolls(c *gin.Context) {
 
 func (m module) releaseSinglePayroll(c *gin.Context) {
 	id := c.Param("id")
-	res := m.db(c).Table("hr_payroll_slips").Where("id = ?", id).Updates(map[string]any{
-		"net_pay":   gorm.Expr("COALESCE(net_pay, base_salary)"),
+	res := m.db(c).Table("hr_payroll_slips").Where("id = ? AND NOT published", id).Updates(map[string]any{
+		"net_pay":   netPayExpr(m.db(c)),
 		"published": true,
 	})
 	if err := changed(res); err != nil {
@@ -544,6 +727,11 @@ func (m module) recordSalaryOrHonor(c *gin.Context) {
 		response.BadRequest(c, "请填写员工和变动原因")
 		return
 	}
+	honor := in.ChangeType == "荣誉表彰"
+	if honor && (strings.TrimSpace(in.HonorTitle) == "" || newSalary != nil) || !honor && newSalary == nil {
+		result(c, nil, errInvalid)
+		return
+	}
 	if newSalary != nil && *newSalary < 0 {
 		response.BadRequest(c, "薪资金额不能为负")
 		return
@@ -555,27 +743,30 @@ func (m module) recordSalaryOrHonor(c *gin.Context) {
 			BaseSalary float64
 			Published  bool
 		}
-		slipErr := tx.Table("hr_payroll_slips").Where("employee_id=?", empID).Order("month DESC").Take(&slip).Error
+		slipErr := tx.Table("hr_payroll_slips").Clauses(clause.Locking{Strength: "UPDATE"}).Where("employee_id=?", empID).Order("month DESC").Take(&slip).Error
 		prevSalary := slip.BaseSalary
 		targetSalary := prevSalary
 		if newSalary != nil {
 			targetSalary = *newSalary
 		}
-		if slipErr != nil && !strings.Contains(in.ChangeType, "荣誉") {
+		if slipErr != nil && !(honor && errors.Is(slipErr, gorm.ErrRecordNotFound)) {
 			return slipErr
+		}
+		if !honor && slip.Published {
+			return errConflict
 		}
 		logReason := reason
 		if title := strings.TrimSpace(in.HonorTitle); title != "" {
 			logReason = title + "：" + reason
 		}
 		if e := tx.Exec(
-			"INSERT INTO hr_salary_honor_logs(id,employee_id,previous_salary,new_salary,reason,confirmed_by) VALUES(?,?,?,?,?,?)",
-			id, empID, prevSalary, targetSalary, logReason, shared.CurrentUser(c).ID,
+			"INSERT INTO hr_salary_honor_logs(id,employee_id,previous_salary,new_salary,reason,confirmed_by,change_type,honor_title) VALUES(?,?,?,?,?,?,?,?)",
+			id, empID, prevSalary, targetSalary, logReason, shared.CurrentUser(c).ID, in.ChangeType, in.HonorTitle,
 		).Error; e != nil {
 			return e
 		}
 		if newSalary != nil && slipErr == nil && !slip.Published {
-			if e := changed(tx.Exec("UPDATE hr_payroll_slips SET base_salary=? WHERE id=?", *newSalary, slip.ID)); e != nil {
+			if e := changed(tx.Exec("UPDATE hr_payroll_slips SET base_salary=?,net_pay=NULL WHERE id=? AND NOT published", *newSalary, slip.ID)); e != nil {
 				return e
 			}
 		}
