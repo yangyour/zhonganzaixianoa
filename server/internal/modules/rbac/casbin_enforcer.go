@@ -87,11 +87,18 @@ func (m *Module) HasAction(ctx context.Context, user *shared.AuthUser, resource,
 		return err == nil && allowed
 	}
 	for _, role := range user.RoleIDs {
-		ok, rule, err := m.engine.EnforceEx(roleSubject(role), resource, action)
-		if err != nil || (!ok && len(rule) > 0) {
-			return false
+		// 编码与组织 ID 表示同一角色，任一主体上的显式拒绝都应生效。
+		subject := roleSubject(role)
+		for _, sub := range []string{subject, m.aliases[subject]} {
+			if sub == "" {
+				continue
+			}
+			ok, rule, err := m.engine.EnforceEx(sub, resource, action)
+			if err != nil || (!ok && len(rule) > 0) {
+				return false
+			}
+			allowed = allowed || ok
 		}
-		allowed = allowed || ok
 	}
 	return allowed
 }

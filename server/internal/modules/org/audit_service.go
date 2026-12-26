@@ -67,6 +67,11 @@ func maskCredentials(v any) {
 	}
 }
 
+// AppendAudit 将其他模块的变更与审计链写入同一事务，调用方负责提交或回滚。
+func AppendAudit(tx *gorm.DB, user *shared.AuthUser, module, action, targetID string, detail map[string]any, ip string) error {
+	return appendAudit(tx, user, module, action, targetID, detail, ip)
+}
+
 func appendAudit(tx *gorm.DB, user *shared.AuthUser, module, action, targetID string, detail map[string]any, ip string) error {
 	if detail == nil {
 		detail = map[string]any{}

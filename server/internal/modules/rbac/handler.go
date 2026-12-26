@@ -82,6 +82,10 @@ func (m *Module) matrix(c *gin.Context) {
 		key := strings.TrimPrefix(role.RoleID, "role:")
 		scopes[key] = role.DataScope
 		menus[key] = role.DeniedMenuKeys
+		if role.alias != "" {
+			alias := strings.TrimPrefix(role.alias, "role:")
+			scopes[alias], menus[alias] = role.DataScope, role.DeniedMenuKeys
+		}
 	}
 	for i, o := range overrides {
 		overrides[i].Permission = o.ResourceCode + ":" + o.ActionCode
@@ -113,7 +117,7 @@ func (m *Module) updateRole(c *gin.Context, field string, change func(*RolePermi
 			return err
 		}
 		for _, role := range roles {
-			if role.RoleID != id && role.RoleID != roleSubject(id) {
+			if !role.matches(id) {
 				continue
 			}
 			change(&role)

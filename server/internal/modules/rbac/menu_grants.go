@@ -1,0 +1,228 @@
+package rbac
+
+import (
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"zhonganoa-server/internal/modules/org"
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+type menuGrantInput struct {
+	DataScope      *shared.DataScopeMode `json:"dataScope" binding:"omitempty,oneof=ALL DEPT_AND_SUB BUSINESS_RELATED SELF_ONLY"`
+	MenuIDs        []string              `json:"menuIds" binding:"required,dive,required"`
+	DeniedMenuKeys []string              `json:"deniedMenuKeys" binding:"dive,required"`
+	ActionPerms    []string              `json:"actionPerms" binding:"dive,required"`
+}
+
+type menuGrantSnapshot struct {
+	RoleID         string               `json:"roleId"`
+	RoleCode       string               `json:"roleCode"`
+	RoleName       string               `json:"roleName"`
+	DataScope      shared.DataScopeMode `json:"dataScope"`
+	MenuIDs        []string             `json:"menuIds"`
+	DeniedMenuKeys []string             `json:"deniedMenuKeys"`
+	ActionPerms    []string             `json:"actionPerms"`
+	UpdatedAt      *time.Time           `json:"updatedAt,omitempty"`
+}
+
+type roleMenu struct {
+	RoleID string
+	MenuID string
+}
+
+func (roleMenu) TableName() string { return "sys_role_menus" }
+
+var (
+	errInvalidGrant = errors.New("菜单不存在、已停用或权限编码无效")
+	actionPattern   = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,100}:[a-zA-Z0-9_.-]{1,100}$`)
+)
+
+func (m *Module) getMenuGrants(c *gin.Context) {
+	var snapshot menuGrantSnapshot
+	err := m.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		var err error
+		_, snapshot, err = readMenuGrants(tx, c.Param("id"), "SHARE")
+		return err
+	})
+	respond(c, snapshot, err)
+}
+
+// 先锁定组织角色，保证读取到的菜单、权限和数据范围来自同一次保存。
+func readMenuGrants(tx *gorm.DB, id, lock string) (RolePermission, menuGrantSnapshot, error) {
+	var role RolePermission
+	var snapshot menuGrantSnapshot
+	keys := []string{id, roleSubject(id), strings.TrimPrefix(id, "role:")}
+	var matches []org.Role
+	if err := tx.Clauses(clause.Locking{Strength: lock}).Where("id IN ? OR code IN ?", keys, keys).
+		Order("id").Find(&matches).Error; err != nil {
+		return role, snapshot, err
+	}
+	if len(matches) == 0 {
+		return role, snapshot, gorm.ErrRecordNotFound
+	}
+	roles, err := listRoles(tx)
+	if err != nil {
+		return role, snapshot, err
+	}
+	for _, candidate := range roles {
+		if candidate.matches(id) {
+			role = candidate
+			break
+		}
+	}
+	index := slices.IndexFunc(matches, func(r org.Role) bool { return r.ID == role.RoleID })
+	if index < 0 {
+		return role, snapshot, gorm.ErrRecordNotFound
+	}
+	r := matches[index]
+	snapshot = menuGrantSnapshot{
+		RoleID: r.ID, RoleName: r.Name, RoleCode: r.Code, DataScope: role.DataScope,
+		MenuIDs: []string{}, DeniedMenuKeys: role.DeniedMenuKeys, ActionPerms: role.DefaultActions,
+	}
+	if !role.UpdatedAt.IsZero() {
+		snapshot.UpdatedAt = &role.UpdatedAt
+	}
+	err = tx.Model(&roleMenu{}).Where("role_id = ?", r.ID).Order("menu_id").Pluck("menu_id", &snapshot.MenuIDs).Error
+	return role, snapshot, err
+}
+
+func (m *Module) putMenuGrants(c *gin.Context) {
+	var in menuGrantInput
+	if c.ShouldBindJSON(&in) != nil {
+		response.BadRequest(c, "请检查菜单列表和数据范围")
+		return
+	}
+	var after menuGrantSnapshot
+	err := m.refresh(c.Request.Context(), func(tx *gorm.DB) error {
+		role, before, err := readMenuGrants(tx, c.Param("id"), "UPDATE")
+		if err != nil {
+			return err
+		}
+		if err = in.normalize(tx); err != nil {
+			return err
+		}
+		if in.DataScope != nil {
+			role.DataScope = *in.DataScope
+		}
+		role.DeniedMenuKeys, role.DefaultActions = in.DeniedMenuKeys, in.ActionPerms
+		role.UpdatedAt = tx.NowFunc().UTC().Truncate(time.Microsecond)
+		if err = replaceMenuGrants(tx, role, in.MenuIDs); err != nil {
+			return err
+		}
+		after = before
+		after.DataScope, after.MenuIDs, after.DeniedMenuKeys, after.ActionPerms = role.DataScope, in.MenuIDs, role.DeniedMenuKeys, role.DefaultActions
+		after.UpdatedAt = &role.UpdatedAt
+		return m.appendAudit(tx, shared.CurrentUser(c), "roles", "menu-grants", role.RoleID, map[string]any{
+			"summary": "更新角色授权 " + role.RoleName, "beforeData": before, "afterData": after,
+		}, c.ClientIP())
+	})
+	if errors.Is(err, errInvalidGrant) {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	respond(c, after, err)
+}
+
+func uniqueValues(values []string) []string {
+	for i := range values {
+		values[i] = strings.TrimSpace(values[i])
+	}
+	slices.Sort(values)
+	return slices.Compact(values)
+}
+
+// 前端可只提交 menuIds。此时从所选按钮提取动作，未选中的目录和页面写入旧版禁用列表。
+func (in *menuGrantInput) normalize(tx *gorm.DB) error {
+	in.MenuIDs = uniqueValues(in.MenuIDs)
+	selected := make(map[string]bool, len(in.MenuIDs))
+	for _, id := range in.MenuIDs {
+		if id == "" {
+			return errInvalidGrant
+		}
+		selected[id] = true
+	}
+	var menus []struct{ ID, ParentID, MenuKey, MenuType, Perms string }
+	if err := tx.Table("sys_menus").Clauses(clause.Locking{Strength: "SHARE"}).
+		Select("id, parent_id, menu_key, menu_type, perms").Where("status = ?", "active").Order("id").Find(&menus).Error; err != nil {
+		return err
+	}
+	parents := make(map[string]string, len(menus))
+	actions := []string{}
+	for _, menu := range menus {
+		parents[menu.ID] = menu.ParentID
+		if selected[menu.ID] && menu.MenuType == "F" && menu.Perms != "" {
+			actions = append(actions, menu.Perms)
+		}
+	}
+	// 允许客户端只传叶子节点；禁用父目录时子节点也不可授权。
+	for _, id := range in.MenuIDs {
+		seen := map[string]bool{}
+		for id != "" {
+			parent, active := parents[id]
+			if !active || seen[id] {
+				return errInvalidGrant
+			}
+			seen[id], selected[id] = true, true
+			id = parent
+		}
+	}
+	if in.DeniedMenuKeys == nil {
+		in.DeniedMenuKeys = []string{}
+		for _, menu := range menus {
+			if menu.MenuType != "F" && !selected[menu.ID] {
+				in.DeniedMenuKeys = append(in.DeniedMenuKeys, menu.MenuKey)
+			}
+		}
+	}
+	if in.ActionPerms == nil {
+		in.ActionPerms = actions
+	}
+	in.DeniedMenuKeys = uniqueValues(in.DeniedMenuKeys)
+	in.ActionPerms = uniqueValues(in.ActionPerms)
+	if slices.Contains(in.DeniedMenuKeys, "") {
+		return errInvalidGrant
+	}
+	for _, action := range in.ActionPerms {
+		if !actionPattern.MatchString(action) {
+			return errInvalidGrant
+		}
+	}
+	return nil
+}
+
+func replaceMenuGrants(tx *gorm.DB, role RolePermission, ids []string) error {
+	if err := tx.Where("role_id = ?", role.RoleID).Delete(&roleMenu{}).Error; err != nil {
+		return err
+	}
+	if len(ids) > 0 {
+		rows := make([]roleMenu, len(ids))
+		for i, id := range ids {
+			rows[i] = roleMenu{RoleID: role.RoleID, MenuID: id}
+		}
+		if err := tx.CreateInBatches(&rows, 500).Error; err != nil {
+			return err
+		}
+	}
+	if err := checkRow(tx.Model(&org.Role{}).Where("id = ?", role.RoleID).Update("data_scope", role.DataScope)); err != nil {
+		return err
+	}
+	rows := []RolePermission{role}
+	if role.legacyID != "" {
+		legacy := role
+		legacy.RoleID = role.legacyID
+		rows = append(rows, legacy)
+	}
+	return tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "role_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"role_name", "data_scope", "denied_menu_keys", "default_actions", "updated_at"}),
+	}).Create(&rows).Error
+}

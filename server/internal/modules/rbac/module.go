@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -17,11 +18,13 @@ var _ shared.FeatureChecker = (*Module)(nil)
 var _ shared.PermissionEnforcer = (*Module)(nil)
 
 type Module struct {
-	deps      *shared.Deps
-	editionMu sync.RWMutex
-	policyMu  sync.RWMutex
-	engine    *casbin.Enforcer
-	scopes    map[string]shared.DataScopeMode
+	deps        *shared.Deps
+	editionMu   sync.RWMutex
+	policyMu    sync.RWMutex
+	engine      *casbin.Enforcer
+	scopes      map[string]shared.DataScopeMode
+	aliases     map[string]string
+	appendAudit func(*gorm.DB, *shared.AuthUser, string, string, string, map[string]any, string) error
 }
 
 // NewModule 在 SQL 迁移完成后调用。仅在初始策略加载成功后发布共享接口。
@@ -29,7 +32,7 @@ func NewModule(deps *shared.Deps) (*Module, error) {
 	if _, err := gormadapter.NewAdapterByDB(deps.DB); err != nil {
 		return nil, err
 	}
-	m := &Module{deps: deps}
+	m := &Module{deps: deps, appendAudit: org.AppendAudit}
 	if err := m.refresh(context.Background(), nil); err != nil {
 		return nil, err
 	}
@@ -38,7 +41,7 @@ func NewModule(deps *shared.Deps) (*Module, error) {
 }
 
 func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
-	group := authed.Group("/admin/rbac", func(c *gin.Context) {
+	admin := authed.Group("/admin", func(c *gin.Context) {
 		user := shared.CurrentUser(c)
 		if user == nil || user.ID == "" {
 			response.Unauthorized(c, "请先登录")
@@ -47,8 +50,8 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
 		}
 		c.Next()
 	})
-	group.GET("/edition", m.getEdition)
-	group.Use(func(c *gin.Context) {
+	admin.GET("/rbac/edition", m.getEdition)
+	admin.Use(func(c *gin.Context) {
 		if !shared.CurrentUser(c).IsAdmin {
 			response.Forbidden(c, "仅管理员可操作")
 			c.Abort()
@@ -56,6 +59,10 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
 		}
 		c.Next()
 	})
+	admin.GET("/roles/:id/menu-grants", m.getMenuGrants)
+	admin.PUT("/roles/:id/menu-grants", m.putMenuGrants)
+
+	group := admin.Group("/rbac")
 	group.PUT("/edition", m.putEdition)
 	group.PUT("/features", m.putFeature)
 	group.GET("/matrix", m.matrix)
@@ -75,6 +82,7 @@ func (m *Module) refresh(ctx context.Context, write func(*gorm.DB) error) error 
 	defer m.policyMu.Unlock()
 	var next *casbin.Enforcer
 	scopes := make(map[string]shared.DataScopeMode)
+	aliases := make(map[string]string)
 	err := m.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if write != nil {
 			if err := write(tx); err != nil {
@@ -90,13 +98,21 @@ func (m *Module) refresh(ctx context.Context, write func(*gorm.DB) error) error 
 			return err
 		}
 		for _, role := range roles {
+			if role.alias != "" {
+				subject := roleSubject(role.RoleID)
+				aliases[subject], aliases[role.alias] = role.alias, subject
+				alias := role
+				alias.RoleID = role.alias
+				roles = append(roles, alias)
+				scopes[alias.RoleID] = role.DataScope
+			}
 			scopes[roleSubject(role.RoleID)] = role.DataScope
 		}
 		next, err = loadEngine(tx, roles, overrides)
 		return err
 	})
 	if err == nil {
-		m.engine, m.scopes = next, scopes
+		m.engine, m.scopes, m.aliases = next, scopes, aliases
 	}
 	return err
 }

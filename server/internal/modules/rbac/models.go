@@ -5,6 +5,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/shared"
 )
 
@@ -19,6 +20,8 @@ type EditionConfig struct {
 func (EditionConfig) TableName() string { return "sys_edition_config" }
 
 type RolePermission struct {
+	alias          string
+	legacyID       string
 	RoleID         string               `gorm:"primaryKey" json:"roleId"`
 	RoleName       string               `json:"roleName"`
 	DataScope      shared.DataScopeMode `json:"dataScope"`
@@ -52,15 +55,53 @@ func listRoles(db *gorm.DB) ([]RolePermission, error) {
 	if !db.Migrator().HasTable("sys_roles") {
 		return roles, nil
 	}
-	var others []RolePermission
-	err := db.Table("sys_roles").Select("id AS role_id, name AS role_name, data_scope").
-		Where("id NOT IN (SELECT role_id FROM sys_role_permissions)").Order("id").Find(&others).Error
-	if err != nil {
+	var orgRoles []org.Role
+	if err := db.Order("id").Find(&orgRoles).Error; err != nil {
 		return nil, err
 	}
-	for i := range others {
-		others[i].DeniedMenuKeys = []string{}
-		others[i].DefaultActions = []string{}
+	// 组织 ID 优先。编码可能与另一个角色的 ID 重名，不允许借别名跨角色授权。
+	ids := make(map[string]bool)
+	for _, r := range orgRoles {
+		ids[roleSubject(r.ID)] = true
 	}
-	return append(roles, others...), nil
+	saved := make(map[string]RolePermission)
+	for _, p := range roles {
+		saved[p.RoleID] = p
+	}
+	result := make([]RolePermission, 0, len(orgRoles))
+	for _, r := range orgRoles {
+		p, ok := saved[r.ID]
+		delete(saved, r.ID)
+		alias := roleSubject(r.Code)
+		if alias != r.ID && r.Code != "" && (!ids[alias] || alias == roleSubject(r.ID)) {
+			// 旧版登录和授权可能只保留 role:<code>，组织关联始终用 sys_roles.id。
+			if legacy, exists := saved[alias]; exists {
+				if !ok {
+					p, ok = legacy, true
+				}
+				p.legacyID = alias
+				delete(saved, alias)
+			}
+			if alias != roleSubject(r.ID) {
+				p.alias = alias
+			}
+		}
+		if !ok {
+			p.DataScope = r.DataScope
+			p.DeniedMenuKeys, p.DefaultActions = []string{}, []string{}
+		}
+		p.RoleID, p.RoleName = r.ID, r.Name
+		result = append(result, p)
+	}
+	// 保留仅存在于旧版 RBAC 的主体。
+	for _, p := range roles {
+		if _, ok := saved[p.RoleID]; ok {
+			result = append(result, p)
+		}
+	}
+	return result, nil
+}
+
+func (p RolePermission) matches(id string) bool {
+	return p.RoleID == id || roleSubject(p.RoleID) == roleSubject(id) || p.alias == roleSubject(id)
 }
