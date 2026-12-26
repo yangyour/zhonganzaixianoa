@@ -42,22 +42,23 @@ func (m money) Value() (driver.Value, error) { return m.String(), nil }
 func (m *money) Scan(v any) error { return m.parse(fmt.Sprint(v)) }
 
 type lead struct {
-	ID                 string    `json:"id"`
-	LeadNo             string    `json:"leadNo"`
-	Title              string    `json:"title"`
-	CustomerID         string    `json:"customerId"`
-	CustomerName       string    `json:"customerName"`
-	Source             string    `json:"source"`
-	VendorBrand        string    `json:"vendorBrand"`
-	EstimatedAmount    money     `json:"estimatedAmount"`
-	Status             string    `json:"status"`
-	OwnerID            *string   `json:"ownerId"`
-	OwnerName          string    `json:"ownerName"`
-	DeptID             string    `json:"deptId"`
-	ConvertedProjectID *string   `json:"convertedProjectId"`
-	CreatedAt          time.Time `json:"createdAt"`
-	UpdatedAt          time.Time `json:"updatedAt"`
-	Comments           []comment `json:"comments" gorm:"foreignKey:LeadID"`
+	ID                   string    `json:"id"`
+	LeadNo               string    `json:"leadNo"`
+	Title                string    `json:"title"`
+	CustomerID           string    `json:"customerId"`
+	CustomerName         string    `json:"customerName"`
+	Source               string    `json:"source"`
+	VendorBrand          string    `json:"vendorBrand"`
+	EstimatedAmount      money     `json:"estimatedAmount"`
+	Status               string    `json:"status"`
+	OwnerID              *string   `json:"ownerId"`
+	OwnerName            string    `json:"ownerName"`
+	DeptID               string    `json:"deptId"`
+	ConvertedProjectCode string    `json:"convertedProjectCode,omitempty" gorm:"->;-:migration"`
+	ConvertedProjectID   *string   `json:"convertedProjectId"`
+	CreatedAt            time.Time `json:"createdAt"`
+	UpdatedAt            time.Time `json:"updatedAt"`
+	Comments             []comment `json:"comments" gorm:"foreignKey:LeadID"`
 }
 
 func (lead) TableName() string { return "sal_leads" }
@@ -155,10 +156,13 @@ type projectInput struct {
 }
 
 type strategyPatch struct {
-	WinStatus    *string `json:"winStatus,omitempty"`
-	RiskType     *string `json:"riskType,omitempty"`
-	StrategyPlan *string `json:"strategyPlan,omitempty"`
-	NextPlan     *string `json:"nextPlan,omitempty"`
+	Name             *string `json:"name"`
+	ExpectedSignDate *string `json:"expectedSignDate"`
+	IsKeyProject     *bool   `json:"isKeyProject"`
+	WinStatus        *string `json:"winStatus,omitempty"`
+	RiskType         *string `json:"riskType,omitempty"`
+	StrategyPlan     *string `json:"strategyPlan,omitempty"`
+	NextPlan         *string `json:"nextPlan,omitempty"`
 }
 
 type Metric struct {

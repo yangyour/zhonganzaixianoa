@@ -34,6 +34,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	leads.POST("", access("sales.leads", "create"), s.addLead)
 	leads.POST("/:id/comments", access("sales.leads", "comment"), s.addComment)
 	leads.POST("/:id/claim", access("sales.leads", "claim"), s.claimLead)
+	leads.POST("/:id/return", access("sales.leads", "claim"), s.returnLead)
 	leads.POST("/:id/convert", access("sales.leads", "convert"), access("sales.projects", "create"), s.addProject)
 	projects := sales.Group("/projects")
 	projects.GET("/board", access("sales.projects", "view"), s.board)

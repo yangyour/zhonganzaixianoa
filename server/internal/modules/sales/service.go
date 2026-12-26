@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,75 +25,6 @@ var errClaimed = errors.New("这条线索已被认领，请刷新公海")
 var errConverted = errors.New("该线索已转立项或已关闭")
 var stages = []string{"1-1", "2-1", "2-2", "3-1", "3-2", "3-3", "4-1"}
 var businessZone = time.FixedZone("CST", 8*3600)
-
-var (
-	convertedProjectCodeMu    sync.RWMutex
-	convertedProjectCodeCache = map[string]string{}
-)
-
-func storeConvertedProjectCode(projectID, projectNo string) {
-	pid := strings.TrimSpace(projectID)
-	code := strings.TrimSpace(projectNo)
-	if pid == "" || code == "" {
-		return
-	}
-	convertedProjectCodeMu.Lock()
-	if len(convertedProjectCodeCache) >= 4096 {
-		clear(convertedProjectCodeCache)
-	}
-	convertedProjectCodeCache[pid] = code
-	convertedProjectCodeMu.Unlock()
-}
-
-func lookupConvertedProjectCode(projectID string) (string, bool) {
-	pid := strings.TrimSpace(projectID)
-	if pid == "" {
-		return "", false
-	}
-	convertedProjectCodeMu.RLock()
-	code, ok := convertedProjectCodeCache[pid]
-	convertedProjectCodeMu.RUnlock()
-	return code, ok
-}
-
-// AfterFind 在查询线索列表时通过 LEFT JOIN sal_projects 补齐真实项目业务编号（如 PRJ-2026-001），避免前端暴露内部主键。
-func (l *lead) AfterFind(tx *gorm.DB) error {
-	if l == nil || tx == nil || l.ConvertedProjectID == nil {
-		return nil
-	}
-	pid := strings.TrimSpace(*l.ConvertedProjectID)
-	if pid == "" {
-		return nil
-	}
-	var code string
-	err := tx.Session(&gorm.Session{NewDB: true}).
-		Table("sal_leads AS l").
-		Joins("LEFT JOIN sal_projects AS p ON p.id = l.converted_project_id").
-		Where("l.id = ?", l.ID).
-		Select("COALESCE(p.project_no, '')").
-		Scan(&code).Error
-	if err == nil {
-		storeConvertedProjectCode(pid, code)
-	}
-	return nil
-}
-
-// MarshalJSON 为已转立项的线索附带 convertedProjectCode（真实业务编号 PRJ-xxxx）。
-func (l lead) MarshalJSON() ([]byte, error) {
-	type leadAlias lead
-	out := struct {
-		leadAlias
-		ConvertedProjectCode string `json:"convertedProjectCode,omitempty"`
-	}{
-		leadAlias: leadAlias(l),
-	}
-	if l.ConvertedProjectID != nil {
-		if code, ok := lookupConvertedProjectCode(*l.ConvertedProjectID); ok {
-			out.ConvertedProjectCode = code
-		}
-	}
-	return json.Marshal(out)
-}
 
 func first(values ...string) string {
 	for _, v := range values {
@@ -179,7 +109,30 @@ func writeTrack(tx *gorm.DB, u *shared.AuthUser, id, action string, detail any) 
 	return tx.Create(&track{ID: uuid.NewString(), ProjectID: id, ActorID: u.ID, ActorName: u.Name, Action: action, Detail: raw}).Error
 }
 
-func createProject(db *gorm.DB, u *shared.AuthUser, in projectInput, leadID string) (project, error) {
+// A project form can supply just the company name. Resolve it within the
+// seller's CRM scope. Prospects without a customer file remain name-only.
+func (s service) bindProjectCustomer(tx *gorm.DB, u *shared.AuthUser, p *project) error {
+	q := s.deps.Perm.ApplyDataScope(tx.Table("crm_customers"), u, shared.ScopeColumns{
+		OwnerCol: "owner_id", DeptCol: "dept_id", SalesCol: "owner_id", PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators",
+	})
+	var customer struct{ ID, Name string }
+	if p.CustomerID != "" {
+		q = q.Where("id=?", p.CustomerID)
+	} else {
+		q = q.Where("name=?", p.CustomerName)
+	}
+	err := q.Select("id,name").Clauses(clause.Locking{Strength: "SHARE"}).Take(&customer).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) && p.CustomerID == "" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p.CustomerID, p.CustomerName = customer.ID, customer.Name
+	return nil
+}
+
+func (s service) createProject(db *gorm.DB, u *shared.AuthUser, in projectInput, leadID string) (project, error) {
 	id := uuid.NewString()
 	p := project{ID: id, ProjectNo: number("PRJ", id), Name: first(in.Name, in.ProjectName),
 		CustomerID: in.CustomerID, CustomerName: first(in.CustomerName), OwnerID: u.ID, OwnerName: u.Name, DeptID: u.DeptID, DeptName: u.Department,
@@ -233,6 +186,12 @@ func createProject(db *gorm.DB, u *shared.AuthUser, in projectInput, leadID stri
 				}
 			}
 		}
+		// Historical leads use sal-c-* identifiers outside the CRM namespace.
+		if leadID == "" || !strings.HasPrefix(p.CustomerID, "sal-c-") {
+			if err := s.bindProjectCustomer(tx, u, &p); err != nil {
+				return err
+			}
+		}
 		if err := tx.Create(&p).Error; err != nil {
 			return err
 		}
@@ -251,9 +210,6 @@ func createProject(db *gorm.DB, u *shared.AuthUser, in projectInput, leadID stri
 			"expectedAmount": p.ExpectedAmount, "riskType": p.RiskType, "winStatus": p.WinStatus,
 		})
 	})
-	if err == nil && leadID != "" {
-		storeConvertedProjectCode(p.ID, p.ProjectNo)
-	}
 	return p, err
 }
 
@@ -272,6 +228,25 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 			changes[key] = strings.TrimSpace(*v)
 		}
 	}
+	if patch.Name != nil {
+		if first(*patch.Name) == "" {
+			return p, invalid("请填写项目名称")
+		}
+		changes["name"] = first(*patch.Name)
+	}
+	if patch.IsKeyProject != nil {
+		changes["is_key_project"] = *patch.IsKeyProject
+	}
+	if patch.ExpectedSignDate != nil {
+		changes["expected_sign_date"] = nil
+		if *patch.ExpectedSignDate != "" {
+			date, err := time.Parse(time.DateOnly, *patch.ExpectedSignDate)
+			if err != nil {
+				return p, invalid("预计签约日期格式不正确")
+			}
+			changes["expected_sign_date"] = date
+		}
+	}
 	if len(changes) == 0 {
 		return p, invalid("请选择要更新的内容")
 	}
@@ -285,14 +260,16 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 		if err := s.projects(tx, u).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", id).Take(&p).Error; err != nil {
 			return err
 		}
-		before := map[string]string{
+		before := map[string]any{
+			"name": p.Name, "expected_sign_date": p.ExpectedSignDate, "is_key_project": p.IsKeyProject,
 			"win_status": p.WinStatus, "risk_type": p.RiskType,
 			"strategy_plan": p.StrategyPlan, "next_plan": p.NextPlan,
 		}
 		if err := tx.Model(&p).Updates(changes).Error; err != nil {
 			return err
 		}
-		after := map[string]string{
+		after := map[string]any{
+			"name": p.Name, "expected_sign_date": p.ExpectedSignDate, "is_key_project": p.IsKeyProject,
 			"win_status": p.WinStatus, "risk_type": p.RiskType,
 			"strategy_plan": p.StrategyPlan, "next_plan": p.NextPlan,
 		}

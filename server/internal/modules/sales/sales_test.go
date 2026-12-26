@@ -91,7 +91,7 @@ func TestEscalationAndRisks(t *testing.T) {
 
 func TestLeadMarshalConvertedProjectCode(t *testing.T) {
 	pid := "sal-p-1"
-	storeConvertedProjectCode(pid, "PRJ-2026-001")
+
 	converted := lead{
 		ID:                 "sal-l-6",
 		LeadNo:             "LD-26006",
@@ -99,7 +99,7 @@ func TestLeadMarshalConvertedProjectCode(t *testing.T) {
 		CustomerName:       "华强智造",
 		EstimatedAmount:    21200000,
 		Status:             "已转立项",
-		ConvertedProjectID: &pid,
+		ConvertedProjectID: &pid, ConvertedProjectCode: "PRJ-2026-001",
 	}
 	raw, err := json.Marshal(converted)
 	if err != nil {
@@ -139,16 +139,16 @@ func TestMigration017PriceApprovalSeedsSyntax(t *testing.T) {
 
 	// 用 methodology.CalculatePriceFinancials 精确校验 5 条种子单据的财务指标与 017 SQL 落库值 100% 一致
 	cases := []struct {
-		id              string
-		items           []methodology.PriceItem
-		expense         json.Number
-		wantSales       json.Number
-		wantCost        json.Number
-		wantNet         json.Number
-		wantRate        json.Number
-		wantBelow       bool
-		wantStrategic   json.Number
-		wantSpecial     bool
+		id            string
+		items         []methodology.PriceItem
+		expense       json.Number
+		wantSales     json.Number
+		wantCost      json.Number
+		wantNet       json.Number
+		wantRate      json.Number
+		wantBelow     bool
+		wantStrategic json.Number
+		wantSpecial   bool
 	}{
 		{
 			id: "pa-seed-01",
@@ -249,7 +249,7 @@ func salesDB(t *testing.T) *gorm.DB {
 	if err := db.Raw("SELECT current_schema()").Scan(&current).Error; err != nil || current != schema {
 		t.Fatal("invalid schema", err)
 	}
-	for _, file := range []string{"002_edition_rbac.sql", "008_sales_leads_projects.sql", "008_sales_leads_projects.sql"} {
+	for _, file := range []string{"002_edition_rbac.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "008_sales_leads_projects.sql"} {
 		raw, err := os.ReadFile("../../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -371,6 +371,34 @@ func TestPostgresSales(t *testing.T) {
 		}
 	})
 
+	t.Run("ReturnAndReclaim", func(t *testing.T) {
+		path := "leads/sal-l-3/"
+		check(t, "wanghy", "POST", path+"claim", "", 200)
+		check(t, "wanghy", "POST", path+"comments", `{"content":"原销售跟进"}`, 200)
+		check(t, "fangm", "POST", path+"return", "", 403)
+		check(t, "wanghy", "POST", path+"return", "", 200)
+		check(t, "wanghy", "POST", path+"return", "", 403)
+		if body := check(t, "fangm", "GET", "leads?pool=public", "", 200); strings.Contains(body, "原销售跟进") || !strings.Contains(body, "sal-l-3") {
+			t.Fatal(body)
+		}
+		check(t, "fangm", "POST", path+"claim", "", 200)
+		check(t, "wanghy", "POST", "leads/sal-l-6/return", "", 403)
+	})
+	t.Run("BindAndEdit", func(t *testing.T) {
+		payload := `{"name":"新增项目","customerName":"深圳市思乐数据技术有限公司","riskType":"无风险","products":[{"vendorBrand":"华为","productModel":"S1","quantity":1,"unitPrice":2}]}`
+		body := check(t, "wanghy", "POST", "projects", payload, 200)
+		var out struct{ Data project }
+		if json.Unmarshal([]byte(body), &out) != nil || out.Data.CustomerID != "crm:002082" {
+			t.Fatal(body)
+		}
+		path := "projects/" + out.Data.ID
+		check(t, "wanghy", "PATCH", path, `{"name":"项目更名","expectedSignDate":"2027-06-01","isKeyProject":true}`, 200)
+		body = check(t, "wanghy", "GET", "projects/board?keyword=项目更名", "", 200)
+		if !strings.Contains(body, "2027-06-01") || !strings.Contains(body, `"isKeyProject":true`) {
+			t.Fatal(body)
+		}
+		check(t, "fangm", "POST", "projects", strings.Replace(payload, "{", `{"customerId":"crm:002082",`, 1), 404)
+	})
 	t.Run("ConversionRollback", func(t *testing.T) {
 		// 在事务最后一步拒绝留痕，确认线索和两张项目表均未留下部分结果。
 		if err := db.Exec("ALTER TABLE sal_project_tracks ADD CONSTRAINT test_track CHECK (action <> '线索转立项')").Error; err != nil {

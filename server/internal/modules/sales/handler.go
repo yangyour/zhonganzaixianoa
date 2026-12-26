@@ -82,7 +82,12 @@ func (s service) listLeads(c *gin.Context) {
 		return
 	}
 	var rows []lead
-	err := db.Preload("Comments", func(tx *gorm.DB) *gorm.DB { return tx.Order("created_at,id") }).
+	// Public leads do not expose follow-up notes left by a previous owner.
+	if first(q.Pool, q.Tab) == "mine" {
+		db = db.Preload("Comments", func(tx *gorm.DB) *gorm.DB { return tx.Order("created_at,id") })
+	}
+	err := db.Select(`sal_leads.*, (SELECT p.project_no FROM sal_projects p
+        WHERE p.id=sal_leads.converted_project_id) AS converted_project_code`).
 		Order("updated_at DESC,id").Limit(q.Size).Offset((q.Page - 1) * q.Size).Find(&rows).Error
 	if !failed(c, err) {
 		response.OKPage(c, rows, q.Page, q.Size, total)
@@ -126,6 +131,21 @@ func (s service) claimLead(c *gin.Context) {
 	}
 }
 
+func (s service) returnLead(c *gin.Context) {
+	u := shared.CurrentUser(c)
+	var l lead
+	result := s.db(c).Raw(`UPDATE sal_leads SET owner_id=NULL,owner_name='',dept_id='',status='公海待认领',updated_at=now()
+        WHERE id=? AND owner_id=? AND status='跟进中' AND converted_project_id IS NULL RETURNING *`, c.Param("id"), u.ID).Scan(&l)
+	if failed(c, result.Error) {
+		return
+	}
+	if result.RowsAffected != 1 {
+		response.Forbidden(c, "只能退回本人跟进中的线索")
+		return
+	}
+	s.saved(c, "lead.return", l.ID, l)
+}
+
 func (s service) addComment(c *gin.Context) {
 	var in struct {
 		Content string `json:"content"`
@@ -157,7 +177,7 @@ func (s service) addProject(c *gin.Context) {
 		response.BadRequest(c, "请检查项目信息和设备单价")
 		return
 	}
-	p, err := createProject(s.db(c), shared.CurrentUser(c), in, leadID)
+	p, err := s.createProject(s.db(c), shared.CurrentUser(c), in, leadID)
 	if failed(c, err) {
 		return
 	}
