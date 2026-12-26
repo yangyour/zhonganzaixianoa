@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -239,12 +240,12 @@ var builtInAgentsCatalog = map[string]builtInAgentMeta{
 					{Label: "发起时点", Value: "到期前 15 个工作日"},
 					{Label: "转正门槛", Value: "满足 4 项硬性条件"},
 				},
-				Answer:       "新员工办理转正需满足以下 4 个核心条件，并按 4 步完成线上审批：\n【转正必备 4 项条件】\n1. 文化与制度通关：完成入职培训与保密测验 ≥ 80 分。\n2. 试用期业务达标：完成《试用期目标任务书》核定指标。\n3. 考勤与日报合规：试用期内无旷工，工作日报按时提交率 ≥ 90%。\n4. 导师与主管评估通过：直属主管与部门负责人评定达到胜任（B 级及以上）。\n【线上转正 4 步流程】\n① 到期前 15 天提交《试用期转正申请》 → ② 部门内部转正述职 → ③ 直属主管 → 部门负责人 → HRBP 线上会签 → ④ 审批通过后次月起按正式薪资福利执行。",
-				Content:      "新员工办理转正需满足以下 4 个核心条件，并按 4 步完成线上审批：\n【转正必备 4 项条件】\n1. 文化与制度通关：完成入职培训与保密测验 ≥ 80 分。\n2. 试用期业务达标：完成《试用期目标任务书》核定指标。\n3. 考勤与日报合规：试用期内无旷工，工作日报按时提交率 ≥ 90%。\n4. 导师与主管评估通过：直属主管与部门负责人评定达到胜任（B 级及以上）。\n【线上转正 4 步流程】\n① 到期前 15 天提交《试用期转正申请》 → ② 部门内部转正述职 → ③ 直属主管 → 部门负责人 → HRBP 线上会签 → ④ 审批通过后次月起按正式薪资福利执行。",
-				Visibility:   "public",
-				ActionLabel:  "一键发起试用期转正申请",
-				ActionType:   "start_hr_conversion",
-				UpdatedAt:    "2026-12-26",
+				Answer:      "新员工办理转正需满足以下 4 个核心条件，并按 4 步完成线上审批：\n【转正必备 4 项条件】\n1. 文化与制度通关：完成入职培训与保密测验 ≥ 80 分。\n2. 试用期业务达标：完成《试用期目标任务书》核定指标。\n3. 考勤与日报合规：试用期内无旷工，工作日报按时提交率 ≥ 90%。\n4. 导师与主管评估通过：直属主管与部门负责人评定达到胜任（B 级及以上）。\n【线上转正 4 步流程】\n① 到期前 15 天提交《试用期转正申请》 → ② 部门内部转正述职 → ③ 直属主管 → 部门负责人 → HRBP 线上会签 → ④ 审批通过后次月起按正式薪资福利执行。",
+				Content:     "新员工办理转正需满足以下 4 个核心条件，并按 4 步完成线上审批：\n【转正必备 4 项条件】\n1. 文化与制度通关：完成入职培训与保密测验 ≥ 80 分。\n2. 试用期业务达标：完成《试用期目标任务书》核定指标。\n3. 考勤与日报合规：试用期内无旷工，工作日报按时提交率 ≥ 90%。\n4. 导师与主管评估通过：直属主管与部门负责人评定达到胜任（B 级及以上）。\n【线上转正 4 步流程】\n① 到期前 15 天提交《试用期转正申请》 → ② 部门内部转正述职 → ③ 直属主管 → 部门负责人 → HRBP 线上会签 → ④ 审批通过后次月起按正式薪资福利执行。",
+				Visibility:  "public",
+				ActionLabel: "一键发起试用期转正申请",
+				ActionType:  "start_hr_conversion",
+				UpdatedAt:   "2026-12-26",
 			},
 			{
 				ID:       "hr-onboarding",
@@ -526,7 +527,7 @@ type agentDBRow struct {
 	Accent                string
 	WelcomeMessage        string
 	QuickPromptsJSON      string
-	DeletedDefaultKBsJSON string
+	DeletedDefaultKBsJSON string `gorm:"column:deleted_default_kbs_json"`
 }
 
 type knowledgeDBRow struct {
@@ -698,7 +699,7 @@ func (m module) loadKnowledgeByAgent(db *gorm.DB, u *shared.AuthUser, agentID st
 	for _, r := range rows {
 		title := redact(r.Title)
 		content := redact(r.Content)
-		if !u.IsAdmin && restrictedReason(nil, u, title+" "+content) != "" {
+		if !u.IsAdmin && restrictedReason(db, u, title+" "+content) != "" {
 			continue
 		}
 		cat := strings.TrimSpace(r.Category)
@@ -706,6 +707,9 @@ func (m module) loadKnowledgeByAgent(db *gorm.DB, u *shared.AuthUser, agentID st
 			cat = "制度问答"
 		}
 		kws := parseStringSlice(r.KeywordsJSON)
+		for i := range kws {
+			kws[i] = redact(kws[i])
+		}
 		upd := strings.TrimSpace(r.UpdatedAt)
 		if upd == "" {
 			upd = today
@@ -797,7 +801,13 @@ func (m module) saveAgent(c *gin.Context) {
 	if hasPlainKey {
 		in.Name = strings.ReplaceAll(in.Name, rawKey, maskedKey)
 		prompt = strings.ReplaceAll(prompt, rawKey, maskedKey)
-		if strings.Contains(in.DeptID, rawKey) {
+		for _, v := range []*string{&in.Kind, &in.Department, &in.Tagline, &in.Icon, &in.Accent, &in.WelcomeMessage} {
+			*v = strings.ReplaceAll(*v, rawKey, maskedKey)
+		}
+		for i := range in.QuickPrompts {
+			in.QuickPrompts[i] = strings.ReplaceAll(in.QuickPrompts[i], rawKey, maskedKey)
+		}
+		if strings.Contains(in.ID, rawKey) || strings.Contains(in.DeptID, rawKey) {
 			response.BadRequest(c, "请检查部门")
 			return
 		}
@@ -1218,7 +1228,9 @@ func snippets(q *gorm.DB) ([]entry, error) {
 func (m module) knowledge(c *gin.Context) {
 	db := m.db(c)
 	ensureAISchema(db)
-	rows, err := snippets(knowledgeScope(db, shared.CurrentUser(c), c.Query("agentId")).Order("created_at DESC,id"))
+	u := shared.CurrentUser(c)
+	rows, err := snippets(knowledgeScope(db, u, c.Query("agentId")).Order("created_at DESC,id"))
+	rows = slices.DeleteFunc(rows, func(v entry) bool { return restrictedReason(db, u, v.Title+" "+v.Content) != "" })
 	result(c, rows, err)
 }
 
@@ -1284,6 +1296,9 @@ func (m module) addKnowledge(c *gin.Context) {
 	kws := in.Keywords
 	if kws == nil {
 		kws = []string{}
+	}
+	for i := range kws {
+		kws[i] = redact(kws[i])
 	}
 	rawKws, _ := json.Marshal(kws)
 	updatedAt := strings.TrimSpace(in.UpdatedAt)
@@ -1366,20 +1381,31 @@ func (m module) updateKnowledge(c *gin.Context) {
 	if kws == nil {
 		kws = []string{}
 	}
+	for i := range kws {
+		kws[i] = redact(kws[i])
+	}
 	rawKws, _ := json.Marshal(kws)
 	updatedAt := strings.TrimSpace(in.UpdatedAt)
 	if updatedAt == "" {
 		updatedAt = time.Now().Format("2006-01-02")
 	}
 	vis := strings.TrimSpace(in.Visibility)
-	if vis == "" {
-		vis = "public"
+	var saved struct{ AgentID, Visibility string }
+	err := db.Table("ai_knowledge_entries").Select("agent_id,visibility").Where("id=?", id).Take(&saved).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		result(c, nil, err)
+		return
 	}
-
-	var existingCount int64
-	_ = db.Table("ai_knowledge_entries").Where("id=?", id).Count(&existingCount).Error
-
-	if existingCount > 0 {
+	if vis == "" {
+		vis = saved.Visibility
+		if vis == "" {
+			vis = "public"
+		}
+	}
+	if err == nil {
+		if strings.TrimSpace(in.AgentID) == "" {
+			in.AgentID = saved.AgentID
+		}
 		fields := map[string]any{
 			"title":      title,
 			"content":    body,
@@ -1394,6 +1420,7 @@ func (m module) updateKnowledge(c *gin.Context) {
 			fields["updated_at"] = updatedAt
 		}
 		if db.Migrator().HasColumn("ai_knowledge_entries", "embedding") {
+			fields["embedding"] = nil
 			if v := m.embedding(c.Request.Context(), title+" "+body); v != "" {
 				fields["embedding"] = gorm.Expr("?::vector", v)
 			}
@@ -1414,18 +1441,8 @@ func (m module) updateKnowledge(c *gin.Context) {
 	}
 
 	// 管理员首次编辑内置默认词条时，持久化覆盖写入 ai_knowledge_entries
-	agentID := strings.TrimSpace(in.AgentID)
-	if agentID == "" {
-		for aid, meta := range builtInAgentsCatalog {
-			for _, kb := range meta.KnowledgeItems {
-				if kb.ID == id {
-					agentID = aid
-					break
-				}
-			}
-		}
-	}
-	if agentID == "" {
+	agentID := defaultAgent(id)
+	if agentID == "" || (in.AgentID != "" && in.AgentID != agentID) {
 		response.NotFound(c, "知识条目不存在")
 		return
 	}
@@ -1453,7 +1470,7 @@ func (m module) updateKnowledge(c *gin.Context) {
 			fields["embedding"] = gorm.Expr("?::vector", v)
 		}
 	}
-	err := db.Table("ai_knowledge_entries").Create(&fields).Error
+	err = db.Table("ai_knowledge_entries").Create(&fields).Error
 	result(c, knowledgeItem{
 		ID:         id,
 		AgentID:    agentID,
@@ -1476,51 +1493,69 @@ func (m module) deleteKnowledge(c *gin.Context) {
 	db := m.db(c)
 	ensureAISchema(db)
 
-	res := db.Table("ai_knowledge_entries").Where("id=?", id).Delete(&map[string]any{})
-	if res.Error != nil {
-		result(c, nil, res.Error)
-		return
-	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		agentID := defaultAgent(id)
+		if agentID != "" {
+			var agent agentDBRow
+			if e := tx.Table("ai_agent_profiles").Clauses(clause.Locking{Strength: "UPDATE"}).Select("deleted_default_kbs_json").Where("id=?", agentID).Take(&agent).Error; e != nil {
+				return e
+			}
+			deleted := parseStringSlice(agent.DeletedDefaultKBsJSON)
+			if !slices.Contains(deleted, id) {
+				raw, _ := json.Marshal(append(deleted, id))
+				if e := changed(tx.Table("ai_agent_profiles").Where("id=?", agentID).Update("deleted_default_kbs_json", string(raw))); e != nil {
+					return e
+				}
+			}
+		}
+		res := tx.Table("ai_knowledge_entries").Where("id=?", id).Delete(&map[string]any{})
+		if agentID != "" {
+			return res.Error
+		}
+		return changed(res)
+	})
+	result(c, gin.H{"id": id, "deleted": true}, err)
+}
 
-	// 若删除的是内置默认知识条目，记录到 deleted_default_kbs_json 防止刷新后复活
-	agentID := strings.TrimSpace(c.Query("agentId"))
-	isBuiltInKB := false
+func defaultAgent(id string) string {
 	for aid, meta := range builtInAgentsCatalog {
 		for _, kb := range meta.KnowledgeItems {
 			if kb.ID == id {
-				isBuiltInKB = true
-				if agentID == "" {
-					agentID = aid
-				}
-				break
+				return aid
 			}
 		}
 	}
-	if isBuiltInKB && agentID != "" && db.Migrator().HasColumn("ai_agent_profiles", "deleted_default_kbs_json") {
-		var raw string
-		_ = db.Table("ai_agent_profiles").Select("deleted_default_kbs_json").Where("id=?", agentID).Row().Scan(&raw)
-		list := parseStringSlice(raw)
-		found := false
-		for _, existing := range list {
-			if existing == id {
-				found = true
-				break
-			}
-		}
-		if !found {
-			list = append(list, id)
-			encoded, _ := json.Marshal(list)
-			_ = db.Table("ai_agent_profiles").Where("id=?", agentID).Update("deleted_default_kbs_json", string(encoded)).Error
-		}
-		response.OK(c, gin.H{"id": id, "deleted": true})
-		return
-	}
+	return ""
+}
 
-	if res.RowsAffected == 0 {
-		response.NotFound(c, "知识条目不存在")
-		return
+// 默认知识与数据库检索使用相同的智能体可见范围。已覆盖、删除的默认条目不再退回旧答案。
+func (m module) visibleDefaults(db *gorm.DB, u *shared.AuthUser) map[string]bool {
+	visible := map[string]bool{}
+	rows, err := m.loadAgentRows(db, u)
+	if err != nil {
+		return visible
 	}
-	response.OK(c, gin.H{"id": id, "deleted": true})
+	var ids []string
+	for _, row := range rows {
+		if !row.Enabled {
+			continue
+		}
+		deleted := parseStringSlice(row.DeletedDefaultKBsJSON)
+		for _, kb := range builtInAgentsCatalog[row.ID].KnowledgeItems {
+			if !slices.Contains(deleted, kb.ID) {
+				visible[kb.ID] = true
+				ids = append(ids, kb.ID)
+			}
+		}
+	}
+	var replaced []string
+	if len(ids) > 0 && db.Table("ai_knowledge_entries").Where("id IN ?", ids).Pluck("id", &replaced).Error != nil {
+		return nil
+	}
+	for _, id := range replaced {
+		delete(visible, id)
+	}
+	return visible
 }
 
 func normalizeCompact(s string) string {
@@ -1567,7 +1602,7 @@ func restrictedReason(db *gorm.DB, u *shared.AuthUser, raw string) string {
 
 	if !isHR(u) && !isSafeGeneralPayPolicy(compact) {
 		for _, w := range []string{
-			"薪", "工资", "薪资", "薪酬", "收入排行", "年化成本", "个人成本", "人力成本",
+			"薪", "工资", "月收入", "年收入", "税后收入", "到手收入", "工资单", "报酬", "薪资", "薪酬", "收入排行", "年化成本", "个人成本", "人力成本",
 			"人效", "投入产出", "奖金", "调薪", "工资条", "底薪", "月薪", "年薪",
 			"salary", "payroll", "compensation", "roi",
 		} {
@@ -1685,7 +1720,7 @@ func (m module) search(c *gin.Context, u *shared.AuthUser, agentID, query string
 	seen := map[string]bool{}
 	out := make([]entry, 0, 5)
 	for _, v := range append(items, matches...) {
-		if !seen[v.ID] && !restricted(u, v.Title+" "+v.Content) {
+		if !seen[v.ID] && restrictedReason(db, u, v.Title+" "+v.Content) == "" {
 			out = append(out, v)
 			seen[v.ID] = true
 		}
@@ -1831,7 +1866,7 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 			Select("id,order_no,customer_name,pmp_stage,grade_level,tech_lead_name,contract_amount,kcp_gates_json").
 			Where("pmp_stage <> '完成'")
 		if m.Perm != nil {
-			delCols := shared.ScopeColumns{OwnerCol: "owner_id", SalesCol: "owner_id", AfterSalesCol: "tech_lead_id", CollabArrayCol: "collaborators", DeptCol: "dept_id"}
+			delCols := shared.ScopeColumns{OwnerCol: "owner_id", SalesCol: "owner_id", PreSalesCol: "tech_lead_id", AfterSalesCol: "tech_lead_id", CollabArrayCol: "collaborators", DeptCol: "dept_id"}
 			dq = m.Perm.ApplyDataScope(dq, u, delCols)
 		} else if !u.IsAdmin {
 			dq = dq.Where("owner_id=? OR tech_lead_id=?", u.ID, u.ID)
@@ -1855,6 +1890,7 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 		}
 	}
 
+	showAmount := u.IsAdmin || m.Perm != nil && m.Perm.HasAction(c.Request.Context(), u, "field", "unmaskAmount")
 	var totalWan float64
 	keyOrMustCnt := 0
 	now := time.Now()
@@ -1895,10 +1931,11 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 			if p.RiskType != "" && p.RiskType != "无风险" {
 				riskNote = fmt.Sprintf(" · 风险：%s", p.RiskType)
 			}
-			bullets = append(bullets, fmt.Sprintf(
-				"【商机】%s（%s · 负责人 %s · %s · ¥%.1f万%s）",
-				p.Name, p.CustomerName, p.OwnerName, stageDisplayName(p.Stage), amtWan, riskNote,
-			))
+			amount := ""
+			if showAmount {
+				amount = fmt.Sprintf(" · ¥%.1f万", amtWan)
+			}
+			bullets = append(bullets, fmt.Sprintf("【商机】%s（%s · 负责人 %s · %s%s%s）", p.Name, p.CustomerName, p.OwnerName, stageDisplayName(p.Stage), amount, riskNote))
 		}
 	}
 
@@ -1968,12 +2005,20 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 		}
 	}
 
+	totalLabel := ""
+	if showAmount {
+		totalLabel = fmt.Sprintf(" · ¥%.1f万", totalWan)
+	} else {
+		for _, item := range widgetItems {
+			delete(item, "amountWan")
+		}
+	}
 	var sb strings.Builder
 	sb.WriteString("【本月重点销售商机】\n")
 	if len(projects) == 0 {
 		sb.WriteString("当前权限范围内暂无在途销售商机。\n")
 	} else {
-		sb.WriteString(fmt.Sprintf("当前在途商机共 %d 个（预计总额 ¥%.1f 万），其中必签/可控及重点冲刺项目 %d 个。\n", len(projects), totalWan, keyOrMustCnt))
+		sb.WriteString(fmt.Sprintf("当前在途商机共 %d 个%s，其中必签/可控及重点冲刺项目 %d 个。\n", len(projects), totalLabel, keyOrMustCnt))
 	}
 	sb.WriteString("【交付在途与风险明细】\n")
 	if len(risks) > 0 {
@@ -1986,7 +2031,7 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 
 	text := sb.String()
 	highlights := []gin.H{
-		{"label": "重点在途商机", "value": fmt.Sprintf("%d 个 · ¥%.1f万", len(projects), totalWan)},
+		{"label": "重点在途商机", "value": fmt.Sprintf("%d 个%s", len(projects), totalLabel)},
 		{"label": "必签/可控冲刺", "value": fmt.Sprintf("%d 个", keyOrMustCnt)},
 		{"label": "交付风险/在途单", "value": fmt.Sprintf("%d 项风险 · %d 个在途", riskCount, len(deliveries))},
 	}
@@ -2020,10 +2065,11 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 
 func (m module) chat(c *gin.Context) {
 	var in struct {
-		AgentID  string `json:"agentId"`
-		Question string `json:"question"`
-		Query    string `json:"query"`
-		Message  string `json:"message"`
+		AgentID                 string `json:"agentId"`
+		IncludeLiveBusinessData *bool  `json:"includeLiveBusinessData"`
+		Question                string `json:"question"`
+		Query                   string `json:"query"`
+		Message                 string `json:"message"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		response.BadRequest(c, "请填写问题")
@@ -2058,7 +2104,17 @@ func (m module) chat(c *gin.Context) {
 		return
 	}
 
-	if isSalesDeliverySummaryQuery(question) {
+	live := in.IncludeLiveBusinessData == nil || *in.IncludeLiveBusinessData
+	if db := m.db(c); live && db.Migrator().HasTable("ai_llm_configs") {
+		var cfg llmConfigRow
+		if err := db.Table("ai_llm_configs").Select("include_live_business_data").Where("id=?", "default").Take(&cfg).Error; err == nil {
+			live = cfg.IncludeLiveBusinessData
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			result(c, nil, err)
+			return
+		}
+	}
+	if live && isSalesDeliverySummaryQuery(question) {
 		if agg, ok, err := m.buildSalesDeliveryAggregate(c, u); err != nil {
 			_ = ledger(in.AgentID, "error", 0)
 			result(c, nil, err)
@@ -2076,7 +2132,10 @@ func (m module) chat(c *gin.Context) {
 		result(c, nil, err)
 		return
 	}
-	card, err := m.summary(c, u)
+	card := gin.H{}
+	if live {
+		card, err = m.summary(c, u)
+	}
 	if err != nil {
 		_ = ledger(in.AgentID, "error", 0)
 		result(c, nil, err)
@@ -2153,18 +2212,7 @@ func (m module) matchBuiltInKnowledge(db *gorm.DB, u *shared.AuthUser, agentID, 
 	if qLower == "" {
 		return knowledgeItem{}, false
 	}
-	deleted := map[string]bool{}
-	if db != nil && db.Migrator().HasColumn("ai_agent_profiles", "deleted_default_kbs_json") {
-		var rows []struct {
-			DeletedDefaultKBsJSON string
-		}
-		_ = db.Table("ai_agent_profiles").Select("deleted_default_kbs_json").Find(&rows).Error
-		for _, r := range rows {
-			for _, id := range parseStringSlice(r.DeletedDefaultKBsJSON) {
-				deleted[id] = true
-			}
-		}
-	}
+	visible := m.visibleDefaults(db, u)
 	bestScore := 0
 	var best knowledgeItem
 	for aid, meta := range builtInAgentsCatalog {
@@ -2173,7 +2221,7 @@ func (m module) matchBuiltInKnowledge(db *gorm.DB, u *shared.AuthUser, agentID, 
 			bonus = 4
 		}
 		for _, kb := range meta.KnowledgeItems {
-			if deleted[kb.ID] {
+			if !visible[kb.ID] {
 				continue
 			}
 			if !u.IsAdmin && restrictedReason(nil, u, kb.Title+" "+kb.Answer) != "" && kb.ID != "hr-salary" {
@@ -2285,12 +2333,16 @@ func (m module) ragSearch(c *gin.Context) {
 	}
 
 	if len(formatted) == 0 {
+		visible := m.visibleDefaults(m.db(c), u)
 		qLower := strings.ToLower(query)
 		for aid, meta := range builtInAgentsCatalog {
 			if agentID != "" && aid != agentID {
 				continue
 			}
 			for _, kb := range meta.KnowledgeItems {
+				if !visible[kb.ID] {
+					continue
+				}
 				if !u.IsAdmin && restrictedReason(nil, u, kb.Title+" "+kb.Answer) != "" && kb.ID != "hr-salary" {
 					continue
 				}
@@ -2346,15 +2398,22 @@ func (m module) ragSearch(c *gin.Context) {
 		sort.SliceStable(formatted, func(i, j int) bool {
 			return formatted[i]["score"].(int) > formatted[j]["score"].(int)
 		})
-		limit := in.TopK
-		if limit <= 0 || limit > 10 {
-			limit = 5
+		byID := map[string]entry{}
+		for _, h := range hits {
+			byID[h.ID] = h
 		}
-		if len(formatted) > limit {
-			formatted = formatted[:limit]
+		for i, item := range formatted {
+			hits[i] = byID[item["id"].(string)]
 		}
 	}
-
+	limit := in.TopK
+	if limit <= 0 || limit > 10 {
+		limit = 5
+	}
+	if len(formatted) > limit {
+		formatted = formatted[:limit]
+		hits = hits[:limit]
+	}
 	answer := "未找到相关知识"
 	if len(hits) > 0 {
 		answer = hits[0].Content

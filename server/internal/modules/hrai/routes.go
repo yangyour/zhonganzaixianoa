@@ -100,7 +100,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	ai.POST("/chat", m.chat)
 	ai.POST("/rag-search", m.ragSearch)
 	erp := auth.Group("/integrations/erp", guard(func(u *shared.AuthUser) bool { return u.IsAdmin || hasRole(u, "finance") }))
-	erp.GET("/outbox", m.outbox)
+	erp.GET("/outbox", m.feature(erpFeature), m.outbox)
 	erp.POST("/retry/:id", m.feature(erpFeature), m.retry)
 	r.POST("/integrations/finance/webhook", FinanceWebhook(deps))
 	m.startERP()

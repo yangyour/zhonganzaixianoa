@@ -27,8 +27,11 @@ const erpFeature = "integration.erpFinance"
 const erpQueue = "zhonganoa.erp.orders"
 
 func (m module) outbox(c *gin.Context) {
-	q := m.db(c).Table("(SELECT id,biz_type,biz_id,status,retry_count,next_retry_at,last_error,created_at FROM int_erp_sync_outbox ORDER BY created_at DESC LIMIT 200) AS t")
-	rows, err := records(q)
+	q := m.db(c).Table("int_erp_sync_outbox").Select("id,biz_type,biz_id,status,retry_count,next_retry_at,last_error,created_at")
+	if status := c.Query("status"); status != "" {
+		q = q.Where("status=?", status)
+	}
+	rows, err := records(m.db(c).Table("(?) AS t", q.Order("created_at DESC,id").Limit(200)).Order("t.created_at DESC"))
 	result(c, rows, err)
 }
 
