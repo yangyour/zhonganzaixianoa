@@ -1,3 +1,4 @@
+import { QuoteTerms, initialQuoteTerms } from '@/components/crm/QuoteTerms';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -658,6 +659,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   const [priceModalOpen, setPriceModalOpen] = useState(false);
   const [priceDraftItems, setPriceDraftItems] = useState<EquipmentLineItem[]>([]);
   const [priceExpenseDraft, setPriceExpenseDraft] = useState('0');
+  const [terms, setTerms] = useState(() => initialQuoteTerms());
   const [priceReasonDraft, setPriceReasonDraft] = useState('');
   const [priceSubmitting, setPriceSubmitting] = useState(false);
   const [priceSubmitError, setPriceSubmitError] = useState<string | null>(null);
@@ -1428,7 +1430,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
           });
     setPriceDraftItems(initialItems);
     setPriceExpenseDraft('0');
-    setPriceReasonDraft(project.strategyPlan || '');
+    setTerms(initialQuoteTerms(project));
+    setPriceReasonDraft('');
     setPriceSubmitError(null);
     setPriceModalOpen(true);
   };
@@ -1452,7 +1455,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     setPriceSubmitError(null);
     try {
       const res = await createPriceApproval({
-        title: `${project.name}价格审批`,
+        ...terms,
+        title: terms.title.trim() || `${project.name}价格审批`,
         customerName: project.customerName,
         owner: project.salesOwner || user?.name || '当前销售',
         linkedProjectId: project.id,
@@ -1539,7 +1543,23 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         pushToast(res.fallbackReason || '暂无可同步的报价单', 'warning');
         return;
       }
-      if (res.data.updatedProductLines && res.data.updatedProductLines.length > 0) {
+      if (res.source === 'remote' && res.data.quotation?.items?.length) {
+        // 项目只保留销售侧明细，不将采购价带入项目记录。
+        const items = res.data.quotation.items.map(({ costPrice, ...item }) => item);
+        applyProjectPatch({
+          items,
+          expectedAmount: res.data.syncedAmountYuan,
+          brand: items[0].brand,
+          productLines: items.map((item) => ({
+            id: item.id,
+            ownerGroup: '',
+            productLine: item.productName,
+            brand: item.brand,
+            amountWan: item.isGift ? 0 : item.qty * item.unitPrice / 10000,
+            salesScene: '',
+          })),
+        });
+      } else if (res.data.updatedProductLines && res.data.updatedProductLines.length > 0) {
         applyProjectPatch({
           productLines: res.data.updatedProductLines,
           expectedAmount: res.data.syncedAmountYuan,
@@ -2946,7 +2966,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={isClosed || syncingQuote}
+                      disabled={isClosed || syncingQuote || !priceGateEnabled}
                       onClick={() => void syncFromQuoteSystem()}
                       className="oa-btn-subtle h-7 px-2.5 text-[11px] disabled:opacity-40"
                     >
@@ -3230,6 +3250,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       <button
                         type="button"
                         onClick={launchPriceApproval}
+                        disabled={isClosed || project.stage === '合同签约'}
                         className="oa-btn-brand h-7 px-2.5 text-[11px]"
                       >
                         <Plus className="h-3 w-3" />
@@ -3269,7 +3290,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                               <AmountCell value={r.amount || 0} />
                             </td>
                             <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-[#0F8A5F]">
-                              {r.marginRate ?? 22}%
+                              {r.marginRate === undefined ? '已隐藏' : `${r.marginRate}%`}
                             </td>
                             <td className="px-3 py-2.5 tabular-nums text-slate-400">{r.date}</td>
                             <td className="px-3 py-2.5 text-right">
@@ -4418,6 +4439,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             </div>
           </div>
 
+          <QuoteTerms value={terms} onChange={setTerms} />
           <div>
             <label className="mb-1 block font-semibold text-slate-700">申请说明</label>
             <textarea

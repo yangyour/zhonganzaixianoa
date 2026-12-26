@@ -233,10 +233,12 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
           <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8]">
             {meta.projectType}
           </span>
-          <span className="text-[11px] text-slate-500">
-            {meta.customerTier} · {meta.customerPaymentHabit}
-          </span>
-          {calc.giftCount > 0 && (
+          {(meta.customerTier || meta.customerPaymentHabit) && (
+            <span className="text-[11px] text-slate-500">
+              {[meta.customerTier, meta.customerPaymentHabit].filter(Boolean).join(' · ')}
+            </span>
+          )}
+          {!props.masked && calc.giftCount > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-amber-200">
               <Gift className="h-3 w-3" />
               赠品 {calc.giftCount} 项 · 成本 {formatWan(calc.giftCostAmount)}
@@ -516,6 +518,13 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
         </>
       )}
 
+      {meta.applyReason && (
+        <div className="flex gap-3 text-slate-700">
+          <span className="shrink-0 text-slate-500">申请说明</span>
+          <span className="whitespace-pre-wrap break-all">{meta.applyReason}</span>
+        </div>
+      )}
+
       {/* 清单 1：报价与单品毛利明细 */}
       <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#F8FAFC] px-4 py-2.5">
@@ -640,7 +649,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
       </div>
 
       {/* 清单 2：上游供应商采购付款与原厂批复 */}
-      {!props.masked && (
+      {!props.masked && bundle.purchaseLines.length > 0 && (
         <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
           <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#F8FAFC] px-4 py-2.5">
             <span className="font-semibold text-slate-800">

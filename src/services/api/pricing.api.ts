@@ -169,6 +169,11 @@ export interface BackendPricePaymentDTO {
 }
 
 export interface BackendPriceApprovalDTO extends BackendFinancialSummaryDTO {
+  title?: string;
+  businessType?: '自产' | '过单';
+  serviceType?: PriceApprovalFinancials['serviceType'];
+  applyReason?: string;
+  salesPaymentCycle?: string;
   id: string;
   approvalNo?: string;
   projectId?: string;
@@ -577,7 +582,7 @@ export function calculatePriceFinancials(
   const paymentsTotalAmount = round2(
     safePayments.reduce((s, p) => s + Math.max(0, safeNum(p.purchaseAmount, 0)), 0)
   );
-  const primaryPurchaseCycle = safePayments[0]?.paymentCycle || '货到 15 天电汇';
+  const primaryPurchaseCycle = safePayments[0]?.paymentCycle || (API_MODE === 'remote' ? '—' : '货到 15 天电汇');
   const hasSpecialPurchase = safePayments.some((p) => Boolean(p.isSpecialPurchase));
 
   return {
@@ -846,7 +851,7 @@ export function buildDefaultPriceDecisionBundle(params: {
 
   const primaryProduct = getBrandDefaultProduct(params.brand);
   const items: EquipmentLineItem[] =
-    params.items && params.items.length > 0
+    API_MODE === 'remote' ? params.items ?? [] : params.items && params.items.length > 0
       ? params.items
       : [
           {
@@ -885,7 +890,7 @@ export function buildDefaultPriceDecisionBundle(params: {
 
   const docSuffix = params.docNo.slice(-6) || '261201';
   const purchaseLines: PurchasePaymentLine[] =
-    f?.purchaseLines && f.purchaseLines.length > 0
+    API_MODE === 'remote' ? f?.purchaseLines ?? [] : f?.purchaseLines && f.purchaseLines.length > 0
       ? f.purchaseLines
       : [
           {
@@ -923,9 +928,9 @@ export function buildDefaultPriceDecisionBundle(params: {
     redlineRate,
     meta: {
       projectType: f?.projectType || (params.projectName.includes('续') ? '续费维保' : '新签销售'),
-      customerTier: f?.customerTier || '明星客户',
-      customerPaymentHabit: f?.customerPaymentHabit || '准时兑付',
-      salesPaymentCycle: f?.salesPaymentCycle || '3-6-1 付款 · 账期 30 天',
+      customerTier: f?.customerTier ?? '',
+      customerPaymentHabit: f?.customerPaymentHabit ?? '',
+      salesPaymentCycle: f?.salesPaymentCycle || '—',
       serviceType: f?.serviceType || '我司服务',
       applyReason: f?.applyReason || '',
     },
@@ -1125,11 +1130,11 @@ export function adaptBackendPriceApproval(dto: BackendPriceApprovalDTO): {
         grossProfitAmount: netMargin ?? 0,
         grossMarginRate: marginRate ?? 0,
         companyMarginRedline: redlineRate,
-        customerTier: '重点客户',
-        customerPaymentHabit: '准时兑付',
-        salesPaymentCycle: '3-6-1 付款 · 账期 30 天',
-        serviceType: '我司服务',
-        applyReason: dto.currentNodeName ? `当前节点：${dto.currentNodeName}` : '',
+        customerTier: '',
+        customerPaymentHabit: '',
+        salesPaymentCycle: dto.salesPaymentCycle || '',
+        serviceType: dto.serviceType || '我司服务',
+        applyReason: dto.applyReason || '',
         purchaseLines: purchaseLines || [],
       }
     : undefined;
@@ -1137,7 +1142,7 @@ export function adaptBackendPriceApproval(dto: BackendPriceApprovalDTO): {
   const row: HubRow = {
     id: dto.id,
     code: dto.approvalNo || dto.id,
-    title: dto.projectName || '价格审批单',
+    title: dto.title || dto.projectName || '价格审批单',
     customer: dto.customerName || '-',
     owner: dto.ownerName || dto.ownerId || '未知',
     amount: salesAmount,
@@ -1146,8 +1151,8 @@ export function adaptBackendPriceApproval(dto: BackendPriceApprovalDTO): {
     salesDiscountRate,
     purchaseDiscountRate,
     isSpecialPrice: Boolean(dto.isSpecial),
-    businessType: '自产',
-    serviceType: '我司服务',
+    businessType: dto.businessType || '自产',
+    serviceType: dto.serviceType || '我司服务',
     brand,
     status,
     date: dateStr,
@@ -1242,28 +1247,6 @@ export async function listPriceApprovals(
       return entry as HubRow;
     });
 
-    const hasActiveFilter = Boolean(
-      params.keyword?.trim() ||
-        (params.status && params.status !== '全部') ||
-        (params.brand && params.brand !== '全部') ||
-        params.linkedProjectId ||
-        params.customer ||
-        params.belowRedlineOnly
-    );
-
-    if (adaptedItems.length === 0 && !hasActiveFilter) {
-      // 后端 200 返回空台账（如初始环境未建价格单）时，保留本地演示数据便于核查与体验
-      return {
-        data: {
-          items: localFiltered,
-          summary: summarizePriceApprovals(localFiltered),
-          detailsById: {},
-          remoteHasRows: false,
-        },
-        source: 'remote',
-      };
-    }
-
     return {
       data: {
         items: adaptedItems,
@@ -1275,7 +1258,7 @@ export async function listPriceApprovals(
     };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: localPayload, source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: { items: [], summary: summarizePriceApprovals([]), detailsById: {} }, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
@@ -1306,7 +1289,7 @@ export async function getPriceApprovalDetail(
       const adapted = adaptBackendPriceApproval(res.data);
       return { data: adapted, source: 'remote' };
     }
-    return { data: { row: fallbackRow, meta: localMeta }, source: 'remote' };
+    throw new Error('未收到报价详情');
   } catch (err) {
     if (isAbortError(err)) throw err;
     return {
@@ -1697,6 +1680,11 @@ export async function createPriceApproval(
         method: 'POST',
         body: JSON.stringify({
           projectId,
+          title: payload.title.trim(),
+          businessType: payload.businessType || '自产',
+          serviceType: payload.serviceType || '我司服务',
+          salesPaymentCycle: payload.salesPaymentCycle?.trim() || '',
+          applyReason: payload.applyReason?.trim() || '',
           linkedProjectId: projectId,
           expenseEstimate: round2(expense).toFixed(2),
           items: backendItems,
@@ -1705,7 +1693,7 @@ export async function createPriceApproval(
       }
     );
 
-    if (isBackendPriceApprovalDTO(res.data)) {
+    if (isBackendPriceApprovalDTO(res.data) && res.data.id && res.data.projectId === projectId) {
       const adapted = adaptBackendPriceApproval(res.data);
       return {
         data: {
@@ -1719,17 +1707,7 @@ export async function createPriceApproval(
       };
     }
 
-    const partial = (res.data || {}) as Partial<CreatedPriceApprovalRecord>;
-    return {
-      data: {
-        row: partial.row || row,
-        financials: partial.financials || financials,
-        calculated: partial.calculated || calculated,
-        items: partial.items || payload.items,
-        meta: partial.meta,
-      },
-      source: 'remote',
-    };
+    throw new Error('报价结果不完整，请刷新后核对');
   } catch (err) {
     return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1799,7 +1777,7 @@ export async function getLatestProjectQuotation(
       { method: 'GET', signal: options?.signal }
     );
     if (!res.data) {
-      return { data: localQuotation, source: 'remote' };
+      return { data: null, source: 'remote' };
     }
     if (isBackendPriceApprovalDTO(res.data)) {
       const adapted = adaptBackendPriceApproval(res.data);
@@ -1814,8 +1792,8 @@ export async function getLatestProjectQuotation(
         salesAmount: adapted.row.amount || 0,
         purchaseAmount: adapted.row.purchaseAmount || 0,
         marginRate: adapted.row.marginRate || 0,
-        salesDiscountRate: adapted.row.salesDiscountRate || 78.5,
-        purchaseDiscountRate: adapted.row.purchaseDiscountRate || 56.8,
+        salesDiscountRate: adapted.row.salesDiscountRate ?? 0,
+        purchaseDiscountRate: adapted.row.purchaseDiscountRate ?? 0,
         brand: adapted.row.brand,
         items: adapted.meta.items,
       };
@@ -1824,6 +1802,6 @@ export async function getLatestProjectQuotation(
     return { data: res.data, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: localQuotation, source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: null, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
