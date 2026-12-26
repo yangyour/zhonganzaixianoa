@@ -1,3 +1,5 @@
+import { ContractApprovalModal } from '@/components/commerce/ContractApprovalModal';
+import { generateIdempotencyKey, registerReturn } from '@/services/api/commerce.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -202,9 +204,11 @@ export const PurchaseContractBoardPage: React.FC = () => {
     [getVisibleHubRows]
   );
   const [remotePurchases, setRemotePurchases] = useState<HubRow[] | null>(null);
+  const [approval, setApproval] = useState<{ purchase: boolean; sale?: HubRow } | null>(null);
+  const [saving, setSaving] = useState(false);
   const [reloadSeq, setReloadSeq] = useState(0);
   const [remoteDrawerExecs, setRemoteDrawerExecs] = useState<ContractExecRecord[]>([]);
-  const purchases = remotePurchases ?? storePurchases;
+  const purchases = API_MODE === 'remote' ? remotePurchases ?? [] : storePurchases;
 
   // 使用 ref 持有非原始类型降级数据，避免 useEffect 触发重复请求
   const storePurchasesRef = useRef(storePurchases);
@@ -221,7 +225,10 @@ export const PurchaseContractBoardPage: React.FC = () => {
           setRemotePurchases(res.data.items);
         }
       } catch {
-        // 降级使用本地数据
+        if (!controller.signal.aborted) {
+          setRemotePurchases([]);
+          pushToast('采购合同加载失败', 'error');
+        }
       }
     })();
     return () => controller.abort();
@@ -364,12 +371,15 @@ export const PurchaseContractBoardPage: React.FC = () => {
           setRemoteDrawerExecs([
             ...res.data.inboundRecords,
             ...res.data.outboundRecords,
-            ...res.data.invoiceRecords,
+            ...(res.data.purchaseInvoiceRecords ?? []),
             ...res.data.returnRecords,
-          ]);
+          ].filter(r => 'purchaseOrderId' in r && r.purchaseOrderId === activeId));
         }
       } catch {
-        // 忽略中止或降级
+        if (!controller.signal.aborted) {
+          setRemoteDrawerExecs([]);
+          pushToast('采购明细加载失败', 'error');
+        }
       }
     })();
     return () => controller.abort();
@@ -377,7 +387,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
 
   const linkedSales = useMemo(
     () =>
-      activeRow
+      activeRow && API_MODE !== 'remote'
         ? salesContracts.find(
             (s) => s.code === activeRow.linkedContractCode || s.linkedPurchaseCode === activeRow.code
           ) || null
@@ -385,16 +395,19 @@ export const PurchaseContractBoardPage: React.FC = () => {
     [activeRow, salesContracts]
   );
 
+  const approved = API_MODE !== 'remote' || ['待入库', '部分入库', '已入库', '待出库', '已出库', '已完成'].includes(activeRow?.status || '');
   const activePaid = activeRow ? activeRow.receivedAmount ?? 0 : 0;
-  const activeUnpaid = activeRow ? Math.max(0, (activeRow.amount || 0) - activePaid) : 0;
+  const activeUnpaid = activeRow ? Math.max(0, Number(((activeRow.amount || 0) - activePaid).toFixed(2))) : 0;
   const activeInvoiced = activeRow?.invoiceAmount || 0;
-  const activeRemainInv = activeRow ? Math.max(0, (activeRow.amount || 0) - activeInvoiced) : 0;
+  const activeRemainInv = activeRow ? Math.max(0, Number(((activeRow.amount || 0) - activeInvoiced).toFixed(2))) : 0;
   const activeRecords = useMemo(
     () => mergePurchaseExecRecords(activeRow?.contractExecRecords || [], remoteDrawerExecs),
     [activeRow?.contractExecRecords, remoteDrawerExecs]
   );
 
   // 付款核销超额实时校验
+  const verificationKey = useMemo(() => generateIdempotencyKey('verify'), [activeId, payAmount, payBankNo, payRemark]);
+  const invoiceKey = useMemo(() => generateIdempotencyKey('invoice'), [activeId, invAmount, invCode, invRemark]);
   const payValidation = useMemo(() => {
     if (!activeRow || payAmount.trim() === '') return null;
     return validatePaymentAmount(Number(payAmount), activeRow.amount || 0, activePaid);
@@ -407,11 +420,13 @@ export const PurchaseContractBoardPage: React.FC = () => {
   }, [activeRow, invAmount, activeInvoiced]);
 
   const launchPurchaseWorkflow = () => {
+    if (API_MODE === 'remote') return setApproval({ purchase: true });
     const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_purchase_contract') || WORKFLOW_TEMPLATES[0];
     openStartWorkflow(tpl);
   };
 
   const openPurchaseDrawer = (row: HubRow) => {
+    setRemoteDrawerExecs([]);
     setActiveId(row.id);
     setDetailTab('main');
     setPayAmount('');
@@ -450,17 +465,18 @@ export const PurchaseContractBoardPage: React.FC = () => {
         orderTotalAmount: activeRow.amount || 0,
         currentPaidAmount: activePaid,
         amount: amt,
+        idempotencyKey: verificationKey,
         bankFlowNo: payBankNo.trim(),
         remark: payRemark.trim(),
         operator: user?.name,
       });
-      const ok = recordPurchasePayment(activeRow.id, amt, remarkText);
+      const ok = API_MODE !== 'remote' && recordPurchasePayment(activeRow.id, amt, remarkText);
       if (ok || API_MODE === 'remote') {
         setPayAmount('');
         setPayBankNo('');
         setPayRemark('');
         if (API_MODE === 'remote') {
-          if (!ok) pushToast('采购付款核销已登记', 'success');
+          pushToast('采购付款核销已登记', 'success');
           setReloadSeq((n) => n + 1);
         }
       }
@@ -483,8 +499,10 @@ export const PurchaseContractBoardPage: React.FC = () => {
       pushToast(check.message || '进项票金额校验未通过', 'warning');
       return;
     }
+    setSaving(true);
     try {
       const res = await createInvoice({
+        idempotencyKey: invoiceKey,
         contractId: activeRow.id,
         hub: 'purchaseContracts',
         contractCode: activeRow.code,
@@ -496,7 +514,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
         remark: invRemark.trim(),
         operator: user?.name,
       });
-      addContractExecRecord('purchaseContracts', activeRow.id, {
+      if (API_MODE !== 'remote') addContractExecRecord('purchaseContracts', activeRow.id, {
         kind: 'invoice',
         code: res.data.record.code,
         date: res.data.record.date,
@@ -507,16 +525,20 @@ export const PurchaseContractBoardPage: React.FC = () => {
       setInvCode('');
       setInvRemark('');
       if (API_MODE === 'remote') {
+        pushToast('已登记', 'success');
         setReloadSeq((n) => n + 1);
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '进项票登记失败', 'warning');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleSubmitInbound = async () => {
     if (!activeRow) return;
     const codes = parseSnCodes(snInput);
+    setSaving(true);
     try {
       const res = await createInboundOrder({
         contractId: activeRow.id,
@@ -531,7 +553,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
         remark: inboundRemark,
         operator: user?.name,
       });
-      addContractExecRecord('purchaseContracts', activeRow.id, {
+      if (API_MODE !== 'remote') addContractExecRecord('purchaseContracts', activeRow.id, {
         kind: 'inbound',
         code: res.data.record.code,
         date: res.data.record.date,
@@ -541,16 +563,20 @@ export const PurchaseContractBoardPage: React.FC = () => {
       setSnInput('');
       setInboundRemark('');
       if (API_MODE === 'remote') {
+        pushToast('已登记', 'success');
         setReloadSeq((n) => n + 1);
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '入库登记失败', 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleSubmitOutbound = async () => {
     if (!activeRow) return;
     const codes = parseSnCodes(outSnInput);
+    setSaving(true);
     try {
       const res = await createOutboundWithSn({
         contractId: activeRow.id,
@@ -564,7 +590,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
         remark: outRemark || '采购转销售调拨出库',
         operator: user?.name,
       });
-      addContractExecRecord('purchaseContracts', activeRow.id, {
+      if (API_MODE !== 'remote') addContractExecRecord('purchaseContracts', activeRow.id, {
         kind: 'outbound',
         code: res.data.record.code,
         date: res.data.record.date,
@@ -572,7 +598,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
         remark: res.data.record.remark,
       });
       if (codes.length > 0) {
-        res.data.syncedAssets.forEach((asset, idx) => {
+        if (API_MODE !== 'remote') res.data.syncedAssets.forEach((asset, idx) => {
           window.setTimeout(() => {
             addCustomerAsset(asset);
           }, idx * 8);
@@ -581,10 +607,13 @@ export const PurchaseContractBoardPage: React.FC = () => {
       setOutSnInput('');
       setOutRemark('');
       if (API_MODE === 'remote') {
+        pushToast('已登记', 'success');
         setReloadSeq((n) => n + 1);
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '出库登记失败', 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -780,7 +809,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
                       <td className="max-w-[225px] px-2.5 py-2.5">
                         <div className="flex items-center gap-1.5">
                           <VendorLogo
-                            brand={row.brand || '深信服'}
+                            brand={row.brand || ''}
                             size="xs"
                             variant="pill"
                           />
@@ -868,10 +897,11 @@ export const PurchaseContractBoardPage: React.FC = () => {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => syncContractToErp(row.id, 'purchaseContracts')}
+                                disabled={API_MODE === 'remote'}
+                              onClick={() => syncContractToErp(row.id, 'purchaseContracts')}
                                 className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309] transition hover:bg-amber-100"
                               >
-                                推 ERP
+                                {API_MODE === 'remote' ? '待同步' : '推 ERP'}
                               </button>
                             ))}
                         </div>
@@ -913,7 +943,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
         badge={
           activeRow ? (
             <div className="flex items-center gap-1.5">
-              <VendorLogo brand={activeRow.brand || '深信服'} size="xs" variant="pill" />
+              <VendorLogo brand={activeRow.brand || ''} size="xs" variant="pill" />
               <StatusBadge value={activeRow.status} />
             </div>
           ) : undefined
@@ -921,7 +951,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
         tone={activeRow?.status === '已完成' ? 'emerald' : 'brand'}
         widthClass="max-w-4xl"
         headerExtra={
-          activeRow && erpEnabled ? (
+          activeRow && erpEnabled && API_MODE !== 'remote' ? (
             <button
               type="button"
               onClick={() => syncContractToErp(activeRow.id, 'purchaseContracts')}
@@ -985,7 +1015,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   )
-                ) : (
+                ) : API_MODE === 'remote' ? <StatusBadge value={activeRow.status} /> : (
                   <button
                     type="button"
                     onClick={() => {
@@ -1150,7 +1180,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
                                 label: '原厂品牌',
                                 value: (
                                   <VendorLogo
-                                    brand={activeRow.brand || '深信服'}
+                                    brand={activeRow.brand || ''}
                                     size="xs"
                                     variant="pill"
                                   />
@@ -1269,7 +1299,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
                                   <button
                                     type="button"
                                     disabled={
-                                      submittingPay ||
+                                      !approved || submittingPay ||
                                       !payAmount.trim() ||
                                       Boolean(payValidation && !payValidation.ok)
                                     }
@@ -1364,7 +1394,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
                                   <button
                                     type="button"
                                     disabled={
-                                      !invAmount.trim() ||
+                                      !approved || saving || !invAmount.trim() ||
                                       Boolean(invValidation && !invValidation.ok)
                                     }
                                     onClick={handleSubmitInputInvoice}
@@ -1477,6 +1507,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
                             </div>
                             <button
                               type="button"
+                              disabled={saving || !snInput.trim() || (API_MODE === 'remote' && activeRow.status !== '待入库')}
                               onClick={handleSubmitInbound}
                               className="oa-btn-brand h-8 justify-center sm:col-span-2"
                             >
@@ -1530,7 +1561,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
                             <input
                               value={outSnInput}
                               onChange={(e) => setOutSnInput(e.target.value)}
-                              placeholder="出库设备 SN 码（选填，多个逗号分隔）"
+                              placeholder="出库设备 SN 码，多个以逗号分隔"
                               className="oa-input h-8 py-1 font-mono sm:col-span-4"
                             />
                             <div className="relative sm:col-span-2">
@@ -1555,6 +1586,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
                             />
                             <button
                               type="button"
+                              disabled={saving || !outSnInput.trim() || (API_MODE === 'remote' && activeRow.status !== '待出库')}
                               onClick={handleSubmitOutbound}
                               className="oa-btn-brand h-8 justify-center sm:col-span-2"
                             >
@@ -1619,13 +1651,25 @@ export const PurchaseContractBoardPage: React.FC = () => {
                               type="button"
                               disabled={
                                 !canUnmaskAmount ||
-                                Number(returnAmount) <= 0 ||
+                                !approved || saving || Number(returnAmount) <= 0 ||
                                 Number(returnAmount) > (activeRow.amount || 0)
                               }
-                              onClick={() => {
+                              onClick={async () => {
                                 const amt = Number(returnAmount);
                                 if (!amt || amt <= 0) return;
-                                addContractExecRecord('purchaseContracts', activeRow.id, {
+                                if (API_MODE === 'remote') {
+                                  setSaving(true);
+                                  try {
+                                    await registerReturn('purchaseOrders', activeRow.id, amt, returnRemark.trim());
+                                    pushToast('已登记退还', 'success');
+                                    setReloadSeq(n => n + 1);
+                                  } catch {
+                                    pushToast('退还未登记，请核对可退金额和权限', 'error');
+                                    return;
+                                  } finally {
+                                    setSaving(false);
+                                  }
+                                } else addContractExecRecord('purchaseContracts', activeRow.id, {
                                   kind: 'return',
                                   code: `TH-${Date.now().toString().slice(-6)}`,
                                   date: getTodayStr(),
@@ -1674,6 +1718,8 @@ export const PurchaseContractBoardPage: React.FC = () => {
           );
         })()}
       </Drawer>
+      {approval && <ContractApprovalModal {...approval} onClose={() => setApproval(null)}
+        onSubmitted={() => { setApproval(null); setReloadSeq(n => n + 1); }} />}
     </PageShell>
   );
 };
