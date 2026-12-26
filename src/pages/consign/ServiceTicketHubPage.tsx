@@ -1,3 +1,5 @@
+import { listScopedCustomers } from '@/services/api/customer.api';
+import { listCustomerGroupedAssets } from '@/services/api/assetChannel.api';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -72,12 +74,14 @@ import {
   replyTicketToWecom,
   resolveStoredWecomChatId,
   upsertWecomBinding as apiUpsertWecomBinding,
+  makeIdempotencyKey,
+  type MspSyncedTicket,
   type SnWarrantyLookupResult,
   type WecomScreenshotSample,
 } from '@/services/api/serviceTicket.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
-import type { CustomerAssetItem, HubRow, MspSyncedTicket, WecomGroupBinding } from '@/types/oa';
+import type { CustomerAssetItem, HubRow, WecomGroupBinding } from '@/types/oa';
 import { getTodayStr } from '@/utils/date';
 
 const BRAND_OPTIONS = ['深信服', '华为', '长亭', 'IP-guard', '天融信', '安恒', '华三', '腾讯云', '阿里云'] as const;
@@ -98,7 +102,7 @@ function extractInspectMode(row: HubRow): '现场巡检' | '远程巡检' {
 function extractHealthScore(row: HubRow): number | null {
   const match = (row.extra || '').match(/健康度\s*(\d{2,3})\s*分/);
   if (match) return Math.min(100, Math.max(0, Number(match[1])));
-  return row.status === '完成' ? 94 : null;
+  return null;
 }
 
 export const ServiceTicketHubPage: React.FC = () => {
@@ -107,7 +111,7 @@ export const ServiceTicketHubPage: React.FC = () => {
     getVisibleHubRows,
     visibleMspTickets,
     visibleAssets,
-    customers,
+    customers: storeCustomers,
     wecomBindings: storeWecomBindings,
     isFeatureEnabled,
     simulateWecomScreenshotTicket: syncWecomTicketToStore,
@@ -125,7 +129,36 @@ export const ServiceTicketHubPage: React.FC = () => {
   const mspEnabled = isFeatureEnabled('integration.msp');
 
   const storeServiceRows = getVisibleHubRows('serviceManage');
-  const customerAssets = visibleAssets;
+  const remote = API_MODE === 'remote';
+  const [clients, setClients] = useState<typeof storeCustomers>([]);
+  const [assets, setAssets] = useState<CustomerAssetItem[]>([]);
+  const customers = remote ? clients : storeCustomers;
+  const customerAssets = remote ? assets : visibleAssets;
+  const [advancing, setAdvancing] = useState(false);
+  const [bindChatId, setBindChatId] = useState('');
+  const [ocrState, setOcrState] = useState<'idle' | 'failed' | 'parsed'>('idle');
+  const ocrAttempt = useRef(0);
+  const snAttempt = useRef(0);
+
+  useEffect(() => {
+    if (!remote) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    listScopedCustomers({ pageSize: 200 }, { fallbackCustomers: [], signal }).then(result => {
+      if (signal.aborted) return;
+      if (result.source !== 'remote') throw new Error();
+      setClients(result.data.items);
+    }).catch(() => {
+      if (!signal.aborted) pushToast('客户加载失败', 'error');
+    });
+    listCustomerGroupedAssets({}, [], signal).then(result => {
+      if (signal.aborted) return;
+      if (result.source === 'remote') setAssets(result.items);
+    }).catch(() => {
+      if (!signal.aborted) setAssets([]);
+    });
+    return () => controller.abort();
+  }, [remote]);
 
   const storeServiceRowsRef = useRef(storeServiceRows);
   storeServiceRowsRef.current = storeServiceRows;
@@ -158,7 +191,7 @@ export const ServiceTicketHubPage: React.FC = () => {
   const [keyword, setKeyword] = useState('');
   const [statusFilter400, setStatusFilter400] = useState<'全部' | '处理中' | '已完成'>('全部');
   const [sourceFilter400, setSourceFilter400] = useState<string>('全部');
-  const [mspStatusFilter, setMspStatusFilter] = useState<'全部' | '处理中' | '已闭环'>('全部');
+  const [mspStatusFilter, setMspStatusFilter] = useState<'全部' | MspSyncedTicket['status']>('全部');
   const [mspHighOnly, setMspHighOnly] = useState(false);
   const [inspStatusFilter, setInspStatusFilter] = useState<'全部' | '进行中' | '已完成'>('全部');
   const [sortState, setSortState] = useState<SortState | null>(null);
@@ -183,14 +216,15 @@ export const ServiceTicketHubPage: React.FC = () => {
   const [savingBinding, setSavingBinding] = useState(false);
 
   // 企微群截图智能建单弹窗
+  const [selectedBinding, setSelectedBinding] = useState('');
   const [wecomOpen, setWecomOpen] = useState(false);
-  const [wecomCustomer, setWecomCustomer] = useState(WECOM_SCREENSHOT_SAMPLES[0].customerName);
-  const [wecomChannel, setWecomChannel] = useState(WECOM_SCREENSHOT_SAMPLES[0].channelName);
-  const [wecomGroup, setWecomGroup] = useState(WECOM_SCREENSHOT_SAMPLES[0].groupName);
-  const [wecomBrand, setWecomBrand] = useState(WECOM_SCREENSHOT_SAMPLES[0].brand);
-  const [wecomSn, setWecomSn] = useState(WECOM_SCREENSHOT_SAMPLES[0].snCode);
-  const [wecomIssue, setWecomIssue] = useState(WECOM_SCREENSHOT_SAMPLES[0].issuePoint);
-  const [wecomNote, setWecomNote] = useState(WECOM_SCREENSHOT_SAMPLES[0].note);
+  const [wecomCustomer, setWecomCustomer] = useState(remote ? '' : WECOM_SCREENSHOT_SAMPLES[0].customerName);
+  const [wecomChannel, setWecomChannel] = useState(remote ? '' : WECOM_SCREENSHOT_SAMPLES[0].channelName);
+  const [wecomGroup, setWecomGroup] = useState(remote ? '' : WECOM_SCREENSHOT_SAMPLES[0].groupName);
+  const [wecomBrand, setWecomBrand] = useState(remote ? '' : WECOM_SCREENSHOT_SAMPLES[0].brand);
+  const [wecomSn, setWecomSn] = useState(remote ? '' : WECOM_SCREENSHOT_SAMPLES[0].snCode);
+  const [wecomIssue, setWecomIssue] = useState(remote ? '' : WECOM_SCREENSHOT_SAMPLES[0].issuePoint);
+  const [wecomNote, setWecomNote] = useState(remote ? '' : WECOM_SCREENSHOT_SAMPLES[0].note);
   const [wecomImgUrl, setWecomImgUrl] = useState<string | undefined>(undefined);
   const [wecomFile, setWecomFile] = useState<File | undefined>(undefined);
   const [wecomFileName, setWecomFileName] = useState<string>('');
@@ -202,7 +236,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
   // SN 码反查建单弹窗
   const [snModalOpen, setSnModalOpen] = useState(false);
-  const [snQuery, setSnQuery] = useState('CT-WAF-20250912');
+  const [snQuery, setSnQuery] = useState(remote ? '' : 'CT-WAF-20250912');
   const [remoteSnLookup, setRemoteSnLookup] = useState<SnWarrantyLookupResult | null>(null);
   const [snSearching, setSnSearching] = useState(false);
   const [snTicketTitle, setSnTicketTitle] = useState('');
@@ -270,16 +304,18 @@ export const ServiceTicketHubPage: React.FC = () => {
     setRemoteCoreLoading(true);
     void (async () => {
       try {
-        const [res400, resInsp] = await Promise.all([
+        const [res400, resInsp] = await Promise.allSettled([
           list400Tickets({}, storeServiceRowsRef.current, controller.signal),
           listInspections({}, storeServiceRowsRef.current, controller.signal),
         ]);
         if (!controller.signal.aborted) {
-          if (res400.source === 'remote') setRemote400Rows(res400.data.items);
-          if (resInsp.source === 'remote') setRemoteInspectionRows(resInsp.data.items);
+          if (res400.status === 'fulfilled') setRemote400Rows(res400.value.data.items);
+          else pushToast('工单加载失败', 'error');
+          if (resInsp.status === 'fulfilled') setRemoteInspectionRows(resInsp.value.data.items);
+          else pushToast('巡检加载失败', 'error');
         }
       } catch {
-        // 静默回退本地数据
+        if (!controller.signal.aborted) pushToast('工单加载失败', 'error');
       } finally {
         if (!controller.signal.aborted) setRemoteCoreLoading(false);
       }
@@ -297,7 +333,7 @@ export const ServiceTicketHubPage: React.FC = () => {
           setRemoteBindings(res.data);
         }
       } catch {
-        // 静默回退本地数据
+        if (!controller.signal.aborted) pushToast('群绑定加载失败', 'error');
       }
     })();
     return () => controller.abort();
@@ -313,15 +349,15 @@ export const ServiceTicketHubPage: React.FC = () => {
           setRemoteMspRows(res.data.items);
         }
       } catch {
-        // 静默回退本地数据
+        if (!controller.signal.aborted) pushToast('MSP 工单加载失败', 'error');
       }
     })();
     return () => controller.abort();
   }, [mspEnabled]);
 
   // 聚合与补充数据（统一合并 remote / store / local persisted）
-  const wecomBindings = remoteBindings ?? storeWecomBindings;
-  const mspTickets = remoteMspRows ?? visibleMspTickets;
+  const wecomBindings = remote ? remoteBindings ?? [] : storeWecomBindings;
+  const mspTickets = remote ? remoteMspRows ?? [] : visibleMspTickets;
 
   const enrichRow = useCallback(
     (row: HubRow): HubRow => {
@@ -345,7 +381,7 @@ export const ServiceTicketHubPage: React.FC = () => {
     const base =
       remote400Rows !== null
         ? remote400Rows
-        : API_MODE === 'remote' && remoteCoreLoading
+        : remote
         ? []
         : storeServiceRows.filter((r) => r.subGroup !== '客户巡检');
     return base.map(enrichRow);
@@ -356,7 +392,7 @@ export const ServiceTicketHubPage: React.FC = () => {
     const base =
       remoteInspectionRows !== null
         ? remoteInspectionRows
-        : API_MODE === 'remote' && remoteCoreLoading
+        : remote
         ? []
         : mergeLocalInspections(storeServiceRows);
     return base.map(enrichRow);
@@ -402,7 +438,7 @@ export const ServiceTicketHubPage: React.FC = () => {
     const scores = inspections
       .map((r) => extractHealthScore(r))
       .filter((s): s is number => s !== null);
-    if (scores.length === 0) return 92;
+    if (scores.length === 0) return '—';
     return Math.round(scores.reduce((sum, s) => sum + s, 0) / scores.length);
   }, [inspections]);
 
@@ -458,8 +494,7 @@ export const ServiceTicketHubPage: React.FC = () => {
   const filteredMsp = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     const list = mspTickets.filter((t) => {
-      if (mspStatusFilter === '处理中' && t.status === '已闭环') return false;
-      if (mspStatusFilter === '已闭环' && t.status !== '已闭环') return false;
+      if (mspStatusFilter !== '全部' && t.status !== mspStatusFilter) return false;
       if (mspHighOnly && t.severity !== '紧急' && t.severity !== '高危') return false;
       if (!kw) return true;
       return (
@@ -491,9 +526,9 @@ export const ServiceTicketHubPage: React.FC = () => {
     [snQuery, customerAssets]
   );
   const snLookup =
-    remoteSnLookup && remoteSnLookup.query === snQuery.trim() ? remoteSnLookup : localSnLookup;
-  const matchedAsset = snLookup.asset;
-  const matchedWarranty = snLookup.warranty;
+    remoteSnLookup && remoteSnLookup.query === snQuery.trim() ? remoteSnLookup : remote ? null : localSnLookup;
+  const matchedAsset = snLookup?.asset;
+  const matchedWarranty = snLookup?.warranty;
 
   const handleRemoteSnLookup = useCallback(
     async (explicitQuery?: string) => {
@@ -503,12 +538,16 @@ export const ServiceTicketHubPage: React.FC = () => {
         return;
       }
       if (API_MODE !== 'remote') return;
+      const attempt = ++snAttempt.current;
+      setRemoteSnLookup(null);
       setSnSearching(true);
       try {
         const res = await lookupSnWarranty(target, customerAssets);
-        setRemoteSnLookup(res.data);
+        if (attempt === snAttempt.current) setRemoteSnLookup(res.data);
+      } catch {
+        if (attempt === snAttempt.current) pushToast('未查到设备，请核对编号', 'warning');
       } finally {
-        setSnSearching(false);
+        if (attempt === snAttempt.current) setSnSearching(false);
       }
     },
     [snQuery, customerAssets]
@@ -551,6 +590,7 @@ export const ServiceTicketHubPage: React.FC = () => {
   );
 
   const mspCustomers = useMemo(() => {
+    if (remote) return customers;
     const list = customers.filter(
       (c) =>
         c.isMspClient ||
@@ -619,8 +659,39 @@ export const ServiceTicketHubPage: React.FC = () => {
   };
 
   /* ---------------- 企微截图上传/粘贴解析 ---------------- */
+  const resetImage = () => {
+    ocrAttempt.current++;
+    setOcrState('idle');
+    setWecomFile(undefined);
+    setWecomImgUrl(undefined);
+    setWecomFileName('');
+    setWecomParsing(false);
+    setWecomIssue('');
+    setWecomNote('');
+    setWecomSn('');
+    if (wecomFileInputRef.current) wecomFileInputRef.current.value = '';
+  };
+
+  const openScreenshot = () => {
+    if (remote) {
+      resetImage();
+      setWecomGroup('');
+      setSelectedBinding('');
+      setWecomCustomer('');
+      setWecomChannel('');
+      setWecomBrand('');
+    }
+    setWecomOpen(true);
+  };
+
   const processWecomImageFile = useCallback(
     async (file: File) => {
+      if (remote && !selectedBinding) {
+        pushToast('请先选择来源企微群', 'warning');
+        return;
+      }
+      resetImage();
+      const attempt = ocrAttempt.current;
       setWecomFile(file);
       setWecomFileName(file.name || '剪贴板截图.png');
       setWecomParsing(true);
@@ -631,19 +702,23 @@ export const ServiceTicketHubPage: React.FC = () => {
         reader.onerror = () => resolve(undefined);
         reader.readAsDataURL(file);
       });
+      if (attempt !== ocrAttempt.current) return;
       if (imageDataUrl) setWecomImgUrl(imageDataUrl);
 
       try {
+        if (!imageDataUrl) throw new Error('截图读取失败');
         const res = await previewWecomScreenshotParse(
           {
             file,
             fileName: file.name,
             groupName: wecomGroup,
-            chatId: resolveStoredWecomChatId(wecomGroup),
+            chatId: resolveStoredWecomChatId(wecomGroup, selectedBinding),
             imageDataUrl,
           },
           { bindings: wecomBindings, assets: customerAssets }
         );
+        if (attempt !== ocrAttempt.current) return;
+        setOcrState('parsed');
         const draft = res.data;
         setWecomCustomer(draft.customerName);
         setWecomChannel(draft.channelName);
@@ -654,12 +729,14 @@ export const ServiceTicketHubPage: React.FC = () => {
         setWecomNote(draft.note);
         setWecomConfidence(draft.confidence);
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '截图识别失败，可手动填写信息', 'warning');
+        if (attempt !== ocrAttempt.current) return;
+        setOcrState('failed');
+        pushToast('截图识别失败，请检查识别和文件服务', 'warning');
       } finally {
-        setWecomParsing(false);
+        if (attempt === ocrAttempt.current) setWecomParsing(false);
       }
     },
-    [wecomGroup, wecomBindings, customerAssets, pushToast]
+    [wecomGroup, selectedBinding, wecomBindings, customerAssets, pushToast, remote]
   );
 
   // 弹窗开启时支持直接 Ctrl+V 粘贴截图
@@ -694,19 +771,23 @@ export const ServiceTicketHubPage: React.FC = () => {
     setWecomConfidence(97);
   };
 
-  const handleSelectWecomGroup = (groupName: string) => {
-    setWecomGroup(groupName);
-    const matched = wecomBindings.find((b) => b.groupName === groupName);
+  const handleSelectWecomGroup = (id: string) => {
+    const matched = wecomBindings.find(b => b.id === id);
+    if (remote) resetImage();
+    setSelectedBinding(id);
+    setWecomGroup(matched?.groupName || '');
     if (matched) {
       setWecomCustomer(matched.customerName);
       setWecomChannel(matched.channelName);
-      setWecomBrand(inferVendorBrandFromText(matched.productLine));
+      setWecomBrand(remote ? '' : inferVendorBrandFromText(matched.productLine));
       const asset = customerAssets.find((a) => a.customerName === matched.customerName);
-      if (asset) setWecomSn(asset.snCode);
+      if (asset && !remote) setWecomSn(asset.snCode);
     }
   };
 
+  const screenshotKey = useMemo(() => makeIdempotencyKey('screenshot'), [wecomFile, selectedBinding]);
   const handleCreateWecomTicket = async () => {
+    if (remote && ocrState !== 'parsed') return;
     if (!wecomIssue.trim()) {
       pushToast('请填写故障描述', 'warning');
       return;
@@ -717,7 +798,8 @@ export const ServiceTicketHubPage: React.FC = () => {
         customerName: wecomCustomer.trim(),
         channelName: wecomChannel.trim(),
         groupName: wecomGroup.trim(),
-        chatId: resolveStoredWecomChatId(wecomGroup.trim()),
+        chatId: resolveStoredWecomChatId(wecomGroup.trim(), selectedBinding),
+        msgId: screenshotKey,
         issuePoint: wecomIssue.trim(),
         note: wecomNote.trim(),
         brand: wecomBrand,
@@ -754,6 +836,9 @@ export const ServiceTicketHubPage: React.FC = () => {
       setWecomFile(undefined);
       setWecomFileName('');
       setWecomOpen(false);
+      setKeyword('');
+      setStatusFilter400('全部');
+      setSourceFilter400('全部');
       setViewTab('400');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '建单失败', 'warning');
@@ -768,7 +853,7 @@ export const ServiceTicketHubPage: React.FC = () => {
     setSubmittingSnTicket(true);
     try {
       const matchedCus = customers.find((c) => c.name === matchedAsset.customerName);
-      const owner = matchedCus?.afterSalesOwner || '何志伟';
+      const owner = matchedCus?.afterSalesOwner || user?.name || '';
       const title = snTicketTitle.trim() || `${matchedAsset.productName} 故障排查`;
       const warrantyTag = matchedWarranty?.isExpired
         ? `维保已到期（${matchedAsset.serviceEnd}）· 紧急受理`
@@ -776,6 +861,7 @@ export const ServiceTicketHubPage: React.FC = () => {
       const extra = `[${snTicketPriority}] ${matchedAsset.spec} · ${warrantyTag}`;
 
       const res = await apiCreate400Ticket({
+        customerId: customers.find(c => c.name === matchedAsset.customerName)?.id,
         customer: matchedAsset.customerName,
         title,
         brand: matchedAsset.brand,
@@ -808,6 +894,9 @@ export const ServiceTicketHubPage: React.FC = () => {
         });
       }
       setSnModalOpen(false);
+      setKeyword('');
+      setStatusFilter400('全部');
+      setSourceFilter400('全部');
       setViewTab('400');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '建单失败', 'warning');
@@ -818,6 +907,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
   /* ---------------- 手工新建 400 工单 ---------------- */
   const handleCreateManual400 = async () => {
+    if (submitting400) return;
     if (!new400Title.trim()) {
       pushToast('请填写工单标题', 'warning');
       return;
@@ -835,6 +925,7 @@ export const ServiceTicketHubPage: React.FC = () => {
         .join(' · ');
 
       const res = await apiCreate400Ticket({
+        customerId: customers.find(c => c.name === new400Customer)?.id,
         customer: new400Customer,
         title: new400Title.trim(),
         brand: new400Brand,
@@ -870,6 +961,9 @@ export const ServiceTicketHubPage: React.FC = () => {
       setNew400Sn('');
       setNew400Desc('');
       setCreate400Open(false);
+      setKeyword('');
+      setStatusFilter400('全部');
+      setSourceFilter400('全部');
       setViewTab('400');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '建单失败', 'warning');
@@ -880,6 +974,7 @@ export const ServiceTicketHubPage: React.FC = () => {
 
   /* ---------------- 新建客户定期巡检 ---------------- */
   const handleCreateInspection = async () => {
+    if (submittingInsp) return;
     if (!inspTitle.trim()) {
       pushToast('请填写巡检主题', 'warning');
       return;
@@ -887,6 +982,7 @@ export const ServiceTicketHubPage: React.FC = () => {
     setSubmittingInsp(true);
     try {
       const res = await apiCreateInspection({
+        customerId: customers.find(c => c.name === inspCustomer)?.id,
         customer: inspCustomer,
         title: inspTitle.trim(),
         brand: inspBrand,
@@ -907,6 +1003,8 @@ export const ServiceTicketHubPage: React.FC = () => {
       setInspSn('');
       setInspSummary('');
       setCreateInspOpen(false);
+      setKeyword('');
+      setInspStatusFilter('全部');
       setViewTab('inspection');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '创建巡检单失败', 'warning');
@@ -916,7 +1014,9 @@ export const ServiceTicketHubPage: React.FC = () => {
   };
 
   /* ---------------- 派发 MSP 平台工单 ---------------- */
+  const dispatchKey = useMemo(() => makeIdempotencyKey('dispatch'), [mspTitle, mspCustomer, mspCategory, mspSeverity]);
   const handleDispatchMsp = async () => {
+    if (submittingMsp) return;
     if (!mspTitle.trim()) {
       pushToast('请填写 MSP 技服工单标题', 'warning');
       return;
@@ -924,8 +1024,11 @@ export const ServiceTicketHubPage: React.FC = () => {
     setSubmittingMsp(true);
     try {
       const targetCus = customers.find((c) => c.name === mspCustomer);
-      const customerCode = targetCus?.mspTenantCode || targetCus?.code || 'KH-2026-002082';
+      if (!targetCus) throw new Error('请选择客户');
+      const customerCode = targetCus.mspTenantCode || targetCus.code || targetCus.id;
       const res = await apiDispatchMspTicket({
+        customerId: targetCus.id,
+        idempotencyKey: dispatchKey,
         customerName: mspCustomer,
         customerCode,
         title: mspTitle.trim(),
@@ -936,7 +1039,8 @@ export const ServiceTicketHubPage: React.FC = () => {
 
       if (res.source === 'remote') {
         setRemoteMspRows((prev) => [res.data, ...(prev ?? mspTickets)]);
-        pushToast(`已派发 MSP 工单 ${res.data.mspTicketNo}`, 'success');
+        if (res.data.status === '待派发') pushToast('已保存，等待 MSP 派发', 'info');
+        else pushToast(`已派发 MSP 工单 ${res.data.mspTicketNo}`, 'success');
       } else {
         syncMspTicketToStore({
           customerName: mspCustomer,
@@ -947,6 +1051,9 @@ export const ServiceTicketHubPage: React.FC = () => {
         });
       }
       setMspTitle('');
+      setMspStatusFilter('全部');
+      setKeyword('');
+      setMspHighOnly(false);
       setMspModalOpen(false);
       setViewTab('msp');
     } catch (err) {
@@ -957,6 +1064,8 @@ export const ServiceTicketHubPage: React.FC = () => {
   };
 
   /* ---------------- 工单抽屉直接回复回传企微群 ---------------- */
+  const replyKey = useMemo(() => makeIdempotencyKey('reply'), [activeRowId, wecomReplyDraft]);
+  useEffect(() => setWecomReplyDraft(''), [activeRowId]);
   const handleSendWecomReply = async (overrideText?: string) => {
     if (!activeRow) return;
     const text = (overrideText ?? wecomReplyDraft).trim();
@@ -968,6 +1077,7 @@ export const ServiceTicketHubPage: React.FC = () => {
         text,
         sender: user?.name || '何志伟',
         groupName: activeRow.wecomGroupName,
+        idempotencyKey: replyKey,
       });
 
       if (res.source === 'remote') {
@@ -976,13 +1086,13 @@ export const ServiceTicketHubPage: React.FC = () => {
             r.id === activeRow.id
               ? {
                   ...r,
-                  wecomReplies: [...(r.wecomReplies || []), res.data],
-                  extra: `已回复至企微群：${text}`,
+                  wecomReplies: [...(r.wecomReplies || []).filter(rep => rep.id !== res.data.id), res.data],
                 }
               : r
           )
         );
-        pushToast('已发送并同步至客户企微群', 'success');
+        if ('pushStatus' in res.data && res.data.pushStatus === '已回推') pushToast('已送达企微群', 'success');
+        else pushToast('回复待送达', 'info');
       } else {
         syncWecomReplyToStore(activeRow.id, text);
       }
@@ -999,7 +1109,9 @@ export const ServiceTicketHubPage: React.FC = () => {
     const isInsp = row.subGroup === '客户巡检';
     const stages: string[] = isInsp ? [...INSPECTION_STAGES] : [...TICKET_400_STAGES];
     const currentIdx = stages.indexOf(row.status);
-    const nextIdx = currentIdx < 0 ? 1 : Math.min(stages.length - 1, currentIdx + 1);
+    if (advancing || currentIdx < 0 || currentIdx >= stages.length - 1) return;
+    setAdvancing(true);
+    const nextIdx = currentIdx + 1;
     const nextStatus = stages[nextIdx];
     const nextProgress = Math.round(((nextIdx + 1) / stages.length) * 100);
 
@@ -1016,13 +1128,13 @@ export const ServiceTicketHubPage: React.FC = () => {
         if (isInsp) {
           setRemoteInspectionRows((prev) =>
             (prev ?? inspections).map((r) =>
-              r.id === row.id ? { ...r, status: nextStatus, progress: nextProgress } : r
+              r.id === row.id ? { ...r, ...res.data } : r
             )
           );
         } else {
           setRemote400Rows((prev) =>
             (prev ?? tickets400).map((r) =>
-              r.id === row.id ? { ...r, status: nextStatus, progress: nextProgress } : r
+              r.id === row.id ? { ...r, ...res.data } : r
             )
           );
         }
@@ -1034,7 +1146,9 @@ export const ServiceTicketHubPage: React.FC = () => {
         pushToast(`巡检单已推进至「${nextStatus}」`, 'success');
       }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '阶段推进失败', 'warning');
+      pushToast('未能推进，请刷新核对', 'warning');
+    } finally {
+      setAdvancing(false);
     }
   };
 
@@ -1042,9 +1156,10 @@ export const ServiceTicketHubPage: React.FC = () => {
   const resetBindingForm = () => {
     setEditingBindingId(null);
     setBindGroupName('');
-    setBindCustomer(customers[0]?.name || '深圳市思乐数据技术有限公司');
+    setBindChatId('');
+    setBindCustomer(customers[0]?.name || '');
     setBindProduct('深信服 AF/EDR');
-    setBindChannel('企微群-VIP服务通道');
+    setBindChannel(remote ? '' : '企微群-VIP服务通道');
     setBindAutoCreate(true);
   };
 
@@ -1057,9 +1172,10 @@ export const ServiceTicketHubPage: React.FC = () => {
     try {
       const payload = {
         id: editingBindingId || undefined,
-        chatId: resolveStoredWecomChatId(bindGroupName.trim(), editingBindingId || undefined),
+        chatId: bindChatId.trim(),
+        customerId: customers.find(c => c.name === bindCustomer)?.id,
         groupName: bindGroupName.trim(),
-        channelName: bindChannel.trim() || `企微群-${bindProduct.trim()}`,
+        channelName: bindChannel.trim(),
         customerName: bindCustomer,
         productLine: bindProduct.trim() || '深信服安全托管',
         autoCreate: bindAutoCreate,
@@ -1068,8 +1184,8 @@ export const ServiceTicketHubPage: React.FC = () => {
       if (res.source === 'remote') {
         setRemoteBindings((prev) => {
           const list = prev ?? wecomBindings;
-          if (payload.id && list.some((b) => b.id === payload.id)) {
-            return list.map((b) => (b.id === payload.id ? res.data : b));
+          if (list.some(b => b.id === res.data.id)) {
+            return list.map(b => b.id === res.data.id ? res.data : b);
           }
           return [res.data, ...list];
         });
@@ -1101,7 +1217,7 @@ export const ServiceTicketHubPage: React.FC = () => {
         syncWecomBindingToStore(updated);
       }
     } catch {
-      // 忽略单次切换异常
+      pushToast('群绑定状态未更新', 'warning');
     }
   };
 
@@ -1171,7 +1287,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             tone="emerald"
             onClick={() => {
               setViewTab('400');
-              setWecomOpen(true);
+              openScreenshot();
             }}
           />
         ) : (
@@ -1188,16 +1304,16 @@ export const ServiceTicketHubPage: React.FC = () => {
           <MetricTile
             label="客户定期巡检"
             value={inspections.length}
-            unit={`均分 ${inspAvgScore} 分 · SLA 12m`}
+            unit={`已完成 ${inspCompletedCount} 单`}
             icon={<ClipboardCheck className="h-3.5 w-3.5" />}
             tone="amber"
             onClick={() => setViewTab('inspection')}
           />
         ) : (
           <MetricTile
-            label="首次响应 SLA"
-            value="12"
-            unit="分钟 · 7×24 保障"
+            label="待受理工单"
+            value={tickets400.filter(row => row.status === '启动').length}
+            unit="单"
             icon={<Clock className="h-3.5 w-3.5" />}
             tone="amber"
           />
@@ -1233,7 +1349,15 @@ export const ServiceTicketHubPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setSnModalOpen(true)}
+            onClick={() => {
+              snAttempt.current++;
+              setSnSearching(false);
+              setSnQuery('');
+              setRemoteSnLookup(null);
+              setSnTicketTitle('');
+              setSnTicketPriority('高优');
+              setSnModalOpen(true);
+            }}
             className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
           >
             <Search className="h-3.5 w-3.5 text-[#2356D8]" />
@@ -1255,7 +1379,7 @@ export const ServiceTicketHubPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setWecomOpen(true)}
+                onClick={openScreenshot}
                 className="oa-btn-ghost h-8 whitespace-nowrap border-emerald-200 bg-emerald-50/55 px-2.5 text-xs text-[#0F8A5F] hover:bg-emerald-50"
               >
                 <Camera className="h-3.5 w-3.5" />
@@ -1267,7 +1391,16 @@ export const ServiceTicketHubPage: React.FC = () => {
           {viewTab === '400' && (
             <button
               type="button"
-              onClick={() => setCreate400Open(true)}
+              onClick={() => {
+                setNew400Customer('');
+                setNew400Title('');
+                setNew400Sn('');
+                setNew400Desc('');
+                setNew400Priority('常规');
+                setNew400Brand('深信服');
+                setNew400Owner(user?.name || '');
+                setCreate400Open(true);
+              }}
               className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -1278,7 +1411,13 @@ export const ServiceTicketHubPage: React.FC = () => {
           {viewTab === 'msp' && mspEnabled && (
             <button
               type="button"
-              onClick={() => setMspModalOpen(true)}
+              onClick={() => {
+                setMspCustomer('');
+                setMspTitle('');
+                setMspSeverity('高危');
+                setMspCategory('威胁处置');
+                setMspModalOpen(true);
+              }}
               className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -1289,7 +1428,17 @@ export const ServiceTicketHubPage: React.FC = () => {
           {viewTab === 'inspection' && (
             <button
               type="button"
-              onClick={() => setCreateInspOpen(true)}
+              onClick={() => {
+                setInspCustomer('');
+                setInspTitle('');
+                setInspSummary('');
+                setInspDate(getTodayStr());
+                setInspOwner(user?.name || '');
+                setInspMode('现场巡检');
+                setInspBrand('深信服');
+                setInspSn('');
+                setCreateInspOpen(true);
+              }}
               className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -1508,12 +1657,9 @@ export const ServiceTicketHubPage: React.FC = () => {
                     onChange={(v) => setMspStatusFilter(v as typeof mspStatusFilter)}
                     options={[
                       { value: '全部', label: '全部', count: mspTickets.length },
-                      {
-                        value: '处理中',
-                        label: '处理中',
-                        count: mspTickets.length - mspClosedCount,
-                      },
-                      { value: '已闭环', label: '已闭环', count: mspClosedCount },
+                      ...(['待派发', '待响应', '处理中', '已闭环'] as const).map(status => ({
+                        value: status, label: status, count: mspTickets.filter(t => t.status === status).length,
+                      })),
                     ]}
                   />
                   <button
@@ -1528,10 +1674,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     仅看紧急/高危
                   </button>
                 </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
-                  <CheckCircle2 className="h-3 w-3" />
-                  MSP 平台已连接
-                </span>
+
               </div>
 
               <div className="overflow-x-auto">
@@ -1581,7 +1724,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                             </div>
                             <div className="mt-1">
                               <CodeChip
-                                value={t.mspTicketNo}
+                                value={t.mspTicketNo || "—"}
                                 onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
                               />
                             </div>
@@ -1852,6 +1995,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                 return (
                   <button
                     type="button"
+                    disabled={advancing || curIdx < 0}
                     onClick={() => void handleAdvanceRowStage(activeRow)}
                     className="oa-btn-brand text-xs"
                   >
@@ -1879,11 +2023,11 @@ export const ServiceTicketHubPage: React.FC = () => {
             const showWecomSection =
               wecomEnabled &&
               !isInsp &&
-              (activeRow.ticketSource === '企业微信群截图' || Boolean(activeRow.wecomGroupName));
+              (Boolean(activeRow.wecomGroupName) || (!remote && activeRow.ticketSource === '企业微信群截图'));
             const threadMessages =
               (activeRow.wecomReplies || []).length > 0
                 ? activeRow.wecomReplies || []
-                : showWecomSection
+                : showWecomSection && !remote
                 ? [
                     {
                       id: `seed-in-${activeRow.id}`,
@@ -1905,7 +2049,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                         size={62}
                         strokeWidth={5.5}
                         color={activeRow.status === '完成' ? '#0F8A5F' : '#2356D8'}
-                        subLabel={isInsp ? '健康度' : 'SLA'}
+                        subLabel={isInsp && extractHealthScore(activeRow) !== null ? '健康度' : '进度'}
                       />
                       <div>
                         <div className="text-[11px] font-medium text-slate-400">
@@ -2001,7 +2145,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     tone="emerald"
                     badge={
                       <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
-                        辅助识别
+                        {activeRow.wecomScreenshotNote?.includes('截图辅助识别') ? '辅助识别' : '企微报障'}
                       </span>
                     }
                   >
@@ -2054,7 +2198,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                           企微群沟通记录
                         </span>
                         <span className="text-[10.5px] text-slate-400">
-                          回复将直接送达客户原企微群
+                          回复至原企微群
                         </span>
                       </div>
 
@@ -2081,7 +2225,8 @@ export const ServiceTicketHubPage: React.FC = () => {
                               {rep.side === 'oa' && (
                                 <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#0F8A5F]">
                                   <CheckCircle2 className="h-2.5 w-2.5" />
-                                  已送达企微群
+                                  {!remote || ('pushStatus' in rep && rep.pushStatus === '已回推') ? '已送达企微群'
+                                    : 'pushStatus' in rep && rep.pushStatus === '已入队' ? '待送达' : '未确认送达'}
                                 </div>
                               )}
                             </div>
@@ -2136,17 +2281,10 @@ export const ServiceTicketHubPage: React.FC = () => {
                   tone="brand"
                 >
                   <p className="leading-relaxed text-slate-700">
-                    {activeRow.extra ||
-                      (isInsp
-                        ? '已完成设备健康检查与策略核查，待归档正式巡检报告。'
-                        : '已按 7×24 售后标准受理，正在跟进定位排查。')}
+                    {activeRow.extra || '暂无记录'}
                   </p>
+                  {activeRowWarranty && (
                   <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#EDF2F7] pt-3 text-[11px] text-slate-500">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[#FAFBFD] px-2.5 py-1 ring-1 ring-[#E2E8F0]">
-                      <Clock className="h-3 w-3 text-[#2356D8]" />
-                      首次响应：15 分钟内达标
-                    </span>
-                    {activeRowWarranty && (
                       <span
                         className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 ring-1 ${
                           activeRowWarranty.isExpired
@@ -2161,8 +2299,8 @@ export const ServiceTicketHubPage: React.FC = () => {
                         />
                         维保：{activeRowWarranty.serviceEnd}（{activeRowWarranty.label}）
                       </span>
-                    )}
                   </div>
+                  )}
                 </DrawerSection>
               </div>
             );
@@ -2174,7 +2312,7 @@ export const ServiceTicketHubPage: React.FC = () => {
        * ====================================================================== */}
       <Modal
         open={snModalOpen}
-        onClose={() => setSnModalOpen(false)}
+        onClose={() => { if (!submittingSnTicket) setSnModalOpen(false); }}
         title="SN 码反查建单"
         icon={<Search className="h-4 w-4" />}
         tone={matchedWarranty?.isExpired ? 'amber' : 'brand'}
@@ -2208,7 +2346,7 @@ export const ServiceTicketHubPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={submittingSnTicket}
+                disabled={submittingSnTicket || !matchedAsset.snCode || !snTicketTitle.trim()}
                 onClick={() => void handleCreateTicketFromSn()}
                 className="oa-btn-brand text-xs disabled:opacity-60"
               >
@@ -2227,6 +2365,8 @@ export const ServiceTicketHubPage: React.FC = () => {
                 <input
                   value={snQuery}
                   onChange={(e) => {
+                    snAttempt.current++;
+                    setSnSearching(false);
                     setSnQuery(e.target.value);
                     setRemoteSnLookup(null);
                   }}
@@ -2244,6 +2384,8 @@ export const ServiceTicketHubPage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setSnQuery('');
+                      snAttempt.current++;
+                      setSnSearching(false);
                       setRemoteSnLookup(null);
                     }}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
@@ -2410,7 +2552,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                       <div className="flex items-center gap-1.5">
                         <span className="text-slate-400">售后负责：</span>
                         <AvatarChip
-                          name={matchedCus?.afterSalesOwner || '何志伟'}
+                          name={matchedCus?.afterSalesOwner || '未分配'}
                           showName
                           size="sm"
                         />
@@ -2431,7 +2573,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     <div className="sm:col-span-2">
                       <label className="mb-1 block font-medium text-slate-700">工单标题</label>
                       <input
-                        value={snTicketTitle}
+                        aria-label="工单标题" value={snTicketTitle}
                         onChange={(e) => setSnTicketTitle(e.target.value)}
                         className="oa-input"
                       />
@@ -2468,7 +2610,7 @@ export const ServiceTicketHubPage: React.FC = () => {
       {wecomEnabled && (
         <Modal
           open={wecomOpen}
-          onClose={() => setWecomOpen(false)}
+          onClose={() => { if (!submittingWecom) { resetImage(); setWecomOpen(false); } }}
           title="企微群故障截图建单"
           icon={<Camera className="h-4 w-4" />}
           tone="emerald"
@@ -2482,14 +2624,14 @@ export const ServiceTicketHubPage: React.FC = () => {
             <>
               <button
                 type="button"
-                onClick={() => setWecomOpen(false)}
+                disabled={submittingWecom} onClick={() => { resetImage(); setWecomOpen(false); }}
                 className="oa-btn-ghost text-xs"
               >
                 取消
               </button>
               <button
                 type="button"
-                disabled={submittingWecom || wecomParsing}
+                disabled={submittingWecom || wecomParsing || (remote && (ocrState !== 'parsed' || !wecomIssue.trim()))}
                 onClick={() => void handleCreateWecomTicket()}
                 className="oa-btn-brand text-xs disabled:opacity-60"
               >
@@ -2548,6 +2690,10 @@ export const ServiceTicketHubPage: React.FC = () => {
                         <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
                           正在识别截图内容...
                         </span>
+                      ) : remote ? (
+                        <span className={ocrState === 'parsed' ? 'text-[#0F8A5F]' : 'text-[#DC2626]'}>
+                          {ocrState === 'parsed' ? '已识别，请核对' : '截图未识别'}
+                        </span>
                       ) : (
                         <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
                           辅助识别 · 置信度 {wecomConfidence}%
@@ -2564,11 +2710,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setWecomImgUrl(undefined);
-                          setWecomFile(undefined);
-                          setWecomFileName('');
-                        }}
+                        onClick={resetImage}
                         className="text-[11px] text-slate-400 hover:text-rose-600"
                       >
                         移除
@@ -2593,6 +2735,7 @@ export const ServiceTicketHubPage: React.FC = () => {
               )}
             </div>
 
+            {!remote && <>
             {/* 典型故障快捷填单 */}
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-medium text-slate-400">常见场景：</span>
@@ -2609,29 +2752,21 @@ export const ServiceTicketHubPage: React.FC = () => {
               ))}
             </div>
 
+            </>}
             {/* 结构化识别字段（可人工核对调整） */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block font-medium text-slate-700">来源企微群</label>
                 <select
-                  value={
-                    wecomBindings.some((b) => b.groupName === wecomGroup) ? wecomGroup : '__custom__'
-                  }
-                  onChange={(e) => {
-                    if (e.target.value !== '__custom__') {
-                      handleSelectWecomGroup(e.target.value);
-                    }
-                  }}
+                  aria-label="来源企微群"
+                  value={selectedBinding}
+                  onChange={e => handleSelectWecomGroup(e.target.value)}
                   className="oa-input"
                 >
-                  {wecomBindings.map((b) => (
-                    <option key={b.id} value={b.groupName}>
-                      {b.groupName}
-                    </option>
+                  <option value="" disabled>请选择企微群</option>
+                  {wecomBindings.filter(b => b.autoCreate || !remote).map(b => (
+                    <option key={b.id} value={b.id}>{b.groupName}</option>
                   ))}
-                  {!wecomBindings.some((b) => b.groupName === wecomGroup) && (
-                    <option value="__custom__">{wecomGroup}</option>
-                  )}
                 </select>
               </div>
               <div>
@@ -2751,7 +2886,7 @@ export const ServiceTicketHubPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={savingBinding || !bindGroupName.trim()}
+                disabled={savingBinding || !bindGroupName.trim() || !bindCustomer || (remote && !bindChatId.trim())}
                 onClick={() => void handleSaveWecomBinding()}
                 className="oa-btn-brand text-xs disabled:opacity-50"
               >
@@ -2768,7 +2903,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                   <tr>
                     <th className="pl-3.5 pr-2 py-2">企微客户群</th>
                     <th className="px-2 py-2">归属客户</th>
-                    <th className="px-2 py-2">产品线</th>
+                    {!remote && <th className="px-2 py-2">产品线</th>}
                     <th className="px-2 py-2 text-center">截图建单</th>
                     <th className="pl-2 pr-3.5 py-2 text-right">操作</th>
                   </tr>
@@ -2783,12 +2918,12 @@ export const ServiceTicketHubPage: React.FC = () => {
                           <div className="text-[10.5px] text-slate-400">{b.channelName}</div>
                         </td>
                         <td className="px-2 py-2 text-slate-700">{b.customerName}</td>
-                        <td className="px-2 py-2">
+                        {!remote && <td className="px-2 py-2">
                           <div className="inline-flex items-center gap-1.5">
                             <VendorLogo brand={inferred} size="xs" />
                             <span className="text-slate-600">{b.productLine}</span>
                           </div>
-                        </td>
+                        </td>}
                         <td className="px-2 py-2 text-center">
                           <button
                             type="button"
@@ -2808,6 +2943,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                             onClick={() => {
                               setEditingBindingId(b.id);
                               setBindGroupName(b.groupName);
+                              setBindChatId(resolveStoredWecomChatId(b.groupName, b.id) || '');
                               setBindCustomer(b.customerName);
                               setBindProduct(b.productLine);
                               setBindChannel(b.channelName);
@@ -2858,6 +2994,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     onChange={(e) => setBindCustomer(e.target.value)}
                     className="oa-input"
                   >
+                    <option value="">请选择客户</option>
                     {customers.map((c) => (
                       <option key={c.id} value={c.name}>
                         {c.name}
@@ -2865,6 +3002,12 @@ export const ServiceTicketHubPage: React.FC = () => {
                     ))}
                   </select>
                 </div>
+                {remote ? (
+                  <label>企微群标识
+                    <input className="oa-input mt-1" readOnly={!!editingBindingId}
+                      value={bindChatId} onChange={e => setBindChatId(e.target.value)} />
+                  </label>
+                ) : (
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">绑定产品线</label>
                   <input
@@ -2873,6 +3016,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                     className="oa-input"
                   />
                 </div>
+                )}
                 <div>
                   <label className="mb-1 block font-medium text-slate-600">服务通道名称</label>
                   <input
@@ -2901,7 +3045,7 @@ export const ServiceTicketHubPage: React.FC = () => {
        * ====================================================================== */}
       <Modal
         open={create400Open}
-        onClose={() => setCreate400Open(false)}
+        onClose={() => { if (!submitting400) setCreate400Open(false); }}
         title="新建 400 售后工单"
         icon={<Headphones className="h-4 w-4" />}
         tone="brand"
@@ -2910,14 +3054,14 @@ export const ServiceTicketHubPage: React.FC = () => {
           <>
             <button
               type="button"
-              onClick={() => setCreate400Open(false)}
+              disabled={submitting400} onClick={() => setCreate400Open(false)}
               className="oa-btn-ghost text-xs"
             >
               取消
             </button>
             <button
               type="button"
-              disabled={submitting400}
+              disabled={submitting400 || !new400Customer || !new400Title.trim()}
               onClick={() => void handleCreateManual400()}
               className="oa-btn-brand text-xs disabled:opacity-60"
             >
@@ -2937,7 +3081,8 @@ export const ServiceTicketHubPage: React.FC = () => {
               }}
               className="oa-input"
             >
-              {customers.map((c) => (
+              <option value="">请选择客户</option>
+                {customers.map((c) => (
                 <option key={c.id} value={c.name}>
                   {c.name}
                 </option>
@@ -3061,7 +3206,7 @@ export const ServiceTicketHubPage: React.FC = () => {
        * ====================================================================== */}
       <Modal
         open={createInspOpen}
-        onClose={() => setCreateInspOpen(false)}
+        onClose={() => { if (!submittingInsp) setCreateInspOpen(false); }}
         title="新建客户定期巡检"
         icon={<ClipboardCheck className="h-4 w-4" />}
         tone="amber"
@@ -3070,14 +3215,14 @@ export const ServiceTicketHubPage: React.FC = () => {
           <>
             <button
               type="button"
-              onClick={() => setCreateInspOpen(false)}
+              disabled={submittingInsp} onClick={() => setCreateInspOpen(false)}
               className="oa-btn-ghost text-xs"
             >
               取消
             </button>
             <button
               type="button"
-              disabled={submittingInsp}
+              disabled={submittingInsp || !inspCustomer || !inspTitle.trim() || !inspDate}
               onClick={() => void handleCreateInspection()}
               className="oa-btn-brand text-xs disabled:opacity-60"
             >
@@ -3097,7 +3242,8 @@ export const ServiceTicketHubPage: React.FC = () => {
               }}
               className="oa-input"
             >
-              {customers.map((c) => (
+              <option value="">请选择客户</option>
+                {customers.map((c) => (
                 <option key={c.id} value={c.name}>
                   {c.name}
                 </option>
@@ -3213,7 +3359,7 @@ export const ServiceTicketHubPage: React.FC = () => {
         <>
           <Modal
             open={mspModalOpen}
-            onClose={() => setMspModalOpen(false)}
+            onClose={() => { if (!submittingMsp) setMspModalOpen(false); }}
             title="派发外部 MSP 托管工单"
             icon={<Cloud className="h-4 w-4" />}
             tone="cyan"
@@ -3222,14 +3368,14 @@ export const ServiceTicketHubPage: React.FC = () => {
               <>
                 <button
                   type="button"
-                  onClick={() => setMspModalOpen(false)}
+                  disabled={submittingMsp} onClick={() => setMspModalOpen(false)}
                   className="oa-btn-ghost text-xs"
                 >
                   取消
                 </button>
                 <button
                   type="button"
-                  disabled={submittingMsp}
+                  disabled={submittingMsp || !mspCustomer || !mspTitle.trim()}
                   onClick={() => void handleDispatchMsp()}
                   className="oa-btn-brand text-xs disabled:opacity-60"
                 >
@@ -3247,6 +3393,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                   onChange={(e) => setMspCustomer(e.target.value)}
                   className="oa-input"
                 >
+                  <option value="">请选择客户</option>
                   {mspCustomers.map((c) => (
                     <option key={c.id} value={c.name}>
                       {c.name} ({c.mspTenantCode || c.code || 'MSP'})
@@ -3315,35 +3462,44 @@ export const ServiceTicketHubPage: React.FC = () => {
                 <div className="flex w-full items-center justify-between gap-2">
                   <button
                     type="button"
+                    disabled={submitting400 || activeMspTicket.status === '待派发'}
                     onClick={async () => {
-                      const title = `[MSP转400] ${activeMspTicket.title}`;
-                      const extra = `源自 MSP 工单 ${activeMspTicket.mspTicketNo}，核定工时 ${activeMspTicket.workHours.toFixed(1)}h`;
-                      const res = await apiCreate400Ticket({
-                        customer: activeMspTicket.customerName,
-                        title,
-                        brand: '深信服',
-                        owner: activeMspTicket.engineer,
-                        ticketSource: 'MSP平台联动',
-                        extra,
-                      });
-                      if (res.source === 'remote') {
-                        setRemote400Rows((prev) => [res.data, ...(prev ?? tickets400)]);
-                        pushToast(`已转建 400 协同工单 ${res.data.code}`, 'success');
-                      } else {
-                        setRowEnrichmentMap((prev) => ({
-                          ...prev,
-                          [`${activeMspTicket.customerName}::${title}`]: { brand: '深信服' },
-                        }));
-                        sync400TicketToStore({
+                      setSubmitting400(true);
+                      try {
+                        const title = `[MSP转400] ${activeMspTicket.title}`;
+                        const extra = `源自 MSP 工单 ${activeMspTicket.mspTicketNo}，核定工时 ${activeMspTicket.workHours.toFixed(1)}h`;
+                        const res = await apiCreate400Ticket({
+                          customerId: customers.find(c => c.name === activeMspTicket.customerName)?.id,
                           customer: activeMspTicket.customerName,
                           title,
+                          brand: '深信服',
                           owner: activeMspTicket.engineer,
                           ticketSource: 'MSP平台联动',
                           extra,
                         });
+                        if (res.source === 'remote') {
+                          setRemote400Rows((prev) => [res.data, ...(prev ?? tickets400)]);
+                          pushToast(`已转建 400 协同工单 ${res.data.code}`, 'success');
+                        } else {
+                          setRowEnrichmentMap((prev) => ({
+                            ...prev,
+                            [`${activeMspTicket.customerName}::${title}`]: { brand: '深信服' },
+                          }));
+                          sync400TicketToStore({
+                            customer: activeMspTicket.customerName,
+                            title,
+                            owner: activeMspTicket.engineer,
+                            ticketSource: 'MSP平台联动',
+                            extra,
+                          });
+                        }
+                        setActiveMspTicket(null);
+                        setViewTab('400');
+                      } catch {
+                        pushToast('转建失败，请核对客户', 'error');
+                      } finally {
+                        setSubmitting400(false);
                       }
-                      setActiveMspTicket(null);
-                      setViewTab('400');
                     }}
                     className="oa-btn-brand text-xs"
                   >
@@ -3369,7 +3525,7 @@ export const ServiceTicketHubPage: React.FC = () => {
                       label: 'MSP 工单号',
                       value: (
                         <CodeChip
-                          value={activeMspTicket.mspTicketNo}
+                          value={activeMspTicket.mspTicketNo || "—"}
                           onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
                         />
                       ),
