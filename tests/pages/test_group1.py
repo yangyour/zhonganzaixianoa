@@ -1,6 +1,7 @@
 """Run only against the disposable group 1 schema and browser gateway."""
 import csv
 import os
+import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -376,3 +377,17 @@ def test_m16_oauth(page, login, base_url):
         page.locator(".ant-popconfirm-buttons .ant-btn-primary:visible").click()
     assert removed.value.ok
     expect(row).to_have_count(0)
+
+
+def test_m16_runtime(page, login, base_url):
+    login(page, "admin")
+    with page.expect_response(api("/admin/system/runtime")) as result:
+        page.goto(base_url + "/admin/system/license")
+    assert result.value.ok
+    data = result.value.json()["data"]
+    assert not data["minio"] and not data["rabbitmq"]
+    table = page.locator(".ant-table-tbody")
+    expect(table.get_by_text("MinIO 对象存储")).to_be_visible()
+    expect(table.get_by_text(re.compile(r"^\d+ ms$"))).to_have_count(0)
+    expect(page.get_by_text("授权席位", exact=True)).to_have_count(0)
+    capture(page, "m16-runtime")

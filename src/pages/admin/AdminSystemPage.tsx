@@ -496,6 +496,7 @@ export const AdminSystemPage: React.FC = () => {
       const snap = await getSystemRuntime();
       setRuntime(snap);
     } catch (e) {
+      setRuntime(null);
       pushToast(e instanceof Error ? e.message : '获取运行状态失败', 'error');
     } finally {
       setRuntimeLoading(false);
@@ -1611,6 +1612,7 @@ export const AdminSystemPage: React.FC = () => {
         title: '宿主机实例',
         dataIndex: 'container',
         key: 'container',
+        hidden: !runtime?.components.some(item => item.container != null),
         width: 195,
         render: (val: string) => <CodeChip value={val} copyable={false} />,
       },
@@ -1618,6 +1620,7 @@ export const AdminSystemPage: React.FC = () => {
         title: '内网地址',
         dataIndex: 'endpoint',
         key: 'endpoint',
+        hidden: !runtime?.components.some(item => item.endpoint != null),
         width: 145,
         render: (val: string) => (
           <span className="font-mono text-xs tabular-nums text-slate-600">{val}</span>
@@ -1627,6 +1630,7 @@ export const AdminSystemPage: React.FC = () => {
         title: '隔离边界',
         dataIndex: 'isolation',
         key: 'isolation',
+        hidden: !runtime?.components.some(item => item.isolation != null),
         render: (val: string) => (
           <span className="font-mono text-xs text-slate-700">{val}</span>
         ),
@@ -1635,11 +1639,12 @@ export const AdminSystemPage: React.FC = () => {
         title: '延迟',
         dataIndex: 'latencyMs',
         key: 'latencyMs',
+        hidden: !runtime?.components.some(item => item.latencyMs != null),
         width: 82,
         align: 'right',
         render: (val: number, rec) => (
           <span className="text-xs font-medium tabular-nums text-slate-600">
-            {rec.status === 'online' ? `${val} ms` : '—'}
+            {rec.status === 'online' && val != null ? `${val} ms` : '—'}
           </span>
         ),
       },
@@ -1654,7 +1659,7 @@ export const AdminSystemPage: React.FC = () => {
         ),
       },
     ],
-    []
+    [runtime]
   );
 
   const isMenuDomain = sub === 'menu-manage';
@@ -1671,11 +1676,6 @@ export const AdminSystemPage: React.FC = () => {
 
   const onlineComponentCount = useMemo(
     () => runtime?.components.filter((c) => c.status === 'online').length ?? 0,
-    [runtime]
-  );
-
-  const minioComponent = useMemo(
-    () => runtime?.components.find((c) => c.key === 'minio'),
     [runtime]
   );
 
@@ -2005,12 +2005,12 @@ export const AdminSystemPage: React.FC = () => {
             <div className="w-full space-y-5 px-4 py-5 text-xs lg:px-6">
               {intTab === 'storage' && runtime && (
                 <SurfaceCard
-                  title="云端隔离组件挂载"
+                  title="服务状态"
                   icon={<Server className="h-3.5 w-3.5" />}
                   noPadding
                   extra={
                     <StatusBadge
-                      value={minioComponent?.status === 'online' ? '运行正常' : '待响应'}
+                      value={onlineComponentCount === runtime.components.length ? '运行正常' : '待响应'}
                     />
                   }
                 >
@@ -2050,16 +2050,16 @@ export const AdminSystemPage: React.FC = () => {
                                     : 'bg-[#DC2626]'
                                 }`}
                               />
-                              {comp.status === 'online' ? `${comp.latencyMs}ms` : '待响应'}
+                              {comp.status === 'online' && comp.latencyMs != null ? `${comp.latencyMs}ms` : mapComponentStatusLabel(comp.status)}
                             </span>
                           </div>
-                          <div className="mt-2 break-words text-[11.5px] leading-relaxed text-slate-600">
+                          {comp.isolation && <div className="mt-2 break-words text-[11.5px] leading-relaxed text-slate-600">
                             {comp.isolation}
-                          </div>
+                          </div>}
                         </div>
-                        <div className="mt-2.5 font-mono text-[11px] tabular-nums text-slate-400">
+                        {comp.endpoint && <div className="mt-2.5 font-mono text-[11px] tabular-nums text-slate-400">
                           {comp.endpoint}
-                        </div>
+                        </div>}
                       </div>
                     ))}
                   </div>
@@ -2617,6 +2617,11 @@ export const AdminSystemPage: React.FC = () => {
         )}
 
         {/* 7. 运行信息 & 阿里云隔离组件健康面板 */}
+        {sub === 'license' && !runtime && !runtimeLoading && (
+          <FilterToolbar>
+            <button type="button" className="oa-btn-ghost text-xs" onClick={() => void loadRuntime()}>重新检测</button>
+          </FilterToolbar>
+        )}
         {sub === 'license' && runtime && (
           <div>
             <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
@@ -2626,9 +2631,9 @@ export const AdminSystemPage: React.FC = () => {
                     onlineComponentCount === runtime.components.length ? '运行正常' : '待响应'
                   }
                 />
-                <span className="font-mono text-xs font-semibold text-slate-700">
+                {runtime.version && <span className="font-mono text-xs font-semibold text-slate-700">
                   {formatVersionTag(runtime.version)}
-                </span>
+                </span>}
                 <span className="text-xs tabular-nums text-slate-400">
                   最近探测 {runtime.checkedAt}
                 </span>
@@ -2649,9 +2654,9 @@ export const AdminSystemPage: React.FC = () => {
 
             <MetricBand cols={4}>
               <MetricTile
-                label="授权席位"
-                value={runtime.licensedSeats.toLocaleString('zh-CN')}
-                unit="人"
+                label={runtime.licensedSeats == null ? '启用部门' : '授权席位'}
+                value={(runtime.licensedSeats ?? runtime.activeDepts).toLocaleString('zh-CN')}
+                unit={runtime.licensedSeats == null ? '个' : '人'}
                 tone="brand"
               />
               <MetricTile
@@ -2691,7 +2696,7 @@ export const AdminSystemPage: React.FC = () => {
                 />
               </SurfaceCard>
 
-              <SurfaceCard title="运行节点参数" badge={formatVersionTag(runtime.version)} noPadding>
+              <SurfaceCard title="运行节点参数" badge={runtime.version && formatVersionTag(runtime.version)} noPadding>
                 <dl className="grid grid-cols-2 divide-y divide-[#EDF2F7] text-xs sm:grid-cols-3 sm:divide-y-0">
                   {[
                     ['后端服务', runtime.serviceName],
@@ -2700,7 +2705,7 @@ export const AdminSystemPage: React.FC = () => {
                     ['主机系统', runtime.hostOs],
                     ['计算规格', runtime.hostSpec],
                     ['持续运行', runtime.uptime],
-                  ].map(([k, v], idx) => (
+                  ].filter(([, value]) => value).map(([k, v], idx) => (
                     <div
                       key={k}
                       className={`px-5 py-3.5 ${
