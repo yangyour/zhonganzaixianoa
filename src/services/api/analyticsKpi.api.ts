@@ -38,7 +38,7 @@ export const ANALYTICS_KPI_ENDPOINTS = {
     quarterRatios: '/targets/quarter-ratios',
   },
   analytics: {
-    businessMatrix: '/analytics/business-matrix',
+    businessMatrix: '/analytics/bi-matrix',
     realtimeProgress: '/analytics/realtime-progress',
     commandScreen: '/analytics/command-screen',
   },

@@ -30,8 +30,11 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	g.POST("/orders/:id/kcp", h.kcp)
 	g.POST("/orders/:id/advance", h.advance)
 	g.POST("/orders/:id/notify-stakeholders", h.notify)
+	g.POST("/orders/:id/stakeholders/notify", h.notify)
 	g.POST("/orders/:id/risks", h.risks)
 	g.PUT("/orders/:id/assign", h.assign)
+	g.PATCH("/orders/:id/tech-lead", h.assign)
 	g.POST("/orders/:id/reviews", h.reviews)
+	g.POST("/orders/:id/review", h.reviews)
 	g.GET("/analytics", h.stats)
 }

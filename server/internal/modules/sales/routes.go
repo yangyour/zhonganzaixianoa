@@ -39,6 +39,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	projects.GET("/board", access("sales.projects", "view"), s.board)
 	projects.POST("", access("sales.projects", "create"), s.addProject)
 	projects.PATCH("/:id/quick-strategy", access("sales.projects", "update"), s.quickStrategy)
+	projects.PATCH("/:id", access("sales.projects", "update"), s.quickStrategy)
 	sales.GET("/funnel", access("sales.projects", "view"), s.getFunnel)
 	sales.GET("/warnings", access("sales.projects", "view"), s.warnings)
 }
