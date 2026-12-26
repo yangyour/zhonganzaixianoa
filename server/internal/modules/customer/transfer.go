@@ -69,7 +69,7 @@ func (h handler) claim(c *gin.Context) {
 		return
 	}
 	h.audit(c, "claim", req.CustomerID, gin.H{"requestId": req.ID})
-	response.OK(c, gin.H{"id": req.ID, "code": "KHGS-" + req.CreatedAt.Format("200601") + "-" + strings.ToUpper(req.ID[:8]), "customerId": req.CustomerID, "customerName": row.Name, "currentOwner": row.OwnerName, "reasonType": req.ReasonType, "relationDesc": req.RelationDesc, "status": "待审批", "createdAt": req.CreatedAt})
+	response.OK(c, gin.H{"id": req.ID, "code": claimCode(req.ID, req.CreatedAt), "customerId": req.CustomerID, "customerName": row.Name, "currentOwner": row.OwnerName, "reasonType": req.ReasonType, "relationDesc": req.RelationDesc, "status": "待审批", "createdAt": req.CreatedAt})
 }
 
 func (h handler) canManage(c *gin.Context, action string) bool {

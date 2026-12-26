@@ -92,7 +92,7 @@ func TestUnauthenticated(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	RegisterRoutes(router.Group(""), &shared.Deps{})
-	for _, path := range []string{"/customers/directory", "/customers/other/360"} {
+	for _, path := range []string{"/customers/directory", "/customers/other/360", "/customers/claim-requests"} {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 401 {
@@ -267,6 +267,69 @@ func TestCustomerPostgres(t *testing.T) {
 			t.Fatal(raw)
 		}
 		actor = wang
+	})
+	t.Run("ClaimListScope", func(t *testing.T) {
+		exec("SAVEPOINT claim_list")
+		defer func() { actor = wang; exec("ROLLBACK TO SAVEPOINT claim_list") }()
+		const path = "/claim-requests"
+		list := func(user *shared.AuthUser, count int) []claimItem {
+			t.Helper()
+			actor = user
+			raw := call(t, "GET", path+"?applicantId=user:wanghy&scope=all", "", 200)
+			var res struct{ Data []claimItem }
+			if err := json.Unmarshal([]byte(raw), &res); err != nil || res.Data == nil || len(res.Data) != count {
+				t.Fatalf("unexpected claim count for %s: got %d want %d", user.ID, len(res.Data), count)
+			}
+			return res.Data
+		}
+		admin := &shared.AuthUser{ID: "user:admin", IsAdmin: true}
+		owner := &shared.AuthUser{ID: "user:fangm", RoleIDs: []string{"role:sales"}}
+		finance := &shared.AuthUser{ID: "user:sunxm", RoleIDs: []string{"role:finance"}, DataScope: shared.ScopeAll}
+		outside := &shared.AuthUser{ID: "user:outside", RoleIDs: []string{"role:director"}, DeptID: "unrelated", DataScope: shared.ScopeDeptAndSub, IsDeptLead: true}
+		actor = wang
+		raw := call(t, "POST", path, `{"customerId":"crm:002083","reasonType":"已有关键人关系","relationDesc":"已预约拜访","applicantId":"user:admin"}`, 200)
+		var created struct{ Data claimItem }
+		if err := json.Unmarshal([]byte(raw), &created); err != nil || created.Data.ID == "" || created.Data.Code == "" {
+			t.Fatal("missing claim identity")
+		}
+		own := list(wang, 1)[0]
+		if own.ID != created.Data.ID || own.Code != created.Data.Code || own.CustomerName != "华润微电子有限公司" || own.CurrentOwner != "方明" || own.Applicant != wang.Name || own.ApplicantDept == "" || own.Approver == "" || own.Status != "待审批" || own.CanReview || own.RelationDesc != "已预约拜访" || own.HandledAt != nil {
+			t.Fatal("applicant snapshot mismatch")
+		}
+		list(owner, 0)
+		list(finance, 0)
+		list(outside, 0)
+		if !list(lead, 1)[0].CanReview || !list(admin, 1)[0].CanReview {
+			t.Fatal("reviewer cannot see in-scope claim")
+		}
+		actor = lead
+		target := idOf(t, call(t, "POST", path, `{"customerId":"crm:002084","reason":"主管本人申请"}`, 200))
+		if list(lead, 2)[0].CanReview {
+			t.Fatal("self-review allowed")
+		}
+		list(admin, 2)
+		list(wang, 1)
+		actor = lead
+		call(t, "POST", path+"/"+own.ID+"/review", `{"action":"reject","comment":"请补充材料"}`, 200)
+		reviewed := list(wang, 1)[0]
+		if reviewed.Status != "已驳回" || reviewed.HandledAt == nil || reviewed.CanReview || reviewed.Approver == "" {
+			t.Fatal("review result missing")
+		}
+		list(lead, 2)
+		list(outside, 0)
+		actor = wang
+		call(t, "POST", path, `{"customerId":"crm:002084","reason":"本人申请"}`, 200)
+		actor = lead
+		call(t, "POST", path+"/"+target+"/review", `{"approved":true}`, 403)
+		list(admin, 3)
+		call(t, "POST", path+"/"+target+"/review", `{"action":"approve"}`, 200)
+		if got := list(wang, 2)[0]; got.Status != "已失效" || got.CanReview {
+			t.Fatal("superseded claim still actionable")
+		}
+		if got := list(lead, 2)[0]; got.Status != "已同意" || got.CurrentOwner != "方明" || got.HandledAt == nil {
+			t.Fatal("approval history missing")
+		}
+		list(admin, 3)
 	})
 	t.Run("ApprovalAndAtomicTransfer", func(t *testing.T) {
 		body := `{"customerId":"crm:002083","requestType":"transfer","reason":"区域调整"}`

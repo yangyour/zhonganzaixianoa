@@ -37,6 +37,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	g.GET("/qixin-lookup", h.lookup)
 	g.POST("/:id/contacts", h.contact)
 	g.DELETE("/:id/contacts/:cid", h.contact)
+	g.GET("/claim-requests", h.listClaims)
 	g.POST("/claim-requests", h.claim)
 	g.POST("/claim-requests/:id/review", h.review)
 	g.POST("/transfer", h.transfer)
