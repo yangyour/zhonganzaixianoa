@@ -183,6 +183,11 @@ def test_bi_new_sales_match_server(page,login):
     amount_text=f"{amount:,.1f}".removesuffix(".0")
     expect(page.get_by_text("实际签约完成",exact=True).locator("../..")).to_contain_text('¥'+amount_text,timeout=3500)
     page.get_by_role("button",name='全年',exact=True).click()
+    page.get_by_label("筛选原厂",exact=True).click()
+    with page.expect_response(lambda r: api("/analytics/bi-matrix")(r) and "brand=" in r.url) as filtered:
+        page.locator(".ant-select-item-option-content").filter(has_text="深信服").first.click()
+    assert filtered.value.json()["data"]["brands"] == ["深信服"]
+    expect(page.get_by_text("深信服小计",exact=True)).to_be_visible()
     capture(page,"M14-bi")
 
 def test_sales_target_failed_save_keeps_editor(page,login):

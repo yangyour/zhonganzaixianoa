@@ -764,12 +764,12 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       const { data } = await request<{ processedCount: number; createdIds: string[] }>(
         OPERATION_API_ENDPOINTS.brandActions,
         { method: 'POST', body: JSON.stringify({
-          actionType: 'lead', items: [{ id: row.id, sourceType: 'productOp' }],
+          actionType: 'lead', idempotencyKey: 'customer-op:' + row.id,
+          items: [{ id: row.id, sourceType: 'productOp' }],
         }) }
       );
       const leadId = data?.createdIds?.[0];
       if (!leadId || data.processedCount !== 1) throw new Error();
-      setConvertedOps(prev => [...prev, row.id]);
       const note = [remarkDraft.trim(), `已转销售线索 LD-${leadId}`].filter(Boolean).join(' · ');
       try {
         const stage = row.status === '机会验证' ? '机会跟进' : undefined;
@@ -778,9 +778,10 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
           { method: 'PATCH', body: JSON.stringify({ note, stage }) }
         );
         if (saved.data.id !== row.id || (stage && saved.data.stage !== stage)) throw new Error();
+        setConvertedOps(prev => [...prev, row.id]);
         pushToast('已转入销售线索', 'success');
       } catch {
-        pushToast('线索已创建，经营单更新失败，请勿重复转入', 'warning');
+        pushToast('线索已创建，请重试更新经营单', 'warning');
       }
       setCustomerOpRefreshNonce(n => n + 1);
     } catch {

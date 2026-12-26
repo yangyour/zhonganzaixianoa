@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { EChartsOption } from 'echarts';
 import {
@@ -34,7 +35,6 @@ import { VendorLogo } from '@/components/common/VendorLogo';
 import { BulletBar } from '@/components/ui/DataVizKit';
 import {
   AvatarChip,
-  FilterPillGroup,
   FilterToolbar,
   MetricBand,
   MetricTile,
@@ -506,6 +506,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
   const [contractType, setContractType] = useState<'全部' | '新购' | '续费'>('全部');
   const [quarter, setQuarter] = useState<'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4'>('ALL');
   const [brandFilter, setBrandFilter] = useState('全部品牌');
+  const [availableBrands, setAvailableBrands] = useState<string[]>([]);
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
   const [ratioOpen, setRatioOpen] = useState(false);
   const [remoteRatios, setRemoteRatios] = useState<QuarterRatioConfig | null>(null);
@@ -595,8 +596,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     )
       .then((res) => {
         if (ac.signal.aborted) return;
-        if (res.source === 'remote') setRemoteMatrix(res.data);
-        else setFetchFailed(true);
+        if (res.source === 'remote') {
+          setRemoteMatrix(res.data);
+          if (brandFilter === '全部品牌') setAvailableBrands(res.data.brands.map(b => b.label));
+        } else setFetchFailed(true);
       })
       .catch(() => { if (!ac.signal.aborted) setFetchFailed(true); });
     return () => ac.abort();
@@ -1523,12 +1526,15 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     }
   };
 
+  const brandNames = API_MODE === 'remote' ? availableBrands : allBrandSummaries.map(b => b.label);
   const brandFilterOptions = [
-    { value: '全部品牌', label: '全部' },
-    ...allBrandSummaries.map((b) => ({
-      value: b.label,
-      label: b.label,
-      icon: <VendorLogo brand={b.label} size="xs" />,
+    { value: '全部品牌', label: '全部品牌' },
+    ...brandNames.map(name => ({
+      value: name,
+      label: <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+        {!['其他', '未分配'].includes(name) && <VendorLogo brand={name} size="xs" />}
+        {name}
+      </span>,
     })),
   ];
 
@@ -1587,11 +1593,11 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
-          <FilterPillGroup
-            layoutId={`ana-brand-${mode}`}
+          <Select
+            aria-label="筛选原厂"
+            className="w-36 shrink-0"
             value={brandFilter}
             onChange={setBrandFilter}
-            className="flex-nowrap gap-1 [&>button]:px-2"
             options={brandFilterOptions}
           />
           <button

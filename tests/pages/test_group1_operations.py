@@ -115,10 +115,21 @@ def test_m13_create_cancel_and_advance(operations, page):
     page.get_by_text("推进至「机会跟进」", exact=True).hover()
     page.screenshot(path=folder / "m13-operation.png", animations="disabled")
 
+    # The lead exists before the browser receives a response. A retry must reuse it.
+    receipts = []
+    def lose_ack(route):
+        committed = route.fetch(max_redirects=0)
+        assert committed.ok
+        receipts.append(committed.json()["data"]["createdIds"])
+        route.abort("connectionreset")
+    page.route("**/operations/brand-actions", lose_ack, times=1)
+    page.get_by_text("一键转销售线索", exact=True).click()
+    expect(page.get_by_text("未能确认转入结果", exact=False)).to_be_visible()
     with page.expect_response(response("/api/v1/operations/brand-actions", "POST")) as lead:
         with page.expect_response(response(url, "PATCH")) as advanced:
             page.get_by_text("一键转销售线索", exact=True).click()
     assert lead.value.ok and lead.value.json()["data"]["processedCount"] == 1
+    assert receipts == [lead.value.json()["data"]["createdIds"]]
     assert advanced.value.ok and advanced.value.json()["data"]["stage"] == "机会跟进"
     expect(row).to_contain_text("机会跟进")
     page.reload()
