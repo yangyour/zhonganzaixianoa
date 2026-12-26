@@ -60,5 +60,18 @@ func TestAIVisibilityAndMasking(t *testing.T) {
 	exec("UPDATE ai_agent_profiles SET dept_id='' WHERE id='agent-hr-admin'")
 	admin("DELETE", "/ai/knowledge/hr-salary", "", 200)
 	verify(false)
+	admin("POST", "/ai/agents", `{"id":"agent-private","deptId":"private-team","enabled":false,"name":"内部范围测试"}`, 200)
+	admin("PUT", "/ai/agents/agent-private", `{"name":"内部范围更新"}`, 200)
+	var n int64
+	if err := db.Table("ai_agent_profiles").Where("id='agent-private' AND dept_id='private-team' AND NOT enabled").Count(&n).Error; err != nil || n != 1 {
+		t.Fatal("智能体局部更新改变了可见范围")
+	}
+	if strings.Contains(user("GET", "/ai/agents", "", 200), "内部范围更新") {
+		t.Fatal("停用智能体泄露")
+	}
+	for _, path := range []string{"/ai/chat", "/ai/rag-search"} {
+		user("POST", path, `{"message":"chenzy 的收入"}`, 403)
+		user("POST", path, `{"query":"其他人的客户"}`, 403)
+	}
 	admin("GET", "/integrations/erp/outbox", "", 403)
 }

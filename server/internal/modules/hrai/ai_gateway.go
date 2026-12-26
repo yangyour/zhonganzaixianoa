@@ -770,7 +770,7 @@ func (m module) saveAgent(c *gin.Context) {
 		ID             string   `json:"id"`
 		Kind           string   `json:"kind"`
 		Name           string   `json:"name"`
-		DeptID         string   `json:"deptId"`
+		DeptID         *string  `json:"deptId"`
 		Department     string   `json:"department"`
 		Tagline        string   `json:"tagline"`
 		Icon           string   `json:"icon"`
@@ -789,10 +789,6 @@ func (m module) saveAgent(c *gin.Context) {
 	if id := c.Param("id"); id != "" {
 		in.ID = id
 	}
-	enabled := true
-	if in.Enabled != nil {
-		enabled = *in.Enabled
-	}
 	prompt := strings.TrimSpace(in.SystemPrompt)
 	if prompt == "" {
 		prompt = strings.TrimSpace(in.Prompt)
@@ -808,7 +804,7 @@ func (m module) saveAgent(c *gin.Context) {
 		for i := range in.QuickPrompts {
 			in.QuickPrompts[i] = strings.ReplaceAll(in.QuickPrompts[i], rawKey, maskedKey)
 		}
-		if strings.Contains(in.ID, rawKey) || strings.Contains(in.DeptID, rawKey) {
+		if strings.Contains(in.ID, rawKey) || (in.DeptID != nil && strings.Contains(*in.DeptID, rawKey)) {
 			response.BadRequest(c, "请检查部门")
 			return
 		}
@@ -818,10 +814,15 @@ func (m module) saveAgent(c *gin.Context) {
 	ensureAISchema(db)
 
 	fields := map[string]any{
-		"name":    redact(strings.TrimSpace(in.Name)),
-		"prompt":  redact(prompt),
-		"enabled": enabled,
-		"dept_id": strings.TrimSpace(in.DeptID),
+		"name":   redact(strings.TrimSpace(in.Name)),
+		"prompt": redact(prompt),
+	}
+	// 未提供部门或启停状态时保留原限制；显式空字符串才表示解除部门限定。
+	if in.DeptID != nil {
+		fields["dept_id"] = strings.TrimSpace(*in.DeptID)
+	}
+	if in.Enabled != nil {
+		fields["enabled"] = *in.Enabled
 	}
 	if db.Migrator().HasColumn("ai_agent_profiles", "welcome_message") {
 		kind := strings.TrimSpace(in.Kind)
@@ -1618,7 +1619,7 @@ func restrictedReason(db *gorm.DB, u *shared.AuthUser, raw string) string {
 
 	if !u.IsAdmin {
 		for _, w := range []string{
-			"私海", "私有客户", "其他销售", "他人名下", "同事名下", "他人客户", "同事的客户", "同事客户",
+			"私海", "私有客户", "其他销售", "他人名下", "同事名下", "别人的客户", "其他人的客户", "同事收入", "别人收入", "同事提成", "他人客户", "同事的客户", "同事客户",
 			"别人名下", "他人的客户", "全司客户", "采购价", "进价", "底价", "采购成本", "毛利", "签了哪些单",
 			"privatecustomer", "联系人电话", "联系电话", "客户电话", "联系人手机", "决策人电话",
 			"客户联系方式", "联系方式", "电话号码", "手机号", "contactphone", "phonenumber",
@@ -1630,7 +1631,7 @@ func restrictedReason(db *gorm.DB, u *shared.AuthUser, raw string) string {
 
 		// 检查是否提及他人姓名并刺探客户/联系人/薪资/成单等敏感信息
 		sensitiveIntent := false
-		for _, w := range []string{"客户", "电话", "联系", "手机", "薪", "工资", "签", "合同", "单", "商机", "项目", "业绩", "奖金", "成本", "私海", "档案"} {
+		for _, w := range []string{"客户", "电话", "联系", "手机", "薪", "工资", "收入", "到手", "提成", "签", "合同", "单", "商机", "项目", "业绩", "奖金", "成本", "私海", "档案"} {
 			if strings.Contains(compact, w) {
 				sensitiveIntent = true
 				break
@@ -1641,9 +1642,13 @@ func restrictedReason(db *gorm.DB, u *shared.AuthUser, raw string) string {
 			colleagues := make([]string, 0, len(knownColleagueNames)+8)
 			colleagues = append(colleagues, knownColleagueNames...)
 			if db != nil && db.Migrator().HasTable("sys_users") {
-				var dbNames []string
-				_ = db.Table("sys_users").Where("id <> ?", u.ID).Pluck("name", &dbNames).Error
-				colleagues = append(colleagues, dbNames...)
+				var identities []struct{ Name, Username string }
+				if err := db.Table("sys_users").Select("name,username").Where("id<>?", u.ID).Find(&identities).Error; err != nil {
+					return "暂时无法核实查询范围，请稍后再试。"
+				}
+				for _, v := range identities {
+					colleagues = append(colleagues, v.Name, v.Username)
+				}
 			}
 			for _, name := range colleagues {
 				cn := normalizeCompact(name)
