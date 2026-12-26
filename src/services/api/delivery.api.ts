@@ -570,6 +570,10 @@ export function mapBackendOrderToHubRow(
     customer: customerName,
     owner,
     pmpTechOwner: techOwner,
+    pmpMeetingMode: hs.pmpMeetingMode as HubRow['pmpMeetingMode'],
+    pmpMeetingLocation: hs.pmpMeetingLocation,
+    pmpStartDate: hs.pmpStartDate,
+    pmpEndDate: hs.pmpEndDate,
     amount,
     status,
     subGroup: dto.serviceProviderType || '我司服务',
@@ -654,10 +658,10 @@ export function summarizePmpChecklist(row: Pick<HubRow, 'pmpChecks'>, hub: PmpHu
 }
 
 export function getRequiredKcpForNextStage(
-  row: Pick<HubRow, 'status' | 'isIronTriangle' | 'kcpGates'>,
+  row: Pick<HubRow, 'status' | 'isIronTriangle' | 'kcpGates' | 'amount' | 'deliveryGrade'>,
   ironEnabled: boolean
 ) {
-  if (!ironEnabled || !row.isIronTriangle) return null;
+  if (!ironEnabled || (!row.isIronTriangle && resolveDeliveryGrade(row) === '标准')) return null;
   const idx = PMP_STEPS.indexOf(row.status as PmpStepName);
   if (idx < 0 || idx >= PMP_STEPS.length - 1) return null;
   const nextStatus = PMP_STEPS[idx + 1];
@@ -786,37 +790,32 @@ export async function listPmpOrders(
     return { ...buildLocal(), source: 'mock' };
   }
 
-  try {
-    const orderType = hubToBackendOrderType(hub);
-    const qs = buildQueryString({
-      type: orderType,
-      serviceMode: filters.serviceMode,
-    });
-    const res = await request<
-      Partial<ListPmpOrdersResult> | (BackendDeliveryOrderDto | HubRow)[]
-    >(`${DELIVERY_API_ENDPOINTS.orders}${qs}`, {
-      method: 'GET',
-      signal: options?.signal,
-    });
+  const orderType = hubToBackendOrderType(hub);
+  const qs = buildQueryString({
+    type: orderType,
+    serviceMode: filters.serviceMode,
+  });
+  const res = await request<
+    Partial<ListPmpOrdersResult> | (BackendDeliveryOrderDto | HubRow)[]
+  >(`${DELIVERY_API_ENDPOINTS.orders}${qs}`, {
+    method: 'GET',
+    signal: options?.signal,
+  });
 
-    if (Array.isArray(res.data)) {
-      const scopedRows = res.data.filter(
-        (item) => !isBackendOrderDto(item) || !item.orderType || item.orderType === orderType
-      );
-      const adapted = scopedRows.map((item) => mapBackendOrderToHubRow(item, hub));
-      return { ...filterOrdersLocally(adapted, hub, filters), source: 'remote' };
-    }
-    if (res.data?.items && Array.isArray(res.data.items)) {
-      const adapted = (res.data.items as (BackendDeliveryOrderDto | HubRow)[]).map((item) =>
-        mapBackendOrderToHubRow(item, hub)
-      );
-      return { ...filterOrdersLocally(adapted, hub, filters), source: 'remote' };
-    }
-    return { ...buildLocal(), source: 'fallback', fallbackReason: '返回数据结构不完整' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { ...buildLocal(), source: 'fallback', fallbackReason: getErrReason(err) };
+  if (Array.isArray(res.data)) {
+    const scopedRows = res.data.filter(
+      (item) => !isBackendOrderDto(item) || !item.orderType || item.orderType === orderType
+    );
+    const adapted = scopedRows.map((item) => mapBackendOrderToHubRow(item, hub));
+    return { ...filterOrdersLocally(adapted, hub, filters), source: 'remote' };
   }
+  if (res.data?.items && Array.isArray(res.data.items)) {
+    const adapted = (res.data.items as (BackendDeliveryOrderDto | HubRow)[]).map((item) =>
+      mapBackendOrderToHubRow(item, hub)
+    );
+    return { ...filterOrdersLocally(adapted, hub, filters), source: 'remote' };
+  }
+  throw new Error('未收到交付清单');
 }
 
 /* ============================================================================
@@ -891,24 +890,21 @@ export async function toggleChecklistItem(
     return { ...computeLocal(), source: 'mock' };
   }
 
-  try {
-    const res = await request<
-      Partial<ToggleChecklistItemResult> & { checklist?: Record<string, boolean> }
-    >(DELIVERY_API_ENDPOINTS.checklist(id), {
-      method: 'POST',
-      body: JSON.stringify({ key, checked: nextChecked }),
-    });
-    const remoteChecks = res.data?.pmpChecks ?? res.data?.checklist;
-    const local = computeLocal(remoteChecks, false);
-    return {
-      ...local,
-      checked: typeof res.data?.checked === 'boolean' ? res.data.checked : local.checked,
-      pmpChecks: remoteChecks ?? local.pmpChecks,
-      source: 'remote',
-    };
-  } catch (err) {
-    return { ...computeLocal(), source: 'fallback', fallbackReason: getErrReason(err) };
-  }
+  const res = await request<
+    Partial<ToggleChecklistItemResult> & { checklist?: Record<string, boolean> }
+  >(DELIVERY_API_ENDPOINTS.checklist(id), {
+    method: 'POST',
+    body: JSON.stringify({ key, checked: nextChecked }),
+  });
+  const remoteChecks = res.data?.pmpChecks ?? res.data?.checklist;
+  if (remoteChecks?.[key] !== nextChecked) throw new Error('检查项未保存');
+  const local = computeLocal(remoteChecks, false);
+  return {
+    ...local,
+    checked: typeof res.data?.checked === 'boolean' ? res.data.checked : local.checked,
+    pmpChecks: remoteChecks ?? local.pmpChecks,
+    source: 'remote',
+  };
 }
 
 /* ============================================================================
@@ -967,24 +963,21 @@ export async function toggleKcpGate(
     return { ...computeLocal(), source: 'mock' };
   }
 
-  try {
-    const res = await request<Partial<ToggleKcpGateResult>>(
-      DELIVERY_API_ENDPOINTS.kcp(id),
-      {
-        method: 'POST',
-        body: JSON.stringify({ key: kcpCode, passed: nextPassed }),
-      }
-    );
-    const local = computeLocal(res.data?.kcpGates, false);
-    return {
-      ...local,
-      passed: typeof res.data?.passed === 'boolean' ? res.data.passed : local.passed,
-      kcpGates: res.data?.kcpGates ?? local.kcpGates,
-      source: 'remote',
-    };
-  } catch (err) {
-    return { ...computeLocal(), source: 'fallback', fallbackReason: getErrReason(err) };
-  }
+  const res = await request<Partial<ToggleKcpGateResult>>(
+    DELIVERY_API_ENDPOINTS.kcp(id),
+    {
+      method: 'POST',
+      body: JSON.stringify({ key: kcpCode, passed: nextPassed }),
+    }
+  );
+  if (res.data?.kcpGates?.[kcpCode] !== nextPassed) throw new Error('评审未保存');
+  const local = computeLocal(res.data.kcpGates, false);
+  return {
+    ...local,
+    passed: typeof res.data?.passed === 'boolean' ? res.data.passed : local.passed,
+    kcpGates: res.data?.kcpGates ?? local.kcpGates,
+    source: 'remote',
+  };
 }
 
 /* ============================================================================
@@ -1099,7 +1092,8 @@ export async function advancePmpStage(
         }),
       }
     );
-    const toStage = res.data?.pmpStage || res.data?.toStage || localResult.toStage;
+    const toStage = res.data?.pmpStage || res.data?.toStage;
+    if (!res.data?.ok || !toStage || toStage !== localResult.toStage) throw new Error('请刷新阶段');
     const isFinal = toStage === '完成';
     return {
       ...localResult,
@@ -1116,7 +1110,7 @@ export async function advancePmpStage(
       id,
       fromStage: localResult.fromStage,
       toStage: localResult.toStage,
-      message: '请先确认当前阶段必做项、KCP 评审及高风险应对均已完成',
+      message: '未能推进，请刷新并核对清单、评审及风险',
       source: 'remote',
       fallbackReason: getErrReason(err),
     };
@@ -1157,32 +1151,29 @@ export async function notifyStakeholders(
     return { ...localResult, source: 'mock' };
   }
 
-  try {
-    const recipients = baseStakeholders
-      .filter((st) => (!targetSet || targetSet.has(st.id)) && st.email && st.email.includes('@'))
-      .map((st) => ({ name: st.name.trim() || '干系人', email: st.email.trim() }));
+  const recipients = baseStakeholders
+    .filter((st) => (!targetSet || targetSet.has(st.id)) && st.email && st.email.includes('@'))
+    .map((st) => ({ name: st.name.trim() || '干系人', email: st.email.trim() }));
 
-    if (recipients.length === 0) {
-      return { ...localResult, source: 'fallback', fallbackReason: '请先为干系人填写有效邮箱' };
-    }
-
-    const res = await request<Partial<NotifyStakeholdersResult> & { count?: number }>(
-      DELIVERY_API_ENDPOINTS.notifyStakeholders(id),
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          stakeholders: recipients,
-        }),
-      }
-    );
-    return {
-      ...localResult,
-      notifiedCount: res.data?.count ?? res.data?.notifiedCount ?? recipients.length,
-      source: 'remote',
-    };
-  } catch (err) {
-    return { ...localResult, source: 'fallback', fallbackReason: getErrReason(err) };
+  if (!recipients.length || recipients.length !== notifiedCount) {
+    throw new Error('请先为干系人填写有效邮箱');
   }
+
+  const res = await request<Partial<NotifyStakeholdersResult> & { count?: number; status?: string }>(
+    DELIVERY_API_ENDPOINTS.notifyStakeholders(id),
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        stakeholders: recipients,
+      }),
+    }
+  );
+  if (res.data?.status !== 'queued' || res.data.count !== recipients.length) throw new Error('通知未排队');
+  return {
+    ...localResult,
+    notifiedCount: res.data?.count ?? res.data?.notifiedCount ?? recipients.length,
+    source: 'remote',
+  };
 }
 
 /* ============================================================================
@@ -1208,34 +1199,31 @@ export async function reportPmpRisk(
     return { id, risk: localRisk, source: 'mock' };
   }
 
-  try {
-    const backendLevel = payload.level === '高风险' ? '高风险' : '中风险';
-    const res = await request<BackendDeliveryRiskDto & { risk?: PmpRiskLog }>(
-      DELIVERY_API_ENDPOINTS.risks(id),
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          riskLevel: backendLevel,
-          description: localRisk.title,
-        }),
+  const backendLevel = payload.level === '高风险' ? '高风险' : '中风险';
+  const res = await request<BackendDeliveryRiskDto & { risk?: PmpRiskLog }>(
+    DELIVERY_API_ENDPOINTS.risks(id),
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        riskLevel: backendLevel,
+        description: localRisk.title,
+      }),
+    }
+  );
+  if (!res.data?.id && !res.data?.risk?.id) throw new Error('风险未保存');
+  const mappedRisk = res.data?.risk
+    ? res.data.risk
+    : res.data?.id
+    ? {
+        ...mapBackendRiskToLog(res.data, localRisk.owner),
+        impactDays: localRisk.impactDays,
       }
-    );
-    const mappedRisk = res.data?.risk
-      ? res.data.risk
-      : res.data?.id
-      ? {
-          ...mapBackendRiskToLog(res.data, localRisk.owner),
-          impactDays: localRisk.impactDays,
-        }
-      : localRisk;
-    return {
-      id,
-      risk: mappedRisk,
-      source: 'remote',
-    };
-  } catch (err) {
-    return { id, risk: localRisk, source: 'fallback', fallbackReason: getErrReason(err) };
-  }
+    : localRisk;
+  return {
+    id,
+    risk: mappedRisk,
+    source: 'remote',
+  };
 }
 
 export async function resolvePmpRisk(
@@ -1246,21 +1234,12 @@ export async function resolvePmpRisk(
     return { id: orderId, riskId, resolved: true, source: 'mock' };
   }
 
-  try {
-    await request<BackendDeliveryRiskDto>(DELIVERY_API_ENDPOINTS.risks(orderId), {
-      method: 'POST',
-      body: JSON.stringify({ riskId, resolved: true }),
-    });
-    return { id: orderId, riskId, resolved: true, source: 'remote' };
-  } catch (err) {
-    return {
-      id: orderId,
-      riskId,
-      resolved: true,
-      source: 'fallback',
-      fallbackReason: getErrReason(err),
-    };
-  }
+  const res = await request<BackendDeliveryRiskDto>(DELIVERY_API_ENDPOINTS.risks(orderId), {
+    method: 'POST',
+    body: JSON.stringify({ riskId, resolved: true }),
+  });
+  if (res.data?.id !== riskId || !res.data.resolved) throw new Error('风险状态未更新');
+  return { id: orderId, riskId, resolved: true, source: 'remote' };
 }
 
 /* ============================================================================
@@ -1280,35 +1259,24 @@ export async function assignTechLead(
     return { id, techLeadId, techLeadName, assignedAt, source: 'mock' };
   }
 
-  try {
-    const res = await request<Partial<AssignTechLeadResult>>(
-      DELIVERY_API_ENDPOINTS.techLead(id),
-      {
-        method: 'PATCH',
-        body: JSON.stringify({
-          hub: options?.hub ?? 'projectDelivery',
-          techLeadId,
-          techLeadName,
-        }),
-      }
-    );
-    return {
-      id,
-      techLeadId: res.data?.techLeadId ?? techLeadId,
-      techLeadName: res.data?.techLeadName ?? techLeadName,
-      assignedAt: res.data?.assignedAt ?? assignedAt,
-      source: 'remote',
-    };
-  } catch (err) {
-    return {
-      id,
-      techLeadId,
-      techLeadName,
-      assignedAt,
-      source: 'fallback',
-      fallbackReason: getErrReason(err),
-    };
-  }
+  const res = await request<Partial<AssignTechLeadResult>>(
+    DELIVERY_API_ENDPOINTS.techLead(id),
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        hub: options?.hub ?? 'projectDelivery',
+        techLeadId,
+        techLeadName,
+      }),
+    }
+  );
+  return {
+    id,
+    techLeadId: res.data?.techLeadId ?? techLeadId,
+    techLeadName: res.data?.techLeadName ?? techLeadName,
+    assignedAt: res.data?.assignedAt ?? assignedAt,
+    source: 'remote',
+  };
 }
 
 /* ============================================================================
@@ -1348,54 +1316,51 @@ export async function submitCustomerReview(
     return { ...localResult, source: 'mock' };
   }
 
-  try {
-    const scoreByLabel = (label: string) => {
-      const found = cleanScores.find((it) => it.label === label);
-      return Math.min(5, Math.max(1, Math.round(found?.score ?? 5)));
-    };
-    const payload = {
-      timeliness: scoreByLabel('及时性'),
-      recommendation: scoreByLabel('推荐度'),
-      problemSolving: scoreByLabel('解决问题'),
-      expertise: scoreByLabel('专业技能'),
-      attitude: scoreByLabel('服务态度'),
-      comment: '',
-    };
-    const res = await request<Partial<SubmitCustomerReviewResult> & BackendDeliveryReviewDto>(
-      DELIVERY_API_ENDPOINTS.review(id),
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    );
-    const remoteAvg =
-      typeof res.data?.avgScore === 'number' && Number.isFinite(res.data.avgScore)
-        ? Number(res.data.avgScore.toFixed(2))
-        : Number(
-            (
-              (payload.timeliness +
-                payload.recommendation +
-                payload.problemSolving +
-                payload.expertise +
-                payload.attitude) /
-              5
-            ).toFixed(2)
-          );
-    return {
-      ...localResult,
-      scores: [
-        { label: '及时性', score: payload.timeliness },
-        { label: '推荐度', score: payload.recommendation },
-        { label: '解决问题', score: payload.problemSolving },
-        { label: '专业技能', score: payload.expertise },
-        { label: '服务态度', score: payload.attitude },
-      ],
-      avgScore: remoteAvg,
-      source: 'remote',
-    };
-  } catch (err) {
-    return { ...localResult, source: 'fallback', fallbackReason: getErrReason(err) };
-  }
+  const scoreByLabel = (label: string) => {
+    const found = cleanScores.find((it) => it.label === label);
+    return Math.min(5, Math.max(1, Math.round(found?.score ?? 5)));
+  };
+  const payload = {
+    timeliness: scoreByLabel('及时性'),
+    recommendation: scoreByLabel('推荐度'),
+    problemSolving: scoreByLabel('解决问题'),
+    expertise: scoreByLabel('专业技能'),
+    attitude: scoreByLabel('服务态度'),
+    comment: '',
+  };
+  const res = await request<Partial<SubmitCustomerReviewResult> & BackendDeliveryReviewDto>(
+    DELIVERY_API_ENDPOINTS.review(id),
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.data?.id || typeof res.data.avgScore !== 'number') throw new Error('评价未保存');
+  const remoteAvg =
+    typeof res.data?.avgScore === 'number' && Number.isFinite(res.data.avgScore)
+      ? Number(res.data.avgScore.toFixed(2))
+      : Number(
+          (
+            (payload.timeliness +
+              payload.recommendation +
+              payload.problemSolving +
+              payload.expertise +
+              payload.attitude) /
+            5
+          ).toFixed(2)
+        );
+  return {
+    ...localResult,
+    scores: [
+      { label: '及时性', score: payload.timeliness },
+      { label: '推荐度', score: payload.recommendation },
+      { label: '解决问题', score: payload.problemSolving },
+      { label: '专业技能', score: payload.expertise },
+      { label: '服务态度', score: payload.attitude },
+    ],
+    avgScore: remoteAvg,
+    source: 'remote',
+  };
 }
 
 /* ============================================================================
@@ -1764,4 +1729,28 @@ export async function getDeliveryServiceAnalytics(
     if (isAbortError(err)) throw err;
     return { ...buildLocal(), source: 'fallback', fallbackReason: getErrReason(err) };
   }
+}
+
+export async function createPmpOrder(hub: PmpHubType, input: {
+  title: string; customerId: string; customerName: string; contractAmount: number; serviceProviderType: string;
+}) {
+  const orderType = hubToBackendOrderType(hub);
+  const { data } = await request<BackendDeliveryOrderDto>(DELIVERY_API_ENDPOINTS.orders, {
+    method: 'POST', body: JSON.stringify({ ...input, orderType }),
+  });
+  if (!data?.id || data.orderType !== orderType) throw new Error('未收到单号');
+  return mapBackendOrderToHubRow(data, hub);
+}
+
+export async function savePmpSchedule(row: HubRow) {
+  const handoverSummary = {
+    pmpMeetingMode: row.pmpMeetingMode ?? '现场会议',
+    pmpMeetingLocation: row.pmpMeetingLocation ?? '',
+    pmpStartDate: row.pmpStartDate ?? row.date,
+    pmpEndDate: row.pmpEndDate ?? row.date,
+  };
+  const { data } = await request<BackendDeliveryOrderDto>(DELIVERY_API_ENDPOINTS.orderById(row.id), {
+    method: 'PUT', body: JSON.stringify({ handoverSummary }),
+  });
+  if (data?.id !== row.id) throw new Error('排期未保存');
 }

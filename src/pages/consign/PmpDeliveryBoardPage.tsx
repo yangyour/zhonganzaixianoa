@@ -1,3 +1,5 @@
+import { listOrgUsers } from '@/services/api/org.api';
+import { listScopedCustomers } from '@/services/api/customer.api';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -52,6 +54,8 @@ import { IRON_DELIVERY_KCP_LIST } from '@/config/salesSevenSteps';
 import { DELIVERY_CHECK_LABELS } from '@/mock/hubSeedData';
 import {
   advancePmpStage,
+  createPmpOrder,
+  savePmpSchedule,
   assignTechLead,
   getChecklistItemsForHub,
   getRequiredKcpForNextStage,
@@ -187,6 +191,64 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
   // 异步提交防重复
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
 
+  const [assignees, setAssignees] = useState<{ id: string; name: string }[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [clients, setClients] = useState<{ id: string; name: string }[]>([]);
+  const [name, setName] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [amount, setAmount] = useState('0');
+  const [provider, setProvider] = useState('我司服务');
+  const remote = API_MODE === 'remote';
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    if (!creating) return;
+    const controller = new AbortController();
+    listScopedCustomers({ pageSize: 200 }, { signal: controller.signal, fallbackCustomers: [] })
+      .then(result => {
+        if (controller.signal.aborted) return;
+        if (result.source !== 'remote') throw new Error();
+        setClients(result.data.items);
+      }).catch(() => {
+        if (!controller.signal.aborted) pushToast('客户加载失败', 'error');
+      });
+    return () => controller.abort();
+  }, [creating]);
+
+  useEffect(() => {
+    if (!remote || drawerTab !== 'kickoff' || !activeId) return;
+    let alive = true;
+    setAssignees([]);
+    listOrgUsers({ status: 'active', pageSize: 200 }).then(result => {
+      if (alive) setAssignees(result.items.filter(person => person.status === 'active'));
+    }).catch(() => {
+      if (alive) pushToast('暂时无法选择技术负责人', 'warning');
+    });
+    return () => { alive = false; };
+  }, [activeId, drawerTab, remote]);
+
+  const handleCreate = async () => {
+    const client = clients.find(item => item.id === clientId);
+    if (!client || !name.trim() || submittingKey) return;
+    setSubmittingKey('create');
+    try {
+      await createPmpOrder(hub, { title: name.trim(), customerId: client.id, customerName: client.name,
+        contractAmount: Number(amount), serviceProviderType: provider });
+      setCreating(false);
+      setOnlyRisk(false);
+      setOnlyIronDelivery(false);
+      setStageTab('全部');
+      setServiceMode('全部');
+      setKeyword('');
+      setRevision(n => n + 1);
+      pushToast(isDelivery ? '已创建交付单' : '已创建测试单', 'success');
+    } catch {
+      pushToast('未确认创建结果，请刷新核对', 'error');
+    } finally {
+      setSubmittingKey(null);
+    }
+  };
+
   // 切换 hub（项目交付 / POC 测试）时重置状态
   useEffect(() => {
     setActiveId(null);
@@ -233,7 +295,10 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         }
       })
       .catch(() => {
-        // 取消请求时静默忽略
+        if (alive) {
+          setRemoteOrders([]);
+          pushToast('清单加载失败，请刷新重试', 'error');
+        }
       })
       .finally(() => {
         if (alive) setRemoteLoading(false);
@@ -243,13 +308,13 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
       alive = false;
       controller.abort();
     };
-  }, [hub]);
+  }, [hub, revision]);
 
   const sourceRows = useMemo(() => {
     const raw =
       remoteOrders !== null
         ? remoteOrders
-        : API_MODE === 'remote' && remoteLoading
+        : API_MODE === 'remote'
         ? []
         : storeRows;
     return raw.map((row) =>
@@ -275,7 +340,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
       ) {
         return false;
       }
-      if (isDelivery && ironEnabled && onlyIronDelivery && !r.isIronTriangle) {
+      if (isDelivery && ironEnabled && onlyIronDelivery && !r.isIronTriangle && resolveDeliveryGrade(r) === '标准') {
         return false;
       }
       if (onlyRisk) {
@@ -312,7 +377,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     const rated = sourceRows.filter((r) => typeof r.pmpReviewScore === 'number');
     const avgScore = rated.length
       ? (rated.reduce((sum, r) => sum + (r.pmpReviewScore || 0), 0) / rated.length).toFixed(1)
-      : '4.8';
+      : '—';
     const doneCount = sourceRows.filter((r) => r.status === '完成').length;
 
     return {
@@ -354,6 +419,11 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     setTechLeadDraft(activeRow.pmpTechOwner || activeRow.owner);
     setRiskOwner(activeRow.pmpTechOwner || activeRow.owner);
     setCheckFilter('all');
+    setRiskTitle('');
+    setNewShRole('');
+    setNewShEmail('');
+    setNewShName('');
+    setNewShPhone('');
     setAddStakeholderOpen(false);
   }, [activeRow?.id]);
 
@@ -403,43 +473,52 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
 
   const handleToggleChecklist = useCallback(
     async (row: HubRow, key: string) => {
-      const res = await toggleChecklistItem(row.id, key, { hub, currentRow: row });
-      if (remoteOrders !== null) {
-        patchOrderRow(row.id, {
-          pmpChecks: res.pmpChecks,
-          deliveryChecks: res.deliveryChecks ?? row.deliveryChecks,
-          valueConfirmedAt: res.valueConfirmedAt ?? row.valueConfirmedAt,
-          progress: res.progress,
-        });
-        if (res.source === 'fallback' && res.fallbackReason) {
-          pushToast(`检查项保存失败：${res.fallbackReason}`, 'warning');
+      if (submittingKey) return;
+      setSubmittingKey('handleToggleChecklist');
+      try {
+        const res = await toggleChecklistItem(row.id, key, { hub, currentRow: row });
+        if (remoteOrders !== null) {
+          patchOrderRow(row.id, {
+            pmpChecks: res.pmpChecks,
+            deliveryChecks: res.deliveryChecks ?? row.deliveryChecks,
+            valueConfirmedAt: res.valueConfirmedAt ?? row.valueConfirmedAt,
+            progress: res.progress,
+          });
+        } else {
+          togglePmpCheck(hub, row.id, key);
         }
-      } else {
-        togglePmpCheck(hub, row.id, key);
+      } catch {
+        pushToast('检查项未保存，请刷新核对', 'error');
+      } finally {
+        setSubmittingKey(null);
       }
     },
-    [hub, remoteOrders, patchOrderRow, togglePmpCheck, pushToast]
+    [submittingKey, hub, remoteOrders, patchOrderRow, togglePmpCheck, pushToast]
   );
 
   const handleToggleKcp = useCallback(
     async (row: HubRow, kcpCode: KcpGateCode) => {
-      const res = await toggleKcpGate(row.id, kcpCode, { currentRow: row });
-      if (remoteOrders !== null) {
-        patchOrderRow(row.id, {
-          kcpGates: res.kcpGates,
-          deliveryChecks: res.deliveryChecks ?? row.deliveryChecks,
-          valueConfirmedAt: res.valueConfirmedAt ?? row.valueConfirmedAt,
-        });
-        if (res.source === 'fallback' && res.fallbackReason) {
-          pushToast(`${kcpCode.toUpperCase()} 保存失败：${res.fallbackReason}`, 'warning');
-        } else {
+      if (submittingKey) return;
+      setSubmittingKey('handleToggleKcp');
+      try {
+        const res = await toggleKcpGate(row.id, kcpCode, { currentRow: row });
+        if (remoteOrders !== null) {
+          patchOrderRow(row.id, {
+            kcpGates: res.kcpGates,
+            deliveryChecks: res.deliveryChecks ?? row.deliveryChecks,
+            valueConfirmedAt: res.valueConfirmedAt ?? row.valueConfirmedAt,
+          });
           pushToast(`已更新 ${kcpCode.toUpperCase()} 评审状态`, 'success');
+        } else {
+          toggleDeliveryKcp(row.id, kcpCode);
         }
-      } else {
-        toggleDeliveryKcp(row.id, kcpCode);
+      } catch {
+        pushToast('评审未保存，请刷新核对', 'error');
+      } finally {
+        setSubmittingKey(null);
       }
     },
-    [remoteOrders, patchOrderRow, toggleDeliveryKcp, pushToast]
+    [submittingKey, remoteOrders, patchOrderRow, toggleDeliveryKcp, pushToast]
   );
 
   const handleAdvanceStage = useCallback(async () => {
@@ -492,17 +571,8 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         currentRow: activeRow,
       });
       if (remoteOrders !== null) {
-        patchOrderRow(activeRow.id, {
-          pmpStakeholders: res.stakeholders,
-          pmpChecks: { ...(activeRow.pmpChecks || {}), stakeholderNotified: true },
-          pmpExecSwitches: { ...(activeRow.pmpExecSwitches || {}), emailSentAt: res.sentAt },
-        });
-        pushToast(
-          res.source === 'remote'
-            ? `已向 ${res.notifiedCount} 位项目干系人发送启动会通知`
-            : res.fallbackReason || '已记录干系人通知状态',
-          res.source === 'remote' ? 'success' : 'info'
-        );
+        patchOrderRow(activeRow.id, { pmpStakeholders: res.stakeholders });
+        pushToast(`${res.notifiedCount} 封通知待发送`, 'info');
       } else {
         notifyPmpStakeholders(hub, activeRow.id);
         updateHubRow(hub, activeRow.id, {
@@ -510,6 +580,8 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
           pmpExecSwitches: { ...(activeRow.pmpExecSwitches || {}), emailSentAt: res.sentAt },
         });
       }
+    } catch {
+      pushToast('通知未发送，请检查邮箱和邮件服务', 'error');
     } finally {
       setSubmittingKey(null);
     }
@@ -517,6 +589,10 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
 
   const handleAddStakeholder = useCallback(() => {
     if (!activeRow) return;
+    if (remote && !/^[^ @]+@[^ @]+[.][^ @]+$/.test(newShEmail.trim())) {
+      pushToast('请填写有效邮箱', 'warning');
+      return;
+    }
     if (!newShName.trim() || !newShRole.trim()) {
       pushToast('请填写干系人角色与姓名', 'warning');
       return;
@@ -539,7 +615,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
     setNewShPhone('');
     setNewShEmail('');
     setAddStakeholderOpen(false);
-    pushToast(`已添加干系人 ${created.name}`, 'success');
+    pushToast(remote ? '已加入收件人列表' : `已添加干系人 ${created.name}`, 'info');
   }, [
     activeRow,
     newShSide,
@@ -553,19 +629,47 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
 
   const handleAssignTechLead = useCallback(
     async (techLeadId: string, techLeadName: string) => {
-      if (!activeRow) return;
-      const cleanName = techLeadName.trim();
-      if (!cleanName || cleanName === (activeRow.pmpTechOwner || activeRow.owner)) return;
-      setTechLeadDraft(cleanName);
-      const res = await assignTechLead(activeRow.id, techLeadId, {
-        hub,
-        techLeadName: cleanName,
-      });
-      patchOrderRow(activeRow.id, { pmpTechOwner: res.techLeadName });
-      pushToast(`已指派 ${res.techLeadName} 为技术负责人`, 'success');
+      if (submittingKey) return;
+      setSubmittingKey('handleAssignTechLead');
+      try {
+        if (!activeRow) return;
+        const cleanName = techLeadName.trim();
+        if (!cleanName || cleanName === activeRow.pmpTechOwner) return;
+        setTechLeadDraft(cleanName);
+        const res = await assignTechLead(activeRow.id, techLeadId, {
+          hub,
+          techLeadName: cleanName,
+        });
+        patchOrderRow(activeRow.id, { pmpTechOwner: res.techLeadName });
+        pushToast(`已指派 ${res.techLeadName} 为技术负责人`, 'success');
+      } catch {
+        pushToast('指派失败，请刷新核对', 'error');
+      } finally {
+        setSubmittingKey(null);
+      }
     },
-    [activeRow, hub, patchOrderRow, pushToast]
+    [submittingKey, activeRow, hub, patchOrderRow, pushToast]
   );
+
+  const handleSaveSchedule = async () => {
+    if (!activeRow || submittingKey) return;
+    const start = activeRow.pmpStartDate ?? activeRow.date;
+    const end = activeRow.pmpEndDate ?? activeRow.date;
+    if (!start || !end || end < start) {
+      pushToast('请核对开始和验收日期', 'warning');
+      return;
+    }
+    setSubmittingKey('schedule');
+    try {
+      await savePmpSchedule(activeRow);
+      pushToast('已保存排期', 'success');
+    } catch {
+      setRevision(n => n + 1);
+      pushToast('排期未保存，请刷新核对', 'error');
+    } finally {
+      setSubmittingKey(null);
+    }
+  };
 
   const handleReportRisk = useCallback(async () => {
     if (!activeRow || submittingKey) return;
@@ -600,6 +704,8 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
       setRiskTitle('');
       setRiskDays(3);
       setRiskModalOpen(false);
+    } catch {
+      pushToast('风险未保存，请刷新核对', 'error');
     } finally {
       setSubmittingKey(null);
     }
@@ -607,14 +713,22 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
 
   const resolveRisk = useCallback(
     async (row: HubRow, riskId: string) => {
-      await resolvePmpRisk(row.id, riskId);
-      const nextRisks = (row.pmpRisks || []).map((rk) =>
-        rk.id === riskId ? { ...rk, status: '已化解' as const } : rk
-      );
-      patchOrderRow(row.id, { pmpRisks: nextRisks });
-      pushToast('已标记风险化解', 'success');
+      if (submittingKey) return;
+      setSubmittingKey('resolveRisk');
+      try {
+        await resolvePmpRisk(row.id, riskId);
+        const nextRisks = (row.pmpRisks || []).map((rk) =>
+          rk.id === riskId ? { ...rk, status: '已化解' as const } : rk
+        );
+        patchOrderRow(row.id, { pmpRisks: nextRisks });
+        pushToast('已标记风险化解', 'success');
+      } catch {
+        pushToast('风险状态未更新，请刷新核对', 'error');
+      } finally {
+        setSubmittingKey(null);
+      }
     },
-    [patchOrderRow, pushToast]
+    [submittingKey, patchOrderRow, pushToast]
   );
 
   const handleSubmitReview = useCallback(async () => {
@@ -644,6 +758,8 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
       } else {
         submitPmpReview(hub, activeRow.id, scores);
       }
+    } catch {
+      pushToast('评价未保存，请刷新核对', 'error');
     } finally {
       setSubmittingKey(null);
     }
@@ -778,7 +894,15 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
             />
             <button
               type="button"
-              onClick={() => launchWorkflow(isDelivery ? 'wf_delivery' : 'wf_test')}
+              onClick={() => {
+                if (!remote) return launchWorkflow(isDelivery ? 'wf_delivery' : 'wf_test');
+                setName('');
+                setClientId('');
+                setClients([]);
+                setProvider('我司服务');
+                setAmount('0');
+                setCreating(true);
+              }}
               className="oa-btn-brand h-8 whitespace-nowrap px-3 text-xs"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -842,7 +966,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                           {row.brand && <VendorLogo brand={row.brand} size="xs" variant="pill" />}
                           {row.subGroup && <StatusBadge value={row.subGroup} />}
                           {grade && <DeliveryGradeBadge grade={grade} />}
-                          {isDelivery && ironEnabled && row.isIronTriangle && (
+                          {isDelivery && ironEnabled && (row.isIronTriangle || grade !== '标准') && (
                             <KcpProgressBadge done={kcpDone} />
                           )}
                         </div>
@@ -941,7 +1065,10 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
       {/* PMP 七步极简交付工作台抽屉 */}
       <Drawer
         open={Boolean(activeRow)}
-        onClose={() => setActiveId(null)}
+        onClose={() => {
+          setActiveId(null);
+          if (remote) setRevision(n => n + 1);
+        }}
         title={activeRow?.title || ''}
         subtitle={activeRow ? `${activeRow.code} · ${activeRow.customer}` : ''}
         badge={activeRow ? <StatusBadge value={activeRow.status} /> : undefined}
@@ -954,7 +1081,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         }
         widthClass="max-w-4xl"
         headerExtra={
-          activeRow ? (
+          activeRow && (!remote || activeRow.status !== '完成') ? (
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -967,6 +1094,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                 <AlertTriangle className="h-3.5 w-3.5" />
                 <span>上报风险</span>
               </button>
+              {!remote && (
               <button
                 type="button"
                 onClick={() =>
@@ -976,6 +1104,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
               >
                 升级协调
               </button>
+              )}
               <button
                 type="button"
                 onClick={() => launchWorkflow('wf_client_op', activeRow)}
@@ -1017,7 +1146,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
               {activeStepIdx < PMP_STEPS.length - 1 ? (
                 <button
                   type="button"
-                  disabled={submittingKey === 'advance'}
+                  disabled={!!submittingKey}
                   onClick={handleAdvanceStage}
                   className="oa-btn-brand text-xs disabled:opacity-60"
                 >
@@ -1035,6 +1164,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
         }
       >
         {activeRow && (() => {
+          const reviewLocked = remote && (activeStepIdx < 5 || !!activeRow.pmpReviewScore);
           const chk = summarizePmpChecklist(activeRow, hub);
           const openRisks = (activeRow.pmpRisks || []).filter((rk) => rk.status === '跟进中');
           const grade = isDelivery ? resolveDeliveryGrade(activeRow) : null;
@@ -1133,11 +1263,11 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                       {
                         label: '客户满意度',
                         value: (
-                          <StarRatingChip
-                            score={activeRow.pmpReviewScore || 4.8}
+                          activeRow.pmpReviewScore ? <StarRatingChip
+                            score={activeRow.pmpReviewScore || 0}
                             suffix=" / 5.0"
                             className="font-bold text-[#D97706]"
-                          />
+                          /> : <span>未评价</span>
                         ),
                       },
                     ]}
@@ -1170,10 +1300,10 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                         <div className="font-bold text-[#0F8A5F]">项目已终验归档</div>
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-emerald-800/80">
                           <span>客户满意度</span>
-                          <StarRatingChip
-                            score={activeRow.pmpReviewScore || 4.8}
+                          {activeRow.pmpReviewScore ? <StarRatingChip
+                            score={activeRow.pmpReviewScore || 0}
                             className="font-semibold text-[#B45309]"
-                          />
+                          /> : <span>未评价</span>}
                         </div>
                       </div>
                     </div>
@@ -1183,7 +1313,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
               </AnimatePresence>
 
               {/* KCP1~KCP4 交付控制点卡片（sales.ironTriangle 关闭时自动隐藏） */}
-              {isDelivery && ironEnabled && activeRow.isIronTriangle && (
+              {isDelivery && ironEnabled && (activeRow.isIronTriangle || grade !== '标准') && (
                 <DrawerSection
                   title="交付控制点（KCP1–KCP4）"
                   icon={<ShieldAlert className="h-3.5 w-3.5" />}
@@ -1210,6 +1340,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                         <button
                           key={kcp.key}
                           type="button"
+                          disabled={!!submittingKey || (remote && nextGateInfo?.gate.key !== kcp.key)}
                           onClick={() => handleToggleKcp(activeRow, kcp.key)}
                           title={`${kcp.criteria}（留证：${kcp.evidence}）`}
                           className={`group rounded-xl border p-2.5 text-left transition ${
@@ -1446,6 +1577,8 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                                         <button
                                           key={item.key}
                                           type="button"
+                                          role="checkbox" aria-checked={checked}
+                                          disabled={!!submittingKey || (remote && !group.phase.endsWith(activeRow.status))}
                                           onClick={() => handleToggleChecklist(activeRow, item.key)}
                                           className={`group flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition ${
                                             checked
@@ -1491,6 +1624,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                         )}
                       </DrawerSection>
 
+                      {!remote && <>
                       {/* 二级辅助能力按需展开：现场开关、实际人天与实施进展 */}
                       <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
                         <button
@@ -1672,6 +1806,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                         </AnimatePresence>
                       </div>
 
+                      </>}
                       {activeRow.extra && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-slate-600">
                           <span>{activeRow.extra}</span>
@@ -1739,6 +1874,9 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                     <div className="space-y-4">
                       <DrawerSection
                         title="启动会排期与技术负责人"
+                        extra={remote && activeRow.status !== '完成' ? (
+                          <button className="oa-btn-brand text-xs" disabled={!!submittingKey} onClick={handleSaveSchedule}>保存排期</button>
+                        ) : undefined}
                         icon={<Layers className="h-3.5 w-3.5" />}
                         tone="brand"
                       >
@@ -1786,7 +1924,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                               会议地点 / 会议号
                             </label>
                             <input
-                              value={activeRow.pmpMeetingLocation || '客户会议室'}
+                              aria-label="会议地点" value={activeRow.pmpMeetingLocation ?? (remote ? '' : '客户会议室')}
                               onChange={(e) =>
                                 patchOrderRow(activeRow.id, {
                                   pmpMeetingLocation: e.target.value,
@@ -1799,6 +1937,18 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                             <label className="mb-1 block text-[11px] text-slate-500">
                               技术负责人
                             </label>
+                            {remote ? (
+                              <select className="oa-input h-8 py-1 text-xs" aria-label="技术负责人"
+                                disabled={!assignees.length || !!submittingKey || activeRow.status === '完成'}
+                                value={assignees.find(person => person.name === activeRow.pmpTechOwner)?.id || ''}
+                                onChange={e => {
+                                  const person = assignees.find(item => item.id === e.target.value);
+                                  if (person) void handleAssignTechLead(person.id, person.name);
+                                }}>
+                                <option value="">{activeRow.pmpTechOwner || '请选择'}</option>
+                                {assignees.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+                              </select>
+                            ) : (
                             <input
                               value={techLeadDraft}
                               onChange={(e) => setTechLeadDraft(e.target.value)}
@@ -1810,11 +1960,12 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                               }}
                               className="oa-input h-8 py-1 text-xs"
                             />
+                            )}
                           </div>
                         </div>
 
                         {/* 智能派工推荐条（hr.core 关闭时自动隐藏） */}
-                        {hrEnabled && dispatchRecs.length > 0 && (
+                        {!remote && hrEnabled && dispatchRecs.length > 0 && (
                           <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#EDF2F7] pt-3 text-[11px]">
                             <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
                               <Sparkles className="h-3 w-3 text-[#2356D8]" />
@@ -1846,6 +1997,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                           </div>
                         )}
 
+                      {!remote && <>
                         <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#EDF2F7] pt-3 sm:grid-cols-2">
                           <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-dashed border-[#C7D8FE] bg-[#F8FAFF] px-3 py-2 transition hover:bg-[#EEF3FF]">
                             <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium text-slate-700">
@@ -1918,6 +2070,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                             />
                           </label>
                         </div>
+                      </>}
                       </DrawerSection>
 
                       <DrawerSection
@@ -1927,7 +2080,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                         noPadding
                         badge={
                           <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#1D46B8]">
-                            已通知 {notifiedCount}/{stakeholders.length}
+                            {remote ? '已排队' : '已通知'} {notifiedCount}/{stakeholders.length}
                           </span>
                         }
                         extra={
@@ -1947,7 +2100,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                             </button>
                             <button
                               type="button"
-                              disabled={submittingKey === 'notify'}
+                              disabled={!!submittingKey || activeRow.status === '完成'}
                               onClick={handleNotifyStakeholders}
                               className="oa-btn-brand h-7 px-3 text-[11.5px] disabled:opacity-60"
                             >
@@ -2068,7 +2221,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                                       {sh.notified ? (
                                         <>
                                           <Check className="h-2.5 w-2.5 stroke-[2.8]" />
-                                          <span>已通知</span>
+                                          <span>{remote ? '已排队' : '已通知'}</span>
                                         </>
                                       ) : (
                                         <span>待通知</span>
@@ -2087,7 +2240,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                   {/* 页签四：验收文档与五维满意度评价 */}
                   {drawerTab === 'review' && (
                     <div className="space-y-4">
-                      {isDelivery && (
+                      {isDelivery && !remote && (
                         <DrawerSection
                           title="终验文档"
                           icon={<FileText className="h-3.5 w-3.5" />}
@@ -2149,6 +2302,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                         </DrawerSection>
                       )}
 
+                      {!remote && <>
                       {/* 收尾三联报告归档 */}
                       <DrawerSection
                         title="收尾报告归档"
@@ -2209,6 +2363,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                         </div>
                       </DrawerSection>
 
+                      </>}
                       {/* 客户五维满意度评价 */}
                       <DrawerSection
                         title="客户五维满意度评价"
@@ -2218,6 +2373,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
+                              hidden={remote}
                               onClick={() => setQrReviewOpen(true)}
                               className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE] transition hover:bg-[#EEF3FF]"
                             >
@@ -2247,7 +2403,7 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                                     </span>
                                   </div>
                                   <input
-                                    type="range"
+                                    type="range" disabled={reviewLocked}
                                     min={1}
                                     max={5}
                                     step={1}
@@ -2265,12 +2421,12 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
                             </div>
                             <button
                               type="button"
-                              disabled={submittingKey === 'review'}
+                              disabled={!!submittingKey || reviewLocked}
                               onClick={handleSubmitReview}
                               className="oa-btn-brand w-full justify-center text-xs disabled:opacity-60"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>提交满意度评价</span>
+                              <span>{activeRow.pmpReviewScore ? '已提交评价' : '提交满意度评价'}</span>
                             </button>
                           </div>
                         </div>
@@ -2283,6 +2439,28 @@ export const PmpDeliveryBoardPage: React.FC<PmpDeliveryBoardPageProps> = ({ hub 
           );
         })()}
       </Drawer>
+
+      <Modal open={creating} title={isDelivery ? '新增交付' : '新增测试'}
+        onClose={() => { if (!submittingKey) setCreating(false); }}
+        footer={<>
+          <button className="oa-btn-ghost" disabled={!!submittingKey} onClick={() => setCreating(false)}>取消</button>
+          <button className="oa-btn-brand" onClick={handleCreate}
+            disabled={!!submittingKey || !name.trim() || !clientId || !/^[0-9]{1,12}([.][0-9]{1,2})?$/.test(amount)}>
+            {submittingKey === 'create' ? '创建中' : '创建'}
+          </button>
+        </>}>
+        <fieldset className="grid grid-cols-2 gap-4 text-xs text-slate-700" disabled={!!submittingKey}>
+          <label className="col-span-2">项目名称<input className="oa-input mt-1" value={name} onChange={e => setName(e.target.value)} /></label>
+          <label className="col-span-2">客户<select className="oa-input mt-1" value={clientId} onChange={e => setClientId(e.target.value)}>
+            <option value="">请选择</option>
+            {clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
+          </select></label>
+          <label>合同金额（元）<input className="oa-input mt-1" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} /></label>
+          <label>服务方式<select className="oa-input mt-1" value={provider} onChange={e => setProvider(e.target.value)}>
+            <option>我司服务</option><option>原厂服务</option><option>第三方服务</option>
+          </select></label>
+        </fieldset>
+      </Modal>
 
       {/* 客户扫码评价弹窗 */}
       <Modal
