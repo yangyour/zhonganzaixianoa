@@ -18,6 +18,7 @@ import {
   filterAuthorizedSalaryLogs,
   hrApi,
   type HrViewKey,
+  type MonthlyAttendance,
 } from '@/services/api/hr.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import type {
@@ -67,7 +68,7 @@ function isLoginRoute(): boolean {
 interface HrPersistedState {
   employees: HrEmployeeArchive[];
   candidates: HrCandidateRecord[];
-  attendanceList: HrAttendanceSummary[];
+  attendanceList: MonthlyAttendance[];
   leaveRequests: HrLeaveRequest[];
   payrollSlips: HrPayrollSlip[];
   salaryHonorLogs: HrSalaryHonorLog[];
@@ -89,6 +90,7 @@ export interface EmployeeLiveOaMetrics {
 }
 
 interface HRStoreValue extends HrPersistedState {
+  syncStatus: 'loading' | 'ready' | 'error';
   activeEmployee360: HrEmployeeArchive | null;
   discoveredContribs: DiscoveredContributionSuggestion[];
   canViewAllSalaries: boolean;
@@ -209,6 +211,12 @@ const CANDIDATE_STAGE_FLOW: HrCandidateStage[] = [
 ];
 
 function loadInitialHrState(): HrPersistedState {
+  if (isRemoteApiMode()) {
+    return {
+      employees: [], candidates: [], attendanceList: [], leaveRequests: [],
+      payrollSlips: [], salaryHonorLogs: [], portraitMolds: INITIAL_ROLE_PORTRAIT_MOLDS,
+    };
+  }
   const defaults: HrPersistedState = {
     employees: INITIAL_HR_EMPLOYEES,
     candidates: INITIAL_HR_CANDIDATES,
@@ -240,6 +248,15 @@ function loadInitialHrState(): HrPersistedState {
 const HRStoreContext = createContext<HRStoreValue | null>(null);
 
 export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user } = useOAStore();
+  // 切换账号或权限时，同时丢弃上一身份的快照、未提交表单和在途请求。
+  const scope = isRemoteApiMode()
+    ? [user?.id, user?.username, user?.isAdmin, user?.role, user?.dataScope, user?.personaId].join('|')
+    : 'mock';
+  return <HrSession key={scope}>{children}</HrSession>;
+};
+
+const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     user,
     customers,
@@ -258,7 +275,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const stateRef = useRef(state);
   stateRef.current = state;
-  const lastSyncRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
+  const [syncStatus, setSyncStatus] = useState<HRStoreValue['syncStatus']>(isRemoteApiMode() ? 'loading' : 'ready');
   const activeSyncAbortRef = useRef<AbortController | null>(null);
 
   const canViewAllSalaries = useMemo(
@@ -272,91 +289,44 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const refreshHrView = useCallback(
-    (view: HrViewKey, force = false) => {
+    (_view: HrViewKey, force = false) => {
       if (!isRemoteApiMode() || !user?.id || !hasValidRemoteAuthToken() || isLoginRoute()) return;
-      const syncKey = `${user.id}:${user.username}:${view}`;
-      const now = Date.now();
-      if (!force && lastSyncRef.current.key === syncKey && now - lastSyncRef.current.ts < 180) {
-        return;
-      }
-      lastSyncRef.current = { key: syncKey, ts: now };
-
+      if (activeSyncAbortRef.current && !force) return;
       activeSyncAbortRef.current?.abort();
       const controller = new AbortController();
       activeSyncAbortRef.current = controller;
-
-      void hrApi
-        .syncHrViewSnapshot(view, user, stateRef.current, controller.signal)
+      setSyncStatus('loading');
+      void hrApi.bootstrapHrState(undefined, controller.signal, user)
         .then((res) => {
           if (controller.signal.aborted) return;
-          if (res.source === 'remote') {
-            if (typeof res.data.canManageCompensation === 'boolean') {
-              setServerCanManageCompensation(res.data.canManageCompensation);
-            }
-            if (res.data.currentUserRole) {
-              setCurrentUserRole(res.data.currentUserRole);
-            }
-            setState((prev) => ({
-              ...prev,
-              employees: res.data.employees,
-              candidates: res.data.candidates,
-              attendanceList: res.data.attendanceList,
-              leaveRequests: res.data.leaveRequests,
-              payrollSlips: res.data.payrollSlips,
-              salaryHonorLogs: res.data.salaryHonorLogs,
-              portraitMolds: res.data.portraitMolds,
-            }));
-          }
+          if (res.source !== 'remote') throw new Error();
+          const { canManageCompensation, currentUserRole, ...snapshot } = res.data;
+          setServerCanManageCompensation(canManageCompensation === true);
+          setCurrentUserRole(currentUserRole || null);
+          setState((prev) => ({ ...prev, ...snapshot }));
+          setSyncStatus('ready');
         })
         .catch(() => {
-          // 忽略中断或远端未就绪时的静默降级
+          if (controller.signal.aborted) return;
+          setState(loadInitialHrState());
+          setServerCanManageCompensation(null);
+          setDrawerEmpId(null);
+          setSyncStatus('error');
+        })
+        .finally(() => {
+          if (activeSyncAbortRef.current === controller) activeSyncAbortRef.current = null;
         });
     },
     [user]
   );
 
-  // 登录账号或角色切换时立即重置后端权限标识，并拉取当前身份的真实 HR 快照
   useEffect(() => {
-    setServerCanManageCompensation(null);
-    setCurrentUserRole(user?.role || null);
-    if (!isRemoteApiMode() || !user?.id || !hasValidRemoteAuthToken() || isLoginRoute()) {
-      return;
-    }
-    const controller = new AbortController();
-    void hrApi
-      .bootstrapHrState(stateRef.current, controller.signal, user)
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        if (res.source === 'remote') {
-          if (typeof res.data.canManageCompensation === 'boolean') {
-            setServerCanManageCompensation(res.data.canManageCompensation);
-          }
-          if (res.data.currentUserRole) {
-            setCurrentUserRole(res.data.currentUserRole);
-          }
-          setState((prev) => ({
-            ...prev,
-            employees: res.data.employees,
-            candidates: res.data.candidates,
-            attendanceList: res.data.attendanceList,
-            leaveRequests: res.data.leaveRequests,
-            payrollSlips: res.data.payrollSlips,
-            salaryHonorLogs: res.data.salaryHonorLogs,
-            portraitMolds: res.data.portraitMolds,
-          }));
-        }
-      })
-      .catch(() => {
-        // 忽略中断或远端未就绪时的静默降级
-      });
-    return () => controller.abort();
-  }, [user, user?.id, user?.username, user?.personaId]);
-
-  useEffect(() => {
+    refreshHrView('employeeArchive');
     return () => {
       activeSyncAbortRef.current?.abort();
+      activeSyncAbortRef.current = null;
     };
-  }, []);
+  }, [refreshHrView]);
 
   useEffect(() => {
     // 远程模式下避免将敏感薪资跨账号写入本地缓存
@@ -415,8 +385,9 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const onsiteReports = dailyReports.filter(
         (r) => r.owner === n && (r.workMode?.includes('上门') || r.workMode?.includes('现场'))
       ).length;
-      const onsiteDays =
-        onsiteReports > 0
+      const onsiteDays = isRemoteApiMode()
+        ? state.attendanceList.find((a) => a.empId === emp.id && a.month === getTodayStr().slice(0, 7))?.onsiteDays ?? 0
+        : onsiteReports > 0
           ? onsiteReports
           : emp.track === '销售序列'
           ? 11
@@ -444,7 +415,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         competencyComposite,
       };
     },
-    [customers, channels, projects, salesContracts, deliveries, tickets400, mspTickets, dailyReports]
+    [customers, channels, projects, salesContracts, deliveries, tickets400, mspTickets, dailyReports, state.attendanceList]
   );
 
   const addEmployee = useCallback(
@@ -553,6 +524,11 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return false;
       }
 
+      if (res.source === 'remote') {
+        refreshHrView('employeeArchive', true);
+        pushToast('员工已建档', 'success');
+        return true;
+      }
       const archive = res.data;
       const remotePayrollId = res.meta?.payrollId;
       const att: HrAttendanceSummary = {
@@ -595,7 +571,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast(`已建立 ${archive.name} 的全周期员工档案`, 'success');
       return true;
     },
-    [user?.isAdmin, pushToast]
+    [user?.isAdmin, pushToast, refreshHrView]
   );
 
   const addEmployeeCertificate = useCallback(
@@ -1100,10 +1076,22 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return false;
     }
     try {
-      const res = await hrApi.releaseAllPayrollsApi(user);
+      const month = stateRef.current.payrollSlips.filter((p) => p.status === '待发放')
+        .map((p) => p.month).sort().pop();
+      if (!month) return false;
+      const res = await hrApi.releaseAllPayrollsApi(user, month);
       if (res.source === 'fallback') {
         pushToast(`批量发薪失败：${res.fallbackReason || '请稍后重试'}`, 'error');
         return false;
+      }
+      if (res.source === 'remote') {
+        refreshHrView('compensation', true);
+        if (!res.data.releasedCount) {
+          pushToast('暂无待发工资条', 'info');
+          return false;
+        }
+        pushToast(`已发放 ${res.data.releasedCount} 份工资条`, 'success');
+        return true;
       }
       setState((prev) => ({
         ...prev,
@@ -1115,7 +1103,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast(err instanceof Error ? err.message : '批量发薪失败', 'error');
       return false;
     }
-  }, [canViewAllSalaries, user, pushToast]);
+  }, [canViewAllSalaries, user, pushToast, refreshHrView]);
 
   const releaseSinglePayroll = useCallback(
     async (slipId: string): Promise<boolean> => {
@@ -1156,7 +1144,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       honorTitle?: string;
       reason: string;
     }): Promise<boolean> => {
-      if (payload.changeType !== '荣誉表彰' && !canViewAllSalaries) {
+      if (!canViewAllSalaries) {
         pushToast('仅人事或财务管理员可登记调薪变动', 'warning');
         return false;
       }
@@ -1189,6 +1177,11 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (res.source === 'fallback') {
           pushToast(`登记${payload.changeType}失败：${res.fallbackReason || '请稍后重试'}`, 'error');
           return false;
+        }
+        if (res.source === 'remote') {
+          refreshHrView('compensation', true);
+          pushToast('变动已登记', 'success');
+          return true;
         }
         const logItem = res.data;
         setState((prev) => ({
@@ -1267,7 +1260,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return false;
       }
     },
-    [canViewAllSalaries, user, pushToast]
+    [canViewAllSalaries, user, pushToast, refreshHrView]
   );
 
   const calibrateEmployeePerf = useCallback(
@@ -1526,6 +1519,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const value = useMemo<HRStoreValue>(
     () => ({
       ...state,
+      syncStatus,
       payrollSlips: authorizedPayrollSlips,
       salaryHonorLogs: authorizedSalaryHonorLogs,
       activeEmployee360,
@@ -1563,6 +1557,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }),
     [
       state,
+      syncStatus,
       authorizedPayrollSlips,
       authorizedSalaryHonorLogs,
       activeEmployee360,

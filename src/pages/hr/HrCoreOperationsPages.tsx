@@ -101,13 +101,11 @@ import {
 } from '@/components/ui/TableKit';
 import { calcPortraitMatchScore } from '@/mock/hrSeedData';
 import {
-  canManageCompensation,
-  filterAuthorizedPayrolls,
-  filterAuthorizedSalaryLogs,
   hrApi,
   maskSalaryDisplay,
   type OrgAccountOption,
 } from '@/services/api/hr.api';
+import { isRemoteApiMode } from '@/services/api/auth.api';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import type {
@@ -751,7 +749,7 @@ export const EmployeeArchivePage: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!fName.trim() || !fTitle.trim()}
+                disabled={creatingEmp || !fName.trim() || !fTitle.trim()}
                 onClick={handleCreate}
                 className="oa-btn-brand text-xs"
               >
@@ -2372,7 +2370,19 @@ const MonthlyAttendanceCalendar: React.FC<{
   );
 };
 
+function HrSyncNotice({ retry }: { retry: () => void }) {
+  const { syncStatus } = useHRStore();
+  return (
+    <div role="status" className="flex items-center justify-center gap-3 p-8 text-sm text-slate-600">
+      {syncStatus === 'error' ? (
+        <>人事数据加载失败<button type="button" className="oa-btn-ghost" onClick={retry}>重新加载</button></>
+      ) : '正在加载人事数据…'}
+    </div>
+  );
+}
+
 export const AttendancePage: React.FC = () => {
+  const remote = isRemoteApiMode();
   const { user, projects, getVisibleHubRows, pushToast } = useOAStore();
   const deliveries = useMemo(() => getVisibleHubRows('projectDelivery'), [getVisibleHubRows]);
   const {
@@ -2383,6 +2393,8 @@ export const AttendancePage: React.FC = () => {
     openEmployee360,
     submitLeaveRequest,
     decideLeaveRequest,
+    syncStatus,
+    serverCanManageCompensation,
     refreshHrView,
   } = useHRStore();
 
@@ -2390,7 +2402,7 @@ export const AttendancePage: React.FC = () => {
     refreshHrView('attendance');
   }, [refreshHrView]);
 
-  const [tab, setTab] = useState<'calendar' | 'monthly' | 'requests'>('calendar');
+  const [tab, setTab] = useState<'calendar' | 'monthly' | 'requests'>(remote ? 'monthly' : 'calendar');
   const [keyword, setKeyword] = useState('');
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density, setDensity] = useState<TableDensity>('comfortable');
@@ -2401,12 +2413,16 @@ export const AttendancePage: React.FC = () => {
   const [rDays, setRDays] = useState(1);
   const [rReason, setRReason] = useState('');
 
+  const [submitting, setSubmitting] = useState(false);
+  const invalidRange = !rStart || !rEnd || rEnd < rStart;
   const pendingCount = leaveRequests.filter((r) => r.status === '待处理').length;
   const fullAttCount = attendanceList.filter((a) => a.lateCount === 0 && a.leaveDays === 0).length;
   const fullAttPct = Math.round((fullAttCount / Math.max(1, attendanceList.length)) * 100);
 
   const baseAttendanceRows = useMemo<EnrichedAttendanceRow[]>(() => {
     return attendanceList.map((a) => {
+      // 远程考勤按员工与月份汇总，没有逐日打卡明细。
+      if (remote) return { ...a, onsiteDays: a.onsiteDays ?? 0, rate: 0, calendarCells: [] };
       const emp = employees.find((e) => e.id === a.empId || e.name === a.empName);
       const seedOnsiteDays = emp ? getLiveOaMetrics(emp).onsiteDays : 4;
       const rate = Math.round((a.actualDays / Math.max(1, a.shouldDays)) * 100);
@@ -2462,24 +2478,25 @@ export const AttendancePage: React.FC = () => {
     );
   }, [leaveRequests, keyword]);
 
-  const totalOnsiteDays = calendarSummaryCounts.onsite;
+  const totalOnsiteDays = enrichedAttendance.reduce((sum, row) => sum + row.onsiteDays, 0);
   const totalOvertimeHours = enrichedAttendance.reduce((s, a) => s + a.overtimeHours, 0);
   const cellPy = rowPadY(density);
 
   const handleCreateLeave = async () => {
-    if (!rReason.trim()) return;
+    if (!rReason.trim() || invalidRange || submitting) return;
     const selfEmp = employees.find(
       (e) =>
         (user?.id && e.id === user.id) ||
         (user?.username &&
           (e.username.toLowerCase() === user.username.toLowerCase() ||
             e.id.toLowerCase() === `user:${user.username.toLowerCase()}`)) ||
-        (user?.name && e.name === user.name)
+        (!remote && user?.name && e.name === user.name)
     );
     const employeeId =
       selfEmp?.id ||
       user?.id ||
       (user?.username ? `user:${user.username.trim().toLowerCase()}` : undefined);
+    setSubmitting(true);
     const ok = await submitLeaveRequest({
       employeeId,
       empName: user?.name || selfEmp?.name || '王海洋',
@@ -2489,13 +2506,15 @@ export const AttendancePage: React.FC = () => {
       endDate: rEnd,
       days: rDays,
       reason: rReason.trim(),
-      approver: user?.managerName || '陈志远',
-    });
+      approver: user?.managerName || '',
+    }).finally(() => setSubmitting(false));
     if (!ok) return;
     setRReason('');
     setReqOpen(false);
     setTab('requests');
   };
+
+  if (syncStatus !== 'ready') return <HrSyncNotice retry={() => refreshHrView('attendance', true)} />;
 
   return (
     <PageShell>
@@ -2506,7 +2525,7 @@ export const AttendancePage: React.FC = () => {
             value={tab}
             onChange={(v) => setTab(v as typeof tab)}
             options={[
-              { value: 'calendar', label: '月度出勤日历' },
+              ...(!remote ? [{ value: 'calendar', label: '月度出勤日历' }] : []),
               { value: 'monthly', label: '月度出勤台账', count: attendanceList.length },
               { value: 'requests', label: '请休假与重保', count: pendingCount },
             ]}
@@ -2527,6 +2546,14 @@ export const AttendancePage: React.FC = () => {
         </div>
       </FilterToolbar>
 
+      {remote ? (
+        <MetricBand cols={4}>
+          <MetricTile label="累计出勤" value={enrichedAttendance.reduce((sum, a) => sum + a.actualDays, 0)} unit="人天" tone="emerald" />
+          <MetricTile label="客户现场外勤累计" value={totalOnsiteDays} unit="人天" tone="brand" />
+          <MetricTile label="待审批假勤单" value={pendingCount} unit="单" tone="amber" />
+          <MetricTile label="已通过假勤单" value={leaveRequests.filter((r) => r.status === '已通过').length} unit="单" tone="teal" />
+        </MetricBand>
+      ) : <>
       <MetricBand cols={4}>
         <MetricTile
           label="本月全勤达标率"
@@ -2672,6 +2699,7 @@ export const AttendancePage: React.FC = () => {
         </SurfaceCard>
       </div>
 
+      </>}
       {tab === 'calendar' ? (
         <MonthlyAttendanceCalendar
           rows={enrichedAttendance}
@@ -2687,13 +2715,13 @@ export const AttendancePage: React.FC = () => {
       ) : tab === 'monthly' ? (
         <DataTableCard>
           <div className="overflow-x-auto">
-            <table className="oa-table min-w-[980px] text-xs">
+            <table className="oa-table w-full min-w-[740px] text-xs">
               <thead>
                 <tr>
                   <th className="py-2.5 pl-5 pr-3">员工</th>
                   <th className="px-3 py-2.5">部门 / 序列</th>
                   <SortableTh
-                    label="实出勤 / 达成"
+                    label={remote ? '实出勤' : '实出勤 / 达成'}
                     sortKey="actualDays"
                     sortState={sortState}
                     onSort={(k) => setSortState((p) => cycleSort(p, k))}
@@ -2707,6 +2735,7 @@ export const AttendancePage: React.FC = () => {
                     align="right"
                     className="px-3"
                   />
+                  {remote ? <th className="px-3 py-2.5 text-right">月份</th> : <>
                   <SortableTh
                     label="重保/加班"
                     sortKey="overtimeHours"
@@ -2718,20 +2747,21 @@ export const AttendancePage: React.FC = () => {
                   <th className="px-3 py-2.5">近 10 日出勤脉络</th>
                   <th className="px-3 py-2.5 text-right">剩余年假</th>
                   <th className="py-2.5 pl-3 pr-5 text-right">状态</th>
+                  </>}
                 </tr>
               </thead>
               <tbody>
                 {enrichedAttendance.length === 0 ? (
                   <TableEmptyState
-                    colSpan={8}
+                    colSpan={remote ? 5 : 8}
                     title="未找到匹配的出勤记录"
                     onReset={() => setKeyword('')}
                   />
                 ) : (
                   enrichedAttendance.map((row) => (
                   <tr
-                    key={row.empId}
-                    onClick={() => openEmployee360(row.empName)}
+                    key={row.empId + row.month}
+                    onClick={() => openEmployee360(row.empId)}
                     className="oa-row cursor-pointer"
                   >
                     <td className={`pl-5 pr-3 ${cellPy}`}>
@@ -2744,7 +2774,7 @@ export const AttendancePage: React.FC = () => {
                       </div>
                     </td>
                     <td className={`px-3 ${cellPy}`}>
-                      <div className="w-28 space-y-1">
+                      {remote ? row.actualDays + ' 天' : <div className="w-28 space-y-1">
                         <div className="flex items-center justify-between text-[11px] tabular-nums">
                           <span className="font-semibold text-slate-900">
                             {row.actualDays} / {row.shouldDays} 天
@@ -2757,11 +2787,12 @@ export const AttendancePage: React.FC = () => {
                           color={row.rate >= 100 ? '#0F8A5F' : '#2356D8'}
                           height={5}
                         />
-                      </div>
+                      </div>}
                     </td>
                     <td className={`px-3 text-right font-semibold text-[#2356D8] tabular-nums ${cellPy}`}>
                       {row.onsiteDays} 天
                     </td>
+                    {remote ? <td className="px-3 text-right tabular-nums">{row.month}</td> : <>
                     <td className={`px-3 text-right font-medium text-[#0F8A5F] tabular-nums ${cellPy}`}>
                       {row.overtimeHours} 小时
                     </td>
@@ -2785,6 +2816,7 @@ export const AttendancePage: React.FC = () => {
                         <StatusBadge value={row.lateCount === 0 ? '运行正常' : '待处理'} />
                       </div>
                     </td>
+                    </>}
                   </tr>
                   ))
                 )}
@@ -2796,7 +2828,7 @@ export const AttendancePage: React.FC = () => {
             filteredTotal={enrichedAttendance.length}
             summaryMetrics={[
               { label: '客户外勤合计', value: `${totalOnsiteDays} 人天`, tone: 'brand' },
-              { label: '重保加班合计', value: `${totalOvertimeHours} 小时`, tone: 'emerald' },
+              ...(remote ? [] : [{ label: '重保加班合计', value: totalOvertimeHours + ' 小时', tone: 'emerald' as const }]),
             ]}
           />
         </DataTableCard>
@@ -2906,7 +2938,7 @@ export const AttendancePage: React.FC = () => {
                       <StatusBadge value={req.status} />
                     </td>
                     <td className={`pl-3 pr-5 text-right ${cellPy}`}>
-                      {req.status === '待处理' ? (
+                      {req.status === '待处理' && (!remote || serverCanManageCompensation) ? (
                         <div className="inline-flex items-center gap-1.5">
                           <ActionPill onClick={() => decideLeaveRequest(req.id, '已通过')}>
                             <Check className="h-3 w-3" />
@@ -2918,7 +2950,7 @@ export const AttendancePage: React.FC = () => {
                           </ActionPill>
                         </div>
                       ) : (
-                        <span className="text-[11px] text-slate-400">审批人：{req.approver}</span>
+                        <span className="text-[11px] text-slate-400">{req.approver || '—'}</span>
                       )}
                     </td>
                   </tr>
@@ -2938,20 +2970,20 @@ export const AttendancePage: React.FC = () => {
 
       <Modal
         open={reqOpen}
-        onClose={() => setReqOpen(false)}
+        onClose={() => { if (!submitting) setReqOpen(false); }}
         title="登记假勤 / 客户现场外勤"
         icon={<CalendarCheck2 className="h-4 w-4" />}
         tone="cyan"
         maxWidthClass="max-w-xl"
-        footerLeft={`审批流向：直属主管 ${user?.managerName || '陈志远'}`}
+        footerLeft={invalidRange ? '请检查起止日期' : user?.managerName}
         footer={
           <>
-            <button type="button" onClick={() => setReqOpen(false)} className="oa-btn-ghost text-xs">
+            <button type="button" disabled={submitting} onClick={() => setReqOpen(false)} className="oa-btn-ghost text-xs">
               取消
             </button>
             <button
               type="button"
-              disabled={!rReason.trim()}
+              disabled={!rReason.trim() || invalidRange || submitting}
               onClick={handleCreateLeave}
               className="oa-btn-brand text-xs"
             >
@@ -3053,7 +3085,7 @@ export const CompensationPage: React.FC = () => {
     salaryHonorLogs,
     attendanceList,
     canViewAllSalaries,
-    serverCanManageCompensation,
+    syncStatus,
     getLiveOaMetrics,
     openEmployee360,
     releaseAllPendingPayrolls,
@@ -3066,30 +3098,9 @@ export const CompensationPage: React.FC = () => {
     refreshHrView('compensation');
   }, [refreshHrView]);
 
-  // 薪酬管理双锁校验：非管理员 / 非 HRBP / 非人事经理 / 后端返回无权时彻底锁死个人视图
-  const hasCompManageAccess = useMemo(
-    () =>
-      Boolean(
-        canViewAllSalaries &&
-          canManageCompensation(user, serverCanManageCompensation) &&
-          (Boolean(user?.isAdmin) ||
-            user?.role === 'HRBP' ||
-            user?.role === '人事经理' ||
-            serverCanManageCompensation === true ||
-            canManageCompensation(user, serverCanManageCompensation))
-      ),
-    [canViewAllSalaries, user, serverCanManageCompensation]
-  );
-
-  const visiblePayrolls = useMemo(
-    () => filterAuthorizedPayrolls(payrollSlips, user, hasCompManageAccess),
-    [payrollSlips, user, hasCompManageAccess]
-  );
-  const visibleSalaryHonorLogs = useMemo(
-    () => filterAuthorizedSalaryLogs(salaryHonorLogs, user, hasCompManageAccess),
-    [salaryHonorLogs, user, hasCompManageAccess]
-  );
-
+  const hasCompManageAccess = canViewAllSalaries;
+  const visiblePayrolls = payrollSlips;
+  const visibleSalaryHonorLogs = salaryHonorLogs;
   const [tab, setTab] = useState<'payroll' | 'raises'>('payroll');
   const [keyword, setKeyword] = useState('');
   const [privacyMasked, setPrivacyMasked] = useState(false);
@@ -3105,7 +3116,8 @@ export const CompensationPage: React.FC = () => {
     [visiblePayrolls, activePayslipId]
   );
   const activeEmps = useMemo(() => employees.filter((e) => e.status !== '已离职'), [employees]);
-  const [selEmpId, setSelEmpId] = useState(activeEmps[0]?.id || 'emp-01');
+  const [selEmpId, setSelEmpId] = useState('');
+  const [saving, setSaving] = useState(false);
   const [changeType, setChangeType] = useState<'年度调薪' | '晋升调薪' | '荣誉表彰'>('年度调薪');
   const [afterSalary, setAfterSalary] = useState<number>(
     activeEmps[0]?.baseMonthlySalary ? activeEmps[0].baseMonthlySalary + 2000 : 20000
@@ -3199,24 +3211,45 @@ export const CompensationPage: React.FC = () => {
   const handleSelectEmp = (id: string) => {
     setSelEmpId(id);
     const found = employees.find((e) => e.id === id);
-    if (found) setAfterSalary(found.baseMonthlySalary + 1800);
+    if (found) setAfterSalary(Math.max(5000, Math.min(120000, found.baseMonthlySalary + 1800)));
+    setReason('');
+    setHonorTitle('');
+  };
+
+  const selectedSlip = visiblePayrolls.filter((p) => p.empId === selEmpId)
+    .sort((a, b) => b.month.localeCompare(a.month))[0];
+  const salaryBlock = !isRemoteApiMode() || changeType === '荣誉表彰' ? ''
+    : !selectedSlip ? '暂无工资条，无法调薪'
+    : selectedSlip.status === '已发放' ? '工资条已发放，无法调薪' : '';
+  const canSubmit = hasCompManageAccess && activeEmps.some((e) => e.id === selEmpId) &&
+    !saving && !salaryBlock && reason.trim() &&
+    (changeType === '荣誉表彰' ? honorTitle.trim() : afterSalary > 0 && afterSalary !== selectedSlip?.basePay);
+
+  const openAdjustment = () => {
+    if (!activeEmps.length) return;
+    handleSelectEmp(activeEmps[0].id);
+    setChangeType('年度调薪');
+    setAdjustOpen(true);
   };
 
   const handleSaveAdjust = async () => {
-    if (!hasCompManageAccess || !reason.trim()) return;
+    if (!canSubmit) return;
+    setSaving(true);
     const ok = await recordSalaryOrHonor({
       empId: selEmpId,
       changeType,
       afterSalary,
       honorTitle,
       reason,
-    });
+    }).finally(() => setSaving(false));
     if (!ok) return;
     setHonorTitle('');
     setReason('');
     setAdjustOpen(false);
     setTab('raises');
   };
+
+  if (syncStatus !== 'ready') return <HrSyncNotice retry={() => refreshHrView('compensation', true)} />;
 
   return (
     <PageShell>
@@ -3229,7 +3262,7 @@ export const CompensationPage: React.FC = () => {
             options={[
               {
                 value: 'payroll',
-                label: hasCompManageAccess ? '12月工资条' : '我的个人薪资明细',
+                label: hasCompManageAccess ? '工资条' : '我的个人薪资明细',
                 count: visiblePayrolls.length,
               },
               {
@@ -3280,7 +3313,8 @@ export const CompensationPage: React.FC = () => {
               )}
               <button
                 type="button"
-                onClick={() => setAdjustOpen(true)}
+                disabled={!activeEmps.length}
+                onClick={openAdjustment}
                 className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
               >
                 <Plus className="h-3.5 w-3.5 shrink-0" />
@@ -3700,20 +3734,20 @@ export const CompensationPage: React.FC = () => {
       {hasCompManageAccess && (
       <Modal
         open={adjustOpen}
-        onClose={() => setAdjustOpen(false)}
+        onClose={() => { if (!saving) setAdjustOpen(false); }}
         title="登记年度调薪与荣誉表彰"
         icon={<Award className="h-4 w-4" />}
         tone="amber"
         maxWidthClass="max-w-xl"
-        footerLeft="保存后同步更新员工年度涨薪与荣誉档案"
+        footerLeft={salaryBlock || (changeType === '荣誉表彰' ? '' : selectedSlip?.month)}
         footer={
           <>
-            <button type="button" onClick={() => setAdjustOpen(false)} className="oa-btn-ghost text-xs">
+            <button type="button" disabled={saving} onClick={() => setAdjustOpen(false)} className="oa-btn-ghost text-xs">
               取消
             </button>
             <button
               type="button"
-              disabled={!reason.trim()}
+              disabled={!canSubmit}
               onClick={handleSaveAdjust}
               className="oa-btn-brand text-xs"
             >
@@ -3723,8 +3757,8 @@ export const CompensationPage: React.FC = () => {
         }
       >
         {(() => {
-          const targetEmp = activeEmps.find((e) => e.id === selEmpId) || activeEmps[0];
-          const curSalary = targetEmp?.baseMonthlySalary || 16000;
+          const targetEmp = activeEmps.find((e) => e.id === selEmpId);
+          const curSalary = targetEmp?.baseMonthlySalary ?? 0;
           const delta = afterSalary - curSalary;
           const pct = curSalary > 0 ? ((delta / curSalary) * 100).toFixed(1) : '0.0';
           const meritPlan = targetEmp
@@ -3854,7 +3888,7 @@ export const CompensationPage: React.FC = () => {
                 />
               )}
 
-              <FormField label={changeType === '荣誉表彰' ? '授予荣誉称号' : '同步授予年度荣誉（选填）'}>
+              <FormField required={changeType === '荣誉表彰'} label={changeType === '荣誉表彰' ? '授予荣誉称号' : '同步授予年度荣誉（选填）'}>
                 <div className="space-y-2">
                   <input
                     value={honorTitle}
@@ -3903,7 +3937,7 @@ export const CompensationPage: React.FC = () => {
         badge={activePayslip ? <StatusBadge value={activePayslip.status} /> : undefined}
         tone={activePayslip?.status === '已发放' ? 'emerald' : 'brand'}
         maxWidthClass="max-w-lg"
-        footerLeft="个人加密电子凭证"
+        footerLeft="电子工资条"
         footer={
           activePayslip ? (
             <>
