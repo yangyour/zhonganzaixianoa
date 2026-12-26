@@ -189,8 +189,8 @@ func TestBuildRealtimeDeptStats(t *testing.T) {
 	if byDept["交付工程部"].AvgProgress != 50 || byDept["交付工程部"].Count != 1 {
 		t.Fatalf("unexpected 交付工程部 stat: %+v", byDept["交付工程部"])
 	}
-	if byDept["售后服务中心"].AvgProgress != 91 || byDept["销售二部"].AvgProgress <= 0 {
-		t.Fatalf("expected baseline/extra stats for quiet depts: %+v", stats)
+	if byDept["售后服务中心"].AvgProgress != 91 || byDept["销售二部"].AvgProgress != 0 {
+		t.Fatalf("quiet departments must use real data or zero: %+v", stats)
 	}
 
 	emptyStats := buildRealtimeDeptStats(nil, nil)
@@ -263,7 +263,7 @@ func postgresDB(t *testing.T) *gorm.DB {
 	if err = db.Exec("SET LOCAL search_path TO " + schema).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []int{1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 14} {
+	for _, n := range []int{1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 14, 21, 21} {
 		files, _ := filepath.Glob(fmt.Sprintf("../../../migrations/%03d_*.sql", n))
 		if len(files) == 0 && n >= 11 && n <= 13 {
 			continue
@@ -315,24 +315,24 @@ func TestPostgresAnalytics(t *testing.T) {
 		t.Fatalf("%+v", matrix)
 	}
 	defs := decode[[]metric](t, get("/kpi/metrics"))
-	if len(defs) != 16 {
+	if len(defs) != 17 {
 		t.Fatal(len(defs))
 	}
 	tpl := template{Name: "销售"}
 	for i, d := range defs {
-		w := 6
-		if i < 4 {
-			w = 7
+		w := 5
+		if i < 15 {
+			w = 6
 		}
 		tpl.Items = append(tpl.Items, item{MetricCode: d.Code, Target: 100, Weight: w, Capped: true})
 	}
 	body, _ := json.Marshal(tpl)
 	saved := decode[template](t, request(t, r, "POST", "/kpi/templates", string(body), 200))
-	if len(decode[[]template](t, get("/kpi/templates"))[0].Items) != 16 {
+	if len(decode[template](t, get("/kpi/templates/"+saved.ID)).Items) != 17 {
 		t.Fatal("items")
 	}
 	rows := decode[[]evaluation](t, request(t, r, "POST", "/kpi/templates/"+saved.ID+"/dispatch", `{"userIds":["user:wanghy","user:fangm"],"periodStart":"2026-01-01","periodEnd":"2026-12-31"}`, 200))
-	if len(rows) != 32 {
+	if len(rows) != 34 {
 		t.Fatal(len(rows))
 	}
 	var orig evaluation
@@ -356,7 +356,7 @@ func TestPostgresAnalytics(t *testing.T) {
 	if live.ActualValue != orig.SystemActualValue+888 || live.SystemActualValue != orig.SystemActualValue || len(live.EvidenceRecords) == 0 {
 		t.Fatalf("%+v / %+v", orig, live)
 	}
-	if len(decode[[]evaluation](t, get("/kpi/evaluations?userId=user:wanghy"))) != 16 {
+	if len(decode[[]evaluation](t, get("/kpi/evaluations?userId=user:wanghy"))) != 17 {
 		t.Fatal("scope")
 	}
 	self := router(&shared.Deps{DB: db, Features: flags}, &shared.AuthUser{ID: "user:fangm"})
@@ -374,7 +374,7 @@ func TestPostgresAnalytics(t *testing.T) {
 		}
 	}
 	flags["commerce.salesContract"] = true
-	if e := decode[evaluation](t, get(path+"/evidence")); e.ActualValue != 0 || len(e.EvidenceRecords) > 0 {
+	if e := decode[evaluation](t, get(path+"/evidence")); e.ActualValue != 0 || e.SystemActualValue != 0 || len(e.EvidenceRecords) > 0 {
 		t.Fatal(e)
 	}
 	get("/analytics/command-screen")
@@ -447,4 +447,121 @@ func TestRedisScope(t *testing.T) {
 	if get() != 150 {
 		t.Fatal("cache not invalidated after update")
 	}
+}
+
+func TestAdminKPIAndReportContracts(t *testing.T) {
+	db := postgresDB(t)
+	deps := &shared.Deps{DB: db, Features: switches{}}
+	r := router(deps, &shared.AuthUser{ID: "user:admin", Name: "主管", IsAdmin: true})
+	self := router(deps, &shared.AuthUser{ID: "user:wanghy"})
+	get := func(path string) []byte { t.Helper(); return request(t, r, "GET", path, "", 200) }
+	path := "/targets/ka-clients/crm:002082"
+	request(t, r, "PUT", path, `{"customerId":"other","annualTargetWan":3}`, 400)
+	request(t, r, "PUT", path, `{"annualTargetWan":32,"quarterTargetWan":7}`, 200)
+	request(t, r, "PUT", path, `{"annualTargetWan":35}`, 200)
+	clients := decode[[]kaClient](t, get("/targets/ka-clients"))
+	request(t, self, "GET", "/targets/ka-clients", "", 200)
+	request(t, self, "GET", "/kpi/evaluations/live/evidence?metricCode=KPI_GROSS_PROFIT", "", 403)
+	if len(clients) == 0 || clients[0].AnnualTarget != 350000 || clients[0].QuarterTargetWan == nil || *clients[0].QuarterTargetWan != 7 {
+		t.Fatal("KA quarterly target missing")
+	}
+	if len(decode[[]kaClient](t, get("/targets/ka-clients?keyword=不存在的档案"))) != 0 {
+		t.Fatal("KA keyword ignored")
+	}
+	request(t, self, "PUT", path, `{"annualTargetWan":32}`, 403)
+	request(t, r, "PUT", "/targets/quarter-ratios", `{"q1":20,"q2":20,"q3":20,"q4":20}`, 400)
+
+	// 自定义指标与模板完整往返，包括 false、零基线和来源。
+	metricBody := `{"code":"CUSTOM_REPORTS","name":"日报数","unit":"次","category":"过程行为类","defaultCapped":false,"defaultTarget":10,"defaultBaseline":0,"defaultWeight":15,"behaviorSourceTable":"dailyReports","desc":"日报单数"}`
+	request(t, self, "POST", "/kpi/metrics", metricBody, 403)
+	request(t, r, "POST", "/kpi/indicators", metricBody, 200)
+	mp := "/kpi/metrics/CUSTOM_REPORTS"
+	request(t, r, "PUT", mp, strings.Replace(metricBody, "日报数", "日报计数", 1), 200)
+	metricRow := decode[metric](t, get(mp))
+	if metricRow.Name != "日报计数" || metricRow.DefaultCapped == nil || *metricRow.DefaultCapped || metricRow.DefaultBaseline == nil || *metricRow.DefaultBaseline != 0 || metricRow.Description != "日报单数" {
+		t.Fatal(metricRow)
+	}
+	request(t, r, "DELETE", "/kpi/metrics/KPI_CONTRACT_SIGNED", "", 404)
+	request(t, r, "POST", "/kpi/metrics", `{"code":"KPI_SALES_SIGN","name":"覆盖别名"}`, 400)
+	tplBody := `{"name":"日报考核","cycle":"季度","targetRole":"客户经理","items":[{"metricCode":"CUSTOM_REPORTS","weight":100,"target":10,"baseline":3,"capped":false}]}`
+	tpl := decode[template](t, request(t, r, "POST", "/kpi/templates", tplBody, 200))
+	tp := "/kpi/templates/" + tpl.ID
+	request(t, r, "PUT", tp, strings.Replace(tplBody, "日报考核", "报告考核", 1), 200)
+	saved := decode[template](t, get(tp))
+	if saved.Name != "报告考核" || len(saved.Items) != 1 || saved.Items[0].Baseline == nil || *saved.Items[0].Baseline != 3 {
+		t.Fatal(saved)
+	}
+	request(t, self, "DELETE", tp, "", 403)
+	request(t, r, "DELETE", tp, "", 200)
+	request(t, r, "DELETE", mp, "", 200)
+	request(t, r, "GET", mp, "", 404)
+	if list := decode[[]template](t, get("/kpi/templates")); len(list) != 3 {
+		t.Fatalf("expected standard templates, got %d", len(list))
+	}
+
+	// 按前端员工姓名和季度派发。缺员时整批失败，不保留部分评估。
+	dp := "/kpi/templates/ktpl-sales/dispatch"
+	request(t, r, "POST", dp, `{"empNames":["王海洋","不存在的员工"],"period":"2026 Q4"}`, 400)
+	request(t, r, "POST", dp, `{"empNames":["王海洋"],"period":"2026 Q5"}`, 400)
+	request(t, self, "POST", dp, `{"empNames":["王海洋"],"period":"2026 Q4"}`, 403)
+	assigned := decode[[]struct{ ID, EmpName, Period string }](t, request(t, r, "POST", dp, `{"empNames":["王海洋","方明"],"period":"2026 Q4"}`, 200))
+	if len(assigned) != 2 || assigned[0].EmpName != "王海洋" || assigned[0].Period != "2026 Q4" || assigned[0].ID == "" {
+		t.Fatal(assigned)
+	}
+	evalPath := "/kpi/evaluations?templateId=ktpl-sales&period=2026%20Q4"
+	evals := decode[[]evaluation](t, request(t, self, "GET", evalPath, "", 200))
+	if len(evals) != 6 || evals[0].PeriodStart != "2026-10-01" || evals[0].UserID != "user:wanghy" {
+		t.Fatal("evaluation period or user scope mismatch")
+	}
+	if len(decode[[]evaluation](t, get(strings.Replace(evalPath, "Q4", "Q3", 1)))) != 0 {
+		t.Fatal("unrelated period included")
+	}
+	request(t, self, "GET", "/kpi/evaluations/"+assigned[1].ID+"/evidence?metricCode=KPI_SALES_SIGN", "", 404)
+	request(t, r, "POST", "/kpi/evaluations/kd-2/calibrate", `{"empName":"王海洋","templateId":"ktpl-sales","period":"2026 Q4","calibratedScore":78,"note":"主管核对"}`, 200)
+	for _, e := range decode[[]evaluation](t, get(evalPath)) {
+		if (e.UserID == "user:wanghy") != (e.CalibratedScore != nil) {
+			t.Fatal("calibration escaped selected user")
+		}
+	}
+	request(t, r, "DELETE", "/kpi/templates/ktpl-sales", "", 409)
+	if len(decode[template](t, get("/kpi/templates/ktpl-sales")).Items) != 6 {
+		t.Fatal("archived template damaged")
+	}
+
+	if err := db.Exec(`INSERT INTO com_sales_contracts(id,contract_no,title,project_id,customer_id,customer_name,owner_id,owner_name,dept_id,contract_mode,total_amount,sealed,sealed_at,brand)
+ VALUES('renew-test','XSHT-XF-test','续约','p','crm:002082','客户','user:wanghy','业务员','dept:sales-1','自产',12345,true,'2026-11-11','测试原厂')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO fin_receipt_verifications (id,contract_id,amount,operator_id,created_at) VALUES('test-verify','renew-test',1234,'user:admin','2026-11-20')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	evidencePath := "/kpi/evaluations/live/evidence?metricCode=KPI_CASH_COLLECT&userId=user:wanghy&period=2026-11"
+	receipts := decode[evaluation](t, get(evidencePath))
+	found := false
+	for _, record := range receipts.EvidenceRecords {
+		if record.ID == "test-verify" && record.Value == 0.1234 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("receipt unit conversion missing")
+	}
+	request(t, self, "GET", strings.Replace(evidencePath, "wanghy", "fangm", 1), "", 404)
+	for _, mode := range []string{"salesTarget", "originalTarget", "customerOp", "productOp", "strategicTarget"} {
+		for _, kind := range []string{"新购", "续费"} {
+			matrix := decode[struct{ Total node }](t, get("/analytics/bi-matrix?year=2026&brand=测试原厂&mode="+mode+"&contractType="+kind))
+			want := 0.0
+			if kind == "续费" && mode != "strategicTarget" {
+				want = 1.2345
+			}
+			if matrix.Total.Total.SignedWan != want {
+				t.Fatal(mode, kind, matrix.Total.Total.SignedWan)
+			}
+		}
+	}
+	progress := decode[struct{ Rows []progressRecord }](t, get("/analytics/realtime-progress?department=商务中心&category=合同回款&keyword=XSHT-XF-test"))
+	if len(progress.Rows) != 1 || progress.Rows[0].SourceID != "renew-test" || progress.Rows[0].ID == "" {
+		t.Fatal("incorrect realtime filters", len(progress.Rows))
+	}
+	get("/analytics/command-screen?year=2026")
 }

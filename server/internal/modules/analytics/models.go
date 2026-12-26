@@ -79,48 +79,59 @@ func (p *progress) calculate() {
 }
 
 type kaClient struct {
-	CustomerID     string  `json:"customerId"`
-	CustomerName   string  `json:"customerName"`
-	OwnerID        string  `json:"ownerId"`
-	OwnerName      string  `json:"ownerName,omitempty"`
-	Industry       string  `json:"industry,omitempty"`
-	Tier           string  `json:"tier,omitempty"`
-	IsIronTriangle bool    `json:"isIronTriangle,omitempty"`
-	Year           int     `json:"year"`
-	AnnualTarget   float64 `json:"annualTarget"`
-	OutputAmount   float64 `json:"outputAmount"`
-	AchievePct     float64 `json:"achievePct"`
+	CustomerID       string   `json:"customerId"`
+	CustomerName     string   `json:"customerName"`
+	OwnerID          string   `json:"ownerId"`
+	OwnerName        string   `json:"ownerName,omitempty"`
+	Industry         string   `json:"industry,omitempty"`
+	Tier             string   `json:"tier,omitempty"`
+	IsIronTriangle   bool     `json:"isIronTriangle,omitempty"`
+	Year             int      `json:"year"`
+	QuarterTargetWan *float64 `json:"quarterTargetWan,omitempty"`
+	AnnualTarget     float64  `json:"annualTarget"`
+	OutputAmount     float64  `json:"outputAmount"`
+	AchievePct       float64  `json:"achievePct"`
 }
 
 type metric struct {
-	Code    string `json:"code"`
-	Name    string `json:"name"`
-	Unit    string `json:"unit"`
-	Builtin bool   `json:"builtin"`
+	Category            string   `json:"category"`
+	DefaultWeight       *int     `json:"defaultWeight,omitempty"`
+	DefaultBaseline     *float64 `json:"defaultBaseline,omitempty"`
+	DefaultTarget       *float64 `json:"defaultTarget,omitempty"`
+	DefaultCapped       *bool    `json:"defaultCapped,omitempty"`
+	BehaviorSourceLabel string   `json:"behaviorSourceLabel"`
+	BehaviorSourceTable string   `json:"behaviorSourceTable"`
+	Description         string   `json:"desc"`
+	Code                string   `json:"code"`
+	Name                string   `json:"name"`
+	Unit                string   `json:"unit"`
+	Builtin             bool     `json:"builtin"`
 }
 
 type item struct {
-	TemplateID string  `json:"-"`
-	MetricCode string  `json:"metricCode"`
-	Weight     int     `json:"weight"`
-	Target     float64 `json:"target"`
-	Capped     bool    `json:"capped"`
+	Baseline   *float64 `json:"baseline,omitempty"`
+	TemplateID string   `json:"-"`
+	MetricCode string   `json:"metricCode"`
+	Weight     int      `json:"weight"`
+	Target     float64  `json:"target"`
+	Capped     bool     `json:"capped"`
 }
 
 type template struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	TargetRole string `json:"targetRole"`
-	Cycle      string `json:"cycle"`
-	CreatedBy  string `json:"createdBy"`
-	Items      []item `json:"items" gorm:"-"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	TargetRole string    `json:"targetRole"`
+	Cycle      string    `json:"cycle"`
+	CreatedBy  string    `json:"createdBy"`
+	Items      []item    `json:"items" gorm:"-"`
 }
 
 func validItems(items []item) bool {
 	sum := 0
 	seen := map[string]bool{}
 	for _, i := range items {
-		if i.Weight <= 0 || i.Weight > 100 || i.Target <= 0 || i.MetricCode == "" || seen[i.MetricCode] {
+		if (i.Baseline != nil && *i.Baseline < 0) || i.Weight <= 0 || i.Weight > 100 || i.Target <= 0 || i.MetricCode == "" || seen[i.MetricCode] {
 			return false
 		}
 		seen[i.MetricCode] = true

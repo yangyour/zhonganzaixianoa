@@ -22,9 +22,13 @@ const kaJoin = `crm_customers c ON c.owner_id=e.uid
  LEFT JOIN tgt_ka_client_targets t ON t.customer_id=c.id AND t.year=extract(year FROM e.first_day)
  CROSS JOIN LATERAL (SELECT CASE WHEN extract(year FROM e.first_day)=extract(year FROM current_date)
  THEN c.annual_target ELSE t.annual_target END AS goal) g
- LEFT JOIN com_sales_contracts s ON s.customer_id=c.id AND (s.sealed OR s.status IN ('已签约','已生效','履约中','已完成'))
+ LEFT JOIN com_sales_contracts s ON s.customer_id=c.id AND s.owner_id=e.uid AND (s.sealed OR s.status IN ('已签约','已生效','履约中','已完成'))
  AND coalesce(s.sealed_at,s.created_at)>=e.lo AND coalesce(s.sealed_at,s.created_at)<e.hi
  WHERE g.goal>0`
+
+var customSources = map[string]string{
+	"dailyReports": "dailyReportCount", "projects": "KPI_NEW_PROJECTS", "salesContracts": "KPI_CONTRACT_SIGNED", "serviceManage": "KPI_TICKET_CLOSED", "projectDelivery": "KPI_PMP_ONTIME", "renewProject": "KPI_RENEWAL_RATE", "genericData": "KPI_TRAINING_SESSIONS",
+}
 
 var sources = []source{
 	{"KPI_CONTRACT_SIGNED", "commerce.salesContract", "com_sales_contracts", "com_sales_contracts", contractFields, contractJoin},
@@ -34,11 +38,12 @@ var sources = []source{
  AND t.year=extract(year FROM coalesce(c.sealed_at,c.created_at) AT TIME ZONE 'Asia/Shanghai')),
  c.brand IN ('华为','深信服','IP-guard','IPG'))`},
 	{"KPI_RECEIPT_VERIFIED", "commerce.finance", "fin_receipt_verifications com_sales_contracts", "fin_receipt_verifications",
-		`v.id,c.contract_no,v.created_at::date,v.amount,0`,
+		`v.id,c.contract_no,v.created_at::date,v.amount/10000,0`,
 		`com_sales_contracts c ON c.owner_id=e.uid JOIN fin_receipt_verifications v ON v.contract_id=c.id AND v.created_at>=e.lo AND v.created_at<e.hi`},
 	{"KPI_NET_MARGIN", "sales.priceApproval", "sal_price_approvals", "sal_price_approvals",
 		`a.id,a.approval_no,a.created_at::date,a.net_margin,0`,
 		`sal_price_approvals a ON a.owner_id=e.uid AND a.status='approved' AND a.created_at>=e.lo AND a.created_at<e.hi`},
+	{"dailyReportCount", "synergy.dailyReport", "syn_daily_reports", "syn_daily_reports", `r.id,r.plan_content,r.report_date,1,0`, reportJoin},
 	{"KPI_ONSITE_VISITS", "synergy.dailyReport", "syn_daily_reports", "syn_daily_reports",
 		`r.id,r.plan_content,r.report_date,1,0`, reportJoin + ` AND r.work_mode='现场上门'`},
 	{"KPI_PROJECT_FOLLOWS", "sales.projects", "sal_project_follow_logs", "sal_project_follow_logs",
@@ -54,6 +59,9 @@ var sources = []source{
 		`p.id,p.name,p.created_at::date,100*coalesce(k.checked,false)::int,1`,
 		`sal_projects p ON p.pre_sales_owner_id=e.uid AND p.created_at>=e.lo AND p.created_at<e.hi
  LEFT JOIN sal_project_checkpoints k ON k.project_id=p.id AND k.stage_code='2-1' AND k.checkpoint_key='s2-keyman' AND k.checked_at<e.hi`},
+	{"KPI_PRESALES_WIN_AMT", "sales.projects", "sal_projects", "sal_projects",
+		`p.id,p.project_no,p.stage_entered_at::date,p.expected_amount/10000,0`,
+		`sal_projects p ON p.pre_sales_owner_id=e.uid AND p.stage='4-1' AND p.stage_entered_at>=e.lo AND p.stage_entered_at<e.hi`},
 	{"KPI_PROPOSAL_ARCHIVED", "sales.projects", "sal_project_attachments", "sal_project_attachments",
 		`a.id,a.file_name,a.uploaded_at::date,1,0`,
 		`sal_project_attachments a ON a.uploaded_by=e.uid AND a.uploaded_at>=e.lo AND a.uploaded_at<e.hi
@@ -112,6 +120,27 @@ func (m module) collect(db *gorm.DB, rows []evaluation, detail bool) error {
 		wanted[row.MetricCode] = true
 		row.EvidenceRecords = []evidence{}
 	}
+	// 自定义指标仅使用预先定义的取数规则，不能将配置中的表名拼入 SQL。
+	var custom []metric
+	codes := make([]string, 0, len(wanted))
+	for code := range wanted {
+		codes = append(codes, code)
+	}
+	if err := db.Table("kpi_metric_definitions").Where("NOT builtin AND code IN ?", codes).Find(&custom).Error; err != nil {
+		return err
+	}
+	for _, def := range custom {
+		code := customSources[def.BehaviorSourceTable]
+		if code == "" {
+			continue
+		}
+		for i := range inputs {
+			if inputs[i].Code == def.Code {
+				inputs[i].Code = code
+			}
+		}
+		wanted[code] = true
+	}
 	flags := map[string]bool{}
 	enabled := func(k string) bool {
 		if v, ok := flags[k]; ok {
@@ -122,6 +151,7 @@ func (m module) collect(db *gorm.DB, rows []evaluation, detail bool) error {
 	}
 	var parts []string
 	allowed := map[string]bool{}
+	active := map[string]bool{}
 	for _, s := range sources {
 		if !wanted[s.code] || !enabled(s.feature) {
 			continue
@@ -137,9 +167,16 @@ func (m module) collect(db *gorm.DB, rows []evaluation, detail bool) error {
 			continue
 		}
 		allowed[s.table] = true
+		active[s.code] = true
 		parts = append(parts, fmt.Sprintf("SELECT e.id,'%s',%s FROM (SELECT * FROM periods WHERE code='%s') e JOIN %s", s.table, s.fields, s.code, s.join))
 	}
 	// 快照保留派发当时的取数。关闭的业务不能通过历史原单穿透访问。
+	for i, input := range inputs {
+		if !active[input.Code] {
+			rows[i].SystemActualValue = 0
+			rows[i].Snapshot = "[]"
+		}
+	}
 	if detail {
 		for i := range rows {
 			if rows[i].Snapshot == "" {
@@ -190,7 +227,12 @@ func (m module) collect(db *gorm.DB, rows []evaluation, detail bool) error {
 	for _, v := range result {
 		r := byID[v.ID]
 		r.ActualValue = v.Actual
-		rate := math.Max(0, divide(v.Actual, r.Target))
+		actual := v.Actual
+		// 合同原始单据和历史快照保留元，销售模板按万元设定目标。
+		if r.MetricCode == "KPI_CONTRACT_SIGNED" || r.MetricCode == "KPI_STRATEGIC_SIGNED" {
+			actual /= 10000
+		}
+		rate := math.Max(0, divide(actual, r.Target))
 		if r.Capped {
 			rate = math.Min(1, rate)
 		}

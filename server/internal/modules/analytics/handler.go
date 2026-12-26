@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -91,6 +92,8 @@ func fail(c *gin.Context, err error) {
 		response.BadRequest(c, "请检查指标、权重和考核人员")
 	case errors.As(err, &pg) && pg.Code == "23505":
 		response.BadRequest(c, "记录已存在")
+	case errors.As(err, &pg) && pg.Code == "23503" && (c.Request.Method == "DELETE" || pg.TableName == "kpi_evaluations"):
+		response.Fail(c, 409, 40901, "已被使用，无法删除或替换")
 	case errors.As(err, &pg) && (pg.Code == "23503" || pg.Code == "23514" || pg.Code == "22003"):
 		response.BadRequest(c, "请检查关联记录和数值范围")
 	default:
@@ -152,16 +155,20 @@ func (m module) putSales(c *gin.Context) {
 		return
 	}
 	err := m.db(c).Transaction(func(tx *gorm.DB) error {
-		var owner struct{ ID, Name, DeptName string }
 		q := m.people(tx, shared.CurrentUser(c))
 		if t.OwnerID != "" {
 			q = q.Where("u.id=?", t.OwnerID)
 		} else {
 			q = q.Where("u.name=?", strings.TrimSpace(t.Owner))
 		}
-		if err := q.Take(&owner).Error; err != nil {
+		var owners []struct{ ID, Name, DeptName string }
+		if err := q.Limit(2).Find(&owners).Error; err != nil {
 			return err
 		}
+		if len(owners) != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		owner := owners[0]
 		t.OwnerID, t.Owner, t.Dept = owner.ID, owner.Name, owner.DeptName
 		if err := tx.Raw(`INSERT INTO tgt_sales_targets(id,year,owner_id,product_target_wan,renew_target_wan,strategic_target_wan)
    VALUES(?,?,?,?,?,?) ON CONFLICT(year,owner_id) DO UPDATE SET product_target_wan=excluded.product_target_wan,
@@ -203,18 +210,29 @@ func (m module) kaClients(c *gin.Context) {
 	if m.enabled(c.Request.Context(), "commerce.salesContract") {
 		output = `SELECT customer_id,output_amount FROM v_ka_customer_annual_output WHERE year=(SELECT yr FROM cfg)`
 	}
-	sql := `WITH cfg AS (SELECT ?::int yr,?::int current_year),o AS (` + output + `),
+	if !shared.CurrentUser(c).IsAdmin && m.enabled(c.Request.Context(), "commerce.salesContract") {
+		output = `SELECT customer_id,sum(total_amount) output_amount FROM com_sales_contracts,cfg
+ WHERE owner_id IN (SELECT id FROM people) AND ` + signed + ` AND extract(year FROM coalesce(sealed_at,created_at) AT TIME ZONE 'Asia/Shanghai')=yr GROUP BY customer_id`
+	}
+	sql := `WITH people AS (?),cfg AS (SELECT ?::int yr,?::int current_year),o AS (` + output + `),
  clients AS (SELECT c.id customer_id,c.name customer_name,c.owner_id,
  coalesce(nullif(c.owner_name,''),u.name) owner_name,coalesce(c.industry,'') industry,
  coalesce(c.tier,'') tier,coalesce(c.is_iron_triangle,false) is_iron_triangle,yr AS year,
  CASE WHEN yr=current_year THEN c.annual_target ELSE t.annual_target END annual_target,
- coalesce(o.output_amount,0) output_amount
- FROM cfg CROSS JOIN crm_customers c JOIN (?) u ON u.id=c.owner_id
+ t.quarter_target_wan,coalesce(o.output_amount,0) output_amount
+ FROM cfg CROSS JOIN crm_customers c JOIN people u ON u.id=c.owner_id
  LEFT JOIN tgt_ka_client_targets t ON t.customer_id=c.id AND t.year=yr
  LEFT JOIN o ON o.customer_id=c.id WHERE t.customer_id IS NOT NULL OR (yr=current_year AND c.annual_target>0))
- SELECT *,coalesce(round(100*output_amount/nullif(annual_target,0),2),0) achieve_pct FROM clients ORDER BY customer_id`
+ SELECT *,coalesce(round(100*output_amount/nullif(annual_target,0),2),0) achieve_pct FROM clients
+ WHERE (?='' OR tier=?) AND (NOT ? OR is_iron_triangle)
+ AND concat_ws(' ',customer_name,industry,owner_name) ILIKE ? ORDER BY customer_id`
+	tier := strings.TrimSpace(c.Query("tier"))
+	if tier == "全部" {
+		tier = ""
+	}
+	kw := "%" + strings.TrimSpace(c.Query("keyword")) + "%"
 	rows := []kaClient{}
-	if err := db.Raw(sql, p.Year, defaultYear(0), m.people(db, shared.CurrentUser(c))).Scan(&rows).Error; err != nil {
+	if err := db.Raw(sql, m.people(db, shared.CurrentUser(c)), p.Year, defaultYear(0), tier, tier, c.Query("onlyIron") == "true", kw).Scan(&rows).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -223,13 +241,18 @@ func (m module) kaClients(c *gin.Context) {
 
 func (m module) putKA(c *gin.Context) {
 	var in struct {
-		CustomerID      string   `json:"customerId"`
-		Year            int      `json:"year"`
-		AnnualTarget    *float64 `json:"annualTarget"`
-		AnnualTargetWan *float64 `json:"annualTargetWan"`
+		CustomerID       string   `json:"customerId"`
+		Year             int      `json:"year"`
+		AnnualTarget     *float64 `json:"annualTarget"`
+		AnnualTargetWan  *float64 `json:"annualTargetWan"`
+		QuarterTargetWan *float64 `json:"quarterTargetWan"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		response.BadRequest(c, "请填写客户和年度目标")
+		return
+	}
+	if id := c.Param("id"); id != "" && in.CustomerID != "" && id != in.CustomerID {
+		response.BadRequest(c, "客户编号不一致")
 		return
 	}
 	if strings.TrimSpace(in.CustomerID) == "" {
@@ -239,7 +262,7 @@ func (m module) putKA(c *gin.Context) {
 		v := roundWan(*in.AnnualTargetWan * 10000)
 		in.AnnualTarget = &v
 	}
-	if in.CustomerID == "" || in.AnnualTarget == nil || *in.AnnualTarget < 0 {
+	if in.CustomerID == "" || in.AnnualTarget == nil || *in.AnnualTarget < 0 || (in.QuarterTargetWan != nil && *in.QuarterTargetWan < 0) {
 		response.BadRequest(c, "请填写客户和年度目标")
 		return
 	}
@@ -249,11 +272,11 @@ func (m module) putKA(c *gin.Context) {
 		if err := tx.Table("crm_customers").Select("id").Where("id=? AND owner_id IN (?)", in.CustomerID, m.people(tx, shared.CurrentUser(c)).Select("u.id")).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&id).Error; err != nil {
 			return err
 		}
-		sql := "INSERT INTO tgt_ka_client_targets(year,customer_id,annual_target) VALUES(?,?,?)"
+		sql := "INSERT INTO tgt_ka_client_targets(year,customer_id,annual_target,quarter_target_wan) VALUES(?,?,?,?)"
 		if c.Request.Method == "PUT" {
-			sql += " ON CONFLICT(year,customer_id) DO UPDATE SET annual_target=excluded.annual_target"
+			sql += " ON CONFLICT(year,customer_id) DO UPDATE SET annual_target=excluded.annual_target, quarter_target_wan=coalesce(excluded.quarter_target_wan,tgt_ka_client_targets.quarter_target_wan)"
 		}
-		if err := tx.Exec(sql, in.Year, id, *in.AnnualTarget).Error; err != nil {
+		if err := tx.Exec(sql, in.Year, id, *in.AnnualTarget, in.QuarterTargetWan).Error; err != nil {
 			return err
 		}
 		if in.Year == defaultYear(0) {
@@ -265,12 +288,45 @@ func (m module) putKA(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	if m.deps.Redis != nil && m.deps.Cfg != nil {
+		m.deps.Redis.Incr(c.Request.Context(), m.deps.RedisKey("bi_cache:revision"))
+	}
 	response.OK(c, in)
 }
 
 func (m module) metrics(c *gin.Context) {
 	q := m.db(c).Table("kpi_metric_definitions")
+	code := strings.TrimSpace(c.Param("code"))
+	if code != "" {
+		q = q.Where("code=?", canonicalMetricCode(code))
+		if c.Request.Method == http.MethodGet {
+			var def metric
+			if err := q.Take(&def).Error; err != nil {
+				fail(c, err)
+				return
+			}
+			response.OK(c, def)
+			return
+		}
+		q = q.Where("NOT builtin")
+		if c.Request.Method == http.MethodDelete {
+			res := q.Delete(&metric{})
+			if res.Error != nil {
+				fail(c, res.Error)
+				return
+			}
+			if res.RowsAffected == 0 {
+				response.NotFound(c, "未找到可删除的自定义指标")
+				return
+			}
+			response.OK(c, gin.H{"code": code})
+			return
+		}
+	}
 	if c.Request.Method == "GET" {
+		if cat := strings.TrimSpace(c.Query("category")); cat != "" && cat != "全部" {
+			q = q.Where("category=?", cat)
+		}
 		list := []metric{}
 		if err := q.Order("code").Find(&list).Error; err != nil {
 			fail(c, err)
@@ -280,27 +336,87 @@ func (m module) metrics(c *gin.Context) {
 		return
 	}
 	var def metric
-	if c.ShouldBindJSON(&def) != nil || strings.TrimSpace(def.Name) == "" || strings.TrimSpace(def.Code) == "" {
+	if c.ShouldBindJSON(&def) != nil {
+		response.BadRequest(c, "请检查指标信息")
+		return
+	}
+	def.Code, def.Name, def.Unit = strings.TrimSpace(def.Code), strings.TrimSpace(def.Name), strings.TrimSpace(def.Unit)
+	if code != "" && def.Code == "" {
+		def.Code = code
+	}
+	if def.Name == "" || def.Code == "" || (code != "" && code != def.Code) || canonicalMetricCode(def.Code) != def.Code {
 		response.BadRequest(c, "请填写指标编码和名称")
 		return
 	}
 	def.Builtin = false
-	if err := q.Create(&def).Error; err != nil {
-		fail(c, err)
+	if def.Unit == "" {
+		def.Unit = "次"
+	}
+	if def.BehaviorSourceTable == "" {
+		def.BehaviorSourceTable = "dailyReports"
+	}
+	if _, ok := customSources[def.BehaviorSourceTable]; !ok {
+		response.BadRequest(c, "不支持该取数来源")
+		return
+	}
+	if def.Category == "" {
+		def.Category = "过程行为类"
+	}
+	var res *gorm.DB
+	if code == "" {
+		res = q.Create(&def)
+	} else {
+		res = q.Select("*").Omit("code", "builtin").Updates(&def)
+	}
+	if res.Error != nil {
+		fail(c, res.Error)
+		return
+	}
+	if res.RowsAffected == 0 {
+		response.NotFound(c, "未找到可编辑的自定义指标")
 		return
 	}
 	response.OK(c, def)
 }
 
+func (m module) deleteTemplate(c *gin.Context) {
+	id := c.Param("id")
+	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("DELETE FROM kpi_template_items WHERE template_id=?", id).Error; err != nil {
+			return err
+		}
+		res := tx.Exec("DELETE FROM kpi_templates WHERE id=?", id)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, gin.H{"id": id})
+}
+
 func (m module) templates(c *gin.Context) {
+	id := strings.TrimSpace(c.Param("id"))
 	if c.Request.Method == "GET" {
 		list := []template{}
 		var items []item
-		if err := m.db(c).Table("kpi_templates").Order("created_at,id").Find(&list).Error; err != nil {
+		templates := m.db(c).Table("kpi_templates")
+		details := m.db(c).Table("kpi_template_items")
+		if id != "" {
+			templates = templates.Where("id=?", id)
+			details = details.Where("template_id=?", id)
+		}
+		if err := templates.Order("created_at,id").Find(&list).Error; err != nil {
 			fail(c, err)
 			return
 		}
-		if err := m.db(c).Table("kpi_template_items").Order("metric_code").Find(&items).Error; err != nil {
+		if err := details.Order("metric_code").Find(&items).Error; err != nil {
 			fail(c, err)
 			return
 		}
@@ -310,6 +426,14 @@ func (m module) templates(c *gin.Context) {
 		}
 		for i := range list {
 			list[i].Items = byTemplate[list[i].ID]
+		}
+		if id != "" {
+			if len(list) == 0 {
+				fail(c, gorm.ErrRecordNotFound)
+				return
+			}
+			response.OK(c, list[0])
+			return
 		}
 		response.OK(c, list)
 		return
@@ -326,6 +450,14 @@ func (m module) templates(c *gin.Context) {
 		response.BadRequest(c, "请检查模板名称、目标值和指标，权重合计须为 100%")
 		return
 	}
+	if id != "" {
+		if t.ID != "" && t.ID != id {
+			response.BadRequest(c, "模板编号不一致")
+			return
+		}
+		t.ID = id
+	}
+	t.UpdatedAt = time.Now()
 	isUpdate := c.Request.Method == "PUT" && strings.TrimSpace(t.ID) != ""
 	if !isUpdate {
 		t.ID = uuid.NewString()
@@ -336,15 +468,21 @@ func (m module) templates(c *gin.Context) {
 	}
 	err := m.db(c).Transaction(func(tx *gorm.DB) error {
 		if isUpdate {
-			var existing int64
-			if err := tx.Table("kpi_templates").Where("id=?", t.ID).Count(&existing).Error; err != nil {
-				return err
+			var existing template
+			res := tx.Table("kpi_templates").Where("id=?", t.ID).Clauses(clause.Locking{Strength: "UPDATE"}).Limit(1).Find(&existing)
+			if res.Error != nil {
+				return res.Error
 			}
-			if existing > 0 {
+			if res.RowsAffected == 0 && id != "" {
+				return gorm.ErrRecordNotFound
+			}
+			if res.RowsAffected > 0 {
+				t.CreatedBy = existing.CreatedBy
 				if err := tx.Table("kpi_templates").Where("id=?", t.ID).Updates(map[string]any{
 					"name":        t.Name,
 					"target_role": t.TargetRole,
 					"cycle":       t.Cycle,
+					"updated_at":  t.UpdatedAt,
 				}).Error; err != nil {
 					return err
 				}
@@ -368,15 +506,69 @@ func (m module) templates(c *gin.Context) {
 
 var errInvalid = errors.New("invalid assignment")
 
+// 只接受有明确年份的派发周期，避免无效标签落入当年全年。
+func labeledPeriod(label string) (string, string, error) {
+	fields := strings.Fields(strings.ToUpper(label))
+	if len(fields) < 1 || len(fields) > 2 {
+		return "", "", errInvalid
+	}
+	if d, err := time.Parse("2006-01", fields[0]); err == nil && len(fields) == 1 && d.Year() >= 1900 {
+		return d.Format(time.DateOnly), d.AddDate(0, 1, -1).Format(time.DateOnly), nil
+	}
+	year, err := strconv.Atoi(fields[0])
+	if err != nil || year < 1900 || year > 9999 || len(fields[0]) != 4 {
+		return "", "", errInvalid
+	}
+	if len(fields) == 2 && fields[1] != "Q1" && fields[1] != "Q2" && fields[1] != "Q3" && fields[1] != "Q4" {
+		return "", "", errInvalid
+	}
+	start, end := resolveEvidencePeriod("", "", label)
+	return start, end, nil
+}
+
+// 姓名须在操作者可见范围内唯一匹配。拒绝整批中缺失、重复或同名的人员。
+func (m module) namedUsers(tx *gorm.DB, u *shared.AuthUser, names []string) (map[string]string, error) {
+	var users []struct{ ID, Name string }
+	if err := m.people(tx, u).Where("u.name IN ?", names).Find(&users).Error; err != nil {
+		return nil, err
+	}
+	byName := map[string]string{}
+	for _, user := range users {
+		if byName[user.Name] != "" {
+			return nil, errInvalid
+		}
+		byName[user.Name] = user.ID
+	}
+	if len(byName) != len(names) {
+		return nil, errInvalid
+	}
+	for _, name := range names {
+		if byName[name] == "" {
+			return nil, errInvalid
+		}
+	}
+	return byName, nil
+}
+
 func (m module) dispatch(c *gin.Context) {
 	var in struct {
-		UserIDs []string `json:"userIds"`
-		Start   string   `json:"periodStart"`
-		End     string   `json:"periodEnd"`
+		EmpNames []string `json:"empNames"`
+		Period   string   `json:"period"`
+		UserIDs  []string `json:"userIds"`
+		Start    string   `json:"periodStart"`
+		End      string   `json:"periodEnd"`
 	}
-	if c.ShouldBindJSON(&in) != nil || len(in.UserIDs) == 0 {
+	if c.ShouldBindJSON(&in) != nil || len(in.UserIDs)+len(in.EmpNames) == 0 || (len(in.UserIDs) > 0 && len(in.EmpNames) > 0) {
 		response.BadRequest(c, "请选择考核人员")
 		return
+	}
+	if in.Start == "" && in.End == "" {
+		var err error
+		in.Start, in.End, err = labeledPeriod(in.Period)
+		if err != nil {
+			response.BadRequest(c, "考核周期无效")
+			return
+		}
 	}
 	start, e1 := time.Parse(time.DateOnly, in.Start)
 	end, e2 := time.Parse(time.DateOnly, in.End)
@@ -385,7 +577,23 @@ func (m module) dispatch(c *gin.Context) {
 		return
 	}
 	var rows []evaluation
+	var tpl template
+	names := map[string]string{}
 	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Table("kpi_templates").Where("id=?", c.Param("id")).Clauses(clause.Locking{Strength: "SHARE"}).Take(&tpl).Error; err != nil {
+			return err
+		}
+		if len(in.EmpNames) > 0 {
+			ids, err := m.namedUsers(tx, shared.CurrentUser(c), in.EmpNames)
+			if err != nil {
+				return err
+			}
+			for _, name := range in.EmpNames {
+				uid := ids[name]
+				in.UserIDs = append(in.UserIDs, uid)
+				names[uid] = name
+			}
+		}
 		var items []item
 		if err := tx.Table("kpi_template_items").Where("template_id=?", c.Param("id")).Find(&items).Error; err != nil {
 			return err
@@ -425,6 +633,22 @@ func (m module) dispatch(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	if len(in.EmpNames) > 0 {
+		records := []gin.H{}
+		for _, id := range in.UserIDs {
+			var score float64
+			var evalID string
+			for _, row := range rows {
+				if row.UserID == id {
+					score += row.Score
+					evalID = row.ID
+				}
+			}
+			records = append(records, gin.H{"id": evalID, "empName": names[id], "templateId": tpl.ID, "templateName": tpl.Name, "cycle": tpl.Cycle, "period": in.Period, "status": "考核中", "autoScore": roundOneDecimal(score), "dispatchedAt": time.Now()})
+		}
+		response.OK(c, records)
+		return
+	}
 	response.OK(c, rows)
 }
 
@@ -442,6 +666,14 @@ func (m module) evaluations(c *gin.Context) {
 	q := m.scopedEvaluations(c).
 		Joins("JOIN sys_users u ON u.id=kpi_evaluations.user_id").
 		Joins("JOIN kpi_template_items i USING(template_id,metric_code)")
+	user := shared.CurrentUser(c)
+	if !user.IsAdmin && (m.deps.Perm == nil || !m.deps.Perm.HasAction(c.Request.Context(), user, "field", "unmaskAmount")) {
+		if canonicalMetricCode(c.Query("metricCode")) == "KPI_NET_MARGIN" {
+			response.Forbidden(c, "无权查看毛利明细")
+			return
+		}
+		q = q.Where("kpi_evaluations.metric_code<>?", "KPI_NET_MARGIN")
+	}
 	if idParam != "" {
 		q = q.Where("kpi_evaluations.id=?", idParam)
 		fields += ",evidence_records::text evidence_records"
@@ -457,8 +689,16 @@ func (m module) evaluations(c *gin.Context) {
 	if id := c.Query("templateId"); id != "" {
 		q = q.Where("kpi_evaluations.template_id=?", id)
 	}
-	if code := strings.TrimSpace(c.Query("metricCode")); code != "" && !isEvidenceRoute {
+	if code := strings.TrimSpace(c.Query("metricCode")); code != "" {
 		q = q.Where("kpi_evaluations.metric_code IN ?", []string{code, canonicalMetricCode(code)})
+	}
+	if period := strings.TrimSpace(c.Query("period")); period != "" {
+		start, end, err := labeledPeriod(period)
+		if err != nil {
+			response.BadRequest(c, "考核周期无效")
+			return
+		}
+		q = q.Where("period_start=? AND period_end=?", start, end)
 	}
 	if start := c.Query("periodStart"); start != "" {
 		q = q.Where("period_start::text=?", start)
@@ -481,7 +721,11 @@ func (m module) evaluations(c *gin.Context) {
 		}
 		db := m.db(c)
 		// 严禁借用查询参数绕过已存在评估记录的组织权限隔离。
-		if idParam != "" {
+		if idParam != "" && idParam != "live" {
+			fail(c, gorm.ErrRecordNotFound)
+			return
+		}
+		if idParam == "live" {
 			var exists int64
 			if err := db.Table("kpi_evaluations").Where("id=?", idParam).Count(&exists).Error; err != nil {
 				fail(c, err)
@@ -492,7 +736,6 @@ func (m module) evaluations(c *gin.Context) {
 				return
 			}
 		}
-		var targetUser struct{ ID, Name string }
 		uq := m.people(db, shared.CurrentUser(c))
 		if uid := strings.TrimSpace(c.Query("userId")); uid != "" {
 			uq = uq.Where("u.id=?", uid)
@@ -501,11 +744,33 @@ func (m module) evaluations(c *gin.Context) {
 		} else {
 			uq = uq.Where("u.id=?", shared.CurrentUser(c).ID)
 		}
-		if err := uq.Take(&targetUser).Error; err != nil {
+		var matches []struct{ ID, Name string }
+		if err := uq.Limit(2).Find(&matches).Error; err != nil {
 			fail(c, err)
 			return
 		}
+		if len(matches) != 1 {
+			fail(c, gorm.ErrRecordNotFound)
+			return
+		}
+		targetUser := matches[0]
+		var definition metric
+		if err := db.Table("kpi_metric_definitions").Where("code=?", canonicalMetricCode(rawCode)).Take(&definition).Error; err != nil {
+			fail(c, err)
+			return
+		}
+		if c.Query("periodStart") != "" || c.Query("periodEnd") != "" {
+			start, err1 := time.Parse(time.DateOnly, c.Query("periodStart"))
+			end, err2 := time.Parse(time.DateOnly, c.Query("periodEnd"))
+			if err1 != nil || err2 != nil || start.After(end) {
+				response.BadRequest(c, "考核周期无效")
+				return
+			}
+		}
 		start, end := resolveEvidencePeriod(c.Query("periodStart"), c.Query("periodEnd"), c.Query("period"))
+		if c.Query("period") != "" && c.Query("periodStart") == "" && c.Query("periodEnd") == "" {
+			start, end, _ = labeledPeriod(c.Query("period"))
+		}
 		evalID := idParam
 		if evalID == "" {
 			evalID = "live"
@@ -556,6 +821,10 @@ func (m module) evaluations(c *gin.Context) {
 }
 
 type calibration struct {
+	EmpName     string   `json:"empName"`
+	TemplateID  string   `json:"templateId"`
+	Period      string   `json:"period"`
+	AutoScore   float64  `json:"autoScore"`
 	Score       *float64 `json:"calibrated_score"`
 	ScoreCamel  *float64 `json:"calibratedScore"`
 	Reason      string   `json:"calibration_reason"`
@@ -583,7 +852,26 @@ func (m module) calibrate(c *gin.Context) {
 	id := c.Param("id")
 	u := shared.CurrentUser(c)
 	changes := map[string]any{"calibrated_score": *score, "calibration_reason": reason}
-	res := m.scopedEvaluations(c).Where("id=? AND user_id<>?", id, u.ID).Updates(changes)
+	q := m.scopedEvaluations(c).Where("user_id<>?", u.ID)
+	auditTarget := id
+	// 前端历史派发记录使用本地 kd-/eval- 编号。仅用已校验的员工、模板、周期精确定位。
+	if strings.HasPrefix(id, "kd-") || strings.HasPrefix(id, "eval-") {
+		start, end, err := labeledPeriod(in.Period)
+		if err != nil || in.EmpName == "" || in.TemplateID == "" {
+			fail(c, errInvalid)
+			return
+		}
+		ids, err := m.namedUsers(m.db(c), u, []string{in.EmpName})
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		q = q.Where("user_id=? AND template_id=? AND period_start=? AND period_end=?", ids[in.EmpName], in.TemplateID, start, end)
+		auditTarget = strings.Join([]string{ids[in.EmpName], in.TemplateID, start, end}, "/")
+	} else {
+		q = q.Where("id=?", id)
+	}
+	res := q.Updates(changes)
 	if res.Error != nil {
 		fail(c, res.Error)
 		return
@@ -593,7 +881,7 @@ func (m module) calibrate(c *gin.Context) {
 		return
 	}
 	if m.deps.Audit != nil {
-		m.deps.Audit.Record(c.Request.Context(), u, "kpi", "calibrate", id, changes, c.ClientIP())
+		m.deps.Audit.Record(c.Request.Context(), u, "kpi", "calibrate", auditTarget, changes, c.ClientIP())
 	}
-	response.OK(c, changes)
+	response.OK(c, gin.H{"id": uuid.NewString(), "evaluationId": id, "empName": in.EmpName, "templateId": in.TemplateID, "period": in.Period, "autoScore": in.AutoScore, "calibratedScore": *score, "delta": roundOneDecimal(*score - in.AutoScore), "note": reason, "calibratorName": u.Name, "calibratedAt": time.Now(), "calibrated_score": *score, "calibration_reason": reason})
 }

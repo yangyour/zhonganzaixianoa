@@ -487,6 +487,17 @@ func summarizeCustomerOp(rows []customerOpRawRow) customerOpSummary {
 	}
 }
 
+// 续费确认创建的合同使用 XSHT-XF 前缀。存量单据沿用续费、续约标题。
+func contractFilter(kind string) string {
+	const renewal = `(contract_no LIKE 'XSHT-XF-%' OR title LIKE '%续费%' OR title LIKE '%续约%')`
+	switch kind {
+	case "续费":
+		return " AND " + renewal
+	case "新购":
+		return " AND NOT " + renewal
+	}
+	return ""
+}
 func (m module) queryCustomerOp(c *gin.Context, b report) (*customerOpSummary, error) {
 	if !b.Available["crm_customers"] {
 		return nil, nil
@@ -497,15 +508,15 @@ func (m module) queryCustomerOp(c *gin.Context, b report) (*customerOpSummary, e
    sum(total_amount)/10000 contract_wan,
    coalesce(sum(total_amount) FILTER (WHERE contract_no LIKE 'XSHT-XF-%' OR title LIKE '%续%'),0)/10000 renew_wan
    FROM com_sales_contracts,cfg
-   WHERE ` + signed + ` AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi
+   WHERE ` + signed + contractFilter(c.Query("contractType")) + ` AND owner_id IN (SELECT id FROM people) AND (filter_brand='' OR brand=filter_brand) AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi
    GROUP BY customer_id`
 	}
 	projects := `SELECT ''::text customer_id,0::int project_count WHERE false`
 	if b.Projects {
 		projects = `SELECT customer_id,count(*)::int project_count FROM sal_projects
-   WHERE stage_active AND stage NOT IN ('4-1','lost') GROUP BY customer_id`
+   WHERE stage_active AND stage NOT IN ('4-1','lost') AND owner_id IN (SELECT id FROM people) GROUP BY customer_id`
 	}
-	sql := `WITH cfg AS (SELECT ?::timestamptz lo,?::timestamptz hi),
+	sql := `WITH people AS (?),cfg AS (SELECT ?::timestamptz lo,?::timestamptz hi,?::text filter_brand),
  s AS (` + contracts + `), p AS (` + projects + `)
  SELECT c.id,c.name,coalesce(c.industry,'') industry,coalesce(c.tier,'常规客户') tier,
  coalesce(nullif(c.owner_name,''),u.name) owner_name,coalesce(c.follow_status,'') follow_status,
@@ -514,11 +525,11 @@ func (m module) queryCustomerOp(c *gin.Context, b report) (*customerOpSummary, e
  coalesce(c.output_y1,0)/10000 output_y1_wan,
  (coalesce(c.output_y2,0)>0 OR coalesce(c.output_y3,0)>0) is_repeat,
  coalesce(p.project_count,0) project_count
- FROM crm_customers c JOIN (?) u ON u.id=c.owner_id
+ FROM crm_customers c JOIN people u ON u.id=c.owner_id
  LEFT JOIN s ON s.customer_id=c.id LEFT JOIN p ON p.customer_id=c.id
  ORDER BY c.id`
 	var rows []customerOpRawRow
-	if err := m.db(c).Raw(sql, b.Start, b.End, b.People).Scan(&rows).Error; err != nil {
+	if err := m.db(c).Raw(sql, b.People, b.Start, b.End, b.Brand).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	summary := summarizeCustomerOp(rows)
@@ -531,10 +542,21 @@ func (m module) matrix(c *gin.Context) {
 		return
 	}
 	mode := strings.TrimSpace(c.Query("mode"))
-	cacheName := "matrix"
-	if mode == "customerOp" {
-		cacheName = "matrix:customerOp"
+	switch mode {
+	case "", "salesTarget", "originalTarget", "strategicTarget", "customerOp", "productOp":
+	default:
+		response.BadRequest(c, "报表类型无效")
+		return
 	}
+	contractType := c.Query("contractType")
+	if contractType != "" && contractType != "全部" && contractType != "新购" && contractType != "续费" {
+		response.BadRequest(c, "合同类型无效")
+		return
+	}
+	if b.Brand == "全部品牌" {
+		b.Brand = ""
+	}
+	cacheName := "matrix:" + mode + ":" + contractType
 	key, hit := m.cached(c, b, cacheName)
 	if hit {
 		return
@@ -550,7 +572,21 @@ func (m module) matrix(c *gin.Context) {
 	contracts := `SELECT ''::text owner_id,''::text brand,0 amount WHERE false`
 	if b.Contracts {
 		contracts = `SELECT owner_id,coalesce(nullif(brand,''),'未分配') brand,sum(total_amount)/10000 amount
-   FROM com_sales_contracts,cfg WHERE ` + signed + ` AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi GROUP BY owner_id,2`
+   FROM com_sales_contracts,cfg WHERE ` + signed + ` AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi`
+	}
+	if mode == "strategicTarget" && b.Targets {
+		targets = `SELECT t.owner_id,l.brand,l.target_wan target FROM tgt_sales_targets t JOIN tgt_sales_product_lines l ON l.target_id=t.id,cfg WHERE t.year=yr AND l.is_strategic`
+	}
+	if b.Contracts {
+		filter := contractFilter(contractType)
+		if mode == "strategicTarget" {
+			if b.Targets {
+				filter += ` AND EXISTS(SELECT 1 FROM tgt_sales_targets st JOIN tgt_sales_product_lines sl ON sl.target_id=st.id WHERE st.year=yr AND st.owner_id=com_sales_contracts.owner_id AND sl.brand=com_sales_contracts.brand AND sl.is_strategic)`
+			} else {
+				filter += " AND false"
+			}
+		}
+		contracts += filter + " GROUP BY owner_id,2"
 	}
 	sql := `WITH cfg AS (SELECT ?::int yr,?::timestamptz lo,?::timestamptz hi),
  t AS (` + targets + `),s AS (` + contracts + `),
@@ -620,8 +656,12 @@ func (m module) command(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	finance := b.Contracts && m.enabled(ctx, "commerce.finance")
+	region := strings.TrimSpace(c.Query("region"))
+	if region == "全部大区" {
+		region = ""
+	}
 	channel := b.Period == "YEAR" && b.Year == defaultYear(0) && b.Available["chn_partners"] && m.enabled(ctx, "basics.channel")
-	key, hit := m.cached(c, b, fmt.Sprintf("screen:%t:%t:%t", b.Projects, finance, channel))
+	key, hit := m.cached(c, b, fmt.Sprintf("screen:%t:%t:%t:%q", b.Projects, finance, channel, region))
 	if hit {
 		return
 	}
@@ -633,7 +673,7 @@ func (m module) command(c *gin.Context) {
 		projects = `(SELECT count(*) FROM sal_projects x JOIN people p ON p.id=x.owner_id WHERE x.stage_active AND x.stage NOT IN ('4-1','lost'))`
 	}
 	if channel {
-		partners = `(SELECT sum(annual_output)/10000 FROM chn_partners x JOIN people p ON p.id=x.owner_id WHERE x.status='合作中')`
+		partners = `(SELECT sum(annual_output)/10000 FROM chn_partners x JOIN people p ON p.id=x.owner_id WHERE x.status='合作中' AND (region_filter='' OR x.region=region_filter))`
 	}
 	contracts := `SELECT 0 mon,0 amount,0 paid WHERE false`
 	if b.Contracts {
@@ -645,14 +685,14 @@ func (m module) command(c *gin.Context) {
   sum(total_amount)/10000 amount,` + paid + ` paid FROM com_sales_contracts c JOIN people p ON p.id=c.owner_id,cfg
   WHERE ` + signed + ` AND coalesce(sealed_at,c.created_at)>=lo AND coalesce(sealed_at,c.created_at)<hi GROUP BY 1`
 	}
-	sql := `WITH people AS (?),cfg AS (SELECT ?::int yr,?::numeric factor,?::timestamptz lo,?::timestamptz hi),
+	sql := `WITH people AS (?),cfg AS (SELECT ?::int yr,?::numeric factor,?::timestamptz lo,?::timestamptz hi,?::text region_filter),
  sales AS (` + contracts + `), overview AS (SELECT ` + target + ` target,` + projects + ` projects,` + partners + ` channel FROM cfg)
  SELECT * FROM overview LEFT JOIN sales ON true`
 	var rows []struct {
 		Target, Channel, Amount, Paid float64
 		Projects, Mon                 int
 	}
-	if err := m.db(c).Raw(sql, b.People, b.Year, b.Factor, b.Start, b.End).Scan(&rows).Error; err != nil {
+	if err := m.db(c).Raw(sql, b.People, b.Year, b.Factor, b.Start, b.End, region).Scan(&rows).Error; err != nil {
 		fail(c, err)
 		return
 	}
@@ -680,6 +720,7 @@ func (m module) command(c *gin.Context) {
 }
 
 type progressRecord struct {
+	ID         string    `json:"id"`
 	SourceType string    `json:"sourceType"`
 	SourceID   string    `json:"sourceId"`
 	Code       string    `json:"code"`
@@ -701,17 +742,7 @@ type realtimeDeptStat struct {
 	Count       int    `json:"count"`
 }
 
-var coreRealtimeDepts = []struct {
-	name        string
-	baselinePct int
-}{
-	{name: "销售一部", baselinePct: 72},
-	{name: "销售二部", baselinePct: 68},
-	{name: "售前方案部", baselinePct: 76},
-	{name: "商务中心", baselinePct: 84},
-	{name: "交付工程部", baselinePct: 74},
-	{name: "售后服务中心", baselinePct: 86},
-}
+var coreRealtimeDepts = []string{"销售一部", "销售二部", "售前方案部", "商务中心", "交付工程部", "售后服务中心"}
 
 func normalizeRealtimeDept(raw string) string {
 	d := strings.TrimSpace(raw)
@@ -763,7 +794,7 @@ func buildRealtimeDeptStats(rows []progressRecord, extraDeptAvg map[string]int) 
 	extraOrder := []string{}
 	coreSet := make(map[string]bool, len(coreRealtimeDepts))
 	for _, cd := range coreRealtimeDepts {
-		coreSet[cd.name] = true
+		coreSet[cd] = true
 	}
 
 	for _, row := range rows {
@@ -775,21 +806,19 @@ func buildRealtimeDeptStats(rows []progressRecord, extraDeptAvg map[string]int) 
 		deptCount[dept]++
 	}
 
-	hasRows := len(rows) > 0
 	stats := make([]realtimeDeptStat, 0, len(coreRealtimeDepts)+len(extraOrder))
 	for _, cd := range coreRealtimeDepts {
-		cnt := deptCount[cd.name]
+		cnt := deptCount[cd]
 		avg := 0
 		switch {
 		case cnt > 0:
-			avg = (deptSum[cd.name] + cnt/2) / cnt
-		case extraDeptAvg != nil && extraDeptAvg[cd.name] > 0:
-			avg = extraDeptAvg[cd.name]
-		case hasRows:
-			avg = cd.baselinePct
+			avg = (deptSum[cd] + cnt/2) / cnt
+		case extraDeptAvg != nil && extraDeptAvg[cd] > 0:
+			avg = extraDeptAvg[cd]
+
 		}
 		stats = append(stats, realtimeDeptStat{
-			Department:  cd.name,
+			Department:  cd,
 			AvgProgress: avg,
 			Count:       cnt,
 		})
@@ -845,14 +874,33 @@ func (m module) realtime(c *gin.Context) {
 
 	count := map[string]int{}
 	total := 0
-	for i := range rows {
-		rows[i].Department = resolveProgressRowDept(rows[i])
-		count[rows[i].Health]++
-		total += rows[i].Progress
+	category, health, department := c.Query("category"), c.Query("health"), c.Query("department")
+	kw := strings.ToLower(strings.TrimSpace(c.Query("keyword")))
+	filtered := rows[:0]
+	for _, row := range rows {
+		row.Department = resolveProgressRowDept(row)
+		if category != "" && category != "全部" && row.Category != category {
+			continue
+		}
+		if health != "" && health != "全部" && row.Health != health {
+			continue
+		}
+		if department != "" && department != "全部部门" && row.Department != normalizeRealtimeDept(department) {
+			continue
+		}
+		if kw != "" && !strings.Contains(strings.ToLower(strings.Join([]string{row.Code, row.Title, row.Owner, row.Department, row.Stage}, " ")), kw) {
+			continue
+		}
+		row.ID = row.SourceType + "-" + row.SourceID
+		filtered = append(filtered, row)
+		count[row.Health]++
+		total += row.Progress
 	}
+	rows = filtered
 
 	extraDeptAvg := map[string]int{}
-	if b.Available["syn_work_plans"] {
+	unfiltered := category == "" && health == "" && department == "" && kw == ""
+	if unfiltered && b.Available["syn_work_plans"] && m.enabled(ctx, "synergy.portal") {
 		var plans []struct {
 			DeptName string
 			AvgPct   int
@@ -867,11 +915,11 @@ func (m module) realtime(c *gin.Context) {
 			}
 		}
 	}
-	if b.Available["srv_tickets_400"] && extraDeptAvg["售后服务中心"] == 0 {
+	if unfiltered && m.enabled(ctx, "consign.ticket400") && b.Available["srv_tickets_400"] && extraDeptAvg["售后服务中心"] == 0 {
 		var svc struct{ AvgPct int }
 		if err := m.db(c).Raw(`SELECT coalesce(round(avg(
   CASE status WHEN '已关闭' THEN 100 WHEN '待客户确认' THEN 90 WHEN '处理中' THEN 70 ELSE 45 END
-  ))::int, 0) avg_pct FROM srv_tickets_400`).Scan(&svc).Error; err == nil && svc.AvgPct > 0 {
+  ))::int, 0) avg_pct FROM srv_tickets_400 t JOIN (?) staff ON staff.id=t.assignee_id`, b.People).Scan(&svc).Error; err == nil && svc.AvgPct > 0 {
 			extraDeptAvg["售后服务中心"] = svc.AvgPct
 		}
 	}

@@ -57,9 +57,17 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	kpi.POST("/metrics", manage, m.metrics)
 	kpi.GET("/indicators", m.metrics)
 	kpi.POST("/indicators", manage, m.metrics)
+	for _, path := range []string{"/metrics/:code", "/indicators/:code"} {
+		kpi.GET(path, m.metrics)
+		kpi.PUT(path, manage, m.metrics)
+		kpi.DELETE(path, manage, m.metrics)
+	}
 	kpi.GET("/templates", m.templates)
 	kpi.POST("/templates", manage, m.templates)
 	kpi.PUT("/templates", manage, m.templates)
+	kpi.GET("/templates/:id", m.templates)
+	kpi.PUT("/templates/:id", manage, m.templates)
+	kpi.DELETE("/templates/:id", manage, m.deleteTemplate)
 	kpi.POST("/templates/:id/dispatch", manage, m.dispatch)
 	kpi.GET("/evaluations", m.evaluations)
 	kpi.GET("/evaluations/evidence", m.evaluations)
