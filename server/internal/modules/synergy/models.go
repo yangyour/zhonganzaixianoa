@@ -62,6 +62,7 @@ type DailyReport struct {
 	ReviewerID      string     `json:"reviewerId,omitempty"`
 	Reviewer        string     `json:"reviewer,omitempty"`
 	ReviewedAt      *time.Time `json:"reviewedAt,omitempty"`
+	ReadAt          *time.Time `json:"readAt,omitempty"`
 	ReadByOwner     bool       `json:"readByOwner"`
 	SourceProjectID string     `json:"sourceProjectId,omitempty"`
 }
@@ -142,15 +143,16 @@ func (ExpenseItem) TableName() string { return "syn_expense_items" }
 type Expense struct {
 	ID string `json:"id"`
 	Owner
-	Date      string        `json:"date"`
-	Customer  string        `json:"customer"`
-	Category  string        `json:"category"`
-	Amount    float64       `json:"amount"`
-	Status    string        `json:"status"`
-	Remark    string        `json:"remark"`
-	Items     []ExpenseItem `json:"items" gorm:"foreignKey:AccountID"`
-	DocNo     string        `json:"docNo" gorm:"-"`
-	Applicant string        `json:"applicant" gorm:"-"`
+	Date       string        `json:"date"`
+	Customer   string        `json:"customer"`
+	Category   string        `json:"category"`
+	Amount     float64       `json:"amount"`
+	Status     string        `json:"status"`
+	Remark     string        `json:"remark"`
+	Items      []ExpenseItem `json:"items" gorm:"foreignKey:AccountID"`
+	DocNo      string        `json:"docNo" gorm:"-"`
+	Applicant  string        `json:"applicant" gorm:"-"`
+	WorkflowID string        `json:"workflowId,omitempty" gorm:"->;-:migration"`
 }
 type Training struct {
 	ID string `json:"id"`

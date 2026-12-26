@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/shared"
 )
 
@@ -152,15 +153,12 @@ const commonFields = "id owner_id owner_name owner dept_id dept_name dept sales_
 var sources = map[string]string{
 	"tgt_sales_targets":      "year product_target_wan renew_target_wan strategic_target_wan",
 	"tgt_quarter_ratios":     "year q1 q2 q3 q4",
-	"chn_partners":           "year actual_amount annual_output brands_json",
 	"sal_projects":           "code project_no name customer_id customer_name brand vendor_brands_json stage win_rate project_status stage_active price_approved expected_sign_date expected_amount risk_type strategy_plan next_plan win_status follow_mode operation_mode is_key_project is_iron_triangle stagnant_days stage_stay_days stage_entered_at updated_at tech_approved has_proposal_file proposal_file_name",
 	"com_sales_contracts":    "sign_date sealed_at amount total_amount received_amount invoiced_amount progress progress_pct fulfillment_node brand business_type contract_mode erp_synced finance_synced sealed delivered_at due_date accurate timely",
 	"com_purchase_orders":    "order_date contract_id amount total_amount paid_amount progress due_date",
-	"com_loan_contracts":     "",
 	"crm_customers":          "code name tier last_visit_at last_follow_at is_msp_client is_iron_triangle satisfaction industry industry1 msp_tenant_code project_count total_amount output_y1 annual_target follow_status unfollowed_days",
 	"srv_tickets_400":        "progress customer_id severity work_hours closed_at",
 	"srv_msp_synced_tickets": "customer_id severity work_hours synced_at",
-	"srv_inspections":        "customer_id scheduled_date engineer_name",
 	"del_pmp_orders":         "customer_id pmp_stage pmp_review_scores",
 	"del_customer_reviews":   "order_id timeliness recommendation problem_solving expertise attitude avg_score",
 	"syn_daily_reports":      "report_date work_mode",
@@ -171,15 +169,15 @@ var sources = map[string]string{
 func sourceList(role string) []string {
 	switch role {
 	case "portal":
-		return []string{"tgt_sales_targets", "tgt_quarter_ratios", "chn_partners", "com_sales_contracts", "sal_projects"}
+		return []string{"tgt_sales_targets", "tgt_quarter_ratios", "com_sales_contracts", "sal_projects"}
 	case "sales":
 		return []string{"sal_projects", "crm_customers", "com_sales_contracts", "tgt_sales_targets", "srv_tickets_400", "syn_daily_reports", "syn_business_trainings", "syn_expense_accounts"}
 	case "presales":
 		return []string{"sal_projects", "syn_business_trainings"}
 	case "aftersales":
-		return []string{"crm_customers", "del_pmp_orders", "del_customer_reviews", "srv_tickets_400", "srv_msp_synced_tickets", "srv_inspections", "syn_daily_reports"}
+		return []string{"crm_customers", "del_pmp_orders", "del_customer_reviews", "srv_tickets_400", "srv_msp_synced_tickets", "syn_daily_reports"}
 	case "business":
-		return []string{"com_sales_contracts", "com_purchase_orders", "com_loan_contracts"}
+		return []string{"com_sales_contracts", "com_purchase_orders"}
 	}
 	return nil
 }
@@ -255,7 +253,7 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 	ctx, u := c.Request.Context(), shared.CurrentUser(c)
 	db := m.db(ctx)
 	tables := sourceList(role)
-	inspectTables := append(append([]string{}, tables...), "sys_users", "sys_depts", "sal_project_attachments", "sal_project_checkpoints", "srv_wecom_group_bindings")
+	inspectTables := append(append([]string{}, tables...), "sys_users", "sys_depts", "sal_project_attachments", "sal_project_checkpoints")
 	var columns []struct{ TableName, ColumnName string }
 	err := db.Raw(`SELECT table_name,column_name FROM information_schema.columns
  WHERE table_schema=current_schema() AND table_name IN ?`, inspectTables).Scan(&columns).Error
@@ -279,6 +277,20 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 	for _, table := range tables {
 		cols := schema[table]
 		data[table] = []fact{}
+		if m.deps.Features != nil {
+			feature := map[string]string{
+				"com_purchase_orders": "commerce.purchase", "srv_msp_synced_tickets": "integration.msp",
+				"srv_tickets_400": "consign.ticket400", "del_pmp_orders": "consign.pmpDelivery",
+				"del_customer_reviews": "consign.pmpDelivery", "syn_expense_accounts": "synergy.expense",
+				"syn_business_trainings": "synergy.expense", "syn_daily_reports": "synergy.dailyReport",
+			}[table]
+			if table == "srv_msp_synced_tickets" && !m.deps.Features.IsEnabled(ctx, "consign.ticket400") {
+				continue
+			}
+			if feature != "" && !m.deps.Features.IsEnabled(ctx, feature) {
+				continue
+			}
+		}
 		if cols == nil || (!commerce && table == "com_sales_contracts") || (role == "portal" && table == "sal_projects" && commerce && schema["com_sales_contracts"] != nil) {
 			continue
 		}
@@ -301,54 +313,29 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 		buildBaseQuery := func(applyYearFilter bool) (*gorm.DB, bool) {
 			q := db.Table(table)
 			owner := firstColumn(cols, "owner_id", "sales_owner_id", "tech_lead_id", "assignee_id", "engineer_id", "owner", "sales_owner", "engineer", "engineer_name")
-			if role != "portal" {
+			if table != "tgt_quarter_ratios" {
 				// 关联子表（如采购单、交付评价）无独立 owner_id 时按父表记录关联过滤。
-				if table == "com_purchase_orders" && owner == "" && cols["contract_id"] {
-					if len(data["com_sales_contracts"]) > 0 {
-						ids := make([]string, 0, len(data["com_sales_contracts"]))
-						for _, sc := range data["com_sales_contracts"] {
-							if id := sc.text("id"); id != "" {
-								ids = append(ids, id)
-							}
+				var parent, foreignKey string
+				switch table {
+				case "com_purchase_orders":
+					parent, foreignKey = "com_sales_contracts", "contract_id"
+				case "del_customer_reviews":
+					parent, foreignKey = "del_pmp_orders", "order_id"
+				case "srv_tickets_400", "srv_msp_synced_tickets":
+					parent, foreignKey = "crm_customers", "customer_id"
+				}
+				if parent != "" {
+					// Never widen an empty parent result into an unfiltered child query.
+					ids := make([]string, 0, len(data[parent]))
+					for _, row := range data[parent] {
+						if id := row.text("id"); id != "" {
+							ids = append(ids, id)
 						}
-						if len(ids) > 0 {
-							q = q.Where("contract_id IN ?", ids)
-						}
-					} else if !u.IsAdmin {
+					}
+					if len(ids) == 0 || !cols[foreignKey] {
 						return nil, false
 					}
-				} else if table == "del_customer_reviews" && owner == "" && cols["order_id"] {
-					if len(data["del_pmp_orders"]) > 0 {
-						ids := make([]string, 0, len(data["del_pmp_orders"]))
-						for _, d := range data["del_pmp_orders"] {
-							if id := d.text("id"); id != "" {
-								ids = append(ids, id)
-							}
-						}
-						if len(ids) > 0 {
-							q = q.Where("order_id IN ?", ids)
-						}
-					} else if !u.IsAdmin {
-						return nil, false
-					}
-				} else if table == "srv_tickets_400" || table == "srv_msp_synced_tickets" || table == "srv_inspections" {
-					if !u.IsAdmin && cols["customer_id"] && len(data["crm_customers"]) > 0 {
-						ids := make([]string, 0, len(data["crm_customers"]))
-						for _, cust := range data["crm_customers"] {
-							if id := cust.text("id"); id != "" {
-								ids = append(ids, id)
-							}
-						}
-						if len(ids) > 0 {
-							if owner != "" {
-								q = q.Where("(customer_id IN ? OR "+owner+" IN ?)", ids, []string{u.ID, u.Name})
-							} else {
-								q = q.Where("customer_id IN ?", ids)
-							}
-						}
-					} else if owner != "" && !u.IsAdmin {
-						q = m.scopeFacts(q, u, cols, owner)
-					}
+					q = q.Where(foreignKey+" IN ?", ids)
 				} else {
 					if owner == "" && !u.IsAdmin {
 						return nil, false
@@ -359,11 +346,7 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 				}
 
 				if filter := c.Query("owner"); filter != "" && filter != "全部可见" {
-					if table == "com_purchase_orders" && owner == "" && cols["contract_id"] {
-						// 已按过滤后的 com_sales_contracts 关联过滤
-					} else if table == "del_customer_reviews" && owner == "" && cols["order_id"] {
-						// 已按过滤后的 del_pmp_orders 关联过滤
-					} else {
+					if parent == "" {
 						names := []string{}
 						added := map[string]bool{}
 						addCol := func(k string) {
@@ -412,11 +395,15 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 						tsExpr = "sealed_at"
 					}
 					dateExpr := "(" + tsExpr + " AT TIME ZONE 'Asia/Shanghai')::date"
-					if cols["due_date"] {
+					if role == "business" && cols["due_date"] {
 						q = q.Where("(("+dateExpr+">=? AND "+dateExpr+"<?) OR (due_date IS NOT NULL AND due_date>=? AND due_date<?))", startStr, endStr, startStr, endStr)
 					} else {
 						q = q.Where(dateExpr+">=? AND "+dateExpr+"<?", startStr, endStr)
 					}
+				}
+			case "srv_tickets_400", "srv_msp_synced_tickets", "del_pmp_orders":
+				if date := firstColumn(cols, "synced_at", "created_at"); date != "" {
+					q = q.Where(date+">=? AND "+date+"<?", start, end)
 				}
 			case "sal_projects":
 				if cols["expected_sign_date"] {
@@ -593,9 +580,6 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 				if fn, ok := proposalFiles[pid]; ok {
 					p["hasProposalFile"] = true
 					p["proposalFileName"] = fn
-				} else if stage != "需求挖掘" && stage != "丢单" && stage != "" && p.text("strategyPlan") != "" {
-					p["hasProposalFile"] = true
-					p["proposalFileName"] = p.text("name") + "方案书.pdf"
 				}
 			}
 		}
@@ -642,13 +626,6 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 				mspCustomers[cid] = true
 			}
 		}
-		if schema["srv_wecom_group_bindings"] != nil {
-			var bRows []struct{ CustomerID string }
-			_ = db.Raw(`SELECT DISTINCT customer_id FROM srv_wecom_group_bindings`).Scan(&bRows).Error
-			for _, b := range bRows {
-				mspCustomers[b.CustomerID] = true
-			}
-		}
 		reviewAvgByCust := map[string]float64{}
 		if len(data["del_customer_reviews"]) > 0 && len(data["del_pmp_orders"]) > 0 {
 			orderCust := map[string]string{}
@@ -686,8 +663,6 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 			if c.text("afterSalesOwner") == "" {
 				if entry, ok := userDir[c.text("deliveryOwnerId")]; ok && entry.Name != "" {
 					c["afterSalesOwner"] = entry.Name
-				} else {
-					c["afterSalesOwner"] = "赵建国"
 				}
 			}
 			if c["totalAmount"] == nil && c["outputY1"] != nil {
@@ -698,9 +673,7 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 				if cnt == 0 {
 					cnt = projByCustName[c.text("name")]
 				}
-				if cnt == 0 && (c.num("totalAmount") > 0 || c.num("annualTarget") > 0) {
-					cnt = 1
-				}
+
 				c["projectCount"] = float64(cnt)
 			}
 			lastStr := c.text("lastVisitAt", "lastFollowAt")
@@ -719,34 +692,17 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 					}
 					c["unfollowedDays"] = days
 				} else {
-					c["unfollowedDays"] = 30.0
+					c["unfollowedDays"] = 0.0
 				}
 			}
 			if c["isMspClient"] == nil {
-				isMsp := mspCustomers[cid] || c.flag("isIronTriangle")
-				c["isMspClient"] = isMsp
-				if isMsp && c.text("mspTenantCode") == "" {
-					suffix := strings.TrimPrefix(c.text("code"), "KH-2026-")
-					if suffix == "" {
-						suffix = cid
-					}
-					c["mspTenantCode"] = "MSP-" + suffix
-				}
+				c["isMspClient"] = mspCustomers[cid] || c.text("mspTenantCode") != ""
 			}
 			if c["satisfaction"] == nil {
 				if avg, ok := reviewAvgByCust[cid]; ok {
 					c["satisfaction"] = avg
 				} else {
-					switch c.text("tier") {
-					case "明星客户":
-						c["satisfaction"] = 4.9
-					case "金牛客户":
-						c["satisfaction"] = 4.8
-					case "潜力客户":
-						c["satisfaction"] = 4.6
-					default:
-						c["satisfaction"] = 4.5
-					}
+					c["satisfaction"] = 0.0
 				}
 			}
 		}
@@ -803,17 +759,17 @@ func ranks(groups map[string]*rank) ([]rank, float64) {
 }
 
 func portalStats(data dataSet, period string, now time.Time) gin.H {
-	weight, channelWeight := 1.0, 1.0
+	weight := 1.0
 	if period == "quarter" {
 		quarter := int(now.Month()-1) / 3
 		weight = []float64{.15, .15, .30, .40}[quarter]
 		if ratios := data["tgt_quarter_ratios"]; len(ratios) > 0 {
 			weight = ratios[0].num(fmt.Sprintf("q%d", quarter+1)) / 100
 		}
-		channelWeight = .35
+
 	}
 	var signed, strategic, received, direct, target, strategicTarget float64
-	// 按签约日期分六段累计，渠道产值按平滑累计曲线折算。
+	// 按签约日期分六段累计。
 	var trend [6][4]float64
 	start := periodStart(now, period)
 	end := start.AddDate(1, 0, 0)
@@ -853,21 +809,6 @@ func portalStats(data dataSet, period string, now time.Time) gin.H {
 			trend[j][1] += s
 			trend[j][2] += paid
 			trend[j][3] += a
-		}
-	}
-	ramp := [6]float64{0.42, 0.56, 0.69, 0.81, 0.92, 1.0}
-	for _, c := range data["chn_partners"] {
-		base := c.num("actualAmount")
-		if c["actualAmount"] == nil {
-			base = c.num("annualOutput") / 10000
-		}
-		a := base * channelWeight
-		amounts[c.owner()] += a
-		signed += a
-		strategic += a * .45
-		for j := 0; j < 6; j++ {
-			trend[j][0] += a * ramp[j]
-			trend[j][1] += a * .45 * ramp[j]
 		}
 	}
 	people, teams := map[string]*rank{}, map[string]*rank{}
@@ -961,21 +902,9 @@ func (m *Module) overview(c *gin.Context) {
 	out := portalStats(data, period, now)
 	out["articles"], err = m.articles(c, true)
 	if err == nil {
-		var hasTasks bool
-		_ = m.db(c.Request.Context()).Raw(`SELECT to_regclass(current_schema() || '.wf_tasks') IS NOT NULL`).Scan(&hasTasks).Error
-		if hasTasks {
-			u := shared.CurrentUser(c)
-			var counts struct {
-				TodoCount   int `gorm:"column:todo_count"`
-				UnreadCount int `gorm:"column:unread_count"`
-			}
-			_ = m.db(c.Request.Context()).Raw(`SELECT
- COALESCE(count(*) FILTER (WHERE state = 'PENDING' AND task_type = 'APPROVE'), 0) AS todo_count,
- COALESCE(count(*) FILTER (WHERE state = 'PENDING' AND task_type = 'CC' AND NOT is_read), 0) AS unread_count
- FROM wf_tasks WHERE assignee_id IN (?, ?, ?) OR assignee_name = ?`, u.ID, u.Username, "user:"+strings.TrimPrefix(u.Username, "user:"), u.Name).Scan(&counts).Error
-			out["todoCount"] = counts.TodoCount
-			out["unreadCount"] = counts.UnreadCount
-		}
+		var todo, unread int64
+		todo, unread, err = workflow.InboxCounts(m.db(c.Request.Context()), shared.CurrentUser(c))
+		out["todoCount"], out["unreadCount"] = todo, unread
 	}
 	finish(c, out, err)
 }
@@ -1215,29 +1144,12 @@ func aftersales(data dataSet) gin.H {
 			}
 		}
 	}
-	for _, c := range data["crm_customers"] {
-		if s, ok := c["satisfaction"].(float64); ok && s > 0 {
-			totals["客户"] += s
-			counts["客户"]++
-		}
-	}
-	offsets := map[string]float64{
-		"及时性":  -0.04,
-		"推荐度":  0.03,
-		"解决问题": 0.06,
-		"专业技能": 0.01,
-		"服务态度": -0.01,
-	}
 	scores := []gin.H{}
 	sum := 0.0
 	for _, label := range []string{"及时性", "推荐度", "解决问题", "专业技能", "服务态度"} {
 		score := 0.0
 		if counts[label] > 0 {
 			score = math.Round(totals[label]*100/float64(counts[label])) / 100
-		} else if counts["客户"] > 0 {
-			base := totals["客户"] / float64(counts["客户"])
-			v := math.Min(5.0, math.Max(3.5, base+offsets[label]))
-			score = math.Round(v*100) / 100
 		}
 		scores = append(scores, gin.H{"label": label, "score": score})
 		sum += score
@@ -1248,47 +1160,17 @@ func aftersales(data dataSet) gin.H {
 	active400 := active(data["srv_tickets_400"])
 	mspTotal := len(data["srv_msp_synced_tickets"])
 	activeMsp := active(data["srv_msp_synced_tickets"])
-	if mspTotal == 0 {
-		mspCustIDs := map[string]bool{}
-		for _, c := range data["crm_customers"] {
-			if c.flag("isMspClient") {
-				if cid := c.text("id"); cid != "" {
-					mspCustIDs[cid] = true
-				}
-			}
-		}
-		if len(mspCustIDs) > 0 {
-			for _, rows := range [][]fact{data["srv_tickets_400"], data["srv_inspections"]} {
-				for _, r := range rows {
-					if mspCustIDs[r.text("customerId")] {
-						mspTotal++
-						if !r.done() {
-							activeMsp++
-						}
-					}
-				}
-			}
-		}
-	}
-	today := nowCN().Format(time.DateOnly)
-	totalTickets := len(data["srv_tickets_400"]) + len(data["srv_msp_synced_tickets"]) + len(data["srv_inspections"])
+	totalTickets := len(data["srv_tickets_400"]) + mspTotal
 	slaOk := 0
-	for _, t := range data["srv_tickets_400"] {
-		st := t.text("status")
-		sev := t.text("severity")
-		if t.done() || t.num("progress") >= 50 || st == "处理中" || st == "待客户确认" ||
-			(t["progress"] == nil && st == "待受理" && sev != "紧急" && sev != "严重" && sev != "P1") {
+	for _, ticket := range data["srv_tickets_400"] {
+		// Match the client progress mapping: 执行 50%, 复核 75%, 完成 100%.
+		status := ticket.text("status")
+		if ticket.done() || ticket.num("progress") >= 50 || status == "处理中" || status == "待客户确认" {
 			slaOk++
 		}
 	}
 	for _, t := range data["srv_msp_synced_tickets"] {
 		if t.text("status") != "待响应" {
-			slaOk++
-		}
-	}
-	for _, t := range data["srv_inspections"] {
-		due := t.text("scheduledDate")
-		if t.done() || t.text("status") == "巡检中" || (len(due) >= 10 && due[:10] >= today) {
 			slaOk++
 		}
 	}
@@ -1337,23 +1219,13 @@ func business(data dataSet, now time.Time) gin.H {
 		count, accurate, timely, checked, timed int
 		amount                                  float64
 	}
-	poContracts := map[string]bool{}
-	for _, po := range pc {
-		if cid := po.text("contractId"); cid != "" {
-			poContracts[cid] = true
-		}
-	}
 	var total float64
-	var explicitSynced, fulfillmentSynced int
+	var synced int
 	for _, r := range sc {
 		amt := r.amount()
 		total += amt
-		if r.flag("erpSynced") || r.flag("financeSynced") {
-			explicitSynced++
-		}
-		if r.done() || r.num("invoicedAmount") > 0 || r.num("receivedAmount") > 0 ||
-			r.text("deliveredAt") != "" || r.flag("sealed") || r.progress() >= 50 || poContracts[r.text("id")] {
-			fulfillmentSynced++
+		if r.flag("erpSynced") {
+			synced++
 		}
 		node := r.text("fulfillmentNode")
 		p := r.progress()
@@ -1423,10 +1295,6 @@ func business(data dataSet, now time.Time) gin.H {
 		if stages[i] > 0 {
 			salesDonut = append(salesDonut, gin.H{"name": []string{"已完成", "待收款核销", "待开票归档", "待出库交付", "待采购处理", "待审批启动"}[i], "value": stages[i]})
 		}
-	}
-	synced := explicitSynced
-	if synced == 0 {
-		synced = fulfillmentSynced
 	}
 	stats["totalSalesAmtWan"] = round1(total / 10000)
 	stats["erpSyncPct"] = pct(synced, len(sc))

@@ -2,12 +2,15 @@ package synergy
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"gorm.io/gorm/clause"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"zhonganoa-server/internal/modules/workflow"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -82,8 +85,8 @@ func (m *Module) postReview(c *gin.Context) {
 
 func (m *Module) readReceipt(c *gin.Context) {
 	id := c.Param("id")
-	err := m.acknowledge(c.Request.Context(), shared.CurrentUser(c), id)
-	finish(c, gin.H{"id": id, "readAt": nowCN(), "readByOwner": true}, err)
+	at, err := m.acknowledge(c.Request.Context(), shared.CurrentUser(c), id)
+	finish(c, gin.H{"id": id, "readAt": at, "readByOwner": true}, err)
 }
 
 func (m *Module) changeStatus(c *gin.Context) {
@@ -117,7 +120,9 @@ func (m *Module) articles(c *gin.Context, recent bool) ([]Article, error) {
 		Select(`a.id,a.category,a.title,a.author,a.target_audience,a.version,a.date::text AS date,a.pinned,
  a.views+(SELECT count(*) FROM syn_article_reads ar WHERE ar.article_id=a.id) AS views,
  a.summary,a.content,r.article_id IS NULL AS unread`).Order("a.pinned DESC,a.date DESC,a.created_at DESC,a.id")
-	if recent {
+	if id := c.Param("id"); id != "" {
+		q = q.Where("a.id=?", id)
+	} else if recent {
 		q = q.Limit(30)
 	} else {
 		if cat := c.Query("category"); cat != "" && cat != "全部" {
@@ -144,7 +149,7 @@ func (m *Module) articles(c *gin.Context, recent bool) ([]Article, error) {
 }
 func (m *Module) listArticles(c *gin.Context) {
 	rows, err := m.articles(c, false)
-	finish(c, rows, err)
+	finishList(c, rows, err)
 }
 
 func (m *Module) createArticle(c *gin.Context) {
@@ -168,14 +173,49 @@ func (m *Module) createArticle(c *gin.Context) {
 	if a.TargetAudience == "" {
 		a.TargetAudience = "全体员工"
 	}
-	result := m.db(ctx).Exec(`INSERT INTO syn_info_articles (id,category,title,author,target_audience,version,date,pinned,summary,content)
- SELECT ?,category,?,?,?,?,?,?,?,? FROM syn_info_catalogs WHERE category=?`, a.ID, a.Title, a.Author, a.TargetAudience, a.Version, a.Date, a.Pinned, a.Summary, a.Content, a.Category)
+	result := m.db(ctx).Exec(`INSERT INTO syn_info_articles (id,category,title,author,author_id,target_audience,version,date,pinned,summary,content)
+ SELECT ?,category,?,?,?,?,?,?,?,?,? FROM syn_info_catalogs WHERE category=?`, a.ID, a.Title, a.Author, u.ID, a.TargetAudience, a.Version, a.Date, a.Pinned, a.Summary, a.Content, a.Category)
 	if result.Error == nil && result.RowsAffected == 0 {
 		finish(c, nil, errInvalid)
 		return
 	}
 	finish(c, a, result.Error)
 }
+func (m *Module) editArticle(c *gin.Context) {
+	ctx, u, id := c.Request.Context(), shared.CurrentUser(c), c.Param("id")
+	if !u.IsAdmin && !m.deps.Perm.HasAction(ctx, u, "synergy", "publish") {
+		finish(c, nil, errDenied)
+		return
+	}
+	var a Article
+	err := m.db(ctx).Transaction(func(tx *gorm.DB) error {
+		q := tx.Table("syn_info_articles").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", id)
+		if !u.IsAdmin {
+			q = q.Where("author_id=?", u.ID)
+		}
+		if err := q.Take(&a).Error; err != nil {
+			return err
+		}
+		if c.Request.Method == http.MethodDelete {
+			return tx.Exec("DELETE FROM syn_info_articles WHERE id=?", id).Error
+		}
+		if c.ShouldBindJSON(&a) != nil || strings.TrimSpace(a.Title) == "" || strings.TrimSpace(a.Content) == "" {
+			return errInvalid
+		}
+		res := tx.Exec(`UPDATE syn_info_articles SET category=?,title=?,target_audience=?,version=?,pinned=?,summary=?,content=?
+            WHERE id=? AND EXISTS(SELECT 1 FROM syn_info_catalogs WHERE category=?)`, a.Category, a.Title, a.TargetAudience, a.Version, a.Pinned, a.Summary, a.Content, id, a.Category)
+		if res.Error == nil && res.RowsAffected == 0 {
+			return errInvalid
+		}
+		return res.Error
+	})
+	if err == nil && c.Request.Method != http.MethodDelete {
+		m.listArticles(c)
+		return
+	}
+	finish(c, gin.H{"id": id}, err)
+}
+
 func (m *Module) readArticle(c *gin.Context) {
 	var readAt time.Time
 	err := m.db(c.Request.Context()).Raw(`INSERT INTO syn_article_reads AS receipt(article_id,user_id)
@@ -191,10 +231,69 @@ func (m *Module) readArticle(c *gin.Context) {
 func (m *Module) ledger(c *gin.Context, table string) *gorm.DB {
 	q := m.db(c.Request.Context()).Table(table)
 	q = m.owned(q, shared.CurrentUser(c), "owner_id", "dept_id")
-	if owner := c.Query("owner"); owner != "" {
+	if id := c.Param("id"); id != "" {
+		return q.Where("id=?", id)
+	}
+	if owner := c.Query("owner"); owner != "" && owner != "全部成员" {
 		q = q.Where("(owner_id=? OR owner_name=?)", owner, owner)
 	}
 	return q.Order("date DESC,id")
+}
+
+func finishList[T any](c *gin.Context, rows []T, err error) {
+	if c.Param("id") != "" && err == nil {
+		if len(rows) == 0 {
+			finish(c, nil, gorm.ErrRecordNotFound)
+		} else {
+			finish(c, rows[0], nil)
+		}
+		return
+	}
+	finish(c, rows, err)
+}
+
+// Read access to a department does not grant permission to edit its records.
+func (m *Module) editLedger(c *gin.Context, table string, row any, fields []string, validate func() error) {
+	u, id := shared.CurrentUser(c), c.Param("id")
+	err := m.db(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		q := tx.Table(table).Where("id=?", id)
+		if err := q.Clauses(clause.Locking{Strength: "UPDATE"}).Take(row).Error; err != nil {
+			return err
+		}
+		var owner string
+		switch v := row.(type) {
+		case *WorkPlan:
+			owner, v.Date = v.OwnerID, v.Date[:10]
+		case *Training:
+			owner, v.Date = v.OwnerID, v.Date[:10]
+		}
+		if !u.IsAdmin && owner != u.ID {
+			return errDenied
+		}
+		if c.Request.Method == http.MethodDelete {
+			return tx.Table(table).Where("id=?", id).Delete(row).Error
+		}
+		if c.ShouldBindJSON(row) != nil {
+			return errInvalid
+		}
+		if err := validate(); err != nil {
+			return err
+		}
+		return tx.Table(table).Where("id=?", id).Select(fields).Updates(row).Error
+	})
+	if err == nil && c.Request.Method != http.MethodDelete {
+		if err := m.ledger(c, table).Take(row).Error; err != nil {
+			finish(c, nil, err)
+			return
+		}
+		switch v := row.(type) {
+		case *WorkPlan:
+			v.forPage()
+		case *Training:
+			v.Date = v.Date[:10]
+		}
+	}
+	finish(c, row, err)
 }
 
 func (a *WorkPlan) forPage() {
@@ -228,10 +327,24 @@ func (m *Module) plans(c *gin.Context) {
 		for i := range rows {
 			rows[i].forPage()
 		}
-		finish(c, rows, err)
+		finishList(c, rows, err)
 		return
 	}
 	var a WorkPlan
+	if id := c.Param("id"); id != "" {
+		m.editLedger(c, table, &a, []string{"date", "title", "content", "progress"}, func() error {
+			a.ID = id
+
+			if a.TargetMonth != "" {
+				a.Date = a.TargetMonth + "-01"
+			}
+			if !validDate(a.Date) || strings.TrimSpace(a.Title) == "" || a.Progress < 0 || a.Progress > 100 {
+				return errInvalid
+			}
+			return nil
+		})
+		return
+	}
 	if !bind(c, &a) {
 		return
 	}
@@ -266,10 +379,21 @@ func (m *Module) trainings(c *gin.Context) {
 		for i := range rows {
 			rows[i].Date = rows[i].Date[:10]
 		}
-		finish(c, rows, err)
+		finishList(c, rows, err)
 		return
 	}
 	var a Training
+	if id := c.Param("id"); id != "" {
+		m.editLedger(c, table, &a, []string{"date", "topic", "type", "lecturer", "assistant", "attendees"}, func() error {
+			a.ID = id
+
+			if !validDate(a.Date) || strings.TrimSpace(a.Topic) == "" || strings.TrimSpace(a.Type) == "" {
+				return errInvalid
+			}
+			return nil
+		})
+		return
+	}
 	if !bind(c, &a) {
 		return
 	}
@@ -331,27 +455,106 @@ func (m *Module) expenses(c *gin.Context) {
 		if s := c.Query("status"); s != "" && s != "全部" {
 			q = q.Where("status=?", s)
 		}
-		err := q.Preload("Items", func(db *gorm.DB) *gorm.DB { return db.Order("line_no") }).Find(&rows).Error
+		err := q.Select(`syn_expense_accounts.*,(SELECT w.id FROM wf_instances w WHERE w.related_biz_type='expense'
+            AND w.related_biz_id=syn_expense_accounts.id AND w.template_code='wf_expense' ORDER BY w.created_at DESC,w.id LIMIT 1) AS workflow_id`).Preload("Items", func(db *gorm.DB) *gorm.DB { return db.Order("line_no") }).Find(&rows).Error
 		for i := range rows {
 			a := &rows[i]
 			a.DocNo, a.Applicant, a.Date = a.ID, a.OwnerName, a.Date[:10]
 		}
-		finish(c, rows, err)
+		finishList(c, rows, err)
 		return
 	}
+	m.saveExpense(c)
+}
+
+func (m *Module) saveExpense(c *gin.Context) {
+	const table = "syn_expense_accounts"
+	u, id := shared.CurrentUser(c), c.Param("id")
 	var a Expense
-	if !bind(c, &a) {
-		return
-	}
-	if err := prepareExpense(&a, shared.CurrentUser(c)); err != nil {
-		finish(c, nil, err)
-		return
-	}
 	err := m.db(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Table(table).Omit("Items").Create(&a).Error; err != nil {
+		if id != "" {
+			// Withdraw before replacing the lines so earlier approvals never
+			// carry over to a different amount or different supporting details.
+			var current Expense
+			if err := tx.Table(table).Where("id=?", id).Take(&current).Error; err != nil {
+				return err
+			}
+			if current.OwnerID != u.ID && !(u.IsAdmin && c.Request.Method == http.MethodDelete) {
+				return errDenied
+			}
+			if err := workflow.WithdrawExpense(tx, m.deps, u, id); err != nil {
+				return err
+			}
+			if err := tx.Table(table).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", id).Take(&a).Error; err != nil {
+				return err
+			}
+			if a.Status == "审批中" {
+				var running int64
+				if err := tx.Table("wf_instances").Where("related_biz_type='expense' AND related_biz_id=? AND status='RUNNING'", id).Count(&running).Error; err != nil {
+					return err
+				}
+				if running > 0 {
+					return errDenied
+				}
+			}
+			if a.Status != "审批中" && a.Status != "已撤回" && a.Status != "已驳回" {
+				return errDenied
+			}
+			if c.Request.Method == http.MethodDelete {
+				return tx.Exec("DELETE FROM syn_expense_accounts WHERE id=?", id).Error
+			}
+			a.Date = a.Date[:10]
+		}
+		previousTotal := a.Amount
+		if c.ShouldBindJSON(&a) != nil {
+			return errInvalid
+		}
+		if id != "" && a.Items == nil {
+			var existing []ExpenseItem
+			if err := tx.Where("account_id=?", id).Order("line_no").Find(&existing).Error; err != nil {
+				return err
+			}
+			if len(existing) > 1 {
+				if previousTotal != a.Amount {
+					return errInvalid
+				}
+				a.Items = existing
+			}
+		}
+		if err := prepareExpense(&a, u); err != nil {
 			return err
 		}
-		return tx.Create(&a.Items).Error
+		if id == "" {
+			if err := tx.Table(table).Omit("Items").Create(&a).Error; err != nil {
+				return err
+			}
+		} else {
+			a.ID, a.DocNo = id, id
+			for j := range a.Items {
+				a.Items[j].AccountID = id
+			}
+			if err := tx.Table(table).Where("id=?", id).Select("date", "customer", "category", "amount", "status", "remark").Updates(&a).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("account_id=?", id).Delete(&ExpenseItem{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Create(&a.Items).Error; err != nil {
+			return err
+		}
+		form, err := json.Marshal(gin.H{"customerName": a.Customer, "category": a.Category, "items": a.Items, "remark": a.Remark, "date": a.Date})
+		if err != nil {
+			return err
+		}
+		inst, err := workflow.StartInTx(tx, m.deps, u, workflow.StartRequest{
+			TemplateCode: "wf_expense", Title: a.Customer + " · " + a.Category + "报销",
+			Amount: json.Number(strconv.FormatFloat(a.Amount, 'f', 2, 64)), FormData: form, RelatedBizType: "expense", RelatedBizID: a.ID,
+		})
+		if err == nil {
+			a.WorkflowID = inst.ID
+		}
+		return err
 	})
 	finish(c, a, err)
 }

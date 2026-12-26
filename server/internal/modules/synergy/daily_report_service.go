@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/gin-gonic/gin"
+	"net/http"
 	"strings"
 	"time"
 
@@ -15,7 +17,7 @@ import (
 
 var (
 	errInvalid = errors.New("请检查填写内容")
-	errDenied  = errors.New("无权操作该日报")
+	errDenied  = errors.New("无权操作该记录")
 	errPending = errors.New("日报尚未批复")
 	errAudit   = errors.New("批复审计不可用")
 )
@@ -74,10 +76,10 @@ func (m *Module) matrix(ctx context.Context, u *shared.AuthUser, month, dept, ow
  count(r.id) total,count(*) FILTER(WHERE r.review_status='已批复') reviewed,
  count(*) FILTER(WHERE r.review_status='未批复' AND r.status='跟进中') following,
  COALESCE(json_agg(json_build_object(
- 'id',r.id,'date',r.report_date,'workType',r.work_type,'workMode',r.work_mode,'customerShort',r.customer_short,
+ 'id',r.id,'date',r.report_date,'workType',r.work_type,'workMode',COALESCE(NULLIF(r.reported_mode,''),r.work_mode),'customerShort',r.customer_short,
  'plan',r.plan_content,'result',r.result_content,'status',r.status,'reviewStatus',r.review_status,
  'reviewComment',r.review_comment,'reviewer',r.reviewer_name,'reviewerId',r.reviewer_id,'reviewedAt',r.reviewed_at,
- 'readByOwner',r.read_by_owner,'sourceProjectId',r.source_project_id
+ 'readByOwner',r.read_by_owner,'readAt',r.read_at,'sourceProjectId',r.source_project_id
  ) ORDER BY r.created_at,r.id) FILTER (WHERE r.id IS NOT NULL),'[]')::text AS details`).
 		Group("emp.id,emp.name,emp.title,emp.dept_id,emp.dept_name,d.name,d.parent_id,d.ancestors_path,r.report_date").
 		Order("d.ancestors_path,emp.dept_id,emp.id,r.report_date").Scan(&rows).Error
@@ -138,7 +140,7 @@ func assemble(start, now time.Time, rows []dayRow) (Matrix, error) {
 			v.Owner = r.Owner
 			v.Day = r.Day
 			v.Reviewed = v.ReviewStatus == "已批复"
-			if v.WorkMode == "现场上门" {
+			if v.WorkMode == "现场上门" || v.WorkMode == "驻场实施" {
 				out.Summary.Onsite++
 			}
 			v.forPage()
@@ -174,9 +176,9 @@ func statusValue(s string) string {
 	return ""
 }
 
-func (m *Module) saveReport(ctx context.Context, u *shared.AuthUser, in ReportInput, project string) (string, error) {
+func normalizeReport(in *ReportInput) error {
 	if _, err := time.Parse(time.DateOnly, in.Date); err != nil || strings.TrimSpace(in.Plan) == "" || strings.TrimSpace(in.WorkType) == "" {
-		return "", errInvalid
+		return errInvalid
 	}
 	switch in.WorkMode {
 	case "电话沟通", "远程会议":
@@ -185,24 +187,38 @@ func (m *Module) saveReport(ctx context.Context, u *shared.AuthUser, in ReportIn
 		in.WorkMode = "现场上门"
 	case "远程电话", "现场上门", "公司坐班":
 	default:
-		return "", errInvalid
+		return errInvalid
 	}
 	if in.Status == "" {
 		in.Status = "跟进中"
 	}
 	if in.Status = statusValue(in.Status); in.Status == "" {
-		return "", errInvalid
+		return errInvalid
+	}
+	return nil
+}
+
+func (m *Module) saveReport(ctx context.Context, u *shared.AuthUser, in ReportInput, project string) (string, error) {
+	original := in.WorkMode
+	if err := normalizeReport(&in); err != nil {
+		return "", err
 	}
 	var id string
-	// 手填记录来源为 NULL，允许同日多条；重复同步相同计划不抹掉已有结果和批复。
-	err := m.db(ctx).Raw(`INSERT INTO syn_daily_reports AS r
- (id,report_date,report_month,owner_id,owner_name,dept_id,dept_name,work_type,work_mode,customer_short,plan_content,result_content,status,source_project_id)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?, ''))
- ON CONFLICT(owner_id,report_date,source_project_id) DO UPDATE SET
- work_type=excluded.work_type,work_mode=excluded.work_mode,customer_short=excluded.customer_short,
- plan_content=excluded.plan_content
- WHERE r.review_status='未批复' OR (r.work_type,r.work_mode,r.customer_short,r.plan_content) IS NOT DISTINCT FROM (excluded.work_type,excluded.work_mode,excluded.customer_short,excluded.plan_content)
- RETURNING id`, newID("dr"), in.Date, in.Date[:7], u.ID, u.Name, u.DeptID, u.Department, in.WorkType, in.WorkMode, in.CustomerShort, in.Plan, in.Result, in.Status, project).Row().Scan(&id)
+	// Project sync uses the canonical work mode and preserves the result and review.
+	args := []any{newID("dr"), in.Date, in.Date[:7], u.ID, u.Name, u.DeptID, u.Department, in.WorkType, in.WorkMode, in.CustomerShort, in.Plan, in.Result, in.Status}
+	const insert = `INSERT INTO syn_daily_reports AS r
+        (id,report_date,report_month,owner_id,owner_name,dept_id,dept_name,work_type,work_mode,customer_short,plan_content,result_content,status,`
+	if project == "" {
+		err := m.db(ctx).Raw(insert+`reported_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, append(args, original)...).Row().Scan(&id)
+		return id, err
+	}
+	err := m.db(ctx).Raw(insert+`source_project_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(owner_id,report_date,source_project_id) DO UPDATE SET
+        work_type=excluded.work_type,work_mode=excluded.work_mode,customer_short=excluded.customer_short,
+        plan_content=excluded.plan_content
+        WHERE r.review_status='未批复' OR (r.work_type,r.work_mode,r.customer_short,r.plan_content)
+        IS NOT DISTINCT FROM (excluded.work_type,excluded.work_mode,excluded.customer_short,excluded.plan_content)
+        RETURNING id`, append(args, project)...).Row().Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errDenied
 	}
@@ -305,19 +321,69 @@ func receipt(u *shared.AuthUser, r *reviewRecord) error {
 	return nil
 }
 
-func (m *Module) acknowledge(ctx context.Context, u *shared.AuthUser, id string) error {
-	// 批复不可改写，回执重复提交始终保持已读。
-	q := m.db(ctx).Table("syn_daily_reports").Where("id=? AND owner_id=?", id, u.ID)
-	var r reviewRecord
-	res := q.Session(&gorm.Session{}).Select("owner_id,reviewer_id,review_status,read_by_owner").Limit(1).Find(&r)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return errDenied
-	}
-	if err := receipt(u, &r); err != nil {
-		return err
-	}
-	return q.Where("review_status='已批复' AND reviewer_id<>?", u.ID).Update("read_by_owner", r.ReadByOwner).Error
+func (m *Module) acknowledge(ctx context.Context, u *shared.AuthUser, id string) (time.Time, error) {
+	var at time.Time
+	err := m.db(ctx).Transaction(func(tx *gorm.DB) error {
+		var r reviewRecord
+		q := tx.Table("syn_daily_reports").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("owner_id,reviewer_id,review_status").Where("id=? AND owner_id=?", id, u.ID).Limit(1).Find(&r)
+		if q.Error != nil {
+			return q.Error
+		}
+		if err := receipt(u, &r); err != nil {
+			return err
+		}
+		return tx.Raw(`UPDATE syn_daily_reports SET read_by_owner=true,read_at=COALESCE(read_at,clock_timestamp())
+            WHERE id=? RETURNING read_at`, id).Row().Scan(&at)
+	})
+	return at, err
+}
+
+func (m *Module) report(c *gin.Context) {
+	ctx, u, id := c.Request.Context(), shared.CurrentUser(c), c.Param("id")
+	var r DailyReport
+	err := m.db(ctx).Transaction(func(tx *gorm.DB) error {
+		q := tx.Table("syn_daily_reports").Where("id=?", id)
+		if c.Request.Method == http.MethodGet {
+			if !u.IsAdmin {
+				q = q.Where("owner_id IN (?)", m.roster(ctx, u, "").Select("emp.id"))
+			}
+		} else {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := q.Select(`id,owner_id,owner_name,dept_id,dept_name,report_date::text AS date,
+            work_type,COALESCE(NULLIF(reported_mode,''),work_mode) AS work_mode,customer_short,
+            plan_content AS plan,result_content AS result,status,review_status,review_comment,
+            reviewer_id,reviewer_name AS reviewer,reviewed_at,read_by_owner,read_at,source_project_id`).Take(&r).Error; err != nil {
+			return err
+		}
+		r.Reviewed = r.ReviewStatus == "已批复"
+		if c.Request.Method == http.MethodGet {
+			return nil
+		}
+		if (!u.IsAdmin && u.ID != r.OwnerID) || r.Reviewed || r.SourceProjectID != "" {
+			return errDenied
+		}
+		if c.Request.Method == http.MethodDelete {
+			return tx.Exec("DELETE FROM syn_daily_reports WHERE id=?", id).Error
+		}
+		if c.ShouldBindJSON(&r.ReportInput) != nil {
+			return errInvalid
+		}
+		original := r.WorkMode
+		if err := normalizeReport(&r.ReportInput); err != nil {
+			return err
+		}
+		mode := r.WorkMode
+		r.WorkMode = original
+		return tx.Table("syn_daily_reports").Where("id=?", id).Updates(map[string]any{
+			"report_date": r.Date, "report_month": r.Date[:7], "work_type": r.WorkType, "work_mode": mode,
+			"reported_mode": original, "customer_short": r.CustomerShort, "plan_content": r.Plan,
+			"result_content": r.Result, "status": r.Status,
+		}).Error
+	})
+	date, _ := time.Parse(time.DateOnly, r.Date)
+	r.Day = date.Day()
+	r.forPage()
+	finish(c, r, err)
 }

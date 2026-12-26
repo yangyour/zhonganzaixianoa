@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/shared"
 )
 
@@ -144,6 +145,10 @@ type testPerm struct {
 	calls int
 }
 
+func (p *testPerm) HasAction(_ context.Context, u *shared.AuthUser, resource, action string) bool {
+	return u.IsAdmin || (u.IsDeptLead && resource == "synergy" && action == "publish")
+}
+
 func (p *testPerm) ApplyDataScope(q *gorm.DB, u *shared.AuthUser, cols shared.ScopeColumns) *gorm.DB {
 	p.calls++
 	if u.IsAdmin {
@@ -198,14 +203,24 @@ func TestPostgresRoutes(t *testing.T) {
 	}
 	run(string(sql))
 	run(string(sql))
+	for _, file := range []string{"004_workflow_engine.sql", "022_synergy_records.sql", "022_synergy_records.sql"} {
+		raw, err := os.ReadFile("../../../migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(string(raw))
+	}
 	perm, audit := &testPerm{}, &testAudit{}
-	m := NewModule(&shared.Deps{DB: tx, Perm: perm, Audit: audit})
+	deps := &shared.Deps{DB: tx, Perm: perm, Audit: audit}
+	m := NewModule(deps)
 	owner := &shared.AuthUser{ID: "wanghy", DeptID: "sales", Name: "王海洋", Department: "销售"}
 	lead := &shared.AuthUser{ID: "chenzy", DeptID: "sales", Name: "陈志远", IsDeptLead: true}
 	admin := &shared.AuthUser{ID: "admin", IsAdmin: true, Name: "向望俊"}
 	user := owner
 	router := gin.New()
-	m.RegisterRoutes(router.Group("/api/v1", func(c *gin.Context) { c.Set(shared.ContextUserKey, user) }))
+	group := router.Group("/api/v1", func(c *gin.Context) { c.Set(shared.ContextUserKey, user) })
+	m.RegisterRoutes(group)
+	workflow.NewModule(deps).RegisterRoutes(group)
 	call := func(method, path, body string, status int) json.RawMessage {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -266,7 +281,12 @@ func TestPostgresRoutes(t *testing.T) {
 	if read() {
 		t.Fatal("already read")
 	}
-	call("POST", "daily-reports/dr-1/read-receipt", "", 200)
+	firstRead := call("POST", "daily-reports/dr-1/read-receipt", "", 200)
+	if string(firstRead) != string(call("POST", "daily-reports/dr-1/read-receipt", "", 200)) {
+		t.Fatal("receipt timestamp changed")
+	}
+	call("DELETE", "daily-reports/dr-1", "", 403)
+	call("PUT", "daily-reports/dr-1", `{"plan":"覆盖批复"}`, 403)
 	if !read() {
 		t.Fatal("not read")
 	}
@@ -291,6 +311,118 @@ func TestPostgresRoutes(t *testing.T) {
 			t.Fatalf("%s %s", path, got)
 		}
 	}
+	record := func(method, path, body string) map[string]any {
+		t.Helper()
+		var result map[string]any
+		if err := json.Unmarshal(call(method, path, body, 200), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	report := record("POST", "daily-reports", `{"date":"2026-11-02","workType":"项目交付","workMode":"驻场实施","plan":"现场"}`)
+	reportPath := "daily-reports/" + report["id"].(string)
+	if get := record("GET", reportPath, ""); get["workMode"] != "驻场实施" || get["day"] != 2.0 {
+		t.Fatal(get)
+	}
+	if days, err := m.CountOnsiteDays(owner.ID, "2026-11"); err != nil || days != 2 {
+		t.Fatal(days, err)
+	}
+	if r := record("PUT", reportPath, `{"date":"2026-12-01","workMode":"远程会议","result":"完成"}`); r["workMode"] != "远程会议" || r["day"] != 1.0 {
+		t.Fatal(r)
+	}
+	found := false
+	for _, r := range matrix("").Reports {
+		if r.ID == report["id"] && r.WorkMode == "远程会议" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("reported mode lost")
+	}
+	user = lead
+	call("DELETE", reportPath, "", 403)
+	user = owner
+	call("DELETE", reportPath, "", 200)
+	call("GET", reportPath, "", 404)
+	call("DELETE", "daily-reports/"+first, "", 403)
+	for _, tc := range []struct{ resource, body, change, key, value string }{
+		{"work-plans", `{"title":"回访","targetMonth":"2026-11"}`, `{"ownerId":"fake","progress":100}`, "status", "已完成"},
+		{"trainings", `{"date":"2026-12-21","topic":"培训","type":"业务"}`, `{"id":"fake","topic":"跟进"}`, "topic", "跟进"},
+	} {
+		path := tc.resource + "/" + record("POST", tc.resource, tc.body)["id"].(string)
+		user = lead
+		call("PUT", path, tc.change, 403)
+		user = owner
+		record("PUT", path, tc.change)
+		if row := record("GET", path, ""); row[tc.key] != tc.value || row["ownerId"] != owner.ID {
+			t.Fatal(row)
+		}
+		call("DELETE", path, "", 200)
+		call("GET", path, "", 404)
+	}
+
+	claim := record("POST", "expenses", `{"date":"2026-12-21","customer":"客户","items":[{"category":"交通","amount":10.10},{"category":"餐费","amount":11.02}]}`)
+	path := "expenses/" + claim["id"].(string)
+	original := claim["workflowId"].(string)
+	assertStatus := func(id, status string) {
+		t.Helper()
+		var n int64
+		if err := tx.Table("wf_instances").Where("id=? AND status=?", id, status).Count(&n).Error; err != nil || n != 1 {
+			t.Fatalf("workflow %s: want %s, %v", id, status, err)
+		}
+	}
+	assertStatus(original, "RUNNING")
+	user = lead
+	call("DELETE", path, "", 403)
+	user = owner
+	call("PUT", path, `{"amount":99}`, 400)
+	assertStatus(original, "RUNNING")
+	edited := record("PUT", path, `{"remark":"更新明细说明"}`)
+	next := edited["workflowId"].(string)
+	if len(edited["items"].([]any)) != 2 || edited["amount"] != 21.12 || next == original {
+		t.Fatal(edited)
+	}
+	assertStatus(original, "WITHDRAWN")
+	assertStatus(next, "RUNNING")
+	if got := record("GET", path, ""); got["workflowId"] != next || got["status"] != "审批中" {
+		t.Fatal(got)
+	}
+	call("DELETE", path, "", 200)
+	assertStatus(next, "WITHDRAWN")
+	call("GET", path, "", 404)
+	var remaining int64
+	if err := tx.Table("syn_expense_items").Where("account_id=?", claim["id"]).Count(&remaining).Error; err != nil || remaining != 0 {
+		t.Fatal(remaining, err)
+	}
+	approved := record("POST", "expenses", `{"date":"2026-12-22","customer":"项目","category":"交通","amount":12.34}`)
+	user = admin
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/api/v1/workflows/tasks/"+approved["workflowId"].(string)+"/action", strings.NewReader(`{"action":"forceComplete"}`))
+	router.ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	user = owner
+	approvedPath := "expenses/" + approved["id"].(string)
+	if got := record("GET", approvedPath, ""); got["status"] != "已审批" {
+		t.Fatal(got)
+	}
+	call("PUT", approvedPath, `{"amount":200}`, 403)
+	call("DELETE", approvedPath, "", 403)
+	article := `{"category":"知识库","title":"培训通知","content":"培训内容","author":"其他人"}`
+	call("POST", "articles", article, 403)
+	user = lead
+	ap := "articles/" + record("POST", "articles", article)["id"].(string)
+	if got := record("PUT", ap, `{"title":"改期","author":"其他人"}`); got["author"] != lead.Name || got["title"] != "改期" {
+		t.Fatal(got)
+	}
+	user = owner
+	call("DELETE", ap, "", 403)
+	call("POST", ap+"/read", "", 200)
+	user = lead
+	call("DELETE", ap, "", 200)
+	call("GET", ap, "", 404)
+	user = owner
 	call("POST", "articles/art-01/read", "", 200)
 	call("POST", "articles/art-01/read", "", 200)
 	articles := func() []Article {
@@ -327,8 +459,33 @@ func TestPostgresRoutes(t *testing.T) {
 	if s := string(call("GET", "dashboards/presales", "", 200)); !strings.Contains(s, `"lt3Cnt":1`) || !strings.Contains(s, `"gt5Cnt":0`) || !strings.Contains(s, `"techOkRate":100`) {
 		t.Fatal(s)
 	}
+	run(`ALTER TABLE com_sales_contracts ADD COLUMN erp_synced boolean NOT NULL DEFAULT false,
+        ADD COLUMN finance_synced boolean NOT NULL DEFAULT true, ADD COLUMN sealed boolean NOT NULL DEFAULT true;
+        INSERT INTO com_sales_contracts(owner_id,date,amount,received_amount,brand,erp_synced) VALUES('fangm',current_date,700000,500000,'华为',true);
+        CREATE TABLE crm_customers(id text PRIMARY KEY,owner_id text,name text);
+        INSERT INTO crm_customers VALUES('mine','wanghy','本人'),('other','fangm','他人');
+        CREATE TABLE srv_tickets_400(id text PRIMARY KEY,customer_id text,status text,created_at timestamptz);
+        INSERT INTO srv_tickets_400 VALUES('a','mine','处理中',now()),('b','mine','待受理',now()),('c','other','待受理',now());
+        CREATE TABLE srv_msp_synced_tickets(id text PRIMARY KEY,customer_id text,status text,synced_at timestamptz);
+        INSERT INTO srv_msp_synced_tickets VALUES('x','mine','已闭环',now()),('y','other','待响应',now()),('z','mine','待响应',now()-interval '1 year');`)
+	if stats := record("GET", "dashboards/business", "")["bizStats"].(map[string]any); stats["erpSyncPct"] != 0.0 || stats["salesTotal"] != 1.0 {
+		t.Fatal(stats)
+	}
+	run("UPDATE com_sales_contracts SET erp_synced=true WHERE owner_id='wanghy'")
+	if stats := record("GET", "dashboards/business", "")["bizStats"].(map[string]any); stats["erpSyncPct"] != 100.0 {
+		t.Fatal(stats)
+	}
+	if got := record("GET", "dashboards/aftersales", ""); got["mspTotal"] != 1.0 || got["activeMsp"] != 0.0 || got["slaRate"] != 66.7 || got["active400"] != 2.0 {
+		t.Fatal(got)
+	}
+	if got := record("GET", "dashboards/aftersales?owner=fangm", ""); got["mspTotal"] != 0.0 || got["active400"] != 0.0 {
+		t.Fatal(got)
+	}
+	if got := record("GET", "portal/overview", ""); got["salesRate"] != 50.0 {
+		t.Fatal(got)
+	}
 	run("ALTER TABLE com_sales_contracts RENAME TO offline_sales")
-	if s := string(call("GET", "portal/overview?period=year", "", 200)); !strings.Contains(s, `"salesRate":120`) || !strings.Contains(s, `"degradedFromProjects":true`) {
+	if s := string(call("GET", "portal/overview?period=year", "", 200)); !strings.Contains(s, `"salesRate":40`) || !strings.Contains(s, `"degradedFromProjects":true`) {
 		t.Fatal("missing project fallback")
 	}
 	call("GET", "dashboards/invalid", "", 400)
