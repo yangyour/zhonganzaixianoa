@@ -2,6 +2,7 @@ package serviceticket
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -190,6 +191,15 @@ func (s service) create(c *gin.Context) {
 	db, u := s.db(c), shared.CurrentUser(c)
 	var t Ticket
 	var err error
+	if in.MSPTicketID != "" {
+		if !s.deps.Features.IsEnabled(c.Request.Context(), "integration.msp") {
+			response.Forbidden(c, "MSP 服务未启用")
+			return
+		}
+		t, err = s.convertMSP(db, u, in.MSPTicketID, in.CustomerID)
+		s.done(c, t.ID, t, err)
+		return
+	}
 	if in.Source == "企微群截图" {
 		if !s.deps.Features.IsEnabled(c.Request.Context(), "integration.wecomTicket") {
 			response.Forbidden(c, "企微工单未启用")
@@ -330,6 +340,7 @@ func (s service) replyWecom(c *gin.Context) {
 	var in struct {
 		Text    string `json:"text"`
 		Content string `json:"content"`
+		ReplyID string `json:"replyId"`
 	}
 	if !read(c, &in) {
 		return
@@ -366,12 +377,18 @@ func (s service) replyWecom(c *gin.Context) {
 		r.ID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("wecom-reply:"+u.ID+"\x00"+t.ID+"\x00"+key)).String()
 	}
 	db := s.db(c)
-	created := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).Create(&r)
-	if created.Error != nil {
-		fail(c, created.Error)
-		return
+	var inserted bool
+	if in.ReplyID != "" {
+		r.ID = in.ReplyID
+	} else {
+		created := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).Create(&r)
+		if created.Error != nil {
+			fail(c, created.Error)
+			return
+		}
+		inserted = created.RowsAffected == 1
 	}
-	if created.RowsAffected == 0 {
+	if !inserted {
 		var previous reply
 		if err := db.Where("id=? AND ticket_id=? AND sender_id=? AND chat_id=?", r.ID, t.ID, u.ID, b.ChatID).Take(&previous).Error; err != nil {
 			fail(c, err)
@@ -381,13 +398,28 @@ func (s service) replyWecom(c *gin.Context) {
 			response.Fail(c, http.StatusConflict, 40901, "回复内容已变化，请重新提交")
 			return
 		}
-		replyResult(c, previous)
-		return
+		ep, err := integration(db, wecomService)
+		if err != nil || ep == nil || previous.PushStatus != "投递失败" && previous.PushStatus != "回推失败" {
+			replyResult(c, previous)
+			return
+		}
+		// 只允许原发送人重试失败记录。同一条回复的并发请求只能有一个获得投递权。
+		claim := db.Model(&previous).Where("push_status=?", previous.PushStatus).Update("push_status", "待投递")
+		if claim.Error != nil {
+			fail(c, claim.Error)
+			return
+		}
+		if claim.RowsAffected == 0 {
+			if err := db.Where("id=?", r.ID).Take(&previous).Error; err != nil {
+				fail(c, err)
+				return
+			}
+			replyResult(c, previous)
+			return
+		}
+		r = previous
 	}
-	status := "已入队"
-	if s.enqueue(c.Request.Context(), "zhonganoa.wecom.ticket.reply", r) != nil {
-		status = "投递失败"
-	}
+	status := s.pushReply(db, r)
 	// 发布确认只代表队列接收。即使客户端断开也应保存结果，且不能覆盖消费者的最终回执。
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
 	defer cancel()
@@ -516,4 +548,76 @@ func (s service) msp(c *gin.Context, u *shared.AuthUser) {
 
 func validHours(v *float64) bool {
 	return v == nil || (*v >= 0 && *v <= 999999.99 && math.Round(*v*100)/100 == *v)
+}
+
+func (s service) retryMSP(c *gin.Context) {
+	t := mspTicket{ID: c.Param("id")}
+	err := s.sendMSP(s.db(c), shared.CurrentUser(c), &t)
+	s.done(c, t.ID, t, err)
+}
+
+// 直连网关时仅向配置的对端发送一次，不能同时向旧队列发布。只有明确的送达回执可标为已回推。
+func (s service) pushReply(db *gorm.DB, r reply) string {
+	ep, err := integration(db, wecomService)
+	if err != nil {
+		return "投递失败"
+	}
+	ctx := db.Statement.Context
+	if ep == nil {
+		if s.enqueue(ctx, "zhonganoa.wecom.ticket.reply", r) != nil {
+			return "投递失败"
+		}
+		return "已入队"
+	}
+	payload, err := json.Marshal(gin.H{"replyId": r.ID, "ticketId": r.TicketID, "chatId": r.ChatID, "text": r.Content})
+	var ack struct {
+		ReplyID, ChatID, TicketID string
+		Delivered                 *bool
+		Accepted                  bool
+	}
+	if err != nil || ep.post(ctx, "application/json", r.ID, payload, &ack) != nil ||
+		ack.ReplyID != r.ID || ack.ChatID != "" && ack.ChatID != r.ChatID || ack.TicketID != "" && ack.TicketID != r.TicketID {
+		return "回推失败"
+	}
+	if ack.Delivered != nil {
+		if *ack.Delivered {
+			return "已回推"
+		}
+		return "回推失败"
+	}
+	if ack.Accepted {
+		return "已入队"
+	}
+	return "回推失败"
+}
+
+// 签名回执仅能确认原群、原工单下的指定回复，成功后不被延迟的失败回调覆盖。
+func (s service) receipt(c *gin.Context) {
+	var in struct {
+		ReplyID, ChatID, TicketID string
+		Delivered                 *bool
+	}
+	if !read(c, &in) {
+		return
+	}
+	if in.ReplyID == "" || in.ChatID == "" || in.TicketID == "" || in.Delivered == nil {
+		response.BadRequest(c, "请核对回执信息")
+		return
+	}
+	status := "回推失败"
+	if *in.Delivered {
+		status = "已回推"
+	}
+	db := s.db(c)
+	var row reply
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND ticket_id=? AND chat_id=?", in.ReplyID, in.TicketID, in.ChatID).Take(&row).Error; err != nil {
+			return err
+		}
+		if row.PushStatus == "已回推" || row.PushStatus == status {
+			return nil
+		}
+		return tx.Model(&row).Update("push_status", status).Error
+	})
+	s.done(c, in.ReplyID, gin.H{"replyId": row.ID, "pushStatus": row.PushStatus}, err)
 }

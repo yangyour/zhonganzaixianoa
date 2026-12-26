@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -33,8 +34,9 @@ func RegisterRoutesWithWebhooks(authed, public *gin.RouterGroup, deps *shared.De
 	g := group(authed)
 	wecom := s.feature("integration.wecomTicket", "企微工单")
 	msp := s.feature("integration.msp", "MSP 服务")
-	callbacks.POST("/wecom/webhook", wecom, signed("WECOM_WEBHOOK_SECRET"), s.webhook)
-	callbacks.POST("/msp/webhook", msp, signed("MSP_WEBHOOK_SECRET"), s.mspWebhook)
+	callbacks.POST("/wecom/webhook", wecom, s.signed(wecomService, "WECOM_WEBHOOK_SECRET"), s.webhook)
+	callbacks.POST("/wecom/receipt", wecom, s.signed(wecomService, "WECOM_WEBHOOK_SECRET"), s.receipt)
+	callbacks.POST("/msp/webhook", msp, s.signed(mspService, "MSP_WEBHOOK_SECRET"), s.mspWebhook)
 	g.Use(func(c *gin.Context) {
 		if u := shared.CurrentUser(c); u == nil || u.ID == "" {
 			response.Unauthorized(c, "请先登录")
@@ -60,6 +62,7 @@ func RegisterRoutesWithWebhooks(authed, public *gin.RouterGroup, deps *shared.De
 	g.DELETE("/inspections/:id", s.deleteInspection)
 	g.GET("/msp", msp, list[mspTicket](s, "synced_at DESC, id"))
 	g.POST("/msp/dispatch", msp, s.dispatch)
+	g.POST("/msp/:id/retry", msp, s.retryMSP)
 }
 
 func (s service) feature(key, label string) gin.HandlerFunc {
@@ -72,9 +75,14 @@ func (s service) feature(key, label string) gin.HandlerFunc {
 }
 
 // 对接网关转发的 JSON。X-Signature = hex(HMAC-SHA256(secret, X-Timestamp+"."+原始请求体))。
-func signed(secretName string) gin.HandlerFunc {
+func (s service) signed(kind, secretName string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		key := os.Getenv(secretName)
+		if cfg, err := org.LoadExternalGateway(s.db(c), kind); err != nil {
+			key = ""
+		} else if cfg != nil {
+			key = cfg.Secret
+		}
 		if key == "" {
 			response.Fail(c, 503, 50301, "回调尚未配置")
 			c.Abort()

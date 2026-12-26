@@ -72,6 +72,7 @@ import {
   previewWecomScreenshotParse,
   pushWarrantyRenewalLead,
   replyTicketToWecom,
+  retryMspTicket,
   resolveStoredWecomChatId,
   upsertWecomBinding as apiUpsertWecomBinding,
   makeIdempotencyKey,
@@ -1034,11 +1035,11 @@ export const ServiceTicketHubPage: React.FC = () => {
         title: mspTitle.trim(),
         category: mspCategory,
         severity: mspSeverity,
-        engineer: user?.name || '何志伟',
+        engineer: user?.name || (remote ? undefined : '何志伟'),
       });
 
       if (res.source === 'remote') {
-        setRemoteMspRows((prev) => [res.data, ...(prev ?? mspTickets)]);
+        setRemoteMspRows((prev) => [res.data, ...(prev ?? mspTickets).filter(row => row.id !== res.data.id)]);
         if (res.data.status === '待派发') pushToast('已保存，等待 MSP 派发', 'info');
         else pushToast(`已派发 MSP 工单 ${res.data.mspTicketNo}`, 'success');
       } else {
@@ -1066,7 +1067,7 @@ export const ServiceTicketHubPage: React.FC = () => {
   /* ---------------- 工单抽屉直接回复回传企微群 ---------------- */
   const replyKey = useMemo(() => makeIdempotencyKey('reply'), [activeRowId, wecomReplyDraft]);
   useEffect(() => setWecomReplyDraft(''), [activeRowId]);
-  const handleSendWecomReply = async (overrideText?: string) => {
+  const handleSendWecomReply = async (overrideText?: string, replyId?: string) => {
     if (!activeRow) return;
     const text = (overrideText ?? wecomReplyDraft).trim();
     if (!text || sendingReply) return;
@@ -1077,7 +1078,8 @@ export const ServiceTicketHubPage: React.FC = () => {
         text,
         sender: user?.name || '何志伟',
         groupName: activeRow.wecomGroupName,
-        idempotencyKey: replyKey,
+        replyId,
+        idempotencyKey: replyId || replyKey,
       });
 
       if (res.source === 'remote') {
@@ -1096,7 +1098,7 @@ export const ServiceTicketHubPage: React.FC = () => {
       } else {
         syncWecomReplyToStore(activeRow.id, text);
       }
-      setWecomReplyDraft('');
+      if (!replyId) setWecomReplyDraft('');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '消息回传失败', 'warning');
     } finally {
@@ -2223,10 +2225,28 @@ export const ServiceTicketHubPage: React.FC = () => {
                               </div>
                               <div>{rep.text}</div>
                               {rep.side === 'oa' && (
-                                <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#0F8A5F]">
-                                  <CheckCircle2 className="h-2.5 w-2.5" />
-                                  {!remote || ('pushStatus' in rep && rep.pushStatus === '已回推') ? '已送达企微群'
-                                    : 'pushStatus' in rep && rep.pushStatus === '已入队' ? '待送达' : '未确认送达'}
+                                <div className="mt-1 flex items-center justify-end gap-1 text-[10px]">
+                                  {!remote || ('pushStatus' in rep && rep.pushStatus === '已回推') ? (
+                                    <span className="inline-flex items-center gap-1 text-[#0F8A5F]">
+                                      <CheckCircle2 className="h-2.5 w-2.5" />已送达企微群
+                                    </span>
+                                  ) : 'pushStatus' in rep && (rep.pushStatus === '已入队' || rep.pushStatus === '待投递') ? (
+                                    <span className="text-slate-600">待送达</span>
+                                  ) : (
+                                    <>
+                                      <span className="text-amber-700">未确认送达</span>
+                                      {'senderId' in rep && rep.senderId === user?.id && (
+                                        <button
+                                          type="button"
+                                          disabled={sendingReply}
+                                          className="font-medium hover:underline disabled:opacity-50"
+                                          onClick={() => void handleSendWecomReply(rep.text, rep.id)}
+                                        >
+                                          重试
+                                        </button>
+                                      )}
+                                    </>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -3451,7 +3471,7 @@ export const ServiceTicketHubPage: React.FC = () => {
             title={activeMspTicket?.title || ''}
             subtitle={
               activeMspTicket
-                ? `${activeMspTicket.mspTicketNo} · ${activeMspTicket.customerName}`
+                ? `${activeMspTicket.mspTicketNo || activeMspTicket.status} · ${activeMspTicket.customerName}`
                 : ''
             }
             badge={activeMspTicket ? <StatusBadge value={activeMspTicket.status} /> : undefined}
@@ -3460,51 +3480,72 @@ export const ServiceTicketHubPage: React.FC = () => {
             footer={
               activeMspTicket ? (
                 <div className="flex w-full items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    disabled={submitting400 || activeMspTicket.status === '待派发'}
-                    onClick={async () => {
-                      setSubmitting400(true);
-                      try {
-                        const title = `[MSP转400] ${activeMspTicket.title}`;
-                        const extra = `源自 MSP 工单 ${activeMspTicket.mspTicketNo}，核定工时 ${activeMspTicket.workHours.toFixed(1)}h`;
-                        const res = await apiCreate400Ticket({
-                          customerId: customers.find(c => c.name === activeMspTicket.customerName)?.id,
-                          customer: activeMspTicket.customerName,
-                          title,
-                          brand: '深信服',
-                          owner: activeMspTicket.engineer,
-                          ticketSource: 'MSP平台联动',
-                          extra,
-                        });
-                        if (res.source === 'remote') {
-                          setRemote400Rows((prev) => [res.data, ...(prev ?? tickets400)]);
-                          pushToast(`已转建 400 协同工单 ${res.data.code}`, 'success');
-                        } else {
-                          setRowEnrichmentMap((prev) => ({
-                            ...prev,
-                            [`${activeMspTicket.customerName}::${title}`]: { brand: '深信服' },
-                          }));
-                          sync400TicketToStore({
+                  {remote && activeMspTicket.status === '待派发' ? (
+                    <button type="button" disabled={submittingMsp} className="oa-btn-brand text-xs"
+                      onClick={async () => {
+                        setSubmittingMsp(true);
+                        try {
+                          const updated = await retryMspTicket(activeMspTicket.id);
+                          setRemoteMspRows(rows => rows?.map(row => row.id === updated.id ? updated : row) ?? null);
+                          setActiveMspTicket(row => row?.id === updated.id ? updated : row);
+                          if (updated.status === '待派发') pushToast('尚未收到 MSP 单号', 'info');
+                          else pushToast('MSP 已接单', 'success');
+                        } catch (err) {
+                          pushToast(err instanceof Error ? err.message : '未确认派发结果', 'warning');
+                        } finally {
+                          setSubmittingMsp(false);
+                        }
+                      }}
+                    >
+                      {submittingMsp ? '派发中' : '重新派发'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={submitting400}
+                      onClick={async () => {
+                        setSubmitting400(true);
+                        try {
+                          const title = `[MSP转400] ${activeMspTicket.title}`;
+                          const extra = `源自 MSP 工单 ${activeMspTicket.mspTicketNo}，核定工时 ${activeMspTicket.workHours.toFixed(1)}h`;
+                          const res = await apiCreate400Ticket({
+                            mspTicketId: activeMspTicket.id,
                             customer: activeMspTicket.customerName,
                             title,
+                            brand: remote ? undefined : '深信服',
                             owner: activeMspTicket.engineer,
                             ticketSource: 'MSP平台联动',
                             extra,
                           });
+                          if (res.source === 'remote') {
+                            setRemote400Rows((prev) => [res.data, ...(prev ?? tickets400).filter(row => row.id !== res.data.id)]);
+                            pushToast(`已转建 400 协同工单 ${res.data.code}`, 'success');
+                          } else {
+                            setRowEnrichmentMap((prev) => ({
+                              ...prev,
+                              [`${activeMspTicket.customerName}::${title}`]: { brand: '深信服' },
+                            }));
+                            sync400TicketToStore({
+                              customer: activeMspTicket.customerName,
+                              title,
+                              owner: activeMspTicket.engineer,
+                              ticketSource: 'MSP平台联动',
+                              extra,
+                            });
+                          }
+                          setActiveMspTicket(null);
+                          setViewTab('400');
+                        } catch {
+                          pushToast('转建失败，请核对客户', 'error');
+                        } finally {
+                          setSubmitting400(false);
                         }
-                        setActiveMspTicket(null);
-                        setViewTab('400');
-                      } catch {
-                        pushToast('转建失败，请核对客户', 'error');
-                      } finally {
-                        setSubmitting400(false);
-                      }
-                    }}
-                    className="oa-btn-brand text-xs"
-                  >
-                    转立 400 协同工单
-                  </button>
+                      }}
+                      className="oa-btn-brand text-xs"
+                    >
+                      转立 400 协同工单
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setActiveMspTicket(null)}

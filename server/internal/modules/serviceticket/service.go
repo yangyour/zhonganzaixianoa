@@ -1,15 +1,12 @@
 package serviceticket
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -127,29 +124,6 @@ func (s service) enrich(db *gorm.DB, u *shared.AuthUser, t *Ticket) error {
 // OCR 适配器接收图片字节，返回 {"text":"..."}。禁止跟随重定向转发客户资料。
 var gateway = &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-func post(ctx context.Context, url, token, kind string, data []byte, out any) error {
-	if url == "" {
-		return errIntegration
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
-	if err != nil {
-		return errIntegration
-	}
-	req.Header.Set("Content-Type", kind)
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	res, err := gateway.Do(req)
-	if err != nil {
-		return errIntegration
-	}
-	defer res.Body.Close()
-	if res.StatusCode/100 != 2 || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(out) != nil {
-		return errIntegration
-	}
-	return nil
-}
-
 func (s service) draft(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket, error) {
 	var b binding
 	var t Ticket
@@ -192,7 +166,7 @@ func (s service) draft(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket, 
 		prefixKey = "manual\x00" + t.CustomerID
 	}
 	prefix := fmt.Sprintf("wecom/%x/", sha256.Sum256([]byte(prefixKey)))
-	x, text, kind, err := s.recognize(db.Statement.Context, in, prefix)
+	x, text, kind, err := s.recognize(db, in, prefix)
 	if err != nil {
 		return t, err
 	}
@@ -238,9 +212,14 @@ func insertTicket(db *gorm.DB, t *Ticket, id string) error {
 	return db.Create(t).Error
 }
 
-func (s service) existing(db *gorm.DB, u *shared.AuthUser, msg string) (Ticket, error) {
+func (s service) existing(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket, error) {
 	var t Ticket
-	err := s.scoped(db, u).Where("id = (SELECT ticket_id FROM srv_webhook_idempotency WHERE source = ? AND msg_id = ?)", "wecom", msg).Take(&t).Error
+	q := s.scoped(db, u).Where("id = (SELECT ticket_id FROM srv_webhook_idempotency WHERE source = ? AND msg_id = ?)", "wecom", in.MsgID)
+	if u == nil {
+		// 回调重放也需核实原群仍绑定同一个客户。
+		q = q.Where("wecom_chat_id=? AND EXISTS(SELECT 1 FROM srv_wecom_group_bindings b WHERE b.active AND b.chat_id=srv_tickets_400.wecom_chat_id AND b.customer_id=srv_tickets_400.customer_id)", in.ChatID)
+	}
+	err := q.Take(&t).Error
 	t.reminders()
 	return t, err
 }
@@ -257,7 +236,7 @@ func (s service) receive(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket
 		locked, err := s.deps.Redis.SetNX(ctx, s.deps.RedisKey("wecom_msg:"+in.MsgID), "1", 5*time.Minute).Result()
 		cancel()
 		if err == nil && !locked {
-			if prev, err := s.existing(db, u, in.MsgID); !errors.Is(err, gorm.ErrRecordNotFound) {
+			if prev, err := s.existing(db, u, in); !errors.Is(err, gorm.ErrRecordNotFound) {
 				return prev, err
 			}
 		}
@@ -270,7 +249,7 @@ func (s service) receive(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket
 		}
 		if r.RowsAffected == 0 {
 			var err error
-			t, err = s.existing(tx, u, in.MsgID)
+			t, err = s.existing(tx, u, in)
 			return err
 		}
 		var err error
@@ -387,32 +366,19 @@ func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket, key stri
 			if err := s.scoped(db, u).Where("id=? AND customer_id=?", t.ID, t.CustomerID).Take(&previous).Error; err != nil {
 				return err
 			}
-			if previous.EventType != t.EventType || previous.Title != t.Title {
+			if previous.ExternalTicketID != "" {
+				*t = previous
+				return nil
+			}
+			if previous.EventType != t.EventType || previous.Title != t.Title || previous.Severity != t.Severity || previous.EngineerName != t.EngineerName {
 				return inputError("派单编号已使用，请刷新")
 			}
 			*t = previous
-			return nil
 		}
-		token := os.Getenv("MSP_API_TOKEN")
-		if token == "" || os.Getenv("MSP_DISPATCH_URL") == "" {
-			return nil
-		}
-		t.Status = "待响应"
-		data, err := json.Marshal(t)
-		if err != nil {
-			return err
-		}
-		var result struct {
-			ExternalTicketID string `json:"externalTicketId"`
-		}
-		if err = post(db.Statement.Context, os.Getenv("MSP_DISPATCH_URL"), token, "application/json", data, &result); err != nil {
-			return err
-		}
-		t.ExternalTicketID = strings.TrimSpace(result.ExternalTicketID)
-		if t.ExternalTicketID == "" {
-			return errIntegration
-		}
-		return db.Model(t).Select("external_ticket_id", "status").Updates(t).Error
+		return s.sendMSP(db, u, t)
+	}
+	if t.Status == "待派发" {
+		return inputError("请核对 MSP 工单状态")
 	}
 	// 绩效按 synced_at 归月。闭环重推或工时更正保留原闭环时间。
 	updates := clause.AssignmentColumns(columns)
@@ -422,17 +388,108 @@ func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket, key stri
  THEN srv_msp_synced_tickets.synced_at ELSE excluded.synced_at END`
 	}
 	updates = append(updates, clause.Assignment{Column: clause.Column{Name: "synced_at"}, Value: gorm.Expr(stamp)})
-	// 同一外部编号只能更新原客户，不能借回调把工单转到其他客户。
+	// 同一外部编号只能更新原客户。迟到的处理中事件不能重开已闭环的工单或覆盖确认工时。
+	condition := "srv_msp_synced_tickets.customer_id = excluded.customer_id"
+	progress := statusProvided && t.Status != "已闭环" && t.Status != "已关闭"
+	if progress {
+		condition += " AND srv_msp_synced_tickets.status NOT IN ('已闭环','已关闭','已完成','closed','CLOSED')"
+	}
 	r := db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "external_ticket_id"}},
 		DoUpdates: updates,
-		Where:     clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "srv_msp_synced_tickets.customer_id = excluded.customer_id"}}},
+		Where:     clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: condition}}},
 	}, clause.Returning{}).Create(t)
 	if r.Error != nil {
 		return r.Error
 	}
 	if r.RowsAffected == 0 {
+		if progress {
+			var current mspTicket
+			err := db.Where("external_ticket_id=? AND customer_id=?", t.ExternalTicketID, t.CustomerID).Take(&current).Error
+			if err == nil {
+				*t = current
+				return nil
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
 		return inputError("MSP 工单与客户不匹配")
 	}
 	return nil
+}
+
+// 只处理当前用户提交的单号。重试复用本地 ID，锁内复核归属和回执，防止重复点击二次派单。
+func (s service) sendMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var row mspTicket
+		if err := s.scoped(tx, u).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", t.ID).Take(&row).Error; err != nil {
+			return err
+		}
+		*t = row
+		if row.ExternalTicketID != "" || row.Status != "待派发" || row.Direction != "outbound" {
+			return nil
+		}
+		ep, err := integration(tx, mspService)
+		if err != nil || ep == nil {
+			return err
+		}
+		row.Status = "待响应"
+		data, err := json.Marshal(row)
+		if err != nil {
+			return err
+		}
+		var result struct{ ExternalTicketID, CustomerID string }
+		if err = ep.post(tx.Statement.Context, "application/json", row.ID, data, &result); err != nil {
+			return err
+		}
+		row.ExternalTicketID = strings.TrimSpace(result.ExternalTicketID)
+		if row.ExternalTicketID == "" || result.CustomerID != "" && result.CustomerID != row.CustomerID {
+			return errIntegration
+		}
+		row.SyncedAt = time.Now()
+		if err = tx.Model(&row).Select("external_ticket_id", "status", "synced_at").Updates(&row).Error; err != nil {
+			return err
+		}
+		*t = row
+		return nil
+	})
+}
+
+// 原平台单号唯一。只允许从已确认的可见工单转建，同一外部工单重复转建返回原 400 单。
+func (s service) convertMSP(db *gorm.DB, u *shared.AuthUser, id, customerID string) (Ticket, error) {
+	var t Ticket
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var source mspTicket
+		if err := s.scoped(tx, u).Where("id=?", id).Take(&source).Error; err != nil {
+			return err
+		}
+		if source.ExternalTicketID == "" || source.Status == "待派发" {
+			return inputError("请先确认 MSP 派单结果")
+		}
+		if customerID != "" && customerID != source.CustomerID {
+			return inputError("MSP 工单与客户不匹配")
+		}
+		ticketID := uuid.NewString()
+		r := tx.Exec("INSERT INTO srv_webhook_idempotency(source,msg_id,ticket_id) VALUES ('msp',?,?) ON CONFLICT(source,msg_id) DO NOTHING", source.ExternalTicketID, ticketID)
+		if r.Error != nil {
+			return r.Error
+		}
+		if r.RowsAffected == 0 {
+			return s.scoped(tx, u).Where("customer_id=? AND id=(SELECT ticket_id FROM srv_webhook_idempotency WHERE source='msp' AND msg_id=?)", source.CustomerID, source.ExternalTicketID).Take(&t).Error
+		}
+		t.Customer = source.Customer
+		t.Source = "MSP平台联动"
+		t.Severity = source.Severity
+		t.Title = "[MSP转400] " + source.Title
+		if source.Title == "" {
+			t.Title = "[MSP转400] " + source.EventType
+		}
+		t.Description = fmt.Sprintf("源自 MSP 工单 %s，核定工时 %.2fh", source.ExternalTicketID, source.WorkHours)
+		if err := s.enrich(tx, u, &t); err != nil {
+			return err
+		}
+		return insertTicket(tx, &t, ticketID)
+	})
+	return t, err
 }

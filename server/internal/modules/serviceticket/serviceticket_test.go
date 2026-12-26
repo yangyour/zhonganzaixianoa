@@ -115,6 +115,10 @@ func fixture(t *testing.T) *shared.Deps {
 		must(t, e)
 		exec(string(change))
 		exec(string(change))
+		source, e := os.ReadFile("../../../migrations/045_msp_ticket_source.sql")
+		must(t, e)
+		exec(string(source))
+		exec(string(source))
 		var count int64
 		must(t, db.Model(&Ticket{}).Count(&count).Error)
 		if count != 1 {
@@ -286,6 +290,9 @@ func TestWecomWebhookIdempotency(t *testing.T) {
 	}
 	must(t, d.DB.Model(&binding{}).Where("chat_id=?", "chat").Updates(map[string]any{"customer_id": "other", "group_name": "迁移后群名"}).Error)
 	sendReply("已受理", 404)
+	if send(body, key).Code != 404 {
+		t.Fatal("迁移群绑定后重复回调泄露旧客户工单")
+	}
 	if got := result[Ticket](t, request(r, "GET", "/400/"+first.ID, "", "")); got.WecomGroupName != "" {
 		t.Fatal("跨客户群名泄漏")
 	}
@@ -436,6 +443,21 @@ func TestMSP(t *testing.T) {
 	if out.ExternalTicketID != "msp-1" || out.Direction != "outbound" {
 		t.Fatal(out)
 	}
+	convert := func(cid string) *httptest.ResponseRecorder {
+		return request(r, "POST", "/400", fmt.Sprintf(`{"mspTicketId":%q,"customerId":%q,"vendorBrand":"假品牌"}`, out.ID, cid), "")
+	}
+	if convert("other").Code != 400 {
+		t.Fatal("跨客户转建")
+	}
+	first := result[Ticket](t, convert(out.CustomerID))
+	if first.Source != "MSP平台联动" || first.VendorBrand != "" || first.CustomerID != out.CustomerID || result[Ticket](t, convert(out.CustomerID)).ID != first.ID {
+		t.Fatal("MSP 转建来源或去重错误")
+	}
+	d.Features = features{off: "integration.msp"}
+	if convert(out.CustomerID).Code != 403 {
+		t.Fatal("MSP 关闭后仍允许转建")
+	}
+	d.Features = features{}
 	body := `{"externalTicketId":"msp-1","customerId":"crm:002082","eventType":"威胁处置","status":"已闭环","workHours":4.25}`
 	for i := 0; i < 2; i++ {
 		in := result[mspTicket](t, request(r, "POST", "/msp/webhook", body, token))
@@ -490,6 +512,10 @@ func TestSignedGateways(t *testing.T) {
 	}
 	if send(`"workHours":0.001`).Code != 400 {
 		t.Fatal("超精度工时")
+	}
+	late := result[mspTicket](t, send(`"status":"处理中","workHours":0.25`))
+	if late.Status != "已闭环" || late.WorkHours != closed.WorkHours || !late.SyncedAt.Equal(closed.SyncedAt) {
+		t.Fatal("过期回调覆盖闭环记录")
 	}
 	replay := result[mspTicket](t, send(`"status":"已完成"`))
 	corrected := result[mspTicket](t, send(`"workHours":0`))

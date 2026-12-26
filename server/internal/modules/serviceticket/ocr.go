@@ -6,10 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/minio/minio-go/v7"
+	"gorm.io/gorm"
 )
 
 func classify(text string, x extraction) (string, string) {
@@ -38,7 +38,8 @@ func classify(text string, x extraction) (string, string) {
 }
 
 // 文件名和群聊附言经常与图片同时提交，只有识别服务返回的文字才算截图识别结果。
-func (s service) recognize(ctx context.Context, in screenshot, prefix string) (extraction, string, string, error) {
+func (s service) recognize(db *gorm.DB, in screenshot, prefix string) (extraction, string, string, error) {
+	ctx := db.Statement.Context
 	var x extraction
 	if len(in.Image) > 0 {
 		kind := http.DetectContentType(in.Image)
@@ -49,7 +50,11 @@ func (s service) recognize(ctx context.Context, in screenshot, prefix string) (e
 			return x, "", "", errIntegration
 		}
 		var result struct{ Text string }
-		if err := post(ctx, os.Getenv("WECOM_OCR_URL"), os.Getenv("WECOM_OCR_TOKEN"), kind, in.Image, &result); err != nil {
+		ep, err := integration(db, ocrService)
+		if err != nil || ep == nil {
+			return x, "", "", errIntegration
+		}
+		if err := ep.post(ctx, kind, "", in.Image, &result); err != nil {
 			return x, "", "", err
 		}
 		text := strings.TrimSpace(result.Text)

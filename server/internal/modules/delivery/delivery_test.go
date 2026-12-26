@@ -210,15 +210,27 @@ func TestNormalizeOrderTypeAndRoutes(t *testing.T) {
 
 	// Verify both POST and PATCH routes for checklist and KCP 1-4 persist to DB
 	call("POST", "/orders/"+delOut.Data.ID+"/checklist", `{"key":"kickoffMeeting","checked":true}`, 200)
-	call("PATCH", "/orders/"+delOut.Data.ID+"/checklist/hldReviewed", `{"checked":true}`, 200)
-	call("POST", "/orders/"+delOut.Data.ID+"/checklist", `{"key":"unknown","checked":true}`, 400)
-
-	call("POST", "/orders/"+delOut.Data.ID+"/kcp", `{"key":"kcp1","passed":true}`, 200)
-	call("PATCH", "/orders/"+delOut.Data.ID+"/kcp/kcp2", `{"passed":true}`, 200)
-	call("POST", "/orders/"+delOut.Data.ID+"/kcp", `{"kcpCode":"kcp3","passed":true}`, 200)
-	call("PATCH", "/orders/"+delOut.Data.ID+"/kcp/kcp4", `{"passed":true}`, 200)
-	call("POST", "/orders/"+delOut.Data.ID+"/kcp", `{"key":"kcp9","passed":true}`, 400)
-
+	base := "/orders/" + delOut.Data.ID
+	call("PATCH", base+"/checklist/hldReviewed", `{"checked":true}`, 400)
+	call("POST", base+"/checklist", `{"key":"unknown","checked":true}`, 400)
+	call("POST", base+"/kcp", `{"key":"kcp9","passed":true}`, 400)
+	call("PATCH", base+"/kcp/kcp4", `{"passed":true}`, 400)
+	for i, stage := range stages[:len(stages)-1] {
+		for _, key := range required["DELIVERY"][stage] {
+			call("PATCH", base+"/checklist/"+key, `{"checked":true}`, 200)
+		}
+		next := stages[i+1]
+		if gate := gateBefore[next]; gate != "" {
+			if gate == "kcp1" || gate == "kcp3" {
+				call("POST", base+"/kcp", fmt.Sprintf(`{"kcpCode":%q,"passed":true}`, gate), 200)
+			} else {
+				call("PATCH", base+"/kcp/"+gate, `{"passed":true}`, 200)
+			}
+		}
+		if next != "完成" {
+			call("POST", base+"/advance", "{}", 200)
+		}
+	}
 	// Verify risk creation (including level/title aliases) and resolution
 	riskBody := call("POST", "/orders/"+delOut.Data.ID+"/risks", `{"level":"一般关注","title":"机房进场许可待确认"}`, 200)
 	var riskOut struct {
@@ -467,6 +479,9 @@ func TestPostgresRoutes(t *testing.T) {
 		call("PATCH", base+"/checklist/kickoffMeeting", `{"key":"topoUploaded","checked":true}`, 400)
 		post("/notify-stakeholders", `{"stakeholders":[{"name":"项目经理","email":"test@example.invalid"}]}`, 503)
 		post("/checklist", `{"key":"unknown","checked":true}`, 400)
+		post("/checklist", `{"key":"acceptanceSigned","checked":true}`, 400)
+		post("/kcp", `{"key":"kcp4","passed":true}`, 400)
+		post("/reviews", `{"timeliness":5,"recommendation":5,"problemSolving":4,"expertise":5,"attitude":5}`, 400)
 		for i, stage := range stages[:len(stages)-1] {
 			if len(required[typ][stage]) > 0 {
 				post("/advance", "", 400)
@@ -480,6 +495,8 @@ func TestPostgresRoutes(t *testing.T) {
 				post("/kcp", fmt.Sprintf(`{"key":%q,"passed":true}`, gate), 200)
 			}
 			if stage == "执行" {
+				post("/checklist", `{"key":"kickoffMeeting","checked":false}`, 400)
+				post("/kcp", `{"key":"kcp1","passed":false}`, 400)
 				var r risk
 				result := post("/risks", `{"riskLevel":"阻塞风险","description":"割接窗口尚未确认"}`, 200)
 				if err := json.Unmarshal([]byte(result), &r); err != nil || r.ID == "" {

@@ -227,6 +227,7 @@ interface BackendMspTicketDto {
 }
 
 interface BackendReplyDto {
+  senderId?: string;
   pushStatus?: string;
   id: string;
   sender?: string;
@@ -261,6 +262,7 @@ export interface Ticket400ListResult {
 }
 
 export interface Create400TicketPayload {
+  mspTicketId?: string;
   customer: string;
   customerId?: string;
   title: string;
@@ -321,6 +323,7 @@ export interface ParseWecomScreenshotResult {
 }
 
 export interface ReplyTicketToWecomPayload {
+  replyId?: string;
   text: string;
   sender?: string;
   groupName?: string;
@@ -720,6 +723,7 @@ function mapBackendReply(dto: BackendReplyDto, fallbackSender: string, fallbackT
       (dto.createdAt ? dto.createdAt.replace('T', ' ').slice(0, 16) : getNowMinuteStr()),
     text: dto.text || fallbackText,
     side: dto.side || 'oa',
+    ...(dto.senderId ? { senderId: dto.senderId } : {}),
     ...(dto.pushStatus ? { pushStatus: dto.pushStatus } : {}),
   };
 }
@@ -1099,6 +1103,7 @@ export async function create400Ticket(
         vendorBrand: normalizedBrand,
         snCode: payload.snCode?.trim() || '',
         source: backendSource,
+        mspTicketId: payload.mspTicketId,
         severity: payload.priority || '常规',
         title,
         description: localRow.extra,
@@ -1356,7 +1361,7 @@ export async function replyTicketToWecom(
       {
         method: 'POST',
         headers: { 'Idempotency-Key': key },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, replyId: payload.replyId }),
       }
     );
     if (!res.data?.id || !['已回推', '已入队', '待投递'].includes(res.data.pushStatus || '')) throw new Error('未确认回复状态');
@@ -1687,6 +1692,15 @@ export async function listMspTickets(
   return { data: res.data, source: 'remote' };
 }
 
+export async function retryMspTicket(id: string): Promise<MspSyncedTicket> {
+  const res = await request<BackendMspTicketDto>(
+    SERVICE_TICKET_ENDPOINTS.mspTickets + '/' + encodeURIComponent(id) + '/retry',
+    { method: 'POST' }
+  );
+  if (!res.data || res.data.id !== id) throw new Error('未确认派发结果，请刷新核对');
+  return mapBackendMspTicket(res.data);
+}
+
 export async function dispatchMspTicket(
   payload: DispatchMspTicketPayload
 ): Promise<ApiCallResult<MspSyncedTicket>> {
@@ -1727,7 +1741,7 @@ export async function dispatchMspTicket(
         title,
         eventType: payload.category,
         severity: payload.severity,
-        engineerName: localTicket.engineer,
+        engineerName: payload.engineer?.trim() || undefined,
         direction: 'outbound',
       }),
     });
