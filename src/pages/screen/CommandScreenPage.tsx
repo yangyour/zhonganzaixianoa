@@ -26,12 +26,19 @@ import { BRAND_CONFIG } from '@/config/brand';
 import {
   computeCommandScreenSnapshot,
   getCommandScreenSnapshot,
+  getRealtimeProgress,
+  type RealtimeProgressData,
   type CommandScreenSnapshot,
 } from '@/services/api/analyticsKpi.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import { getNowDateTimeStr } from '@/utils/date';
 
+const REMOTE = API_MODE === 'remote';
+const EMPTY_CONTEXT = {
+  activeRegion: '全部大区', projects: [], channels: [], salesContracts: [], projectDeliveries: [],
+  liveEvents: [], todoCount: 0, isFeatureEnabled: () => false,
+};
 const REGIONS = ['全部大区', '华南大区', '华东大区', '华北大区', '西南大区'] as const;
 
 const AMOUNT_SPLIT_RE = /(¥?\d[\d,.]*\s*(?:万元|万|元|%))/g;
@@ -53,6 +60,7 @@ function renderEventText(text: string): React.ReactNode {
 export const CommandScreenPage: React.FC = () => {
   const navigate = useNavigate();
   const {
+    user,
     channels,
     projects,
     hubData,
@@ -69,12 +77,20 @@ export const CommandScreenPage: React.FC = () => {
   const [pulseDelta, setPulseDelta] = useState(0);
   const [pollTick, setPollTick] = useState(0);
   const [activeRegion, setActiveRegion] = useState<string>('全部大区');
-  const [remoteSnapshot, setRemoteSnapshot] = useState<CommandScreenSnapshot | null>(null);
+  const [result, setResult] = useState<{
+    scope: string;
+    snapshot?: CommandScreenSnapshot;
+    progress?: RealtimeProgressData;
+    error?: string;
+  } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const scope = JSON.stringify([user?.id, user?.username, user?.personaId, activeRegion]);
+  const refresh = () => setPollTick((tick) => tick + 1);
 
   // 纯前端时钟与动态高亮节拍，与后端接口轮询彻底解耦
   useEffect(() => {
     const clock = window.setInterval(() => {
-      setNowText(getNowDateTimeStr());
+      if (!REMOTE) setNowText(getNowDateTimeStr());
       if (liveOn) {
         setPulseDelta((d) => (d + 1) % 24);
       }
@@ -85,10 +101,12 @@ export const CommandScreenPage: React.FC = () => {
   // 合理的 45 秒静默数据轮询（非 1.5s 风暴）
   useEffect(() => {
     if (!liveOn || API_MODE !== 'remote') return;
-    const poller = window.setInterval(() => {
-      setPollTick((t) => t + 1);
-    }, 45000);
-    return () => window.clearInterval(poller);
+    const poller = window.setInterval(refresh, 45000);
+    window.addEventListener('online', refresh);
+    return () => {
+      window.clearInterval(poller);
+      window.removeEventListener('online', refresh);
+    };
   }, [liveOn]);
 
   useEffect(() => {
@@ -105,9 +123,9 @@ export const CommandScreenPage: React.FC = () => {
     }
   };
 
-  const localSnapshot = useMemo(
-    () =>
-      computeCommandScreenSnapshot({
+  const current = result?.scope === scope ? result : null;
+  const snap = useMemo(
+    () => current?.snapshot ?? computeCommandScreenSnapshot(REMOTE ? EMPTY_CONTEXT : {
         activeRegion,
         channels,
         projects,
@@ -119,6 +137,7 @@ export const CommandScreenPage: React.FC = () => {
         isFeatureEnabled,
       }),
     [
+      current,
       activeRegion,
       channels,
       projects,
@@ -132,51 +151,57 @@ export const CommandScreenPage: React.FC = () => {
   );
 
   useEffect(() => {
-    if (API_MODE !== 'remote') {
-      setRemoteSnapshot(null);
-      return;
-    }
+    if (!REMOTE) return;
     const ac = new AbortController();
-    getCommandScreenSnapshot(
-      {
-        activeRegion,
-        channels,
-        projects,
-        salesContracts: hubData.salesContracts || [],
-        projectDeliveries: hubData.projectDelivery || [],
-        salesTargets,
-        liveEvents,
-        todoCount,
-        isFeatureEnabled,
-      },
-      ac.signal
-    )
-      .then((res) => {
-        if (res.source === 'remote') setRemoteSnapshot(res.data);
-      })
-      .catch(() => {});
+    setRefreshing(true);
+    const load = async () => {
+      const screen = await getCommandScreenSnapshot({ ...EMPTY_CONTEXT, activeRegion }, ac.signal);
+      if (ac.signal.aborted) return;
+      if (screen.source !== 'remote') throw new Error();
+      // 大屏接口不提供地域排行、播报或风险明细，使用本人有权查看的进度记录。
+      const report = await getRealtimeProgress({}, {
+        projects: [], deliveries: [], salesContracts: [], channels: [],
+      }, ac.signal).catch(() => null);
+      if (!ac.signal.aborted) {
+        setResult({ scope, snapshot: screen.data, progress: report?.source === 'remote' ? report.data : undefined });
+      }
+    };
+    void load().catch((error) => {
+      if (!ac.signal.aborted) {
+        const forbidden = error instanceof Error && error.message.includes('(403)');
+        setResult({ scope, error: forbidden ? '无权查看经营大屏' : '大屏数据加载失败' });
+      }
+    }).finally(() => {
+      if (!ac.signal.aborted) setRefreshing(false);
+    });
     return () => ac.abort();
-  }, [
-    activeRegion,
-    pollTick,
-    channels,
-    projects,
-    hubData.salesContracts,
-    hubData.projectDelivery,
-    salesTargets,
-    liveEvents,
-    todoCount,
-    isFeatureEnabled,
-  ]);
+  }, [activeRegion, scope, pollTick]);
 
-  const snap = remoteSnapshot ?? localSnapshot;
+  const ready = !REMOTE || Boolean(current?.snapshot);
+  const progress = current?.progress;
+  const missingProgress = REMOTE && !progress;
+  const financeEnabled = snap.financeEnabled ?? snap.contractEnabled;
+  const showChannelQuarters = snap.channelEnabled && snap.quarterChannel.length === 4;
+  const events = REMOTE ? (progress?.rows ?? []).slice(0, 5).map((row) => ({
+    id: row.id, time: row.updatedAt.slice(5, 16), tag: row.category, region: row.department,
+    text: `${row.title} · ${row.stage} · ${row.progress}%`,
+    tone: row.health === '已完成' ? 'emerald' : row.health === '正常推进' ? 'sky' : 'amber',
+  })) : snap.visibleEvents;
+  const alerts = REMOTE ? (progress?.rows ?? [])
+    .filter((row) => row.health === '风险预警' || row.health === '临期关注')
+    .sort((a, b) => Number(b.health === '风险预警') - Number(a.health === '风险预警'))
+    .slice(0, 4)
+    .map((row) => ({
+      id: row.id, name: row.title, status: row.health,
+      tone: row.health === '风险预警' ? 'rose' as const : 'amber' as const,
+    })) : snap.riskAlerts;
 
   const inkPrimary = darkMode ? '#F8FAFC' : '#0F172A';
   const inkMuted = darkMode ? '#94A3B8' : '#64748B';
   const gridLine = darkMode ? 'rgba(148,163,184,0.13)' : '#E2E8F0';
 
   const gaugeOption: EChartsOption = useMemo(() => {
-    const safeAchieve = Number.isFinite(snap.achieveRate) ? Math.max(0, snap.achieveRate) : 0;
+    const safeAchieve = Number.isFinite(snap.achieveRate) ? Math.max(0, Number(snap.achieveRate.toFixed(1))) : 0;
     return {
       series: [
         {
@@ -207,7 +232,7 @@ export const CommandScreenPage: React.FC = () => {
           detail: {
             valueAnimation: true,
             offsetCenter: [0, '-6%'],
-            formatter: '{value}%',
+            formatter: (value: number) => `${value.toFixed(1)}%`,
             fontSize: 28,
             fontWeight: 800,
             color: darkMode ? '#38BDF8' : '#2356D8',
@@ -217,7 +242,7 @@ export const CommandScreenPage: React.FC = () => {
             fontSize: 11,
             color: inkMuted,
           },
-          data: [{ value: safeAchieve, name: `${snap.activeRegion}目标达成率` }],
+          data: [{ value: safeAchieve, name: REMOTE ? '目标达成率' : `${snap.activeRegion}目标达成率` }],
         },
       ],
     };
@@ -226,7 +251,7 @@ export const CommandScreenPage: React.FC = () => {
   const trendOption: EChartsOption = useMemo(() => {
     const series: EChartsOption['series'] = [
       {
-        name: snap.contractEnabled ? '累计签约' : '商机赢单',
+        name: REMOTE ? '当月签约' : snap.contractEnabled ? '累计签约' : '商机赢单',
         type: 'line',
         smooth: 0.36,
         symbolSize: 5,
@@ -236,7 +261,7 @@ export const CommandScreenPage: React.FC = () => {
         areaStyle: { color: areaFade('56, 189, 248', darkMode ? 0.28 : 0.18, 0.01) },
       },
     ];
-    if (snap.contractEnabled) {
+    if (financeEnabled) {
       series.push({
         name: '实际回款',
         type: 'line',
@@ -270,23 +295,23 @@ export const CommandScreenPage: React.FC = () => {
       },
       series,
     };
-  }, [darkMode, gridLine, inkMuted, inkPrimary, snap.contractEnabled, snap.monthlyCollected, snap.monthlySigned]);
+  }, [darkMode, gridLine, inkMuted, inkPrimary, financeEnabled, snap.contractEnabled, snap.monthlyCollected, snap.monthlySigned]);
 
   const dualTrackOption: EChartsOption = useMemo(() => {
     const series: EChartsOption['series'] = [
       {
-        name: '直签大客户',
+        name: REMOTE ? '直签金额' : '直签大客户',
         type: 'bar',
         stack: 'total',
         barMaxWidth: 24,
         data: snap.quarterDirect,
         itemStyle: {
           color: '#2356D8',
-          borderRadius: snap.channelEnabled ? [0, 0, 4, 4] : [4, 4, 4, 4],
+          borderRadius: showChannelQuarters ? [0, 0, 4, 4] : [4, 4, 4, 4],
         },
       },
     ];
-    if (snap.channelEnabled) {
+    if (showChannelQuarters) {
       series.push({
         name: '渠道伙伴',
         type: 'bar',
@@ -318,11 +343,12 @@ export const CommandScreenPage: React.FC = () => {
       },
       series,
     };
-  }, [darkMode, gridLine, inkMuted, inkPrimary, snap.channelEnabled, snap.quarterChannel, snap.quarterDirect]);
+  }, [darkMode, gridLine, inkMuted, inkPrimary, showChannelQuarters, snap.quarterChannel, snap.quarterDirect]);
 
   const regionBarOption: EChartsOption = useMemo(() => {
-    const regions = snap.regionRanking.map((r) => r.region);
-    const vals = snap.regionRanking.map((r) => r.amountWan);
+    const depts = (progress?.deptStats ?? []).filter((d) => d.count > 0 || d.avgProgress > 0);
+    const regions = REMOTE ? depts.map((d) => d.department) : snap.regionRanking.map((r) => r.region);
+    const vals = REMOTE ? depts.map((d) => d.avgProgress) : snap.regionRanking.map((r) => r.amountWan);
     return {
       tooltip: {
         trigger: 'axis',
@@ -330,10 +356,10 @@ export const CommandScreenPage: React.FC = () => {
         backgroundColor: darkMode ? 'rgba(9, 24, 51, 0.94)' : 'rgba(255, 255, 255, 0.96)',
         borderColor: darkMode ? '#1E3A6D' : '#DCE3EE',
         textStyle: { color: inkPrimary, fontSize: 12 },
-        valueFormatter: (v: unknown) => `¥${Math.round(Number(v ?? 0)).toLocaleString('zh-CN')}万`,
+        valueFormatter: (v: unknown) => REMOTE ? `${v}%` : `¥${Math.round(Number(v ?? 0)).toLocaleString('zh-CN')}万`,
       },
       grid: { left: 6, right: 72, top: 6, bottom: 6, containLabel: true },
-      xAxis: { type: 'value', show: false },
+      xAxis: { type: 'value', show: false, max: REMOTE ? 100 : undefined },
       yAxis: {
         type: 'category',
         data: regions,
@@ -345,7 +371,7 @@ export const CommandScreenPage: React.FC = () => {
         {
           type: 'bar',
           barMaxWidth: 16,
-          cursor: 'pointer',
+          cursor: REMOTE ? 'default' : 'pointer',
           data: vals.map((v, i) => ({
             value: v,
             itemStyle: {
@@ -363,7 +389,7 @@ export const CommandScreenPage: React.FC = () => {
             position: 'right',
             formatter: (params: unknown) => {
               const val = Number((params as { value?: unknown })?.value ?? 0);
-              return `¥${Math.round(val).toLocaleString('zh-CN')}万`;
+              return REMOTE ? `${val}%` : `¥${Math.round(val).toLocaleString('zh-CN')}万`;
             },
             color: inkMuted,
             fontSize: 11,
@@ -372,7 +398,7 @@ export const CommandScreenPage: React.FC = () => {
         },
       ],
     };
-  }, [activeRegion, darkMode, inkMuted, inkPrimary, snap.regionRanking]);
+  }, [activeRegion, darkMode, inkMuted, inkPrimary, snap.regionRanking, progress]);
 
   const regionEvents = useMemo(
     () => ({
@@ -395,7 +421,7 @@ export const CommandScreenPage: React.FC = () => {
 
   const kpiCards = [
     {
-      label: `${snap.activeRegion}累计签约`,
+      label: REMOTE ? '累计签约' : `${snap.activeRegion}累计签约`,
       val: `¥${snap.grandTotalWan.toLocaleString('zh-CN')}万`,
       trend: snap.isEmptyData ? '0.0%' : `${snap.achieveRate.toFixed(1)}%`,
       sub:
@@ -407,7 +433,7 @@ export const CommandScreenPage: React.FC = () => {
       bar: 'from-[#2356D8] to-[#38BDF8]',
     },
     {
-      label: '直签大客户签约',
+      label: REMOTE ? '直签金额' : '直签大客户签约',
       val: `¥${snap.directTotalWan.toLocaleString('zh-CN')}万`,
       trend: `${snap.directRatio}%`,
       sub: snap.grandTotalWan > 0 ? `占总盘 ${snap.directRatio}%` : '暂无签约数据',
@@ -416,40 +442,39 @@ export const CommandScreenPage: React.FC = () => {
       bar: 'from-[#2356D8] to-[#60A5FA]',
     },
     {
+      hidden: REMOTE && !snap.channelEnabled,
       label: snap.channelEnabled ? '渠道代理贡献' : '渠道模块',
       val: snap.channelEnabled ? `¥${snap.channelTotalWan.toLocaleString('zh-CN')}万` : '未启用',
       trend: snap.channelEnabled ? `${snap.channelRatio}%` : '—',
       sub: snap.channelEnabled
-        ? `${snap.activeChannelCount} 家活跃渠道伙伴`
+        ? snap.activeChannelCount == null ? '渠道签约金额' : `${snap.activeChannelCount} 家活跃渠道伙伴`
         : '当前版本未开启渠道体系',
       pct: snap.channelEnabled ? snap.channelRatio : 0,
       accent: 'text-emerald-400',
       bar: 'from-[#0F8A5F] to-[#34D399]',
     },
     {
-      label: snap.contractEnabled ? '合同回款达成率' : '合同回款',
-      val: snap.contractEnabled ? `${snap.collectRate.toFixed(1)}%` : '—',
-      trend: snap.contractEnabled ? (snap.isEmptyData ? '0.0%' : '正常') : '商机口径',
-      sub: snap.contractEnabled
-        ? `待收尾款 ¥${snap.uncollectedWan.toFixed(1)}万`
-        : '按商机签约口径汇总',
-      pct: snap.contractEnabled ? Math.min(100, Math.max(0, Math.round(snap.collectRate))) : 0,
+      label: financeEnabled ? '合同回款达成率' : '合同回款',
+      val: financeEnabled ? `${snap.collectRate.toFixed(1)}%` : '—',
+      trend: financeEnabled ? '回款' : '—',
+      sub: financeEnabled ? `待收尾款 ¥${snap.uncollectedWan.toFixed(1)}万` : '暂无回款数据',
+      pct: financeEnabled ? Math.min(100, Math.max(0, Math.round(snap.collectRate))) : 0,
       accent: 'text-amber-300',
       bar: 'from-[#D97706] to-[#FBBF24]',
     },
     {
-      label: '在跟项目 / 待审单据',
-      val: `${snap.projectCount} / ${snap.todoCount}`,
-      trend: snap.todoCount > 0 ? `${snap.todoCount} 待办` : '已清零',
-      sub: snap.isEmptyData ? '暂无业务单据' : '全流程实时监测',
-      pct:
+      label: REMOTE ? '在跟项目' : '在跟项目 / 待审单据',
+      val: REMOTE ? `${snap.projectCount} 个` : `${snap.projectCount} / ${snap.todoCount}`,
+      trend: REMOTE ? '在跟' : snap.todoCount > 0 ? `${snap.todoCount} 待办` : '已清零',
+      sub: REMOTE ? (progress ? `综合进度 ${progress.stats.avgProgress}%` : '暂无进度数据') : snap.isEmptyData ? '暂无业务单据' : '全流程实时监测',
+      pct: REMOTE ? (progress?.stats.avgProgress ?? 0) :
         snap.projectCount > 0
           ? Math.min(100, Math.round((snap.projectCount / (snap.projectCount + 4)) * 100))
           : 0,
       accent: 'text-indigo-300',
       bar: 'from-[#4338CA] to-[#818CF8]',
     },
-  ];
+  ].filter((card) => !card.hidden);
 
   const navShortcuts = [
     { label: '实时进度', path: '/application/analysis/realtimeProgress', icon: Activity, enabled: true },
@@ -497,10 +522,10 @@ export const CommandScreenPage: React.FC = () => {
             <span className="truncate text-[14.5px] font-bold tracking-wide">
               {BRAND_CONFIG.shortName} · 企业经营实时指挥大屏
             </span>
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400 ring-1 ring-emerald-500/35">
+            {ready && liveOn && !refreshing && !missingProgress && <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400 ring-1 ring-emerald-500/35">
               <span className={`h-1.5 w-1.5 rounded-full bg-emerald-400 ${liveOn ? 'animate-ping' : ''}`} />
               LIVE
-            </span>
+            </span>}
             {activeRegion !== '全部大区' && (
               <button
                 type="button"
@@ -543,12 +568,13 @@ export const CommandScreenPage: React.FC = () => {
                 : 'border-[#DCE3EE] bg-[#F8FAFC] text-[#1D46B8]'
             }`}
           >
-            {nowText}
+            {REMOTE ? (refreshing ? '更新中' : current?.snapshot?.syncedAt || '未同步') : nowText}
           </span>
 
           <button
             type="button"
-            onClick={() => setPollTick((t) => t + 1)}
+            disabled={refreshing}
+            onClick={refresh}
             className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition ${
               darkMode
                 ? 'border-[#1E3A6D] bg-[#0F2347] text-slate-200 hover:border-sky-400/50'
@@ -561,7 +587,10 @@ export const CommandScreenPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setLiveOn((v) => !v)}
+            onClick={() => {
+              if (!liveOn) refresh();
+              setLiveOn(!liveOn);
+            }}
             className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border px-2 font-medium transition ${
               darkMode
                 ? 'border-[#1E3A6D] bg-[#0F2347] text-slate-200 hover:border-sky-400/50'
@@ -614,8 +643,17 @@ export const CommandScreenPage: React.FC = () => {
         </div>
       </header>
 
-      {/* 五联核心 KPI 指标顶带 */}
-      <div className="relative z-10 grid shrink-0 grid-cols-2 gap-3 px-4 pt-2.5 lg:grid-cols-5 lg:px-5">
+      {!ready ? (
+        <div role="status" className="relative z-10 flex flex-1 items-center justify-center gap-4 text-sm">
+          {current?.error && !refreshing ? <>
+            <span>{current.error}</span>
+            <button type="button" className="oa-btn-brand" onClick={refresh}>重新加载</button>
+          </> : '正在加载大屏…'}
+        </div>
+      ) : <>
+      <div className={`relative z-10 grid shrink-0 grid-cols-2 gap-3 px-4 pt-2.5 lg:px-5 ${
+        kpiCards.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-5'
+      }`}>
         {kpiCards.map((k, idx) => (
           <motion.div
             key={k.label}
@@ -717,7 +755,7 @@ export const CommandScreenPage: React.FC = () => {
 
           <div className={panelShell('flex min-h-0 flex-1 flex-col')}>
             <div className="mb-1.5 flex shrink-0 items-center justify-between text-xs font-semibold">
-              <span>{snap.channelEnabled ? '直签 × 渠道季度对比' : '直签季度产出对比'}</span>
+              <span>{showChannelQuarters ? '直签 × 渠道季度对比' : '直签季度产出对比'}</span>
               <span className={darkMode ? 'text-slate-400' : 'text-slate-500'}>万元</span>
             </div>
             <div className="min-h-[172px] flex-1 lg:min-h-0">
@@ -739,7 +777,7 @@ export const CommandScreenPage: React.FC = () => {
             <div className="mb-1.5 flex shrink-0 items-center justify-between text-xs font-semibold">
               <span className="flex items-center gap-1.5">
                 <Activity className="h-3.5 w-3.5 text-sky-400" />
-                2026 年度签约与回款趋势 · {snap.activeRegion}
+                {snap.syncedAt.slice(0, 4)} 年度{financeEnabled ? '签约与回款' : '签约'}趋势{!REMOTE && ` · ${snap.activeRegion}`}
               </span>
               <button
                 type="button"
@@ -760,8 +798,8 @@ export const CommandScreenPage: React.FC = () => {
 
           <div className={panelShell('flex min-h-0 flex-1 flex-col')}>
             <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2 text-xs font-semibold">
-              <span className="whitespace-nowrap">各大区签约排行</span>
-              <div className="flex items-center gap-1">
+              <span className="whitespace-nowrap">{REMOTE ? '部门平均进度' : '各大区签约排行'}</span>
+              {!REMOTE && <div className="flex items-center gap-1">
                 {REGIONS.map((r) => (
                   <button
                     key={r}
@@ -778,15 +816,19 @@ export const CommandScreenPage: React.FC = () => {
                     {r.replace('大区', '')}
                   </button>
                 ))}
-              </div>
+              </div>}
             </div>
             <div className="min-h-[168px] flex-1 lg:min-h-0">
-              <EChart
+              {REMOTE && !progress?.deptStats.some((d) => d.count || d.avgProgress) ? (
+                <div className="flex h-full items-center justify-center text-xs text-slate-400">
+                  {missingProgress ? '进度数据加载失败' : '暂无部门进度'}
+                </div>
+              ) : <EChart
                 option={regionBarOption}
                 height="100%"
                 theme={darkMode ? 'dark-command' : 'commercial-oa-2026'}
-                onEvents={regionEvents}
-              />
+                onEvents={REMOTE ? undefined : regionEvents}
+              />}
             </div>
           </div>
         </div>
@@ -803,10 +845,10 @@ export const CommandScreenPage: React.FC = () => {
                 实时经营动态
               </span>
               <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-400">
-                STREAM
+                {REMOTE ? (progress?.syncedAt.slice(11) || '未同步') : 'STREAM'}
               </span>
             </div>
-            {snap.visibleEvents.length === 0 ? (
+            {events.length === 0 ? (
               <div
                 className={`flex min-h-0 flex-1 items-center justify-center rounded-xl border border-dashed text-xs ${
                   darkMode
@@ -814,12 +856,12 @@ export const CommandScreenPage: React.FC = () => {
                     : 'border-[#DCE3EE] text-slate-400'
                 }`}
               >
-                暂无经营动态记录
+                {missingProgress ? '暂无进度数据' : '暂无经营动态记录'}
               </div>
             ) : (
               <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5 text-xs">
-                {snap.visibleEvents.slice(0, 5).map((ev, idx) => {
-                  const poolLen = Math.min(5, snap.visibleEvents.length);
+                {events.slice(0, 5).map((ev, idx) => {
+                  const poolLen = Math.min(5, events.length);
                   const highlight = poolLen > 0 && idx === pulseDelta % poolLen;
                   return (
                     <div
@@ -874,20 +916,22 @@ export const CommandScreenPage: React.FC = () => {
                 <AlertTriangle className="h-3.5 w-3.5" />
                 风险预警雷达
               </span>
-              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-emerald-400">
-                <ShieldCheck className="h-3 w-3" />
-                系统运行正常
+              <span className={`inline-flex items-center gap-1 text-[10.5px] font-medium ${
+                missingProgress ? 'text-slate-400' : progress?.stats.riskCount ? 'text-rose-400' : 'text-emerald-400'
+              }`}>
+                {!missingProgress && !progress?.stats.riskCount && <ShieldCheck className="h-3 w-3" />}
+                {REMOTE ? (progress ? `${progress.stats.riskCount} 项风险` : '未同步') : '系统运行正常'}
               </span>
             </div>
             <div className="space-y-1.5 text-[11px]">
-              {(snap.riskAlerts.length > 0
-                ? snap.riskAlerts
+              {(alerts.length > 0
+                ? alerts
                 : [
                     {
                       id: 'risk-clear',
                       name: '经营风控巡检',
-                      status: '无异常预警',
-                      tone: 'emerald' as const,
+                      status: missingProgress ? '未同步' : '无异常预警',
+                      tone: missingProgress ? 'amber' as const : 'emerald' as const,
                     },
                   ]
               ).map((item) => (
@@ -913,6 +957,7 @@ export const CommandScreenPage: React.FC = () => {
           </div>
         </div>
       </div>
+      </>}
     </div>
   );
 };

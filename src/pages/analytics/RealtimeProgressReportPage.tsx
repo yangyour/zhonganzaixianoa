@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import type { EChartsOption } from 'echarts';
 import {
   Activity,
@@ -50,6 +51,18 @@ import { useOAStore } from '@/store/OAStoreContext';
 import { getNowDateTimeStr, getTodayStr } from '@/utils/date';
 import { exportSafeCsv } from '@/utils/exportCsv';
 
+const REMOTE = API_MODE === 'remote';
+const SOURCE_PAGES = {
+  project: { label: '前往项目管理', path: '/application/sales/projectManage' },
+  contract: { label: '前往销售合同', path: '/application/commerce/contractsOverview' },
+  delivery: { label: '前往项目交付', path: '/application/consign/projectDeliveryOverview' },
+  channel: { label: '前往渠道档案', path: '/application/basics/channelManage' },
+};
+const EMPTY_REPORT: RealtimeProgressData = {
+  rows: [], deptStats: [], syncedAt: '',
+  stats: { avgProgress: 0, doneCount: 0, warnCount: 0, riskCount: 0, normalCount: 0 },
+};
+
 const MILESTONE_STEPS = ['立项启动', '方案/备货', '执行推进', '复核验收', '回款闭环'];
 
 function computeDueBadge(
@@ -97,7 +110,9 @@ function computeDueBadge(
 }
 
 export const RealtimeProgressReportPage: React.FC = () => {
+  const navigate = useNavigate();
   const {
+    user,
     visibleProjects,
     channels,
     getVisibleHubRows,
@@ -123,83 +138,61 @@ export const RealtimeProgressReportPage: React.FC = () => {
   const [keyword, setKeyword] = useState('');
   const debouncedKw = useDebouncedValue(keyword, 180);
   const [liveMode, setLiveMode] = useState(true);
-  const [lastSynced, setLastSynced] = useState(() => getNowDateTimeStr());
   const [pollTick, setPollTick] = useState(0);
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
-  const [remoteProgress, setRemoteProgress] = useState<RealtimeProgressData | null>(null);
+  const [result, setResult] = useState<{ key: string; data?: RealtimeProgressData } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const query = useMemo(() => ({
+    category: categoryTab, health: healthFilter, department: deptFilter, keyword: debouncedKw.trim(),
+  }), [categoryTab, healthFilter, deptFilter, debouncedKw]);
+  const requestKey = JSON.stringify([user?.id, user?.username, user?.personaId, query]);
+  const refresh = () => setPollTick((tick) => tick + 1);
 
   useEffect(() => {
     if (!liveMode) return;
-    const timer = window.setInterval(() => {
-      setLastSynced(getNowDateTimeStr());
-      setPollTick((t) => t + 1);
-    }, 30000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener('online', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', refresh);
+    };
   }, [liveMode]);
 
-  const localProgress = useMemo(
-    () =>
-      computeRealtimeProgress({
-        projects: visibleProjects,
-        deliveries: visibleDeliveries,
-        salesContracts: visibleSalesContracts,
-        channels: visibleChannels,
-        syncedAt: lastSynced,
-        isFeatureEnabled,
-      }),
-    [
-      visibleProjects,
-      visibleDeliveries,
-      visibleSalesContracts,
-      visibleChannels,
-      lastSynced,
-      isFeatureEnabled,
-    ]
-  );
+  const localProgress = useMemo(() => REMOTE ? null : computeRealtimeProgress({
+    projects: visibleProjects,
+    deliveries: visibleDeliveries,
+    salesContracts: visibleSalesContracts,
+    channels: visibleChannels,
+    syncedAt: getNowDateTimeStr(),
+    isFeatureEnabled,
+  }), [visibleProjects, visibleDeliveries, visibleSalesContracts, visibleChannels, pollTick, isFeatureEnabled]);
 
   useEffect(() => {
-    if (API_MODE !== 'remote') {
-      setRemoteProgress(null);
-      return;
-    }
+    if (!REMOTE) return;
     const ac = new AbortController();
-    getRealtimeProgress(
-      {
-        category: categoryTab,
-        health: healthFilter,
-        department: deptFilter,
-        keyword: debouncedKw,
-      },
-      {
-        projects: visibleProjects,
-        deliveries: visibleDeliveries,
-        salesContracts: visibleSalesContracts,
-        channels: visibleChannels,
-        syncedAt: lastSynced,
-        isFeatureEnabled,
-      },
-      ac.signal
-    )
+    setRefreshing(true);
+    getRealtimeProgress(query, { projects: [], deliveries: [], salesContracts: [], channels: [] }, ac.signal)
       .then((res) => {
-        if (res.source === 'remote') setRemoteProgress(res.data);
+        if (ac.signal.aborted) return;
+        if (res.source !== 'remote') throw new Error();
+        setResult({ key: requestKey, data: res.data });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (ac.signal.aborted) return;
+        setActiveRowId(null);
+        setResult({ key: requestKey });
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setRefreshing(false);
+      });
     return () => ac.abort();
-  }, [
-    categoryTab,
-    healthFilter,
-    deptFilter,
-    debouncedKw,
-    visibleProjects,
-    visibleDeliveries,
-    visibleSalesContracts,
-    visibleChannels,
-    pollTick,
-    isFeatureEnabled,
-  ]);
+  }, [query, requestKey, pollTick]);
 
-  const progressData = remoteProgress ?? localProgress;
-  const { rows, stats, deptStats } = progressData;
+  const current = result?.key === requestKey ? result : null;
+  const failed = REMOTE && current !== null && !current.data;
+  const pending = REMOTE && (!current || keyword.trim() !== query.keyword);
+  const progressData = localProgress ?? current?.data;
+  const { rows, stats, deptStats, syncedAt } = progressData ?? EMPTY_REPORT;
 
   const activeRow = useMemo(
     () => rows.find((r) => r.id === activeRowId) || null,
@@ -207,6 +200,8 @@ export const RealtimeProgressReportPage: React.FC = () => {
   );
 
   const filteredRows = useMemo(() => {
+    // 后端还支持按阶段查询，避免在页面二次过滤掉有效的返回行。
+    if (REMOTE) return rows;
     const kw = debouncedKw.trim().toLowerCase();
     return rows.filter((r) => {
       if (categoryTab !== '全部' && r.category !== categoryTab) return false;
@@ -315,8 +310,9 @@ export const RealtimeProgressReportPage: React.FC = () => {
   );
 
   const advanceProgress = (row: RealtimeProgressRow, delta: number) => {
+    if (REMOTE) return;
     advanceRealtimeProgress(row.sourceType, row.sourceId, delta);
-    setLastSynced(getNowDateTimeStr());
+    refresh();
   };
 
   const handleExport = () => {
@@ -365,13 +361,16 @@ export const RealtimeProgressReportPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium tabular-nums text-slate-600">
               <span
-                className={`h-2 w-2 rounded-full ${liveMode ? 'animate-pulse bg-[#0F8A5F]' : 'bg-slate-400'}`}
+                className={`h-2 w-2 rounded-full ${liveMode && !failed ? 'animate-pulse bg-[#0F8A5F]' : 'bg-slate-400'}`}
               />
-              {lastSynced.slice(11)}
+              {refreshing || pending ? '更新中' : failed ? '未同步' : syncedAt.slice(11) || '—'}
             </span>
             <button
               type="button"
-              onClick={() => setLiveMode((v) => !v)}
+              onClick={() => {
+                if (!liveMode) refresh();
+                setLiveMode(!liveMode);
+              }}
               className="oa-btn-ghost h-8 px-2.5 text-xs"
             >
               {liveMode ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
@@ -379,21 +378,18 @@ export const RealtimeProgressReportPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => {
-                setLastSynced(getNowDateTimeStr());
-                setPollTick((t) => t + 1);
-                pushToast('已同步最新进度', 'info');
-              }}
+              onClick={refresh}
+              disabled={refreshing}
               className="oa-btn-ghost h-8 px-2.5 text-xs"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               刷新
             </button>
-            <button type="button" onClick={() => window.print()} className="oa-btn-ghost h-8 px-2.5 text-xs">
+            <button type="button" disabled={!progressData || pending || refreshing} onClick={() => window.print()} className="oa-btn-ghost h-8 px-2.5 text-xs">
               <Printer className="h-3.5 w-3.5" />
               打印
             </button>
-            <button type="button" onClick={handleExport} className="oa-btn-brand h-8 px-3 text-xs">
+            <button type="button" disabled={!filteredRows.length || pending || refreshing || !canExport} onClick={handleExport} className="oa-btn-brand h-8 px-3 text-xs">
               <Download className="h-3.5 w-3.5" />
               导出
             </button>
@@ -422,11 +418,19 @@ export const RealtimeProgressReportPage: React.FC = () => {
         )}
       </FilterToolbar>
 
+      {!progressData ? (
+        <div className="flex items-center justify-center gap-3 p-10 text-sm text-slate-600" role="status">
+          {failed && !refreshing ? <>
+            <span>进度数据加载失败</span>
+            <button className="oa-btn-ghost" type="button" onClick={refresh}>重新加载</button>
+          </> : '正在加载进度…'}
+        </div>
+      ) : <>
       <MetricBand cols={4}>
         <MetricTile
           label="全链路综合进度"
           value={`${stats.avgProgress}%`}
-          sparkline={[58, 62, 66, 69, 72, stats.avgProgress]}
+          sparkline={REMOTE ? undefined : [58, 62, 66, 69, 72, stats.avgProgress]}
           tone="brand"
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           onClick={() => setHealthFilter('全部')}
@@ -629,7 +633,21 @@ export const RealtimeProgressReportPage: React.FC = () => {
               <button type="button" onClick={() => setActiveRowId(null)} className="oa-btn-ghost text-xs">
                 关闭
               </button>
-              {activeRow.progress < 100 && (
+              {REMOTE ? (
+                <button
+                  type="button"
+                  className="oa-btn-brand text-xs"
+                  onClick={() => {
+                    // 汇总报表没有统一写入接口，阶段、验收和回款都由原业务单据办理。
+                    const source = SOURCE_PAGES[activeRow.sourceType];
+                    const suffix = activeRow.sourceType === 'project' ? '?open=' + encodeURIComponent(activeRow.sourceId) : '';
+                    navigate(source.path + suffix);
+                  }}
+                >
+                  {SOURCE_PAGES[activeRow.sourceType].label}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              ) : activeRow.progress < 100 && (
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -692,11 +710,11 @@ export const RealtimeProgressReportPage: React.FC = () => {
               </div>
             </DrawerSection>
 
-            <DrawerStepRail
+            {!REMOTE && <DrawerStepRail
               steps={MILESTONE_STEPS.map((s) => ({ key: s, label: s }))}
               currentIndex={Math.min(MILESTONE_STEPS.length - 1, Math.floor(activeRow.progress / 20))}
               completedAll={activeRow.progress >= 100}
-            />
+            />}
 
             <DrawerSection title="最新进展" icon={<Activity className="h-3.5 w-3.5" />} tone="brand">
               <p className="leading-relaxed text-slate-600">{activeRow.milestoneNote}</p>
@@ -704,6 +722,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
           </div>
         )}
       </Drawer>
+      </>}
     </PageShell>
   );
 };
