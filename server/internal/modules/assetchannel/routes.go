@@ -17,7 +17,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 				c.Abort()
 				return
 			}
-			if deps.Perm == nil || deps.Features != nil && !deps.Features.IsEnabled(c.Request.Context(), key) {
+			if deps.Perm == nil || deps.Features == nil || !deps.Features.IsEnabled(c.Request.Context(), key) {
 				response.Forbidden(c, "无权使用此功能")
 				c.Abort()
 			}

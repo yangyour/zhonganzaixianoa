@@ -32,6 +32,8 @@ type Asset struct {
 	Record
 	CustomerID   string `json:"customerId"`
 	CustomerName string `json:"customerName"`
+	ProductName  string `json:"productName"`
+	ContractName string `json:"contractName"`
 	ContractNo   string `json:"contractNo"`
 	VendorBrand  string `json:"vendorBrand"`
 	ProductModel string `json:"productModel"`

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -88,6 +89,10 @@ func (s service) lookup(c *gin.Context) {
 	response.OK(c, warranty(rows[0], businessDay(time.Now())))
 }
 
+// The form sends POST for both new rows (temporary ast-<millis>-<random>)
+// and edits (the persisted asset ID). Never treat an inaccessible ID as new.
+var temporaryAssetID = regexp.MustCompile("^ast-[0-9]{13}-[0-9]{1,3}$")
+
 // PUT 从已锁定的可见记录合并字段，禁止通过普通编辑变更归属或覆盖脱敏手机号。
 func (s service) save(c *gin.Context, kind string, row interface{ prepare() error }, meta *Record) bool {
 	raw, err := c.GetRawData()
@@ -104,6 +109,9 @@ func (s service) save(c *gin.Context, kind string, row interface{ prepare() erro
 	}
 	u := shared.CurrentUser(c)
 	update := c.Request.Method == http.MethodPut
+	if kind == "asset" && !update && id != "" && !temporaryAssetID.MatchString(id) {
+		update = true
+	}
 	if update && (id == "" || key.ID != "" && key.ID != id) {
 		response.BadRequest(c, "请核对记录编号")
 		return false
@@ -125,6 +133,13 @@ func (s service) save(c *gin.Context, kind string, row interface{ prepare() erro
 			*meta = Record{ID: uuid.NewString(), OwnerID: u.ID, DeptID: u.DeptID}
 		}
 		trusted := *meta
+		var customerID string
+		if a, ok := row.(*Asset); ok {
+			customerID = a.CustomerID
+			if !update {
+				a.ServiceStart = Date(businessDay(time.Now()).Format(time.DateOnly))
+			}
+		}
 		var phone *string
 		switch v := row.(type) {
 		case *partner:
@@ -147,6 +162,33 @@ func (s service) save(c *gin.Context, kind string, row interface{ prepare() erro
 			*phone = oldPhone
 		}
 		if a, ok := row.(*Asset); ok {
+			var form struct {
+				Brand, Spec, ContractCode             *string
+				Qty                                   *int
+				VendorBrand, ProductModel, ContractNo *string
+				Quantity                              *int
+			}
+			if json.Unmarshal(raw, &form) != nil {
+				return inputError("请检查资产字段")
+			}
+			if form.Brand != nil && form.VendorBrand == nil {
+				a.VendorBrand = *form.Brand
+			}
+			if form.Spec != nil && form.ProductModel == nil {
+				a.ProductModel = *form.Spec
+			}
+			if form.ContractCode != nil && form.ContractNo == nil {
+				a.ContractNo = *form.ContractCode
+			}
+			if form.Qty != nil && form.Quantity == nil {
+				a.Quantity = *form.Qty
+			}
+			if a.ProductModel == "" {
+				a.ProductModel = a.ProductName
+			}
+			if update && a.CustomerID != customerID {
+				return inputError("不能通过编辑资产变更所属客户")
+			}
 			if err := s.bindCustomer(tx, u, a); err != nil {
 				return err
 			}

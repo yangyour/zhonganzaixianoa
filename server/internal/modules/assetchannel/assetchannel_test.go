@@ -151,8 +151,12 @@ func TestChannelPhoneMask(t *testing.T) {
 	}
 }
 
+type enabledFeatures struct{ shared.FeatureChecker }
+
+func (enabledFeatures) IsEnabled(context.Context, string) bool { return true }
+
 func TestExportDeniedBeforeQuery(t *testing.T) {
-	r := router(&shared.Deps{Perm: denied{}}, &shared.AuthUser{ID: "sales", Permissions: []string{"data:export"}})
+	r := router(&shared.Deps{Perm: denied{}, Features: enabledFeatures{}}, &shared.AuthUser{ID: "sales", Permissions: []string{"data:export"}})
 	request(t, r, "GET", "/channels/export", "", 403)
 }
 
@@ -191,7 +195,7 @@ func TestPostgres(t *testing.T) {
 	schema := fmt.Sprintf("be7_test_%d", time.Now().UnixNano())
 	exec("CREATE SCHEMA " + schema)
 	exec("SET LOCAL search_path TO " + schema)
-	for _, name := range []string{"001_auth_sessions", "002_edition_rbac", "003_org_dict_audit", "006_crm_customers_360", "007_assets_channels_master", "007_assets_channels_master"} {
+	for _, name := range []string{"001_auth_sessions", "002_edition_rbac", "003_org_dict_audit", "006_crm_customers_360", "007_assets_channels_master", "007_assets_channels_master", "024_asset_details", "024_asset_details"} {
 		raw, err := os.ReadFile("../../../migrations/" + name + ".sql")
 		if err != nil {
 			t.Fatal(err)
@@ -215,6 +219,12 @@ func TestPostgres(t *testing.T) {
 		}
 	}
 
+	for _, path := range []string{"/channels", "/channels/export", "/channels/analytics"} {
+		request(t, r, "GET", path, "", 403)
+	}
+	request(t, r, "POST", "/channels", "{}", 403)
+	// Only the rollback-only schema enables the historical channel cases below.
+	exec("UPDATE sys_edition_config SET enabled_features=jsonb_set(enabled_features,'{basics.channel}','true')")
 	t.Run("渠道列表与导出脱敏", func(t *testing.T) {
 		for _, path := range []string{"/channels", "/channels/export"} {
 			body := get(path)
@@ -225,6 +235,17 @@ func TestPostgres(t *testing.T) {
 		}
 	})
 	check(get("/assets/grouped-by-customer?vendorBrand=IPG&keyword=25087&warrantyStatus=expired"), "IP-guard", `"totalUnits":100`)
+	t.Run("AssetFormUpsert", func(t *testing.T) {
+		body := request(t, r, "POST", "/assets", `{"id":"ast-1798112345678-1","customerName":"深圳市思乐数据技术有限公司","productName":"交换机","spec":"S1","brand":"H3C","qty":2,"snCode":"FORM-1","contractCode":"XS-1","contractName":"维保合同","serviceStart":"2026-01-01","serviceEnd":"2027-01-01"}`, 200)
+		var result struct{ Data Asset }
+		if json.Unmarshal([]byte(body), &result) != nil || result.Data.ID == "" || result.Data.Quantity != 2 {
+			t.Fatal(body)
+		}
+		request(t, r, "POST", "/assets", fmt.Sprintf(`{"id":%q,"serviceEnd":"2028-01-01"}`, result.Data.ID), 200)
+		check(get("/assets/sn-lookup?q=FORM-1"), result.Data.ID, "交换机", "S1", "华三", "XS-1", "维保合同", "2028-01-01")
+		request(t, r, "POST", "/assets", `{"id":"ast-004","serviceEnd":"2030-01-01"}`, 404)
+		request(t, r, "PUT", "/assets/"+result.Data.ID, `{"customerId":"crm:002085"}`, 400)
+	})
 	start := time.Now()
 	check(get("/assets/sn-lookup?q=GW-SL-01"), "SF-AF-26016", `"remainingDays":90`, `"inWarranty":true`)
 	t.Logf("网关 ID 反查含权限检查 %s", time.Since(start))
