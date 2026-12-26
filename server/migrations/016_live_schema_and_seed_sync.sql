@@ -37,12 +37,11 @@ UPDATE wf_templates
 SET description = '销售发货与项目领料出库放行审批'
 WHERE code = 'wf_stock_out' AND description LIKE '%借测%';
 
--- 清理已关闭借测模块的演示待办，确保流程中心零「借测」文案残留
-DELETE FROM wf_approval_logs
-WHERE instance_id IN (SELECT id FROM wf_instances WHERE template_code = 'wf_sales_loan');
-DELETE FROM wf_tasks
-WHERE instance_id IN (SELECT id FROM wf_instances WHERE template_code = 'wf_sales_loan');
-DELETE FROM wf_instances
+-- 将已关闭借测模块的演示待办转为标准 POC 测试审批，保留不可变审批轨迹且消除「借测」残留
+UPDATE wf_instances
+SET template_code = 'wf_project_test',
+    template_name = '项目测试',
+    title = replace(title, '销售借测申请', 'POC 测试审批')
 WHERE template_code = 'wf_sales_loan';
 
 -- 统一历史 wf_instances / wf_tasks 用户 ID 前缀（admin -> user:admin）
