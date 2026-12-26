@@ -33,15 +33,17 @@ import {
   type PriceApprovalRecordMeta,
 } from '@/services/api/pricing.api';
 import {
+  OPERATION_API_ENDPOINTS,
   listCustomerOperations,
   updateCustomerOperationStage,
   type CustomerOpStage,
 } from '@/services/api/operation.api';
 import {
-  createLead as createLeadApi,
   queryProjectsBoard,
 } from '@/services/api/salesProject.api';
-import { API_MODE } from '@/services/http';
+import { Select } from 'antd';
+import { listScopedCustomers } from '@/services/api/customer.api';
+import { API_MODE, request } from '@/services/http';
 import { CategoryBar, RingGauge } from '@/components/ui/DataVizKit';
 import {
   ActionPill,
@@ -231,12 +233,110 @@ function buildInitialPriceItems(project?: ProjectRecord | null): EquipmentLineIt
   ];
 }
 
+function CustomerOpportunityModal({ open, onClose, onCreated }: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const [customers, setCustomers] = useState<{ value: string; label: string }[]>([]);
+  const [customerId, setCustomerId] = useState<string>();
+  const [title, setTitle] = useState('');
+  const [amount, setAmount] = useState('');
+  const [brand, setBrand] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setCustomers([]);
+    setCustomerId(undefined);
+    setTitle('');
+    setAmount('');
+    setBrand('');
+    setError('');
+    setLoading(true);
+    void listScopedCustomers({}, { fallbackCustomers: [], signal: controller.signal })
+      .then(result => {
+        if (controller.signal.aborted) return;
+        if (result.source !== 'remote') throw new Error();
+        setCustomers(result.data.items.map(c => ({ value: c.id, label: c.name })));
+        if (!result.data.items.length) setError('暂无可选客户');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('客户加载失败，请重新打开');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [open]);
+
+  const save = async () => {
+    if (saving || !customerId || !title.trim()) return;
+    if (amount && !/^\d{1,16}(?:\.\d{1,2})?$/.test(amount.trim())) {
+      setError('请输入非负金额，最多两位小数');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const { data } = await request<{ id: string; customerId: string; title: string }>(
+        OPERATION_API_ENDPOINTS.customerOperations,
+        { method: 'POST', body: JSON.stringify({
+          customerId, title: title.trim(), vendorBrand: brand.trim(), estimatedAmount: Number(amount),
+        }) }
+      );
+      if (!data?.id || data.customerId !== customerId || data.title !== title.trim()) throw new Error();
+      onCreated();
+    } catch {
+      setError('未能确认创建结果，请刷新列表后再试');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open={open} title="发起经营" onClose={() => !saving && onClose()} footer={
+      <>
+        <button type="button" className="oa-btn-ghost text-xs" disabled={saving} onClick={onClose}>取消</button>
+        <button type="button" className="oa-btn-brand text-xs" disabled={saving || loading || !customerId || !title.trim()} onClick={() => void save()}>
+          {saving ? '提交中…' : '创建机会'}
+        </button>
+      </>
+    }>
+      <div className="space-y-4 text-xs">
+        <label className="block space-y-1.5">
+          <span>客户</span>
+          <Select className="w-full" showSearch optionFilterProp="label" placeholder="选择客户" loading={loading}
+            disabled={saving || loading} value={customerId} options={customers} onChange={setCustomerId} />
+        </label>
+        <label className="block space-y-1.5">
+          <span>机会名称</span>
+          <input className="oa-input" disabled={saving} value={title} onChange={e => setTitle(e.target.value)} placeholder="请输入机会名称" />
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="space-y-1.5">
+            <span>原厂</span>
+            <input className="oa-input" disabled={saving} value={brand} onChange={e => setBrand(e.target.value)} placeholder="选填" />
+          </label>
+          <label className="space-y-1.5">
+            <span>预计金额（元）</span>
+            <input className="oa-input" inputMode="decimal" disabled={saving} value={amount} onChange={e => setAmount(e.target.value)} placeholder="0.00" />
+          </label>
+        </div>
+        {error && <div role="alert" className="text-rose-600">{error}</div>}
+      </div>
+    </Modal>
+  );
+}
+
 export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   const navigate = useNavigate();
   const {
     user,
     projects,
-    customers,
     getVisibleHubRows,
     openStartWorkflow,
     updateHubRow,
@@ -270,10 +370,16 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   const [priceCreateSubmitting, setPriceCreateSubmitting] = useState(false);
   const [priceCreateError, setPriceCreateError] = useState<string | null>(null);
 
-  const [remoteCustomerOpRows, setRemoteCustomerOpRows] = useState<HubRow[] | null>(null);
+  const remoteOp = hub === 'customerOp' && API_MODE === 'remote';
+  const [opRows, setRemoteCustomerOpRows] = useState<HubRow[]>([]);
+  const remoteCustomerOpRows = remoteOp ? opRows : null;
+  const [opLoading, setOpLoading] = useState(false);
+  const [opError, setOpError] = useState(false);
+  const [opCreateOpen, setOpCreateOpen] = useState(false);
+  const [convertedOps, setConvertedOps] = useState<string[]>([]);
   const [customerOpAmountMasked, setCustomerOpAmountMasked] = useState(false);
   const [customerOpRefreshNonce, setCustomerOpRefreshNonce] = useState(0);
-  const [customerOpActionLoading, setCustomerOpActionLoading] = useState(false);
+  const [customerOpActionLoading, setCustomerOpActionLoading] = useState<'stage' | 'note' | null>(null);
   const [customerOpConvertingId, setCustomerOpConvertingId] = useState<string | null>(null);
 
   const rows =
@@ -489,35 +595,30 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     }
   };
 
-  // 客户经营管理挂载与刷新时真实请求 GET /api/v1/operations/customer-operations
   useEffect(() => {
-    if (hub !== 'customerOp') {
-      setRemoteCustomerOpRows(null);
-      setCustomerOpAmountMasked(false);
-      return;
-    }
-    if (API_MODE !== 'remote') {
-      setRemoteCustomerOpRows(null);
-      setCustomerOpAmountMasked(false);
-      return;
-    }
+    if (remoteOp) setActiveRowId(null);
+    setRemoteCustomerOpRows([]);
+    setCustomerOpAmountMasked(false);
+    setOpCreateOpen(false);
+    setOpError(false);
+    if (!remoteOp) return;
     const controller = new AbortController();
-    void listCustomerOperations({}, storeRows, controller.signal)
-      .then((res) => {
+    setOpLoading(true);
+    void listCustomerOperations({}, [], controller.signal)
+      .then(res => {
         if (controller.signal.aborted) return;
-        if (res.source === 'remote') {
-          setRemoteCustomerOpRows(res.data.items.map((item) => item.row));
-          setCustomerOpAmountMasked(Boolean(res.data.amountMasked));
-        } else {
-          setRemoteCustomerOpRows(null);
-          setCustomerOpAmountMasked(false);
-        }
+        if (res.source !== 'remote') throw new Error();
+        setRemoteCustomerOpRows(res.data.items.map(item => item.row));
+        setCustomerOpAmountMasked(Boolean(res.data.amountMasked));
       })
       .catch(() => {
-        // 取消或异常时保持本地回退
+        if (!controller.signal.aborted) setOpError(true);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setOpLoading(false);
       });
     return () => controller.abort();
-  }, [hub, customerOpRefreshNonce]);
+  }, [remoteOp, customerOpRefreshNonce, user?.id]);
 
   const activeRow = useMemo(() => rows.find((r) => r.id === activeRowId) || null, [rows, activeRowId]);
 
@@ -599,99 +700,94 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     [cfg.stageTabs]
   );
 
+  const opBusy = !!customerOpActionLoading || !!customerOpConvertingId;
   const handleCustomerOpAdvance = async (row: HubRow) => {
     const idx = linearStages.indexOf(row.status);
-    if (idx < 0 || idx >= linearStages.length - 1) return;
-    const nextStage = linearStages[idx + 1] as CustomerOpStage;
-
-    if (API_MODE === 'remote' && remoteCustomerOpRows !== null) {
-      setCustomerOpActionLoading(true);
-      try {
-        const res = await updateCustomerOperationStage(row.id, { stage: nextStage });
-        if (res.source === 'remote') {
-          setRemoteCustomerOpRows((prev) =>
-            prev
-              ? prev.map((r) =>
-                  r.id === row.id
-                    ? {
-                        ...r,
-                        status: nextStage,
-                        progress:
-                          nextStage === '机会成交'
-                            ? 100
-                            : nextStage === '机会跟进'
-                            ? 75
-                            : nextStage === '机会验证'
-                            ? 50
-                            : 25,
-                      }
-                    : r
-                )
-              : prev
-          );
-          setCustomerOpRefreshNonce((n) => n + 1);
-          pushToast(`已推进至「${nextStage}」`, 'success');
-        } else {
-          pushToast(res.fallbackReason || '阶段推进失败，请稍后重试', 'warning');
-        }
-      } finally {
-        setCustomerOpActionLoading(false);
-      }
+    if (idx < 0 || idx >= linearStages.length - 1 || opBusy) return;
+    if (!remoteOp) {
+      advanceHubStage('customerOp', row.id, linearStages);
       return;
     }
+    const stage = linearStages[idx + 1] as CustomerOpStage;
+    setCustomerOpActionLoading('stage');
+    try {
+      const result = await updateCustomerOperationStage(row.id, { stage });
+      if (result.source !== 'remote' || result.data.id !== row.id || result.data.stage !== stage) throw new Error();
+      const latest = await listCustomerOperations({}, []);
+      if (latest.source !== 'remote') throw new Error();
+      const confirmed = latest.data.items.find(item => item.id === row.id);
+      setRemoteCustomerOpRows(latest.data.items.map(item => item.row));
+      setCustomerOpAmountMasked(Boolean(latest.data.amountMasked));
+      if (confirmed?.stage !== stage) throw new Error();
+      pushToast(`已推进至「${stage}」`, 'success');
+    } catch {
+      pushToast('阶段推进失败，请刷新后核对', 'error');
+    } finally {
+      setCustomerOpActionLoading(null);
+    }
+  };
 
-    advanceHubStage('customerOp', row.id, linearStages);
+  const saveOpNote = async (row: HubRow) => {
+    if (opBusy) return;
+    const link = row.extra?.match(/已转销售线索 LD-[\w-]+/)?.[0];
+    const note = link && !remarkDraft.includes(link) ? [remarkDraft.trim(), link].filter(Boolean).join(' · ') : remarkDraft.trim();
+    setCustomerOpActionLoading('note');
+    try {
+      const { data } = await request<{ id: string; stage: string }>(
+        `${OPERATION_API_ENDPOINTS.customerOperations}/${encodeURIComponent(row.id)}`,
+        { method: 'PATCH', body: JSON.stringify({ note }) }
+      );
+      if (data?.id !== row.id) throw new Error();
+      if (data.stage !== row.status) {
+        setCustomerOpRefreshNonce(n => n + 1);
+      } else {
+        setRemoteCustomerOpRows(prev => prev.map(item => item.id === row.id ? { ...item, extra: note } : item));
+      }
+      setRemarkDraft(note);
+      pushToast('说明已保存', 'success');
+    } catch {
+      pushToast('说明保存失败，请重试', 'error');
+    } finally {
+      setCustomerOpActionLoading(null);
+    }
   };
 
   const handleCustomerOpConvertLead = async (row: HubRow) => {
-    if (customerOpConvertingId) return;
-    if (API_MODE === 'remote') {
-      setCustomerOpConvertingId(row.id);
-      try {
-        const matchedCustomer = customers.find((c) => c.name === row.customer);
-        const leadRes = await createLeadApi({
-          customer: row.customer,
-          customerId:
-            matchedCustomer && !matchedCustomer.id.startsWith('cus-') ? matchedCustomer.id : '',
-          title: row.title || `${row.customer}存量经营线索`,
-          source: `${row.brand || '存量'}生态拓展`,
-          vendorBrand: row.brand || '',
-          estimatedAmount: Math.max(0, Number(row.amount) || 0),
-          note: `由客户经营单 ${row.code}（${row.title}）转入销售线索`,
-        });
-
-        if (leadRes.source !== 'remote') {
-          pushToast(leadRes.fallbackReason || '转入销售线索失败，请稍后重试', 'warning');
-          return;
-        }
-
-        const leadCode = leadRes.data.code;
-        if (row.status === '机会验证' && remoteCustomerOpRows !== null) {
-          const stageRes = await updateCustomerOperationStage(row.id, { stage: '机会跟进' });
-          if (stageRes.source === 'remote') {
-            setCustomerOpRefreshNonce((n) => n + 1);
-          }
-        }
-        setRemoteCustomerOpRows((prev) =>
-          prev
-            ? prev.map((r) =>
-                r.id === row.id
-                  ? {
-                      ...r,
-                      status: r.status === '机会验证' ? '机会跟进' : r.status,
-                      extra: `${r.extra ? `${r.extra} · ` : ''}已转销售线索 ${leadCode}`,
-                    }
-                  : r
-              )
-            : prev
-        );
-        pushToast(`已转入销售线索 ${leadCode}`, 'success');
-      } finally {
-        setCustomerOpConvertingId(null);
-      }
+    if (opBusy || convertedOps.includes(row.id)) return;
+    if (!remoteOp) {
+      convertOpToLead(row.id);
       return;
     }
-    convertOpToLead(row.id);
+    setCustomerOpConvertingId(row.id);
+    try {
+      // 服务端凭经营单 ID 校验客户范围，避免按同名客户猜测归属。
+      const { data } = await request<{ processedCount: number; createdIds: string[] }>(
+        OPERATION_API_ENDPOINTS.brandActions,
+        { method: 'POST', body: JSON.stringify({
+          actionType: 'lead', items: [{ id: row.id, sourceType: 'productOp' }],
+        }) }
+      );
+      const leadId = data?.createdIds?.[0];
+      if (!leadId || data.processedCount !== 1) throw new Error();
+      setConvertedOps(prev => [...prev, row.id]);
+      const note = [remarkDraft.trim(), `已转销售线索 LD-${leadId}`].filter(Boolean).join(' · ');
+      try {
+        const stage = row.status === '机会验证' ? '机会跟进' : undefined;
+        const saved = await request<{ id: string; stage: string }>(
+          `${OPERATION_API_ENDPOINTS.customerOperations}/${encodeURIComponent(row.id)}`,
+          { method: 'PATCH', body: JSON.stringify({ note, stage }) }
+        );
+        if (saved.data.id !== row.id || (stage && saved.data.stage !== stage)) throw new Error();
+        pushToast('已转入销售线索', 'success');
+      } catch {
+        pushToast('线索已创建，经营单更新失败，请勿重复转入', 'warning');
+      }
+      setCustomerOpRefreshNonce(n => n + 1);
+    } catch {
+      pushToast('未能确认转入结果，请核对线索池', 'error');
+    } finally {
+      setCustomerOpConvertingId(null);
+    }
   };
 
   const handlePriceDecision = async (action: 'approve' | 'reject') => {
@@ -840,7 +936,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
           unit={`共 ${rows.length} 条记录`}
           icon={<FileText className="h-3.5 w-3.5" />}
           tone="brand"
-          sparkline={[Math.max(1, rows.length - 2), Math.max(1, rows.length - 1), rows.length, Math.max(1, filtered.length)]}
+          sparkline={remoteOp ? undefined : [Math.max(1, rows.length - 2), Math.max(1, rows.length - 1), rows.length, Math.max(1, filtered.length)]}
         />
         <MetricTile
           label={
@@ -868,7 +964,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
           }
           icon={<Wallet className="h-3.5 w-3.5" />}
           tone="emerald"
-          sparkline={[38, 49, 44, 62, 58, 76]}
+          sparkline={remoteOp ? undefined : [38, 49, 44, 62, 58, 76]}
           highlight
         />
         <MetricTile
@@ -990,6 +1086,12 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
               widthClass="w-52"
             />
             <DensityToggle value={density} onChange={setDensity} />
+            {remoteOp && (
+              <button type="button" className="oa-btn-ghost h-8 text-xs" aria-label="刷新经营机会"
+                disabled={opLoading || opBusy} onClick={() => setCustomerOpRefreshNonce(n => n + 1)}>
+                刷新
+              </button>
+            )}
             {cfg.brandChips && (
               <>
                 <button
@@ -1014,7 +1116,9 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
             <button
               type="button"
               onClick={() => {
-                if (hub === 'priceApproval') {
+                if (remoteOp) {
+                  setOpCreateOpen(true);
+                } else if (hub === 'priceApproval') {
                   openPriceCreateModal();
                 } else {
                   launchTemplate();
@@ -1117,7 +1221,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
               {filtered.length === 0 ? (
                 <TableEmptyState
                   colSpan={hub === 'priceApproval' ? 11 : 8}
-                  title="暂无匹配单据"
+                  title={remoteOp && opError ? '经营机会加载失败' : remoteOp && opLoading ? '加载中…' : '暂无匹配单据'}
                   onReset={
                     stageTab !== '全部' || keyword || brandChip !== '全部'
                       ? () => {
@@ -1282,7 +1386,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1.5">
-                          {hub !== 'priceApproval' && (
+                          {hub !== 'priceApproval' && !remoteOp && (
                             <button
                               type="button"
                               onClick={() => pushToast(`已提醒 ${row.owner} 跟进 ${row.code}`, 'info')}
@@ -1318,7 +1422,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
           total={rows.length}
           filteredTotal={filtered.length}
           summaryMetrics={
-            summaryStats.totalAmount > 0
+            summaryStats.totalAmount > 0 && !(remoteOp && customerOpAmountMasked)
               ? [
                   {
                     label: '汇总金额',
@@ -1342,10 +1446,21 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
         />
       </DataTableCard>
 
+      {remoteOp && (
+        <CustomerOpportunityModal open={opCreateOpen} onClose={() => setOpCreateOpen(false)}
+          onCreated={() => {
+            setOpCreateOpen(false);
+            setStageTab('全部');
+            setKeyword('');
+            setCustomerOpRefreshNonce(n => n + 1);
+            pushToast('经营机会已创建', 'success');
+          }} />
+      )}
+
       {/* 真实专属单据流转与门禁核销抽屉 */}
       <Drawer
         open={Boolean(activeRow)}
-        onClose={() => setActiveRowId(null)}
+        onClose={() => { if (!remoteOp || !opBusy) setActiveRowId(null); }}
         title={activeRow?.title || ''}
         subtitle={activeRow ? `${activeRow.code} · ${activeRow.customer}` : ''}
         badge={activeRow ? <StatusBadge value={activeRow.status} /> : undefined}
@@ -1362,6 +1477,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                 <button
                   type="button"
                   onClick={() => {
+                    if (remoteOp && opBusy) return;
                     const rowCopy = activeRow;
                     setActiveRowId(null);
                     if (hub === 'priceApproval') {
@@ -1374,10 +1490,11 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                 >
                   {hub === 'priceApproval' ? '重新发起报价' : '发起关联流程'}
                 </button>
-                {hub === 'customerOp' && !activeRow.extra?.includes('已转销售线索') && (
+                {hub === 'customerOp' && !activeRow.extra?.includes('已转销售线索') &&
+                  (!remoteOp || (!convertedOps.includes(activeRow.id) && !['机会成交', '机会关闭'].includes(activeRow.status))) && (
                   <button
                     type="button"
-                    disabled={customerOpConvertingId === activeRow.id}
+                    disabled={opBusy}
                     onClick={() => void handleCustomerOpConvertLead(activeRow)}
                     className="oa-btn-subtle text-xs disabled:opacity-50"
                   >
@@ -1390,10 +1507,11 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                 {hub !== 'priceApproval' && (
                   <button
                     type="button"
-                    onClick={() => updateHubRow(hub, activeRow.id, { extra: remarkDraft })}
+                    disabled={remoteOp && opBusy}
+                    onClick={() => remoteOp ? void saveOpNote(activeRow) : updateHubRow(hub, activeRow.id, { extra: remarkDraft })}
                     className="oa-btn-ghost text-xs"
                   >
-                    保存说明
+                    {remoteOp && customerOpActionLoading === 'note' ? '保存中…' : '保存说明'}
                   </button>
                 )}
                 {hub === 'priceApproval' &&
@@ -1435,7 +1553,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                   linearStages.indexOf(activeRow.status) < linearStages.length - 1 && (
                     <button
                       type="button"
-                      disabled={hub === 'customerOp' && customerOpActionLoading}
+                      disabled={hub === 'customerOp' && opBusy}
                       onClick={() => {
                         if (hub === 'customerOp') {
                           void handleCustomerOpAdvance(activeRow);
@@ -1446,7 +1564,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                       className="oa-btn-brand text-xs"
                     >
                       <span>
-                        {hub === 'customerOp' && customerOpActionLoading
+                        {hub === 'customerOp' && customerOpActionLoading === 'stage'
                           ? '推进中...'
                           : `推进至「${linearStages[linearStages.indexOf(activeRow.status) + 1]}」`}
                       </span>
@@ -1608,13 +1726,13 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                         value: <AvatarChip name={activeRow.owner} size="sm" showName />,
                       },
                       {
-                        label: '含税金额',
+                        label: remoteOp ? '预计金额' : '含税金额',
                         value: (
                           <span className="tabular-nums text-[#2356D8]">
                             {hub === 'customerOp' && customerOpAmountMasked
                               ? '权限脱敏'
-                              : activeRow.amount
-                              ? `¥${activeRow.amount.toLocaleString('zh-CN')}`
+                              : activeRow.amount || (remoteOp && activeRow.amount === 0)
+                              ? `¥${activeRow.amount?.toLocaleString('zh-CN')}`
                               : '-'}
                           </span>
                         ),
@@ -1832,6 +1950,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
             >
               <textarea
                 rows={3}
+                disabled={remoteOp && opBusy}
                 value={remarkDraft}
                 onChange={(e) => setRemarkDraft(e.target.value)}
                 className="oa-input"
