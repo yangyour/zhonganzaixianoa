@@ -107,7 +107,7 @@ func (m *Module) putMenuGrants(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		if err = in.normalize(tx); err != nil {
+		if err = in.normalize(tx, before); err != nil {
 			return err
 		}
 		if in.DataScope != nil {
@@ -140,8 +140,8 @@ func uniqueValues(values []string) []string {
 	return slices.Compact(values)
 }
 
-// 前端可只提交 menuIds。此时从所选按钮提取动作，未选中的目录和页面写入旧版禁用列表。
-func (in *menuGrantInput) normalize(tx *gorm.DB) error {
+// 仅提交 menuIds 时按按钮变化调整动作，不把菜单种子中的查看节点当成新增授权。
+func (in *menuGrantInput) normalize(tx *gorm.DB, before menuGrantSnapshot) error {
 	in.MenuIDs = uniqueValues(in.MenuIDs)
 	selected := make(map[string]bool, len(in.MenuIDs))
 	for _, id := range in.MenuIDs {
@@ -156,12 +156,8 @@ func (in *menuGrantInput) normalize(tx *gorm.DB) error {
 		return err
 	}
 	parents := make(map[string]string, len(menus))
-	actions := []string{}
 	for _, menu := range menus {
 		parents[menu.ID] = menu.ParentID
-		if selected[menu.ID] && menu.MenuType == "F" && menu.Perms != "" {
-			actions = append(actions, menu.Perms)
-		}
 	}
 	// 允许客户端只传叶子节点；禁用父目录时子节点也不可授权。
 	for _, id := range in.MenuIDs {
@@ -180,6 +176,9 @@ func (in *menuGrantInput) normalize(tx *gorm.DB) error {
 		}
 	}
 	slices.Sort(in.MenuIDs)
+	if in.DeniedMenuKeys == nil && len(in.MenuIDs) > 0 && slices.Equal(in.MenuIDs, before.MenuIDs) {
+		in.DeniedMenuKeys = append([]string{}, before.DeniedMenuKeys...)
+	}
 	if in.DeniedMenuKeys == nil {
 		in.DeniedMenuKeys = []string{}
 		for _, menu := range menus {
@@ -189,7 +188,33 @@ func (in *menuGrantInput) normalize(tx *gorm.DB) error {
 		}
 	}
 	if in.ActionPerms == nil {
-		in.ActionPerms = actions
+		in.ActionPerms = []string{}
+		if len(in.MenuIDs) > 0 {
+			previous := make(map[string]bool, len(before.MenuIDs))
+			for _, id := range before.MenuIDs {
+				previous[id] = true
+			}
+			kept, removed := map[string]bool{}, map[string]bool{}
+			for _, menu := range menus {
+				if menu.MenuType != "F" || menu.Perms == "" {
+					continue
+				}
+				if selected[menu.ID] {
+					kept[menu.Perms] = true
+					if !previous[menu.ID] {
+						in.ActionPerms = append(in.ActionPerms, menu.Perms)
+					}
+				} else if previous[menu.ID] {
+					removed[menu.Perms] = true
+				}
+			}
+			// 同码按钮全部取消才撤权。未在可编辑树中出现的动作沿用原授权。
+			for _, code := range before.ActionPerms {
+				if !removed[code] || kept[code] {
+					in.ActionPerms = append(in.ActionPerms, code)
+				}
+			}
+		}
 	}
 	in.DeniedMenuKeys = uniqueValues(in.DeniedMenuKeys)
 	in.ActionPerms = uniqueValues(in.ActionPerms)

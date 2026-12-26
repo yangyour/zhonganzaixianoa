@@ -148,6 +148,39 @@ func TestMenuGrants(t *testing.T) {
 	if got := call(admin, "GET", "r4", "", 200); len(got.MenuIDs) != 0 || len(got.ActionPerms) != 0 {
 		t.Fatal("同名编码错误继承权限", got)
 	}
+	t.Run("ID-only changes preserve hidden actions and shared permissions", func(t *testing.T) {
+		exec(`INSERT INTO sys_menus VALUES
+ ('v','p','archive.view','F','customer.archive:view','active'),
+ ('e2','h','hr.export','F','data:export','active'),
+ ('bind','p','wecom.bind','F','integration.wecomTicket:bind','active')`)
+		initial := call(admin, "PUT", "r4", `{"menuIds":["v","e","e2","bind"],"deniedMenuKeys":["legacy"],"actionPerms":["channel:manage","integration.wecomTicket:bind","data:export"]}`, 200)
+		same := call(admin, "PUT", "r4", `{"menuIds":["v","e","e2","bind","e"],"dataScope":"BUSINESS_RELATED"}`, 200)
+		if !slices.Equal(same.MenuIDs, initial.MenuIDs) || !slices.Equal(same.ActionPerms, initial.ActionPerms) || !slices.Equal(same.DeniedMenuKeys, initial.DeniedMenuKeys) {
+			t.Fatal("原样提交改变授权", same)
+		}
+		user := &shared.AuthUser{ID: "user:check", RoleIDs: []string{"r4"}}
+		allowed := func(resource, action string) bool { return m.HasAction(context.Background(), user, resource, action) }
+		if allowed("customer.archive", "view") || !allowed("channel", "manage") || !allowed("integration.wecomTicket", "bind") {
+			t.Fatal("原样提交后策略错误")
+		}
+		one := call(admin, "PUT", "r4", `{"menuIds":["v","e2","bind","f"]}`, 200)
+		if !slices.Equal(one.ActionPerms, []string{"channel:manage", "data:export", "field:unmaskPhone", "integration.wecomTicket:bind"}) || !allowed("data", "export") || !allowed("field", "unmaskPhone") {
+			t.Fatal("共享动作提前撤销或新增动作丢失", one)
+		}
+		last := call(admin, "PUT", "r4", `{"menuIds":["v","bind"]}`, 200)
+		if !slices.Equal(last.ActionPerms, []string{"channel:manage", "integration.wecomTicket:bind"}) || allowed("data", "export") || allowed("field", "unmaskPhone") {
+			t.Fatal("最后一个授权未撤销", last)
+		}
+		call(admin, "PUT", "r4", `{"menuIds":["v","bind"],"actionPerms":["integration.wecomTicket:bind"]}`, 200)
+		if allowed("channel", "manage") || !allowed("integration.wecomTicket", "bind") {
+			t.Fatal("企微独立权限被改动")
+		}
+		call(admin, "PUT", "r4", `{"menuIds":["v","bind"],"actionPerms":["channel:manage","integration.wecomTicket:bind"]}`, 200)
+		cleared := call(admin, "PUT", "r4", `{"menuIds":[]}`, 200)
+		if len(cleared.ActionPerms) != 0 || len(cleared.MenuIDs) != 0 || allowed("channel", "manage") || allowed("integration.wecomTicket", "bind") {
+			t.Fatal("清空残留", cleared)
+		}
+	})
 	exec("INSERT INTO casbin_rule(ptype,v0,v1,v2,v3) VALUES ('p','role:r3','field','unmaskPhone','deny')")
 	if err := m.refresh(context.Background(), nil); err != nil {
 		t.Fatal(err)

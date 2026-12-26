@@ -145,14 +145,14 @@ func TestBindingGrantPostgres(t *testing.T) {
 	}
 	lead := &shared.AuthUser{ID: "user:lead", RoleIDs: []string{"role:director"}}
 	save(ids)
-	if !module.HasAction(ctx, lead, "integration.wecomTicket", "bind") || module.HasAction(ctx, lead, "channel", "manage") {
-		t.Fatal("saving menus did not separate binding from channel")
+	if !module.HasAction(ctx, lead, "integration.wecomTicket", "bind") || !module.HasAction(ctx, lead, "channel", "manage") {
+		t.Fatal("unchanged menu IDs dropped an existing permission")
 	}
 	save(slices.DeleteFunc(ids, func(id string) bool { return id == "menu:serviceManagementOverview:bindWecom" }))
 	migrate(migration)
 	module, err = rbac.NewModule(deps)
 	must(t, err)
-	if module.HasAction(ctx, lead, "integration.wecomTicket", "bind") || module.IsEnabled(ctx, "basics.channel") {
+	if module.HasAction(ctx, lead, "integration.wecomTicket", "bind") || !module.HasAction(ctx, lead, "channel", "manage") || module.IsEnabled(ctx, "basics.channel") {
 		t.Fatal("revoked permission or channel restored")
 	}
 }
