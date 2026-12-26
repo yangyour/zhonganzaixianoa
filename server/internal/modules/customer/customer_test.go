@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -425,6 +426,24 @@ func TestCustomerPostgres(t *testing.T) {
 		call(t, "GET", "/crm:002086/360", "", 200)
 		call(t, "POST", "/crm:002086/iron-triangle", "{}", 403)
 	})
+	t.Run("QixinOffline", func(t *testing.T) {
+		closed := redis.NewClient(&redis.Options{})
+		if err := closed.Close(); err != nil {
+			t.Fatal(err)
+		}
+		deps.Redis = closed
+		defer func() { deps.Redis = nil }()
+		call(t, "GET", "/qixin-lookup?keyword=", "", 400)
+		path := "/qixin-lookup?keyword=" + schema + "_offline"
+		call(t, "GET", path, "", 404)
+		exec(`INSERT INTO crm_qixin_cache(keyword,payload,expires_at) VALUES (?, '{"name":"测试档案","industry1":"信息","industry2":"软件","isListed":"否","scale":"小型","internal":"不应返回"}',clock_timestamp()+interval '5 minutes')`, schema+"_offline")
+		raw := call(t, "GET", path, "", 200)
+		if strings.Contains(raw, "internal") || !strings.Contains(raw, `"industry1":"信息"`) || !strings.Contains(raw, `"industry2":"软件"`) || !strings.Contains(raw, `"scale":"小型"`) || !strings.Contains(raw, `"isListed":"否"`) {
+			t.Fatal("工商字段回填错误")
+		}
+		exec("UPDATE crm_qixin_cache SET expires_at=clock_timestamp()-interval '1 second' WHERE keyword=?", schema+"_offline")
+		call(t, "GET", path, "", 404)
+	})
 	t.Run("QixinReadThrough", func(t *testing.T) {
 		rdb, err := infra.ConnectRedis(cfg)
 		if err != nil {
@@ -438,9 +457,20 @@ func TestCustomerPostgres(t *testing.T) {
 				t.Error(err)
 			}
 		}()
-		exec(`INSERT INTO crm_qixin_cache SELECT ?,payload,expires_at,updated_at FROM crm_qixin_cache WHERE keyword='思乐数据'`, schema)
+		ctx := context.Background()
+		if err := rdb.Set(ctx, key, `{"name":"   "}`, time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO crm_qixin_cache SELECT ?,payload||'{"internal":"不应缓存"}'::jsonb,expires_at,updated_at FROM crm_qixin_cache WHERE keyword='思乐数据'`, schema)
 		path := "/qixin-lookup?keyword=" + schema
 		first := call(t, "GET", path, "", 200)
+		cached, err := rdb.Get(ctx, key).Result()
+		if err != nil || strings.Contains(cached, "internal") || !strings.Contains(cached, "思乐数据") {
+			t.Fatal("缓存未按工商字段白名单回填", err)
+		}
+		if ttl, err := rdb.TTL(ctx, key).Result(); err != nil || ttl <= 0 || ttl > 24*time.Hour {
+			t.Fatal("缓存有效期异常", ttl, err)
+		}
 		exec("DELETE FROM crm_qixin_cache WHERE keyword=?", schema)
 		if !strings.Contains(first, "思乐数据") || call(t, "GET", path, "", 200) != first {
 			t.Fatal("read through failed")

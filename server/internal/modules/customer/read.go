@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -277,6 +278,10 @@ type businessInfo struct {
 	Name                string `json:"name"`
 	CreditCode          string `json:"creditCode,omitempty"`
 	Industry            string `json:"industry,omitempty"`
+	Industry1           string `json:"industry1,omitempty"`
+	Industry2           string `json:"industry2,omitempty"`
+	Scale               string `json:"scale,omitempty"`
+	IsListed            string `json:"isListed,omitempty"`
 	ShortName           string `json:"shortName,omitempty"`
 	LegalRepresentative string `json:"legalRepresentative,omitempty"`
 	RegisteredCapital   string `json:"registeredCapital,omitempty"`
@@ -287,6 +292,7 @@ type businessInfo struct {
 }
 
 func (h handler) lookup(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	keyword := strings.TrimSpace(c.Query("keyword"))
 	if keyword == "" {
 		response.BadRequest(c, "请输入企业名称")
@@ -297,18 +303,22 @@ func (h handler) lookup(c *gin.Context) {
 	if h.Cfg != nil && h.Cfg.RedisKeyPrefix == "zhonganoa:" {
 		key = h.RedisKey("qixin:" + keyword)
 	}
-	var info businessInfo
+	// Redis 故障时直接读取有效的工商档案，不再向故障连接回填。
+	refill := false
 	if h.Redis != nil {
-		if b, err := h.Redis.Get(ctx, key).Bytes(); err == nil && json.Unmarshal(b, &info) == nil && info.Name != "" {
-			response.OK(c, info)
+		b, err := h.Redis.Get(ctx, key).Bytes()
+		var cached businessInfo
+		if err == nil && json.Unmarshal(b, &cached) == nil && strings.TrimSpace(cached.Name) != "" {
+			response.OK(c, cached)
 			return
 		}
+		refill = err == nil || errors.Is(err, redis.Nil)
 	}
 	var cache struct {
 		Payload   string
 		ExpiresAt time.Time
 	}
-	err := h.db(c).Table("crm_qixin_cache").Where("keyword=? AND expires_at>now()", keyword).Take(&cache).Error
+	err := h.db(c).Table("crm_qixin_cache").Where("keyword=? AND expires_at>clock_timestamp()", keyword).Take(&cache).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.NotFound(c, "暂无该企业的工商信息")
 		return
@@ -317,13 +327,16 @@ func (h handler) lookup(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	info = businessInfo{}
-	if err := json.Unmarshal([]byte(cache.Payload), &info); err != nil || info.Name == "" {
+	var info businessInfo
+	if err := json.Unmarshal([]byte(cache.Payload), &info); err != nil || strings.TrimSpace(info.Name) == "" {
 		response.ServerError(c, "工商信息暂不可用")
 		return
 	}
-	if ttl := time.Until(cache.ExpiresAt); h.Redis != nil && ttl > 0 {
-		h.Redis.Set(ctx, key, cache.Payload, min(ttl, 24*time.Hour))
+	if ttl := time.Until(cache.ExpiresAt); refill && ttl > 0 {
+		// 仅缓存客户建档所需字段，不复制来源记录中的内部字段。
+		if data, err := json.Marshal(info); err == nil {
+			h.Redis.Set(ctx, key, data, min(ttl, 24*time.Hour))
+		}
 	}
 	response.OK(c, info)
 }
