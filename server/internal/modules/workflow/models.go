@@ -119,9 +119,10 @@ type StartRequest struct {
 	RelatedBizID   string          `json:"relatedBizId"`
 }
 type ActionRequest struct {
-	Action     string `json:"action"`
-	Comment    string `json:"comment"`
-	TargetID   string `json:"targetId"`
-	TargetName string `json:"targetName"`
-	Version    int    `json:"version"`
+	RejectNodeName string `json:"rejectNodeName"`
+	Action         string `json:"action"`
+	Comment        string `json:"comment"`
+	TargetID       string `json:"targetId"`
+	TargetName     string `json:"targetName"`
+	Version        int    `json:"version"`
 }

@@ -170,9 +170,17 @@ func (m *Module) detail(c *gin.Context) {
 			break
 		}
 		var assigned []Person
+		seen := map[string]bool{}
 		for _, task := range tasks {
-			if task.NodeIndex == j && task.TaskType == i.Nodes[j].Type && task.Result != "转办" {
+			if task.NodeIndex != j || task.TaskType != i.Nodes[j].Type || task.Result == "转办" || task.State == "CANCELLED" {
+				continue
+			}
+			if j == i.CurrentNodeIndex && i.Status == "RUNNING" && task.State != "PENDING" {
+				continue
+			}
+			if !seen[task.AssigneeID] {
 				assigned = append(assigned, Person{task.AssigneeID, task.AssigneeName})
+				seen[task.AssigneeID] = true
 			}
 		}
 		if len(assigned) > 0 {

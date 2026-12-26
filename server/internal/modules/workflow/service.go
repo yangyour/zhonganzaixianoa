@@ -106,6 +106,9 @@ func StartInTx(db *gorm.DB, deps *shared.Deps, u *shared.AuthUser, r StartReques
 	uid := authCanonicalID(u)
 	var i Instance
 	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := checkLinkedProject(tx, deps, u, &r); err != nil {
+			return err
+		}
 		if r.IdempotencyKey != "" {
 			// Serialize retries before looking up the immutable start log.
 			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "zhonganoa:wf:start:"+uid+":"+r.IdempotencyKey).Error; err != nil {
@@ -256,6 +259,13 @@ func (s *Service) act(ctx context.Context, u *shared.AuthUser, ids []string, r A
 		r.TargetID, r.TargetName = p.ID, p.Name
 	default:
 		return errInvalid
+	}
+	if r.RejectNodeName != "" {
+		if r.Action != "reject" || strings.TrimSpace(r.RejectNodeName) == "" {
+			return errInvalid
+		}
+		// Store the destination in the existing log and include it in replay checks.
+		r.TargetName = strings.TrimSpace(r.RejectNodeName)
 	}
 	// 按实例顺序加行锁，两个交叉批次不会以相反次序等待。
 	db := s.deps.DB.WithContext(ctx)
@@ -446,6 +456,15 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 		return nil, errConflict
 	}
 
+	var backTo int
+	if r.RejectNodeName != "" {
+		var err error
+		backTo, err = previousApproval(tx, &i, r.TargetName)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	changes := map[string]any{"version": t.Version + 1}
 	switch r.Action {
 	case "urge", "add_sign":
@@ -503,18 +522,26 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 	case "urge":
 		return reminder(&i, &t, log)
 	case "reject", "withdraw":
-		next, err := TransitionInstance(i.Status, r.Action)
-		if err != nil {
-			return nil, errConflict
-		}
-		i.Status = next
 		cancelled, err := TransitionTask("PENDING", "cancel")
 		if err != nil {
 			return nil, err
 		}
-		if err := tx.Model(&Task{}).Where("instance_id=? AND state='PENDING'", i.ID).Updates(map[string]any{
+		// Rewind only the affected portion. Earlier CC receipts stay valid.
+		if err := tx.Model(&Task{}).Where("instance_id=? AND state='PENDING' AND node_index>=?", i.ID, backTo).Updates(map[string]any{
 			"state": cancelled, "version": gorm.Expr("version+1"), "acted_at": time.Now()}).Error; err != nil {
 			return nil, err
+		}
+		if backTo != 0 {
+			i.CurrentNodeIndex = backTo
+			if err := dispatch(tx, &i); err != nil {
+				return nil, err
+			}
+		} else {
+			next, err := TransitionInstance(i.Status, r.Action)
+			if err != nil {
+				return nil, errConflict
+			}
+			i.Status = next
 		}
 	case "force_complete":
 		next, err := TransitionInstance(i.Status, "approve")
@@ -547,6 +574,9 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 	}
 	if q.RowsAffected != 1 {
 		return nil, errConflict
+	}
+	if backTo != 0 {
+		return nil, nil
 	}
 	if err := s.finishDocument(tx, &i); err != nil {
 		return nil, err
@@ -700,4 +730,32 @@ func saveDelegation(db *gorm.DB, d *Delegation) error {
 		}
 		return tx.Model(d).Select("delegatee_id", "delegatee_name", "start_date", "end_date", "delegation_type", "scope_templates").Updates(d).Error
 	})
+}
+
+// 退回发起人沿用终止驳回；只有明确选中的已办审批节点才重新派发。
+func previousApproval(tx *gorm.DB, i *Instance, label string) (int, error) {
+	if len(i.Nodes) > 1 && i.Nodes[1].Type == "SUBMIT" && (label == i.Nodes[1].Label || label == "提交申请") {
+		return 0, nil
+	}
+	index := -1
+	for j, n := range i.Nodes {
+		if n.Label != label {
+			continue
+		}
+		if index >= 0 || j < 2 || j >= i.CurrentNodeIndex || n.Type != "APPROVE" || len(n.Assignees) == 0 {
+			return 0, errInvalid
+		}
+		index = j
+	}
+	if index < 0 {
+		return 0, errInvalid
+	}
+	var approved bool
+	if err := tx.Raw(`SELECT EXISTS(SELECT 1 FROM wf_tasks WHERE instance_id=? AND node_index=? AND task_type='APPROVE' AND state='DONE' AND result='同意')`, i.ID, index).Scan(&approved).Error; err != nil {
+		return 0, err
+	}
+	if !approved {
+		return 0, errInvalid
+	}
+	return index, nil
 }
