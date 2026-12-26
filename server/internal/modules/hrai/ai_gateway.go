@@ -1987,7 +1987,15 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 	widgetItems := make([]gin.H, 0, 6)
 	bullets := make([]string, 0, 8)
 
+	// 项目与风险的自由文本也可能带有薪酬、联系方式和密钥，卡片与正文共用过滤结果。
+	safeText := func(value string) string {
+		if restrictedReason(db, u, value) != "" {
+			return "内容受限"
+		}
+		return redact(value)
+	}
 	for i, p := range projects {
+		p.Name, p.CustomerName, p.RiskType = safeText(p.Name), safeText(p.CustomerName), safeText(p.RiskType)
 		amtWan := math.Round(p.ExpectedAmount/1000) / 10
 		totalWan += amtWan
 		if p.IsKeyProject || p.WinStatus == "必签" || p.WinStatus == "可控" {
@@ -2032,6 +2040,7 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 	riskCount := len(risks)
 	if len(risks) > 0 {
 		for i, r := range risks {
+			r.Description, r.MitigationPlan, r.CustomerName = safeText(r.Description), safeText(r.MitigationPlan), safeText(r.CustomerName)
 			if i < 3 {
 				mit := ""
 				if strings.TrimSpace(r.MitigationPlan) != "" {
@@ -2061,6 +2070,7 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 		}
 	} else {
 		for i, d := range deliveries {
+			d.CustomerName = safeText(d.CustomerName)
 			pendingKcp := "待推进 KCP 质量关卡"
 			var gates map[string]bool
 			if json.Unmarshal([]byte(d.KcpGatesJSON), &gates) == nil {

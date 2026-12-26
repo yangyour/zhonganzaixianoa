@@ -34,9 +34,10 @@ func testPersonnel(t *testing.T, d *shared.Deps, call func(string, string, strin
 	cert := key(call("POST", emp+"/certificates", `{"name":"HCIE","vendor":"华为","issueDate":"2026-01-01","expireDate":"2027-01-01","certNo":"cert-101"}`, 200))
 	call("PUT", "/hr/employees/user:fangm/certificates/"+cert+"/renew", `{"expireDate":"2029-01-01"}`, 404)
 	call("PUT", emp+"/certificates/"+cert+"/renew", `{"expireDate":"2029-01-01"}`, 200)
-	cand := key(call("POST", "/hr/candidates", `{"name":"张测试","dept":"测试部","track":"销售序列","applyTitle":"销售代表","vendorCerts":["华为"],"school":"学校","candScores":`+scores+`}`, 200))
+	cand := key(call("POST", "/hr/candidates", `{"name":"张测试","dept":"测试部","track":"销售序列","applyTitle":"销售代表","resumeSummary":"政企项目经验","major":"电子信息","phone":"13000000002","vendorCerts":["华为"],"school":"学校","candScores":`+scores+`}`, 200))
 	path := "/hr/candidates/" + cand
 	call("POST", path+"/advance", `{"stage":"Offer待入职"}`, 409)
+	call("PUT", path, `{"status":"offer"}`, 400)
 	call("PUT", path+"/interview", `{"advanceStage":true,"interviewer":"张经理","interviewNote":"完成初筛","candScores":`+scores+`}`, 200)
 	for _, stage := range []string{"业务一面", "业务二面", "Offer待入职"} {
 		call("POST", path+"/advance", fmt.Sprintf(`{"stage":%q}`, stage), 200)
@@ -48,6 +49,19 @@ func testPersonnel(t *testing.T, d *shared.Deps, call func(string, string, strin
 		t.Fatal(raw)
 	}
 	call("PUT", path+"/interview", `{"interviewNote":"修改"}`, 409)
+	var hired string
+	if err := d.DB.Raw("SELECT employee_id FROM hr_candidates WHERE id=?", cand).Row().Scan(&hired); err != nil {
+		t.Fatal(err)
+	}
+	fullHire := testAPI(t, d, &shared.AuthUser{ID: hired})("GET", "/hr/employees/"+hired+"/360", "", 200)
+	if strings.Contains(fullHire, "完成初筛") {
+		t.Fatal("private interview notes in employee archive")
+	}
+	for _, want := range []string{`"resumeSummary":"政企项目经验"`, `"major":"电子信息"`, `"phone":"13000000002"`, `"vendorBrand":"华为"`, `"school":"学校"`, `"days":0`} {
+		if !strings.Contains(fullHire, want) {
+			t.Fatalf("onboarding missed %s", want)
+		}
+	}
 	lv := key(user("POST", "/hr/leaves", `{"empName":"周测试","type":"年假","days":1,"startDate":"2026-12-27","endDate":"2026-12-27","reason":"休假"}`, 200))
 	user("POST", "/hr/leaves/"+lv+"/decision", `{"decision":"已通过"}`, 403)
 	call("POST", "/hr/leaves/"+lv+"/decision", `{"decision":"已通过"}`, 200)
@@ -136,6 +150,9 @@ func testPersonnel(t *testing.T, d *shared.Deps, call func(string, string, strin
 		t.Fatal(b)
 	}
 	call("POST", emp+"/lifecycle", `{"action":"离职归档","detail":"离职"}`, 200)
+	call("PUT", emp+"/certificates/"+cert+"/renew", `{"expireDate":"2099-01-01"}`, 404)
+	call("POST", "/hr/contributions/"+id, `{"title":"归档后追加","dimension":"项目","points":1}`, 404)
+	call("POST", "/hr/salary-honors", fmt.Sprintf(`{"empId":%q,"honorTitle":"归档后表彰","changeType":"荣誉表彰","reason":"优秀","confirmed":true}`, id), 404)
 	call("GET", "/hr/bootstrap", "", 200)
 }
 
@@ -193,5 +210,111 @@ func testBusinessRecommendations(t *testing.T, d *shared.Deps, source string) {
 	flags["hr.core"] = false
 	for _, kind := range []string{"iron-triangle", "tech-dispatch", "vendor-cert-readiness", "handover-successor", "talent-roi"} {
 		admin("POST", "/hr/ai/"+kind, "{}", 403)
+	}
+}
+
+// 在 TestPostgres 的事务内验证业务来源、九宫格、招聘快照及回读，结束时回滚自己的样本。
+func testGrowthEvidence(t *testing.T, d *shared.Deps) {
+	t.Helper()
+	run := func(sql string, args ...any) {
+		t.Helper()
+		if err := d.DB.Exec(sql, args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("SAVEPOINT growth")
+	defer run("ROLLBACK TO SAVEPOINT growth")
+	isolated := *d
+	isolated.Perm = adminAllOrSelfScope{}
+	flags := featureFlags{"hr.core": true, "hr.talent": true, "basics.customer": true, "sales.projects": true, "basics.channel": true, "synergy.dailyReport": true}
+	isolated.Features = flags
+	admin := testAPI(t, &isolated, &shared.AuthUser{ID: "user:admin", IsAdmin: true, Name: "测试主管"})
+	limited := testAPI(t, &isolated, &shared.AuthUser{ID: "user:admin", Role: "HR"})
+	run(`INSERT INTO crm_customers(id,name,code,normalized_name,owner_id) VALUES('new-c','客户甲','new-c','new-c','user:fangm');
+    INSERT INTO chn_partners(id,code,name,level,region,owner_id,dept_id) VALUES('new-ch','new-ch','渠道甲','认证伙伴','广东','user:fangm','dept:sales-1');
+    UPDATE sal_projects SET owner_id='user:fangm',created_at=now() WHERE id='sal-p-1';
+    UPDATE sal_project_tracks SET actor_id='user:fangm',action='线索转立项' WHERE project_id='sal-p-1';
+    INSERT INTO hr_employee_archives(id,name,dept_id,track) VALUES('user:chenzy','陈志远','dept:dev','技术开发');
+    INSERT INTO syn_daily_reports(id,report_date,report_month,owner_id,owner_name,dept_id,dept_name,work_type,work_mode,plan_content,result_content,status,review_status,reviewer_id,reviewed_at)
+    VALUES('dev',current_date,to_char(current_date,'YYYY-MM'),'user:chenzy','陈志远','dev','开发','产品研发','公司坐班','验收','产品方案上线','已闭环','已批复','user:admin',now())`)
+	run("INSERT INTO sys_depts(id,ancestors_path,name,code) VALUES ('dept:sales-1','/sales/','销售一部','sales-1')")
+	run("UPDATE sys_users SET dept_id='dept:sales-1',name='原账号',phone='1234' WHERE id='user:wanghy'")
+	admin("POST", "/hr/employees", `{"employeeId":"user:wanghy","name":"原账号","deptId":"dept:sales-1","track":"销售序列","baseMonthlySalary":7000,"school":"大学甲","major":"专业乙","vendorCerts":["华为","华为"]}`, 200)
+	var account struct {
+		Data struct {
+			Phone, School, Major     string
+			Attendance, Certificates []map[string]any
+		}
+	}
+	if err := json.Unmarshal([]byte(admin("GET", "/hr/employees/user:wanghy/360", "", 200)), &account); err != nil ||
+		account.Data.Phone != "1234" || account.Data.School != "大学甲" || account.Data.Major != "专业乙" || len(account.Data.Certificates) != 1 || len(account.Data.Attendance) != 1 {
+		t.Fatal("existing account archive", err)
+	}
+	const find = "/hr/ai/discover-contributions"
+	raw := admin("POST", find, "{}", 200)
+	for _, key := range []string{"customer:new-c", "channel:new-ch", "project:sal-p-1", "report:dev"} {
+		if !strings.Contains(raw, key) || strings.Contains(limited("POST", find, "{}", 200), key) {
+			t.Fatalf("scope for %s", key)
+		}
+	}
+	flags["basics.channel"] = false
+	if strings.Contains(admin("POST", find, "{}", 200), "channel:new-ch") {
+		t.Fatal("channel disabled")
+	}
+	var items struct{ Data []map[string]any }
+	if err := json.Unmarshal([]byte(raw), &items); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range items.Data {
+		if row["key"] != "customer:new-c" {
+			continue
+		}
+		row["sourceKey"] = row["key"]
+		path := "/hr/contributions/user:fangm"
+		limited("POST", path, asJSON(row), 409)
+		admin("POST", path, asJSON(row), 200)
+		admin("POST", path, asJSON(row), 409)
+		if strings.Contains(admin("POST", find, "{}", 200), "customer:new-c") {
+			t.Fatal("duplicate suggestion")
+		}
+	}
+	admin("POST", "/hr/performance/user:fangm/calibrate", `{"grade":"A","score":91}`, 200)
+	admin("PUT", "/hr/competency/user:fangm", `{"scores":[88,88,88,88,88],"note":"方案"}`, 200)
+	grid := func(want string) {
+		t.Helper()
+		body := admin("GET", "/hr/talent-grid", "", 200)
+		if !strings.Contains(body, `"cellId":"`+want+`"`) {
+			t.Fatal(body)
+		}
+	}
+	grid("high-mid")
+	const bias = "/hr/ai/perf-calibration"
+	const query = `{"empId":"user:fangm","draftGrade":"A","draftScore":91}`
+	if !strings.Contains(limited("POST", bias, query, 200), "在途项目 0 个") || strings.Contains(admin("POST", bias, query, 200), "在途项目 0 个") {
+		t.Fatal("assessment project scope")
+	}
+	admin("POST", "/hr/contributions/user:fangm", `{"dimension":"渠道","title":"重点渠道","points":4}`, 200)
+	grid("high-high")
+	for _, track := range []string{"销售序列", "售前方案", "交付售后", "技术开发"} {
+		path := "/hr/portrait-molds/" + url.PathEscape(track)
+		original, e := getMold(d.DB, track, true)
+		if e != nil {
+			t.Fatal(e)
+		}
+		admin("PUT", path, `{"benchmarkScores":[89,88,87,86,85],"educationReq":"本科","coreVendors":["华为"]}`, 200)
+		before, e := getMold(d.DB, track, true)
+		if e != nil || before.BenchmarkScores[1] != original.BenchmarkScores[1] {
+			t.Fatal("unpublished draft in recruitment", track)
+		}
+		admin("POST", path+"/sync-recruitment", "", 200)
+		admin("PUT", path, `{"benchmarkScores":[65,65,65,65,65]}`, 200)
+		draft, err := getMold(d.DB, track, false)
+		if err != nil || draft.BenchmarkScores[0] != 65 {
+			t.Fatal("draft", track, err)
+		}
+		published, err := getMold(d.DB, track, true)
+		if err != nil || published.BenchmarkScores[0] != 89 || len(published.CoreVendors) != 1 {
+			t.Fatal("recruiting snapshot", track, err)
+		}
 	}
 }

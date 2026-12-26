@@ -211,12 +211,13 @@ export const EmployeeArchivePage: React.FC = () => {
       e.certificates.some((c) => c.category === '原厂认证' || c.category === '行业资质')
     ).length;
     const honorsThisYear = employees.reduce((s, e) => {
-      const r2026 = e.annualRecords.find((r) => r.year === 2026);
-      return s + (r2026 ? r2026.honors.length : 0);
+      const annual = e.annualRecords.find((r) => r.year === new Date().getFullYear());
+      return s + (annual?.honors.length ?? 0);
     }, 0);
-    const avgPerf = onJob.length
-      ? (onJob.reduce((s, e) => s + e.currentPerfScore, 0) / onJob.length).toFixed(1)
-      : '0.0';
+    const rated = onJob.filter((e) => e.hasPerformance !== false);
+    const avgPerf = rated.length
+      ? (rated.reduce((s, e) => s + e.currentPerfScore, 0) / rated.length).toFixed(1)
+      : '—';
     return {
       onJobCount: onJob.length,
       resigned,
@@ -550,8 +551,8 @@ export const EmployeeArchivePage: React.FC = () => {
                 />
               ) : (
                 pagedRows.map((emp) => {
-                  const sortedAnnual = [...emp.annualRecords].sort((a, b) => a.year - b.year);
-                  const latestRec = sortedAnnual[sortedAnnual.length - 1];
+                  const sortedAnnual = emp.annualRecords.filter((r) => r.hasSalaryChange !== false).sort((a, b) => a.year - b.year);
+                  const latestRec = [...emp.annualRecords].sort((a, b) => b.year - a.year)[0];
                   const salaryPoints =
                     sortedAnnual.length >= 2
                       ? sortedAnnual.map((r) => r.salaryMonthlyAfter)
@@ -644,7 +645,7 @@ export const EmployeeArchivePage: React.FC = () => {
                             <div className="flex items-center gap-2">
                               <div className="space-y-0.5">
                                 <div className="flex items-center gap-1">
-                                  <StatusBadge value={emp.currentPerfGrade} />
+                                  <StatusBadge value={emp.hasPerformance === false ? '待核定' : emp.currentPerfGrade} />
                                   {showSalary && latestRec && latestRec.raisePercent > 0 && (
                                     <span className="text-[11px] font-semibold text-[#0F8A5F] tabular-nums">
                                       +{latestRec.raisePercent}%
@@ -765,18 +766,18 @@ export const EmployeeArchivePage: React.FC = () => {
             onParsed={(res) => {
               setFName(res.name);
               setFPhone(res.phone);
-              setFDept(res.dept);
+              if (res.dept) setFDept(res.dept);
               setFTrack(res.track);
-              setFTitle(res.applyTitle);
+              if (res.applyTitle) setFTitle(res.applyTitle);
               setFSalary(res.baseMonthlySalary);
-              setFEdu(res.education);
+              if (res.education) setFEdu(res.education);
               setFYears(res.workYears);
               setFSchool(res.school);
               setFMajor(res.major);
               setFLastCo(res.lastCompany);
               setFResumeSummary(res.resumeSummary);
               setFVendors(res.vendorCerts);
-              setFParsedScores(res.candScores);
+              setFParsedScores(isRemoteApiMode() ? undefined : res.candScores);
             }}
           />
 
@@ -989,7 +990,8 @@ export const RecruitmentPage: React.FC = () => {
   const {
     employees,
     candidates,
-    portraitMolds,
+    recruitmentMolds,
+    portraitMolds: draftMolds,
     canViewAllSalaries,
     openEmployee360,
     addCandidate,
@@ -997,6 +999,8 @@ export const RecruitmentPage: React.FC = () => {
     onboardCandidate,
     refreshHrView,
   } = useHRStore();
+
+  const portraitMolds = recruitmentMolds || draftMolds;
 
   useEffect(() => {
     refreshHrView('recruitment');
@@ -1012,6 +1016,9 @@ export const RecruitmentPage: React.FC = () => {
   const [addOpen, setAddOpen] = useState(false);
   const [interviewCandId, setInterviewCandId] = useState<string | null>(null);
   const [onboardTargetId, setOnboardTargetId] = useState<string | null>(null);
+  const [onboarding, setOnboarding] = useState(false);
+  const [offerSalary, setOfferSalary] = useState('');
+  useEffect(() => setOfferSalary(''), [onboardTargetId]);
   const [open360AfterOnboard, setOpen360AfterOnboard] = useState(true);
   const [cName, setCName] = useState('');
   const [cTitle, setCTitle] = useState('高级售前解决方案架构师');
@@ -1021,10 +1028,13 @@ export const RecruitmentPage: React.FC = () => {
   const [cSchool, setCSchool] = useState('');
   const [cYears, setCYears] = useState(5);
   const [cLastCo, setCLastCo] = useState('');
-  const [cSalary, setCSalary] = useState('20K–24K');
-  const [cVendors, setCVendors] = useState<string[]>(['深信服', '华为']);
+  const [cSalary, setCSalary] = useState('');
+  const [cResume, setCResume] = useState('');
+  const [cMajor, setCMajor] = useState('');
+  const [cPhone, setCPhone] = useState('');
+  const [cVendors, setCVendors] = useState<string[]>([]);
   const [cCertText, setCCertText] = useState('');
-  const [cInterviewer, setCInterviewer] = useState('李嘉豪');
+  const [cInterviewer, setCInterviewer] = useState('');
   const [cParsedScores, setCParsedScores] = useState<CompetencyFiveScores | undefined>(undefined);
 
   const activeInterviewCand = useMemo(
@@ -1101,8 +1111,13 @@ export const RecruitmentPage: React.FC = () => {
   const cellPy = rowPadY(density);
 
   const handleConfirmOnboard = async () => {
-    if (!onboardTargetCand) return;
-    const createdEmpId = await onboardCandidate(onboardTargetCand.id);
+    if (!onboardTargetCand || onboarding) return;
+    if (!offerSalary.trim() || !Number.isFinite(Number(offerSalary)) || Number(offerSalary) < 0) {
+      pushToast('请确认录用月薪', 'error');
+      return;
+    }
+    setOnboarding(true);
+    const createdEmpId = await onboardCandidate(onboardTargetCand.id, Number(offerSalary)).finally(() => setOnboarding(false));
     if (!createdEmpId) return;
     setOnboardTargetId(null);
     if (open360AfterOnboard) {
@@ -1114,6 +1129,9 @@ export const RecruitmentPage: React.FC = () => {
     if (!cName.trim() || !cTitle.trim()) return;
     const ok = await addCandidate({
       name: cName,
+      resumeSummary: cResume,
+      phone: cPhone,
+      major: cMajor,
       applyTitle: cTitle,
       track: cTrack,
       dept: cDept,
@@ -1129,6 +1147,11 @@ export const RecruitmentPage: React.FC = () => {
     });
     if (!ok) return;
     setCName('');
+    setCResume('');
+    setCMajor('');
+    setCPhone('');
+    setCVendors([]);
+    setCSalary('');
     setCSchool('');
     setCLastCo('');
     setCCertText('');
@@ -1598,17 +1621,20 @@ export const RecruitmentPage: React.FC = () => {
               <ResumeSmartParseBox
                 onParsed={(res) => {
                   setCName(res.name);
-                  setCTitle(res.applyTitle);
+                  setCResume(res.resumeSummary);
+                  setCMajor(res.major);
+                  setCPhone(res.phone);
+                  if (res.applyTitle) setCTitle(res.applyTitle);
                   setCTrack(res.track);
-                  setCDept(res.dept);
-                  setCEdu(res.education);
+                  if (res.dept) setCDept(res.dept);
+                  if (res.education) setCEdu(res.education);
                   setCYears(res.workYears);
                   setCSchool(res.school);
                   setCLastCo(res.lastCompany);
                   setCSalary(res.expectedSalaryK);
                   setCVendors(res.vendorCerts);
                   setCCertText(res.certSummary);
-                  setCParsedScores(res.candScores);
+                  setCParsedScores(isRemoteApiMode() ? undefined : res.candScores);
                 }}
               />
               <LivePreviewStrip
@@ -1730,6 +1756,17 @@ export const RecruitmentPage: React.FC = () => {
                     />
                   </FormField>
 
+                  <div className="grid grid-cols-2 gap-3">
+                    <FormField label="专业">
+                      <input value={cMajor} onChange={(e) => setCMajor(e.target.value)} className="oa-input w-full" />
+                    </FormField>
+                    <FormField label="电话">
+                      <input type="tel" value={cPhone} onChange={(e) => setCPhone(e.target.value)} className="oa-input w-full" />
+                    </FormField>
+                  </div>
+                  <FormField label="简历摘要">
+                    <textarea rows={3} value={cResume} onChange={(e) => setCResume(e.target.value)} className="oa-input w-full" />
+                  </FormField>
                   <FormField label="资质与核心成果补充">
                     <input
                       value={cCertText}
@@ -1747,6 +1784,7 @@ export const RecruitmentPage: React.FC = () => {
 
       <CandidateInterviewDrawer
         candidate={activeInterviewCand}
+        onOnboard={setOnboardTargetId}
         onClose={() => setInterviewCandId(null)}
       />
 
@@ -1769,6 +1807,7 @@ export const RecruitmentPage: React.FC = () => {
             </button>
             <button
               type="button"
+              disabled={onboarding}
               onClick={handleConfirmOnboard}
               className="oa-btn-brand text-xs"
             >
@@ -1784,11 +1823,13 @@ export const RecruitmentPage: React.FC = () => {
               tone="emerald"
               icon={<AvatarChip name={onboardTargetCand.name} size="sm" />}
               title={`${onboardTargetCand.name} · ${onboardTargetCand.applyTitle}`}
-              detail={`${onboardTargetCand.dept} · 拟分配工号 ZA-${String(
-                employees.length + 16
-              ).padStart(3, '0')}`}
-              right={<TrackLevelChip track={onboardTargetCand.track} level="P6" compact />}
+              detail={onboardTargetCand.dept}
             />
+            <label className="block space-y-1.5 text-slate-700">
+              <span>录用月薪（元）</span>
+              <input className="oa-input w-full tabular-nums" type="number" min="0" step="0.01"
+                value={offerSalary} onChange={(e) => setOfferSalary(e.target.value)} />
+            </label>
 
             <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3.5">
               <div>
@@ -1799,7 +1840,7 @@ export const RecruitmentPage: React.FC = () => {
               </div>
               <div>
                 <div className="text-[11px] text-slate-400">
-                  {canViewAllSalaries ? 'Offer 录用薪资' : '主面官'}
+                  {canViewAllSalaries ? '期望薪资' : '主面官'}
                 </div>
                 <div className="mt-0.5 font-semibold text-slate-800 tabular-nums">
                   {canViewAllSalaries

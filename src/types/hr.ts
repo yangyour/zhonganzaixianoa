@@ -25,6 +25,8 @@ export interface EmployeeCertificate {
 
 export interface AnnualGrowthRecord {
   year: number;
+  hasPerformance?: boolean;
+  hasSalaryChange?: boolean;
   perfGrade: HrPerformanceGrade;
   perfScore: number;
   salaryMonthlyBefore: number;
@@ -37,7 +39,7 @@ export interface AnnualGrowthRecord {
 export interface LifecycleMilestone {
   id: string;
   date: string;
-  event: '入职建档' | '试用转正' | '晋升调级' | '岗位调动' | '年度表彰' | '离职归档';
+  event: '入职建档' | '试用转正' | '晋升调级' | '岗位调动' | '薪酬调整' | '年度表彰' | '离职归档';
   detail: string;
 }
 
@@ -101,6 +103,9 @@ export interface HrEmployeeArchive {
   previousCompany: string;
   baseMonthlySalary: number;
   perfMonthlyTarget: number;
+  hasPerformance?: boolean;
+  hasCompetency?: boolean;
+  requiresHandover?: boolean;
   currentPerfGrade: HrPerformanceGrade;
   currentPerfScore: number;
   competencyScores: CompetencyFiveScores;

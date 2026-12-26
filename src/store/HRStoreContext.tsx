@@ -39,7 +39,6 @@ import type {
   PortraitTrackKey,
 } from '@/types/hr';
 import {
-  discoverOaContributions,
   type DiscoveredContributionSuggestion,
 } from '@/utils/hrAiEngine';
 import { getTodayStr } from '@/utils/date';
@@ -73,6 +72,7 @@ interface HrPersistedState {
   payrollSlips: HrPayrollSlip[];
   salaryHonorLogs: HrSalaryHonorLog[];
   portraitMolds: Record<PortraitTrackKey, HrRolePortraitMold>;
+  recruitmentMolds?: Record<PortraitTrackKey, HrRolePortraitMold>;
   dismissedContribKeys?: string[];
 }
 
@@ -138,6 +138,9 @@ interface HRStoreValue extends HrPersistedState {
     syncActiveProjects?: boolean;
   }) => Promise<boolean>;
   addCandidate: (payload: {
+    resumeSummary?: string;
+    phone?: string;
+    major?: string;
     name: string;
     applyTitle: string;
     track: HrRoleTrack;
@@ -163,7 +166,7 @@ interface HRStoreValue extends HrPersistedState {
     }
   ) => Promise<boolean>;
   advanceCandidateStage: (candId: string) => Promise<boolean>;
-  onboardCandidate: (candId: string) => Promise<string | null>;
+  onboardCandidate: (candId: string, salary?: number) => Promise<string | null>;
   submitLeaveRequest: (
     payload: Omit<HrLeaveRequest, 'id' | 'code' | 'status'> & { employeeId?: string }
   ) => Promise<boolean>;
@@ -259,6 +262,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     user,
+    isFeatureEnabled,
     customers,
     channels,
     projects,
@@ -345,6 +349,10 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
   const openEmployee360 = useCallback(
     (idOrName: string) => {
+      if (isRemoteApiMode() && idOrName.startsWith('user:')) {
+        setDrawerEmpId(idOrName);
+        return;
+      }
       const found = state.employees.find((e) => e.id === idOrName || e.name === idOrName);
       if (found) {
         setDrawerEmpId(found.id);
@@ -397,7 +405,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           ? 14
           : 3;
 
-      const contributionPoints = emp.contributions.reduce((s, c) => s + c.points, 0);
+      const contributionPoints = emp.contributions.filter((r) => r.year === new Date().getFullYear()).reduce((s, c) => s + c.points, 0);
       const avgFive = calcAvgCompetency(emp.competencyScores);
       const bonusFromContrib = Math.min(8, Math.round(contributionPoints / 10));
       const competencyComposite = Math.min(99, avgFive + bonusFromContrib);
@@ -685,16 +693,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       customerIds?: string[];
       syncActiveProjects?: boolean;
     }): Promise<boolean> => {
-      const matchedSuccessor = payload.successorId
-        ? stateRef.current.employees.find((e) => e.id === payload.successorId)
-        : payload.successorName
-        ? stateRef.current.employees.find((e) => e.name === payload.successorName?.trim())
-        : undefined;
-      const res = await hrApi.offboardWithHandoverApi({
-        ...payload,
-        successorId: payload.successorId || matchedSuccessor?.id,
-        successorName: payload.successorName || matchedSuccessor?.name,
-      });
+      const res = await hrApi.offboardWithHandoverApi(payload);
       if (res.source === 'fallback') {
         pushToast(`离职交接归档失败：${res.fallbackReason || '请确认已选择在职销售接棒人'}`, 'error');
         return false;
@@ -731,6 +730,9 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
   const addCandidate = useCallback(
     async (payload: {
+      resumeSummary?: string;
+      phone?: string;
+      major?: string;
       name: string;
       applyTitle: string;
       track: HrRoleTrack;
@@ -863,7 +865,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 
   const onboardCandidate = useCallback(
-    async (candId: string): Promise<string | null> => {
+    async (candId: string, salary?: number): Promise<string | null> => {
       const cand = stateRef.current.candidates.find((c) => c.id === candId);
       if (!cand || cand.stage === '已入职') return null;
 
@@ -871,7 +873,11 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       const newId = nextHrUid('emp');
       const codeNum = String(stateRef.current.employees.length + 16).padStart(3, '0');
       const parsedK = parseInt(cand.expectedSalaryK, 10);
-      const baseSalary = Number.isFinite(parsedK) && parsedK > 0 ? parsedK * 1000 : 18000;
+      if (isRemoteApiMode() && (salary == null || !Number.isFinite(salary) || salary < 0)) {
+        pushToast('请确认录用月薪', 'error');
+        return null;
+      }
+      const baseSalary = salary ?? (Number.isFinite(parsedK) && parsedK > 0 ? parsedK * 1000 : 18000);
       const uniqueUsername = `emp_${Date.now().toString(36)}_${codeNum}`;
 
       const certs: EmployeeCertificate[] = [
@@ -952,6 +958,11 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       }
 
       const newEmp = res.data.employee;
+      if (res.source === 'remote') {
+        refreshHrView('employeeArchive', true);
+        pushToast('已办理入职', 'success');
+        return newEmp.id;
+      }
       const social = Math.round(baseSalary * 0.13);
       const perf = Math.round(baseSalary * 0.25);
 
@@ -998,7 +1009,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       pushToast(`${cand.name} 已办理入职并生成员工全周期档案（${newEmp.empCode}）`, 'success');
       return newEmp.id;
     },
-    [pushToast]
+    [pushToast, refreshHrView]
   );
 
   const submitLeaveRequest = useCallback(
@@ -1270,7 +1281,8 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       score: number,
       note: string
     ): Promise<boolean> => {
-      const res = await hrApi.calibratePerformanceApi(empId, grade, score, note, 2026);
+      const year = new Date().getFullYear();
+      const res = await hrApi.calibratePerformanceApi(empId, grade, score, note, year);
       if (res.source === 'fallback') {
         pushToast(`绩效校准保存失败：${res.fallbackReason || '请稍后重试'}`, 'error');
         return false;
@@ -1279,16 +1291,17 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         ...prev,
         employees: prev.employees.map((e) => {
           if (e.id !== empId) return e;
-          const nextAnnual = e.annualRecords.some((r) => r.year === 2026)
+          const nextAnnual = e.annualRecords.some((r) => r.year === year)
             ? e.annualRecords.map((r) =>
-                r.year === 2026
-                  ? { ...r, perfGrade: grade, perfScore: score, summary: note || r.summary }
+                r.year === year
+                  ? { ...r, hasPerformance: true, perfGrade: grade, perfScore: score, summary: note || r.summary }
                   : r
               )
             : [
                 ...e.annualRecords,
                 {
-                  year: 2026,
+                  year,
+                  hasSalaryChange: false,
                   perfGrade: grade,
                   perfScore: score,
                   salaryMonthlyBefore: e.baseMonthlySalary,
@@ -1300,6 +1313,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               ];
           return {
             ...e,
+            hasPerformance: true,
             currentPerfGrade: grade,
             currentPerfScore: score,
             evaluatorNote: note || e.evaluatorNote,
@@ -1314,12 +1328,12 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 
   const archiveCyclePerfToFiles = useCallback(async (): Promise<boolean> => {
-    const res = await hrApi.archiveCyclePerformanceApi(2026, stateRef.current.employees);
+    const res = await hrApi.archiveCyclePerformanceApi(new Date().getFullYear());
     if (res.source === 'fallback') {
       pushToast(`归档绩效失败：${res.fallbackReason || '请稍后重试'}`, 'error');
       return false;
     }
-    pushToast('本周期全员绩效结果已归档至员工历年档案', 'success');
+    pushToast('已归档本年度已核定绩效', 'success');
     return true;
   }, [pushToast]);
 
@@ -1330,16 +1344,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       note: string,
       developmentAction: HrEmployeeArchive['developmentAction']
     ): Promise<boolean> => {
-      const emp = stateRef.current.employees.find((e) => e.id === empId);
-      const contribPoints = emp ? emp.contributions.reduce((s, c) => s + c.points, 0) : 0;
-      const compositeScore = Math.min(
-        99,
-        calcAvgCompetency(scores) + Math.min(8, Math.round(contribPoints / 10))
-      );
-      const res = await hrApi.saveCompetencyAssessmentApi(empId, scores, note, developmentAction, {
-        year: 2026,
-        compositeScore,
-      });
+      const res = await hrApi.saveCompetencyAssessmentApi(empId, scores, note, developmentAction);
       if (res.source === 'fallback') {
         pushToast(`能力评估保存失败：${res.fallbackReason || '请稍后重试'}`, 'error');
         return false;
@@ -1350,6 +1355,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           e.id === empId
             ? {
                 ...e,
+                hasCompetency: true,
                 competencyScores: { ...scores },
                 evaluatorNote: note,
                 developmentAction,
@@ -1379,7 +1385,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         verifiedBy: user?.name || '向望俊',
         date: getTodayStr(),
       };
-      const res = await hrApi.addContributionApi(empId, item, localRec);
+      const res = await hrApi.addContributionApi(empId, item, localRec, autoKeyToDismiss);
       if (res.source === 'fallback') {
         pushToast(`登记贡献失败：${res.fallbackReason || '请稍后重试'}`, 'error');
         return false;
@@ -1409,13 +1415,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
   const saveEmployeeIdp = useCallback(
     async (empId: string, plan: EmployeeIdpPlan): Promise<boolean> => {
-      const mentorEmp =
-        stateRef.current.employees.find(
-          (e) => e.name === plan.mentorName?.trim() || e.id === plan.mentorName?.trim()
-        ) ||
-        stateRef.current.employees.find((e) => e.id !== empId && e.status !== '已离职');
-      const mentorId = mentorEmp?.id || user?.id || empId;
-      const res = await hrApi.saveEmployeeIdpApi(empId, plan, { mentorId });
+      const res = await hrApi.saveEmployeeIdpApi(empId, plan);
       if (res.source === 'fallback') {
         pushToast(`保存个人 IDP 失败：${res.fallbackReason || '请稍后重试'}`, 'error');
         return false;
@@ -1430,31 +1430,29 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       pushToast('个人培养与导师带教方案已写入员工档案', 'success');
       return true;
     },
-    [user?.id, pushToast]
+    [pushToast]
   );
 
+  const [suggestions, setSuggestions] = useState<DiscoveredContributionSuggestion[]>([]);
+  const canDiscover = canViewAllSalaries && isFeatureEnabled('hr.talent') && syncStatus === 'ready';
+  useEffect(() => {
+    if (isRemoteApiMode() && !canDiscover) {
+      setSuggestions([]);
+      return;
+    }
+    let active = true;
+    void hrApi.discoverContributionsAi({
+      employees: state.employees, customers, channels, projects, salesContracts, deliveries,
+      getLiveOaMetrics, dismissedKeys: state.dismissedContribKeys || [],
+    }).then((res) => {
+      if (active) setSuggestions(res.source === 'fallback' ? [] : res.data.result);
+    });
+    return () => { active = false; };
+  }, [canDiscover, state.employees, state.dismissedContribKeys, customers, channels, projects,
+      salesContracts, deliveries, getLiveOaMetrics]);
   const discoveredContribs = useMemo(
-    () =>
-      discoverOaContributions({
-        employees: state.employees,
-        customers,
-        channels,
-        projects,
-        salesContracts,
-        deliveries,
-        getLiveOaMetrics,
-        dismissedKeys: state.dismissedContribKeys || [],
-      }),
-    [
-      state.employees,
-      state.dismissedContribKeys,
-      customers,
-      channels,
-      projects,
-      salesContracts,
-      deliveries,
-      getLiveOaMetrics,
-    ]
+    () => suggestions.filter((item) => !state.dismissedContribKeys?.includes(item.key)),
+    [suggestions, state.dismissedContribKeys]
   );
 
   const updatePortraitMold = useCallback(
@@ -1492,6 +1490,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       }
       setState((prev) => ({
         ...prev,
+        recruitmentMolds: { ...(prev.recruitmentMolds || prev.portraitMolds), [track]: currentMold },
         portraitMolds: {
           ...prev.portraitMolds,
           [track]: {

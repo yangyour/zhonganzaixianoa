@@ -31,6 +31,12 @@ func TestAIVisibilityAndMasking(t *testing.T) {
 	if !strings.Contains(raw, "甲方项目") || strings.Contains(raw, "私有项目") || strings.Contains(raw, "98.7") || strings.Contains(raw, "amountWan") || strings.Contains(raw, "¥") {
 		t.Fatal(raw)
 	}
+	exec("UPDATE sal_projects SET risk_type='员工月薪 765432',name='薪资 321987' WHERE id='p1'")
+	raw = user("POST", "/ai/chat", `{"message":"汇总一下本月重点销售商机与交付风险"}`, 200)
+	if strings.Contains(raw, "765432") || strings.Contains(raw, "321987") || !strings.Contains(raw, "内容受限") {
+		t.Fatal("sensitive card text")
+	}
+	exec("UPDATE sal_projects SET risk_type='无风险',name='甲方项目' WHERE id='p1'")
 	admin("PUT", "/ai/llm-config", `{"includeLiveBusinessData":false}`, 200)
 	if body := user("POST", "/ai/chat", `{"message":"汇总一下本月重点销售商机与交付风险"}`, 200); strings.Contains(body, "甲方项目") {
 		t.Fatal(body)

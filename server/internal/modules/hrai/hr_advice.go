@@ -23,19 +23,21 @@ type employeeEvidence struct {
 	Points, Projects                                                          int
 }
 
-func teamEvidence(db *gorm.DB, track string) ([]employeeEvidence, error) {
+func (m module) teamEvidence(c *gin.Context, track string) ([]employeeEvidence, error) {
+	db := m.db(c)
+	projects := m.visibleBusiness(c, "sal_projects", "sales.projects").Where(activeProjects).Select("owner_id,pre_sales_owner_id,delivery_owner_id")
 	var people []employeeEvidence
 	err := db.Raw(`SELECT a.id,a.name,a.track,a.title,u.dept_name,
         (SELECT base_salary FROM hr_payroll_slips WHERE employee_id=a.id AND month<=current_date ORDER BY month DESC LIMIT 1) salary,
-        (SELECT sum(points) FROM hr_contribution_records WHERE employee_id=a.id) points,
-        (SELECT count(*) FROM sal_projects WHERE a.id IN (owner_id,pre_sales_owner_id,delivery_owner_id) AND `+activeProjects+`) projects,
-        (SELECT jsonb_agg(DISTINCT vendor_brand)::text FROM hr_employee_certificates WHERE employee_id=a.id AND (expire_date IS NULL OR expire_date>=current_date)) vendor_list,
-        (SELECT jsonb_agg(DISTINCT name)::text FROM hr_employee_certificates WHERE employee_id=a.id AND (expire_date IS NULL OR expire_date>=current_date)) cert_list,
+        (SELECT sum(points) FROM hr_contribution_records WHERE employee_id=a.id AND extract(year FROM created_at)=extract(year FROM current_date)) points,
+        (SELECT count(*) FROM (?) p WHERE a.id IN (owner_id,pre_sales_owner_id,delivery_owner_id)) projects,
+        (SELECT jsonb_agg(DISTINCT vendor_brand)::text FROM hr_employee_certificates WHERE employee_id=a.id AND (issue_date IS NULL OR issue_date<=current_date) AND (expire_date IS NULL OR expire_date>=current_date)) vendor_list,
+        (SELECT jsonb_agg(DISTINCT name)::text FROM hr_employee_certificates WHERE employee_id=a.id AND (issue_date IS NULL OR issue_date<=current_date) AND (expire_date IS NULL OR expire_date>=current_date)) cert_list,
         b.dimensions::text,b.composite_score,g.grade,g.score
         FROM hr_employee_archives a JOIN sys_users u ON u.id=a.id
-        LEFT JOIN LATERAL (SELECT * FROM hr_competency_assessments WHERE employee_id=a.id ORDER BY year DESC LIMIT 1) b ON true
-        LEFT JOIN LATERAL (SELECT * FROM hr_annual_growth_records WHERE employee_id=a.id ORDER BY year DESC LIMIT 1) g ON true
-        WHERE a.status='active' AND u.status='active' AND (?='' OR a.track=?) ORDER BY b.composite_score DESC NULLS LAST,a.id`, track, track).Scan(&people).Error
+        LEFT JOIN LATERAL (SELECT * FROM hr_competency_assessments WHERE employee_id=a.id AND year=extract(year FROM current_date)) b ON true
+        LEFT JOIN LATERAL (SELECT * FROM hr_annual_growth_records WHERE employee_id=a.id AND year=extract(year FROM current_date)) g ON true
+        WHERE a.status='active' AND u.status='active' AND (?='' OR a.track=?) ORDER BY b.composite_score DESC NULLS LAST,a.id`, projects, track, track).Scan(&people).Error
 	return people, err
 }
 func medianSalary(rows []employeeEvidence) float64 {
@@ -49,7 +51,8 @@ func medianSalary(rows []employeeEvidence) float64 {
 		return 0
 	}
 	slices.Sort(salaries)
-	return salaries[len(salaries)/2]
+	mid := len(salaries) / 2
+	return (salaries[mid] + salaries[(len(salaries)-1)/2]) / 2
 }
 
 type roleMold struct {
@@ -108,7 +111,7 @@ func (m module) talentAdvice(kind string) gin.HandlerFunc {
 			result(c, nil, e)
 			return
 		}
-		team, e := teamEvidence(db, emp.Track)
+		team, e := m.teamEvidence(c, emp.Track)
 		if e != nil {
 			result(c, nil, e)
 			return
@@ -223,7 +226,7 @@ func (m module) minePortrait(c *gin.Context) {
 		result(c, nil, e)
 		return
 	}
-	team, e := teamEvidence(db, in.Track)
+	team, e := m.teamEvidence(c, in.Track)
 	if e != nil {
 		result(c, nil, e)
 		return
@@ -256,23 +259,75 @@ func (m module) minePortrait(c *gin.Context) {
 	}
 	response.OK(c, gin.H{"track": in.Track, "starNames": names, "recommendedScores": scoreMap(avg), "dimensionDiffs": diffs, "topStarVendors": vendors, "newVendorsToInclude": missing(vendors, mold.CoreVendors), "insightSummary": fmt.Sprintf("纳入 %d 名已有五维评分的 A 或 S 级在岗员工。", len(names))})
 }
+
+// 业务权限先于员工匹配。仅返回本年可见记录，接手存量客户和渠道不算新开。
+func (m module) contributionEvidence(c *gin.Context, db *gorm.DB, key string, dismissed []string) ([]gin.H, error) {
+	out := []gin.H{}
+	if m.Perm == nil {
+		return out, nil
+	}
+	u, ctx := shared.CurrentUser(c), c.Request.Context()
+	type source struct{ kind, flag, table, dimension, label, fields, filter string }
+	sources := []source{
+		{"customer", "basics.customer", "crm_customers", "新开客户", "客户档案", "owner_id,name,created_at",
+			"NOT EXISTS (SELECT 1 FROM crm_customer_transfer_logs l WHERE l.customer_id=crm_customers.id)"},
+		{"channel", "basics.channel", "chn_partners", "新开渠道", "渠道档案", "owner_id,name,created_at",
+			"NOT EXISTS (SELECT 1 FROM chn_handover_logs l WHERE l.partner_id=chn_partners.id)"},
+		{"project", "sales.projects", "sal_projects", "新增立项", "销售项目", "owner_id,name,created_at",
+			"EXISTS (SELECT 1 FROM sal_project_tracks t WHERE t.project_id=sal_projects.id AND t.action IN ('立项','线索转立项') AND t.actor_id=sal_projects.owner_id)"},
+		{"presales", "sales.projects", "sal_projects", "产品方案", "售前项目", "pre_sales_owner_id AS owner_id,name,created_at",
+			"pre_sales_owner_id<>'' AND EXISTS (SELECT 1 FROM sal_project_products p WHERE p.project_id=sal_projects.id)"},
+		{"report", "synergy.dailyReport", "syn_daily_reports", "技术成果", "已批复日报", "owner_id,work_type AS name,report_date AS created_at",
+			"status='已闭环' AND review_status='已批复' AND result_content<>'' AND concat_ws(' ',work_type,result_content) ~ '(产品|方案|研发|开发|上线|交付|验收|排障)'"},
+	}
+	for _, src := range sources {
+		prefix := src.kind + ":"
+		if key != "" && !strings.HasPrefix(key, prefix) || !m.Features.IsEnabled(ctx, src.flag) {
+			continue
+		}
+		cols := shared.ScopeColumns{OwnerCol: "owner_id", SalesCol: "owner_id", PreSalesCol: "owner_id", AfterSalesCol: "owner_id", CollabArrayCol: "owner_id", DeptCol: "dept_id"}
+		if src.flag == "sales.projects" && !m.Perm.HasAction(ctx, u, src.flag, "view") {
+			continue
+		}
+		if src.flag == "sales.projects" || src.flag == "basics.customer" {
+			cols.PreSalesCol, cols.AfterSalesCol, cols.CollabArrayCol = "pre_sales_owner_id", "delivery_owner_id", "collaborators"
+		} else if src.kind == "channel" {
+			cols.CollabArrayCol = "collaborators"
+		}
+		visible := m.Perm.ApplyDataScope(db.Table(src.table), u, cols).Select("id," + src.fields).Where(src.filter)
+		if key != "" {
+			visible = visible.Where("id=?", strings.TrimPrefix(key, prefix))
+		}
+		q := db.Table("(?) AS v", visible).Joins("JOIN hr_employee_archives a ON a.id=v.owner_id AND a.status='active'").
+			Select("a.id,a.name,a.track,v.name title,v.id source,v.created_at::date::text AS day").
+			Where("v.created_at>=date_trunc('year',current_date) AND v.created_at<current_date+1").
+			Where("NOT EXISTS (SELECT 1 FROM hr_contribution_records r WHERE r.id=concat('oa:',?::text,v.id))", prefix)
+		if src.kind == "report" {
+			q = q.Where("a.track IN ('售前方案','交付售后','技术开发')")
+		}
+		if len(dismissed) > 0 {
+			q = q.Where("concat(?::text,v.id) NOT IN ?", prefix, dismissed)
+		}
+		var rows []struct{ ID, Name, Track, Title, Source, Day string }
+		if err := q.Order("v.created_at DESC,v.id").Limit(100).Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out = append(out, gin.H{"key": prefix + r.Source, "empId": r.ID, "empName": r.Name, "track": r.Track,
+				"dimension": src.dimension, "title": r.Title, "metricText": r.Day + " · " + src.dimension, "points": 1, "sourceLabel": src.label})
+		}
+	}
+	return out, nil
+}
+
 func (m module) discoverContributions(c *gin.Context) {
 	var in struct{ DismissedKeys []string }
 	if c.ShouldBindJSON(&in) != nil {
 		result(c, nil, errInvalid)
 		return
 	}
-	out := []gin.H{}
-	var rows []struct{ ID, Name, Track, Title, Source string }
-	err := m.db(c).Raw(`SELECT a.id,a.name,a.track,p.name title,p.id source FROM hr_employee_archives a JOIN sal_projects p ON p.owner_id=a.id
-       WHERE a.status='active' AND p.stage='4-1' AND NOT EXISTS (SELECT 1 FROM hr_contribution_records t WHERE t.employee_id=a.id AND t.title=p.name) ORDER BY p.updated_at DESC LIMIT 100`).Scan(&rows).Error
-	for _, r := range rows {
-		key := "project:" + r.Source
-		if !slices.Contains(in.DismissedKeys, key) {
-			out = append(out, gin.H{"key": key, "empId": r.ID, "empName": r.Name, "track": r.Track, "dimension": "业务贡献", "title": r.Title, "metricText": "项目已赢单", "points": 1, "sourceLabel": "销售项目"})
-		}
-	}
-	result(c, out, err)
+	rows, err := m.contributionEvidence(c, m.db(c), "", in.DismissedKeys)
+	result(c, rows, err)
 }
 
 func (m module) leaveConflict(c *gin.Context) {
@@ -348,7 +403,7 @@ func (m module) interviewAdvice(c *gin.Context) {
 		}
 		questions = append(questions, gin.H{"id": fmt.Sprintf("d%d", i+1), "targetDimension": label, "gapLabel": "待面试核实", "question": "请举例说明你在最近项目中如何体现" + label + "。", "verifyPoints": "核对个人职责、关键行动与可验证的结果。"})
 	}
-	people, e := teamEvidence(db, cand.Track)
+	people, e := m.teamEvidence(c, cand.Track)
 	if e != nil {
 		result(c, nil, e)
 		return
@@ -377,6 +432,15 @@ func (m module) parseResume(c *gin.Context) {
 		if ok {
 			values[strings.TrimSpace(k)] = strings.TrimSpace(v)
 		}
+	}
+	if values["姓名"] == "" {
+		values["姓名"] = values["候选人"]
+	}
+	if values["毕业院校"] == "" {
+		values["毕业院校"] = values["院校"]
+	}
+	if values["上家公司"] == "" {
+		values["上家公司"] = values["上家单位"]
 	}
 	phone := regexp.MustCompile(`1[3-9][0-9]{9}`).FindString(raw)
 	edu := values["学历"]
@@ -407,7 +471,7 @@ func (m module) parseResume(c *gin.Context) {
 	}
 	certs := []string{}
 	for _, v := range []string{"华为", "深信服", "华三", "阿里云", "腾讯云", "思科", "安恒", "天融信", "长亭", "IP-guard"} {
-		if strings.Contains(raw, v) {
+		if strings.Contains(values["证书"]+" "+values["原厂认证"], v) {
 			certs = append(certs, v)
 		}
 	}

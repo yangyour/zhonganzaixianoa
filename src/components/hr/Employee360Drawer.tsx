@@ -43,6 +43,7 @@ import { ActionPill, AvatarChip, SegmentedTabs } from '@/components/ui/StripeKit
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
 import { TRACK_DIMENSION_LABELS } from '@/mock/hrSeedData';
 import { useHRStore } from '@/store/HRStoreContext';
+import { isRemoteApiMode } from '@/services/api/auth.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { PortraitTrackKey } from '@/types/hr';
 import {
@@ -106,9 +107,10 @@ export const Employee360Drawer: React.FC = () => {
   const [certName, setCertName] = useState('');
   const [certCat, setCertCat] = useState<'原厂认证' | '行业资质' | '学历学位'>('原厂认证');
   const [certVendor, setCertVendor] = useState<string[]>(['华为']);
-  const [certLevel, setCertLevel] = useState('SCSP / 高级认证');
+  const [certLevel, setCertLevel] = useState('');
   const [certNo, setCertNo] = useState('');
-  const [certExpire, setCertExpire] = useState('2028-12-31');
+  const [certIssue, setCertIssue] = useState('');
+  const [certExpire, setCertExpire] = useState('');
 
   const [lifeModal, setLifeModal] = useState<'试用转正' | '晋升调级' | '离职归档' | null>(null);
   const [lifeDetail, setLifeDetail] = useState('');
@@ -124,13 +126,12 @@ export const Employee360Drawer: React.FC = () => {
 
   const empActiveProjectsCount = useMemo(() => {
     if (!emp) return 0;
-    const cusNames = new Set(empOwnedCustomers.map((c) => c.name));
     return projects.filter(
       (p) =>
-        (p.salesOwner === emp.name || cusNames.has(p.customerName)) &&
+        p.salesOwner === emp.name &&
         p.projectStatus === '跟单中'
     ).length;
-  }, [emp, empOwnedCustomers, projects]);
+  }, [emp, projects]);
 
   const offboardSuccessors = useMemo(() => {
     if (!emp || empOwnedCustomers.length === 0) return [];
@@ -187,7 +188,7 @@ export const Employee360Drawer: React.FC = () => {
 
   const salaryGrowthMeta = useMemo(() => {
     if (!emp) return { points: [0, 0], totalDelta: 0, totalPct: 0 };
-    const sorted = [...emp.annualRecords].sort((a, b) => a.year - b.year);
+    const sorted = emp.annualRecords.filter((r) => r.hasSalaryChange !== false).sort((a, b) => a.year - b.year);
     if (sorted.length === 0) {
       return { points: [emp.baseMonthlySalary, emp.baseMonthlySalary], totalDelta: 0, totalPct: 0 };
     }
@@ -206,35 +207,43 @@ export const Employee360Drawer: React.FC = () => {
 
   const canSeeEmpSalary = canViewSalaryOf(emp);
   const canOperateLifecycle =
-    canViewAllSalaries || user?.dataScope === 'DEPT_AND_SUB';
+    canViewAllSalaries || (!isRemoteApiMode() && user?.dataScope === 'DEPT_AND_SUB');
   const activeSalesPeers = employees.filter(
     (e) => e.status !== '已离职' && e.track === '销售序列' && e.id !== emp.id
   );
 
-  const handleSaveCert = () => {
+  const handleSaveCert = async () => {
     if (!certName.trim()) return;
-    addEmployeeCertificate(emp.id, {
+    const saved = await addEmployeeCertificate(emp.id, {
       name: certName.trim(),
       category: certCat,
       vendor: certCat === '原厂认证' ? certVendor[0] : undefined,
-      level: certLevel.trim() || '专业级',
-      certNo: certNo.trim() || `CERT-${Date.now().toString().slice(-6)}`,
-      issueDate: '2026-12-25',
+      level: certLevel.trim(),
+      certNo: certNo.trim(),
+      issueDate: certIssue,
       expireDate: certCat === '学历学位' ? undefined : certExpire || undefined,
     });
+    if (!saved) return;
     setCertName('');
     setCertNo('');
+    setCertIssue('');
+    setCertExpire('');
     setCertModalOpen(false);
   };
 
-  const handleConfirmLifecycle = () => {
+  const needsHandover = emp.requiresHandover ?? (empOwnedCustomers.length > 0 || empActiveProjectsCount > 0);
+  const handleConfirmLifecycle = async () => {
     if (!lifeModal || !lifeDetail.trim()) return;
     if (lifeModal === '离职归档') {
       const targetOwner =
-        syncHandoverOnLeave && empOwnedCustomers.length > 0
+        syncHandoverOnLeave && needsHandover
           ? leaveSuccessor || offboardSuccessors[0]?.name || activeSalesPeers[0]?.name || ''
           : '';
-      if (targetOwner && empOwnedCustomers.length > 0) {
+      if (needsHandover && !targetOwner) {
+        pushToast('请指定在职销售接棒人', 'warning');
+        return;
+      }
+      if (!isRemoteApiMode() && targetOwner && empOwnedCustomers.length > 0) {
         handoverCustomers({
           customerIds: empOwnedCustomers.map((c) => c.id),
           fromOwner: emp.name,
@@ -244,15 +253,16 @@ export const Employee360Drawer: React.FC = () => {
           remark: `员工离职留底一键接棒移交：${lifeDetail.trim()}`,
         });
       }
-      offboardEmployeeWithHandover({
+      const saved = await offboardEmployeeWithHandover({
         empId: emp.id,
         detail: lifeDetail.trim(),
         successorName: targetOwner || undefined,
         customerIds: targetOwner ? empOwnedCustomers.map((c) => c.id) : [],
         syncActiveProjects: syncHandoverOnLeave,
       });
+      if (!saved) return;
     } else {
-      applyLifecycleEvent(emp.id, lifeModal, lifeDetail.trim(), lifeNextTitle);
+      if (!await applyLifecycleEvent(emp.id, lifeModal, lifeDetail.trim(), lifeNextTitle)) return;
     }
     setLifeDetail('');
     setLifeNextTitle('');
@@ -286,7 +296,7 @@ export const Employee360Drawer: React.FC = () => {
           <div className="flex items-center gap-1.5">
             <TrackLevelChip track={emp.track} level={emp.level} compact />
             <StatusBadge value={emp.status} />
-            <StatusBadge value={emp.currentPerfGrade} />
+            <StatusBadge value={emp.hasPerformance === false ? '待核定' : emp.currentPerfGrade} />
           </div>
         }
         widthClass="max-w-4xl"
@@ -448,9 +458,9 @@ export const Employee360Drawer: React.FC = () => {
               <div className="text-[11px] font-medium text-slate-400">本年绩效与培养方向</div>
               <div className="mt-1 flex items-center gap-1.5">
                 <span className="text-base font-bold text-slate-900 tabular-nums">
-                  {emp.currentPerfScore.toFixed(1)}
+                  {emp.hasPerformance === false ? '—' : emp.currentPerfScore.toFixed(1)}
                 </span>
-                <StatusBadge value={emp.currentPerfGrade} />
+                <StatusBadge value={emp.hasPerformance === false ? '待核定' : emp.currentPerfGrade} />
               </div>
               <div className="mt-0.5 truncate text-[11px] text-slate-500">
                 {emp.developmentAction}
@@ -720,7 +730,7 @@ export const Employee360Drawer: React.FC = () => {
                     )
                   }
                 >
-                  {canSeeEmpSalary && <EmployeeGrowthDualChart records={emp.annualRecords} />}
+                  {canViewAllSalaries && emp.annualRecords.some((r) => r.hasSalaryChange !== false && r.hasPerformance !== false) && <EmployeeGrowthDualChart records={emp.annualRecords.filter((r) => r.hasSalaryChange !== false && r.hasPerformance !== false)} />}
                   <div className="space-y-3">
                     {[...emp.annualRecords]
                       .sort((a, b) => b.year - a.year)
@@ -744,13 +754,13 @@ export const Employee360Drawer: React.FC = () => {
                               >
                                 {r.year} 年
                               </span>
-                              <StatusBadge value={r.perfGrade} />
+                              {r.hasPerformance !== false && <StatusBadge value={r.perfGrade} />}
                               <span className="text-xs font-bold text-slate-900 tabular-nums">
-                                考核 {r.perfScore.toFixed(1)} 分
+                                {r.hasPerformance === false ? '未核定绩效' : `考核 ${r.perfScore.toFixed(1)} 分`}
                               </span>
                             </div>
 
-                            {canSeeEmpSalary ? (
+                            {canViewAllSalaries ? r.hasSalaryChange === false ? null : (
                               <div className="flex flex-wrap items-center gap-2">
                                 <AmountCell value={r.salaryMonthlyBefore} tone="muted" className="text-xs" />
                                 <ArrowRight className="h-3.5 w-3.5 text-slate-300" />
@@ -1179,6 +1189,9 @@ export const Employee360Drawer: React.FC = () => {
                 className="oa-input w-full font-mono"
               />
             </FormField>
+            <FormField label="发证日期">
+              <input type="date" value={certIssue} onChange={(e) => setCertIssue(e.target.value)} className="oa-input w-full" />
+            </FormField>
             {certCat !== '学历学位' && (
               <FormField label="有效期至">
                 <input
@@ -1324,7 +1337,7 @@ export const Employee360Drawer: React.FC = () => {
               </FormField>
             )}
 
-            {lifeModal === '离职归档' && (empOwnedCustomers.length > 0 || metrics.presalesProjects > 0 || metrics.deliveryCount > 0) && (
+            {lifeModal === '离职归档' && (needsHandover || metrics.presalesProjects > 0 || metrics.deliveryCount > 0) && (
               <div className="overflow-hidden rounded-xl border border-[#DCE3EE] bg-white text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
@@ -1357,7 +1370,7 @@ export const Employee360Drawer: React.FC = () => {
                     )}
                   </div>
                 </div>
-                {empOwnedCustomers.length > 0 && (offboardSuccessors.length > 0 || activeSalesPeers.length > 0) && (
+                {needsHandover && (offboardSuccessors.length > 0 || activeSalesPeers.length > 0) && (
                   <div className="space-y-3 p-3.5">
                     <div>
                       <div className="mb-1.5 flex items-center justify-between text-[11px]">

@@ -218,7 +218,7 @@ func TestPostgres(t *testing.T) {
 		check(e)
 		exec(string(raw))
 	}
-	for _, name := range []string{"001_auth_sessions", "003_org_dict_audit", "004_workflow_engine", "006_crm_customers_360", "008_sales_leads_projects", "010_commerce_contracts_finance", "011_consign_pmp_delivery"} {
+	for _, name := range []string{"001_auth_sessions", "003_org_dict_audit", "004_workflow_engine", "005_synergy_portal_reports", "006_crm_customers_360", "007_assets_channels_master", "008_sales_leads_projects", "010_commerce_contracts_finance", "011_consign_pmp_delivery"} {
 		migrate(name)
 	}
 	migrate("015_hr_ai_erp")
@@ -234,6 +234,8 @@ func TestPostgres(t *testing.T) {
 	migrate("025_commerce_fulfillment")
 	migrate("037_hrai_purchase_finance")
 	migrate("037_hrai_purchase_finance")
+	migrate("048_hr_candidate_resume")
+	migrate("048_hr_candidate_resume")
 	assert("(SELECT count(*)=6 FROM ai_agent_profiles) AND (SELECT count(*)=4 FROM hr_role_portrait_molds)")
 	flags := featureFlags{"hr.core": true, "hr.talent": true, "synergy.portal": true, "basics.customer": true, "sales.projects": true, "consign.pmpDelivery": true, erpFeature: true}
 	d := &shared.Deps{DB: tx, Cfg: cfg, Features: flags, Perm: ownScope{}}
@@ -316,6 +318,8 @@ func TestPostgres(t *testing.T) {
 	assert("(SELECT owner_id='user:fangm' FROM crm_customers WHERE id='crm:002082') AND (SELECT owner_id='user:fangm' FROM sal_projects WHERE id='sal-p-1') AND (SELECT owner_id=? FROM sal_projects WHERE id='sal-p-2')", id)
 	call("POST", path, handover, 404)
 	assert("(SELECT count(*)=1 FROM sys_audit_logs WHERE target_id=?)", id)
+	assert("(SELECT count(*)=1 FROM crm_customer_transfer_logs WHERE customer_id='crm:002082' AND from_owner_id=? AND to_owner_id='user:fangm')", id)
+	testGrowthEvidence(t, d)
 	testPersonnel(t, d, call)
 	testRetrieval(t, d, call)
 	testLiveCards(t, d)
@@ -471,7 +475,7 @@ func newSQLiteHRAIDB(t *testing.T) *gorm.DB {
 	ddl := []string{
 		`CREATE TABLE sys_users (id text PRIMARY KEY, username text, name text, dept_id text, dept_name text, role_ids text, status text DEFAULT 'active')`,
 		`CREATE TABLE hr_employee_archives (id text PRIMARY KEY, name text NOT NULL, dept_id text NOT NULL, track text NOT NULL, title text NOT NULL DEFAULT '', hire_date text NOT NULL DEFAULT '2025-01-01', offboard_date text, status text NOT NULL DEFAULT 'active', successor_id text)`,
-		`CREATE TABLE hr_employee_certificates (id text PRIMARY KEY, employee_id text NOT NULL, vendor_brand text NOT NULL, name text NOT NULL, expire_date datetime NOT NULL, file_key text NOT NULL DEFAULT '')`,
+		`CREATE TABLE hr_employee_certificates (id text PRIMARY KEY, employee_id text NOT NULL, vendor_brand text NOT NULL, name text NOT NULL, expire_date datetime, issue_date datetime, category text NOT NULL DEFAULT '原厂认证', file_key text NOT NULL DEFAULT '')`,
 		`CREATE TABLE hr_annual_growth_records (id text PRIMARY KEY, employee_id text NOT NULL, year int NOT NULL, grade text NOT NULL, score real NOT NULL, summary text NOT NULL DEFAULT '')`,
 		`CREATE TABLE hr_lifecycle_milestones (id text PRIMARY KEY, employee_id text NOT NULL, event text NOT NULL, occurred_at datetime DEFAULT CURRENT_TIMESTAMP)`,
 		`CREATE TABLE hr_candidates (id text PRIMARY KEY, name text NOT NULL, dept_id text NOT NULL, track text NOT NULL, title text NOT NULL DEFAULT '', resume_key text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'applied', employee_id text)`,

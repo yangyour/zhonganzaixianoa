@@ -32,6 +32,8 @@ import { FormField, LivePreviewStrip, MetricSliderRow } from '@/components/ui/Ov
 import { ActionPill, AvatarChip, SegmentedTabs } from '@/components/ui/StripeKit';
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
 import { TRACK_DIMENSION_LABELS, calcPortraitMatchScore } from '@/mock/hrSeedData';
+import { isRemoteApiMode } from '@/services/api/auth.api';
+import { hrApi } from '@/services/api/hr.api';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import type {
@@ -48,7 +50,6 @@ import {
   buildEmployeeIdpSuggestion,
   computeOrgTalentRoi,
   computeRetentionAndMeritPlan,
-  parseResumeText,
   polishInterviewNotes,
   type MeritAndRetentionPlan,
   type ParsedResumeResult,
@@ -60,16 +61,23 @@ import {
 export const ResumeSmartParseBox: React.FC<{
   onParsed: (res: ParsedResumeResult) => void;
 }> = ({ onParsed }) => {
-  const { portraitMolds } = useHRStore();
+  const { portraitMolds, recruitmentMolds } = useHRStore();
   const [rawText, setRawText] = useState('');
   const [activeSampleId, setActiveSampleId] = useState<string | null>(null);
   const [lastParsed, setLastParsed] = useState<ParsedResumeResult | null>(null);
 
-  const runParse = (text: string) => {
-    if (!text.trim()) return;
-    const res = parseResumeText(text, portraitMolds);
-    setLastParsed(res);
-    onParsed(res);
+  const { pushToast } = useOAStore();
+  const [parsing, setParsing] = useState(false);
+  const runParse = async (text: string) => {
+    if (!text.trim() || parsing) return;
+    setParsing(true);
+    const res = await hrApi.parseResumeAi(text, recruitmentMolds || portraitMolds).finally(() => setParsing(false));
+    if (res.source === 'fallback') {
+      pushToast('简历提取失败，请稍后重试', 'error');
+      return;
+    }
+    setLastParsed(res.data.result);
+    onParsed(res.data.result);
   };
 
   return (
@@ -82,7 +90,7 @@ export const ResumeSmartParseBox: React.FC<{
           <span>简历文本快速提取</span>
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          {RESUME_QUICK_SAMPLES.map((s) => {
+          {!isRemoteApiMode() && RESUME_QUICK_SAMPLES.map((s) => {
             const active = activeSampleId === s.id;
             return (
               <button
@@ -135,11 +143,11 @@ export const ResumeSmartParseBox: React.FC<{
           <button
             type="button"
             onClick={() => runParse(rawText)}
-            disabled={!rawText.trim()}
+            disabled={!rawText.trim() || parsing}
             className="oa-btn-brand h-auto shrink-0 px-3 text-xs disabled:opacity-45"
           >
             <FileText className="h-3.5 w-3.5 shrink-0" />
-            提取填入
+            {parsing ? '提取中' : '提取填入'}
           </button>
         </div>
 
@@ -610,8 +618,10 @@ const QUICK_INTERVIEW_TAGS = [
 export const CandidateInterviewDrawer: React.FC<{
   candidate: HrCandidateRecord | null;
   onClose: () => void;
-}> = ({ candidate, onClose }) => {
-  const { employees, portraitMolds, updateCandidateInterview, onboardCandidate } = useHRStore();
+  onOnboard: (id: string) => void;
+}> = ({ candidate, onClose, onOnboard }) => {
+  const { employees, portraitMolds: drafts, recruitmentMolds, updateCandidateInterview } = useHRStore();
+  const portraitMolds = recruitmentMolds || drafts;
 
   const [scoresDraft, setScoresDraft] = useState<CompetencyFiveScores>(
     candidate?.candScores || { d1: 85, d2: 85, d3: 85, d4: 85, d5: 85 }
@@ -682,14 +692,15 @@ export const CandidateInterviewDrawer: React.FC<{
     setNoteDraft(polished);
   };
 
-  const handleSave = (advanceStage: boolean) => {
-    updateCandidateInterview(candidate.id, {
+  const handleSave = async (advanceStage: boolean) => {
+    const saved = await updateCandidateInterview(candidate.id, {
       candScores: scoresDraft,
       interviewNote: noteDraft,
       interviewer: interviewerDraft,
       advanceStage,
     });
-    onClose();
+    if (saved) onClose();
+    return saved;
   };
 
   const initialMatchScore = calcPortraitMatchScore(
@@ -734,6 +745,7 @@ export const CandidateInterviewDrawer: React.FC<{
             </button>
             <button
               type="button"
+              disabled={candidate.stage === '已入职'}
               onClick={() => handleSave(false)}
               className="oa-btn-subtle text-xs"
             >
@@ -743,14 +755,8 @@ export const CandidateInterviewDrawer: React.FC<{
             {candidate.stage === 'Offer待入职' ? (
               <button
                 type="button"
-                onClick={() => {
-                  updateCandidateInterview(candidate.id, {
-                    candScores: scoresDraft,
-                    interviewNote: noteDraft,
-                    interviewer: interviewerDraft,
-                  });
-                  onboardCandidate(candidate.id);
-                  onClose();
+                onClick={async () => {
+                  if (await handleSave(false)) onOnboard(candidate.id);
                 }}
                 className="oa-btn-brand text-xs"
               >
@@ -1378,9 +1384,8 @@ export const EmployeeIdpDrawer: React.FC<{
     setPlanDraft(fresh);
   };
 
-  const handleSave = () => {
-    saveEmployeeIdp(employee.id, planDraft);
-    onClose();
+  const handleSave = async () => {
+    if (await saveEmployeeIdp(employee.id, planDraft)) onClose();
   };
 
   return (

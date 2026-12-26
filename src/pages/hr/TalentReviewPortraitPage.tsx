@@ -61,7 +61,9 @@ import type {
   HrPerformanceGrade,
   PortraitTrackKey,
 } from '@/types/hr';
-import { mineSuccessProfileFromStars } from '@/utils/hrAiEngine';
+import { hrApi } from '@/services/api/hr.api';
+import { isRemoteApiMode } from '@/services/api/auth.api';
+import type { SuccessProfileMiningResult } from '@/utils/hrAiEngine';
 
 type BoxLevel = 'low' | 'mid' | 'high';
 
@@ -190,7 +192,7 @@ const PORTRAIT_TRACKS: { value: PortraitTrackKey; short: string }[] = [
 
 export const TalentReviewPortraitPage: React.FC = () => {
   const navigate = useNavigate();
-  const { isFeatureEnabled } = useOAStore();
+  const { isFeatureEnabled, pushToast } = useOAStore();
   const channelEnabled = isFeatureEnabled('basics.channel');
   const formatDimLabel = useCallback(
     (label: string) => {
@@ -226,12 +228,12 @@ export const TalentReviewPortraitPage: React.FC = () => {
   const [trackFilter, setTrackFilter] = useState<'全部序列' | PortraitTrackKey>('全部序列');
   const [activePortraitTrack, setActivePortraitTrack] = useState<PortraitTrackKey>('售前方案');
   const [selectedCellId, setSelectedCellId] = useState<string | null>(null);
-  const [includeResignedInBox, setIncludeResignedInBox] = useState(true);
+  const [includeResignedInBox, setIncludeResignedInBox] = useState(!isRemoteApiMode());
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [density, setDensity] = useState<TableDensity>('comfortable');
 
   const [editMoldOpen, setEditMoldOpen] = useState(false);
-  const [mineOpen, setMineOpen] = useState(false);
+  const [minedProfile, setMinedProfile] = useState<SuccessProfileMiningResult | null>(null);
   const [roiOpen, setRoiOpen] = useState(false);
   const [idpEmpId, setIdpEmpId] = useState<string | null>(null);
   const activeMold = portraitMolds[activePortraitTrack];
@@ -247,10 +249,18 @@ export const TalentReviewPortraitPage: React.FC = () => {
     [employees, idpEmpId]
   );
 
-  const minedProfile = useMemo(
-    () => mineSuccessProfileFromStars(activePortraitTrack, employees, activeMold),
-    [activePortraitTrack, employees, activeMold]
-  );
+  const handleMine = async () => {
+    const res = await hrApi.minePortraitFromStarsAi(activePortraitTrack, employees, activeMold);
+    if (res.source === 'fallback') {
+      pushToast('暂时无法读取标杆数据', 'error');
+      return;
+    }
+    if (!res.data.result.starNames.length) {
+      pushToast('本年度暂无已完成能力评估的 A 或 S 级员工', 'info');
+      return;
+    }
+    setMinedProfile(res.data.result);
+  };
 
   const handleTrackFilterChange = (val: '全部序列' | PortraitTrackKey) => {
     setTrackFilter(val);
@@ -281,7 +291,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
   };
 
   const evaluatedEmployees = useMemo(() => {
-    return employees.map((emp) => {
+    return employees.filter((e) => e.hasPerformance !== false && e.hasCompetency !== false).map((emp) => {
       const live = getLiveOaMetrics(emp);
       const perfAxis = resolvePerfAxis(emp.currentPerfGrade);
       const compAxis = resolveCompAxis(live.competencyComposite);
@@ -438,7 +448,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
           )}
           <button
             type="button"
-            onClick={() => setMineOpen(true)}
+            onClick={handleMine}
             className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
           >
             <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
@@ -1078,9 +1088,9 @@ export const TalentReviewPortraitPage: React.FC = () => {
         </div>
       </Drawer>
 
-      <Drawer
-        open={mineOpen}
-        onClose={() => setMineOpen(false)}
+      {minedProfile && minedProfile.track === activePortraitTrack && <Drawer
+        open
+        onClose={() => setMinedProfile(null)}
         title={`高绩效标杆反推 · ${formatMoldName(activeMold.moldName)}`}
         subtitle={`高绩样本：${minedProfile.starNames.join('、')} · 辅助建议（人工采纳后更新模具）`}
         tone="emerald"
@@ -1096,7 +1106,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setMineOpen(false)}
+                onClick={() => setMinedProfile(null)}
                 className="oa-btn-ghost text-xs"
               >
                 关闭
@@ -1110,7 +1120,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
                       new Set([...activeMold.coreVendors, ...minedProfile.newVendorsToInclude])
                     ),
                   });
-                  if (ok) setMineOpen(false);
+                  if (ok) setMinedProfile(null);
                 }}
                 className="oa-btn-brand text-xs"
               >
@@ -1209,7 +1219,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
             </div>
           </DrawerSection>
         </div>
-      </Drawer>
+      </Drawer>}
 
       <EmployeeIdpDrawer
         employee={activeIdpEmp}
