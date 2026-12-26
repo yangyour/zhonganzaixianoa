@@ -698,7 +698,10 @@ export async function markArticleRead(id: string): Promise<ApiCallResult<Article
       SYNERGY_API_ENDPOINTS.articleRead(encodeURIComponent(id)),
       { method: 'POST' }
     );
-    return { data: res.data || localReceipt, source: 'remote', ok: true };
+    if (res.data?.id !== id || !res.data.readAt) {
+      throw new RemoteApiError('未收到已读回执');
+    }
+    return { data: res.data, source: 'remote', ok: true };
   } catch (err) {
     const message = getErrMessage(err);
     return {

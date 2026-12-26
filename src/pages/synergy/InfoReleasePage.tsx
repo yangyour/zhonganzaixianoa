@@ -186,7 +186,7 @@ export const InfoReleasePage: React.FC = () => {
         setRemoteArticles(res.data);
         setRemoteLoadError(null);
       } catch (err) {
-        if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        if (signal?.aborted) {
           return;
         }
         const message = err instanceof Error ? err.message : '加载资讯列表失败';
@@ -405,7 +405,7 @@ export const InfoReleasePage: React.FC = () => {
   }, [displayArticles, selectedKey, readFilter, keyword, sortState]);
 
   const avgReadRate = useMemo(() => {
-    if (filtered.length === 0) return 0;
+    if (isRemote || filtered.length === 0) return 0;
     const sum = filtered.reduce((acc, art) => acc + computeReceiptStats(art).readRate, 0);
     return Number((sum / filtered.length).toFixed(1));
   }, [filtered, computeReceiptStats]);
@@ -415,22 +415,19 @@ export const InfoReleasePage: React.FC = () => {
     [displayArticles, readingId]
   );
 
-  const readingFilteredIdx = readingArticle
-    ? filtered.findIndex((a) => a.id === readingArticle.id)
-    : -1;
-  const prevFilteredArt = readingFilteredIdx > 0 ? filtered[readingFilteredIdx - 1] : null;
-  const nextFilteredArt =
-    readingFilteredIdx >= 0 && readingFilteredIdx < filtered.length - 1
-      ? filtered[readingFilteredIdx + 1]
-      : null;
+  const [readingOrder, setReadingOrder] = useState<string[]>([]);
+  const readingFilteredIdx = readingArticle ? readingOrder.indexOf(readingArticle.id) : -1;
+  const prevFilteredArt = displayArticles.find((a) => a.id === readingOrder[readingFilteredIdx - 1]);
+  const nextFilteredArt = displayArticles.find((a) => a.id === readingOrder[readingFilteredIdx + 1]);
 
   const readingReceipt = useMemo(
-    () => (readingArticle ? computeReceiptStats(readingArticle) : null),
+    () => (!isRemote && readingArticle ? computeReceiptStats(readingArticle) : null),
     [readingArticle, computeReceiptStats]
   );
 
   const openArticle = useCallback(
     async (art: InfoArticle) => {
+      if (!readingId) setReadingOrder(filtered.map((item) => item.id));
       setReadingId(art.id);
       setShowReceiptDetail(false);
       if (!isRemote) {
@@ -438,6 +435,7 @@ export const InfoReleasePage: React.FC = () => {
         setLocalReadByMe((prev) => ({ ...prev, [art.id]: true }));
         return;
       }
+      if (!art.unread) return;
       const res = await synergyApi.markArticleRead(art.id);
       if (res.ok === false || res.source === 'fallback') {
         pushToast(res.error || res.fallbackReason || '记录已读回执失败', 'error');
@@ -460,9 +458,8 @@ export const InfoReleasePage: React.FC = () => {
             : item
         )
       );
-      markArticleRead(art.id);
     },
-    [isRemote, markArticleRead, pushToast]
+    [isRemote, markArticleRead, pushToast, filtered, readingId]
   );
 
   const handlePublish = async () => {
@@ -682,7 +679,7 @@ export const InfoReleasePage: React.FC = () => {
                     />
                   ) : (
                     filtered.map((art) => {
-                      const receipt = computeReceiptStats(art);
+                      const receipt = isRemote ? null : computeReceiptStats(art);
                       return (
                         <tr
                           key={art.id}
@@ -727,7 +724,7 @@ export const InfoReleasePage: React.FC = () => {
                             <AvatarChip name={art.author} showName />
                           </td>
                           <td className="whitespace-nowrap px-2.5 py-3">
-                            <div className="w-24">
+                            {receipt ? <div className="w-24">
                               <div className="mb-1 flex items-center justify-between text-[11px] tabular-nums">
                                 <span className="font-semibold text-slate-700">
                                   {receipt.readCount}/{receipt.total} 人
@@ -745,7 +742,7 @@ export const InfoReleasePage: React.FC = () => {
                                 tone={receipt.readRate >= 80 ? 'emerald' : 'brand'}
                                 showLabel={false}
                               />
-                            </div>
+                            </div> : art.unread ? '未读' : '已读'}
                           </td>
                           <td className="whitespace-nowrap pl-2.5 pr-4 py-3 text-right text-xs tabular-nums">
                             <span className="font-medium text-slate-600">{art.views} 阅读</span>
@@ -770,8 +767,8 @@ export const InfoReleasePage: React.FC = () => {
                   tone: 'brand',
                 },
                 {
-                  label: '平均已读率',
-                  value: formatSafePercent(avgReadRate, 1),
+                  label: isRemote ? '已读资讯' : '平均已读率',
+                  value: isRemote ? String(filtered.filter((a) => !a.unread).length) + ' 篇' : formatSafePercent(avgReadRate, 1),
                   tone: 'emerald',
                 },
               ]}
@@ -822,7 +819,7 @@ export const InfoReleasePage: React.FC = () => {
                 </span>
               </button>
               <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
-                {readingFilteredIdx >= 0 ? `${readingFilteredIdx + 1} / ${filtered.length}` : ''}
+                {readingFilteredIdx >= 0 ? `${readingFilteredIdx + 1} / ${readingOrder.length}` : ''}
               </span>
               <button
                 type="button"
@@ -839,7 +836,7 @@ export const InfoReleasePage: React.FC = () => {
           ) : null
         }
       >
-        {readingArticle && readingReceipt && (
+        {readingArticle && (
           <div className="space-y-4">
             {readingArticle.summary && (
               <div className="rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/60 px-4 py-3 text-xs leading-relaxed text-slate-700">
@@ -848,7 +845,7 @@ export const InfoReleasePage: React.FC = () => {
             )}
 
             {/* 已读回执统计区（按需展开名单） */}
-            <DrawerSection
+            {readingReceipt && <DrawerSection
               title="已读回执统计"
               icon={<Users className="h-3.5 w-3.5" />}
               tone="emerald"
@@ -926,7 +923,7 @@ export const InfoReleasePage: React.FC = () => {
                   </div>
                 )}
               </div>
-            </DrawerSection>
+            </DrawerSection>}
 
             <DrawerSection title="正文" icon={<BookOpen className="h-3.5 w-3.5" />} tone="brand">
               <div className="whitespace-pre-line text-sm leading-7 text-slate-800">
@@ -940,7 +937,7 @@ export const InfoReleasePage: React.FC = () => {
       {/* 一键发布公告抽屉 */}
       <Drawer
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => !publishing && setCreateOpen(false)}
         title="发布公告与资讯"
         tone="brand"
         widthClass="max-w-lg"
@@ -948,6 +945,7 @@ export const InfoReleasePage: React.FC = () => {
           <div className="ml-auto flex gap-2">
             <button
               type="button"
+              disabled={publishing}
               onClick={() => setCreateOpen(false)}
               className="oa-btn-ghost text-xs"
             >
