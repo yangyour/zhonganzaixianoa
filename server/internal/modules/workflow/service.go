@@ -25,6 +25,68 @@ var (
 
 type Service struct{ deps *shared.Deps }
 
+func bareUserID(raw string) string {
+	return strings.TrimPrefix(strings.TrimSpace(raw), "user:")
+}
+
+func canonicalUserID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "user:") {
+		return s
+	}
+	return "user:" + s
+}
+
+func authCanonicalID(u *shared.AuthUser) string {
+	if u == nil {
+		return ""
+	}
+	if id := strings.TrimSpace(u.ID); id != "" {
+		return canonicalUserID(id)
+	}
+	return canonicalUserID(u.Username)
+}
+
+func sameUserID(a, b string) bool {
+	ba, bb := bareUserID(a), bareUserID(b)
+	return ba != "" && ba == bb
+}
+
+func idAliases(raw string) []string {
+	b := bareUserID(raw)
+	if b == "" {
+		return nil
+	}
+	return []string{"user:" + b, b}
+}
+
+func userAliases(u *shared.AuthUser) []string {
+	if u == nil {
+		return nil
+	}
+	seen := make(map[string]struct{}, 4)
+	out := make([]string, 0, 4)
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return
+		}
+		if _, ok := seen[v]; !ok {
+			seen[v] = struct{}{}
+			out = append(out, v)
+		}
+	}
+	for _, src := range []string{u.ID, u.Username} {
+		for _, a := range idAliases(src) {
+			add(a)
+		}
+	}
+	return out
+}
+
 func (s *Service) start(ctx context.Context, u *shared.AuthUser, r StartRequest) (*Instance, error) {
 	if r.Amount == "" {
 		r.Amount = "0"
@@ -35,25 +97,26 @@ func (s *Service) start(ctx context.Context, u *shared.AuthUser, r StartRequest)
 	if !amountPattern.MatchString(r.Amount.String()) || strings.TrimSpace(r.Title) == "" || r.FormData[0] != '{' {
 		return nil, errInvalid
 	}
+	uid := authCanonicalID(u)
 	var i Instance
 	err := s.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var t Template
 		if err := tx.Take(&t, "code = ?", r.TemplateCode).Error; err != nil {
 			return err
 		}
-		nodes, err := snapshot(t, Person{u.ID, u.Name})
+		nodes, err := snapshot(t, Person{uid, u.Name})
 		if err != nil {
 			return err
 		}
 		now := time.Now()
 		i = Instance{ID: uuid.NewString(), InstanceNo: "WF-" + now.Format("20060102") + "-" + uuid.NewString()[:12],
-			TemplateCode: t.Code, TemplateName: t.Name, Title: r.Title, InitiatorID: u.ID, InitiatorName: u.Name, DeptName: u.Department,
+			TemplateCode: t.Code, TemplateName: t.Name, Title: r.Title, InitiatorID: uid, InitiatorName: u.Name, DeptName: u.Department,
 			Status: "RUNNING", CurrentNodeIndex: 2, Nodes: nodes, FormData: r.FormData, Amount: r.Amount, RelatedBizType: r.RelatedBizType,
 			RelatedBizID: r.RelatedBizID, SLADeadline: now.Add(time.Duration(t.SLAHours) * time.Hour), Version: 1}
 		if err := tx.Create(&i).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&ApprovalLog{InstanceID: i.ID, NodeIndex: 1, ActorID: u.ID, ActorName: u.Name, Action: "start"}).Error; err != nil {
+		if err := tx.Create(&ApprovalLog{InstanceID: i.ID, NodeIndex: 1, ActorID: uid, ActorName: u.Name, Action: "start"}).Error; err != nil {
 			return err
 		}
 		return dispatch(tx, &i)
@@ -65,25 +128,28 @@ const activeRule = `active AND CURRENT_DATE BETWEEN start_date AND end_date AND
  (scope_templates='[]'::jsonb OR jsonb_exists(scope_templates, ?))`
 
 // 自动派发仅改变收件人。原处理人保留办理权，受托人每次访问时重新核验日期和范围。
+// 兼容历史裸用户名（如 admin）与规范用户 ID（如 user:admin）。
 const ownerSQL = `COALESCE(NULLIF(t.delegated_from,''), t.assignee_id)`
-const canHandle = `(` + ownerSQL + ` = ? OR EXISTS (
- SELECT 1 FROM wf_delegations d WHERE d.delegator_id=` + ownerSQL + ` AND d.delegatee_id=?
+const ownerBareSQL = `regexp_replace(` + ownerSQL + `, '^user:', '')`
+const canHandle = `(` + ownerSQL + ` IN ? OR EXISTS (
+ SELECT 1 FROM wf_delegations d WHERE regexp_replace(d.delegator_id, '^user:', '')=` + ownerBareSQL + ` AND d.delegatee_id IN ?
  AND d.active AND CURRENT_DATE BETWEEN d.start_date AND d.end_date
  AND (d.scope_templates='[]'::jsonb OR jsonb_exists(d.scope_templates,i.template_code))))`
 
 func assign(tx *gorm.DB, i *Instance, p Person) error {
 	n := i.Nodes[i.CurrentNodeIndex]
+	assigneeID := canonicalUserID(p.ID)
 	t := Task{ID: uuid.NewString(), InstanceID: i.ID, NodeIndex: i.CurrentNodeIndex, NodeName: n.Label,
-		AssigneeID: p.ID, AssigneeName: p.Name, TaskType: n.Type, State: "PENDING", Result: "待处理", Version: 1}
+		AssigneeID: assigneeID, AssigneeName: p.Name, TaskType: n.Type, State: "PENDING", Result: "待处理", Version: 1}
 	if n.Type == "APPROVE" {
 		var d Delegation
-		q := tx.Where("delegator_id = ?", p.ID).Where(activeRule, i.TemplateCode).Order("created_at DESC, id").Limit(1).Find(&d)
+		q := tx.Where("delegator_id IN ?", idAliases(assigneeID)).Where(activeRule, i.TemplateCode).Order("created_at DESC, id").Limit(1).Find(&d)
 		if q.Error != nil {
 			return q.Error
 		}
 		if q.RowsAffected > 0 {
-			t.DelegatedFrom = p.ID
-			t.AssigneeID = d.DelegateeID
+			t.DelegatedFrom = assigneeID
+			t.AssigneeID = canonicalUserID(d.DelegateeID)
 			t.AssigneeName = d.DelegateeName
 		}
 	}
@@ -144,32 +210,55 @@ func (s *Service) act(ctx context.Context, u *shared.AuthUser, ids []string, r A
 		return errInvalid
 	}
 	switch r.Action {
-	case "approve", "reject", "withdraw", "urge", "read":
+	case "approve", "reject", "withdraw", "urge", "read", "force_complete":
 		if r.TargetID != "" || r.TargetName != "" {
 			return errInvalid
 		}
-	case "transfer", "add_sign":
+	case "transfer", "add_sign", "forward_read":
 		if strings.TrimSpace(r.TargetID) == "" || strings.TrimSpace(r.TargetName) == "" {
 			return errInvalid
 		}
+		r.TargetID = canonicalUserID(r.TargetID)
 	default:
 		return errInvalid
 	}
 	// 按实例顺序加行锁，两个交叉批次不会以相反次序等待。
 	db := s.deps.DB.WithContext(ctx)
+	aliases := userAliases(u)
+	if r.Action == "forward_read" {
+		return s.forwardRead(ctx, u, ids[0], r, key)
+	}
 	var tasks []struct {
 		ID, InstanceID string
 		Allowed        bool
+	}
+	allowExpr := canHandle
+	allowArgs := []any{aliases, aliases}
+	if r.Action == "urge" || r.Action == "withdraw" {
+		allowExpr = "(" + canHandle + " OR i.initiator_id IN ?)"
+		allowArgs = append(allowArgs, aliases)
 	}
 	// 锁前过滤无权请求，事务内再核验委托是否仍生效。
 	q := db.Table(inboxJoin).Where("t.id IN ?", ids).Order("t.instance_id,t.id")
 	if u.IsAdmin {
 		q = q.Select("t.id,t.instance_id,true AS allowed")
 	} else {
-		q = q.Select("t.id,t.instance_id,"+canHandle+" AS allowed", u.ID, u.ID)
+		q = q.Select("t.id,t.instance_id,"+allowExpr+" AS allowed", allowArgs...)
 	}
 	if err := q.Scan(&tasks).Error; err != nil {
 		return err
+	}
+	// 兼容从“我的流程/实例查询”传入 instanceId 执行催办、撤回或终审放行。
+	if len(tasks) == 0 && len(ids) == 1 && (r.Action == "urge" || r.Action == "withdraw" || r.Action == "force_complete") {
+		fq := db.Table(inboxJoin).Where("t.instance_id=? AND t.state='PENDING' AND t.task_type='APPROVE'", ids[0]).Order("t.created_at,t.id").Limit(1)
+		if u.IsAdmin {
+			fq = fq.Select("t.id,t.instance_id,true AS allowed")
+		} else {
+			fq = fq.Select("t.id,t.instance_id,"+allowExpr+" AS allowed", allowArgs...)
+		}
+		if err := fq.Scan(&tasks).Error; err != nil {
+			return err
+		}
 	}
 	if len(tasks) != len(ids) {
 		return gorm.ErrRecordNotFound
@@ -210,6 +299,49 @@ func (s *Service) act(ctx context.Context, u *shared.AuthUser, ids []string, r A
 	return err
 }
 
+func (s *Service) forwardRead(ctx context.Context, u *shared.AuthUser, targetRef string, r ActionRequest, key string) error {
+	db := s.deps.DB.WithContext(ctx)
+	var i Instance
+	q := visible(db.Table("wf_instances AS i"), u)
+	if err := q.Where("i.id=? OR i.id=(SELECT t.instance_id FROM wf_tasks t WHERE t.id=? LIMIT 1)", targetRef, targetRef).Take(&i).Error; err != nil {
+		return err
+	}
+	uid := authCanonicalID(u)
+	return db.Transaction(func(tx *gorm.DB) error {
+		nodeName := "二次传阅"
+		if i.CurrentNodeIndex >= 0 && i.CurrentNodeIndex < len(i.Nodes) {
+			nodeName = i.Nodes[i.CurrentNodeIndex].Label
+		}
+		cc := Task{
+			ID:           uuid.NewString(),
+			InstanceID:   i.ID,
+			NodeIndex:    i.CurrentNodeIndex,
+			NodeName:     nodeName,
+			AssigneeID:   canonicalUserID(r.TargetID),
+			AssigneeName: r.TargetName,
+			TaskType:     "CC",
+			State:        "PENDING",
+			Result:       "待处理",
+			Version:      1,
+		}
+		if err := tx.Create(&cc).Error; err != nil {
+			return err
+		}
+		return tx.Create(&ApprovalLog{
+			InstanceID:     i.ID,
+			TaskID:         &cc.ID,
+			NodeIndex:      i.CurrentNodeIndex,
+			ActorID:        uid,
+			ActorName:      u.Name,
+			Action:         "forward_read",
+			Comment:        r.Comment,
+			TargetID:       cc.AssigneeID,
+			TargetName:     cc.AssigneeName,
+			IdempotencyKey: key,
+		}).Error
+	})
+}
+
 func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, r ActionRequest, key string) (*workflowEvent, error) {
 	var i Instance
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&i, "id=?", instanceID).Error; err != nil {
@@ -219,9 +351,19 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 	if err := tx.Take(&t, "id=? AND instance_id=?", id, i.ID).Error; err != nil {
 		return nil, err
 	}
+	aliases := userAliases(u)
+	uid := authCanonicalID(u)
 	if !u.IsAdmin {
+		if r.Action == "force_complete" {
+			return nil, errForbidden
+		}
 		var allowed bool
-		err := tx.Raw("SELECT "+canHandle+" FROM wf_tasks t JOIN wf_instances i ON i.id=t.instance_id WHERE t.id=?", u.ID, u.ID, id).Scan(&allowed).Error
+		var err error
+		if r.Action == "urge" || r.Action == "withdraw" {
+			err = tx.Raw("SELECT ("+canHandle+" OR i.initiator_id IN ?) FROM wf_tasks t JOIN wf_instances i ON i.id=t.instance_id WHERE t.id=?", aliases, aliases, aliases, id).Scan(&allowed).Error
+		} else {
+			err = tx.Raw("SELECT "+canHandle+" FROM wf_tasks t JOIN wf_instances i ON i.id=t.instance_id WHERE t.id=?", aliases, aliases, id).Scan(&allowed).Error
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -236,7 +378,8 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 			return nil, q.Error
 		}
 		if q.RowsAffected > 0 {
-			if prev.ActorID != u.ID || prev.Action != r.Action || prev.Comment != r.Comment || prev.TargetID != r.TargetID || prev.TargetName != r.TargetName {
+			sameTarget := (prev.TargetID == "" && r.TargetID == "") || sameUserID(prev.TargetID, r.TargetID)
+			if !sameUserID(prev.ActorID, u.ID) || prev.Action != r.Action || prev.Comment != r.Comment || !sameTarget || prev.TargetName != r.TargetName {
 				return nil, errConflict
 			}
 			return nil, nil
@@ -260,6 +403,9 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 		if event == "withdraw" {
 			event = "cancel"
 		}
+		if event == "force_complete" {
+			event = "approve"
+		}
 		next, err := TransitionTask(t.State, event)
 		if err != nil {
 			return nil, errConflict
@@ -281,7 +427,7 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 	if q.RowsAffected != 1 {
 		return nil, errConflict
 	}
-	log := ApprovalLog{InstanceID: i.ID, TaskID: &id, NodeIndex: t.NodeIndex, ActorID: u.ID, ActorName: u.Name, Action: r.Action,
+	log := ApprovalLog{InstanceID: i.ID, TaskID: &id, NodeIndex: t.NodeIndex, ActorID: uid, ActorName: u.Name, Action: r.Action,
 		Comment: r.Comment, TargetID: r.TargetID, TargetName: r.TargetName, IdempotencyKey: key}
 	if err := tx.Create(&log).Error; err != nil {
 		return nil, err
@@ -289,17 +435,18 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 
 	switch r.Action {
 	case "transfer", "add_sign":
-		if r.TargetID == t.AssigneeID || r.TargetID == t.DelegatedFrom {
+		if sameUserID(r.TargetID, t.AssigneeID) || sameUserID(r.TargetID, t.DelegatedFrom) {
 			return nil, errInvalid
 		}
+		targetAliases := idAliases(r.TargetID)
 		var count int64
-		if err := tx.Model(&Task{}).Where("instance_id=? AND node_index=? AND state='PENDING' AND (assignee_id=? OR delegated_from=?)", i.ID, t.NodeIndex, r.TargetID, r.TargetID).Count(&count).Error; err != nil {
+		if err := tx.Model(&Task{}).Where("instance_id=? AND node_index=? AND state='PENDING' AND (assignee_id IN ? OR delegated_from IN ?)", i.ID, t.NodeIndex, targetAliases, targetAliases).Count(&count).Error; err != nil {
 			return nil, err
 		}
 		if count > 0 {
 			return nil, errConflict
 		}
-		return nil, assign(tx, &i, Person{r.TargetID, r.TargetName})
+		return nil, assign(tx, &i, Person{canonicalUserID(r.TargetID), r.TargetName})
 	case "read":
 		return nil, nil
 	case "urge":
@@ -318,6 +465,17 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 			"state": cancelled, "version": gorm.Expr("version+1"), "acted_at": time.Now()}).Error; err != nil {
 			return nil, err
 		}
+	case "force_complete":
+		next, err := TransitionInstance(i.Status, "approve")
+		if err != nil {
+			return nil, errConflict
+		}
+		if err := tx.Model(&Task{}).Where("instance_id=? AND state='PENDING' AND task_type='APPROVE'", i.ID).Updates(map[string]any{
+			"state": "DONE", "result": "同意", "version": gorm.Expr("version+1"), "acted_at": time.Now()}).Error; err != nil {
+			return nil, err
+		}
+		i.Status = next
+		i.CurrentNodeIndex = len(i.Nodes) - 1
 	case "approve":
 		var pending int64
 		if err := tx.Model(&Task{}).Where("instance_id=? AND node_index=? AND task_type='APPROVE' AND state='PENDING'", i.ID, t.NodeIndex).Count(&pending).Error; err != nil {
@@ -350,13 +508,16 @@ func createsCycle(edges []Delegation, d Delegation) bool {
 	graph := map[string][]Delegation{}
 	for _, e := range edges {
 		if e.Active {
-			graph[e.DelegatorID] = append(graph[e.DelegatorID], e)
+			from := bareUserID(e.DelegatorID)
+			graph[from] = append(graph[from], e)
 		}
 	}
+	targetDelegator := bareUserID(d.DelegatorID)
 	path := map[string]bool{}
 	var visit func(string, time.Time, time.Time, []string) bool
 	visit = func(id string, from, to time.Time, scope []string) bool {
-		if id == d.DelegatorID {
+		id = bareUserID(id)
+		if id == targetDelegator {
 			return true
 		}
 		if path[id] {
@@ -399,7 +560,9 @@ func createsCycle(edges []Delegation, d Delegation) bool {
 }
 
 func createDelegation(db *gorm.DB, d *Delegation) error {
-	if d.StartDate.After(d.EndDate) || strings.TrimSpace(d.DelegateeID) == "" || strings.TrimSpace(d.DelegateeName) == "" {
+	d.DelegatorID = canonicalUserID(d.DelegatorID)
+	d.DelegateeID = canonicalUserID(d.DelegateeID)
+	if d.StartDate.After(d.EndDate) || d.DelegatorID == "" || d.DelegateeID == "" || strings.TrimSpace(d.DelegateeName) == "" {
 		return errInvalid
 	}
 	if d.ScopeTemplates == nil {
@@ -413,13 +576,28 @@ func createDelegation(db *gorm.DB, d *Delegation) error {
 			return err
 		}
 		if len(d.ScopeTemplates) > 0 {
-			var n int64
-			if err := tx.Model(&Template{}).Where("code IN ?", d.ScopeTemplates).Count(&n).Error; err != nil {
+			var matched []Template
+			if err := tx.Select("code, name").Where("code IN ? OR name IN ?", d.ScopeTemplates, d.ScopeTemplates).Find(&matched).Error; err != nil {
 				return err
 			}
-			if int(n) != len(d.ScopeTemplates) {
-				return errInvalid
+			byKey := make(map[string]string, len(matched)*2)
+			for _, tpl := range matched {
+				byKey[tpl.Code] = tpl.Code
+				byKey[tpl.Name] = tpl.Code
 			}
+			resolved := make([]string, 0, len(d.ScopeTemplates))
+			seen := make(map[string]struct{}, len(d.ScopeTemplates))
+			for _, raw := range d.ScopeTemplates {
+				code, ok := byKey[raw]
+				if !ok {
+					return errInvalid
+				}
+				if _, dup := seen[code]; !dup {
+					seen[code] = struct{}{}
+					resolved = append(resolved, code)
+				}
+			}
+			d.ScopeTemplates = resolved
 		}
 		var edges []Delegation
 		if err := tx.Where("active AND start_date <= ? AND end_date >= ?", d.EndDate, d.StartDate).Find(&edges).Error; err != nil {

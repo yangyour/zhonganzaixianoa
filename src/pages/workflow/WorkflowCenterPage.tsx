@@ -19,11 +19,14 @@ import {
   X,
 } from 'lucide-react';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
+import { BRAND_CONFIG } from '@/config/brand';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
 import { API_MODE } from '@/services/http';
 import {
+  WORKFLOW_MUTATED_EVENT,
   detectDelegationCycle,
   generateIdempotencyKey,
+  resolveCanonicalUserId,
   sanitizeOfficialTemplates,
   workflowApi,
   type WorkflowViewMode,
@@ -114,7 +117,10 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   const [pageSize, setPageSize] = useState(10);
 
   // 远程模式同步快照与加载状态
-  const [remoteTasks, setRemoteTasks] = useState<WorkflowTaskItem[] | null>(null);
+  const [remoteSnapshot, setRemoteSnapshot] = useState<{
+    mode: WorkflowViewMode;
+    items: WorkflowTaskItem[];
+  } | null>(null);
   const [remoteDelegations, setRemoteDelegations] = useState<WorkflowDelegation[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -136,12 +142,21 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   const [delScopeCodes, setDelScopeCodes] = useState<string[]>([]);
   const [delSaving, setDelSaving] = useState(false);
 
-  // 切换 8 大视图时自动复位筛选与勾选状态
+  // 切换 8 大视图时自动复位筛选与勾选状态，并同步准确页面标题
   useEffect(() => {
     setSubFilter('全部');
     setSelectedIds([]);
     setPage(1);
     setBatchTransferOpen(false);
+    const title = `${VIEW_TITLE[mode]} · ${BRAND_CONFIG.shortName}`;
+    document.title = title;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) document.title = title;
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [mode]);
 
   const syncRemoteView = useCallback(
@@ -167,7 +182,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             { page: 1, pageSize: 200 },
             { localTasks: tasks, currentUserName }
           );
-          setRemoteTasks(res.items);
+          setRemoteSnapshot({ mode, items: res.items });
         }
         if (!silent) pushToast('数据已同步', 'info');
       } catch (err) {
@@ -182,13 +197,25 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   );
 
   useEffect(() => {
-    if (API_MODE === 'remote') {
+    if (API_MODE !== 'remote') return;
+    void syncRemoteView(true);
+    const onMutated = () => {
       void syncRemoteView(true);
-    }
+    };
+    window.addEventListener(WORKFLOW_MUTATED_EVENT, onMutated);
+    return () => {
+      window.removeEventListener(WORKFLOW_MUTATED_EVENT, onMutated);
+    };
   }, [mode, syncRemoteView]);
 
-  const effectiveTasks = API_MODE === 'remote' && remoteTasks ? remoteTasks : tasks;
-  const effectiveDelegations = API_MODE === 'remote' && remoteDelegations ? remoteDelegations : delegations;
+  const effectiveTasks =
+    API_MODE === 'remote'
+      ? remoteSnapshot && remoteSnapshot.mode === mode
+        ? remoteSnapshot.items
+        : []
+      : tasks;
+  const effectiveDelegations =
+    API_MODE === 'remote' ? remoteDelegations || [] : delegations;
 
   const officialTemplates = useMemo(
     () => sanitizeOfficialTemplates(WORKFLOW_TEMPLATES, isFeatureEnabled),
@@ -200,7 +227,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
       ACTIVE_EMPLOYEES.map((emp) => ({
         value: emp.name,
         label: emp.name,
-        userId: emp.id,
+        userId: resolveCanonicalUserId(emp.username, emp.id),
         dept: shortDept(emp.dept),
         title: emp.title,
         role: emp.role,
@@ -216,7 +243,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
       const list = groups.get(tpl.category) || [];
       list.push({
         label: tpl.name,
-        value: tpl.name,
+        value: tpl.code,
         searchText: `${tpl.name} ${tpl.category} ${tpl.subCategory || ''} ${tpl.code}`,
       });
       groups.set(tpl.category, list);
@@ -383,7 +410,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     setDelDateRange(null);
     setDelStart('');
     setDelEnd('');
-    setDelScopeCodes(['费用报销', '销售合同', '采购合同']);
+    setDelScopeCodes(['wf_expense', 'wf_sales_contract', 'wf_purchase_contract']);
     setDelModalOpen(true);
   };
 
@@ -401,10 +428,13 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
       return;
     }
     const targetEmp = ACTIVE_EMPLOYEES.find((e) => e.name === delDelegatee);
+    const scopeNames = delScopeCodes.map(
+      (code) => officialTemplates.find((t) => t.code === code)?.name || code
+    );
     const scopeText =
-      delType === '全权代理委托' || delScopeCodes.length === 0
+      delType === '全权代理委托' || scopeNames.length === 0
         ? '全部业务流程'
-        : delScopeCodes.join('、');
+        : scopeNames.join('、');
 
     setDelSaving(true);
     try {
@@ -413,7 +443,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
           delegator: currentUserName,
           delegatorId: user?.id,
           delegatee: delDelegatee,
-          delegateeId: targetEmp?.id,
+          delegateeId: resolveCanonicalUserId(targetEmp?.username, targetEmp?.id),
           type: delType,
           startDate: delStart,
           endDate: delEnd,
@@ -494,7 +524,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     try {
       await workflowApi.batchApprove(selectedIds, `批量转办给 ${batchTransferTo}`, {
         action: 'transfer',
-        targetUserId: emp?.id,
+        targetUserId: resolveCanonicalUserId(emp?.username, emp?.id),
         targetUserName: batchTransferTo,
         idempotencyKey: generateIdempotencyKey('batch-tr'),
       });
@@ -628,7 +658,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               value={delKeyword}
               onChange={setDelKeyword}
               placeholder="搜索委托人、受托人或流程"
-              widthClass="w-56"
+              widthClass="w-64"
             />
             <button
               type="button"
@@ -680,7 +710,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 ) : (
                   filteredDelegations.map((d) => {
                     const emp = ACTIVE_EMPLOYEES.find((e) => e.name === d.delegatee);
-                    const scopeTokens = d.scope
+                    const scopeTokens = (d.scope || '全部业务流程')
                       .split(/[、,，]/)
                       .map((s) => s.trim())
                       .filter(Boolean);
@@ -900,8 +930,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
   // ==================== 其余 7 大任务/实例视图 ====================
   const overdueRatio = filteredTasks.length
-    ? Math.round(((filteredTasks.length - summary.overdueCount) / filteredTasks.length) * 100)
-    : 100;
+    ? Math.round((summary.overdueCount / filteredTasks.length) * 100)
+    : 0;
 
   return (
     <PageShell>
@@ -979,7 +1009,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 setPage(1);
               }}
               placeholder="搜索标题、单号、客户或发起人"
-              widthClass="w-56"
+              widthClass="w-64 sm:w-72"
             />
             <DensityToggle value={density} onChange={setDensity} />
             <button

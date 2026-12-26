@@ -43,6 +43,14 @@ export interface CustomerApiResult<T> {
 export type CustomerDirectoryScope = 'all' | 'mine' | 'others' | 'pendingHandover';
 export type CustomerOpPeriod = 'year' | 'quarter' | 'month';
 
+export type RemoteCustomerRecord = CustomerRecord & {
+  ownerId?: string;
+  salesDept?: string;
+  creditCode?: string;
+  canRequestTransfer?: boolean;
+  followStatus?: string;
+};
+
 export interface CustomerDirectoryParams {
   keyword?: string;
   scope?: CustomerDirectoryScope;
@@ -63,16 +71,19 @@ export interface CustomerDirectoryItem {
   industry1: string;
   industry2?: string;
   tier?: CustomerRecord['tier'];
+  ownerId?: string;
   salesOwner: string;
   salesDept: string;
   ownerManager: string;
   ownerResigned: boolean;
   activeStatus: '高活跃' | '正常' | '低活跃';
+  followStatus?: string;
   activityLabel: string;
   lastVisitAt?: string;
   unfollowedDays: number;
   isIronTriangle?: boolean;
   isMspClient?: boolean;
+  canRequestTransfer?: boolean;
   canViewDetail: boolean;
   masked: boolean;
 }
@@ -86,16 +97,16 @@ export interface ScopedCustomerParams {
   dept?: string;
   owner?: string;
   tier?: string;
-  period?: CustomerOpPeriod;
+  period?: CustomerOpPeriod | 'all';
   keyword?: string;
   page?: number;
   pageSize?: number;
 }
 
 export interface ScopedCustomerListResult {
-  items: CustomerRecord[];
+  items: RemoteCustomerRecord[];
   total: number;
-  period: CustomerOpPeriod;
+  period: CustomerOpPeriod | 'all';
 }
 
 export interface Customer360Summary {
@@ -108,10 +119,19 @@ export interface Customer360Summary {
   receivedAmtWan: number;
 }
 
+export interface Customer360TransferEvent {
+  fromOwnerId: string;
+  fromOwnerName?: string;
+  toOwnerId: string;
+  toOwnerName?: string;
+  createdAt: string;
+}
+
 export interface Customer360Payload {
-  customer: CustomerRecord | null;
+  customer: RemoteCustomerRecord | null;
   creditCode?: string;
   summary?: Customer360Summary;
+  transfers?: Customer360TransferEvent[];
   projects?: ProjectRecord[];
   renewals?: HubRow[];
   contracts?: HubRow[];
@@ -215,6 +235,352 @@ export interface PromoteIronTrianglePayload {
 const CREDIT_CODE_STORAGE_KEY = 'zhonganoa_customer_credit_codes_v1';
 
 const creditCodeMemoryMap = new Map<string, string>();
+const remoteCustomerCache = new Map<string, RemoteCustomerRecord>();
+
+const OWNER_ID_TO_NAME: Record<string, string> = {
+  'user:admin': '向望俊',
+  'user:xiangwangjun': '向望俊',
+  'user:chenzy': '陈志远',
+  'user:wanghy': '王海洋',
+  'user:fangm': '方明',
+  'user:lijh': '李嘉豪',
+  'user:wusq': '吴思琪',
+  'user:sunxm': '孙晓梅',
+  ...Object.fromEntries(ORG_EMPLOYEES.map((e) => [e.id, e.name])),
+  ...Object.fromEntries(ORG_EMPLOYEES.map((e) => [`user:${e.username}`, e.name])),
+};
+
+function resolveUserDisplayName(idOrName: unknown, fallback = ''): string {
+  const raw = typeof idOrName === 'string' ? idOrName.trim() : '';
+  if (!raw) return fallback;
+  if (OWNER_ID_TO_NAME[raw]) return OWNER_ID_TO_NAME[raw];
+  if (raw.startsWith('user:')) return fallback || raw.slice(5);
+  return raw;
+}
+
+function normalizeCustomerTier(raw: unknown): CustomerRecord['tier'] {
+  const val = typeof raw === 'string' ? raw.trim() : '';
+  if (val === '明星客户' || val === '金牛客户' || val === '潜力客户' || val === '常规客户') {
+    return val;
+  }
+  return '常规客户';
+}
+
+function deriveCompanyShortName(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/^(深圳市|深圳|广东省|广东|广州市|广州|北京市|北京|上海市|上海|中国)/, '')
+    .replace(/(股份)?(集团)?(有限)?(责任)?公司$/, '')
+    .replace(/[（()）]/g, '')
+    .trim();
+  return cleaned.slice(0, 8) || name.slice(0, 6);
+}
+
+function toDateOnlyStr(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const m = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : trimmed.slice(0, 10);
+}
+
+function computeDaysSinceDate(dateStr: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const targetMs = new Date(y, (m || 1) - 1, d || 1).getTime();
+  const [ty, tm, td] = getTodayStr().split('-').map(Number);
+  const todayMs = new Date(ty, (tm || 1) - 1, td || 1).getTime();
+  if (!Number.isFinite(targetMs) || !Number.isFinite(todayMs)) return null;
+  return Math.max(0, Math.floor((todayMs - targetMs) / 86400000));
+}
+
+function parseFiniteOptional(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function yuanToWanRounded(value: unknown): number {
+  const n = parseFiniteOptional(value);
+  if (n === null) return 0;
+  return Number((n / 10000).toFixed(1));
+}
+
+function cacheRemoteCustomers(records: RemoteCustomerRecord[]): void {
+  records.forEach((rec) => {
+    if (rec?.id) {
+      remoteCustomerCache.set(rec.id, rec);
+    }
+  });
+}
+
+export function normalizeRemoteContact(raw: unknown): CustomerContactItem {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const decisionRole = String(r.decisionRole || r.authority || '选型决策');
+  const stance = String(r.stance || r.tendency || '中立者');
+  const status: '在职' | '离职' = r.status === '离职' ? '离职' : '在职';
+  const parentId = typeof r.parentId === 'string' && r.parentId.trim() ? r.parentId.trim() : undefined;
+  return {
+    id: String(r.id || `ct-${Math.random().toString(36).slice(2, 8)}`),
+    name: String(r.name || '未命名联系人'),
+    gender: String(r.gender || '男'),
+    dept: String(r.dept || '信息中心'),
+    title: String(r.title || '负责人'),
+    tendency: stance,
+    authority: decisionRole,
+    decisionRole: decisionRole as CustomerContactItem['decisionRole'],
+    stance: stance as CustomerContactItem['stance'],
+    phone: String(r.phone || ''),
+    email: String(r.email || ''),
+    status,
+    parentId,
+  };
+}
+
+export function normalizeRemoteCustomer(
+  raw: unknown,
+  contactsRaw?: unknown[]
+): RemoteCustomerRecord {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const id = String(r.id || `crm-${Math.random().toString(36).slice(2, 8)}`);
+  const name = String(r.name || '未命名客户').trim();
+  const code =
+    typeof r.code === 'string' && r.code.trim()
+      ? r.code.trim()
+      : id.startsWith('crm:')
+      ? `KH-2026-${id.slice(4)}`
+      : id.toUpperCase();
+
+  const ownerId = typeof r.ownerId === 'string' ? r.ownerId.trim() : '';
+  const salesOwner =
+    (typeof r.ownerName === 'string' && r.ownerName.trim()) ||
+    (typeof r.salesOwner === 'string' && r.salesOwner.trim()) ||
+    resolveUserDisplayName(ownerId, '未分配');
+
+  const emp = ORG_EMPLOYEES.find((e) => e.name === salesOwner);
+  const salesDept =
+    (typeof r.deptName === 'string' && r.deptName.trim()) ||
+    (typeof r.salesDept === 'string' && r.salesDept.trim()) ||
+    emp?.dept ||
+    '销售一部（政企与制造）';
+
+  const preSalesOwner =
+    (typeof r.preSalesOwner === 'string' && r.preSalesOwner.trim()) ||
+    resolveUserDisplayName(r.preSalesOwnerId, '李嘉豪');
+  const afterSalesOwner =
+    (typeof r.afterSalesOwner === 'string' && r.afterSalesOwner.trim()) ||
+    resolveUserDisplayName(r.deliveryOwnerId, '何志伟');
+
+  const tier = normalizeCustomerTier(r.tier);
+  const industry1 =
+    (typeof r.industry1 === 'string' && r.industry1.trim()) ||
+    (typeof r.industry === 'string' && r.industry.trim()) ||
+    '信息技术';
+  const industry2 =
+    (typeof r.industry2 === 'string' && r.industry2.trim()) || industry1;
+
+  const creditCodeRaw =
+    typeof r.creditCode === 'string' ? normalizeCreditCode(r.creditCode) : '';
+  if (creditCodeRaw) {
+    registerCustomerCreditCode(id, creditCodeRaw);
+    registerCustomerCreditCode(name, creditCodeRaw);
+  }
+
+  const rawFollowStatus = typeof r.followStatus === 'string' ? r.followStatus.trim() : '';
+  const lastVisitDate = toDateOnlyStr(r.lastVisitAt ?? r.lastFollowAt);
+  const computedDays = lastVisitDate ? computeDaysSinceDate(lastVisitDate) : null;
+  const explicitUnfollowed = parseFiniteOptional(r.unfollowedDays);
+  const unfollowedDays =
+    explicitUnfollowed !== null
+      ? Math.max(0, Math.round(explicitUnfollowed))
+      : computedDays !== null
+      ? computedDays
+      : rawFollowStatus === '高活跃'
+      ? 2
+      : rawFollowStatus === '正常'
+      ? 8
+      : rawFollowStatus === '低活跃'
+      ? 35
+      : rawFollowStatus === '待跟进'
+      ? 32
+      : 0;
+
+  const activeStatus: '高活跃' | '正常' | '低活跃' =
+    r.activeStatus === '高活跃' || r.activeStatus === '正常' || r.activeStatus === '低活跃'
+      ? r.activeStatus
+      : rawFollowStatus === '高活跃'
+      ? '高活跃'
+      : rawFollowStatus === '低活跃' || rawFollowStatus === '待跟进' || unfollowedDays >= 30
+      ? '低活跃'
+      : '正常';
+
+  // 经营金额（后端为元；前端展示与分析统一万元）
+  const explicitTargetWan = parseFiniteOptional(r.annualTargetWan);
+  const remoteTargetYuan = parseFiniteOptional(r.annualTarget);
+  const annualTargetWan =
+    explicitTargetWan !== null
+      ? Number(explicitTargetWan.toFixed(1))
+      : remoteTargetYuan !== null
+      ? yuanToWanRounded(remoteTargetYuan)
+      : 0;
+
+  const explicitQuarterWan = parseFiniteOptional(r.quarterTargetWan);
+  const quarterTargetWan =
+    explicitQuarterWan !== null
+      ? Number(explicitQuarterWan.toFixed(1))
+      : annualTargetWan > 0
+      ? Number((annualTargetWan * 0.25).toFixed(1))
+      : 0;
+
+  const existingRev =
+    r.revenueHistory && typeof r.revenueHistory === 'object'
+      ? (r.revenueHistory as Record<string, unknown>)
+      : null;
+  const hasRemoteOutputs =
+    parseFiniteOptional(r.outputY1) !== null ||
+    parseFiniteOptional(r.outputY2) !== null ||
+    parseFiniteOptional(r.outputY3) !== null;
+
+  let y2026 = 0;
+  let y2025 = 0;
+  let y2024 = 0;
+  let yoyRate = 0;
+  if (existingRev) {
+    y2024 = safeNumber(existingRev.y2024, 0);
+    y2025 = safeNumber(existingRev.y2025, 0);
+    y2026 = safeNumber(existingRev.y2026, 0);
+    yoyRate = safeNumber(existingRev.yoyRate, 0);
+  } else if (hasRemoteOutputs) {
+    y2026 = yuanToWanRounded(r.outputY1);
+    y2025 = yuanToWanRounded(r.outputY2);
+    y2024 = yuanToWanRounded(r.outputY3);
+    yoyRate =
+      y2025 > 0
+        ? Number((((y2026 - y2025) / y2025) * 100).toFixed(1))
+        : y2026 > 0
+        ? 100
+        : 0;
+  } else if (parseFiniteOptional(r.totalAmount) !== null) {
+    y2026 = yuanToWanRounded(r.totalAmount);
+  }
+
+  const totalAmount = Math.round(y2026 * 10000);
+  const mergedContactsRaw = Array.isArray(contactsRaw)
+    ? contactsRaw
+    : Array.isArray(r.contacts)
+    ? (r.contacts as unknown[])
+    : undefined;
+  const contacts = mergedContactsRaw?.map(normalizeRemoteContact);
+
+  const lifecycleStatus: CustomerRecord['lifecycleStatus'] =
+    (r.lifecycleStatus as CustomerRecord['lifecycleStatus']) ||
+    (rawFollowStatus === '待跟进'
+      ? '初始'
+      : activeStatus === '低活跃'
+      ? '沉默'
+      : y2026 >= 200
+      ? '成熟'
+      : y2026 > 0
+      ? '成长'
+      : '激活');
+
+  return {
+    id,
+    code,
+    name,
+    shortName:
+      (typeof r.shortName === 'string' && r.shortName.trim()) || deriveCompanyShortName(name),
+    tier,
+    industry1,
+    industry2,
+    salesOwner,
+    ownerId: ownerId || undefined,
+    salesDept,
+    creditCode: creditCodeRaw || undefined,
+    canRequestTransfer:
+      typeof r.canRequestTransfer === 'boolean' ? r.canRequestTransfer : undefined,
+    followStatus: rawFollowStatus || activeStatus,
+    projectOwner:
+      (typeof r.projectOwner === 'string' && r.projectOwner.trim()) ||
+      resolveUserDisplayName(r.deliveryOwnerId, '赵建国'),
+    preSalesOwner,
+    afterSalesOwner,
+    operationOwner: (typeof r.operationOwner === 'string' && r.operationOwner.trim()) || '吴思琪',
+    coopCount: safeNumber(r.coopCount, y2026 > 0 ? Math.max(1, Math.round(y2026 / 80)) : 0),
+    visitCount: safeNumber(r.visitCount, activeStatus === '高活跃' ? 12 : activeStatus === '正常' ? 6 : 1),
+    deliveryCount: safeNumber(r.deliveryCount, y2026 > 0 ? 1 : 0),
+    operationStatus:
+      (r.operationStatus as CustomerRecord['operationStatus']) ||
+      (y2026 > 0 ? '经营中' : '待经营'),
+    satisfaction: safeNumber(r.satisfaction, 4.8),
+    isListed: r.isListed === '否' ? '否' : '是',
+    lastVisitAt: lastVisitDate || '待跟进',
+    unfollowedDays,
+    profileCompleteness: safeNumber(r.profileCompleteness, creditCodeRaw ? 90 : 82),
+    projectCount: safeNumber(r.projectCount, 0),
+    source: (typeof r.source === 'string' && r.source.trim()) || '企业客户建档',
+    scale: (typeof r.scale === 'string' && r.scale.trim()) || '1000-5000人',
+    address: (typeof r.address === 'string' && r.address.trim()) || '深圳市南山区',
+    activeStatus,
+    totalAmount,
+    isIronTriangle: Boolean(r.isIronTriangle),
+    ironTriangleAdmissionNote:
+      typeof r.ironTriangleAdmissionNote === 'string' ? r.ironTriangleAdmissionNote : undefined,
+    isMspClient: Boolean(r.isMspClient),
+    mspTenantCode: typeof r.mspTenantCode === 'string' ? r.mspTenantCode : undefined,
+    annualTargetWan,
+    quarterTargetWan,
+    workPlanSummary: typeof r.workPlanSummary === 'string' ? r.workPlanSummary : undefined,
+    relationshipLevel:
+      (r.relationshipLevel as CustomerRecord['relationshipLevel']) ||
+      (y2026 > 0 ? '有合作' as CustomerRecord['relationshipLevel'] : '无教练无合作'),
+    lifecycleStatus,
+    followed: Boolean(r.followed),
+    revenueHistory: {
+      y2024,
+      y2025,
+      y2026,
+      yoyRate,
+    },
+    contacts,
+  };
+}
+
+export function directoryItemToCustomerRecord(item: CustomerDirectoryItem): RemoteCustomerRecord {
+  const emp = ORG_EMPLOYEES.find((e) => e.name === item.salesOwner);
+  return {
+    id: item.id,
+    code: item.code,
+    name: item.name,
+    shortName: item.shortName || deriveCompanyShortName(item.name),
+    tier: item.tier || '常规客户',
+    industry1: item.industry1 || '信息技术',
+    industry2: item.industry2 || item.industry1 || '企业服务',
+    salesOwner: item.salesOwner,
+    ownerId: item.ownerId,
+    salesDept: item.salesDept || emp?.dept || '销售一部（政企与制造）',
+    creditCode: item.creditCode && !item.creditCode.includes('*') ? item.creditCode : undefined,
+    canRequestTransfer: item.canRequestTransfer,
+    followStatus: item.followStatus || item.activityLabel,
+    projectOwner: '赵建国',
+    preSalesOwner: '李嘉豪',
+    afterSalesOwner: '何志伟',
+    operationOwner: '吴思琪',
+    coopCount: 0,
+    visitCount: 0,
+    deliveryCount: 0,
+    operationStatus: '经营中',
+    satisfaction: 4.8,
+    isListed: '是',
+    lastVisitAt: item.lastVisitAt || '—',
+    unfollowedDays: item.unfollowedDays,
+    profileCompleteness: 82,
+    projectCount: 0,
+    activeStatus: item.activeStatus,
+    isIronTriangle: item.isIronTriangle,
+    isMspClient: item.isMspClient,
+  };
+}
 
 function loadCreditCodeStore(): Record<string, string> {
   try {
@@ -308,7 +674,7 @@ export function normalizeCompanyName(name?: string): string {
 }
 
 /**
- * 客户全称 & 统一社会信用代码防撞单校验
+ * 客户全称 & 统一社会信用代码防撞单校验（自动合并远端目录缓存，防止 mock/remote 双源漏判）
  */
 export function findCustomerCollision(
   input: { name?: string; creditCode?: string; excludeId?: string },
@@ -317,8 +683,24 @@ export function findCustomerCollision(
   const normCredit = normalizeCreditCode(input.creditCode);
   const normName = normalizeCompanyName(input.name);
 
+  // 合并远端缓存 + 传入列表（remote 模式下远端真实记录优先）
+  const merged: CustomerRecord[] = [];
+  const seenNames = new Set<string>();
+  const addPool = (list: Iterable<CustomerRecord>) => {
+    for (const c of list) {
+      const key = normalizeCompanyName(c.name);
+      if (!key || seenNames.has(key)) continue;
+      seenNames.add(key);
+      merged.push(c);
+    }
+  };
+  if (isRemoteApiMode() && remoteCustomerCache.size > 0) {
+    addPool(remoteCustomerCache.values());
+  }
+  addPool(existingCustomers);
+
   if (normCredit.length >= 15) {
-    for (const c of existingCustomers) {
+    for (const c of merged) {
       if (input.excludeId && c.id === input.excludeId) continue;
       const existingCredit = getCustomerCreditCode(c);
       if (existingCredit === normCredit) {
@@ -328,7 +710,7 @@ export function findCustomerCollision(
   }
 
   if (normName.length >= 4) {
-    for (const c of existingCustomers) {
+    for (const c of merged) {
       if (input.excludeId && c.id === input.excludeId) continue;
       if (normalizeCompanyName(c.name) === normName) {
         return { matchedBy: 'name', customer: c, creditCode: getCustomerCreditCode(c) };
@@ -337,6 +719,45 @@ export function findCustomerCollision(
   }
 
   return null;
+}
+
+/**
+ * 实时远程撞单查重：通过 GET /api/v1/customers/directory?keyword=... / creditCode=... 校验真实库记录
+ */
+export async function checkCustomerDuplicate(
+  input: { name?: string; creditCode?: string; excludeId?: string },
+  options?: {
+    fallbackCustomers?: CustomerRecord[];
+    signal?: AbortSignal;
+  }
+): Promise<CustomerApiResult<CustomerCollisionResult | null>> {
+  const trimmedName = (input.name || '').trim();
+  const normCredit = normalizeCreditCode(input.creditCode);
+  const localHit = findCustomerCollision(input, options?.fallbackCustomers ?? INITIAL_CUSTOMERS);
+
+  if (!isRemoteApiMode() || (!trimmedName && normCredit.length < 10)) {
+    return { data: localHit, source: isRemoteApiMode() ? 'remote' : 'mock' };
+  }
+
+  try {
+    const res = await searchCustomerDirectory(
+      {
+        keyword: trimmedName || undefined,
+        creditCode: normCredit.length >= 10 ? normCredit : undefined,
+      },
+      {
+        fallbackCustomers: options?.fallbackCustomers,
+        signal: options?.signal,
+      }
+    );
+    const remoteRecords = res.data.items.map(directoryItemToCustomerRecord);
+    cacheRemoteCustomers(remoteRecords);
+    const hit = findCustomerCollision(input, remoteRecords);
+    return { data: hit, source: res.source };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    return { data: localHit, source: 'fallback', fallbackReason: getErrMessage(err) };
+  }
 }
 
 /**
@@ -417,15 +838,152 @@ function projectDirectoryItem(
     industry2: canViewDetail ? c.industry2 : undefined,
     tier: canViewDetail ? c.tier : undefined,
     salesOwner: c.salesOwner,
-    salesDept: emp?.dept || '销售一部',
+    salesDept: (c as RemoteCustomerRecord).salesDept || emp?.dept || '销售一部',
     ownerManager: emp?.manager && emp.manager !== '-' ? emp.manager : '陈志远',
     ownerResigned,
     activeStatus: c.activeStatus || (unfollowedDays >= 30 ? '低活跃' : '正常'),
+    followStatus: (c as RemoteCustomerRecord).followStatus || c.activeStatus,
     activityLabel,
     lastVisitAt: canViewDetail ? c.lastVisitAt : undefined,
     unfollowedDays,
     isIronTriangle: canViewDetail ? c.isIronTriangle : undefined,
     isMspClient: canViewDetail ? c.isMspClient : undefined,
+    canViewDetail,
+    masked: !canViewDetail,
+  };
+}
+
+function normalizeRemoteDirectoryItem(
+  raw: unknown,
+  canViewFn: (c: CustomerRecord) => boolean
+): CustomerDirectoryItem {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const id = String(r.id || '');
+  const name = String(r.name || '未命名客户').trim();
+  const code =
+    typeof r.code === 'string' && r.code.trim()
+      ? r.code.trim()
+      : id.startsWith('crm:')
+      ? `KH-2026-${id.slice(4)}`
+      : id.toUpperCase();
+  const ownerId = typeof r.ownerId === 'string' ? r.ownerId.trim() : '';
+  const salesOwner =
+    (typeof r.ownerName === 'string' && r.ownerName.trim()) ||
+    (typeof r.salesOwner === 'string' && r.salesOwner.trim()) ||
+    resolveUserDisplayName(ownerId, '未分配');
+  const emp = ORG_EMPLOYEES.find((e) => e.name === salesOwner);
+  const salesDept =
+    (typeof r.deptName === 'string' && r.deptName.trim()) ||
+    (typeof r.salesDept === 'string' && r.salesDept.trim()) ||
+    emp?.dept ||
+    '销售一部（政企与制造）';
+  const ownerManager =
+    (typeof r.ownerManager === 'string' && r.ownerManager.trim()) ||
+    (emp?.manager && emp.manager !== '-' ? emp.manager : '陈志远');
+  const ownerResigned =
+    typeof r.ownerResigned === 'boolean'
+      ? r.ownerResigned
+      : emp?.status === '已离职' || !salesOwner || salesOwner === '未分配';
+
+  const followStatus =
+    typeof r.followStatus === 'string' && r.followStatus.trim()
+      ? r.followStatus.trim()
+      : typeof r.activeStatus === 'string' && r.activeStatus.trim()
+      ? r.activeStatus.trim()
+      : '正常';
+  const lastVisitDate = toDateOnlyStr(r.lastVisitAt ?? r.lastFollowAt);
+  const computedDays = lastVisitDate ? computeDaysSinceDate(lastVisitDate) : null;
+  const explicitUnfollowed = parseFiniteOptional(r.unfollowedDays);
+  const unfollowedDays =
+    explicitUnfollowed !== null
+      ? Math.max(0, Math.round(explicitUnfollowed))
+      : computedDays !== null
+      ? computedDays
+      : followStatus === '高活跃'
+      ? 2
+      : followStatus === '正常'
+      ? 8
+      : followStatus === '低活跃'
+      ? 35
+      : followStatus === '待跟进'
+      ? 32
+      : 0;
+
+  const activeStatus: '高活跃' | '正常' | '低活跃' =
+    followStatus === '高活跃'
+      ? '高活跃'
+      : followStatus === '低活跃' || followStatus === '待跟进' || unfollowedDays >= 30
+      ? '低活跃'
+      : '正常';
+
+  const tier = normalizeCustomerTier(r.tier);
+  const industry1 =
+    (typeof r.industry1 === 'string' && r.industry1.trim()) ||
+    (typeof r.industry === 'string' && r.industry.trim()) ||
+    '信息技术';
+
+  const probeRecord = {
+    id,
+    code,
+    name,
+    tier,
+    industry1,
+    industry2: industry1,
+    salesOwner,
+    projectOwner: '',
+    preSalesOwner: '',
+    afterSalesOwner: '',
+    operationOwner: '',
+    coopCount: 0,
+    visitCount: 0,
+    deliveryCount: 0,
+    operationStatus: '经营中' as const,
+    satisfaction: 5,
+    isListed: '是' as const,
+    lastVisitAt: lastVisitDate || '',
+    projectCount: 0,
+  };
+  const canViewDetail =
+    typeof r.canViewDetail === 'boolean' ? r.canViewDetail : canViewFn(probeRecord);
+
+  const rawCredit = typeof r.creditCode === 'string' ? normalizeCreditCode(r.creditCode) : '';
+  if (rawCredit) {
+    registerCustomerCreditCode(id, rawCredit);
+    registerCustomerCreditCode(name, rawCredit);
+  }
+  const resolvedCredit = rawCredit || getCustomerCreditCode({ id, code, name });
+  const activityLabel = ownerResigned
+    ? '待交接'
+    : followStatus === '待跟进'
+    ? '待跟进'
+    : unfollowedDays >= 30
+    ? `沉默 ${unfollowedDays} 天`
+    : followStatus;
+
+  return {
+    id,
+    code,
+    name,
+    shortName:
+      (typeof r.shortName === 'string' && r.shortName.trim()) || deriveCompanyShortName(name),
+    creditCode: canViewDetail ? resolvedCredit : maskCreditCode(resolvedCredit, false),
+    industry1,
+    industry2: typeof r.industry2 === 'string' ? r.industry2 : industry1,
+    tier,
+    ownerId: ownerId || undefined,
+    salesOwner,
+    salesDept,
+    ownerManager,
+    ownerResigned,
+    activeStatus,
+    followStatus,
+    activityLabel,
+    lastVisitAt: lastVisitDate || undefined,
+    unfollowedDays,
+    isIronTriangle: typeof r.isIronTriangle === 'boolean' ? r.isIronTriangle : undefined,
+    isMspClient: typeof r.isMspClient === 'boolean' ? r.isMspClient : undefined,
+    canRequestTransfer:
+      typeof r.canRequestTransfer === 'boolean' ? r.canRequestTransfer : undefined,
     canViewDetail,
     masked: !canViewDetail,
   };
@@ -506,17 +1064,26 @@ export async function searchCustomerDirectory(
       page: params.page,
       pageSize: params.pageSize,
     });
-    const res = await request<CustomerDirectoryResult | CustomerDirectoryItem[]>(
+    const res = await request<unknown>(
       `${CUSTOMER_API_ENDPOINTS.directory}${qs}`,
       { method: 'GET', signal: options?.signal }
     );
     const raw = res.data;
-    const normalized: CustomerDirectoryResult = Array.isArray(raw)
-      ? { items: raw, total: raw.length }
-      : {
-          items: Array.isArray(raw?.items) ? raw.items : [],
-          total: safeNumber(raw?.total, Array.isArray(raw?.items) ? raw.items.length : 0),
-        };
+    const rawList: unknown[] = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)
+      ? (raw as { items: unknown[] }).items
+      : [];
+    const items = rawList.map((entry) => normalizeRemoteDirectoryItem(entry, canViewFn));
+    cacheRemoteCustomers(items.map(directoryItemToCustomerRecord));
+    const totalVal =
+      !Array.isArray(raw) && raw && typeof raw === 'object'
+        ? safeNumber((raw as { total?: unknown }).total, items.length)
+        : items.length;
+    const normalized: CustomerDirectoryResult = {
+      items,
+      total: totalVal,
+    };
     return { data: normalized, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
@@ -536,16 +1103,17 @@ export async function listScopedCustomers(
   }
 ): Promise<CustomerApiResult<ScopedCustomerListResult>> {
   const base = options?.fallbackCustomers ?? INITIAL_CUSTOMERS;
-  const period: CustomerOpPeriod = params.period ?? 'year';
+  const period: CustomerOpPeriod | 'all' = params.period ?? 'all';
 
   const buildLocal = (): ScopedCustomerListResult => {
     const kw = (params.keyword || '').trim().toLowerCase();
     const empDept = new Map<string, string>();
     ORG_EMPLOYEES.forEach((e) => empDept.set(e.name, e.dept));
 
-    const items = base.filter((c) => {
+    const items: RemoteCustomerRecord[] = base.filter((c) => {
       if (params.dept && params.dept !== '全公司' && params.dept !== '全部部门') {
-        if (empDept.get(c.salesOwner) !== params.dept) return false;
+        const dept = (c as RemoteCustomerRecord).salesDept || empDept.get(c.salesOwner);
+        if (dept !== params.dept) return false;
       }
       if (
         params.owner &&
@@ -581,24 +1149,35 @@ export async function listScopedCustomers(
       dept: params.dept,
       owner: params.owner,
       tier: params.tier,
-      period,
+      period: params.period && params.period !== 'all' ? params.period : undefined,
       keyword: params.keyword?.trim(),
       page: params.page,
       pageSize: params.pageSize,
     });
-    const res = await request<ScopedCustomerListResult | CustomerRecord[]>(
+    const res = await request<unknown>(
       `${CUSTOMER_API_ENDPOINTS.list}${qs}`,
       { method: 'GET', signal: options?.signal }
     );
     const raw = res.data;
-    const normalized: ScopedCustomerListResult = Array.isArray(raw)
-      ? { items: raw, total: raw.length, period }
-      : {
-          items: Array.isArray(raw?.items) ? raw.items : [],
-          total: safeNumber(raw?.total, Array.isArray(raw?.items) ? raw.items.length : 0),
-          period: raw?.period || period,
-        };
-    return { data: normalized, source: 'remote' };
+    const rawList: unknown[] = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)
+      ? (raw as { items: unknown[] }).items
+      : [];
+    const items = rawList.map((entry) => normalizeRemoteCustomer(entry));
+    cacheRemoteCustomers(items);
+    const totalVal =
+      !Array.isArray(raw) && raw && typeof raw === 'object'
+        ? safeNumber((raw as { total?: unknown }).total, items.length)
+        : items.length;
+    const rawPeriod =
+      !Array.isArray(raw) && raw && typeof raw === 'object'
+        ? ((raw as { period?: CustomerOpPeriod | 'all' }).period || period)
+        : period;
+    return {
+      data: { items, total: totalVal, period: rawPeriod },
+      source: 'remote',
+    };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: buildLocal(), source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -617,7 +1196,10 @@ export async function getCustomer360(
   }
 ): Promise<CustomerApiResult<Customer360Payload>> {
   const localCustomer =
-    options?.fallback?.customer ?? INITIAL_CUSTOMERS.find((c) => c.id === id) ?? null;
+    options?.fallback?.customer ??
+    remoteCustomerCache.get(id) ??
+    INITIAL_CUSTOMERS.find((c) => c.id === id) ??
+    null;
   const fallbackData: Customer360Payload = options?.fallback ?? {
     customer: localCustomer,
     creditCode: localCustomer ? getCustomerCreditCode(localCustomer) : undefined,
@@ -628,15 +1210,52 @@ export async function getCustomer360(
   }
 
   try {
-    const res = await request<Customer360Payload>(CUSTOMER_API_ENDPOINTS.detail360(id), {
+    const res = await request<Record<string, unknown>>(CUSTOMER_API_ENDPOINTS.detail360(id), {
       method: 'GET',
       signal: options?.signal,
     });
-    const remote = res.data;
-    if (remote?.customer && remote.creditCode) {
-      registerCustomerCreditCode(remote.customer.id, remote.creditCode);
+    const raw = res.data;
+    if (!raw || typeof raw !== 'object') {
+      return { data: fallbackData, source: 'remote' };
     }
-    return { data: remote || fallbackData, source: 'remote' };
+    const rawCustomer = (raw.customer ?? (raw.id ? raw : null)) as Record<string, unknown> | null;
+    const rawContacts = Array.isArray(raw.contacts) ? (raw.contacts as unknown[]) : undefined;
+    const adaptedCustomer = rawCustomer
+      ? normalizeRemoteCustomer(rawCustomer, rawContacts)
+      : fallbackData.customer;
+
+    if (adaptedCustomer) {
+      cacheRemoteCustomers([adaptedCustomer]);
+    }
+    const creditCode =
+      (typeof raw.creditCode === 'string' && normalizeCreditCode(raw.creditCode)) ||
+      adaptedCustomer?.creditCode ||
+      (adaptedCustomer ? getCustomerCreditCode(adaptedCustomer) : undefined);
+
+    if (adaptedCustomer && creditCode) {
+      registerCustomerCreditCode(adaptedCustomer.id, creditCode);
+    }
+
+    const rawTransfers = Array.isArray(raw.transfers)
+      ? (raw.transfers as Record<string, unknown>[]).map((t) => ({
+          fromOwnerId: String(t.fromOwnerId || ''),
+          fromOwnerName: resolveUserDisplayName(t.fromOwnerId, String(t.fromOwnerId || '')),
+          toOwnerId: String(t.toOwnerId || ''),
+          toOwnerName: resolveUserDisplayName(t.toOwnerId, String(t.toOwnerId || '')),
+          createdAt: toDateOnlyStr(t.createdAt) || String(t.createdAt || ''),
+        }))
+      : undefined;
+
+    return {
+      data: {
+        ...fallbackData,
+        ...(raw as Partial<Customer360Payload>),
+        customer: adaptedCustomer,
+        creditCode,
+        transfers: rawTransfers,
+      },
+      source: 'remote',
+    };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: fallbackData, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -673,22 +1292,28 @@ export async function createCustomer(
   }
 
   try {
-    const res = await request<CustomerRecord>(CUSTOMER_API_ENDPOINTS.list, {
+    const res = await request<Partial<CustomerRecord>>(CUSTOMER_API_ENDPOINTS.list, {
       method: 'POST',
       body: JSON.stringify({
         ...customerFields,
         code: generatedCode,
         creditCode: normalizeCreditCode(creditCode) || undefined,
         ...(customerFields.annualTargetWan !== undefined
-          ? { annualTarget: String(customerFields.annualTargetWan) }
+          ? { annualTarget: Math.round(Math.max(0, safeNumber(customerFields.annualTargetWan, 0)) * 10000) }
           : {}),
       }),
     });
-    const created = res.data || localRecord;
+    const created: CustomerRecord = {
+      ...localRecord,
+      ...(res.data || {}),
+      id: res.data?.id || localRecord.id,
+      code: res.data?.code || localRecord.code,
+    };
     if (creditCode) {
       registerCustomerCreditCode(created.id, creditCode);
       registerCustomerCreditCode(created.name, creditCode);
     }
+    cacheRemoteCustomers([created]);
     return { data: created, source: 'remote' };
   } catch (err) {
     return { data: localRecord, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -718,7 +1343,7 @@ export async function updateCustomer(
         ...patch,
         ...(creditCode ? { creditCode: normalizeCreditCode(creditCode) } : {}),
         ...(patch.annualTargetWan !== undefined
-          ? { annualTarget: String(patch.annualTargetWan) }
+          ? { annualTarget: Math.round(Math.max(0, safeNumber(patch.annualTargetWan, 0)) * 10000) }
           : {}),
       }),
     });
@@ -900,11 +1525,34 @@ export async function queryQixinBusinessInfo(
 
   try {
     const qs = buildQueryString({ keyword: keyword.trim() });
-    const res = await request<QixinBusinessInfo>(
+    // 同步通过全司目录查重接口预热缓存，确保撞单查重覆盖真实库记录
+    void searchCustomerDirectory(
+      { keyword: keyword.trim() },
+      { fallbackCustomers: options?.existingCustomers, signal: options?.signal }
+    ).catch(() => {});
+
+    const res = await request<Partial<QixinBusinessInfo> & { industry?: string; legalPerson?: string }>(
       `${CUSTOMER_API_ENDPOINTS.qixinLookup}${qs}`,
       { method: 'GET', signal: options?.signal }
     );
-    return { data: res.data || localInfo, source: 'remote' };
+    const remote = res.data;
+    if (!remote || !remote.name) {
+      return { data: localInfo, source: 'remote' };
+    }
+    const merged: QixinBusinessInfo = {
+      ...localInfo,
+      ...remote,
+      name: remote.name,
+      shortName: remote.shortName || deriveCompanyShortName(remote.name),
+      creditCode:
+        (remote.creditCode && normalizeCreditCode(remote.creditCode)) ||
+        getCustomerCreditCode({ id: `qixin-${normalizeCompanyName(remote.name)}`, name: remote.name }),
+      legalRepresentative:
+        remote.legalRepresentative || remote.legalPerson || localInfo.legalRepresentative,
+      industry1: remote.industry1 || remote.industry || localInfo.industry1,
+      industry2: remote.industry2 || remote.industry || localInfo.industry2,
+    };
+    return { data: merged, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: localInfo, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -940,11 +1588,26 @@ export async function upsertContactNode(
   }
 
   try {
-    const res = await request<CustomerContactItem>(CUSTOMER_API_ENDPOINTS.contacts(customerId), {
+    const res = await request<Record<string, unknown>>(CUSTOMER_API_ENDPOINTS.contacts(customerId), {
       method: 'POST',
       body: JSON.stringify(localNode),
     });
-    return { data: res.data || localNode, source: 'remote' };
+    const merged: CustomerContactItem = res.data
+      ? {
+          ...localNode,
+          ...normalizeRemoteContact(res.data),
+          dept:
+            typeof res.data.dept === 'string' && res.data.dept.trim()
+              ? res.data.dept.trim()
+              : localNode.dept,
+          status: res.data.status === '离职' ? '离职' : localNode.status,
+          email:
+            typeof res.data.email === 'string' && res.data.email.trim()
+              ? res.data.email.trim()
+              : localNode.email,
+        }
+      : localNode;
+    return { data: merged, source: 'remote' };
   } catch (err) {
     return { data: localNode, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1111,6 +1774,7 @@ export async function promoteToIronTriangle(
 
 export const customerApi = {
   searchCustomerDirectory,
+  checkCustomerDuplicate,
   listScopedCustomers,
   getCustomer360,
   createCustomer,

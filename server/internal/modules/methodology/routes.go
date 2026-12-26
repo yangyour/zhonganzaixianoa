@@ -8,7 +8,7 @@ import (
 
 func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	s := service{deps}
-	sales := r.Group("/sales", func(c *gin.Context) {
+	requireAuth := func(c *gin.Context) {
 		if u := shared.CurrentUser(c); u == nil || u.ID == "" {
 			response.Unauthorized(c, "请先登录")
 			c.Abort()
@@ -16,7 +16,8 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 			response.Forbidden(c, "权限服务不可用")
 			c.Abort()
 		}
-	})
+	}
+	sales := r.Group("/sales", requireAuth)
 	feature := func(key string) gin.HandlerFunc {
 		return func(c *gin.Context) {
 			if !deps.Features.IsEnabled(c.Request.Context(), key) {
@@ -46,9 +47,15 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	p.POST("/stage-switch", s.withProject(s.stageSwitch))
 	p.POST("/sync-daily-report", feature("synergy.dailyReport"), s.withProject(s.syncReport))
 	p.POST("/closing-summary", s.withProject(s.closeProject))
-	prices := sales.Group("/price-approvals", feature("sales.priceApproval"))
-	prices.GET("", s.listApprovals)
-	prices.POST("", projectAction("update"), s.postApproval)
-	prices.GET("/latest-by-project/:projectId", s.latestApproval)
-	prices.GET("/project/:projectId/latest", s.latestApproval)
+	registerPriceRoutes := func(group *gin.RouterGroup) {
+		group.GET("", s.listApprovals)
+		group.POST("", projectAction("update"), s.postApproval)
+		group.POST("/calculate", s.calculatePreview)
+		group.GET("/latest-by-project/:projectId", s.latestApproval)
+		group.GET("/project/:projectId/latest", s.latestApproval)
+		group.GET("/:id", s.getApproval)
+		group.POST("/:id/action", s.actApproval)
+	}
+	registerPriceRoutes(sales.Group("/price-approvals", feature("sales.priceApproval")))
+	registerPriceRoutes(r.Group("/pricing/approvals", requireAuth, feature("sales.priceApproval")))
 }

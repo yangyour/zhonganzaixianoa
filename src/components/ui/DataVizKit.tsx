@@ -125,6 +125,8 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
   const total = segments.reduce((s, seg) => s + Math.max(0, seg.value), 0);
   const nonZero = segments.filter((s) => s.value > 0);
   const hoveredSeg = hovered ? segments.find((s) => s.label === hovered) : null;
+  const hasPercentValue = (seg: CategorySegment) =>
+    unit.trim() === '%' || (typeof seg.displayValue === 'string' && seg.displayValue.includes('%'));
 
   return (
     <div className={`relative ${className}`}>
@@ -164,9 +166,11 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
             <span className="font-bold tabular-nums text-slate-900">
               {hoveredSeg.displayValue ?? `${hoveredSeg.value}${unit}`}
             </span>
-            <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
-              {total > 0 ? ((hoveredSeg.value / total) * 100).toFixed(1) : '0.0'}%
-            </span>
+            {!hasPercentValue(hoveredSeg) && (
+              <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8]">
+                {total > 0 ? ((hoveredSeg.value / total) * 100).toFixed(1) : '0.0'}%
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -177,6 +181,7 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
             const pct = total > 0 ? ((seg.value / total) * 100).toFixed(1) : '0.0';
             const active = hovered === seg.label;
             const dimmed = hovered !== null && hovered !== seg.label;
+            const hidePct = hasPercentValue(seg);
             return (
               <span
                 key={seg.label}
@@ -194,7 +199,7 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
                 <span className="font-semibold tabular-nums text-slate-900">
                   {seg.displayValue ?? `${seg.value}${unit}`}
                 </span>
-                <span className="tabular-nums text-slate-400">{pct}%</span>
+                {!hidePct && <span className="tabular-nums text-slate-400">{pct}%</span>}
               </span>
             );
           })}
@@ -441,16 +446,25 @@ export const PipelineFunnel: React.FC<PipelineFunnelProps> = ({
   className = '',
 }) => {
   const [hovered, setHovered] = useState<string | null>(null);
-  const maxAmt = Math.max(...stages.map((s) => s.amountWan), 1);
+  const maxAmt = Math.max(...stages.map((s) => Math.max(0, s.amountWan)), 0);
+  const maxCount = Math.max(...stages.map((s) => Math.max(0, s.count)), 0);
 
   return (
     <div className={`space-y-2 ${className}`}>
       {stages.map((s, idx) => {
         const [from, to] = FUNNEL_GRADIENTS[idx % FUNNEL_GRADIENTS.length];
-        // 融合单调漏斗梯形感与真实金额比例，视觉层次极具秩序感
-        const stepBaseline = 100 - idx * 7.5;
-        const amtFactor = 0.65 + 0.35 * (s.amountWan / maxAmt);
-        const barPct = Math.max(26, Math.min(100, stepBaseline * amtFactor));
+        const safeAmt = Math.max(0, Number.isFinite(s.amountWan) ? s.amountWan : 0);
+        const safeCount = Math.max(0, Number.isFinite(s.count) ? s.count : 0);
+        const isEmpty = safeAmt <= 0 && safeCount <= 0;
+        const barPct = isEmpty
+          ? 0
+          : safeAmt > 0 && maxAmt > 0
+          ? Math.min(100, Math.max(12, (safeAmt / maxAmt) * 100))
+          : maxCount > 0
+          ? Math.min(100, Math.max(12, (safeCount / maxCount) * 100))
+          : 0;
+        const amtText =
+          safeAmt > 0 && safeAmt < 10 ? safeAmt.toFixed(1) : safeAmt.toFixed(0);
         const isActive = activeStage === s.stage;
         const isDimmed =
           (hovered !== null && hovered !== s.stage) ||
@@ -473,38 +487,59 @@ export const PipelineFunnel: React.FC<PipelineFunnelProps> = ({
             <div className="flex w-[86px] shrink-0 items-center gap-1.5">
               <span
                 className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold text-white shadow-sm"
-                style={{ background: `linear-gradient(135deg, ${from}, ${to})` }}
+                style={{
+                  background: isEmpty
+                    ? '#CBD5E1'
+                    : `linear-gradient(135deg, ${from}, ${to})`,
+                }}
               >
                 {idx + 1}
               </span>
-              <span className="truncate text-xs font-semibold text-slate-800 group-hover:text-[#1D46B8]">
+              <span
+                className={`truncate text-xs font-semibold ${
+                  isEmpty
+                    ? 'text-slate-400 group-hover:text-slate-600'
+                    : 'text-slate-800 group-hover:text-[#1D46B8]'
+                }`}
+              >
                 {s.stage}
               </span>
             </div>
 
-            {/* 渐进转化条（外轨 + 发光渐变主条 + 居中项目数） */}
+            {/* 渐进转化条（0 值仅保留空轨道，非零按真实金额比例严格绘制） */}
             <div className="relative h-7 min-w-0 flex-1 overflow-hidden rounded-lg bg-[#F1F5F9]">
-              <motion.div
-                initial={{ width: 0 }}
-                animate={{ width: `${barPct}%` }}
-                transition={{ duration: 0.52, delay: idx * 0.045, ease: [0.22, 1, 0.36, 1] }}
-                className="flex h-full items-center justify-between rounded-lg px-2.5 text-[11px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
-                style={{ background: `linear-gradient(90deg, ${from} 0%, ${to} 100%)` }}
-              >
-                <span className="whitespace-nowrap tabular-nums">{s.count} 个</span>
-                {barPct >= 44 && (
-                  <span className="whitespace-nowrap text-[10.5px] font-medium tabular-nums text-white/90">
-                    ¥{s.amountWan.toFixed(0)}万
-                  </span>
-                )}
-              </motion.div>
-              {barPct < 44 && (
-                <span
-                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-[11px] font-semibold tabular-nums text-slate-700"
-                  style={{ left: `calc(${barPct}% + 8px)` }}
-                >
-                  ¥{s.amountWan.toFixed(0)}万
-                </span>
+              {isEmpty ? (
+                <div className="flex h-full items-center justify-between px-2.5 text-[11px] tabular-nums text-slate-400">
+                  <span>0 个</span>
+                  <span className="text-[10.5px]">¥0万</span>
+                </div>
+              ) : (
+                <>
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${barPct}%` }}
+                    transition={{ duration: 0.52, delay: idx * 0.045, ease: [0.22, 1, 0.36, 1] }}
+                    className="flex h-full items-center justify-between rounded-lg px-2.5 text-[11px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
+                    style={{ background: `linear-gradient(90deg, ${from} 0%, ${to} 100%)` }}
+                  >
+                    {barPct >= 22 && (
+                      <span className="whitespace-nowrap tabular-nums">{safeCount} 个</span>
+                    )}
+                    {barPct >= 44 && (
+                      <span className="whitespace-nowrap text-[10.5px] font-medium tabular-nums text-white/90">
+                        ¥{amtText}万
+                      </span>
+                    )}
+                  </motion.div>
+                  {barPct < 44 && (
+                    <span
+                      className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-[11px] font-semibold tabular-nums text-slate-700"
+                      style={{ left: `calc(${barPct}% + 8px)` }}
+                    >
+                      {barPct < 22 ? `${safeCount} 个 · ¥${amtText}万` : `¥${amtText}万`}
+                    </span>
+                  )}
+                </>
               )}
             </div>
 

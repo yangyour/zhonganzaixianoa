@@ -45,6 +45,30 @@ func (v *money) Scan(src any) error {
 	return err
 }
 
+func formatDateOnly(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.In(beijing).Format(time.DateOnly)
+}
+
+func formatDateTime(t *time.Time) string {
+	if t == nil || t.IsZero() {
+		return ""
+	}
+	return t.In(beijing).Format("2006-01-02 15:04")
+}
+
+func defaultPurchaseOwner(names ...string) string {
+	for _, name := range names {
+		trimmed := strings.TrimSpace(name)
+		if trimmed != "" && trimmed != "未知" && trimmed != "未分配" {
+			return trimmed
+		}
+	}
+	return "王海燕"
+}
+
 type contract struct {
 	ID                 string          `json:"id"`
 	ContractNo         string          `json:"code"`
@@ -65,15 +89,15 @@ type contract struct {
 	FulfillmentNode    string          `json:"contractStageNode"`
 	ProgressPct        int             `json:"progress"`
 	Sealed             bool            `json:"sealed"`
-	SealedAt           *time.Time      `json:"sealedAt"`
+	SealedAt           *time.Time      `json:"-"`
 	SealedBy           string          `json:"sealedBy"`
 	SignerName         string          `json:"signerName"`
 	SealedPDFKey       string          `json:"sealedPdfKey"`
-	DeliveredAt        *time.Time      `json:"deliveredAt"`
+	DeliveredAt        *time.Time      `json:"-"`
 	ERPSynced          bool            `json:"erpSynced"`
 	FinanceSynced      bool            `json:"financeSynced"`
 	Status             string          `json:"status"`
-	CreatedAt          time.Time       `json:"date"`
+	CreatedAt          time.Time       `json:"-"`
 	LastReminder       json.RawMessage `json:"lastReminder,omitempty" gorm:"type:jsonb"`
 	Attachments        json.RawMessage `json:"attachments" gorm:"type:jsonb"`
 	AddressRecords     json.RawMessage `json:"addressRecords" gorm:"type:jsonb"`
@@ -85,20 +109,114 @@ type contract struct {
 	PendingOutbound    int             `json:"-"`
 }
 
+func (s contract) MarshalJSON() ([]byte, error) {
+	type alias contract
+	a := alias(s)
+	if len(a.DueDate) >= 10 {
+		a.DueDate = a.DueDate[:10]
+	}
+	var sealedAt, deliveredAt *string
+	if v := formatDateTime(s.SealedAt); v != "" {
+		sealedAt = &v
+	}
+	if s.DeliveredAt != nil && !s.DeliveredAt.IsZero() {
+		v := formatDateOnly(*s.DeliveredAt)
+		deliveredAt = &v
+	}
+	return json.Marshal(struct {
+		alias
+		Date        string  `json:"date"`
+		SealedAt    *string `json:"sealedAt"`
+		DeliveredAt *string `json:"deliveredAt"`
+	}{
+		alias:       a,
+		Date:        formatDateOnly(s.CreatedAt),
+		SealedAt:    sealedAt,
+		DeliveredAt: deliveredAt,
+	})
+}
+
 type purchase struct {
 	ID                 string    `json:"id"`
 	OrderNo            string    `json:"code"`
 	ContractID         string    `json:"contractId"`
-	LinkedContractCode string    `json:"linkedContractCode"`
+	LinkedContractCode string    `json:"linkedContractCode" gorm:"->;column:linked_contract_code"`
 	Title              string    `json:"title"`
 	SupplierName       string    `json:"customer"`
+	OwnerName          string    `json:"-" gorm:"->;column:owner_name"`
 	Brand              string    `json:"brand"`
 	TotalAmount        money     `json:"-"`
 	PaidAmount         money     `json:"-"`
 	Amount             any       `json:"amount" gorm:"-"`
 	Paid               any       `json:"paidAmount" gorm:"-"`
 	Status             string    `json:"status"`
-	CreatedAt          time.Time `json:"date"`
+	InboundBatches     int       `json:"inboundBatches" gorm:"->;column:inbound_batches"`
+	InboundSnCount     int       `json:"inboundSnCount" gorm:"->;column:inbound_sn_count"`
+	OutboundBatches    int       `json:"outboundBatches" gorm:"->;column:outbound_batches"`
+	InboundStatus      string    `json:"inboundStatus" gorm:"-"`
+	InboundProgress    int       `json:"inboundProgress" gorm:"-"`
+	Progress           int       `json:"progress" gorm:"-"`
+	CreatedAt          time.Time `json:"-"`
+}
+
+func (p *purchase) enrich(fallbackOwners ...string) {
+	candidates := make([]string, 0, 1+len(fallbackOwners))
+	candidates = append(candidates, p.OwnerName)
+	candidates = append(candidates, fallbackOwners...)
+	p.OwnerName = defaultPurchaseOwner(candidates...)
+
+	switch strings.TrimSpace(p.Status) {
+	case "草稿":
+		p.InboundStatus, p.InboundProgress, p.Progress = "待到货", 0, 10
+	case "待审批", "审批中":
+		p.InboundStatus, p.InboundProgress, p.Progress = "待到货", 0, 20
+	case "待入库":
+		if p.InboundBatches > 0 {
+			p.InboundStatus, p.InboundProgress, p.Progress = "部分入库", 55, 55
+		} else {
+			p.InboundStatus, p.InboundProgress, p.Progress = "待到货", 0, 45
+		}
+	case "部分入库":
+		p.InboundStatus, p.InboundProgress, p.Progress = "部分入库", 60, 60
+	case "已入库", "待出库":
+		p.InboundStatus, p.InboundProgress, p.Progress = "已入库", 100, 75
+	case "已出库":
+		p.InboundStatus, p.InboundProgress = "已入库", 100
+		if p.TotalAmount > 0 && p.PaidAmount >= p.TotalAmount {
+			p.Progress = 100
+		} else {
+			p.Progress = 90
+		}
+	case "已完成":
+		p.InboundStatus, p.InboundProgress, p.Progress = "已入库", 100, 100
+	default:
+		if p.OutboundBatches > 0 {
+			p.InboundStatus, p.InboundProgress, p.Progress = "已入库", 100, 85
+		} else if p.InboundBatches > 0 {
+			p.InboundStatus, p.InboundProgress, p.Progress = "已入库", 100, 70
+		} else {
+			p.InboundStatus, p.InboundProgress, p.Progress = "待到货", 0, 40
+		}
+	}
+}
+
+func (p purchase) MarshalJSON() ([]byte, error) {
+	if p.InboundStatus == "" || strings.TrimSpace(p.OwnerName) == "" {
+		p.enrich()
+	}
+	type alias purchase
+	owner := defaultPurchaseOwner(p.OwnerName)
+	return json.Marshal(struct {
+		alias
+		Owner     string `json:"owner"`
+		OwnerName string `json:"ownerName"`
+		Date      string `json:"date"`
+	}{
+		alias:     alias(p),
+		Owner:     owner,
+		OwnerName: owner,
+		Date:      formatDateOnly(p.CreatedAt),
+	})
 }
 
 type item struct {

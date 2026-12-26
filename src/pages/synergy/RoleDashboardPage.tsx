@@ -48,10 +48,139 @@ import {
   safeRate,
   synergyApi,
   type RoleBoardType,
+  type RoleDashboardPayload,
+  type RoleRemoteCustomerItem,
+  type RoleRemoteProjectItem,
 } from '@/services/api/synergy.api';
 import type { CustomerRecord, ProjectRecord } from '@/types/oa';
 
 export type { RoleBoardType };
+
+function toProjectRecord(item: RoleRemoteProjectItem): ProjectRecord {
+  const stage = (item.stage || '需求挖掘') as ProjectRecord['stage'];
+  const winStatus = (
+    item.winStatus === '必签' || item.winStatus === '可控' ? item.winStatus : '参与'
+  ) as ProjectRecord['winStatus'];
+  const projectStatus = (
+    item.projectStatus === '签约' || item.projectStatus === '丢单'
+      ? item.projectStatus
+      : '跟单中'
+  ) as ProjectRecord['projectStatus'];
+  const rawRisk = item.riskType || '无风险';
+  const riskType: ProjectRecord['riskType'] =
+    rawRisk === '无风险' ||
+    rawRisk === '客情风险' ||
+    rawRisk === '商务风险' ||
+    rawRisk === '技术风险' ||
+    rawRisk === '时间风险'
+      ? rawRisk
+      : rawRisk.includes('技术')
+      ? '技术风险'
+      : rawRisk.includes('时间')
+      ? '时间风险'
+      : rawRisk.includes('资金') || rawRisk.includes('竞争') || rawRisk.includes('商务')
+      ? '商务风险'
+      : rawRisk.includes('流程') || rawRisk.includes('客情')
+      ? '客情风险'
+      : '无风险';
+  const expectedAmount = Number(item.expectedAmount || 0);
+  return {
+    id: item.id,
+    code: item.code || item.projectNo || item.id,
+    name: item.name,
+    customerName: item.customerName || '—',
+    customerShortName: item.customerName || '—',
+    winStatus,
+    projectStatus,
+    riskType,
+    projectType: '自产',
+    followMode: '主导项目',
+    driver: '',
+    expectedSignDate: (item.expectedSignDate || '').slice(0, 10) || '—',
+    expectedAmount,
+    salesOwner: item.salesOwner || '—',
+    preSalesOwner: item.preSalesOwner || '—',
+    afterSalesOwner: '—',
+    stage,
+    source: '存量挖掘',
+    loanStatus: '无借测',
+    followCount: 1,
+    lastFollowAt: '',
+    brand: item.brand || '华为',
+    stagnantDays: Number(item.stagnantDays ?? item.stageStayDays ?? 0),
+    stageStayDays: Number(item.stageStayDays ?? item.stagnantDays ?? 0),
+    strategyPlan: item.strategyPlan || '',
+    isKeyProject: Boolean(item.isKeyProject),
+    operationMode: item.operationMode === 'ironTriangle' ? 'ironTriangle' : 'standard',
+    stageSwitchOpen: projectStatus === '跟单中',
+    techApproved: Boolean(item.techApproved),
+    hasProposalFile: Boolean(item.hasProposalFile),
+    proposalFileName: item.proposalFileName,
+  };
+}
+
+function toCustomerRecord(item: RoleRemoteCustomerItem): CustomerRecord {
+  const tier = (
+    item.tier === '明星客户' ||
+    item.tier === '金牛客户' ||
+    item.tier === '潜力客户'
+      ? item.tier
+      : '常规客户'
+  ) as CustomerRecord['tier'];
+  return {
+    id: item.id,
+    code: item.code || item.id,
+    name: item.name,
+    shortName: item.name,
+    tier,
+    industry1: item.industry1 || item.industry || '政企行业',
+    industry2: '',
+    industryPosition: '挑战者',
+    customerAgeType: '老客户',
+    purchasePreference: ['技术决策型'],
+    relationshipLevel: '有教练有合作',
+    paymentHabit: '准时兑付',
+    lifecycleStatus: '成熟',
+    salesOwner: item.salesOwner || '—',
+    projectOwner: item.afterSalesOwner || '—',
+    preSalesOwner: item.preSalesOwner || '—',
+    afterSalesOwner: item.afterSalesOwner || '—',
+    operationOwner: '—',
+    coopCount: 1,
+    visitCount: 1,
+    deliveryCount: 1,
+    operationStatus: '经营中',
+    satisfaction: Number(item.satisfaction ?? 4.7),
+    isListed: '否',
+    lastVisitAt: item.lastVisitAt || '—',
+    unfollowedDays: 0,
+    profileCompleteness: 80,
+    projectCount: 1,
+    source: '存量挖掘',
+    scale: '500-1000人',
+    address: '',
+    activeStatus: '正常',
+    totalAmount: 0,
+    isMspClient: Boolean(item.isMspClient),
+    mspTenantCode: item.mspTenantCode || '',
+    contacts: [],
+  };
+}
+
+const SALES_DONUT_COLORS: Record<string, string> = {
+  已完成: OA_CHART_COLORS.emerald,
+  待收款核销: OA_CHART_COLORS.cobalt,
+  待核销收款: OA_CHART_COLORS.cobalt,
+  待开票归档: '#0E7490',
+  待出库交付: OA_CHART_COLORS.amber,
+  待采购处理: '#64748B',
+  待审批启动: '#94A3B8',
+};
+
+const PURCHASE_DONUT_COLORS: Record<string, string> = {
+  已完成: OA_CHART_COLORS.emerald,
+  执行中: OA_CHART_COLORS.cobalt,
+};
 
 interface RoleDashboardPageProps {
   role: RoleBoardType;
@@ -77,23 +206,44 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
   const [showOverduePop, setShowOverduePop] = useState(false);
   const [inspectProject, setInspectProject] = useState<ProjectRecord | null>(null);
   const [inspectCustomer, setInspectCustomer] = useState<CustomerRecord | null>(null);
+  const [remoteDashboard, setRemoteDashboard] = useState<RoleDashboardPayload | null>(null);
+  const [remoteOwnerCache, setRemoteOwnerCache] = useState<string[]>([]);
 
-  // 角色看板切换时重置成员筛选与浮层，杜绝跨角色残留筛选与 ECharts 竞态
+  // 角色看板切换时重置成员筛选、远程缓存与浮层，杜绝跨角色残留筛选与 ECharts 竞态
   useEffect(() => {
     setOwnerFilter('全部可见');
     setShowOverduePop(false);
     setInspectProject(null);
     setInspectCustomer(null);
+    setRemoteDashboard(null);
+    setRemoteOwnerCache([]);
   }, [role]);
 
-  // remote 模式下同步拉取岗位看板指标，快速切换自动中止旧请求
+  // remote 模式下同步拉取岗位看板聚合数据，快速切换自动中止旧请求
   useEffect(() => {
     const controller = new AbortController();
-    void synergyApi
+    let active = true;
+    synergyApi
       .getRoleDashboard(role, { period, owner: ownerFilter }, undefined, controller.signal)
+      .then((res) => {
+        if (!active) return;
+        if (res.source === 'remote' && res.data && res.data.role === role) {
+          setRemoteDashboard(res.data);
+          if (ownerFilter === '全部可见' && Array.isArray(res.data.ownerOptions)) {
+            setRemoteOwnerCache(res.data.ownerOptions);
+          }
+        } else {
+          setRemoteDashboard(null);
+        }
+      })
       .catch(() => {});
-    return () => controller.abort();
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [role, period, ownerFilter]);
+
+  const isRemoteActive = Boolean(remoteDashboard && remoteDashboard.role === role);
 
   const rawSalesContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
   const rawPurchaseContracts = useMemo(
@@ -105,6 +255,16 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
   const raw400Tickets = useMemo(() => getVisibleHubRows('serviceManage'), [getVisibleHubRows]);
 
   const ownerOptions = useMemo(() => {
+    if (isRemoteActive) {
+      const names =
+        remoteOwnerCache.length > 0
+          ? remoteOwnerCache
+          : remoteDashboard?.ownerOptions || [];
+      return [
+        { value: '全部可见', label: '全部成员' },
+        ...names.map((name) => ({ value: name, label: name })),
+      ];
+    }
     const set = new Set<string>();
     visibleProjects.forEach((p) => {
       if (p.salesOwner) set.add(p.salesOwner);
@@ -117,7 +277,16 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       { value: '全部可见', label: '全部成员' },
       ...Array.from(set).map((name) => ({ value: name, label: name })),
     ];
-  }, [rawDeliveries, rawSalesContracts, role, visibleDailyReports, visibleProjects]);
+  }, [
+    isRemoteActive,
+    rawDeliveries,
+    rawSalesContracts,
+    remoteDashboard?.ownerOptions,
+    remoteOwnerCache,
+    role,
+    visibleDailyReports,
+    visibleProjects,
+  ]);
 
   const inPeriod = (dateStr?: string) => {
     if (!dateStr || period === 'year') return true;
@@ -214,18 +383,30 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
     [ownerFilter, visibleMspTickets]
   );
 
-  const funnelMetrics = useMemo(
-    () => getSalesFunnelMetrics(scopedProjects),
-    [getSalesFunnelMetrics, scopedProjects]
-  );
+  const funnelMetrics = useMemo(() => {
+    if (isRemoteActive && Array.isArray(remoteDashboard?.funnelMetrics)) {
+      return remoteDashboard.funnelMetrics;
+    }
+    return getSalesFunnelMetrics(scopedProjects);
+  }, [getSalesFunnelMetrics, isRemoteActive, remoteDashboard?.funnelMetrics, scopedProjects]);
 
-  const weightedForecastWan = useMemo(
-    () => funnelMetrics.reduce((s, f) => s + f.weightedAmountWan, 0),
-    [funnelMetrics]
-  );
+  const weightedForecastWan = useMemo(() => {
+    if (isRemoteActive && typeof remoteDashboard?.weightedForecastWan === 'number') {
+      return remoteDashboard.weightedForecastWan;
+    }
+    return funnelMetrics.reduce((s, f) => s + f.weightedAmountWan, 0);
+  }, [funnelMetrics, isRemoteActive, remoteDashboard?.weightedForecastWan]);
 
-  // 1. 销售指标统计
+  // 1. 销售指标统计（remote 模式严格使用后端聚合数据，避免 mock 混显）
   const salesStats = useMemo(() => {
+    if (isRemoteActive && remoteDashboard?.salesStats) {
+      const rs = remoteDashboard.salesStats;
+      return {
+        ...rs,
+        overdueProjectList: (rs.overdueProjectList || []).map(toProjectRecord),
+        keyFollowingProjects: (rs.keyFollowingProjects || []).map(toProjectRecord),
+      };
+    }
     const overdueProjectList = scopedProjects
       .filter((p) => (p.stagnantDays || 0) > 15 && p.projectStatus === '跟单中')
       .sort((a, b) => (b.stagnantDays || 0) - (a.stagnantDays || 0));
@@ -293,7 +474,9 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
   }, [
     genericData.lx_business_cultivate,
     genericData.lx_expense_account,
+    isRemoteActive,
     ownerFilter,
+    remoteDashboard?.salesStats,
     scoped400,
     scopedCustomers,
     scopedProjects,
@@ -302,8 +485,60 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
     visibleSalesTargets,
   ]);
 
-  // 2. 售前指标统计（技术认可达成率 & <3天 / 3-5天 / >5天 耗时三档）
+  // 2. 售前追踪项与耗时统计（tracker 色块与 5 天内响应率严格同源计算）
+  const presalesTrackerItems = useMemo(() => {
+    const rankOrder: Record<string, number> = {
+      emerald: 0,
+      brand: 1,
+      amber: 2,
+      rose: 3,
+      slate: 4,
+    };
+    const raw =
+      isRemoteActive && Array.isArray(remoteDashboard?.presalesTrackerItems)
+        ? remoteDashboard.presalesTrackerItems
+        : scopedProjects.map((p) => {
+            const stay = p.stageStayDays ?? p.stagnantDays ?? 3;
+            const status: 'emerald' | 'brand' | 'amber' =
+              stay < 3 ? 'emerald' : stay <= 5 ? 'brand' : 'amber';
+            return {
+              id: p.id,
+              label: `${p.name}（${p.stage}）`,
+              status,
+              detail: `耗时 ${stay} 天 · ${p.techApproved ? '技术已认可' : '方案推进中'}`,
+            };
+          });
+    return [...raw].sort((a, b) => (rankOrder[a.status] ?? 9) - (rankOrder[b.status] ?? 9));
+  }, [isRemoteActive, remoteDashboard?.presalesTrackerItems, scopedProjects]);
+
   const preSalesStats = useMemo(() => {
+    const trackerTotal = presalesTrackerItems.length;
+    const lt3Cnt = presalesTrackerItems.filter((it) => it.status === 'emerald').length;
+    const d3to5Cnt = presalesTrackerItems.filter((it) => it.status === 'brand').length;
+    const gt5Cnt = Math.max(0, trackerTotal - lt3Cnt - d3to5Cnt);
+    const slaPassCount = lt3Cnt + d3to5Cnt;
+    const lt3Pct = Math.round(safeRate(lt3Cnt, trackerTotal, 0));
+    const d3to5Pct = Math.round(safeRate(d3to5Cnt, trackerTotal, 0));
+    const gt5Pct = trackerTotal > 0 ? Math.max(0, 100 - lt3Pct - d3to5Pct) : 0;
+    const slaPassRate = safeRate(slaPassCount, trackerTotal, 1);
+
+    if (isRemoteActive && remoteDashboard?.preSalesStats) {
+      const rp = remoteDashboard.preSalesStats;
+      return {
+        ...rp,
+        following: (rp.following || []).map(toProjectRecord),
+        lt3Cnt,
+        d3to5Cnt,
+        gt5Cnt,
+        lt3Pct,
+        d3to5Pct,
+        gt5Pct,
+        slaPassCount,
+        trackerTotal,
+        slaPassRate,
+      };
+    }
+
     const total = scopedProjects.length;
     const following = scopedProjects.filter((p) => p.projectStatus === '跟单中');
     const signed = scopedProjects.filter((p) => p.projectStatus === '签约');
@@ -312,18 +547,6 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
     const techOkCount = scopedProjects.filter((p) => p.techApproved).length;
     const proposalCount = scopedProjects.filter((p) => p.hasProposalFile).length;
     const trainingCount = (genericData.lx_business_cultivate || []).length;
-
-    // 严格按 <3天 / 3-5天 / >5天 三档统计单项目阶段耗时
-    const lt3Cnt = scopedProjects.filter((p) => (p.stageStayDays ?? 3) < 3).length;
-    const d3to5Cnt = scopedProjects.filter((p) => {
-      const days = p.stageStayDays ?? 3;
-      return days >= 3 && days <= 5;
-    }).length;
-    const gt5Cnt = Math.max(0, total - lt3Cnt - d3to5Cnt);
-
-    const lt3Pct = Math.round(safeRate(lt3Cnt, total, 0));
-    const d3to5Pct = Math.round(safeRate(d3to5Cnt, total, 0));
-    const gt5Pct = total > 0 ? Math.max(0, 100 - lt3Pct - d3to5Pct) : 0;
 
     return {
       totalCount: total,
@@ -343,28 +566,23 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       lt3Pct,
       d3to5Pct,
       gt5Pct,
-      slaPassRate: safeRate(lt3Cnt + d3to5Cnt, total, 1),
+      slaPassCount,
+      trackerTotal,
+      slaPassRate,
     };
-  }, [genericData.lx_business_cultivate, scopedProjects]);
-
-  const presalesTrackerItems = useMemo(
-    () =>
-      scopedProjects.slice(0, 18).map((p) => {
-        const stay = p.stageStayDays ?? 3;
-        const status: 'emerald' | 'brand' | 'amber' =
-          stay < 3 ? 'emerald' : stay <= 5 ? 'brand' : 'amber';
-        return {
-          id: p.id,
-          label: `${p.name}（${p.stage}）`,
-          status,
-          detail: `耗时 ${stay} 天 · ${p.techApproved ? '技术已认可' : '方案推进中'}`,
-        };
-      }),
-    [scopedProjects]
-  );
+  }, [
+    genericData.lx_business_cultivate,
+    isRemoteActive,
+    presalesTrackerItems,
+    remoteDashboard?.preSalesStats,
+    scopedProjects,
+  ]);
 
   // 3. 商务指标统计（7天将到期 vs 已超期应收应付 & 自产 vs 过单）
   const bizStats = useMemo(() => {
+    if (isRemoteActive && remoteDashboard?.bizStats) {
+      return remoteDashboard.bizStats;
+    }
     const sc = scopedSalesContracts;
     const pc = scopedPurchaseContracts;
     const loans = rawLoanContracts;
@@ -470,9 +688,25 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       overdueAmtPct,
       overdueCntPct,
     };
-  }, [rawLoanContracts, scopedPurchaseContracts, scopedSalesContracts]);
+  }, [
+    isRemoteActive,
+    rawLoanContracts,
+    remoteDashboard?.bizStats,
+    scopedPurchaseContracts,
+    scopedSalesContracts,
+  ]);
 
   const salesDonutData = useMemo(() => {
+    if (isRemoteActive && Array.isArray(remoteDashboard?.salesDonutData)) {
+      const items = remoteDashboard.salesDonutData
+        .filter((d) => d.value > 0)
+        .map((d) => ({
+          name: d.name,
+          value: d.value,
+          color: SALES_DONUT_COLORS[d.name] || OA_CHART_COLORS.cobalt,
+        }));
+      return items.length > 0 ? items : [{ value: 0, name: '暂无合同', color: '#CBD5E1' }];
+    }
     const items = [
       { value: bizStats.doneSales, name: '已完成', color: OA_CHART_COLORS.emerald },
       { value: bizStats.waitPay, name: '待收款核销', color: OA_CHART_COLORS.cobalt },
@@ -482,24 +716,44 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       { value: bizStats.waitApprove, name: '待审批启动', color: '#94A3B8' },
     ].filter((d) => d.value > 0);
     return items.length > 0 ? items : [{ value: 0, name: '暂无合同', color: '#CBD5E1' }];
-  }, [bizStats]);
+  }, [bizStats, isRemoteActive, remoteDashboard?.salesDonutData]);
 
   const purchaseDonutData = useMemo(() => {
+    if (isRemoteActive && Array.isArray(remoteDashboard?.purchaseDonutData)) {
+      const items = remoteDashboard.purchaseDonutData
+        .filter((d) => d.value > 0)
+        .map((d) => ({
+          name: d.name,
+          value: d.value,
+          color: PURCHASE_DONUT_COLORS[d.name] || OA_CHART_COLORS.cobalt,
+        }));
+      return items.length > 0 ? items : [{ value: 0, name: '暂无订单', color: '#CBD5E1' }];
+    }
     const items = [
       { value: bizStats.donePurchase, name: '已完成', color: OA_CHART_COLORS.emerald },
       { value: bizStats.pendingPurchase, name: '执行中', color: OA_CHART_COLORS.cobalt },
     ].filter((d) => d.value > 0);
     return items.length > 0 ? items : [{ value: 0, name: '暂无订单', color: '#CBD5E1' }];
-  }, [bizStats]);
+  }, [bizStats, isRemoteActive, remoteDashboard?.purchaseDonutData]);
 
-  // 商务核心：7 天将到期 vs 已超期 应收 & 应付双柱
+  const bizArApEmpty =
+    bizStats.arDueSoonWan <= 0 &&
+    bizStats.arOverdueWan <= 0 &&
+    bizStats.apDueSoonWan <= 0 &&
+    bizStats.apOverdueWan <= 0 &&
+    bizStats.arDueSoonCnt <= 0 &&
+    bizStats.arOverdueCnt <= 0 &&
+    bizStats.apDueSoonCnt <= 0 &&
+    bizStats.apOverdueCnt <= 0;
+
+  // 商务核心：7 天将到期 vs 已超期 应收 & 应付双柱（无灰底柱槽 + 宽松 X 轴双行留白）
   const arApAlertOption: EChartsOption = useMemo(() => {
     const maxAmt = Math.max(
       bizStats.arDueSoonWan,
       bizStats.arOverdueWan,
       bizStats.apDueSoonWan,
       bizStats.apOverdueWan,
-      60
+      30
     );
     const maxCnt = Math.max(
       bizStats.arDueSoonCnt,
@@ -508,38 +762,43 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       bizStats.apOverdueCnt,
       2
     );
+    const amtAxisMax = Math.max(30, Math.ceil((maxAmt * 1.28) / 10) * 10);
     return {
       tooltip: createRichAxisTooltip({
         pointerType: 'shadow',
         valueFormatter: (v, name) => (name.includes('笔数') ? `${v} 笔` : `¥${v} 万`),
       }),
       legend: {
-        bottom: 0,
-        itemGap: 18,
+        top: 0,
+        right: 8,
+        itemGap: 16,
+        itemWidth: 10,
+        itemHeight: 10,
         textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted },
       },
-      grid: { left: 10, right: 14, top: 36, bottom: 40, containLabel: true },
+      grid: { left: 12, right: 16, top: 44, bottom: 20, containLabel: true },
       xAxis: {
         type: 'category',
         data: ['应收账款\n7天将到期', '应收账款\n已超期', '应付货款\n7天将到期', '应付货款\n已超期'],
-        axisLine: { show: false },
-        axisLabel: { fontSize: 11, lineHeight: 15, color: '#475569', interval: 0 },
+        axisLine: { lineStyle: { color: '#E2E8F0' } },
+        axisTick: { show: false },
+        axisLabel: { fontSize: 11.5, lineHeight: 16, margin: 12, color: '#475569', interval: 0 },
       },
       yAxis: [
         {
           type: 'value',
           name: '金额(万)',
-          max: Math.ceil((maxAmt * 1.28) / 30) * 30,
-          nameTextStyle: { fontSize: 10.5, color: '#94A3B8', padding: [0, 0, 4, 0] },
+          max: amtAxisMax,
+          nameTextStyle: { fontSize: 10.5, color: '#94A3B8', padding: [0, 0, 6, 0] },
           axisLabel: { formatter: '{value}万', fontSize: 11, color: OA_CHART_COLORS.muted },
           splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
         },
         {
           type: 'value',
           name: '笔数',
-          max: Math.max(6, Math.ceil(maxCnt * 2.5)),
+          max: Math.max(5, Math.ceil(maxCnt * 2.2)),
           minInterval: 1,
-          nameTextStyle: { fontSize: 10.5, color: '#94A3B8', padding: [0, 0, 4, 0] },
+          nameTextStyle: { fontSize: 10.5, color: '#94A3B8', padding: [0, 0, 6, 0] },
           axisLabel: { formatter: '{value}笔', fontSize: 11, color: OA_CHART_COLORS.muted },
           splitLine: { show: false },
         },
@@ -548,10 +807,9 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         {
           name: '涉及金额(万)',
           type: 'bar',
-          barMaxWidth: 24,
-          barGap: '42%',
-          showBackground: true,
-          backgroundStyle: { color: 'rgba(241,245,249,0.75)', borderRadius: [6, 6, 0, 0] },
+          barMaxWidth: 26,
+          barGap: '24%',
+          barCategoryGap: '36%',
           emphasis: {
             focus: 'series',
             itemStyle: { shadowBlur: 12, shadowColor: 'rgba(35,86,216,0.22)' },
@@ -589,13 +847,13 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           name: '单据笔数',
           type: 'bar',
           yAxisIndex: 1,
-          barMaxWidth: 14,
+          barMaxWidth: 16,
           emphasis: { focus: 'series' },
           blur: { itemStyle: { opacity: 0.25 } },
           label: {
             show: true,
             position: 'top',
-            distance: 4,
+            distance: 5,
             formatter: '{c}笔',
             fontSize: 10,
             fontWeight: 600,
@@ -607,14 +865,28 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             bizStats.apDueSoonCnt,
             bizStats.apOverdueCnt,
           ],
-          itemStyle: { color: '#CBD5E1', borderRadius: [5, 5, 0, 0] },
+          itemStyle: { color: '#94A3B8', borderRadius: [5, 5, 0, 0] },
         },
       ],
     };
   }, [bizStats]);
 
   // 4. 售后五维满意度与 SLA / 负荷指标
+  const effectiveAfterSalesCustomers = useMemo(() => {
+    if (isRemoteActive && Array.isArray(remoteDashboard?.scopedCustomers)) {
+      return remoteDashboard.scopedCustomers.map(toCustomerRecord);
+    }
+    return scopedCustomers;
+  }, [isRemoteActive, remoteDashboard?.scopedCustomers, scopedCustomers]);
+
   const afterSalesScores = useMemo(() => {
+    if (
+      isRemoteActive &&
+      Array.isArray(remoteDashboard?.afterSalesScores) &&
+      remoteDashboard.afterSalesScores.length > 0
+    ) {
+      return remoteDashboard.afterSalesScores;
+    }
     const reviewed = scopedDeliveries.filter(
       (d) => d.pmpReviewScores && d.pmpReviewScores.length > 0
     );
@@ -640,17 +912,38 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       { label: '专业技能', score: clamp(base + 0.01) },
       { label: '服务态度', score: clamp(base - 0.01) },
     ];
-  }, [scopedCustomers, scopedDeliveries]);
+  }, [isRemoteActive, remoteDashboard?.afterSalesScores, scopedCustomers, scopedDeliveries]);
 
-  const avgAfterSalesScore = useMemo(
-    () =>
-      (afterSalesScores.reduce((s, item) => s + item.score, 0) / afterSalesScores.length).toFixed(
-        2
-      ),
-    [afterSalesScores]
-  );
+  const avgAfterSalesScore = useMemo(() => {
+    if (isRemoteActive && typeof remoteDashboard?.avgAfterSalesScore === 'number') {
+      return remoteDashboard.avgAfterSalesScore.toFixed(2);
+    }
+    return (
+      afterSalesScores.reduce((s, item) => s + item.score, 0) / afterSalesScores.length
+    ).toFixed(2);
+  }, [afterSalesScores, isRemoteActive, remoteDashboard?.avgAfterSalesScore]);
 
   const afterSalesStats = useMemo(() => {
+    if (isRemoteActive && remoteDashboard) {
+      const activeDeliveries = Number(remoteDashboard.activeDeliveries ?? 0);
+      const deliveryTotal = Number(remoteDashboard.deliveryTotal ?? activeDeliveries);
+      const doneDeliveries = Number(
+        remoteDashboard.doneDeliveries ?? Math.max(0, deliveryTotal - activeDeliveries)
+      );
+      return {
+        activeDeliveries,
+        doneDeliveries,
+        deliveryTotal,
+        deliveryDonePct: Number(
+          remoteDashboard.deliveryDonePct ?? safeRate(doneDeliveries, deliveryTotal, 0)
+        ),
+        active400: Number(remoteDashboard.active400 ?? 0),
+        activeMsp: Number(remoteDashboard.activeMsp ?? 0),
+        mspTotal: Number(remoteDashboard.mspTotal ?? 0),
+        slaRate: Number(remoteDashboard.slaRate ?? 0),
+        onsiteLoadCount: Number(remoteDashboard.onsiteLoadCount ?? 0),
+      };
+    }
     const activeDeliveries = scopedDeliveries.filter((d) => d.status !== '完成').length;
     const doneDeliveries = scopedDeliveries.length - activeDeliveries;
     const active400 = scoped400.filter((s) => s.status !== '完成').length;
@@ -672,10 +965,20 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       deliveryDonePct,
       active400,
       activeMsp,
+      mspTotal: scopedMsp.length,
       slaRate,
       onsiteLoadCount,
     };
-  }, [scoped400, scopedDeliveries, scopedMsp, scopedReports]);
+  }, [isRemoteActive, remoteDashboard, scoped400, scopedDeliveries, scopedMsp, scopedReports]);
+
+  const effectiveProjectCount =
+    isRemoteActive && typeof remoteDashboard?.projectCount === 'number'
+      ? remoteDashboard.projectCount
+      : scopedProjects.length;
+  const effectiveSalesContractCount =
+    isRemoteActive && typeof remoteDashboard?.salesContractCount === 'number'
+      ? remoteDashboard.salesContractCount
+      : scopedSalesContracts.length;
 
   return (
     <PageShell>
@@ -704,8 +1007,27 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         </div>
         <div className="flex items-center gap-2 text-xs tabular-nums text-slate-500">
           <span className="rounded-full bg-[#F3F6FA] px-2.5 py-0.5 font-medium text-slate-600 ring-1 ring-inset ring-[#DCE3EE]">
-            商机 <strong className="font-semibold text-slate-900">{scopedProjects.length}</strong> 个 ·
-            合同 <strong className="font-semibold text-slate-900">{scopedSalesContracts.length}</strong> 份
+            {role === 'sales' ? (
+              <>
+                商机 <strong className="font-semibold text-slate-900">{effectiveProjectCount}</strong> 个 ·
+                合同 <strong className="font-semibold text-slate-900">{effectiveSalesContractCount}</strong> 份
+              </>
+            ) : role === 'presales' ? (
+              <>
+                支撑项目 <strong className="font-semibold text-slate-900">{preSalesStats.totalCount}</strong> 个 ·
+                已赢单 <strong className="font-semibold text-slate-900">{preSalesStats.signedCount}</strong> 个
+              </>
+            ) : role === 'aftersales' ? (
+              <>
+                交付 <strong className="font-semibold text-slate-900">{afterSalesStats.deliveryTotal}</strong> 项 ·
+                客户 <strong className="font-semibold text-slate-900">{effectiveAfterSalesCustomers.length}</strong> 家
+              </>
+            ) : (
+              <>
+                销售合同 <strong className="font-semibold text-slate-900">{bizStats.salesTotal}</strong> 份 ·
+                采购单 <strong className="font-semibold text-slate-900">{bizStats.purchaseTotal}</strong> 份
+              </>
+            )}
           </span>
         </div>
       </FilterToolbar>
@@ -731,7 +1053,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 label="超期未跟进项目"
                 value={salesStats.overdueProjects}
                 unit="个"
-                trend={salesStats.overdueProjects > 0 ? '悬停查看' : '正常'}
+                subLabel="超 15 天未推进"
+                trend={salesStats.overdueProjects > 0 ? '需关注' : '正常'}
                 trendUp={salesStats.overdueProjects === 0}
                 accent="rose"
                 onClick={() => navigate('/application/sales/projectManage')}
@@ -740,7 +1063,6 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 <div className="absolute left-0 top-full z-30 mt-1.5 w-72 rounded-xl border border-[#E2E8F0] bg-white p-2.5 shadow-xl">
                   <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[#BE123C]">
                     <span>超 15 天未跟进 Top {Math.min(5, salesStats.overdueProjectList.length)}</span>
-                    <span className="text-[10px] font-normal text-slate-400">点击查看</span>
                   </div>
                   <div className="space-y-1">
                     {salesStats.overdueProjectList.slice(0, 5).map((p) => (
@@ -833,52 +1155,60 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   <table className="oa-table w-full text-xs">
                     <thead>
                       <tr>
-                        <th className="pl-4 pr-2 py-2.5">项目名称</th>
-                        <th className="whitespace-nowrap px-2 py-2.5">把握度</th>
-                        <th className="whitespace-nowrap px-2 py-2.5">阶段</th>
-                        <th className="whitespace-nowrap px-2 py-2.5 text-right">预签额</th>
-                        <th className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">风险</th>
+                        <th className="w-[44%] pl-4 pr-2 py-2.5">项目名称</th>
+                        <th className="w-[12%] whitespace-nowrap px-2 py-2.5">把握度</th>
+                        <th className="w-[16%] whitespace-nowrap px-2 py-2.5">阶段</th>
+                        <th className="w-[14%] whitespace-nowrap px-2 py-2.5 text-right">预签额</th>
+                        <th className="w-[14%] whitespace-nowrap pl-2 pr-4 py-2.5 text-right">风险</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {salesStats.keyFollowingProjects.slice(0, 6).map((p) => (
-                        <tr
-                          key={p.id}
-                          onClick={() => setInspectProject(p)}
-                          className="oa-row group cursor-pointer"
-                        >
-                          <td
-                            className="max-w-[185px] truncate pl-4 pr-2 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]"
-                            title={p.name}
-                          >
-                            <div className="flex items-center gap-1.5">
-                              {p.isKeyProject && (
-                                <KeyProjectBadge
-                                  compact
-                                  iron={p.operationMode === 'ironTriangle'}
-                                />
-                              )}
-                              <span className="truncate">{p.name}</span>
-                            </div>
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5">
-                            <StatusBadge value={p.winStatus} />
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5">
-                            <StatusBadge value={p.stage} />
-                          </td>
-                          <td className="whitespace-nowrap px-2 py-2.5 text-right">
-                            <AmountCell
-                              value={Number((p.expectedAmount / 10000).toFixed(1))}
-                              unit="万"
-                              decimals={1}
-                            />
-                          </td>
-                          <td className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">
-                            <StatusBadge value={p.riskType} />
+                      {salesStats.keyFollowingProjects.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-10 text-center text-xs text-slate-400">
+                            当前筛选条件下暂无跟进中重点项目
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        salesStats.keyFollowingProjects.slice(0, 6).map((p) => (
+                          <tr
+                            key={p.id}
+                            onClick={() => setInspectProject(p)}
+                            className="oa-row group cursor-pointer"
+                          >
+                            <td
+                              className="min-w-[220px] max-w-[340px] truncate pl-4 pr-2 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                              title={p.name}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                {p.isKeyProject && (
+                                  <KeyProjectBadge
+                                    compact
+                                    iron={p.operationMode === 'ironTriangle'}
+                                  />
+                                )}
+                                <span className="truncate">{p.name}</span>
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5">
+                              <StatusBadge value={p.winStatus} />
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5">
+                              <StatusBadge value={p.stage} />
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5 text-right">
+                              <AmountCell
+                                value={Number((p.expectedAmount / 10000).toFixed(1))}
+                                unit="万"
+                                decimals={1}
+                              />
+                            </td>
+                            <td className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">
+                              <StatusBadge value={p.riskType} />
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -987,11 +1317,11 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 />
                 <KpiCard
                   label="在途商机项目"
-                  value={scopedProjects.length}
+                  value={effectiveProjectCount}
                   unit="个"
                   subLabel={`有商机客户 ${salesStats.activeCustWithOpp} 家`}
                   accent="violet"
-                  sparkline={[4, 6, 7, 9, 10, scopedProjects.length]}
+                  sparkline={[4, 6, 7, 9, 10, effectiveProjectCount]}
                 />
                 <KpiCard
                   label="商机总金额"
@@ -1085,6 +1415,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   <div className="mb-1.5 flex items-center justify-between text-xs">
                     <span className="font-semibold text-slate-700">项目响应达标追踪</span>
                     <span className="font-semibold tabular-nums text-[#0F8A5F]">
+                      {preSalesStats.slaPassCount}/{preSalesStats.trackerTotal} 项 ·{' '}
                       {formatSafePercent(preSalesStats.slaPassRate, 1)} 5天内响应
                     </span>
                   </div>
@@ -1163,7 +1494,14 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     </tr>
                   </thead>
                   <tbody>
-                    {preSalesStats.following.slice(0, 8).map((p) => {
+                    {preSalesStats.following.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-400">
+                          当前筛选条件下暂无跟进中支撑项目
+                        </td>
+                      </tr>
+                    ) : (
+                      preSalesStats.following.slice(0, 8).map((p) => {
                       const stay = p.stageStayDays ?? 3;
                       const stayCls =
                         stay < 3
@@ -1178,7 +1516,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                           className="oa-row group cursor-pointer"
                         >
                           <td
-                            className="max-w-[210px] truncate pl-4 pr-2 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                            className="min-w-[240px] max-w-[360px] truncate pl-4 pr-2 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]"
                             title={p.name}
                           >
                             {p.name}
@@ -1219,7 +1557,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                           </td>
                         </tr>
                       );
-                    })}
+                    })
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1251,7 +1590,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               label="MSP 联动工单"
               value={afterSalesStats.activeMsp}
               unit="单"
-              subLabel={`累计 ${scopedMsp.length} 单`}
+              subLabel={`累计 ${afterSalesStats.mspTotal} 单`}
               accent="violet"
               onClick={() => navigate('/application/consign/serviceManagementOverview')}
             />
@@ -1299,7 +1638,14 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     </tr>
                   </thead>
                   <tbody>
-                    {scopedCustomers.slice(0, 6).map((c) => (
+                    {effectiveAfterSalesCustomers.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-10 text-center text-xs text-slate-400">
+                          当前筛选条件下暂无待巡检与回访客户
+                        </td>
+                      </tr>
+                    ) : (
+                      effectiveAfterSalesCustomers.slice(0, 6).map((c) => (
                       <tr
                         key={c.id}
                         onClick={() => setInspectCustomer(c)}
@@ -1330,7 +1676,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                           </span>
                         </td>
                       </tr>
-                    ))}
+                    ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1479,6 +1826,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   key={`biz-ar-ap-chart-${period}-${ownerFilter}`}
                   option={arApAlertOption}
                   height={272}
+                  empty={bizArApEmpty}
+                  emptyText="当前周期暂无到期或超期账款"
                 />
               </SurfaceCard>
             </div>

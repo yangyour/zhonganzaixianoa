@@ -386,10 +386,122 @@ func createApproval(tx *gorm.DB, u *shared.AuthUser, p project, items []PriceIte
 }
 
 func (s service) visibleApprovals(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
-	return approvalQuery(db).Where("a.project_id IN (?)", s.projects(db, u).Select("p.id")).
-		Select(`a.id,a.approval_no,a.project_id,a.project_name,a.customer_name,a.owner_id,a.sales_total,
- a.purchase_cost,a.expense_estimate,a.net_margin,a.margin_rate,a.redline_rate,a.below_redline,
- a.strategic_amount,a.is_special,a.created_at,a.workflow_id,` + effectiveStatus + " AS status").Order("a.created_at DESC,a.id DESC")
+	return approvalQuery(db).
+		Joins("LEFT JOIN sal_projects AS sp ON sp.id=a.project_id").
+		Where("a.project_id IN (?)", s.projects(db, u).Select("p.id")).
+		Select(`a.id,a.approval_no,a.project_id,a.project_name,a.customer_name,a.owner_id,
+ COALESCE(NULLIF(sp.owner_name,''), a.owner_id) AS owner_name,
+ COALESCE(NULLIF(sp.vendor_brands_json->>0,''), '') AS brand,
+ a.sales_total,a.purchase_cost,a.expense_estimate,a.net_margin,a.margin_rate,a.redline_rate,
+ a.below_redline,a.strategic_amount,a.is_special,a.created_at,a.workflow_id,
+ CASE WHEN w.status='RUNNING' THEN COALESCE(w.nodes_json->(w.current_node_index)->>'label','') ELSE '' END AS current_node_name,` +
+			effectiveStatus + " AS status").
+		Order("a.created_at DESC,a.id DESC")
+}
+
+func sameUserAlias(u *shared.AuthUser, assigneeID string) bool {
+	if u == nil || strings.TrimSpace(assigneeID) == "" {
+		return false
+	}
+	bare := func(v string) string { return strings.TrimPrefix(strings.TrimSpace(v), "user:") }
+	target := bare(assigneeID)
+	return target != "" && (target == bare(u.ID) || (u.Username != "" && target == bare(u.Username)))
+}
+
+func (s service) hydrateApprovals(db *gorm.DB, u *shared.AuthUser, rows []Approval, includePayments, includeExcl bool) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(rows))
+	wfIDs := make([]string, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+		if r.WorkflowID != "" && r.Status == "pending" {
+			wfIDs = append(wfIDs, r.WorkflowID)
+		}
+	}
+	var allItems []PriceItem
+	if err := db.Table("sal_price_approval_items").Where("approval_id IN ?", ids).Order("id").Find(&allItems).Error; err != nil {
+		return err
+	}
+	itemsByID := make(map[string][]PriceItem, len(ids))
+	for _, it := range allItems {
+		itemsByID[it.ApprovalID] = append(itemsByID[it.ApprovalID], it)
+	}
+	paymentsByID := make(map[string][]Payment, len(ids))
+	if includePayments {
+		var allPayments []Payment
+		if err := db.Table("sal_price_purchase_payments").Where("approval_id IN ?", ids).Order("id").Find(&allPayments).Error; err != nil {
+			return err
+		}
+		for _, p := range allPayments {
+			paymentsByID[p.ApprovalID] = append(paymentsByID[p.ApprovalID], p)
+		}
+	}
+	tasksByWf := make(map[string][]workflow.Task, len(wfIDs))
+	if len(wfIDs) > 0 {
+		var pendingTasks []workflow.Task
+		if err := db.Table("wf_tasks").Where("instance_id IN ? AND state='PENDING'", wfIDs).Order("id").Find(&pendingTasks).Error; err != nil {
+			return err
+		}
+		for _, t := range pendingTasks {
+			tasksByWf[t.InstanceID] = append(tasksByWf[t.InstanceID], t)
+		}
+	}
+	for i := range rows {
+		row := &rows[i]
+		row.Items = itemsByID[row.ID]
+		if includePayments {
+			row.Payments = paymentsByID[row.ID]
+		}
+		if row.Brand == "" {
+			for _, it := range row.Items {
+				if strings.TrimSpace(it.VendorBrand) != "" {
+					row.Brand = strings.TrimSpace(it.VendorBrand)
+					break
+				}
+			}
+		}
+		row.SalesDiscountRate, row.PurchaseDiscountRate = computeAggregateDiscounts(row.Items, row.Payments)
+		if includeExcl && len(row.Items) > 0 {
+			if excl, err := CalculateTaxExcludedFinancials(row.Items, row.ExpenseEstimate, row.RedlineRate); err == nil {
+				row.Excl = &excl
+			}
+		}
+		if tasks := tasksByWf[row.WorkflowID]; len(tasks) > 0 {
+			if row.CurrentNodeName == "" {
+				row.CurrentNodeName = tasks[0].NodeName
+			}
+			for _, t := range tasks {
+				if sameUserAlias(u, t.AssigneeID) {
+					row.PendingTaskID = t.ID
+					row.PendingTaskAction = "approve"
+					break
+				}
+			}
+			if row.PendingTaskID == "" && u != nil && u.IsAdmin {
+				row.PendingTaskID = tasks[0].ID
+				row.PendingTaskAction = "forceComplete"
+			}
+		}
+	}
+	return nil
+}
+
+func (s service) getByID(db *gorm.DB, u *shared.AuthUser, id string, unmask bool) (*Approval, error) {
+	var a Approval
+	if err := s.visibleApprovals(db, u).Where("a.id=?", id).Take(&a).Error; err != nil {
+		return nil, err
+	}
+	slice := []Approval{a}
+	if err := s.hydrateApprovals(db, u, slice, unmask, unmask); err != nil {
+		return nil, err
+	}
+	out := slice[0]
+	if !unmask {
+		out.mask()
+	}
+	return &out, nil
 }
 
 func (s service) latest(db *gorm.DB, u *shared.AuthUser, projectID string) (*Approval, error) {
@@ -398,15 +510,14 @@ func (s service) latest(db *gorm.DB, u *shared.AuthUser, projectID string) (*App
 	if err != nil {
 		return nil, err
 	}
-	if err = db.Table("sal_price_approval_items").Where("approval_id=?", a.ID).Order("id").Find(&a.Items).Error; err != nil {
+	unmask := s.deps.Perm.HasAction(db.Statement.Context, u, "field", "unmaskAmount")
+	slice := []Approval{a}
+	if err = s.hydrateApprovals(db, u, slice, unmask, unmask); err != nil {
 		return nil, err
 	}
-	if !s.deps.Perm.HasAction(db.Statement.Context, u, "field", "unmaskAmount") {
-		a.mask()
-	} else {
-		if err = db.Table("sal_price_purchase_payments").Where("approval_id=?", a.ID).Order("id").Find(&a.Payments).Error; err != nil {
-			return nil, err
-		}
+	out := slice[0]
+	if !unmask {
+		out.mask()
 	}
-	return &a, nil
+	return &out, nil
 }

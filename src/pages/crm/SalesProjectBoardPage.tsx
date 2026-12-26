@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
 import {
   AlertTriangle,
   CalendarClock,
   Check,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   Download,
@@ -42,15 +43,21 @@ import { CategoryBar } from '@/components/ui/DataVizKit';
 import { ACTIVE_PROJECT_STAGES, SALES_SEVEN_STEPS } from '@/config/salesSevenSteps';
 import { API_MODE } from '@/services/http';
 import {
+  advanceProjectStage as advanceProjectStageApi,
+  validateStageAdvanceGate,
+} from '@/services/api/methodology.api';
+import {
   classifyEscalationLevel,
   computeProjectsBoardSnapshot,
   getProjectStageStayDays,
+  normalizeStageKey,
   queryProjectsBoard,
   quickUpdateProjectStrategy,
+  resolveRhythmWindows,
+  type NormalizedProjectRecord,
   type PoolType,
   type ProjectStatusTab,
   type ProjectsBoardQueryParams,
-  type ProjectsBoardResponse,
   type RhythmBucket,
 } from '@/services/api/salesProject.api';
 import { exportSafeCsv } from '@/utils/exportCsv';
@@ -105,6 +112,8 @@ export const SalesProjectBoardPage: React.FC = () => {
     visibleSalesTargets,
     customers,
     methodologyConfig,
+    isFeatureEnabled,
+    isProjectPriceApproved,
     updateProject,
     updateProjectStrategy,
     advanceProjectStage,
@@ -156,8 +165,13 @@ export const SalesProjectBoardPage: React.FC = () => {
   const [winStatusDraft, setWinStatusDraft] = useState<PoolType>('可控');
   const [savingInline, setSavingInline] = useState(false);
 
-  // Remote 模式可选覆盖快照
-  const [remoteBoard, setRemoteBoard] = useState<ProjectsBoardResponse | null>(null);
+  // Remote 模式真实项目池与年度目标（与后端 /api/v1/sales/projects/board 完整适配）
+  const [remoteProjects, setRemoteProjects] = useState<NormalizedProjectRecord[] | null>(null);
+  const [remoteTargetWan, setRemoteTargetWan] = useState<number | undefined>(undefined);
+  const fallbackProjectsRef = useRef(visibleProjects);
+  fallbackProjectsRef.current = visibleProjects;
+  const fallbackTargetsRef = useRef(visibleSalesTargets);
+  fallbackTargetsRef.current = visibleSalesTargets;
 
   useEffect(() => {
     const q = searchParams.get('q');
@@ -173,7 +187,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     }
     const st = searchParams.get('stage');
     if (st) {
-      setStageFilter(st);
+      setStageFilter(st === '全部' ? '全部' : normalizeStageKey(st));
       setStatusTab('全部');
       setAdvancedOpen(true);
     }
@@ -181,11 +195,59 @@ export const SalesProjectBoardPage: React.FC = () => {
     if (openId) setActiveProjectId(openId);
   }, [searchParams]);
 
-  const empDeptMap = useMemo(() => {
+  const baseEmpDeptMap = useMemo(() => {
     const map = new Map<string, string>();
     ORG_EMPLOYEES.forEach((e) => map.set(e.name, e.dept));
     return map;
   }, []);
+
+  const reloadRemoteBoard = useCallback(
+    async (signal?: AbortSignal) => {
+      if (API_MODE !== 'remote') return;
+      try {
+        const res = await queryProjectsBoard(
+          { statusTab: '全部' },
+          {
+            projects: fallbackProjectsRef.current,
+            targets: fallbackTargetsRef.current,
+            methodologyConfig,
+            empDeptMap: baseEmpDeptMap,
+          },
+          signal
+        );
+        if (res.source === 'remote' && res.data) {
+          const allList = (res.data.allProjects ?? res.data.filtered ?? []) as NormalizedProjectRecord[];
+          setRemoteProjects(allList);
+          setRemoteTargetWan(res.data.backendTargetWan);
+        }
+      } catch {
+        // AbortError 或网络异常时保持安全兜底
+      }
+    },
+    [methodologyConfig, baseEmpDeptMap]
+  );
+
+  useEffect(() => {
+    if (API_MODE !== 'remote') return;
+    const ctrl = new AbortController();
+    void reloadRemoteBoard(ctrl.signal);
+    return () => ctrl.abort();
+  }, [reloadRemoteBoard]);
+
+  const sourceProjects: NormalizedProjectRecord[] = useMemo(
+    () => (API_MODE === 'remote' && remoteProjects !== null ? remoteProjects : (visibleProjects as NormalizedProjectRecord[])),
+    [remoteProjects, visibleProjects]
+  );
+
+  const empDeptMap = useMemo(() => {
+    const map = new Map<string, string>(baseEmpDeptMap);
+    sourceProjects.forEach((p) => {
+      if (p.deptName && p.salesOwner) {
+        map.set(p.salesOwner, p.deptName);
+      }
+    });
+    return map;
+  }, [baseEmpDeptMap, sourceProjects]);
 
   const warnDays = methodologyConfig.stageWarnDays || 14;
   const escalationDays = methodologyConfig.stageEscalationDays || 30;
@@ -199,42 +261,42 @@ export const SalesProjectBoardPage: React.FC = () => {
 
   const depts = useMemo(() => {
     const set = new Set<string>();
-    visibleProjects.forEach((p) => {
-      const d = empDeptMap.get(p.salesOwner);
+    sourceProjects.forEach((p) => {
+      const d = p.deptName || empDeptMap.get(p.salesOwner);
       if (d) set.add(d);
     });
     return ['全部', ...Array.from(set)];
-  }, [visibleProjects, empDeptMap]);
+  }, [sourceProjects, empDeptMap]);
 
   const owners = useMemo(
     () => [
       '全部',
       ...Array.from(
         new Set(
-          visibleProjects
-            .filter((p) => deptFilter === '全部' || empDeptMap.get(p.salesOwner) === deptFilter)
+          sourceProjects
+            .filter((p) => deptFilter === '全部' || (p.deptName || empDeptMap.get(p.salesOwner)) === deptFilter)
             .map((p) => p.salesOwner)
         )
       ),
     ],
-    [visibleProjects, deptFilter, empDeptMap]
+    [sourceProjects, deptFilter, empDeptMap]
   );
 
   const brands = useMemo(
-    () => ['全部', ...Array.from(new Set(visibleProjects.map((p) => p.brand)))],
-    [visibleProjects]
+    () => ['全部', ...Array.from(new Set(sourceProjects.map((p) => p.brand).filter(Boolean)))],
+    [sourceProjects]
   );
   const customerNames = useMemo(
-    () => ['全部', ...Array.from(new Set(visibleProjects.map((p) => p.customerName)))],
-    [visibleProjects]
+    () => ['全部', ...Array.from(new Set(sourceProjects.map((p) => p.customerName).filter(Boolean)))],
+    [sourceProjects]
   );
   const drivers = useMemo(
-    () => ['全部', ...Array.from(new Set(visibleProjects.map((p) => p.driver).filter(Boolean)))],
-    [visibleProjects]
+    () => ['全部', ...Array.from(new Set(sourceProjects.map((p) => p.driver).filter(Boolean)))],
+    [sourceProjects]
   );
   const sources = useMemo(
-    () => ['全部', ...Array.from(new Set(visibleProjects.map((p) => p.source).filter(Boolean)))],
-    [visibleProjects]
+    () => ['全部', ...Array.from(new Set(sourceProjects.map((p) => p.source).filter(Boolean)))],
+    [sourceProjects]
   );
 
   const queryParams: ProjectsBoardQueryParams = useMemo(
@@ -286,43 +348,57 @@ export const SalesProjectBoardPage: React.FC = () => {
     ]
   );
 
-  // 本地瞬时同源计算快照（100% 跟随 12 维筛选 + 节奏桶 + 状态标签）
-  const localBoard = useMemo(
+  // 基于真实项目池计算三栏手风琴驾驶舱快照（12 维筛选 + 节奏桶 + 7 阶漏斗 + 停滞升级统计）
+  const board = useMemo(
     () =>
-      computeProjectsBoardSnapshot(visibleProjects, visibleSalesTargets, queryParams, {
+      computeProjectsBoardSnapshot(sourceProjects, visibleSalesTargets, queryParams, {
         methodologyConfig,
         empDeptMap,
+        overrideTargetWan: remoteTargetWan,
       }),
-    [visibleProjects, visibleSalesTargets, queryParams, methodologyConfig, empDeptMap]
+    [sourceProjects, visibleSalesTargets, queryParams, methodologyConfig, empDeptMap, remoteTargetWan]
   );
 
-  // Remote 模式下同步调用 GET /api/v1/sales/projects/board
-  useEffect(() => {
-    if (API_MODE !== 'remote') return;
-    const ctrl = new AbortController();
-    void queryProjectsBoard(
-      queryParams,
-      {
-        projects: visibleProjects,
-        targets: visibleSalesTargets,
-        methodologyConfig,
-        empDeptMap,
-      },
-      ctrl.signal
-    )
-      .then((res) => {
-        if (res.source === 'remote') {
-          setRemoteBoard(res.data);
-        }
-      })
-      .catch(() => {
-        // 静默降级至本地计算快照
-      });
-    return () => ctrl.abort();
-  }, [queryParams, visibleProjects, visibleSalesTargets, methodologyConfig, empDeptMap]);
+  const fallbackRhythm = useMemo(() => resolveRhythmWindows(sourceProjects), [sourceProjects]);
+  const metrics = board?.metrics ?? {
+    signedWan: 0,
+    targetWan: remoteTargetWan ?? 0,
+    achievePct: 0,
+    rawTotalWan: 0,
+    weightedWan: 0,
+    weightedRatioPct: 0,
+    thisWeek: { count: 0, wan: 0 },
+    nextWeek: { count: 0, wan: 0 },
+    thisMonth: { count: 0, wan: 0 },
+    reviewWeekCnt: 0,
+    reviewWeekWan: 0,
+    reviewMonthCnt: 0,
+    reviewMonthWan: 0,
+    reviewCurrentCnt: 0,
+    reviewCurrentWan: 0,
+  };
+  const funnelStages = Array.isArray(board?.funnel) ? board.funnel : [];
+  const escalationStats = {
+    over30: Array.isArray(board?.escalation?.over30) ? board.escalation.over30 : [],
+    over14: Array.isArray(board?.escalation?.over14) ? board.escalation.over14 : [],
+    healthyActive: Array.isArray(board?.escalation?.healthyActive) ? board.escalation.healthyActive : [],
+    ironActive: Array.isArray(board?.escalation?.ironActive) ? board.escalation.ironActive : [],
+    totalEscalated: Number.isFinite(board?.escalation?.totalEscalated)
+      ? board.escalation.totalEscalated
+      : 0,
+  };
+  const rhythmDates = board?.rhythmDates ?? fallbackRhythm;
 
-  const board = API_MODE === 'remote' && remoteBoard ? remoteBoard : localBoard;
-  const { metrics, funnel: funnelStages, escalation: escalationStats, rhythmDates } = board;
+  const handleRemoteProjectPatch = useCallback((id: string, patch: Partial<ProjectRecord>) => {
+    setRemoteProjects((prev) =>
+      prev ? prev.map((p) => (p.id === id ? { ...p, ...patch } : p)) : prev
+    );
+  }, []);
+
+  const activeProjectRecord = useMemo(
+    () => (activeProjectId ? sourceProjects.find((p) => p.id === activeProjectId) || null : null),
+    [activeProjectId, sourceProjects]
+  );
 
   const activeFilterCount = [
     deptFilter !== '全部',
@@ -455,25 +531,32 @@ export const SalesProjectBoardPage: React.FC = () => {
     try {
       const strategyClean = strategyDraft.trim();
       const nextPlanClean = nextPlanDraft.trim();
+      const patch: Partial<ProjectRecord> = {
+        strategyPlan: strategyClean,
+        nextPlan: nextPlanClean,
+        winStatus: winStatusDraft,
+        lastFollowAt: rhythmDates.today,
+        stagnantDays: 0,
+      };
       await quickUpdateProjectStrategy(project.id, {
         strategyPlan: strategyClean,
         nextPlan: nextPlanClean,
         winStatus: winStatusDraft,
       });
 
-      const changedOtherFields =
-        nextPlanClean !== (project.nextPlan || '') || winStatusDraft !== project.winStatus;
+      const inStore = visibleProjects.some((x) => x.id === project.id);
+      handleRemoteProjectPatch(project.id, patch);
 
-      if (changedOtherFields) {
-        updateProject(project.id, {
-          strategyPlan: strategyClean,
-          nextPlan: nextPlanClean,
-          winStatus: winStatusDraft,
-          lastFollowAt: rhythmDates.today,
-          stagnantDays: 0,
-        });
+      if (inStore) {
+        const changedOtherFields =
+          nextPlanClean !== (project.nextPlan || '') || winStatusDraft !== project.winStatus;
+        if (changedOtherFields) {
+          updateProject(project.id, patch);
+        } else {
+          updateProjectStrategy(project.id, strategyClean);
+        }
       } else {
-        updateProjectStrategy(project.id, strategyClean);
+        pushToast('策略与下一步计划已保存', 'success');
       }
 
       setInlineEditId(null);
@@ -484,13 +567,66 @@ export const SalesProjectBoardPage: React.FC = () => {
 
   const handleInlineRiskChange = (project: ProjectRecord, nextRisk: ProjectRecord['riskType']) => {
     void quickUpdateProjectStrategy(project.id, { riskType: nextRisk });
-    updateProject(project.id, { riskType: nextRisk });
+    handleRemoteProjectPatch(project.id, { riskType: nextRisk });
+    if (visibleProjects.some((x) => x.id === project.id)) {
+      updateProject(project.id, { riskType: nextRisk });
+    } else {
+      pushToast(`风险类型已更新为「${nextRisk}」`, 'success');
+    }
   };
 
-  const handleInlineStageChange = (project: ProjectRecord, nextStage: ProjectRecord['stage']) => {
-    const result = advanceProjectStage(project.id, nextStage);
-    if (result.ok) {
-      void quickUpdateProjectStrategy(project.id, { stage: nextStage });
+  const handleInlineStageChange = async (
+    project: NormalizedProjectRecord,
+    nextStage: ProjectRecord['stage']
+  ) => {
+    if (nextStage === project.stage) return;
+    const inStore = visibleProjects.some((x) => x.id === project.id);
+    if (inStore && API_MODE !== 'remote') {
+      advanceProjectStage(project.id, nextStage);
+      return;
+    }
+
+    const effectivePriceApproved =
+      Boolean(project.priceApproved) || isProjectPriceApproved(project.id);
+    const gate = validateStageAdvanceGate({
+      project,
+      targetStage: nextStage,
+      methodologyConfig,
+      ironTriangleEnabled: isFeatureEnabled('sales.ironTriangle'),
+      priceApprovalEnabled: isFeatureEnabled('sales.priceApproval'),
+      priceApproved: effectivePriceApproved,
+    });
+
+    if (!gate.ok) {
+      pushToast(gate.message || '请先在项目详情内完成必检要点后再推进阶段', 'warning');
+      setActiveProjectId(project.id);
+      return;
+    }
+
+    await advanceProjectStageApi(project.id, {
+      targetStage: nextStage,
+      currentStage: project.stage,
+      project,
+      methodologyConfig,
+      ironTriangleEnabled: isFeatureEnabled('sales.ironTriangle'),
+      priceApprovalEnabled: isFeatureEnabled('sales.priceApproval'),
+      priceApproved: effectivePriceApproved,
+    });
+
+    const patch: Partial<ProjectRecord> = {
+      stage: nextStage,
+      projectStatus:
+        nextStage === '合同签约' ? '签约' : nextStage === '丢单/取消' ? '丢单' : '跟单中',
+      winStatus: nextStage === '合同签约' ? '必签' : project.winStatus,
+      stageStayDays: 0,
+      stagnantDays: 0,
+      lastFollowAt: rhythmDates.today,
+    };
+    handleRemoteProjectPatch(project.id, patch);
+    if (inStore) {
+      advanceProjectStage(project.id, nextStage);
+    } else {
+      pushToast(`已推进至「${nextStage}」`, 'success');
     }
   };
 
@@ -582,7 +718,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                     <td className="whitespace-nowrap px-2 py-2.5">
                       <select
                         value={p.stage}
-                        onChange={(e) => handleInlineStageChange(p, e.target.value as ProjectRecord['stage'])}
+                        onChange={(e) => void handleInlineStageChange(p as NormalizedProjectRecord, e.target.value as ProjectRecord['stage'])}
                         className="h-6 max-w-[132px] rounded-md border border-[#DCE3EE] bg-white px-1.5 text-[11px] font-medium text-slate-700 outline-none focus:border-[#2356D8]"
                       >
                         {[...ACTIVE_PROJECT_STAGES, '丢单/取消'].map((st) => (
@@ -618,7 +754,12 @@ export const SalesProjectBoardPage: React.FC = () => {
                           onChange={(e) => {
                             const nextWin = e.target.value as PoolType;
                             void quickUpdateProjectStrategy(p.id, { winStatus: nextWin });
-                            updateProject(p.id, { winStatus: nextWin });
+                            handleRemoteProjectPatch(p.id, { winStatus: nextWin });
+                            if (visibleProjects.some((x) => x.id === p.id)) {
+                              updateProject(p.id, { winStatus: nextWin });
+                            } else {
+                              pushToast(`已移入${nextWin}池`, 'success');
+                            }
                           }}
                           className="h-6 rounded-md border border-[#DCE3EE] bg-white px-1.5 text-[11px] font-medium text-slate-700 outline-none focus:border-[#2356D8]"
                         >
@@ -762,19 +903,19 @@ export const SalesProjectBoardPage: React.FC = () => {
               {
                 value: '跟单中',
                 label: '跟单中',
-                count: visibleProjects.filter((p) => p.projectStatus === '跟单中').length,
+                count: sourceProjects.filter((p) => p.projectStatus === '跟单中').length,
               },
               {
                 value: '签约',
                 label: '已签约',
-                count: visibleProjects.filter((p) => p.projectStatus === '签约').length,
+                count: sourceProjects.filter((p) => p.projectStatus === '签约').length,
               },
               {
                 value: '丢单',
                 label: '丢单',
-                count: visibleProjects.filter((p) => p.projectStatus === '丢单').length,
+                count: sourceProjects.filter((p) => p.projectStatus === '丢单').length,
               },
-              { value: '全部', label: '全部', count: visibleProjects.length },
+              { value: '全部', label: '全部', count: sourceProjects.length },
             ]}
           />
           <button
@@ -825,18 +966,21 @@ export const SalesProjectBoardPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <select
-            aria-label="按负责人快捷筛选"
-            value={ownerFilter}
-            onChange={(e) => setOwnerFilter(e.target.value)}
-            className="oa-input h-8 w-auto py-1 text-xs"
-          >
-            {owners.map((o) => (
-              <option key={o} value={o}>
-                {o === '全部' ? '全部负责人' : o}
-              </option>
-            ))}
-          </select>
+          <div className="relative">
+            <select
+              aria-label="按负责人快捷筛选"
+              value={ownerFilter}
+              onChange={(e) => setOwnerFilter(e.target.value)}
+              className="oa-input h-8 w-auto appearance-none py-1 pl-2.5 pr-7 text-xs"
+            >
+              {owners.map((o) => (
+                <option key={o} value={o}>
+                  {o === '全部' ? '全部负责人' : o}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          </div>
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
@@ -1206,7 +1350,13 @@ export const SalesProjectBoardPage: React.FC = () => {
         <LayoutGroup id="sales-pool-accordion">
           <div className="flex flex-col gap-3 xl:flex-row xl:items-stretch">
             {POOL_META.map((pool) => {
-              const group = board.pools[pool.key];
+              const group = board?.pools?.[pool.key] ?? {
+                key: pool.key,
+                rows: [],
+                count: 0,
+                amountWan: 0,
+                sharePct: 0,
+              };
               const isExpanded = expandedPool === pool.key;
 
               return (
@@ -1558,17 +1708,28 @@ export const SalesProjectBoardPage: React.FC = () => {
         onClose={() => setFullscreenPool(null)}
         title={
           fullscreenPool
-            ? `${fullscreenPool}项目 · ${board.pools[fullscreenPool].count} 笔 · ¥${board.pools[fullscreenPool].amountWan.toFixed(1)} 万`
+            ? `${fullscreenPool}项目 · ${(board?.pools?.[fullscreenPool]?.count ?? 0)} 笔 · ¥${(board?.pools?.[fullscreenPool]?.amountWan ?? 0).toFixed(1)} 万`
             : ''
         }
         maxWidthClass="max-w-6xl"
       >
-        {fullscreenPool && renderFullPoolTable(board.pools[fullscreenPool].rows, true)}
+        {fullscreenPool && renderFullPoolTable(board?.pools?.[fullscreenPool]?.rows ?? [], true)}
       </Modal>
 
-      <ProjectFormDrawer open={createOpen} onClose={() => setCreateOpen(false)} />
+      <ProjectFormDrawer
+        open={createOpen}
+        onClose={() => {
+          setCreateOpen(false);
+          if (API_MODE === 'remote') {
+            void reloadRemoteBoard();
+          }
+        }}
+      />
       <ProjectLifecycleDrawer
         projectId={activeProjectId}
+        projectOverride={activeProjectRecord}
+        remoteProjects={sourceProjects}
+        onProjectPatched={handleRemoteProjectPatch}
         onClose={() => setActiveProjectId(null)}
         onOpenCustomer={(cname) => {
           setActiveProjectId(null);

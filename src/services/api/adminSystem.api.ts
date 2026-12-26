@@ -492,7 +492,7 @@ type CompactDictRow = [
 const RAW_DICT_103_SEED: CompactDictRow[] = [
   ['targetType', '目标类型', '原厂目标', 0, [['targetType_1', '年'], ['targetType_2', '季'], ['targetType_3', '月'], ['targetType_5', '周']]],
   ['region', '目标区域', '原厂目标', 0, [['region_1', '深圳'], ['region_2', '珠海'], ['region_3', '惠州'], ['region_5', '河源']]],
-  ['reason', '经营输单原因', '客户经营列表', 0, [['reason_1', '测试客户经营输单'], ['reason_2', '测试线索输单'], ['reason_3', '测试项目输单']]],
+  ['reason', '经营输单原因', '客户经营列表', 0, [['reason_1', '需求不匹配'], ['reason_2', '价格因素'], ['reason_3', '客户无预算'], ['reason_4', '竞争对手中标'], ['reason_5', '项目暂缓或取消']]],
   ['operationState', '客户经营状态', '客户经营列表', 0, [['operationState_1', '未进行'], ['operationState_2', '运行中'], ['operationState_3', '成交'], ['operationState_5', '失效'], ['operationState_6', '失败']]],
   ['operationSource', '机会来源', '客户经营列表', 0, [['operationSource_1', '渠道经营'], ['operationSource_2', '客户经营'], ['operationSource_3', '产品经营'], ['operationSource_5', '案例复制']]],
   ['operationStage', '经营阶段', '客户经营列表', 1, [['operationStage_1', '机会分析及输出'], ['operationStage_2', '机会验证'], ['operationStage_3', '机会跟进'], ['operationStage_5', '机会成交'], ['operationStage_6', '丢单/取消']]],
@@ -1046,6 +1046,84 @@ function cloneDict(d: SystemDictionary): SystemDictionary {
   return { ...d, entries: d.entries.map((e) => ({ ...e })) };
 }
 
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+function formatSafeDateTime(raw: unknown, withSeconds = false): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === 'undefined' || trimmed === 'null') return '';
+  if (/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$/.test(trimmed)) {
+    return withSeconds ? trimmed : trimmed.slice(0, 16);
+  }
+  const dt = new Date(trimmed);
+  if (Number.isNaN(dt.getTime())) return trimmed;
+  const base = `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+  return withSeconds ? `${base}:${pad2(dt.getSeconds())}` : base;
+}
+
+function normalizeDictEntry(raw: Record<string, unknown>, idx: number): DictEntryItem {
+  const status = typeof raw.status === 'string' ? raw.status : '有效';
+  return {
+    id: String(raw.id || `item-${idx}`),
+    code: String(raw.code || ''),
+    label: String(raw.label ?? raw.name ?? ''),
+    sort:
+      typeof raw.sort === 'number'
+        ? raw.sort
+        : typeof raw.sortOrder === 'number'
+        ? raw.sortOrder
+        : idx + 1,
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : status !== '停用',
+  };
+}
+
+function normalizeDictionary(raw: Record<string, unknown>): SystemDictionary {
+  const rawEntries = Array.isArray(raw.entries)
+    ? raw.entries
+    : Array.isArray(raw.items)
+    ? raw.items
+    : [];
+  const description = typeof raw.description === 'string' ? raw.description : '';
+  const updatedAt = formatSafeDateTime(
+    raw.updatedAt ?? raw.updated_at ?? raw.createdAt ?? raw.created_at,
+    false
+  );
+  const createdAt = formatSafeDateTime(raw.createdAt ?? raw.created_at, false);
+  const dictType = raw.type === '树形字典' || raw.dictType === '树形字典' ? '树形字典' : '简单键值';
+  return {
+    id: String(raw.id || raw.code || ''),
+    code: String(raw.code || ''),
+    name: String(raw.name || ''),
+    type: dictType,
+    category: String(raw.category || '协同办公'),
+    status: raw.status === '停用' ? '停用' : '有效',
+    ruleProtected:
+      typeof raw.ruleProtected === 'boolean'
+        ? raw.ruleProtected
+        : description.includes('谨慎') || description.includes('后台规则'),
+    creator: typeof raw.creator === 'string' && raw.creator.trim() ? raw.creator : '系统管理员',
+    createdAt: createdAt ? createdAt.slice(0, 10) : '',
+    updatedAt,
+    entries: rawEntries.map((entry, idx) =>
+      normalizeDictEntry((entry || {}) as Record<string, unknown>, idx)
+    ),
+  };
+}
+
+async function fetchRemoteDictionaryByCode(dictCode: string): Promise<SystemDictionary> {
+  const list = await listDictionaries();
+  const matched = list.find((d) => d.code === dictCode);
+  if (matched) return matched;
+  const res = await request<Record<string, unknown>[]>(
+    `/admin/system/dictionaries?code=${encodeURIComponent(dictCode)}`
+  );
+  const arr = Array.isArray(res.data) ? res.data : [];
+  if (arr.length > 0) return normalizeDictionary(arr[0]);
+  throw new Error('未能加载更新后的字典数据');
+}
+
 export async function listDictionaries(params?: {
   category?: string;
   keyword?: string;
@@ -1057,11 +1135,11 @@ export async function listDictionaries(params?: {
     if (params?.keyword) qs.set('keyword', params.keyword);
     if (params?.status) qs.set('status', params.status);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    const res = await request<SystemDictionary[] | { items: SystemDictionary[] }>(
+    const res = await request<Record<string, unknown>[] | { items: Record<string, unknown>[] }>(
       `/admin/system/dictionaries${suffix}`
     );
     const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
-    return list;
+    return list.map((item) => normalizeDictionary(item));
   }
 
   return mockDictionaries
@@ -1086,11 +1164,11 @@ export async function listDictionaries(params?: {
 
 export async function createDictionary(payload: CreateDictionaryPayload): Promise<SystemDictionary> {
   if (API_MODE === 'remote') {
-    const res = await request<SystemDictionary>('/admin/system/dictionaries', {
+    const res = await request<Record<string, unknown>>('/admin/system/dictionaries', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    return res.data;
+    return normalizeDictionary(res.data || {});
   }
 
   const code = payload.code.trim();
@@ -1137,14 +1215,14 @@ export async function toggleDictionaryStatus(
   status: '有效' | '停用'
 ): Promise<SystemDictionary> {
   if (API_MODE === 'remote') {
-    const res = await request<SystemDictionary>(
+    const res = await request<Record<string, unknown>>(
       `/admin/system/dictionaries/${encodeURIComponent(dictCode)}`,
       {
         method: 'PUT',
         body: JSON.stringify({ status }),
       }
     );
-    return res.data;
+    return normalizeDictionary(res.data || {});
   }
 
   const target = mockDictionaries.find((d) => d.code === dictCode);
@@ -1172,14 +1250,17 @@ export async function createDictionaryItem(
   payload: UpsertDictItemPayload
 ): Promise<SystemDictionary> {
   if (API_MODE === 'remote') {
-    const res = await request<SystemDictionary>(
+    const res = await request<Record<string, unknown>>(
       `/admin/system/dictionaries/${encodeURIComponent(dictCode)}/items`,
       {
         method: 'POST',
         body: JSON.stringify(payload),
       }
     );
-    return res.data;
+    if (res.data && (Array.isArray(res.data.entries) || Array.isArray(res.data.items))) {
+      return normalizeDictionary(res.data);
+    }
+    return fetchRemoteDictionaryByCode(dictCode);
   }
 
   const target = mockDictionaries.find((d) => d.code === dictCode);
@@ -1220,14 +1301,17 @@ export async function updateDictionaryItem(
   payload: Partial<UpsertDictItemPayload>
 ): Promise<SystemDictionary> {
   if (API_MODE === 'remote') {
-    const res = await request<SystemDictionary>(
+    const res = await request<Record<string, unknown>>(
       `/admin/system/dictionaries/${encodeURIComponent(dictCode)}/items/${encodeURIComponent(itemId)}`,
       {
         method: 'PUT',
         body: JSON.stringify(payload),
       }
     );
-    return res.data;
+    if (res.data && (Array.isArray(res.data.entries) || Array.isArray(res.data.items))) {
+      return normalizeDictionary(res.data);
+    }
+    return fetchRemoteDictionaryByCode(dictCode);
   }
 
   const target = mockDictionaries.find((d) => d.code === dictCode);
@@ -1265,11 +1349,14 @@ export async function updateDictionaryItem(
 
 export async function deleteDictionaryItem(dictCode: string, itemId: string): Promise<SystemDictionary> {
   if (API_MODE === 'remote') {
-    const res = await request<SystemDictionary>(
+    const res = await request<Record<string, unknown>>(
       `/admin/system/dictionaries/${encodeURIComponent(dictCode)}/items/${encodeURIComponent(itemId)}`,
       { method: 'DELETE' }
     );
-    return res.data;
+    if (res.data && (Array.isArray(res.data.entries) || Array.isArray(res.data.items))) {
+      return normalizeDictionary(res.data);
+    }
+    return fetchRemoteDictionaryByCode(dictCode);
   }
 
   const target = mockDictionaries.find((d) => d.code === dictCode);
@@ -1309,10 +1396,80 @@ function cloneSettings(s: SystemSettingsState): SystemSettingsState {
   };
 }
 
+function normalizeSystemSettings(raw: Record<string, unknown> | null | undefined): SystemSettingsState {
+  const base = cloneSettings(mockSettings);
+  if (!raw || typeof raw !== 'object') return base;
+  const rawOrgSync = (raw.orgSync && typeof raw.orgSync === 'object' ? raw.orgSync : {}) as Record<string, unknown>;
+  const rawSecurity = (raw.security && typeof raw.security === 'object' ? raw.security : {}) as Record<string, unknown>;
+  const rawStorage = (raw.storage && typeof raw.storage === 'object' ? raw.storage : {}) as Record<string, unknown>;
+  const rawPreview = (raw.preview && typeof raw.preview === 'object' ? raw.preview : {}) as Record<string, unknown>;
+  const rawMail = (raw.mail && typeof raw.mail === 'object' ? raw.mail : {}) as Record<string, unknown>;
+  const rawNotify = (raw.notify && typeof raw.notify === 'object' ? raw.notify : {}) as Record<string, unknown>;
+
+  const watermarkEnabled =
+    typeof rawSecurity.watermarkEnabled === 'boolean'
+      ? rawSecurity.watermarkEnabled
+      : typeof raw.watermarkEnabled === 'boolean'
+      ? raw.watermarkEnabled
+      : base.security.watermarkEnabled;
+
+  const rawMode =
+    (typeof rawOrgSync.mode === 'string' && rawOrgSync.mode.trim()) ||
+    (typeof raw.orgSyncMode === 'string' && raw.orgSyncMode.trim()) ||
+    base.orgSync.mode;
+  const normalizedMode =
+    rawMode === 'manual' || rawMode === 'MANUAL'
+      ? '自主维护并同步至钉钉'
+      : rawMode === 'dingtalk' || rawMode === 'wecom'
+      ? '钉钉 / 企微组织单向拉取'
+      : rawMode === 'ldap' || rawMode === 'ad'
+      ? 'LDAP / AD 域同步'
+      : rawMode;
+
+  const pickPositive = (v: unknown, fallback: number) =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback;
+
+  return {
+    orgSync: {
+      ...base.orgSync,
+      ...(rawOrgSync as Partial<SystemSettingsState['orgSync']>),
+      mode: normalizedMode,
+      corpName:
+        (typeof rawOrgSync.corpName === 'string' && rawOrgSync.corpName) ||
+        (typeof raw.companyName === 'string' && raw.companyName) ||
+        base.orgSync.corpName,
+    },
+    security: {
+      ...base.security,
+      ...(rawSecurity as Partial<SystemSettingsState['security']>),
+      watermarkEnabled,
+      sessionTimeoutMinutes: pickPositive(rawSecurity.sessionTimeoutMinutes, base.security.sessionTimeoutMinutes),
+      passwordMinLength: pickPositive(rawSecurity.passwordMinLength, base.security.passwordMinLength),
+      loginLockThreshold: pickPositive(rawSecurity.loginLockThreshold, base.security.loginLockThreshold),
+    },
+    storage: {
+      ...base.storage,
+      ...(rawStorage as Partial<SystemSettingsState['storage']>),
+    },
+    preview: {
+      ...base.preview,
+      ...(rawPreview as Partial<SystemSettingsState['preview']>),
+    },
+    mail: {
+      ...base.mail,
+      ...(rawMail as Partial<SystemSettingsState['mail']>),
+    },
+    notify: {
+      ...base.notify,
+      ...(rawNotify as Partial<SystemSettingsState['notify']>),
+    },
+  };
+}
+
 export async function getSystemSettings(): Promise<SystemSettingsState> {
   if (API_MODE === 'remote') {
-    const res = await request<SystemSettingsState>('/admin/system/settings');
-    return res.data;
+    const res = await request<Record<string, unknown>>('/admin/system/settings');
+    return normalizeSystemSettings(res.data);
   }
   return cloneSettings(mockSettings);
 }
@@ -1321,11 +1478,11 @@ export async function updateSystemSettings(
   payload: UpdateSystemSettingsPayload
 ): Promise<SystemSettingsState> {
   if (API_MODE === 'remote') {
-    const res = await request<SystemSettingsState>('/admin/system/settings', {
+    const res = await request<Record<string, unknown>>('/admin/system/settings', {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
-    return res.data;
+    return normalizeSystemSettings(res.data);
   }
 
   const beforeSnapshot = {
@@ -1423,21 +1580,44 @@ export async function testChannelConnection(
  * 3. 系统管理员与分管管理员 API
  * ========================================================================== */
 
+function normalizeAdminAccount(raw: Record<string, unknown>): AdminAccountItem {
+  const modules = Array.isArray(raw.modules) ? raw.modules.map(String) : [];
+  const isSystem =
+    typeof raw.isSystem === 'boolean'
+      ? raw.isSystem
+      : modules.length === 0 && (raw.orgScope === '全公司' || raw.id === 'admin:super');
+  const grantedAt =
+    formatSafeDateTime(raw.grantedAt ?? raw.createdAt, false).slice(0, 10) || getTodayStr();
+  return {
+    id: String(raw.id || ''),
+    username: String(raw.username || raw.userId || ''),
+    name: String(raw.name || raw.username || '管理员'),
+    org: String(raw.org || raw.deptName || '总经办'),
+    isSystem,
+    modules,
+    orgScope: String(raw.orgScope || (isSystem ? '全公司' : '本部门')),
+    grantedAt,
+  };
+}
+
 export async function listAdmins(): Promise<AdminAccountItem[]> {
   if (API_MODE === 'remote') {
-    const res = await request<AdminAccountItem[] | { items: AdminAccountItem[] }>('/admin/system/admins');
-    return Array.isArray(res.data) ? res.data : res.data?.items || [];
+    const res = await request<Record<string, unknown>[] | { items: Record<string, unknown>[] }>(
+      '/admin/system/admins'
+    );
+    const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
+    return list.map(normalizeAdminAccount);
   }
   return mockAdmins.map((a) => ({ ...a, modules: [...a.modules] }));
 }
 
 export async function createAdmin(payload: CreateAdminPayload): Promise<AdminAccountItem> {
   if (API_MODE === 'remote') {
-    const res = await request<AdminAccountItem>('/admin/system/admins', {
+    const res = await request<Record<string, unknown>>('/admin/system/admins', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    return res.data;
+    return normalizeAdminAccount(res.data || {});
   }
 
   const username = payload.username.trim();
@@ -1500,16 +1680,34 @@ export async function deleteAdmin(id: string): Promise<void> {
  * 4. 开放接口 OAuth2 客户端 API（Secret 强制掩码）
  * ========================================================================== */
 
+function normalizeOAuthClient(raw: Record<string, unknown>): OAuthClientItem {
+  const rawStatus = String(raw.status || '启用');
+  return {
+    id: String(raw.id || ''),
+    clientId: String(raw.clientId || ''),
+    name: String(raw.name || raw.clientId || ''),
+    clientSecretMasked: String(raw.clientSecretMasked || '••••••••••••••••'),
+    grantTypes: Array.isArray(raw.grantTypes) && raw.grantTypes.length > 0
+      ? raw.grantTypes.map(String)
+      : ['authorization_code'],
+    redirectUri: String(raw.redirectUri || ''),
+    scopes: Array.isArray(raw.scopes) ? raw.scopes.map(String) : [],
+    accessTokenValidity: typeof raw.accessTokenValidity === 'number' ? raw.accessTokenValidity : 7200,
+    refreshTokenValidity: typeof raw.refreshTokenValidity === 'number' ? raw.refreshTokenValidity : 604800,
+    status: rawStatus === 'disabled' || rawStatus === '停用' ? '停用' : '启用',
+    lastUsedAt: String(raw.lastUsedAt || '尚未调用'),
+    updatedAt: formatSafeDateTime(raw.updatedAt, false) || getTodayStr(),
+    remark: String(raw.remark || ''),
+  };
+}
+
 export async function listOAuthClients(): Promise<OAuthClientItem[]> {
   if (API_MODE === 'remote') {
-    const res = await request<OAuthClientItem[] | { items: OAuthClientItem[] }>(
+    const res = await request<Record<string, unknown>[] | { items: Record<string, unknown>[] }>(
       '/admin/system/oauth-clients'
     );
     const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
-    return items.map((item) => ({
-      ...item,
-      clientSecretMasked: item.clientSecretMasked || '••••••••••••••••',
-    }));
+    return items.map(normalizeOAuthClient);
   }
   return mockOAuthClients.map((c) => ({ ...c, grantTypes: [...c.grantTypes], scopes: [...c.scopes] }));
 }
@@ -1518,11 +1716,16 @@ export async function createOAuthClient(
   payload: CreateOAuthClientPayload
 ): Promise<OAuthClientSecretResult> {
   if (API_MODE === 'remote') {
-    const res = await request<OAuthClientSecretResult>('/admin/system/oauth-clients', {
+    const res = await request<Record<string, unknown>>('/admin/system/oauth-clients', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    return res.data;
+    const d = res.data || {};
+    const clientRaw = (d.client && typeof d.client === 'object' ? d.client : d) as Record<string, unknown>;
+    return {
+      client: normalizeOAuthClient(clientRaw),
+      oneTimeSecret: String(d.oneTimeSecret || '已在服务端加密保存'),
+    };
   }
 
   const clientId = payload.clientId.trim();
@@ -1570,11 +1773,16 @@ export async function createOAuthClient(
 
 export async function rotateOAuthClientSecret(id: string): Promise<OAuthClientSecretResult> {
   if (API_MODE === 'remote') {
-    const res = await request<OAuthClientSecretResult>(
+    const res = await request<Record<string, unknown>>(
       `/admin/system/oauth-clients/${encodeURIComponent(id)}/rotate-secret`,
       { method: 'POST' }
     );
-    return res.data;
+    const d = res.data || {};
+    const clientRaw = (d.client && typeof d.client === 'object' ? d.client : d) as Record<string, unknown>;
+    return {
+      client: normalizeOAuthClient(clientRaw),
+      oneTimeSecret: String(d.oneTimeSecret || ''),
+    };
   }
 
   const target = mockOAuthClients.find((c) => c.id === id);
@@ -1653,6 +1861,140 @@ export function verifyAuditLogsChain(records: AuditLogRecord[]): {
   };
 }
 
+const AUDIT_MODULE_LABELS: Record<string, string> = {
+  depts: '组织架构',
+  users: '组织架构',
+  roles: '组织角色',
+  dictionaries: '数据字典',
+  'dictionary-items': '数据字典',
+  settings: '系统设置',
+  admins: '管理员授权',
+  'oauth-clients': '开放接口',
+  customer: '客户渠道',
+  assetchannel: '渠道资产',
+  sales: '销售管理',
+  commerce: '商务管理',
+  delivery: '交付管理',
+  serviceticket: '工单服务',
+  operation: '续费经营',
+  kpi: '经营分析',
+  synergy: '协同办公',
+};
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  create: '新增记录',
+  update: '更新配置',
+  delete: '删除记录',
+  handover: '工作交接',
+  'reset-password': '重置密码',
+  members: '分配角色成员',
+  'rotate-secret': '重置客户端密钥',
+};
+
+function normalizeAuditLogRecord(raw: Record<string, unknown>): AuditLogRecord {
+  const rawModule = String(raw.module || '');
+  const rawAction = String(raw.action || '');
+  const moduleName = AUDIT_MODULE_LABELS[rawModule] || rawModule || '系统治理';
+  const actionName = AUDIT_ACTION_LABELS[rawAction] || rawAction || '操作变更';
+  const beforeData =
+    raw.beforeData && typeof raw.beforeData === 'object' && !Array.isArray(raw.beforeData)
+      ? (raw.beforeData as Record<string, unknown>)
+      : null;
+  const afterData =
+    raw.afterData && typeof raw.afterData === 'object' && !Array.isArray(raw.afterData)
+      ? (raw.afterData as Record<string, unknown>)
+      : null;
+  let detailStr = typeof raw.detail === 'string' ? raw.detail : '';
+  let resolvedBefore = beforeData;
+  let resolvedAfter = afterData;
+  if (!resolvedBefore && !resolvedAfter && detailStr.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(detailStr) as Record<string, unknown>;
+      if (typeof parsed.summary === 'string' && parsed.summary) {
+        detailStr = parsed.summary;
+      }
+      if (parsed.beforeData && typeof parsed.beforeData === 'object') {
+        resolvedBefore = parsed.beforeData as Record<string, unknown>;
+      }
+      if (parsed.afterData && typeof parsed.afterData === 'object') {
+        resolvedAfter = parsed.afterData as Record<string, unknown>;
+      }
+      if (!resolvedBefore && !resolvedAfter && Object.keys(parsed).length > 0) {
+        resolvedAfter = parsed;
+      }
+    } catch {
+      // keep raw detail string
+    }
+  }
+  return {
+    id: String(raw.id || ''),
+    seqNo: typeof raw.seqNo === 'number' ? raw.seqNo : Number(raw.seqNo || 0),
+    operator: String(raw.operator || raw.userName || '系统'),
+    username: String(raw.username || raw.userId || 'system'),
+    module: moduleName,
+    action: actionName,
+    target: String(raw.target || raw.targetId || '-'),
+    time: formatSafeDateTime(raw.time ?? raw.createdAt, true) || getNowDateTimeStr(),
+    ip: String(raw.ip || '127.0.0.1'),
+    detail: detailStr === '{}' ? '' : detailStr,
+    beforeData: resolvedBefore,
+    afterData: resolvedAfter,
+    prevHash: String(raw.prevHash || ''),
+    currHash: String(raw.currHash || ''),
+    hashVerified: typeof raw.hashVerified === 'boolean' ? raw.hashVerified : true,
+  };
+}
+
+function summarizeUserAgent(ua: string): string {
+  if (!ua) return '未知终端';
+  let browser = '浏览器';
+  if (ua.includes('Edg/')) browser = 'Edge';
+  else if (ua.includes('Chrome/')) browser = 'Chrome';
+  else if (ua.includes('Firefox/')) browser = 'Firefox';
+  else if (ua.includes('Safari/') && !ua.includes('Chrome')) browser = 'Safari';
+  else if (ua.toLowerCase().includes('curl')) browser = 'API Client';
+
+  let os = '';
+  if (ua.includes('Windows')) os = 'Windows';
+  else if (ua.includes('Mac OS X')) os = 'macOS';
+  else if (ua.includes('Android')) os = 'Android';
+  else if (ua.includes('iPhone') || ua.includes('iPad')) os = 'iOS';
+  else if (ua.includes('Linux')) os = 'Linux';
+  return os ? `${browser} / ${os}` : ua.length > 42 ? `${ua.slice(0, 40)}…` : ua;
+}
+
+function normalizeLoginLogRecord(raw: Record<string, unknown>): LoginLogRecord {
+  const ua = String(raw.browser || raw.userAgent || '');
+  const ip = String(raw.ip || '127.0.0.1');
+  const rawStatus = String(raw.status || '');
+  const username = String(raw.username || '');
+  const source: LoginLogRecord['source'] =
+    raw.source === 'PC门户' || raw.source === '移动端' || raw.source === '管理后台'
+      ? raw.source
+      : /Mobile|Android|iPhone/i.test(ua)
+      ? '移动端'
+      : username === 'admin'
+      ? '管理后台'
+      : 'PC门户';
+  const isPrivateIp =
+    ip === '::1' ||
+    ip.startsWith('127.') ||
+    ip.startsWith('10.') ||
+    ip.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
+  return {
+    id: String(raw.id || ''),
+    name: String(raw.name || raw.displayName || username || '系统用户'),
+    username: username || '-',
+    source,
+    status: rawStatus === 'success' || rawStatus === '成功' ? '成功' : '失败',
+    time: formatSafeDateTime(raw.time ?? raw.createdAt, true) || getNowDateTimeStr(),
+    browser: raw.browser ? String(raw.browser) : summarizeUserAgent(ua),
+    ip,
+    location: String(raw.location || (isPrivateIp ? '内网' : '国内')),
+  };
+}
+
 export async function listAuditLogs(query?: AuditLogsQuery): Promise<{
   items: AuditLogRecord[];
   summary: AuditChainSummary;
@@ -1661,19 +2003,23 @@ export async function listAuditLogs(query?: AuditLogsQuery): Promise<{
     const qs = new URLSearchParams();
     if (query?.startDate) qs.set('startDate', query.startDate);
     if (query?.endDate) qs.set('endDate', query.endDate);
-    if (query?.module) qs.set('module', query.module);
     if (query?.operator) qs.set('operator', query.operator);
     if (query?.keyword) qs.set('keyword', query.keyword);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     const res = await request<
-      AuditLogRecord[] | { items: AuditLogRecord[]; summary?: AuditChainSummary }
+      Record<string, unknown>[] | { items: Record<string, unknown>[]; summary?: AuditChainSummary }
     >(`/admin/system/audit-logs${suffix}`);
     const rawItems = Array.isArray(res.data) ? res.data : res.data?.items || [];
+    const normalized = rawItems.map(normalizeAuditLogRecord);
+    const filtered = normalized.filter((rec) => {
+      if (query?.module && query.module !== '全部' && rec.module !== query.module) return false;
+      return true;
+    });
     const remoteSummary = !Array.isArray(res.data) ? res.data?.summary : undefined;
     if (remoteSummary) {
-      return { items: rawItems, summary: remoteSummary };
+      return { items: filtered, summary: remoteSummary };
     }
-    const verified = verifyAuditLogsChain(rawItems);
+    const verified = verifyAuditLogsChain(filtered);
     return { items: verified.records, summary: verified.summary };
   }
 
@@ -1714,10 +2060,26 @@ export async function listLoginLogs(query?: LoginLogsQuery): Promise<LoginLogRec
     if (query?.source) qs.set('source', query.source);
     if (query?.keyword) qs.set('keyword', query.keyword);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    const res = await request<LoginLogRecord[] | { items: LoginLogRecord[] }>(
+    const res = await request<Record<string, unknown>[] | { items: Record<string, unknown>[] }>(
       `/auth/login-logs${suffix}`
     );
-    return Array.isArray(res.data) ? res.data : res.data?.items || [];
+    const raw = Array.isArray(res.data) ? res.data : res.data?.items || [];
+    return raw.map(normalizeLoginLogRecord).filter((l) => {
+      const datePart = l.time.slice(0, 10);
+      if (query?.startDate && datePart < query.startDate) return false;
+      if (query?.endDate && datePart > query.endDate) return false;
+      if (query?.source && query.source !== '全部' && l.source !== query.source) return false;
+      if (query?.keyword?.trim()) {
+        const kw = query.keyword.trim().toLowerCase();
+        return (
+          l.name.toLowerCase().includes(kw) ||
+          l.username.toLowerCase().includes(kw) ||
+          l.ip.includes(kw) ||
+          l.browser.toLowerCase().includes(kw)
+        );
+      }
+      return true;
+    });
   }
 
   return [...mockLoginLogs]
@@ -1744,20 +2106,46 @@ export async function listLoginLogs(query?: LoginLogsQuery): Promise<LoginLogRec
  * 6. 健康探测与阿里云隔离组件运行状态 API（严禁暴露任何明文密码）
  * ========================================================================== */
 
-function buildSanitizedRuntimeFromHealth(health: HealthCheckResponse): SystemRuntimeSnapshot {
-  const checkedAt = getNowDateTimeStr();
+interface RuntimeMetaOverrides {
+  serviceName?: string;
+  apiListen?: string;
+  webGateway?: string;
+  dictionaryCount?: number;
+  activeDepts?: number;
+  uptime?: string;
+  checkedAt?: string;
+}
+
+function resolveWebGateway(backendGateway?: string): string {
+  if (typeof window !== 'undefined' && window.location?.host) {
+    return window.location.host;
+  }
+  if (backendGateway && backendGateway.trim()) {
+    return backendGateway.trim();
+  }
+  return 'localhost';
+}
+
+function buildSanitizedRuntimeFromHealth(
+  health: HealthCheckResponse,
+  meta?: RuntimeMetaOverrides
+): SystemRuntimeSnapshot {
+  const checkedAt = meta?.checkedAt || getNowDateTimeStr();
   return {
     version: BRAND_CONFIG.version,
     environment: '生产环境',
-    serviceName: health.service || 'zhonganoa-api',
-    apiListen: '127.0.0.1:18050',
-    webGateway: 'zhonganoa-web-10005 (:10005)',
+    serviceName: meta?.serviceName || health.service || 'zhonganoa-api',
+    apiListen: meta?.apiListen || '127.0.0.1:18050',
+    webGateway: resolveWebGateway(meta?.webGateway),
     hostOs: 'Ubuntu 24.04.5 LTS',
     hostSpec: '8 vCPU / 14 GiB RAM',
-    uptime: '18 天 06 小时',
+    uptime: meta?.uptime || '持续运行中',
     licensedSeats: 2000,
-    activeDepts: 15,
-    dictionaryCount: mockDictionaries.length,
+    activeDepts: typeof meta?.activeDepts === 'number' && meta.activeDepts > 0 ? meta.activeDepts : 15,
+    dictionaryCount:
+      typeof meta?.dictionaryCount === 'number' && meta.dictionaryCount > 0
+        ? meta.dictionaryCount
+        : mockDictionaries.length,
     checkedAt,
     components: [
       {
@@ -1834,9 +2222,30 @@ export async function getHealthStatus(): Promise<HealthCheckResponse> {
 export async function getSystemRuntime(): Promise<SystemRuntimeSnapshot> {
   if (API_MODE === 'remote') {
     try {
-      const res = await request<SystemRuntimeSnapshot>('/admin/system/runtime');
-      if (res.data && Array.isArray(res.data.components)) {
-        return res.data;
+      const res = await request<
+        Partial<SystemRuntimeSnapshot> & Partial<HealthCheckResponse> & RuntimeMetaOverrides
+      >('/admin/system/runtime');
+      const d = res.data;
+      if (d && Array.isArray(d.components)) {
+        return {
+          ...(d as SystemRuntimeSnapshot),
+          webGateway: resolveWebGateway(d.webGateway),
+        };
+      }
+      if (d && typeof d.postgres === 'boolean') {
+        return buildSanitizedRuntimeFromHealth(
+          {
+            status: 'ok',
+            service: d.serviceName || 'zhonganoa-api',
+            postgres: Boolean(d.postgres),
+            redis: Boolean(d.redis),
+            minio: Boolean(d.minio),
+            rabbitmq: Boolean(d.rabbitmq),
+            embedding: d.embedding,
+            time: new Date().toISOString(),
+          },
+          d
+        );
       }
     } catch {
       // 后端早期阶段若仅启用 /api/v1/health，则降级组合健康探针状态

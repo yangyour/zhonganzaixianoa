@@ -66,7 +66,7 @@ func search(q *gorm.DB, c *gin.Context) *gorm.DB {
 		}
 	}
 	if k := strings.TrimSpace(c.Query("keyword")); k != "" {
-		q = q.Where("strpos(normalized_name, ?) > 0 OR strpos(lower(code),lower(?)) > 0", normalize(k), k)
+		q = q.Where("strpos(normalized_name, ?) > 0 OR strpos(lower(code),lower(?)) > 0 OR strpos(lower(owner_name),lower(?)) > 0", normalize(k), k, k)
 	}
 	return q
 }

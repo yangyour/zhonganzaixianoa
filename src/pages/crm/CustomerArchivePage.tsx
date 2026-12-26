@@ -19,9 +19,11 @@ import {
 } from 'lucide-react';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
 import { recommendCustomerHandoverSuccessor } from '@/utils/hrAiEngine';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { VendorLogo } from '@/components/common/VendorLogo';
 import { IronTriangleBadge, MspBadge } from '@/components/common/VisualBadges';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
@@ -41,9 +43,11 @@ import {
 import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
 import {
   customerApi,
+  directoryItemToCustomerRecord,
   getCustomerCreditCode,
   maskCreditCode,
   type CustomerDirectoryScope,
+  type RemoteCustomerRecord,
 } from '@/services/api/customer.api';
 import type { CustomerClaimRequest, CustomerRecord, CustomerTransferRecord } from '@/types/oa';
 
@@ -90,7 +94,16 @@ export const CustomerArchivePage: React.FC = () => {
   const [deptFilter, setDeptFilter] = useState<string>('全部部门');
   const [ownerFilter, setOwnerFilter] = useState<string>('全部负责人');
   const [keyword, setKeyword] = useState('');
+  const debouncedKeyword = useDebouncedValue(keyword, 220);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  // 真实远端客户目录与当前账号权限内客户集（remote 模式下 100% 消费后端真实库数据）
+  const [remoteDirectoryBase, setRemoteDirectoryBase] = useState<RemoteCustomerRecord[] | null>(
+    null
+  );
+  const [remoteFilteredRows, setRemoteFilteredRows] = useState<RemoteCustomerRecord[] | null>(null);
+  const [remoteScopedIds, setRemoteScopedIds] = useState<Set<string> | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [activeCustomerId, setActiveCustomerId] = useState<string | null>(null);
@@ -102,14 +115,14 @@ export const CustomerArchivePage: React.FC = () => {
   const [claimDesc, setClaimDesc] = useState('');
   const [claimSubmitting, setClaimSubmitting] = useState(false);
 
-  // 客户交接工作台弹窗（离职 / 调岗批量交接）
+  // 客户交接工作台弹窗（离职 / 调岗批量交接；非管理员严格锁定当前登录人本人）
   const [handoverOpen, setHandoverOpen] = useState(false);
   const [handoverMode, setHandoverMode] = useState<'selected' | 'byOwner'>('selected');
-  const [handoverFromOwner, setHandoverFromOwner] = useState('张晓明');
+  const [handoverFromOwner, setHandoverFromOwner] = useState(meName);
   const [handoverCustomerIds, setHandoverCustomerIds] = useState<string[]>([]);
-  const [handoverToOwner, setHandoverToOwner] = useState('王海洋');
+  const [handoverToOwner, setHandoverToOwner] = useState('');
   const [handoverReason, setHandoverReason] =
-    useState<CustomerTransferRecord['reasonType']>('员工离职交接');
+    useState<CustomerTransferRecord['reasonType']>('调岗交接');
   const [handoverSyncProjects, setHandoverSyncProjects] = useState(true);
   const [handoverRemark, setHandoverRemark] = useState('');
   const [handoverSubmitting, setHandoverSubmitting] = useState(false);
@@ -119,7 +132,65 @@ export const CustomerArchivePage: React.FC = () => {
   const [recordsTab, setRecordsTab] = useState<'claims' | 'transfers'>('claims');
   const [reviewComments, setReviewComments] = useState<Record<string, string>>({});
 
-  // remote 模式下同步拉取全司防撞单目录（快速筛选自动取消旧请求）
+  // 非管理员切换账号时同步锁定原负责人为本人
+  useEffect(() => {
+    if (!canApproveOrHandoverAll) {
+      setHandoverFromOwner(meName);
+    }
+  }, [meName, canApproveOrHandoverAll]);
+
+  // remote 模式下先加载全司真实目录基线 + 当前账号权限内完整档案（用于精准统计、下拉选项与 360° 权限对齐）
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.all([
+      customerApi.searchCustomerDirectory(
+        { currentUserName: meName },
+        {
+          fallbackCustomers: customers,
+          canViewRecord,
+          signal: controller.signal,
+        }
+      ),
+      customerApi.listScopedCustomers(
+        { period: 'all' },
+        {
+          fallbackCustomers: customers,
+          signal: controller.signal,
+        }
+      ),
+    ])
+      .then(([dirRes, scopedRes]) => {
+        if (dirRes.source === 'remote') {
+          const scopedMap = new Map<string, RemoteCustomerRecord>();
+          if (scopedRes.source === 'remote') {
+            scopedRes.data.items.forEach((item) => scopedMap.set(item.id, item));
+          }
+          const mergedBase = dirRes.data.items.map((dirItem) => {
+            const full = scopedMap.get(dirItem.id);
+            const fromDir = directoryItemToCustomerRecord(dirItem);
+            return full
+              ? {
+                  ...fromDir,
+                  ...full,
+                  salesDept: full.salesDept || fromDir.salesDept,
+                  canRequestTransfer: dirItem.canRequestTransfer,
+                }
+              : fromDir;
+          });
+          setRemoteDirectoryBase(mergedBase);
+          setRemoteScopedIds(
+            scopedRes.source === 'remote' ? new Set(scopedMap.keys()) : null
+          );
+        } else {
+          setRemoteDirectoryBase(null);
+          setRemoteScopedIds(null);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [user?.id, meName, reloadSeq, canViewRecord]);
+
+  // remote 模式下按筛选条件实时调用 GET /api/v1/customers/directory
   useEffect(() => {
     const controller = new AbortController();
     void customerApi
@@ -128,7 +199,7 @@ export const CustomerArchivePage: React.FC = () => {
           scope: scopeTab,
           dept: deptFilter,
           owner: ownerFilter,
-          keyword,
+          keyword: debouncedKeyword,
           currentUserName: meName,
         },
         {
@@ -137,9 +208,34 @@ export const CustomerArchivePage: React.FC = () => {
           signal: controller.signal,
         }
       )
+      .then((res) => {
+        if (res.source === 'remote') {
+          const baseMap = new Map<string, RemoteCustomerRecord>();
+          (remoteDirectoryBase || []).forEach((item) => baseMap.set(item.id, item));
+          const merged = res.data.items.map((dirItem) => {
+            const existing = baseMap.get(dirItem.id);
+            const fromDir = directoryItemToCustomerRecord(dirItem);
+            return existing ? { ...fromDir, ...existing } : fromDir;
+          });
+          setRemoteFilteredRows(merged);
+        } else {
+          setRemoteFilteredRows(null);
+        }
+      })
       .catch(() => {});
     return () => controller.abort();
-  }, [scopeTab, deptFilter, ownerFilter, keyword, meName, customers, canViewRecord]);
+  }, [
+    scopeTab,
+    deptFilter,
+    ownerFilter,
+    debouncedKeyword,
+    meName,
+    reloadSeq,
+    remoteDirectoryBase,
+    canViewRecord,
+  ]);
+
+  const archiveCustomers: RemoteCustomerRecord[] = remoteDirectoryBase ?? customers;
 
   const empMap = useMemo(() => {
     const map = new Map<string, (typeof ORG_EMPLOYEES)[number]>();
@@ -147,35 +243,54 @@ export const CustomerArchivePage: React.FC = () => {
     return map;
   }, []);
 
-  const isResignedOwner = (ownerName: string) => empMap.get(ownerName)?.status === '已离职';
-  const isDormant = (c: CustomerRecord) =>
-    (c.unfollowedDays ?? 0) >= 30 || isResignedOwner(c.salesOwner);
+  const getCustomerDept = (c: RemoteCustomerRecord) =>
+    c.salesDept || empMap.get(c.salesOwner)?.dept || '销售一部（政企与制造）';
+
+  const isResignedOwner = (ownerName: string) =>
+    !ownerName || ownerName === '未分配' || empMap.get(ownerName)?.status === '已离职';
+  const isDormant = (c: RemoteCustomerRecord) =>
+    (c.unfollowedDays ?? 0) >= 30 ||
+    c.followStatus === '低活跃' ||
+    c.followStatus === '待跟进' ||
+    isResignedOwner(c.salesOwner);
+
+  const canViewArchiveCustomer = (c: RemoteCustomerRecord): boolean => {
+    if (user?.isAdmin) return true;
+    if (remoteScopedIds !== null) {
+      return remoteScopedIds.has(c.id) || c.salesOwner === meName;
+    }
+    return canViewRecord(c);
+  };
 
   const deptSelectOptions = useMemo(() => {
     const counts = new Map<string, number>();
-    customers.forEach((c) => {
-      const d = empMap.get(c.salesOwner)?.dept;
+    archiveCustomers.forEach((c) => {
+      const d = getCustomerDept(c);
       if (d) counts.set(d, (counts.get(d) || 0) + 1);
     });
     return [
-      { value: '全部部门', label: '全部部门', count: customers.length },
+      { value: '全部部门', label: '全部部门', count: archiveCustomers.length },
       ...Array.from(counts.entries()).map(([dept, count]) => ({
         value: dept,
         label: dept.replace(/（.*?）/, ''),
         count,
       })),
     ];
-  }, [customers, empMap]);
+  }, [archiveCustomers, empMap]);
 
   const ownerSelectOptions = useMemo(() => {
     const counts = new Map<string, number>();
-    customers.forEach((c) => {
+    archiveCustomers.forEach((c) => {
       if (!c.salesOwner) return;
-      if (deptFilter !== '全部部门' && empMap.get(c.salesOwner)?.dept !== deptFilter) return;
+      if (deptFilter !== '全部部门' && getCustomerDept(c) !== deptFilter) return;
       counts.set(c.salesOwner, (counts.get(c.salesOwner) || 0) + 1);
     });
     return [
-      { value: '全部负责人', label: '全部负责人', count: Array.from(counts.values()).reduce((s, n) => s + n, 0) },
+      {
+        value: '全部负责人',
+        label: '全部负责人',
+        count: Array.from(counts.values()).reduce((s, n) => s + n, 0),
+      },
       ...Array.from(counts.entries()).map(([name, count]) => ({
         value: name,
         label: name,
@@ -183,7 +298,7 @@ export const CustomerArchivePage: React.FC = () => {
         resigned: isResignedOwner(name),
       })),
     ];
-  }, [customers, deptFilter, empMap]);
+  }, [archiveCustomers, deptFilter, empMap]);
 
   const activeSalesEmployees = useMemo(
     () =>
@@ -196,24 +311,21 @@ export const CustomerArchivePage: React.FC = () => {
   );
 
   const stats = useMemo(() => {
-    const mine = customers.filter((c) => c.salesOwner === meName).length;
-    const others = customers.filter((c) => c.salesOwner !== meName).length;
-    const needHandover = customers.filter((c) => isDormant(c)).length;
+    const mine = archiveCustomers.filter((c) => c.salesOwner === meName).length;
+    const others = archiveCustomers.filter((c) => c.salesOwner !== meName).length;
+    const needHandover = archiveCustomers.filter((c) => isDormant(c)).length;
     const pendingClaims = customerClaimRequests.filter((r) => r.status === '待审批').length;
-    return { total: customers.length, mine, others, needHandover, pendingClaims };
-  }, [customers, meName, customerClaimRequests, empMap]);
+    return { total: archiveCustomers.length, mine, others, needHandover, pendingClaims };
+  }, [archiveCustomers, meName, customerClaimRequests, empMap]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    return customers.filter((c) => {
+    const localFiltered = archiveCustomers.filter((c) => {
       if (scopeTab === 'mine' && c.salesOwner !== meName) return false;
       if (scopeTab === 'others' && c.salesOwner === meName) return false;
       if (scopeTab === 'pendingHandover' && !isDormant(c)) return false;
 
-      if (deptFilter !== '全部部门') {
-        const d = empMap.get(c.salesOwner)?.dept || '';
-        if (d !== deptFilter) return false;
-      }
+      if (deptFilter !== '全部部门' && getCustomerDept(c) !== deptFilter) return false;
       if (ownerFilter !== '全部负责人' && c.salesOwner !== ownerFilter) return false;
       if (kw) {
         const credit = getCustomerCreditCode(c).toLowerCase();
@@ -227,16 +339,40 @@ export const CustomerArchivePage: React.FC = () => {
       }
       return true;
     });
-  }, [customers, scopeTab, meName, deptFilter, ownerFilter, keyword, empMap]);
 
-  // 可交接的客户集合（本人、主管全局权限或离职员工名下）
+    if (remoteFilteredRows !== null) {
+      // 若用户输入尚在防抖中或按负责人/沉默态筛选，确保结果与真实库实时一致
+      if (keyword.trim() !== debouncedKeyword.trim()) {
+        return localFiltered;
+      }
+      if (scopeTab === 'pendingHandover' && remoteFilteredRows.length === 0 && localFiltered.length > 0) {
+        return localFiltered;
+      }
+      if (kw && remoteFilteredRows.length === 0 && localFiltered.length > 0) {
+        return localFiltered;
+      }
+      return remoteFilteredRows;
+    }
+    return localFiltered;
+  }, [
+    archiveCustomers,
+    remoteFilteredRows,
+    scopeTab,
+    meName,
+    deptFilter,
+    ownerFilter,
+    keyword,
+    debouncedKeyword,
+    empMap,
+  ]);
+
+  // 可交接的客户集合：管理员/主管可交接全部（含离职员工名下）；普通销售严格限定本人名下客户
   const handoverEligibleCustomers = useMemo(
     () =>
-      customers.filter(
-        (c) =>
-          c.salesOwner === meName || canApproveOrHandoverAll || isResignedOwner(c.salesOwner)
-      ),
-    [customers, meName, canApproveOrHandoverAll, empMap]
+      canApproveOrHandoverAll
+        ? archiveCustomers
+        : archiveCustomers.filter((c) => c.salesOwner === meName),
+    [archiveCustomers, meName, canApproveOrHandoverAll]
   );
 
   const openClaimModal = (c: CustomerRecord) => {
@@ -246,13 +382,21 @@ export const CustomerArchivePage: React.FC = () => {
   };
 
   const openHandoverForSingle = (c: CustomerRecord) => {
+    // 越权防线：非管理员不可直接交接他人名下客户，引导走划转申请
+    if (!canApproveOrHandoverAll && c.salesOwner !== meName) {
+      openClaimModal(c);
+      return;
+    }
     setSelectedIds([c.id]);
     setHandoverMode('selected');
     setHandoverCustomerIds([c.id]);
-    setHandoverFromOwner(c.salesOwner);
-    setHandoverReason(isResignedOwner(c.salesOwner) ? '员工离职交接' : '调岗交接');
+    const fromOwner = canApproveOrHandoverAll ? c.salesOwner : meName;
+    setHandoverFromOwner(fromOwner);
+    setHandoverReason(
+      canApproveOrHandoverAll && isResignedOwner(c.salesOwner) ? '员工离职交接' : '调岗交接'
+    );
     const defaultReceiver =
-      activeSalesEmployees.find((e) => e.name !== c.salesOwner)?.name || '王海洋';
+      activeSalesEmployees.find((e) => e.name !== fromOwner)?.name || '';
     setHandoverToOwner(defaultReceiver);
     setHandoverRemark('');
     setHandoverOpen(true);
@@ -265,36 +409,51 @@ export const CustomerArchivePage: React.FC = () => {
     if (eligibleSelected.length > 0) {
       setHandoverMode('selected');
       setHandoverCustomerIds(eligibleSelected);
-      const first = customers.find((c) => c.id === eligibleSelected[0]);
-      const fromOwner = first?.salesOwner || meName;
+      const first = archiveCustomers.find((c) => c.id === eligibleSelected[0]);
+      const fromOwner = canApproveOrHandoverAll ? first?.salesOwner || meName : meName;
       setHandoverFromOwner(fromOwner);
       const defaultReceiver =
-        activeSalesEmployees.find((e) => e.name !== fromOwner)?.name || '王海洋';
+        activeSalesEmployees.find((e) => e.name !== fromOwner)?.name || '';
       setHandoverToOwner(defaultReceiver);
+      setHandoverReason(
+        canApproveOrHandoverAll && isResignedOwner(fromOwner) ? '员工离职交接' : '调岗交接'
+      );
     } else {
       setHandoverMode('byOwner');
-      const resignedOwner = customers.find((c) => isResignedOwner(c.salesOwner))?.salesOwner;
-      const fromOwner = resignedOwner || meName;
+      const resignedOwner = canApproveOrHandoverAll
+        ? archiveCustomers.find((c) => isResignedOwner(c.salesOwner))?.salesOwner
+        : undefined;
+      const fromOwner = canApproveOrHandoverAll ? resignedOwner || meName : meName;
       setHandoverFromOwner(fromOwner);
       setHandoverCustomerIds(
-        customers.filter((c) => c.salesOwner === fromOwner).map((c) => c.id)
+        handoverEligibleCustomers.filter((c) => c.salesOwner === fromOwner).map((c) => c.id)
       );
       const defaultReceiver =
-        activeSalesEmployees.find((e) => e.name !== fromOwner)?.name || '王海洋';
+        activeSalesEmployees.find((e) => e.name !== fromOwner)?.name || '';
       setHandoverToOwner(defaultReceiver);
+      setHandoverReason(
+        canApproveOrHandoverAll && isResignedOwner(fromOwner) ? '员工离职交接' : '调岗交接'
+      );
     }
-    setHandoverReason('员工离职交接');
     setHandoverRemark('');
     setHandoverOpen(true);
   };
 
   const handoverTargetCustomers = useMemo(() => {
+    const effectiveFrom = canApproveOrHandoverAll ? handoverFromOwner : meName;
     if (handoverMode === 'byOwner') {
-      return customers.filter((c) => c.salesOwner === handoverFromOwner);
+      return handoverEligibleCustomers.filter((c) => c.salesOwner === effectiveFrom);
     }
     const idSet = new Set(handoverCustomerIds);
-    return customers.filter((c) => idSet.has(c.id));
-  }, [handoverMode, handoverFromOwner, handoverCustomerIds, customers]);
+    return handoverEligibleCustomers.filter((c) => idSet.has(c.id));
+  }, [
+    handoverMode,
+    handoverFromOwner,
+    handoverCustomerIds,
+    handoverEligibleCustomers,
+    canApproveOrHandoverAll,
+    meName,
+  ]);
 
   const handoverAffectedProjectsCount = useMemo(() => {
     const names = new Set(handoverTargetCustomers.map((c) => c.name));
@@ -304,19 +463,29 @@ export const CustomerArchivePage: React.FC = () => {
   const handoverRecs = useMemo(
     () =>
       recommendCustomerHandoverSuccessor({
-        fromOwner: handoverFromOwner,
+        fromOwner: canApproveOrHandoverAll ? handoverFromOwner : meName,
         targetCustomers: handoverTargetCustomers,
-        allCustomers: customers,
+        allCustomers: archiveCustomers,
         projects,
         employees: hrEmployees,
       }),
-    [handoverFromOwner, handoverTargetCustomers, customers, projects, hrEmployees]
+    [
+      canApproveOrHandoverAll,
+      handoverFromOwner,
+      meName,
+      handoverTargetCustomers,
+      archiveCustomers,
+      projects,
+      hrEmployees,
+    ]
   );
 
   const handoverFromOptions = useMemo(() => {
-    const names = Array.from(new Set(handoverEligibleCustomers.map((c) => c.salesOwner)));
+    const names = canApproveOrHandoverAll
+      ? Array.from(new Set(handoverEligibleCustomers.map((c) => c.salesOwner)))
+      : [meName];
     return names.map((name) => {
-      const cnt = customers.filter((c) => c.salesOwner === name).length;
+      const cnt = handoverEligibleCustomers.filter((c) => c.salesOwner === name).length;
       const emp = empMap.get(name);
       return {
         value: name,
@@ -326,21 +495,22 @@ export const CustomerArchivePage: React.FC = () => {
         resigned: emp?.status === '已离职',
       };
     });
-  }, [handoverEligibleCustomers, customers, empMap]);
+  }, [handoverEligibleCustomers, canApproveOrHandoverAll, meName, empMap]);
 
   const handoverToOptions = useMemo(
     () =>
       activeSalesEmployees.map((emp) => {
-        const cnt = customers.filter((c) => c.salesOwner === emp.name).length;
+        const cnt = archiveCustomers.filter((c) => c.salesOwner === emp.name).length;
+        const effectiveFrom = canApproveOrHandoverAll ? handoverFromOwner : meName;
         return {
           value: emp.name,
           label: emp.name,
           count: cnt,
           dept: emp.dept.replace(/（.*?）/, ''),
-          disabled: handoverMode === 'byOwner' && emp.name === handoverFromOwner,
+          disabled: emp.name === effectiveFrom,
         };
       }),
-    [activeSalesEmployees, customers, handoverMode, handoverFromOwner]
+    [activeSalesEmployees, archiveCustomers, canApproveOrHandoverAll, handoverFromOwner, meName]
   );
 
   const handoverCustomerOptions = useMemo(
@@ -352,6 +522,11 @@ export const CustomerArchivePage: React.FC = () => {
         resigned: isResignedOwner(c.salesOwner),
       })),
     [handoverEligibleCustomers, empMap]
+  );
+
+  const activeCustomer = useMemo(
+    () => archiveCustomers.find((c) => c.id === activeCustomerId) || null,
+    [archiveCustomers, activeCustomerId]
   );
 
   const submitClaim = async () => {
@@ -376,6 +551,7 @@ export const CustomerArchivePage: React.FC = () => {
       });
       setClaimTarget(null);
       setClaimDesc('');
+      setReloadSeq((n) => n + 1);
     } finally {
       setClaimSubmitting(false);
     }
@@ -390,12 +566,17 @@ export const CustomerArchivePage: React.FC = () => {
       pushToast('请选择接收销售', 'warning');
       return;
     }
+    const effectiveFrom = canApproveOrHandoverAll ? handoverFromOwner : meName;
+    if (!canApproveOrHandoverAll && handoverTargetCustomers.some((c) => c.salesOwner !== meName)) {
+      pushToast('仅可交接本人名下客户', 'warning');
+      return;
+    }
     const targetIds = handoverTargetCustomers.map((c) => c.id);
     setHandoverSubmitting(true);
     try {
       await customerApi.transferCustomers({
         customerIds: targetIds,
-        fromOwner: handoverFromOwner,
+        fromOwner: effectiveFrom,
         toOwner: handoverToOwner,
         reasonType: handoverReason,
         syncActiveProjects: handoverSyncProjects,
@@ -403,7 +584,7 @@ export const CustomerArchivePage: React.FC = () => {
       });
       handoverCustomers({
         customerIds: targetIds,
-        fromOwner: handoverFromOwner,
+        fromOwner: effectiveFrom,
         toOwner: handoverToOwner,
         reasonType: handoverReason,
         syncActiveProjects: handoverSyncProjects,
@@ -411,6 +592,7 @@ export const CustomerArchivePage: React.FC = () => {
       });
       setSelectedIds([]);
       setHandoverOpen(false);
+      setReloadSeq((n) => n + 1);
     } finally {
       setHandoverSubmitting(false);
     }
@@ -425,6 +607,7 @@ export const CustomerArchivePage: React.FC = () => {
       delete next[req.id];
       return next;
     });
+    setReloadSeq((n) => n + 1);
   };
 
   const pendingClaimMap = useMemo(() => {
@@ -481,11 +664,12 @@ export const CustomerArchivePage: React.FC = () => {
 
       {/* 单行筛选与主操作工具条 */}
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-1.5 xl:flex-nowrap">
-        <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 xl:flex-nowrap">
           <SegmentedTabs
             layoutId="cus-archive-scope"
             value={scopeTab}
             onChange={(v) => setScopeTab(v as CustomerDirectoryScope)}
+            className="!flex-nowrap [&>button]:!px-2"
             options={[
               { value: 'all', label: '全公司', count: stats.total },
               { value: 'mine', label: '我负责', count: stats.mine },
@@ -502,7 +686,7 @@ export const CustomerArchivePage: React.FC = () => {
               setDeptFilter(val || '全部部门');
               setOwnerFilter('全部负责人');
             }}
-            className="w-28"
+            className="w-[104px] shrink-0"
             options={deptSelectOptions}
             optionRender={(opt) => (
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -517,7 +701,7 @@ export const CustomerArchivePage: React.FC = () => {
             optionFilterProp="label"
             value={ownerFilter}
             onChange={(val) => setOwnerFilter(val || '全部负责人')}
-            className="w-28"
+            className="w-[104px] shrink-0"
             options={ownerSelectOptions}
             optionRender={(opt) => (
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -538,7 +722,7 @@ export const CustomerArchivePage: React.FC = () => {
             value={keyword}
             onChange={setKeyword}
             placeholder="搜企业名 / 归属人"
-            widthClass="w-40"
+            widthClass="w-36"
           />
           <button
             type="button"
@@ -566,8 +750,13 @@ export const CustomerArchivePage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
-            className="oa-btn-brand h-8 px-3 text-xs"
+            onClick={() => {
+              setCreateOpen(true);
+              void customerApi
+                .searchCustomerDirectory({ currentUserName: meName }, { fallbackCustomers: customers, canViewRecord })
+                .catch(() => {});
+            }}
+            className="oa-btn-brand h-8 px-2.5 text-xs whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             新增客户
@@ -619,11 +808,12 @@ export const CustomerArchivePage: React.FC = () => {
               ) : (
                 filtered.map((c) => {
                   const emp = empMap.get(c.salesOwner);
-                  const resigned = emp?.status === '已离职';
+                  const resigned = isResignedOwner(c.salesOwner);
                   const unfollowed = c.unfollowedDays ?? 0;
                   const isMine = c.salesOwner === meName;
-                  const canViewDetail = canViewRecord(c);
+                  const canViewDetail = canViewArchiveCustomer(c);
                   const creditCode = getCustomerCreditCode(c);
+                  const deptDisplay = getCustomerDept(c);
                   const activeProjCount = projects.filter(
                     (p) => p.customerName === c.name && p.projectStatus === '跟单中'
                   ).length;
@@ -688,9 +878,9 @@ export const CustomerArchivePage: React.FC = () => {
                         </div>
                         <div
                           className="mt-0.5 truncate text-[10.5px] text-slate-400"
-                          title={emp?.dept || '销售一部'}
+                          title={deptDisplay}
                         >
-                          {(emp?.dept || '销售一部').replace(/（.*?）/, '')}
+                          {deptDisplay.replace(/（.*?）/, '')}
                           {emp?.manager && emp.manager !== '-' ? ` · ${emp.manager}` : ''}
                         </div>
                       </td>
@@ -795,7 +985,7 @@ export const CustomerArchivePage: React.FC = () => {
                             </ActionPill>
                           ) : null}
 
-                          {(isMine || canApproveOrHandoverAll || resigned) && (
+                          {(isMine || canApproveOrHandoverAll) && (
                             <button
                               type="button"
                               onClick={() => openHandoverForSingle(c)}
@@ -814,7 +1004,7 @@ export const CustomerArchivePage: React.FC = () => {
           </table>
         </div>
         <TableFooter
-          total={customers.length}
+          total={archiveCustomers.length}
           filteredTotal={filtered.length}
           summaryMetrics={[
             { label: '我负责', value: `${stats.mine} 家`, tone: 'brand' },
@@ -974,13 +1164,23 @@ export const CustomerArchivePage: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {handoverMode === 'byOwner' && (
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">原负责人 *</label>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="font-medium text-slate-600">原负责人 *</label>
+                  {!canApproveOrHandoverAll && (
+                    <span className="inline-flex items-center gap-1 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                      <Lock className="h-2.5 w-2.5" />
+                      仅限本人
+                    </span>
+                  )}
+                </div>
                 <Select
                   className="w-full"
                   showSearch
+                  disabled={!canApproveOrHandoverAll}
                   optionFilterProp="label"
-                  value={handoverFromOwner}
+                  value={canApproveOrHandoverAll ? handoverFromOwner : meName}
                   onChange={(name) => {
+                    if (!canApproveOrHandoverAll) return;
                     setHandoverFromOwner(name);
                     if (handoverToOwner === name) {
                       const fallbackTo =
@@ -1076,13 +1276,29 @@ export const CustomerArchivePage: React.FC = () => {
                         setHandoverToOwner(rec.name);
                         setHandoverRemark(rec.draftRemark);
                       }}
-                      className={`rounded-lg px-2.5 py-1 text-left text-[11px] ring-1 ring-inset transition ${
+                      className={`inline-flex flex-wrap items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] ring-1 ring-inset transition ${
                         active
                           ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-[#2356D8]'
                           : 'bg-white text-slate-600 ring-[#E2E8F0] hover:text-[#2356D8]'
                       }`}
                     >
-                      {rec.name} · {rec.reason}
+                      <span className="font-semibold text-slate-900">{rec.name}</span>
+                      {rec.matchedVendors.length > 0 && (
+                        <span className="inline-flex items-center gap-1">
+                          {rec.matchedVendors.map((brand) => (
+                            <VendorLogo
+                              key={brand}
+                              brand={brand}
+                              size="xs"
+                              variant="pill"
+                              className="!px-1.5 !py-0 !text-[10px]"
+                            />
+                          ))}
+                        </span>
+                      )}
+                      <span className="tabular-nums text-[10.5px] text-slate-500">
+                        绩效 {rec.perfGrade} 级 · 现管 {rec.currentClients} 家
+                      </span>
                     </button>
                   );
                 })}
@@ -1275,6 +1491,7 @@ export const CustomerArchivePage: React.FC = () => {
       <CustomerFormDrawer
         open={createOpen}
         onClose={() => setCreateOpen(false)}
+        onCreated={() => setReloadSeq((n) => n + 1)}
         onRequestTransfer={(existingCustomer) => {
           setCreateOpen(false);
           openClaimModal(existingCustomer);
@@ -1282,7 +1499,9 @@ export const CustomerArchivePage: React.FC = () => {
       />
       <Customer360Drawer
         customerId={activeCustomerId}
+        initialCustomer={activeCustomer}
         onClose={() => setActiveCustomerId(null)}
+        onUpdated={() => setReloadSeq((n) => n + 1)}
         onOpenProject={(pid) => {
           setActiveCustomerId(null);
           navigate(`/application/sales/projectManage?open=${encodeURIComponent(pid)}`);

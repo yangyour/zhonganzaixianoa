@@ -59,7 +59,9 @@ export interface AssetCompanyGroup {
 interface AssetWarrantyLedgerProps {
   groups: AssetCompanyGroup[];
   totalCount: number;
+  totalUnfilteredCount?: number;
   allAssets: AssetLedgerItem[];
+  autoExpand?: boolean;
   activeBrand?: string;
   onSelectBrand?: (brand: string) => void;
   activeStatus?: '全部' | AssetWarrantyStatus;
@@ -93,7 +95,9 @@ const STATUS_DISPLAY_LABEL: Record<AssetWarrantyStatus, string> = {
 export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
   groups,
   totalCount,
+  totalUnfilteredCount,
   allAssets,
+  autoExpand = false,
   activeBrand = '全部',
   onSelectBrand,
   activeStatus = '全部',
@@ -105,6 +109,13 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const todayMs = useMemo(() => parseDateMs(getTodayStr()) ?? Date.now(), []);
+
+  // 搜索/SN 命中或筛选变化时自动展开所有命中客户分组，确保设备明细直接可见
+  useEffect(() => {
+    if (autoExpand && groups.length > 0) {
+      setCollapsed({});
+    }
+  }, [autoExpand, groups]);
 
   // SN 反查定位时自动展开对应客户公司分组并平滑滚动至设备行
   useEffect(() => {
@@ -248,7 +259,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
             )}
           </div>
 
-          {groups.length > 1 && (
+          {groups.length > 0 && (
             <button
               type="button"
               onClick={toggleAll}
@@ -271,14 +282,16 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
 
         <div className="overflow-x-auto">
           <div className="min-w-[860px]">
-            <div className="grid grid-cols-[minmax(195px,1.35fr)_110px_minmax(175px,1.1fr)_56px_minmax(215px,1.3fr)_88px] border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-[11px] font-semibold text-slate-500">
-              <div className="pl-5">产品型号与规格</div>
-              <div>原厂品牌</div>
-              <div>SN 码 / 网关 ID</div>
-              <div className="pr-3 text-right">数量</div>
-              <div className="pl-4">维保周期与剩余天数</div>
-              <div className="text-right">状态</div>
-            </div>
+            {groups.length > 0 && !allCollapsed && (
+              <div className="grid grid-cols-[minmax(195px,1.35fr)_110px_minmax(175px,1.1fr)_56px_minmax(215px,1.3fr)_88px] border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-[11px] font-semibold text-slate-500">
+                <div className="pl-5">产品型号与规格</div>
+                <div>原厂品牌</div>
+                <div>SN 码 / 网关 ID</div>
+                <div className="pr-3 text-right">数量</div>
+                <div className="pl-4">维保周期与剩余天数</div>
+                <div className="text-right">状态</div>
+              </div>
+            )}
 
             {groups.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 py-14 text-center text-xs text-slate-400">
@@ -295,7 +308,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
               </div>
             ) : (
               groups.map((group) => {
-                const isCollapsed = groups.length === 1 ? false : Boolean(collapsed[group.key]);
+                const isCollapsed = Boolean(collapsed[group.key]);
                 return (
                   <div key={group.key} className="border-b border-[#E2E8F0] last:border-b-0">
                     {/* 一级折叠行：客户公司 */}
@@ -489,7 +502,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
             )}
           </div>
         </div>
-        <TableFooter total={allAssets.length} filteredTotal={totalCount} />
+        <TableFooter total={totalUnfilteredCount ?? allAssets.length} filteredTotal={totalCount} />
       </section>
     </div>
   );

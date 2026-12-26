@@ -78,6 +78,7 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 		return listDictionaries(db, c.Query("code"), c.Query("category"))
 	}))
 	sys.POST("/dictionaries", m.write("dictionaries", "create", createDictionary))
+	sys.PUT("/dictionaries/:code", m.write("dictionaries", "update", updateDictionary))
 	const items = "/dictionaries/:code/items"
 	sys.POST(items, m.write("dictionary-items", "create", saveItem))
 	for _, path := range []string{items, items + "/:id"} {
@@ -89,15 +90,29 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 		return &v, db.First(&v, 1).Error
 	}))
 	sys.PUT("/settings", m.write("settings", "update", saveSettings))
-	registerCRUD[SubAdmin](sys, m, "admins", saveAdmin)
+	sys.POST("/admins", m.write("admins", "create", saveAdmin))
+	for _, path := range []string{"/admins", "/admins/:id"} {
+		sys.GET(path, m.read(func(db *gorm.DB, c *gin.Context) (any, error) {
+			return listAdmins(db, c.Param("id"))
+		}))
+		sys.PUT(path, m.write("admins", "update", saveAdmin))
+		sys.DELETE(path, m.write("admins", "delete", saveAdmin))
+	}
 	registerCRUD[OAuthClient](sys, m, "oauth-clients", saveClient)
+	sys.POST("/oauth-clients/:id/rotate-secret", m.write("oauth-clients", "rotate-secret", rotateClientSecret))
 	sys.GET("/audit-logs", m.read(func(db *gorm.DB, c *gin.Context) (any, error) {
 		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 		size, _ := strconv.Atoi(c.DefaultQuery("pageSize", "50"))
 		if page < 1 || size < 1 || size > 500 {
 			return nil, bad("分页参数无效")
 		}
-		return auditPage(db, page, size)
+		return auditPage(db, page, size, auditQueryFilter{
+			StartDate: c.Query("startDate"),
+			EndDate:   c.Query("endDate"),
+			Module:    c.Query("module"),
+			Operator:  c.Query("operator"),
+			Keyword:   c.Query("keyword"),
+		})
 	}))
 	sys.GET("/runtime", m.runtime)
 	return nil

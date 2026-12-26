@@ -271,15 +271,51 @@ func windows(now time.Time) map[string]period {
 	}
 }
 
+func normalizeStageParam(v string) string {
+	switch strings.TrimSpace(v) {
+	case "需求挖掘", "需求识别", "1-1":
+		return "1-1"
+	case "方案评估", "价值认可", "2-1":
+		return "2-1"
+	case "项目立项", "推动立项", "2-2":
+		return "2-2"
+	case "采购准备", "引导采购方式及标准", "3-1":
+		return "3-1"
+	case "采购执行", "制定投标策略", "3-2":
+		return "3-2"
+	case "项目中标", "3-3", "3-3a":
+		return "3-3"
+	case "合同签约", "4-0", "4-1", "3-3b":
+		return "4-1"
+	case "丢单/取消", "丢单", "lost":
+		return "lost"
+	default:
+		return strings.TrimSpace(v)
+	}
+}
+
 func filtered(db *gorm.DB, q url.Values, now time.Time) (*gorm.DB, error) {
 	db = db.Where("stage_active AND stage IN ?", stages)
 	for key, column := range map[string]string{
 		"deptId": "dept_id", "ownerId": "owner_id", "customerId": "customer_id",
 		"dept": "dept_name", "owner": "owner_name", "customer": "customer_name",
-		"stage": "stage", "winStatus": "win_status", "riskType": "risk_type",
+		"winStatus": "win_status",
 	} {
 		if v := first(q.Get(key)); v != "" && v != "全部" {
 			db = db.Where(column+" = ?", v)
+		}
+	}
+	if v := first(q.Get("stage")); v != "" && v != "全部" {
+		db = db.Where("stage = ?", normalizeStageParam(v))
+	}
+	if v := first(q.Get("riskType")); v != "" && v != "全部" {
+		short := strings.TrimSuffix(v, "风险")
+		if short != "" && short != "无" && short != v {
+			db = db.Where("risk_type IN ?", []string{v, short})
+		} else if short == v && v != "无风险" && v != "待评估" {
+			db = db.Where("risk_type IN ?", []string{v, v + "风险"})
+		} else {
+			db = db.Where("risk_type = ?", v)
 		}
 	}
 	for key, col := range map[string]string{"isKeyProject": "is_key_project", "isIronTriangle": "is_iron_triangle"} {

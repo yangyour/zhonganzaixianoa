@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -25,6 +26,8 @@ import (
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
+
+var moduleStartedAt = time.Now()
 
 type bad string
 
@@ -108,6 +111,9 @@ func (m *Module) write(module, action string, fn writeFunc) gin.HandlerFunc {
 			if r.id == "" {
 				r.id = c.Query("id")
 			}
+			if r.id == "" && r.code != "" {
+				r.id = r.code
+			}
 		}
 		if r.id == "" {
 			response.BadRequest(c, "缺少记录编号")
@@ -131,8 +137,41 @@ func saveSettings(tx *gorm.DB, r *mutation) (any, error) {
 	if err := locked(tx).First(&v, 1).Error; err != nil {
 		return nil, err
 	}
+	if v.General == nil {
+		v.General = map[string]any{}
+	}
+	before := map[string]any{
+		"companyName":      v.CompanyName,
+		"orgSyncMode":      v.OrgSyncMode,
+		"watermarkEnabled": v.WatermarkEnabled,
+	}
 	if err := r.decode(&v); err != nil {
 		return nil, err
+	}
+	var rawMap map[string]any
+	if err := r.decode(&rawMap); err != nil {
+		return nil, err
+	}
+	if v.General == nil {
+		v.General = map[string]any{}
+	}
+	for _, section := range []string{"orgSync", "security", "storage", "preview", "mail", "notify"} {
+		if sub, ok := rawMap[section].(map[string]any); ok {
+			merged := map[string]any{}
+			if prev, ok := v.General[section].(map[string]any); ok {
+				for k, val := range prev {
+					merged[k] = val
+				}
+			}
+			for k, val := range sub {
+				lower := strings.ToLower(k)
+				if strings.Contains(lower, "plain") || strings.Contains(lower, "secret") && !strings.Contains(lower, "masked") {
+					continue
+				}
+				merged[k] = val
+			}
+			v.General[section] = merged
+		}
 	}
 	var input struct {
 		OrgSync  struct{ Mode, CorpName string }
@@ -153,17 +192,79 @@ func saveSettings(tx *gorm.DB, r *mutation) (any, error) {
 	if strings.TrimSpace(v.CompanyName) == "" || v.OrgSyncMode == "" {
 		return nil, bad("请填写企业名称和同步方式")
 	}
+	r.detail = map[string]any{
+		"summary":    "更新系统常规与安全配置",
+		"beforeData": before,
+		"afterData": map[string]any{
+			"companyName":      v.CompanyName,
+			"orgSyncMode":      v.OrgSyncMode,
+			"watermarkEnabled": v.WatermarkEnabled,
+		},
+	}
 	return &v, r.persist(tx, &v)
+}
+
+func formatAdminRow(a *SubAdmin) {
+	if a.Modules == nil {
+		a.Modules = []string{}
+	}
+	if a.IsSystem && a.OrgScope == "" {
+		a.OrgScope = "全公司"
+	}
+	if a.CreatedAt.IsZero() {
+		a.GrantedAt = time.Now().In(chinaZone).Format("2006-01-02")
+	} else {
+		a.GrantedAt = a.CreatedAt.In(chinaZone).Format("2006-01-02")
+	}
+}
+
+func listAdmins(db *gorm.DB, id string) (any, error) {
+	q := db.Model(&SubAdmin{}).
+		Select("sys_sub_admins.*, u.username AS username, u.name AS name, COALESCE(NULLIF(d.name,''), u.dept_name) AS org").
+		Joins("JOIN sys_users u ON u.id = sys_sub_admins.user_id").
+		Joins("LEFT JOIN sys_depts d ON d.id = u.dept_id")
+	if id != "" {
+		var one SubAdmin
+		if err := q.First(&one, "sys_sub_admins.id=?", id).Error; err != nil {
+			return nil, err
+		}
+		formatAdminRow(&one)
+		return &one, nil
+	}
+	var list []SubAdmin
+	if err := q.Order("sys_sub_admins.is_system DESC, sys_sub_admins.created_at ASC, sys_sub_admins.id ASC").Find(&list).Error; err != nil {
+		return nil, err
+	}
+	for i := range list {
+		formatAdminRow(&list[i])
+	}
+	return list, nil
 }
 
 func saveAdmin(tx *gorm.DB, r *mutation) (any, error) {
 	v := SubAdmin{Status: "active", Modules: []string{}}
+	var before map[string]any
 	if !r.create {
 		if err := locked(tx).First(&v, "id=?", r.id).Error; err != nil {
 			return nil, err
 		}
+		before = map[string]any{"userId": v.UserID, "isSystem": v.IsSystem, "modules": v.Modules, "orgScope": v.OrgScope}
 	}
 	if r.remove {
+		if v.IsSystem {
+			var sysCount int64
+			if err := tx.Model(&SubAdmin{}).Where("is_system = true AND status = 'active'").Count(&sysCount).Error; err != nil {
+				return nil, err
+			}
+			if sysCount <= 1 {
+				return nil, bad("至少需保留一名系统管理员")
+			}
+		}
+		r.detail = map[string]any{
+			"summary":    "移除管理员授权 (" + v.UserID + ")",
+			"beforeData": before,
+			"afterData":  nil,
+		}
 		return v, tx.Delete(&v).Error
 	}
 	if err := r.decode(&v); err != nil {
@@ -171,11 +272,17 @@ func saveAdmin(tx *gorm.DB, r *mutation) (any, error) {
 	}
 	v.ID = r.id
 	var u User
-	var input struct{ Username string }
+	var input struct {
+		Username string
+		IsSystem *bool
+	}
 	if err := r.decode(&input); err != nil {
 		return nil, err
 	}
-	query := tx.Select("id").Where("status='active'")
+	if input.IsSystem != nil {
+		v.IsSystem = *input.IsSystem
+	}
+	query := tx.Select("id, username, name, dept_id, dept_name").Where("status='active'")
 	if input.Username != "" {
 		query = query.Where("username=?", input.Username)
 	} else {
@@ -185,7 +292,36 @@ func saveAdmin(tx *gorm.DB, r *mutation) (any, error) {
 		return nil, err
 	}
 	v.UserID = u.ID
-	return &v, r.persist(tx, &v)
+	if v.IsSystem && v.OrgScope == "" {
+		v.OrgScope = "全公司"
+	}
+	if v.Modules == nil {
+		v.Modules = []string{}
+	}
+	if r.create {
+		v.CreatedAt = time.Now()
+		if err := tx.Create(&v).Error; err != nil {
+			return nil, err
+		}
+	} else {
+		if err := tx.Model(&v).Select("user_id", "is_system", "modules", "org_scope", "status").Updates(&v).Error; err != nil {
+			return nil, err
+		}
+	}
+	v.Username, v.Name, v.Org = u.Username, u.Name, u.Department
+	if u.DeptID != "" {
+		var d Dept
+		if tx.Select("name").Where("id=?", u.DeptID).Limit(1).Find(&d).RowsAffected > 0 && d.Name != "" {
+			v.Org = d.Name
+		}
+	}
+	formatAdminRow(&v)
+	r.detail = map[string]any{
+		"summary":    "维护管理员权限 " + v.Name + " (" + v.Username + ")",
+		"beforeData": before,
+		"afterData":  map[string]any{"username": v.Username, "name": v.Name, "isSystem": v.IsSystem, "modules": v.Modules, "orgScope": v.OrgScope},
+	}
+	return &v, nil
 }
 
 func encryptSecret(id, secret string) (string, error) {
@@ -248,7 +384,49 @@ func saveClient(tx *gorm.DB, r *mutation) (any, error) {
 	if v.ClientSecretEnc == "" {
 		return nil, bad("请填写客户端密钥")
 	}
+	r.detail = map[string]any{
+		"summary":   "维护开放接口客户端 " + v.ClientID,
+		"afterData": map[string]any{"clientId": v.ClientID, "redirectUri": v.RedirectURI, "scopes": v.Scopes, "status": v.Status},
+	}
 	return &v, r.persist(tx, &v)
+}
+
+func rotateClientSecret(tx *gorm.DB, r *mutation) (any, error) {
+	var v OAuthClient
+	if err := locked(tx).First(&v, "id=?", r.id).Error; err != nil {
+		return nil, err
+	}
+	plain := "za_sec_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	enc, err := encryptSecret(v.ID, plain)
+	if err != nil {
+		return nil, err
+	}
+	v.ClientSecretEnc = enc
+	if err := tx.Model(&v).Update("client_secret_enc", enc).Error; err != nil {
+		return nil, err
+	}
+	r.detail = map[string]any{
+		"summary":   "重置开放接口客户端密钥 " + v.ClientID,
+		"afterData": map[string]any{"clientId": v.ClientID, "rotated": true},
+	}
+	return gin.H{"client": v, "oneTimeSecret": plain}, nil
+}
+
+func formatUptime(d time.Duration) string {
+	totalMinutes := int(d.Minutes())
+	if totalMinutes < 1 {
+		return "刚刚启动"
+	}
+	days := totalMinutes / (60 * 24)
+	hours := (totalMinutes % (60 * 24)) / 60
+	mins := totalMinutes % 60
+	if days > 0 {
+		return fmt.Sprintf("%d 天 %02d 小时", days, hours)
+	}
+	if hours > 0 {
+		return fmt.Sprintf("%d 小时 %02d 分钟", hours, mins)
+	}
+	return fmt.Sprintf("%d 分钟", mins)
 }
 
 func (m *Module) runtime(c *gin.Context) {
@@ -260,7 +438,11 @@ func (m *Module) runtime(c *gin.Context) {
 	redis := d.Redis != nil && d.Redis.Ping(ctx).Err() == nil
 	mq := d.RabbitMQ != nil && !d.RabbitMQ.IsClosed()
 	minio, embedding := false, false
+	apiListen := "127.0.0.1:18050"
 	if cfg := d.Cfg; cfg != nil {
+		if cfg.ListenAddr != "" {
+			apiListen = cfg.ListenAddr
+		}
 		if d.MinIO != nil {
 			exists, e := d.MinIO.BucketExists(ctx, cfg.MinioBucket)
 			minio = e == nil && exists
@@ -282,5 +464,25 @@ func (m *Module) runtime(c *gin.Context) {
 			}
 		}
 	}
-	response.OK(c, gin.H{"postgres": pg, "redis": redis, "minio": minio, "rabbitmq": mq, "embedding": embedding})
+	var dictCount, deptCount int64
+	_ = d.DB.WithContext(ctx).Model(&Dictionary{}).Count(&dictCount).Error
+	_ = d.DB.WithContext(ctx).Model(&Dept{}).Where("status='active'").Count(&deptCount).Error
+	host := strings.TrimSpace(c.GetHeader("X-Forwarded-Host"))
+	if host == "" {
+		host = strings.TrimSpace(c.Request.Host)
+	}
+	response.OK(c, gin.H{
+		"postgres":        pg,
+		"redis":           redis,
+		"minio":           minio,
+		"rabbitmq":        mq,
+		"embedding":       embedding,
+		"serviceName":     "zhonganoa-api",
+		"apiListen":       apiListen,
+		"webGateway":      host,
+		"dictionaryCount": dictCount,
+		"activeDepts":     deptCount,
+		"uptime":          formatUptime(time.Since(moduleStartedAt)),
+		"checkedAt":       time.Now().In(chinaZone).Format("2006-01-02 15:04:05"),
+	})
 }

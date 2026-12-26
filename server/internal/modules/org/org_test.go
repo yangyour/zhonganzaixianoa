@@ -95,10 +95,71 @@ func TestLegacyArchive(t *testing.T) {
 	}
 	n := 0
 	for _, d := range dicts {
+		for _, item := range d.Items {
+			if isDirtyTestDictItem(item.Label) {
+				t.Fatalf("dirty test item leaked: %s (%s)", item.Label, d.Code)
+			}
+		}
 		n += len(d.Items)
 	}
-	if len(dicts) != 103 || n != 498 || dicts[0].Items[3].Code != "targetType_5" {
+	if len(dicts) != 103 || n != 495 || dicts[0].Items[3].Code != "targetType_5" {
 		t.Fatal(len(dicts), n)
+	}
+}
+
+func TestDirtyTestDictItemFilter(t *testing.T) {
+	for _, dirty := range []string{"测试客户经营输单", "测试线索输单", "测试项目输单", "测试数据项"} {
+		if !isDirtyTestDictItem(dirty) {
+			t.Fatalf("expected dirty test item to be filtered: %s", dirty)
+		}
+	}
+	for _, valid := range []string{"测试中", "测试成功", "测试失败", "测试未通过", "测试交付", "测试跟进", "项目测试", "待测试"} {
+		if isDirtyTestDictItem(valid) {
+			t.Fatalf("legitimate POC item wrongly filtered: %s", valid)
+		}
+	}
+}
+
+func TestDTOJSONSerialization(t *testing.T) {
+	roleOut, err := json.Marshal(Role{ID: "role:admin", Code: "SYS260311113151789", Name: "总经理", GroupName: "龙讯智数", DataScope: shared.ScopeAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roleMap map[string]any
+	if err := json.Unmarshal(roleOut, &roleMap); err != nil {
+		t.Fatal(err)
+	}
+	if roleMap["groupName"] != "龙讯智数" || roleMap["group"] != "龙讯智数" {
+		t.Fatalf("expected role group mapping, got %v", roleMap)
+	}
+
+	ts := time.Date(2026, 12, 26, 3, 25, 0, 0, time.UTC)
+	dictOut, err := json.Marshal(Dictionary{ID: "d1", Code: "targetType", Name: "目标类型", DictType: "简单键值", Status: "有效", CreatedAt: ts, UpdatedAt: ts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dictMap map[string]any
+	if err := json.Unmarshal(dictOut, &dictMap); err != nil {
+		t.Fatal(err)
+	}
+	if dictMap["updatedAt"] != "2026-12-26 11:25" {
+		t.Fatalf("expected CST formatted updatedAt, got %v", dictMap["updatedAt"])
+	}
+	if _, ok := dictMap["entries"].([]any); !ok {
+		t.Fatalf("expected non-null entries array, got %T", dictMap["entries"])
+	}
+
+	setOut, err := json.Marshal(Settings{CompanyName: "龙讯智算", WatermarkEnabled: true, OrgSyncMode: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var setMap map[string]any
+	if err := json.Unmarshal(setOut, &setMap); err != nil {
+		t.Fatal(err)
+	}
+	sec, _ := setMap["security"].(map[string]any)
+	if setMap["watermarkEnabled"] != true || sec["watermarkEnabled"] != true {
+		t.Fatalf("settings watermark mismatch: %v", setMap)
 	}
 }
 
@@ -166,12 +227,17 @@ func TestOrgPostgres(t *testing.T) {
 	m := NewModule(deps)
 	check(m.RegisterRoutes(router.Group("/api/v1")))
 	check(SeedFromLegacyJSON(tx, "missing"))
-	for table, want := range map[string]int64{"sys_org_depts": 15, "sys_roles": 20, "sys_dictionaries": 103, "sys_dictionary_items": 498, "sys_users": 7} {
+	for table, want := range map[string]int64{"sys_org_depts": 15, "sys_roles": 20, "sys_dictionaries": 103, "sys_dictionary_items": 500, "sys_users": 8, "sys_sub_admins": 1} {
 		var n int64
 		check(tx.Table(table).Count(&n).Error)
 		if n != want {
 			t.Fatalf("%s got %d want %d", table, n, want)
 		}
+	}
+	var initAudits int64
+	check(tx.Table("sys_audit_logs").Count(&initAudits).Error)
+	if initAudits < 3 {
+		t.Fatalf("expected seeded baseline audit logs >= 3, got %d", initAudits)
 	}
 	var missing int64
 	check(tx.Raw(`SELECT count(*) FROM sys_users u CROSS JOIN LATERAL jsonb_array_elements_text(u.role_ids) r(id)

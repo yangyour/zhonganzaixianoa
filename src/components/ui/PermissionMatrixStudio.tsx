@@ -4,7 +4,6 @@ import {
   Empty,
   Input,
   Popconfirm,
-  Segmented,
   Select,
   Switch,
   Table,
@@ -26,7 +25,6 @@ import {
   Ban,
   Check,
   Download,
-  Eye,
   FileSpreadsheet,
   GitFork,
   ShieldCheck,
@@ -293,7 +291,7 @@ export interface PermissionMatrixStudioProps {
     effect: OverridePolicy,
     reason?: string
   ) => void;
-  onSwitchPersona: (personaId: RolePersonaId) => void;
+  onSwitchPersona?: (personaId: RolePersonaId) => void;
   onSaveRoleMenus?: (roleId: string, deniedMenus: string[]) => void;
   onToggleRoleMenuAccess?: (roleId: string, menuKey: string) => void;
 }
@@ -306,7 +304,6 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
   roleDeniedMenus,
   onSetRoleDataScope,
   onSetUserActionOverride,
-  onSwitchPersona,
   onSaveRoleMenus,
   onToggleRoleMenuAccess,
 }) => {
@@ -318,6 +315,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
 
   // 个人差异化覆盖状态
   const overrideCardRef = useRef<HTMLElement>(null);
+  const menuTreeCardRef = useRef<HTMLElement>(null);
   const [selectedEmpId, setSelectedEmpId] = useState<string>('u-sales_peer');
   const [overrideReason, setOverrideReason] = useState<string>('');
   const [showExtendedActions, setShowExtendedActions] = useState<boolean>(false);
@@ -602,14 +600,19 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
     overrideCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const focusRoleMenuTree = (roleId: string) => {
+    setMenuRoleId(roleId);
+    menuTreeCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const handleEmployeeActionChange = (perm: PermissionCode, policy: OverridePolicy) => {
     if (!selectedEmployee || selectedEmployee.isAdmin) return;
     const actionLabel = ACTION_META_MAP.get(perm)?.shortLabel || perm;
     const defaultReason =
       policy === 'DENY'
-        ? `同级差异化管控：禁止「${actionLabel}」`
+        ? `个人权限限制：禁止「${actionLabel}」`
         : policy === 'ALLOW'
-        ? `个人特例授权：允许「${actionLabel}」`
+        ? `个人权限授权：允许「${actionLabel}」`
         : undefined;
     onSetUserActionOverride(
       selectedEmployee.id,
@@ -698,7 +701,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
       },
     },
     {
-      title: '四项高频动作实际生效状态',
+      title: '关键操作权限',
       key: 'actions',
       render: (_, persona) => {
         const emp = employees.find((e) => e.id === `u-${persona.id}`);
@@ -764,28 +767,26 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
       width: 176,
       align: 'right',
       render: (_, persona) => {
-        const isCurrent = currentPersonaId === persona.id;
+        if (persona.isAdmin) {
+          return <span className="text-[11.5px] text-slate-400">系统内置</span>;
+        }
         return (
-          <div className="inline-flex items-center gap-1.5">
-            {!persona.isAdmin && (
-              <Button
-                size="small"
-                type="text"
-                onClick={() => focusEmployeeOverride(`u-${persona.id}`)}
-                className="text-xs font-medium text-[#2356D8]"
-              >
-                微调
-              </Button>
-            )}
+          <div className="inline-flex items-center gap-1">
             <Button
               size="small"
-              type={isCurrent ? 'default' : 'primary'}
-              ghost={!isCurrent}
-              disabled={isCurrent}
-              onClick={() => onSwitchPersona(persona.id)}
-              className="text-xs"
+              type="text"
+              onClick={() => focusEmployeeOverride(`u-${persona.id}`)}
+              className="text-xs font-medium text-[#2356D8]"
             >
-              {isCurrent ? '当前视角' : '切换体验'}
+              个人特例
+            </Button>
+            <Button
+              size="small"
+              type="text"
+              onClick={() => focusRoleMenuTree(persona.id)}
+              className="text-xs font-medium text-slate-600"
+            >
+              菜单范围
             </Button>
           </div>
         );
@@ -858,33 +859,44 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
     {
       title: '个人策略',
       key: 'effect',
-      width: 150,
+      width: 144,
       render: (_, rec) => (
-        <Segmented<'ALLOW' | 'DENY'>
-          size="small"
-          value={rec.effect}
-          onChange={(val) =>
-            onSetUserActionOverride(rec.userId, rec.userName, rec.permission, val, rec.reason)
-          }
-          options={[
-            {
-              value: 'ALLOW',
-              label: (
-                <span className={rec.effect === 'ALLOW' ? 'font-semibold text-[#0F8A5F]' : ''}>
-                  允许
-                </span>
-              ),
-            },
-            {
-              value: 'DENY',
-              label: (
-                <span className={rec.effect === 'DENY' ? 'font-semibold text-[#DC2626]' : ''}>
-                  禁止
-                </span>
-              ),
-            },
-          ]}
-        />
+        <div
+          role="radiogroup"
+          aria-label={`${rec.userName} 个人策略`}
+          className="inline-flex items-center rounded-lg bg-[#EEF2F7] p-0.5 ring-1 ring-inset ring-[#E2E8F0]/80"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={rec.effect === 'ALLOW'}
+            onClick={() =>
+              onSetUserActionOverride(rec.userId, rec.userName, rec.permission, 'ALLOW', rec.reason)
+            }
+            className={`rounded-md px-2.5 py-0.5 text-[11.5px] transition ${
+              rec.effect === 'ALLOW'
+                ? 'bg-emerald-50 font-semibold text-[#0F8A5F] shadow-sm ring-1 ring-emerald-300/90'
+                : 'text-slate-500 hover:text-[#0F8A5F]'
+            }`}
+          >
+            允许
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={rec.effect === 'DENY'}
+            onClick={() =>
+              onSetUserActionOverride(rec.userId, rec.userName, rec.permission, 'DENY', rec.reason)
+            }
+            className={`rounded-md px-2.5 py-0.5 text-[11.5px] transition ${
+              rec.effect === 'DENY'
+                ? 'bg-rose-50 font-semibold text-[#DC2626] shadow-sm ring-1 ring-rose-300/90'
+                : 'text-slate-500 hover:text-[#DC2626]'
+            }`}
+          >
+            禁止
+          </button>
+        </div>
       ),
     },
     {
@@ -964,7 +976,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/70">
               <Users className="h-3.5 w-3.5" />
             </span>
-            <h2 className="text-[13.5px] font-semibold text-slate-900">角色数据范围与生效矩阵</h2>
+            <h2 className="text-[13.5px] font-semibold text-slate-900">角色数据范围与默认权限</h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
@@ -1010,9 +1022,9 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             <span className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200/80">
               <UserCheck className="h-3.5 w-3.5" />
             </span>
-            <h2 className="text-[13.5px] font-semibold text-slate-900">同级个人差异化动作覆盖</h2>
+            <h2 className="text-[13.5px] font-semibold text-slate-900">个人差异化权限覆盖</h2>
             <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1D46B8]">
-              {userActionOverrides.length} 条生效规则
+              已配置个人特例 {userActionOverrides.length} 条
             </span>
           </div>
 
@@ -1036,8 +1048,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                 setSelectedEmpId(val);
                 setOverrideReason('');
               }}
-              placeholder="输入姓名、账号或部门快速定位员工（如：方明）"
-              style={{ width: 320 }}
+              placeholder="搜索姓名、账号或部门快速定位员工"
+              style={{ width: 300 }}
               optionLabelProp="shortLabel"
               filterOption={(input, option) => {
                 const kw = input.trim().toLowerCase();
@@ -1114,9 +1126,9 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
           <Input
             value={overrideReason}
             onChange={(e) => setOverrideReason(e.target.value)}
-            placeholder="可选：填写变更原因（留空自动生成）"
+            placeholder="变更原因（选填，留空自动生成）"
             allowClear
-            style={{ width: 248 }}
+            style={{ width: 320, maxWidth: '100%' }}
           />
         </div>
 
@@ -1126,33 +1138,21 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <AvatarChip name={selectedEmployee.name} size="sm" />
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-bold text-slate-900">
-                      {selectedEmployee.name}
-                    </span>
-                    <span className="font-mono text-[11px] text-slate-400">
-                      @{selectedEmployee.username}
-                    </span>
-                    <span className="rounded bg-[#F3F6FA] px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                      {selectedEmployee.department}
-                    </span>
-                    <span className="text-xs text-slate-500">{selectedEmployee.role}</span>
-                  </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] font-bold text-slate-900">
+                    {selectedEmployee.name}
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-400">
+                    @{selectedEmployee.username}
+                  </span>
+                  <span className="rounded bg-[#F3F6FA] px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                    {selectedEmployee.department}
+                  </span>
+                  <span className="text-xs text-slate-500">{selectedEmployee.title}</span>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                {selectedEmployee.personaId && (
-                  <Button
-                    size="small"
-                    icon={<Eye className="h-3.5 w-3.5" />}
-                    disabled={currentPersonaId === selectedEmployee.personaId}
-                    onClick={() => onSwitchPersona(selectedEmployee.personaId!)}
-                  >
-                    {currentPersonaId === selectedEmployee.personaId ? '当前预览中' : '切换此视角验证'}
-                  </Button>
-                )}
                 {selectedEmpOverrideCount > 0 && !selectedEmployee.isAdmin && (
                   <Popconfirm
                     title={`清除 ${selectedEmployee.name} 的全部个人差异规则？`}
@@ -1170,39 +1170,47 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
 
             {selectedEmployee.isAdmin ? (
               <div className="rounded-lg bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-slate-500">
-                系统管理员默认拥有全量动作与明文权限，不支持降权限制。
+                系统管理员默认拥有全部业务操作与查看权限，不支持降权限制。
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 lg:grid-cols-2">
-                {visibleActions.map((act) => {
+              <div className="grid grid-cols-1 gap-x-8 lg:grid-cols-2">
+                {visibleActions.map((act, idx) => {
                   const ov = findOverride(selectedEmployee, act.code);
-                  const policy: OverridePolicy = ov ? ov.effect : 'CLEAR';
+                  const policy: OverridePolicy =
+                    ov && (ov.effect === 'ALLOW' || ov.effect === 'DENY') ? ov.effect : 'CLEAR';
                   const roleDefault = selectedEmployee.defaultPermissions.includes(act.code);
-                  const effective = policy === 'CLEAR' ? roleDefault : policy === 'ALLOW';
+                  const isLastRow =
+                    idx >= visibleActions.length - (visibleActions.length % 2 === 0 ? 2 : 1);
 
                   return (
                     <div
                       key={act.code}
-                      className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] py-2.5 last:border-b-0"
+                      className={`flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF2F7] py-3 last:border-b-0 ${
+                        isLastRow ? 'lg:border-b-0' : ''
+                      }`}
                     >
                       <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F8FAFC] ring-1 ring-inset ring-[#E2E8F0]">
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F8FAFC]">
                           {act.icon}
                         </span>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-semibold text-slate-900">
                               {act.label}
                             </span>
-                            <span
-                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
-                                effective
-                                  ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
-                                  : 'bg-rose-50 text-[#DC2626] ring-rose-200/80'
-                              }`}
-                            >
-                              生效：{effective ? '允许' : '禁止'}
-                            </span>
+                            {policy === 'CLEAR' ? (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
+                                沿用角色默认
+                              </span>
+                            ) : policy === 'ALLOW' ? (
+                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                                个人允许
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
+                                个人禁止
+                              </span>
+                            )}
                           </div>
                           <div className="mt-0.5 text-[11px] text-slate-400">
                             {act.desc} · 角色默认{roleDefault ? '允许' : '禁止'}
@@ -1210,30 +1218,51 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                         </div>
                       </div>
 
-                      <Segmented<OverridePolicy>
-                        size="small"
-                        value={policy}
-                        onChange={(val) => handleEmployeeActionChange(act.code, val)}
-                        options={[
-                          { value: 'CLEAR', label: '继承角色' },
-                          {
-                            value: 'ALLOW',
-                            label: (
-                              <span className={policy === 'ALLOW' ? 'font-semibold text-[#0F8A5F]' : ''}>
-                                允许
-                              </span>
-                            ),
-                          },
-                          {
-                            value: 'DENY',
-                            label: (
-                              <span className={policy === 'DENY' ? 'font-semibold text-[#DC2626]' : ''}>
-                                禁止
-                              </span>
-                            ),
-                          },
-                        ]}
-                      />
+                      <div
+                        role="radiogroup"
+                        aria-label={`${selectedEmployee.name} ${act.label}`}
+                        className="inline-flex shrink-0 items-center rounded-lg bg-[#EEF2F7] p-0.5 ring-1 ring-inset ring-[#E2E8F0]/80"
+                      >
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={policy === 'CLEAR'}
+                          onClick={() => handleEmployeeActionChange(act.code, 'CLEAR')}
+                          className={`rounded-md px-2.5 py-1 text-[11.5px] transition ${
+                            policy === 'CLEAR'
+                              ? 'bg-white font-semibold text-[#1D46B8] shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-[#C7D8FE]'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          继承角色
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={policy === 'ALLOW'}
+                          onClick={() => handleEmployeeActionChange(act.code, 'ALLOW')}
+                          className={`rounded-md px-2.5 py-1 text-[11.5px] transition ${
+                            policy === 'ALLOW'
+                              ? 'bg-emerald-50 font-semibold text-[#0F8A5F] shadow-[0_1px_2px_rgba(15,138,95,0.12)] ring-1 ring-emerald-300/90'
+                              : 'text-slate-500 hover:text-[#0F8A5F]'
+                          }`}
+                        >
+                          允许
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={policy === 'DENY'}
+                          onClick={() => handleEmployeeActionChange(act.code, 'DENY')}
+                          className={`rounded-md px-2.5 py-1 text-[11.5px] transition ${
+                            policy === 'DENY'
+                              ? 'bg-rose-50 font-semibold text-[#DC2626] shadow-[0_1px_2px_rgba(220,38,38,0.12)] ring-1 ring-rose-300/90'
+                              : 'text-slate-500 hover:text-[#DC2626]'
+                          }`}
+                        >
+                          禁止
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -1245,7 +1274,12 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
         {/* 已生效个人规则总表 */}
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAFBFD]/70 px-5 py-2.5">
-            <span className="text-xs font-semibold text-slate-700">已配置个人特例清单</span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-700">已配置个人特例</span>
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600">
+                {filteredOverrideRows.length} 条
+              </span>
+            </div>
             <div className="flex flex-wrap items-center gap-3">
               <div className="inline-flex items-center gap-1.5 text-xs text-slate-500">
                 <span>仅看当前员工</span>
@@ -1262,7 +1296,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                 placeholder="筛选姓名、动作或说明..."
                 value={overrideTableSearch}
                 onChange={(e) => setOverrideTableSearch(e.target.value)}
-                style={{ width: 204 }}
+                style={{ width: 224 }}
               />
             </div>
           </div>
@@ -1286,8 +1320,11 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
         </div>
       </section>
 
-      {/* 3. 成熟 Ant Design 角色菜单权限树（9 大一级域 + 子菜单分组） */}
-      <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+      {/* 3. 角色菜单权限树 */}
+      <section
+        ref={menuTreeCardRef}
+        className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-3">
           <div className="flex items-center gap-2">
             <span className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-50 text-[#3730A3] ring-1 ring-inset ring-indigo-200/70">
@@ -1364,15 +1401,10 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
               恢复默认
             </Button>
           </div>
-
-          <span className="text-[11.5px] tabular-nums text-slate-500">
-            顶部可见域：<strong className="text-[#1D46B8]">{visibleDomainCount}</strong> /{' '}
-            {APP_MODULES.length} 个
-          </span>
         </div>
 
         <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] xl:grid-cols-[1fr_296px] xl:divide-x xl:divide-y-0">
-          {/* 左侧：成熟 Ant Design Tree */}
+          {/* 左侧：菜单权限树 */}
           <div className="max-h-[490px] overflow-y-auto px-4 py-3.5">
             {filteredTreeData.length > 0 ? (
               <Tree
@@ -1400,77 +1432,62 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             )}
           </div>
 
-          {/* 右侧：9 大业务域覆盖度与一键预览 */}
-          <div className="flex flex-col justify-between bg-[#FAFBFD]/70 p-4">
-            <div>
-              <div className="mb-3 flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                  <Sliders className="h-3.5 w-3.5 text-[#2356D8]" />
-                  业务域授权分布
-                </span>
-                <span className="text-[11px] tabular-nums text-slate-400">
-                  {APP_MODULES.length} 大域
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                {domainSummaries.map((d) => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => {
-                      setTreeSearch('');
-                      setExpandedKeys((prev) =>
-                        prev.includes(d.id) ? prev : [...prev, d.id]
-                      );
-                      setAutoExpandParent(false);
-                    }}
-                    className="group w-full rounded-lg px-2 py-1.5 text-left transition hover:bg-white"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span
-                        className={`font-medium ${
-                          d.open > 0
-                            ? 'text-slate-800 group-hover:text-[#2356D8]'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        {d.name}
-                      </span>
-                      <span className="text-[11px] tabular-nums text-slate-500">
-                        {d.open}/{d.total}
-                      </span>
-                    </div>
-                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
-                      <div
-                        className="h-full rounded-full transition-all duration-200"
-                        style={{
-                          width: `${d.ratio}%`,
-                          backgroundColor:
-                            d.open === d.total
-                              ? '#0F8A5F'
-                              : d.open > 0
-                              ? '#2356D8'
-                              : '#CBD5E1',
-                        }}
-                      />
-                    </div>
-                  </button>
-                ))}
-              </div>
+          {/* 右侧：业务域授权分布 */}
+          <div className="bg-[#FAFBFD]/70 p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                <Sliders className="h-3.5 w-3.5 text-[#2356D8]" />
+                业务域授权分布
+              </span>
+              <span className="text-[11px] tabular-nums text-slate-500">
+                已开 {visibleDomainCount} / {APP_MODULES.length}
+              </span>
             </div>
 
-            <div className="mt-4 border-t border-[#E2E8F0] pt-3.5">
-              <Button
-                block
-                type="primary"
-                disabled={currentPersonaId === menuRoleId}
-                onClick={() => onSwitchPersona(menuRoleId as RolePersonaId)}
-              >
-                {currentPersonaId === menuRoleId
-                  ? '当前正处于该角色视角'
-                  : '切换至该角色预览菜单'}
-              </Button>
+            <div className="space-y-2">
+              {domainSummaries.map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => {
+                    setTreeSearch('');
+                    setExpandedKeys((prev) =>
+                      prev.includes(d.id) ? prev : [...prev, d.id]
+                    );
+                    setAutoExpandParent(false);
+                  }}
+                  className="group w-full rounded-lg px-2 py-1.5 text-left transition hover:bg-white"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span
+                      className={`font-medium ${
+                        d.open > 0
+                          ? 'text-slate-800 group-hover:text-[#2356D8]'
+                          : 'text-slate-400'
+                      }`}
+                    >
+                      {d.name}
+                    </span>
+                    <span className="text-[11px] tabular-nums text-slate-500">
+                      {d.open}/{d.total}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
+                    <div
+                      className="h-full rounded-full transition-all duration-200"
+                      style={{
+                        width: `${d.ratio}%`,
+                        backgroundColor:
+                          d.open === d.total
+                            ? '#0F8A5F'
+                            : d.open > 0
+                            ? '#2356D8'
+                            : '#CBD5E1',
+                      }}
+                    />
+                  </div>
+                </button>
+              ))}
             </div>
           </div>
         </div>

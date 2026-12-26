@@ -28,10 +28,10 @@ type AuthTab = 'password' | 'sms' | 'sso';
 const REMEMBER_ACCOUNT_KEY = 'zhonganoa_remembered_username';
 
 const SCOPE_LABELS: Record<string, string> = {
-  ALL: '全公司数据',
-  DEPT_AND_SUB: '本部门及下属',
-  SELF_ONLY: '仅本人可见',
-  BUSINESS_RELATED: '按业务关联',
+  ALL: '全局管理',
+  DEPT_AND_SUB: '部门统筹',
+  SELF_ONLY: '个人负责',
+  BUSINESS_RELATED: '项目协同',
 };
 
 export const LoginPage: React.FC = () => {
@@ -61,6 +61,7 @@ export const LoginPage: React.FC = () => {
   });
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [ssoLoadingMethod, setSsoLoadingMethod] = useState<string | null>(null);
   const [showPwd, setShowPwd] = useState(false);
   const [remember, setRemember] = useState(true);
   const [forgotOpen, setForgotOpen] = useState(false);
@@ -124,15 +125,36 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleSmsSubmit = (e: React.FormEvent) => {
+  const handleSmsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setErrorMsg('');
-    if (!/^1\d{10}$/.test(phone.trim()) || smsCode.trim().length < 4) {
+    const trimmedPhone = phone.trim();
+    if (!/^1\d{10}$/.test(trimmedPhone) || smsCode.trim().length < 4) {
       setErrorMsg('请输入有效的 11 位手机号与验证码');
       return;
     }
-    loginWithSSO('手机验证码', selectedPersona);
-    navigate('/application/synergy/enterprisePortal');
+
+    const phoneMatched = BRAND_CONFIG.demoPersonas.find((p) => p.phone === trimmedPhone);
+    const targetPersona = phoneMatched || activePersona;
+
+    setSubmitting(true);
+    try {
+      const res = await authApi.login(targetPersona.username, '123');
+      try {
+        if (remember) localStorage.setItem(REMEMBER_ACCOUNT_KEY, targetPersona.username);
+      } catch {
+        // ignore storage error
+      }
+      loginWithSSO('手机验证码', res.data.user.personaId || targetPersona.id);
+      navigate('/application/synergy/enterprisePortal');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '验证码登录失败，请稍后重试';
+      setErrorMsg(msg);
+      pushToast(msg, 'error');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleSendSms = () => {
@@ -147,9 +169,28 @@ export const LoginPage: React.FC = () => {
     pushToast('验证码 882610 已发送至绑定手机', 'info');
   };
 
-  const handleSsoClick = (method: '企业微信 SSO' | '钉钉统一认证' | 'LDAP 域控') => {
-    loginWithSSO(method, selectedPersona);
-    navigate('/application/synergy/enterprisePortal');
+  const handleSsoClick = async (method: '企业微信 SSO' | '钉钉统一认证' | 'LDAP 域控') => {
+    if (submitting) return;
+    setErrorMsg('');
+    setSubmitting(true);
+    setSsoLoadingMethod(method);
+    try {
+      const res = await authApi.login(activePersona.username, '123');
+      try {
+        if (remember) localStorage.setItem(REMEMBER_ACCOUNT_KEY, activePersona.username);
+      } catch {
+        // ignore storage error
+      }
+      loginWithSSO(method, res.data.user.personaId || activePersona.id);
+      navigate('/application/synergy/enterprisePortal');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '单点登录失败，请稍后重试';
+      setErrorMsg(msg);
+      pushToast(msg, 'error');
+    } finally {
+      setSubmitting(false);
+      setSsoLoadingMethod(null);
+    }
   };
 
   const applyPersonaQuickFill = (personaId: RolePersonaId) => {
@@ -162,20 +203,20 @@ export const LoginPage: React.FC = () => {
     setErrorMsg('');
   };
 
-  const previewPermChecks = [
-    { label: '系统管理后台', ok: activePersona.isAdmin },
+  const previewCapabilities = [
+    { label: '系统与组织管理', ok: activePersona.isAdmin },
     {
-      label: '待办批量审批',
+      label: '流程审批协同',
       ok: activePersona.isAdmin || activePersona.permissions.includes('workflow:batchApprove'),
     },
     {
-      label: '报表安全导出',
+      label: '业务报表导出',
       ok:
         activePersona.id !== 'sales_peer' &&
         (activePersona.isAdmin || activePersona.permissions.includes('data:export')),
     },
     {
-      label: '手机与金额明文',
+      label: '完整客户与财务视图',
       ok:
         activePersona.isAdmin ||
         (activePersona.permissions.includes('field:unmaskPhone') &&
@@ -183,9 +224,11 @@ export const LoginPage: React.FC = () => {
     },
   ];
 
+  const platformDisplayName = BRAND_CONFIG.platformName.split('（')[0];
+
   return (
     <div className="flex min-h-screen bg-white text-slate-900">
-      {/* 左侧：商务蓝铂视觉区 + 左下角精炼测试账号快捷填充 */}
+      {/* 左侧：商务蓝铂视觉区 + 左下角体验角色快捷选择 */}
       <div className="relative hidden flex-col justify-between overflow-hidden border-r border-[#E2E8F0] bg-[#F3F6FA] px-10 py-9 lg:flex lg:w-[52%] xl:px-12">
         <div
           aria-hidden="true"
@@ -224,99 +267,96 @@ export const LoginPage: React.FC = () => {
               {BRAND_CONFIG.shortName}
             </span>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C7D8FE] bg-white/95 px-3 py-1 text-[11px] font-semibold text-[#1D46B8] shadow-sm">
+          <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-slate-500">
             <ShieldCheck className="h-3.5 w-3.5 text-[#2356D8]" />
-            私有化部署
+            企业独立部署
           </span>
         </div>
 
-        {/* 中部：当前选中账号实时权限预览浮卡 */}
+        {/* 中部：当前选中角色概览单层平面浮卡 */}
         <motion.div
           key={activePersona.id}
           initial={{ opacity: 0.85, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.24, ease: [0.24, 1, 0.4, 1] }}
-          className="relative z-10 mx-auto my-6 w-full max-w-[464px]"
+          className="relative z-10 mx-auto my-6 w-full max-w-[468px]"
         >
-          <div className="rounded-2xl border border-[#DCE3EE] bg-white/95 p-6 shadow-[0_14px_38px_rgba(15,23,42,0.07)] backdrop-blur-md">
-            <div className="flex items-center justify-between border-b border-[#EDF2F7] pb-4">
-              <div className="flex items-center gap-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#2356D8] text-xs font-bold text-white shadow-sm">
+          <div className="overflow-hidden rounded-2xl border border-[#DCE3EE] bg-white/95 shadow-[0_14px_38px_rgba(15,23,42,0.06)] backdrop-blur-md">
+            <div className="flex items-center justify-between border-b border-[#EDF2F7] px-6 py-5">
+              <div className="flex items-center gap-3.5">
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#2356D8] text-[13px] font-bold text-white shadow-sm">
                   {activePersona.avatarText}
                 </span>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-[13.5px] font-bold text-slate-900">
+                    <span className="text-[14px] font-bold text-slate-900">
                       {activePersona.name}
                     </span>
-                    <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
-                      {activePersona.role}
+                    <span className="text-xs font-medium text-[#2356D8]">
+                      {activePersona.role.split('（')[0]}
                     </span>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">
+                  <div className="mt-0.5 text-[11.5px] text-slate-400">
                     {activePersona.department}
                   </div>
                 </div>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+              <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#0F8A5F]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#0F8A5F]" />
-                {SCOPE_LABELS[activePersona.dataScope] || '标准权限'}
+                {SCOPE_LABELS[activePersona.dataScope] || '标准工作台'}
               </span>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
-              {previewPermChecks.map((item) => (
-                <div
-                  key={item.label}
-                  className={`flex items-center justify-between rounded-lg border px-3 py-2 transition-colors ${
-                    item.ok
-                      ? 'border-emerald-200/80 bg-emerald-50/40 text-slate-800'
-                      : 'border-[#E8EDF5] bg-[#F8FAFC] text-slate-400'
-                  }`}
-                >
-                  <span className="truncate font-medium">{item.label}</span>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-3.5 px-6 py-5 text-xs">
+              {previewCapabilities.map((item) => (
+                <div key={item.label} className="flex items-center justify-between gap-2">
+                  <span
+                    className={`truncate font-medium ${
+                      item.ok ? 'text-slate-700' : 'text-slate-400'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
                   {item.ok ? (
-                    <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#0F8A5F] text-white">
-                      <Check className="h-2.5 w-2.5 stroke-[3]" />
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[#0F8A5F]">
+                      <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+                      已开通
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-slate-400">
-                      <Lock className="h-2.5 w-2.5" />
-                      受控
-                    </span>
+                    <span className="shrink-0 text-[11px] font-medium text-slate-400">受限</span>
                   )}
                 </div>
               ))}
             </div>
 
-            <div className="mt-5 grid grid-cols-3 gap-4 border-t border-[#EDF2F7] pt-4 text-xs">
-              <div>
+            <div className="grid grid-cols-3 divide-x divide-[#EDF2F7] border-t border-[#EDF2F7] bg-[#FAFBFD]/85 py-4 text-xs">
+              <div className="px-5">
                 <div className="text-[11px] text-slate-400">年度目标达成</div>
-                <div className="mt-0.5 font-bold tabular-nums text-slate-900">111.7%</div>
+                <div className="mt-1 text-[15px] font-bold tabular-nums text-slate-900">111.7%</div>
               </div>
-              <div>
+              <div className="px-5">
                 <div className="text-[11px] text-slate-400">渠道直签总额</div>
-                <div className="mt-0.5 font-bold tabular-nums text-[#2356D8]">¥13,175万</div>
+                <div className="mt-1 text-[15px] font-bold tabular-nums text-[#2356D8]">¥13,175万</div>
               </div>
-              <div>
-                <div className="text-[11px] text-slate-400">门户接入系统</div>
-                <div className="mt-0.5 font-bold tabular-nums text-[#0F8A5F]">5 大系统</div>
+              <div className="px-5">
+                <div className="text-[11px] text-slate-400">集成核心系统</div>
+                <div className="mt-1 text-[15px] font-bold tabular-nums text-[#0F8A5F]">5 套</div>
               </div>
             </div>
           </div>
         </motion.div>
 
-        {/* 左下角：精炼测试账号快捷填充区 + 极简版权 */}
-        <div className="relative z-10 space-y-3">
-          <div className="rounded-xl border border-[#DCE3EE] bg-white/90 p-3 shadow-[0_2px_10px_rgba(15,23,42,0.04)] backdrop-blur-sm">
-            <div className="mb-2 flex items-center justify-between text-[11px]">
+        {/* 左下角：扁平单层体验角色快捷选择 + 极简版权 */}
+        <div className="relative z-10 space-y-4">
+          <div className="border-t border-[#DCE3EE]/80 pt-4">
+            <div className="mb-2.5 flex items-center justify-between text-[11.5px]">
               <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
                 <UserCheck className="h-3.5 w-3.5 text-[#2356D8]" />
-                测试账号快捷填充
+                体验角色快捷选择
               </span>
-              <span className="font-mono text-[10.5px] text-slate-400">默认密码 123</span>
+              <span className="text-[11px] text-slate-400">点击自动填充登录信息</span>
             </div>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-3 gap-2">
               {BRAND_CONFIG.demoPersonas.map((p) => {
                 const active = selectedPersona === p.id;
                 return (
@@ -324,28 +364,34 @@ export const LoginPage: React.FC = () => {
                     key={p.id}
                     type="button"
                     onClick={() => applyPersonaQuickFill(p.id)}
-                    className={`rounded-lg border px-2.5 py-1.5 text-left transition ${
+                    className={`rounded-lg px-3 py-2 text-left transition ${
                       active
-                        ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8] shadow-[0_1px_2px_rgba(35,86,216,0.12)]'
-                        : 'border-[#E2E8F0] bg-white text-slate-700 hover:border-[#BAC6D8] hover:bg-[#FAFBFD]'
+                        ? 'bg-white text-[#1D46B8] shadow-[0_2px_8px_rgba(35,86,216,0.10)] ring-1 ring-[#2356D8]'
+                        : 'bg-white/60 text-slate-700 hover:bg-white hover:text-slate-900'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1 text-[11.5px] font-semibold">
+                    <div className="flex items-center justify-between gap-1 text-[12px] font-semibold">
                       <span className="truncate">{p.name}</span>
-                      <span className="font-mono text-[10px] font-normal opacity-65">
+                      <span className="font-mono text-[10px] font-normal text-slate-400">
                         {p.username}
                       </span>
                     </div>
-                    <div className="mt-0.5 truncate text-[10px] opacity-75">{p.role}</div>
+                    <div
+                      className={`mt-0.5 truncate text-[10.5px] ${
+                        active ? 'text-[#2356D8]/85' : 'text-slate-500'
+                      }`}
+                    >
+                      {p.role.split('（')[0]}
+                    </div>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-slate-500">
+          <div className="flex items-center justify-between border-t border-[#DCE3EE]/70 pt-3 text-[11px] text-slate-500">
             <span>{BRAND_CONFIG.copyright}</span>
-            <span>支持 AD/LDAP · 企业微信 · 钉钉单点认证</span>
+            <span>支持 AD/LDAP · 企业微信 · 钉钉单点登录</span>
           </div>
         </div>
       </div>
@@ -425,7 +471,7 @@ export const LoginPage: React.FC = () => {
                       );
                       if (matched) setSelectedPersona(matched.id);
                     }}
-                    placeholder="请输入账号（如 admin / wanghy / fangm）"
+                    placeholder="请输入企业账号"
                     autoComplete="username"
                     className="oa-input h-[42px] pl-9 pr-8"
                   />
@@ -511,7 +557,7 @@ export const LoginPage: React.FC = () => {
           )}
 
           {authTab === 'sms' && (
-            <form onSubmit={handleSmsSubmit} className="mt-6 space-y-4">
+            <form onSubmit={(e) => void handleSmsSubmit(e)} className="mt-6 space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-600">
                   企业绑定手机号
@@ -542,7 +588,7 @@ export const LoginPage: React.FC = () => {
                   />
                   <button
                     type="button"
-                    disabled={smsCooldown > 0}
+                    disabled={smsCooldown > 0 || submitting}
                     onClick={handleSendSms}
                     className="oa-btn-ghost h-[42px] shrink-0 px-3.5 text-xs tabular-nums"
                   >
@@ -552,32 +598,52 @@ export const LoginPage: React.FC = () => {
               </div>
               <button
                 type="submit"
+                disabled={submitting}
                 className="oa-btn-primary mt-2 h-[42px] w-full justify-center text-[13.5px] font-semibold"
               >
-                <span>验证并进入工作台</span>
-                <ArrowRight className="h-4 w-4" />
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>验证登录中...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>验证并进入工作台</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
               </button>
             </form>
           )}
 
           {authTab === 'sso' && (
             <div className="mt-6 space-y-2.5">
-              {BRAND_CONFIG.ssoProviders.map((prov) => (
-                <button
-                  key={prov.id}
-                  type="button"
-                  onClick={() => handleSsoClick(prov.authMethod)}
-                  className="group flex h-12 w-full items-center justify-between rounded-xl border border-[#D8E0EB] bg-white px-4 text-xs font-semibold text-slate-800 transition hover:border-[#2356D8] hover:bg-[#F5F8FF] hover:text-[#1D46B8]"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#2356D8] transition group-hover:bg-[#2356D8] group-hover:text-white">
-                      <ShieldCheck className="h-4 w-4" />
+              {BRAND_CONFIG.ssoProviders.map((prov) => {
+                const isProviderLoading = submitting && ssoLoadingMethod === prov.authMethod;
+                return (
+                  <button
+                    key={prov.id}
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleSsoClick(prov.authMethod)}
+                    className="group flex h-12 w-full items-center justify-between rounded-xl border border-[#D8E0EB] bg-white px-4 text-xs font-semibold text-slate-800 transition hover:border-[#2356D8] hover:bg-[#F5F8FF] hover:text-[#1D46B8] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#EEF3FF] text-[#2356D8] transition group-hover:bg-[#2356D8] group-hover:text-white">
+                        {isProviderLoading ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="h-4 w-4" />
+                        )}
+                      </span>
+                      <span>
+                        {isProviderLoading ? `正在通过 ${prov.label} 登录...` : `使用 ${prov.label} 单点登录`}
+                      </span>
                     </span>
-                    <span>使用 {prov.label} 单点登录</span>
-                  </span>
-                  <ArrowRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-[#2356D8]" />
-                </button>
-              ))}
+                    <ArrowRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-[#2356D8]" />
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -596,11 +662,11 @@ export const LoginPage: React.FC = () => {
             )}
           </AnimatePresence>
 
-          {/* 窄屏兜底：精炼测试账号快捷填充 */}
-          <div className="mt-6 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3 lg:hidden">
-            <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-600">
-              <span>测试账号快捷填充</span>
-              <span className="font-mono font-normal text-slate-400">123</span>
+          {/* 窄屏兜底：扁平体验角色快捷选择 */}
+          <div className="mt-6 border-t border-[#EDF2F7] pt-4 lg:hidden">
+            <div className="mb-2.5 flex items-center justify-between text-[11px] font-semibold text-slate-600">
+              <span>体验角色快捷选择</span>
+              <span className="font-normal text-slate-400">点击自动填充</span>
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {BRAND_CONFIG.demoPersonas.map((p) => (
@@ -608,10 +674,10 @@ export const LoginPage: React.FC = () => {
                   key={p.id}
                   type="button"
                   onClick={() => applyPersonaQuickFill(p.id)}
-                  className={`rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
+                  className={`rounded-lg px-2.5 py-1.5 text-left text-[11px] transition ${
                     selectedPersona === p.id
-                      ? 'border-[#2356D8] bg-[#EEF3FF] font-semibold text-[#1D46B8]'
-                      : 'border-[#E2E8F0] bg-white text-slate-700'
+                      ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE]'
+                      : 'bg-[#F3F6FA] text-slate-700 hover:bg-[#E8EEF6]'
                   }`}
                 >
                   <div className="truncate">{p.name}</div>
@@ -623,7 +689,7 @@ export const LoginPage: React.FC = () => {
         </motion.div>
 
         <div className="text-center text-[11px] text-slate-400 lg:text-right">
-          {BRAND_CONFIG.platformName}
+          {platformDisplayName}
         </div>
       </div>
 

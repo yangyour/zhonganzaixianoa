@@ -49,8 +49,21 @@ const REGION_PALETTE = [
   OA_CHART_COLORS.teal,
 ];
 
+function safeNum(value: unknown, fallback = 0): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function formatWan(value: unknown): string {
+  const n = safeNum(value, 0);
+  return n.toLocaleString('zh-CN', {
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 1,
+    maximumFractionDigits: 1,
+  });
+}
+
 export const ChannelAnalyticsPage: React.FC = () => {
-  const { channels, hasPermission, pushToast } = useOAStore();
+  const { user, channels, hasPermission, pushToast } = useOAStore();
   const canExport = hasPermission('data:export');
 
   const [region, setRegion] = useState('全部大区');
@@ -59,7 +72,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
   const [brandFilter, setBrandFilter] = useState('全部');
   const [remoteSnapshot, setRemoteSnapshot] = useState<ChannelAnalyticsResult | null>(null);
 
-  // remote 模式下自动拉取 GET /api/v1/channels/analytics
+  // remote 模式下自动拉取 GET /api/v1/channels/analytics（同步按当前登录态权限隔离刷新）
   useEffect(() => {
     const controller = new AbortController();
     void assetChannelApi
@@ -79,7 +92,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
         setRemoteSnapshot(null);
       });
     return () => controller.abort();
-  }, [region, quarter, tier, brandFilter, channels]);
+  }, [user?.id, region, quarter, tier, brandFilter, channels]);
 
   const localSnapshot = useMemo(
     () =>
@@ -93,20 +106,61 @@ export const ChannelAnalyticsPage: React.FC = () => {
   );
 
   const analytics = remoteSnapshot ?? localSnapshot;
-  const { summary, regionBreakdown, brandBreakdown, activityBreakdown, monthlyTrend, partnerRows } =
-    analytics;
+  const rawSummary = analytics?.summary;
+  const summary = {
+    totalTarget: safeNum(rawSummary?.totalTarget, 0),
+    totalActual: safeNum(rawSummary?.totalActual, 0),
+    attainmentRate: safeNum(rawSummary?.attainmentRate, 0),
+    goldSharePct: safeNum(rawSummary?.goldSharePct, 0),
+    partnerCount: Math.max(0, Math.round(safeNum(rawSummary?.partnerCount, 0))),
+    activePartnerCount: Math.max(0, Math.round(safeNum(rawSummary?.activePartnerCount, 0))),
+    overdueCount: Math.max(0, Math.round(safeNum(rawSummary?.overdueCount, 0))),
+    avgFollowGapDays: safeNum(rawSummary?.avgFollowGapDays, 0),
+  };
+  const regionBreakdown = Array.isArray(analytics?.regionBreakdown)
+    ? analytics.regionBreakdown
+    : [];
+  const brandBreakdown = Array.isArray(analytics?.brandBreakdown)
+    ? analytics.brandBreakdown
+    : [];
+  const activityBreakdown = Array.isArray(analytics?.activityBreakdown)
+    ? analytics.activityBreakdown
+    : [];
+  const monthlyTrend = Array.isArray(analytics?.monthlyTrend)
+    ? analytics.monthlyTrend
+    : [];
+  const partnerRows = Array.isArray(analytics?.partnerRows)
+    ? analytics.partnerRows
+    : [];
 
   const activeRatePct =
     summary.partnerCount > 0
-      ? Math.round((summary.activePartnerCount / summary.partnerCount) * 100)
+      ? Math.min(100, Math.round((summary.activePartnerCount / summary.partnerCount) * 100))
       : 0;
+
+  const actualSparkline = useMemo(() => {
+    const pts = monthlyTrend.map((m) => safeNum(m?.channelAmount, 0));
+    if (pts.length >= 2) return pts;
+    const base = summary.totalActual;
+    return [0.55, 0.66, 0.74, 0.85, 0.93, 1].map((r) => Number((base * r).toFixed(1)));
+  }, [monthlyTrend, summary.totalActual]);
+
+  const actualTrendLabel = useMemo(() => {
+    if (monthlyTrend.length < 2) return undefined;
+    const first = safeNum(monthlyTrend[0]?.channelAmount, 0);
+    const last = safeNum(monthlyTrend[monthlyTrend.length - 1]?.channelAmount, 0);
+    if (first <= 0 || last <= 0) return undefined;
+    const pct = ((last - first) / first) * 100;
+    if (!Number.isFinite(pct)) return undefined;
+    return `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+  }, [monthlyTrend]);
 
   // 1. 大区渠道产出（环形图）
   const regionDonutData = useMemo(
     () =>
       regionBreakdown.map((item, idx) => ({
-        name: item.region,
-        value: item.actual,
+        name: item?.region || '其他大区',
+        value: safeNum(item?.actual, 0),
         color: REGION_PALETTE[idx % REGION_PALETTE.length],
       })),
     [regionBreakdown]
@@ -117,7 +171,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
     const ordered = [...brandBreakdown].reverse();
     return {
       tooltip: createRichAxisTooltip({ unit: '万', pointerType: 'shadow' }),
-      grid: { left: 8, right: 54, top: 8, bottom: 8, containLabel: true },
+      grid: { left: 8, right: 64, top: 8, bottom: 8, containLabel: true },
       xAxis: {
         type: 'value',
         splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
@@ -125,7 +179,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
       },
       yAxis: {
         type: 'category',
-        data: ordered.map((b) => b.brand),
+        data: ordered.map((b) => b?.brand || '其他'),
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: { color: OA_CHART_COLORS.ink, fontSize: 12, fontWeight: 600 },
@@ -138,10 +192,12 @@ export const ChannelAnalyticsPage: React.FC = () => {
           showBackground: true,
           backgroundStyle: { color: OA_CHART_COLORS.track, borderRadius: 6 },
           data: ordered.map((b, idx) => {
+            const actual = safeNum(b?.actual, 0);
+            const sharePct = safeNum(b?.sharePct, 0);
             const isTop = idx === ordered.length - 1;
-            const isSelected = brandFilter !== '全部' && brandFilter === b.brand;
+            const isSelected = brandFilter !== '全部' && brandFilter === b?.brand;
             return {
-              value: b.actual,
+              value: actual,
               itemStyle: {
                 color:
                   isSelected || isTop
@@ -152,7 +208,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
               label: {
                 show: true,
                 position: 'right',
-                formatter: `${b.actual}万 · ${b.sharePct}%`,
+                formatter: `${formatWan(actual)}万 · ${sharePct.toFixed(1)}%`,
                 fontSize: 11,
                 fontWeight: 600,
                 color: OA_CHART_COLORS.inkSecondary,
@@ -171,7 +227,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
       grid: { left: 8, right: 16, top: 24, bottom: 8, containLabel: true },
       xAxis: {
         type: 'category',
-        data: activityBreakdown.map((b) => b.label),
+        data: activityBreakdown.map((b) => b?.label || b?.key || '未分组'),
         axisLine: { lineStyle: { color: OA_CHART_COLORS.border } },
         axisTick: { show: false },
         axisLabel: { color: OA_CHART_COLORS.inkSecondary, fontSize: 11.5 },
@@ -187,21 +243,26 @@ export const ChannelAnalyticsPage: React.FC = () => {
           name: '渠道数量',
           type: 'bar',
           barMaxWidth: 34,
-          data: activityBreakdown.map((b) => ({
-            value: b.count,
-            itemStyle: {
-              color: vGradient(b.color, `${b.color}CC`),
-              borderRadius: [6, 6, 0, 0],
-            },
-            label: {
-              show: true,
-              position: 'top',
-              formatter: `${b.count}家 (${b.ratioPct}%)`,
-              fontSize: 11,
-              fontWeight: 600,
-              color: OA_CHART_COLORS.inkSecondary,
-            },
-          })),
+          data: activityBreakdown.map((b) => {
+            const count = Math.max(0, Math.round(safeNum(b?.count, 0)));
+            const ratioPct = safeNum(b?.ratioPct, 0);
+            const color = typeof b?.color === 'string' && b.color.startsWith('#') ? b.color : OA_CHART_COLORS.cobalt;
+            return {
+              value: count,
+              itemStyle: {
+                color: vGradient(color, `${color}CC`),
+                borderRadius: [6, 6, 0, 0],
+              },
+              label: {
+                show: true,
+                position: 'top',
+                formatter: `${count}家 (${ratioPct.toFixed(1)}%)`,
+                fontSize: 11,
+                fontWeight: 600,
+                color: OA_CHART_COLORS.inkSecondary,
+              },
+            };
+          }),
         },
       ],
     }),
@@ -210,9 +271,9 @@ export const ChannelAnalyticsPage: React.FC = () => {
 
   // 4. 核心渠道目标与实际签约对比
   const partnerCompareOption: EChartsOption = useMemo(() => {
-    const names = partnerRows.map((c) => c.name.slice(0, 6));
-    const targets = partnerRows.map((c) => c.target);
-    const actuals = partnerRows.map((c) => c.actual);
+    const names = partnerRows.map((c) => String(c?.name || '渠道').slice(0, 6));
+    const targets = partnerRows.map((c) => safeNum(c?.target, 0));
+    const actuals = partnerRows.map((c) => safeNum(c?.actual, 0));
     return {
       tooltip: createRichAxisTooltip({ unit: '万', pointerType: 'shadow' }),
       legend: { bottom: 0, textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.inkSecondary } },
@@ -242,7 +303,8 @@ export const ChannelAnalyticsPage: React.FC = () => {
           type: 'bar',
           barMaxWidth: 22,
           data: actuals.map((val, i) => {
-            const pct = targets[i] > 0 ? Math.round((val / targets[i]) * 100) : 0;
+            const t = safeNum(targets[i], 0);
+            const pct = t > 0 ? Math.round((val / t) * 100) : 0;
             return {
               value: val,
               label: {
@@ -272,7 +334,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
       grid: { left: 8, right: 16, top: 20, bottom: 32, containLabel: true },
       xAxis: {
         type: 'category',
-        data: monthlyTrend.map((m) => m.month),
+        data: monthlyTrend.map((m) => m?.month || ''),
         axisLine: { lineStyle: { color: OA_CHART_COLORS.border } },
         axisTick: { show: false },
         axisLabel: { color: OA_CHART_COLORS.inkSecondary, fontSize: 11.5 },
@@ -290,7 +352,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
           showSymbol: false,
           symbol: 'circle',
           symbolSize: 7,
-          data: monthlyTrend.map((m) => m.directAmount),
+          data: monthlyTrend.map((m) => safeNum(m?.directAmount, 0)),
           lineStyle: { width: 2.5, color: OA_CHART_COLORS.cobalt },
           itemStyle: { color: OA_CHART_COLORS.cobalt, borderColor: '#FFFFFF', borderWidth: 2 },
           areaStyle: { color: areaFade('35, 86, 216', 0.2, 0.01) },
@@ -304,7 +366,7 @@ export const ChannelAnalyticsPage: React.FC = () => {
           showSymbol: false,
           symbol: 'circle',
           symbolSize: 7,
-          data: monthlyTrend.map((m) => m.channelAmount),
+          data: monthlyTrend.map((m) => safeNum(m?.channelAmount, 0)),
           lineStyle: { width: 2.5, color: OA_CHART_COLORS.emerald },
           itemStyle: { color: OA_CHART_COLORS.emerald, borderColor: '#FFFFFF', borderWidth: 2 },
           areaStyle: { color: areaFade('15, 138, 95', 0.16, 0.01) },
@@ -322,9 +384,9 @@ export const ChannelAnalyticsPage: React.FC = () => {
         id: c.id,
         name: c.name,
         subtitle: `${c.region} · ${c.tier}`,
-        value: c.actual,
-        actualWan: c.actual,
-        targetWan: c.target,
+        value: safeNum(c.actual, 0),
+        actualWan: safeNum(c.actual, 0),
+        targetWan: safeNum(c.target, 0),
       })),
     [partnerRows]
   );
@@ -356,12 +418,13 @@ export const ChannelAnalyticsPage: React.FC = () => {
   return (
     <PageShell>
       {/* 单行筛选与导出工具条 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2 xl:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 xl:flex-nowrap">
           <SegmentedTabs
             layoutId="channel-ana-q"
             value={quarter}
             onChange={(v) => setQuarter(v as ChannelQuarterFilter)}
+            className="!flex-nowrap [&>button]:!px-2.5"
             options={(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => ({
               value: q,
               label: q === 'ALL' ? '全年' : q,
@@ -431,15 +494,15 @@ export const ChannelAnalyticsPage: React.FC = () => {
       <MetricBand cols={4}>
         <MetricTile
           label="渠道目标总额"
-          value={`¥${summary.totalTarget.toLocaleString('zh-CN')}万`}
+          value={`¥${formatWan(summary.totalTarget)}万`}
           tone="slate"
           icon={<BarChart3 className="h-3.5 w-3.5" />}
         />
         <MetricTile
           label="渠道实际签约"
-          value={`¥${summary.totalActual.toLocaleString('zh-CN')}万`}
-          trend="+31.4%"
-          sparkline={[3800, 4200, 4700, 5200, 5750, summary.totalActual]}
+          value={`¥${formatWan(summary.totalActual)}万`}
+          trend={actualTrendLabel}
+          sparkline={actualSparkline}
           tone="brand"
           icon={<TrendingUp className="h-3.5 w-3.5" />}
         />
@@ -603,64 +666,75 @@ export const ChannelAnalyticsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {partnerRows.map((c) => {
-                  const overdueHigh = c.overdueFollowDays >= 30;
-                  const overdueMed = c.overdueFollowDays > 14 && !overdueHigh;
-                  return (
-                    <tr key={c.id} className="oa-row">
-                      <td className="px-5 py-2.5 font-semibold text-slate-900">{c.name}</td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex flex-wrap gap-1">
-                          {c.brands.map((b) => (
-                            <VendorLogo
-                              key={b}
-                              brand={b}
-                              size="xs"
-                              variant="pill"
-                              className="!px-2 !py-0.5 !text-[10px]"
+                {partnerRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-5 py-10 text-center text-xs text-slate-400">
+                      当前筛选条件下暂无渠道伙伴数据
+                    </td>
+                  </tr>
+                ) : (
+                  partnerRows.map((c) => {
+                    const overdueDays = Math.max(0, Math.round(safeNum(c.overdueFollowDays, 0)));
+                    const overdueHigh = overdueDays >= 30;
+                    const overdueMed = overdueDays > 14 && !overdueHigh;
+                    const rate = Math.max(0, Math.round(safeNum(c.attainmentRate, 0)));
+                    const brands = Array.isArray(c.brands) ? c.brands : [];
+                    return (
+                      <tr key={c.id} className="oa-row">
+                        <td className="px-5 py-2.5 font-semibold text-slate-900">{c.name}</td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex flex-wrap gap-1">
+                            {brands.map((b) => (
+                              <VendorLogo
+                                key={b}
+                                brand={b}
+                                size="xs"
+                                variant="pill"
+                                className="!px-2 !py-0.5 !text-[10px]"
+                              />
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-600">
+                          {c.region} · {c.tier}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">
+                          ¥{formatWan(c.target)}万
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-bold tabular-nums text-[#1D46B8]">
+                          ¥{formatWan(c.actual)}万
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <ProgressBar
+                              value={Math.min(100, rate)}
+                              tone={rate >= 100 ? 'emerald' : 'brand'}
                             />
-                          ))}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-600">
-                        {c.region} · {c.tier}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">
-                        ¥{c.target}万
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-bold tabular-nums text-[#1D46B8]">
-                        ¥{c.actual}万
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <ProgressBar
-                            value={Math.min(100, c.attainmentRate)}
-                            tone={c.attainmentRate >= 100 ? 'emerald' : 'brand'}
-                          />
-                          <span className="w-10 text-right font-semibold tabular-nums">
-                            {c.attainmentRate}%
+                            <span className="w-10 text-right font-semibold tabular-nums">
+                              {rate}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-[#0F8A5F]">
+                          {c.rebateRate || '4.0%'}
+                        </td>
+                        <td className="px-5 py-2.5 text-right tabular-nums">
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
+                              overdueHigh
+                                ? 'bg-rose-50 text-[#DC2626] ring-rose-200'
+                                : overdueMed
+                                ? 'bg-amber-50 text-[#B45309] ring-amber-200'
+                                : 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+                            }`}
+                          >
+                            {overdueDays} 天
                           </span>
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-[#0F8A5F]">
-                        {c.rebateRate}
-                      </td>
-                      <td className="px-5 py-2.5 text-right tabular-nums">
-                        <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
-                            overdueHigh
-                              ? 'bg-rose-50 text-[#DC2626] ring-rose-200'
-                              : overdueMed
-                              ? 'bg-amber-50 text-[#B45309] ring-amber-200'
-                              : 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
-                          }`}
-                        >
-                          {c.overdueFollowDays} 天
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>

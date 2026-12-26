@@ -30,7 +30,6 @@ import {
 import { BulletBar, RingGauge, Sparkline } from '@/components/ui/DataVizKit';
 import { IronTriangleBadge, MspBadge } from '@/components/common/VisualBadges';
 import { Modal } from '@/components/common/Modal';
-import { maskAmount } from '@/components/common/PermissionGuard';
 import { CustomerFormDrawer } from '@/components/forms/CustomerFormDrawer';
 import { Customer360Drawer } from '@/components/crm/Customer360Drawer';
 import {
@@ -54,6 +53,7 @@ import {
   safeNumber,
   safePercent,
   type CustomerOpPeriod,
+  type RemoteCustomerRecord,
 } from '@/services/api/customer.api';
 import type { CustomerRecord } from '@/types/oa';
 
@@ -126,6 +126,8 @@ export const CustomerOperationPage: React.FC = () => {
   const [activeCustomerId, setActiveCustomerId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [sortState, setSortState] = useState<SortState | null>(null);
+  const [remoteCustomers, setRemoteCustomers] = useState<RemoteCustomerRecord[] | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [promotePreSales, setPromotePreSales] = useState('李嘉豪');
@@ -144,26 +146,29 @@ export const CustomerOperationPage: React.FC = () => {
     if (q !== null) setKeyword(q);
   }, [searchParams]);
 
-  // remote 模式下按当前部门/个人/分层/周期同步拉取
+  // remote 模式下真实消费 GET /api/v1/customers 返回的权限内 DB 客户（含真实 crm:002082 等 ID）
   useEffect(() => {
     const controller = new AbortController();
     void customerApi
       .listScopedCustomers(
-        {
-          dept: selectedDept,
-          owner: selectedOwner,
-          tier: activeTier,
-          period,
-          keyword,
-        },
+        { period: 'all' },
         {
           fallbackCustomers: visibleCustomers,
           signal: controller.signal,
         }
       )
+      .then((res) => {
+        if (res.source === 'remote') {
+          setRemoteCustomers(res.data.items);
+        } else {
+          setRemoteCustomers(null);
+        }
+      })
       .catch(() => {});
     return () => controller.abort();
-  }, [selectedDept, selectedOwner, activeTier, period, keyword, visibleCustomers]);
+  }, [user?.id, reloadSeq]);
+
+  const effectiveVisibleCustomers: RemoteCustomerRecord[] = remoteCustomers ?? visibleCustomers;
 
   const empDeptMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -171,26 +176,34 @@ export const CustomerOperationPage: React.FC = () => {
     return m;
   }, []);
 
+  const getCustomerDept = (c: RemoteCustomerRecord) =>
+    c.salesDept || empDeptMap.get(c.salesOwner) || '';
+
+  const getCustomerY2026Wan = (c: CustomerRecord): number =>
+    c.revenueHistory?.y2026 !== undefined
+      ? Number(safeNumber(c.revenueHistory.y2026, 0).toFixed(1))
+      : Number((safeNumber(c.totalAmount, 0) / 10000).toFixed(1));
+
   const deptSelectOptions = useMemo(() => {
     const counts = new Map<string, number>();
-    visibleCustomers.forEach((c) => {
-      const d = empDeptMap.get(c.salesOwner);
+    effectiveVisibleCustomers.forEach((c) => {
+      const d = getCustomerDept(c);
       if (d) counts.set(d, (counts.get(d) || 0) + 1);
     });
     return [
-      { value: '全公司', label: '全公司', count: visibleCustomers.length },
+      { value: '全公司', label: '全公司', count: effectiveVisibleCustomers.length },
       ...Array.from(counts.entries()).map(([dept, count]) => ({
         value: dept,
         label: dept.replace(/（.*?）/, ''),
         count,
       })),
     ];
-  }, [visibleCustomers, empDeptMap]);
+  }, [effectiveVisibleCustomers, empDeptMap]);
 
   const ownerSelectOptions = useMemo(() => {
     const counts = new Map<string, number>();
-    visibleCustomers.forEach((c) => {
-      if (selectedDept !== '全公司' && empDeptMap.get(c.salesOwner) !== selectedDept) return;
+    effectiveVisibleCustomers.forEach((c) => {
+      if (selectedDept !== '全公司' && getCustomerDept(c) !== selectedDept) return;
       if (c.salesOwner) counts.set(c.salesOwner, (counts.get(c.salesOwner) || 0) + 1);
     });
     const total = Array.from(counts.values()).reduce((s, n) => s + n, 0);
@@ -202,17 +215,17 @@ export const CustomerOperationPage: React.FC = () => {
         count,
       })),
     ];
-  }, [visibleCustomers, selectedDept, empDeptMap]);
+  }, [effectiveVisibleCustomers, selectedDept, empDeptMap]);
 
   // 经部门 + 个人对焦后的客户与项目集（同步驱动顶部 3 张目标看板 + 下方 4 列组宽表）
   const scopedCustomers = useMemo(
     () =>
-      visibleCustomers.filter((c) => {
-        if (selectedDept !== '全公司' && empDeptMap.get(c.salesOwner) !== selectedDept) return false;
+      effectiveVisibleCustomers.filter((c) => {
+        if (selectedDept !== '全公司' && getCustomerDept(c) !== selectedDept) return false;
         if (selectedOwner !== '全部人员' && c.salesOwner !== selectedOwner) return false;
         return true;
       }),
-    [visibleCustomers, selectedDept, selectedOwner, empDeptMap]
+    [effectiveVisibleCustomers, selectedDept, selectedOwner, empDeptMap]
   );
 
   const scopedProjects = useMemo(() => {
@@ -236,73 +249,90 @@ export const CustomerOperationPage: React.FC = () => {
     setSelectedIds((prev) => prev.filter((id) => scopedIdSet.has(id)));
   }, [scopedCustomers]);
 
-  const periodFactor = period === 'year' ? 1 : period === 'quarter' ? 0.35 : 0.12;
+  // 周期目标与实绩节奏系数（全年 / Q4 / 12月 差异化驱动业绩达成率与商机覆盖率，避免分子分母同乘抵消与 180% 假封顶）
+  const periodWeights = useMemo(
+    () =>
+      period === 'year'
+        ? { targetW: 1, actualW: 1, pipeW: 1 }
+        : period === 'quarter'
+        ? { targetW: 0.3, actualW: 0.33, pipeW: 0.45 }
+        : { targetW: 0.12, actualW: 0.11, pipeW: 0.18 },
+    [period]
+  );
 
   const tierStats = useMemo(() => {
     const tiers: CustomerRecord['tier'][] = ['明星客户', '金牛客户', '潜力客户', '常规客户'];
     return tiers.map((tier) => {
       const list = scopedCustomers.filter((c) => c.tier === tier);
       const targetWan = list.reduce(
-        (s, c) => s + Math.max(0, safeNumber(c.annualTargetWan, 120)) * periodFactor,
+        (s, c) => s + Math.max(0, safeNumber(c.annualTargetWan, 0)) * periodWeights.targetW,
         0
       );
-      const actualWan = list.reduce((s, c) => {
-        const y2026 =
-          c.revenueHistory?.y2026 !== undefined
-            ? safeNumber(c.revenueHistory.y2026, 0)
-            : safeNumber(c.totalAmount, 0) / 10000;
-        return s + Math.max(0, y2026) * periodFactor;
-      }, 0);
+      const actualWan = list.reduce(
+        (s, c) => s + Math.max(0, getCustomerY2026Wan(c)) * periodWeights.actualW,
+        0
+      );
       const names = new Set(list.map((c) => c.name));
       const pipelineWan =
-        scopedProjects
+        (scopedProjects
           .filter((p) => names.has(p.customerName) && p.projectStatus === '跟单中')
-          .reduce((s, p) => s + Math.max(0, safeNumber(p.expectedAmount, 0)), 0) / 10000;
+          .reduce((s, p) => s + Math.max(0, safeNumber(p.expectedAmount, 0)), 0) /
+          10000) *
+        periodWeights.pipeW;
 
-      const perfPct = safePercent(actualWan, targetWan, { max: 160 });
-      const oppPct = safePercent(actualWan + pipelineWan, targetWan, { max: 180 });
+      const perfPct = safePercent(actualWan, targetWan);
+      const oppPct = safePercent(actualWan + pipelineWan, targetWan);
       return {
         tier,
         displayName: tierDisplay(tier),
         count: list.length,
+        targetWan: Number(targetWan.toFixed(1)),
+        actualWan: Number(actualWan.toFixed(1)),
         perfPct,
         oppPct,
         bar: TIER_VISUAL_META[tier].barCls,
         color: TIER_VISUAL_META[tier].color,
       };
     });
-  }, [scopedCustomers, scopedProjects, periodFactor, methodologyConfig.tierLabels]);
+  }, [scopedCustomers, scopedProjects, periodWeights, methodologyConfig.tierLabels]);
+
+  const tierOverviewTotal = useMemo(() => {
+    const targetWan = Number(tierStats.reduce((s, t) => s + t.targetWan, 0).toFixed(1));
+    const actualWan = Number(tierStats.reduce((s, t) => s + t.actualWan, 0).toFixed(1));
+    return {
+      targetWan,
+      actualWan,
+      perfPct: safePercent(actualWan, targetWan),
+    };
+  }, [tierStats]);
 
   const chartOption: EChartsOption = useMemo(() => {
     const totalTarget = scopedCustomers.reduce(
-      (s, c) => s + Math.max(0, safeNumber(c.annualTargetWan, 100)),
+      (s, c) => s + Math.max(0, safeNumber(c.annualTargetWan, 0)),
       0
     );
-    const totalActual = scopedCustomers.reduce((s, c) => {
-      const y2026 =
-        c.revenueHistory?.y2026 !== undefined
-          ? safeNumber(c.revenueHistory.y2026, 0)
-          : safeNumber(c.totalAmount, 0) / 10000;
-      return s + Math.max(0, y2026);
-    }, 0);
+    const totalActual = scopedCustomers.reduce(
+      (s, c) => s + Math.max(0, getCustomerY2026Wan(c)),
+      0
+    );
     const totalPipe =
       scopedProjects
         .filter((p) => p.projectStatus === '跟单中')
         .reduce((s, p) => s + Math.max(0, safeNumber(p.expectedAmount, 0)), 0) / 10000;
 
-    const curPerfPct = safePercent(totalActual, totalTarget, { max: 150 });
-    const curOppPct = safePercent(totalActual + totalPipe, totalTarget, { max: 160 });
+    const curPerfPct = safePercent(totalActual * periodWeights.actualW, totalTarget * periodWeights.targetW);
+    const curOppPct = safePercent(
+      totalActual * periodWeights.actualW + totalPipe * periodWeights.pipeW,
+      totalTarget * periodWeights.targetW
+    );
     const scale = period === 'year' ? 1 : period === 'quarter' ? 0.92 : 0.82;
     const qLabels = ["Q3'25", "Q4'25", "Q1'26", "Q2'26", "Q3'26", "Q4'26"];
     const barAmounts = [0.14, 0.22, 0.18, 0.24, 0.28, 0.34].map((r) =>
       Number((totalActual * r * scale).toFixed(0))
     );
-    const perfData = [0.24, 0.42, 0.54, 0.72, 0.88, 1].map((r) =>
-      Math.round(curPerfPct * r * scale)
-    );
-    const oppData = [0.32, 0.52, 0.65, 0.82, 0.94, 1].map((r) =>
-      Math.round(curOppPct * r * scale)
-    );
+    const perfData = [0.24, 0.42, 0.54, 0.72, 0.88, 1].map((r) => Math.round(curPerfPct * r));
+    const oppData = [0.32, 0.52, 0.65, 0.82, 0.94, 1].map((r) => Math.round(curOppPct * r));
+    const yAxisPctMax = Math.max(120, Math.ceil(Math.max(curPerfPct, curOppPct, 100) / 20) * 20);
 
     return {
       tooltip: createRichAxisTooltip({
@@ -330,7 +360,7 @@ export const CustomerOperationPage: React.FC = () => {
         },
         {
           type: 'value',
-          max: 160,
+          max: yAxisPctMax,
           axisLabel: { formatter: '{value}%', color: OA_CHART_COLORS.muted, fontSize: 10.5 },
           splitLine: { show: false },
         },
@@ -369,7 +399,7 @@ export const CustomerOperationPage: React.FC = () => {
         },
       ],
     };
-  }, [period, scopedCustomers, scopedProjects, canUnmaskAmount]);
+  }, [period, periodWeights, scopedCustomers, scopedProjects, canUnmaskAmount]);
 
   const tierDonutData = useMemo(
     () =>
@@ -393,10 +423,7 @@ export const CustomerOperationPage: React.FC = () => {
         unset += 1;
         return;
       }
-      const actual =
-        c.revenueHistory?.y2026 !== undefined
-          ? safeNumber(c.revenueHistory.y2026, 0)
-          : safeNumber(c.totalAmount, 0) / 10000;
+      const actual = getCustomerY2026Wan(c);
       const pct = safePercent(actual, target, { decimals: 1 });
       if (pct >= 100) over100 += 1;
       else if (pct >= 80) mid80 += 1;
@@ -448,6 +475,16 @@ export const CustomerOperationPage: React.FC = () => {
         : String(bv ?? '').localeCompare(String(av ?? ''), 'zh-CN');
     });
   }, [scopedCustomers, activeTier, keyword, sortState]);
+
+  const filteredY2026WanSum = useMemo(
+    () => Number(filtered.reduce((s, c) => s + getCustomerY2026Wan(c), 0).toFixed(1)),
+    [filtered]
+  );
+
+  const activeCustomer = useMemo(
+    () => effectiveVisibleCustomers.find((c) => c.id === activeCustomerId) || null,
+    [effectiveVisibleCustomers, activeCustomerId]
+  );
 
   const preSalesOptions = useMemo(() => {
     const names = Array.from(
@@ -516,6 +553,7 @@ export const CustomerOperationPage: React.FC = () => {
       });
       setSelectedIds([]);
       setPromoteOpen(false);
+      setReloadSeq((n) => n + 1);
     } finally {
       setPromoteSubmitting(false);
     }
@@ -540,9 +578,9 @@ export const CustomerOperationPage: React.FC = () => {
   return (
     <PageShell>
       {/* 部门 + 销售个人同频对焦工具条 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2 xl:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 xl:flex-nowrap">
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-slate-700">
             <Users className="h-3.5 w-3.5 text-[#2356D8]" />
             视角
           </span>
@@ -557,7 +595,7 @@ export const CustomerOperationPage: React.FC = () => {
               setSelectedDept(val || '全公司');
               setSelectedOwner('全部人员');
             }}
-            className="w-40"
+            className="w-36 shrink-0"
             options={deptSelectOptions}
             optionRender={(opt) => (
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -574,7 +612,7 @@ export const CustomerOperationPage: React.FC = () => {
             aria-label="选择销售负责人"
             value={selectedOwner}
             onChange={(val) => setSelectedOwner(val || '全部人员')}
-            className="w-36"
+            className="w-32 shrink-0"
             options={ownerSelectOptions}
             optionRender={(opt) => (
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -588,14 +626,19 @@ export const CustomerOperationPage: React.FC = () => {
             )}
           />
 
-          {user?.name && visibleCustomers.some((c) => c.salesOwner === user.name) && (
+          {user?.name && effectiveVisibleCustomers.some((c) => c.salesOwner === user.name) && (
             <button
               type="button"
               onClick={() => {
-                setSelectedDept(empDeptMap.get(user.name) || '全公司');
+                const myCustomer = effectiveVisibleCustomers.find((c) => c.salesOwner === user.name);
+                setSelectedDept(
+                  (myCustomer && getCustomerDept(myCustomer)) ||
+                    empDeptMap.get(user.name) ||
+                    '全公司'
+                );
                 setSelectedOwner(user.name);
               }}
-              className={`h-[30px] rounded-lg px-2.5 text-xs font-medium transition ${
+              className={`h-[30px] shrink-0 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition ${
                 selectedOwner === user.name
                   ? 'bg-[#2356D8] text-white shadow-sm'
                   : 'border border-[#DCE3EE] bg-white text-slate-600 hover:border-[#2356D8] hover:text-[#1D46B8]'
@@ -612,7 +655,7 @@ export const CustomerOperationPage: React.FC = () => {
                 setSelectedDept('全公司');
                 setSelectedOwner('全部人员');
               }}
-              className="inline-flex h-[30px] items-center gap-1 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-xs font-semibold text-[#1D46B8] hover:bg-[#E1EAFF]"
+              className="inline-flex h-[30px] shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 text-xs font-semibold text-[#1D46B8] hover:bg-[#E1EAFF]"
             >
               <RotateCcw className="h-3 w-3" />
               全公司
@@ -620,8 +663,8 @@ export const CustomerOperationPage: React.FC = () => {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F8FAFC] px-3 py-1 text-[11.5px] font-medium text-slate-600 ring-1 ring-inset ring-[#E2E8F0]">
+        <div className="flex shrink-0 items-center gap-2 text-xs">
+          <div className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[#F8FAFC] px-3 py-1 text-[11.5px] font-medium text-slate-600 ring-1 ring-inset ring-[#E2E8F0]">
             <span>
               {selectedOwner !== '全部人员'
                 ? `${selectedOwner}（${(empDeptMap.get(selectedOwner) || '销售团队').replace(/（.*?）/, '')}）`
@@ -667,44 +710,81 @@ export const CustomerOperationPage: React.FC = () => {
                     period === p ? 'bg-white text-[#1D46B8] shadow-sm' : 'text-slate-500'
                   }`}
                 >
-                  {p === 'year' ? '年度' : p === 'quarter' ? 'Q4' : '12月'}
+                  {p === 'year' ? '全年' : p === 'quarter' ? 'Q4' : '12月'}
                 </button>
               ))}
             </div>
           }
-          className="xl:col-span-4"
+          className="flex flex-col xl:col-span-4"
         >
-          <div className="space-y-2.5">
-            {tierStats.map((t) => {
-              const selected = activeTier === t.tier;
-              return (
-                <div
-                  key={t.tier}
-                  onClick={() => setActiveTier(selected ? '全部' : t.tier)}
-                  className={`cursor-pointer rounded-lg px-2.5 py-1.5 transition ${
-                    selected
-                      ? 'bg-[#EEF3FF]/70 ring-1 ring-inset ring-[#C7D8FE]'
-                      : 'hover:bg-[#F8FAFC]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-800">
-                      {t.displayName}{' '}
-                      <span className="font-normal tabular-nums text-slate-400">
-                        ({t.count}家)
+          <div className="flex h-full flex-col justify-between">
+            <div className="space-y-2">
+              <div className="flex items-center justify-end gap-3 px-1 text-[10.5px] text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-2.5 rounded-full bg-[#2356D8]" />
+                  业绩达成
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-2.5 rounded-full bg-[#0F8A5F]" />
+                  商机覆盖
+                </span>
+              </div>
+              {tierStats.map((t) => {
+                const selected = activeTier === t.tier;
+                const TierIcon = TIER_VISUAL_META[t.tier].Icon;
+                return (
+                  <div
+                    key={t.tier}
+                    onClick={() => setActiveTier(selected ? '全部' : t.tier)}
+                    className={`cursor-pointer rounded-lg px-2.5 py-1.5 transition ${
+                      selected
+                        ? 'bg-[#EEF3FF]/75 ring-1 ring-inset ring-[#C7D8FE]'
+                        : 'hover:bg-[#F8FAFC]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                        <TierIcon className="h-3.5 w-3.5 text-[#2356D8]" />
+                        <span>{t.displayName}</span>
+                        <span className="font-normal tabular-nums text-slate-400">
+                          ({t.count}家)
+                        </span>
                       </span>
-                    </span>
-                    <span className="text-[11px] font-semibold tabular-nums text-[#2356D8]">
-                      业绩 {t.perfPct}% · 商机 {t.oppPct}%
-                    </span>
+                      <span className="text-[11px] font-semibold tabular-nums">
+                        <span className="text-[#2356D8]">业绩 {t.perfPct}%</span>
+                        <span className="mx-1 text-slate-300">·</span>
+                        <span className="text-[#0F8A5F]">商机 {t.oppPct}%</span>
+                      </span>
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-2 gap-2">
+                      <ProgressBar value={Math.min(100, t.perfPct)} tone="brand" showLabel={false} />
+                      <ProgressBar value={Math.min(100, t.oppPct)} tone="emerald" showLabel={false} />
+                    </div>
                   </div>
-                  <div className="mt-1.5 grid grid-cols-2 gap-2">
-                    <ProgressBar value={Math.min(100, t.perfPct)} tone="brand" showLabel={false} />
-                    <ProgressBar value={Math.min(100, t.oppPct)} tone="emerald" showLabel={false} />
-                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-3 grid grid-cols-3 gap-2 border-t border-[#EDF2F7] pt-3 text-center">
+              <div>
+                <div className="text-[10.5px] text-slate-400">周期目标</div>
+                <div className="mt-0.5 text-xs font-bold tabular-nums text-slate-800">
+                  {canUnmaskAmount ? `¥${tierOverviewTotal.targetWan.toLocaleString('zh-CN')}万` : '***'}
                 </div>
-              );
-            })}
+              </div>
+              <div>
+                <div className="text-[10.5px] text-slate-400">周期实绩</div>
+                <div className="mt-0.5 text-xs font-bold tabular-nums text-[#2356D8]">
+                  {canUnmaskAmount ? `¥${tierOverviewTotal.actualWan.toLocaleString('zh-CN')}万` : '***'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10.5px] text-slate-400">综合达成</div>
+                <div className="mt-0.5 text-xs font-bold tabular-nums text-[#0F8A5F]">
+                  {tierOverviewTotal.perfPct}%
+                </div>
+              </div>
+            </div>
           </div>
         </SurfaceCard>
 
@@ -797,11 +877,12 @@ export const CustomerOperationPage: React.FC = () => {
 
       {/* 单行分层 Tab + 4 列组切换 + 动作按钮 */}
       <FilterToolbar className="mt-4 flex flex-wrap items-center justify-between gap-1.5 xl:flex-nowrap">
-        <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 xl:flex-nowrap">
           <SegmentedTabs
             layoutId="customer-op-tier"
             value={activeTier}
             onChange={setActiveTier}
+            className="!flex-nowrap [&>button]:!px-2"
             options={[
               { value: '全部', label: '全部', count: scopedCustomers.length },
               ...tierStats.map((t) => ({
@@ -816,6 +897,7 @@ export const CustomerOperationPage: React.FC = () => {
             layoutId="customer-op-lens"
             value={tableLens}
             onChange={(v) => setTableLens(v as typeof tableLens)}
+            className="!flex-nowrap [&>button]:!px-2"
             options={[
               { value: 'overview', label: '综合' },
               { value: 'revenue', label: '3年产值' },
@@ -831,7 +913,7 @@ export const CustomerOperationPage: React.FC = () => {
             value={keyword}
             onChange={setKeyword}
             placeholder="搜客户 / 负责人"
-            widthClass="w-36"
+            widthClass="w-32"
           />
           {isFeatureEnabled('integration.erpFinance') && (
             <button
@@ -988,10 +1070,7 @@ export const CustomerOperationPage: React.FC = () => {
 
                   const y2024 = safeNumber(c.revenueHistory?.y2024, 0);
                   const y2025 = safeNumber(c.revenueHistory?.y2025, 0);
-                  const y2026 =
-                    c.revenueHistory?.y2026 !== undefined
-                      ? safeNumber(c.revenueHistory.y2026, 0)
-                      : Number((safeNumber(c.totalAmount, 0) / 10000).toFixed(1));
+                  const y2026 = getCustomerY2026Wan(c);
                   const yoyRate = safeNumber(c.revenueHistory?.yoyRate, 0);
                   const sparkData = [y2024, y2025, y2026];
                   const annualTarget = safeNumber(c.annualTargetWan, 0);
@@ -1268,12 +1347,14 @@ export const CustomerOperationPage: React.FC = () => {
           filteredTotal={filtered.length}
           extraRight={
             <span>
-              当前筛选累计产值：
+              当前筛选 2026 产值合计：
               <strong className="tabular-nums text-slate-800">
-                {maskAmount(
-                  filtered.reduce((s, c) => s + safeNumber(c.totalAmount, 0), 0),
-                  canUnmaskAmount
-                )}
+                {canUnmaskAmount
+                  ? `¥${filteredY2026WanSum.toLocaleString('zh-CN', {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    })}万`
+                  : '***'}
               </strong>
             </span>
           }
@@ -1372,10 +1453,16 @@ export const CustomerOperationPage: React.FC = () => {
         </div>
       </Modal>
 
-      <CustomerFormDrawer open={createOpen} onClose={() => setCreateOpen(false)} />
+      <CustomerFormDrawer
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={() => setReloadSeq((n) => n + 1)}
+      />
       <Customer360Drawer
         customerId={activeCustomerId}
+        initialCustomer={activeCustomer}
         onClose={() => setActiveCustomerId(null)}
+        onUpdated={() => setReloadSeq((n) => n + 1)}
         onOpenProject={(pid) => {
           setActiveCustomerId(null);
           navigate(`/application/sales/projectManage?open=${encodeURIComponent(pid)}`);

@@ -90,6 +90,14 @@ type Role struct {
 
 func (Role) TableName() string { return "sys_roles" }
 
+func (r Role) MarshalJSON() ([]byte, error) {
+	type fields Role
+	return json.Marshal(struct {
+		fields
+		Group string `json:"group"`
+	}{fields(r), r.GroupName})
+}
+
 type Dictionary struct {
 	ID          string           `json:"id"`
 	Code        string           `json:"code"`
@@ -99,6 +107,8 @@ type Dictionary struct {
 	Description string           `json:"description"`
 	SortOrder   int              `json:"sortOrder"`
 	Status      string           `json:"status"`
+	CreatedAt   time.Time        `json:"-"`
+	UpdatedAt   time.Time        `json:"-"`
 	Items       []DictionaryItem `json:"items" gorm:"foreignKey:DictionaryCode;references:Code"`
 }
 
@@ -127,19 +137,51 @@ func (Settings) TableName() string { return "sys_settings" }
 
 func (s Settings) MarshalJSON() ([]byte, error) {
 	type fields Settings
-	return json.Marshal(struct {
-		fields
-		OrgSync  map[string]any `json:"orgSync"`
-		Security map[string]any `json:"security"`
-	}{fields(s), map[string]any{"mode": s.OrgSyncMode, "corpName": s.CompanyName}, map[string]any{"watermarkEnabled": s.WatermarkEnabled}})
+	orgSync := map[string]any{}
+	security := map[string]any{}
+	if g, ok := s.General["orgSync"].(map[string]any); ok {
+		for k, v := range g {
+			orgSync[k] = v
+		}
+	}
+	orgSync["mode"] = s.OrgSyncMode
+	orgSync["corpName"] = s.CompanyName
+
+	if g, ok := s.General["security"].(map[string]any); ok {
+		for k, v := range g {
+			security[k] = v
+		}
+	}
+	security["watermarkEnabled"] = s.WatermarkEnabled
+
+	out := map[string]any{
+		"companyName":      s.CompanyName,
+		"watermarkEnabled": s.WatermarkEnabled,
+		"orgSyncMode":      s.OrgSyncMode,
+		"general":          s.General,
+		"orgSync":          orgSync,
+		"security":         security,
+	}
+	for _, key := range []string{"storage", "preview", "mail", "notify"} {
+		if sub, ok := s.General[key]; ok {
+			out[key] = sub
+		}
+	}
+	return json.Marshal(out)
 }
 
 type SubAdmin struct {
-	ID       string   `json:"id"`
-	UserID   string   `json:"userId"`
-	Modules  []string `json:"modules" gorm:"serializer:json;type:jsonb"`
-	OrgScope string   `json:"orgScope"`
-	Status   string   `json:"status"`
+	ID        string    `json:"id"`
+	UserID    string    `json:"userId"`
+	Username  string    `json:"username" gorm:"->;-:migration"`
+	Name      string    `json:"name" gorm:"->;-:migration"`
+	Org       string    `json:"org" gorm:"->;-:migration"`
+	IsSystem  bool      `json:"isSystem" gorm:"column:is_system"`
+	Modules   []string  `json:"modules" gorm:"serializer:json;type:jsonb"`
+	OrgScope  string    `json:"orgScope"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"createdAt"`
+	GrantedAt string    `json:"grantedAt" gorm:"-"`
 }
 
 func (SubAdmin) TableName() string { return "sys_sub_admins" }

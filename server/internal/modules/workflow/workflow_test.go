@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,6 +69,85 @@ func TestDelegationCycle(t *testing.T) {
 	if createsCycle([]Delegation{ab, bc}, ca) {
 		t.Fatal("unrelated dates")
 	}
+	// 跨前缀（裸用户名与 user: 前缀）也必须准确识别循环委托
+	if !createsCycle([]Delegation{edge("user:admin", "lijh")}, edge("user:lijh", "admin")) {
+		t.Fatal("cross-prefix cycle missed")
+	}
+}
+
+func TestUserIDNormalization(t *testing.T) {
+	if got := canonicalUserID("admin"); got != "user:admin" {
+		t.Fatalf("canonicalUserID(admin) = %q", got)
+	}
+	if got := canonicalUserID("user:admin"); got != "user:admin" {
+		t.Fatalf("canonicalUserID(user:admin) = %q", got)
+	}
+	if !sameUserID("user:chenzy", "chenzy") || sameUserID("user:chenzy", "wanghy") {
+		t.Fatal("sameUserID mismatch")
+	}
+	aliases := userAliases(&shared.AuthUser{ID: "user:admin", Username: "admin"})
+	if len(aliases) != 2 || aliases[0] != "user:admin" || aliases[1] != "admin" {
+		t.Fatalf("unexpected aliases: %v", aliases)
+	}
+	bareOnly := userAliases(&shared.AuthUser{ID: "chenzy"})
+	if len(bareOnly) != 2 || bareOnly[0] != "user:chenzy" || bareOnly[1] != "chenzy" {
+		t.Fatalf("unexpected bare aliases: %v", bareOnly)
+	}
+}
+
+type dryRunPool struct{}
+
+func (dryRunPool) PrepareContext(context.Context, string) (*sql.Stmt, error) { return nil, nil }
+func (dryRunPool) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+	return nil, nil
+}
+func (dryRunPool) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
+	return nil, nil
+}
+func (dryRunPool) QueryRowContext(context.Context, string, ...any) *sql.Row { return nil }
+
+func TestQuerySQLExpansion(t *testing.T) {
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: dryRunPool{}, PreferSimpleProtocol: true}), &gorm.Config{DryRun: true, Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &shared.AuthUser{ID: "user:wanghy", Username: "wanghy", Name: "王海洋"}
+	aliases := userAliases(u)
+
+	// 1. Where(canHandle)
+	var rows []item
+	stmt := db.Table(inboxJoin).Where("t.state='PENDING' AND t.task_type=?", "APPROVE").Where(canHandle, aliases, aliases).Find(&rows).Statement
+	sql1 := stmt.SQL.String()
+	if !strings.Contains(sql1, "IN ($2,$3)") || !strings.Contains(sql1, "IN ($4,$5)") || len(stmt.Vars) != 5 {
+		t.Fatalf("unexpected canHandle Where SQL: %s vars=%v", sql1, stmt.Vars)
+	}
+
+	// 2. Select(canHandle)
+	var checks []struct {
+		ID, InstanceID string
+		Allowed        bool
+	}
+	stmt2 := db.Table(inboxJoin).Where("t.id IN ?", []string{"t1"}).Select("t.id,t.instance_id,"+canHandle+" AS allowed", aliases, aliases).Scan(&checks).Statement
+	sql2 := stmt2.SQL.String()
+	if !strings.Contains(sql2, "IN ($1,$2)") || !strings.Contains(sql2, "IN ($3,$4)") || len(stmt2.Vars) != 5 {
+		t.Fatalf("unexpected canHandle Select SQL: %s vars=%v", sql2, stmt2.Vars)
+	}
+
+	// 3. Raw(canHandle)
+	var allowed bool
+	stmt3 := db.Raw("SELECT ("+canHandle+" OR i.initiator_id IN ?) FROM wf_tasks t JOIN wf_instances i ON i.id=t.instance_id WHERE t.id=?", aliases, aliases, aliases, "t1").Scan(&allowed).Statement
+	sql3 := stmt3.SQL.String()
+	if !strings.Contains(sql3, "IN ($1,$2)") || !strings.Contains(sql3, "IN ($3,$4)") || !strings.Contains(sql3, "IN ($5,$6)") || len(stmt3.Vars) != 7 {
+		t.Fatalf("unexpected canHandle Raw SQL: %s vars=%v", sql3, stmt3.Vars)
+	}
+
+	// 4. visible()
+	var insts []Instance
+	stmt4 := visible(db.Table("wf_instances AS i"), u).Find(&insts).Statement
+	sql4 := stmt4.SQL.String()
+	if len(stmt4.Vars) != 10 || !strings.Contains(sql4, "IN ($1,$2)") || !strings.Contains(sql4, "IN ($9,$10)") {
+		t.Fatalf("unexpected visible SQL: %s vars=%v", sql4, stmt4.Vars)
+	}
 }
 
 // 使用应用账号的独立随机 schema，所有连接限定 search_path，绝不操作业务表。
@@ -131,7 +211,8 @@ func TestWorkflow(t *testing.T) {
 	m.RegisterRoutes(g.Group("/api/v1", func(c *gin.Context) {
 		id := c.GetHeader("actor")
 		if id != "" {
-			c.Set(shared.ContextUserKey, &shared.AuthUser{ID: id, Name: id, IsAdmin: id == "admin"})
+			bare := bareUserID(id)
+			c.Set(shared.ContextUserKey, &shared.AuthUser{ID: id, Username: bare, Name: bare, IsAdmin: bare == "admin"})
 		}
 	}))
 	request := func(user, method, path, body string, status int) json.RawMessage {
@@ -167,28 +248,48 @@ func TestWorkflow(t *testing.T) {
 			t.Fatal(tpl.Code, err)
 		}
 	}
-	for _, mode := range []string{"todo", "unread", "finished", "read", "mine", "query-instance", "query-task"} {
-		data := request("admin", "GET", "tasks?mode="+mode+"&pageSize=2", "", 200)
-		var inbox struct {
-			TodoCount, UnreadCount int
-			Items                  []item
-		}
-		if err := json.Unmarshal(data, &inbox); err != nil || inbox.TodoCount != 14 || inbox.UnreadCount != 4 || len(inbox.Items) > 2 {
-			t.Fatalf("inbox %s: %s (%v)", mode, data, err)
+	for _, actor := range []string{"admin", "user:admin"} {
+		for _, mode := range []string{"todo", "unread", "finished", "read", "mine", "query-instance", "query-task"} {
+			data := request(actor, "GET", "tasks?mode="+mode+"&pageSize=2", "", 200)
+			var inbox struct {
+				TodoCount, UnreadCount int
+				Items                  []item
+			}
+			if err := json.Unmarshal(data, &inbox); err != nil || inbox.TodoCount != 14 || inbox.UnreadCount != 4 || len(inbox.Items) > 2 {
+				t.Fatalf("inbox %s (%s): %s (%v)", mode, actor, data, err)
+			}
 		}
 	}
-	request("admin", "POST", "tasks/batch-read", `{"taskIds":["demo-KHXJ-202612-0061-cc","demo-XXFB-202612-0024-cc"]}`, 200)
-	assertCount(t, db, "wf_tasks", "assignee_id='admin' AND is_read", 3)
-	request("admin", "POST", "tasks/batch-approve", `{"taskIds":["demo-FYBX-202612-0412-3-admin","demo-JGSP-202612-0182-3-admin"]}`, 200)
-	request("wanghy", "GET", "tasks?mode=query-instance&templateCode=wf_sales_contract", "", 200)
-	request("wanghy", "GET", "tasks?mode=query-task", "", 200)
-	request("wanghy", "GET", "instances/demo-XSHT-202612-0194", "", 404)
-	request("admin", "GET", "instances/demo-XSHT-202612-0194", "", 200)
+	// 验证五位核心账号使用规范 user: 前缀均可查到真实记录
+	for _, tc := range []struct {
+		actor, mode string
+	}{
+		{"user:chenzy", "mine"},
+		{"user:chenzy", "finished"},
+		{"user:wanghy", "mine"},
+		{"user:wanghy", "unread"},
+		{"user:fangm", "mine"},
+		{"user:lijh", "mine"},
+		{"user:lijh", "unread"},
+	} {
+		data := request(tc.actor, "GET", "tasks?mode="+tc.mode, "", 200)
+		var inbox struct{ Items []item }
+		if err := json.Unmarshal(data, &inbox); err != nil || len(inbox.Items) == 0 {
+			t.Fatalf("expected non-empty %s for %s, got %s (%v)", tc.mode, tc.actor, data, err)
+		}
+	}
+	request("user:admin", "POST", "tasks/batch-read", `{"taskIds":["demo-KHXJ-202612-0061-cc","demo-XXFB-202612-0024-cc"]}`, 200)
+	assertCount(t, db, "wf_tasks", "assignee_id IN ('admin','user:admin') AND is_read", 3)
+	request("user:admin", "POST", "tasks/batch-approve", `{"taskIds":["demo-FYBX-202612-0412-3-admin","demo-JGSP-202612-0182-3-admin"]}`, 200)
+	request("user:wanghy", "GET", "tasks?mode=query-instance&templateCode=wf_sales_contract", "", 200)
+	request("user:wanghy", "GET", "tasks?mode=query-task", "", 200)
+	request("user:wanghy", "GET", "instances/demo-XSHT-202612-0194", "", 404)
+	request("user:admin", "GET", "instances/demo-XSHT-202612-0194", "", 200)
 	ctx := context.Background()
-	user := func(id string) *shared.AuthUser { return &shared.AuthUser{ID: id, Name: id} }
+	user := func(id string) *shared.AuthUser { return &shared.AuthUser{ID: id, Username: bareUserID(id), Name: bareUserID(id)} }
 	start := func(code string) *Instance {
 		t.Helper()
-		i, err := s.start(ctx, user("wanghy"), StartRequest{TemplateCode: code, Title: "华南项目", Amount: "10.25"})
+		i, err := s.start(ctx, user("user:wanghy"), StartRequest{TemplateCode: code, Title: "华南项目", Amount: "10.25"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -197,7 +298,7 @@ func TestWorkflow(t *testing.T) {
 	pending := func(i *Instance, actor string) Task {
 		t.Helper()
 		var task Task
-		if err := db.Take(&task, "instance_id=? AND state='PENDING' AND assignee_id=?", i.ID, actor).Error; err != nil {
+		if err := db.Take(&task, "instance_id=? AND state='PENDING' AND assignee_id IN ?", i.ID, idAliases(actor)).Error; err != nil {
 			t.Fatal(actor, err)
 		}
 		return task
@@ -288,7 +389,7 @@ func TestWorkflow(t *testing.T) {
 		request("lijh", "GET", "delegations", "", 200)
 		i := start("wf_expense")
 		task := pending(i, "lijh")
-		if task.DelegatedFrom != "admin" {
+		if !sameUserID(task.DelegatedFrom, "admin") {
 			t.Fatal("delegation missing")
 		}
 		act(task, "approve")

@@ -77,6 +77,15 @@ func TestEscalationAndRisks(t *testing.T) {
 	if w["this_week"].start.Day() != 21 || w["next_week"].start.Day() != 28 || w["this_month"].end.Year() != 2027 {
 		t.Fatal(w)
 	}
+	for raw, want := range map[string]string{
+		"1-1": "1-1", "需求挖掘": "1-1", "方案评估": "2-1", "项目立项": "2-2",
+		"采购准备": "3-1", "采购执行": "3-2", "项目中标": "3-3",
+		"4-0": "4-1", "4-1": "4-1", "合同签约": "4-1", "丢单/取消": "lost",
+	} {
+		if got := normalizeStageParam(raw); got != want {
+			t.Errorf("normalizeStageParam(%q)=%q, want %q", raw, got, want)
+		}
+	}
 }
 
 // 每条连接都限定到随机测试 schema，允许真实的并发提交，绝不回落到 public。

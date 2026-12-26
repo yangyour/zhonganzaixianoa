@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   DatePicker,
@@ -109,6 +109,19 @@ const SYSTEM_SIDEBAR = [
   { id: 'license', label: '运行信息', icon: 'Info' },
 ];
 
+const SYSTEM_PAGE_TITLES: Record<string, string> = {
+  'common-setting': '常规设置',
+  'manager-setting': '管理员设置',
+  log: '审计日志',
+  license: '系统运行状态',
+  dataDictionary: '数据字典',
+  'integration-setting': '通知与存储',
+  apiConfiguration: '开放接口',
+  'portal-auth': '套餐与权限',
+  'sales-methodology': '销售方法论',
+  'ai-agents': 'AI 智能体',
+};
+
 const GRANT_TYPE_OPTIONS = [
   { value: 'authorization_code', label: 'authorization_code' },
   { value: 'client_credentials', label: 'client_credentials' },
@@ -192,6 +205,20 @@ export const AdminSystemPage: React.FC = () => {
   const { sub = 'common-setting' } = useParams();
   const navigate = useNavigate();
   const { watermarkEnabled, toggleWatermark, pushToast } = useOAStore();
+  const watermarkRef = useRef(watermarkEnabled);
+  watermarkRef.current = watermarkEnabled;
+  const [watermarkSaving, setWatermarkSaving] = useState(false);
+
+  useEffect(() => {
+    const label = SYSTEM_PAGE_TITLES[sub];
+    if (!label) return;
+    const targetTitle = `${label} · ${BRAND_CONFIG.shortName}`;
+    document.title = targetTitle;
+    const rafId = window.requestAnimationFrame(() => {
+      document.title = targetTitle;
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [sub]);
 
   /* ------------------ 常规设置 & 通知存储 ------------------ */
   const [settings, setSettings] = useState<SystemSettingsState | null>(null);
@@ -295,10 +322,13 @@ export const AdminSystemPage: React.FC = () => {
     try {
       const data = await getSystemSettings();
       setSettings(data);
+      if (data.security.watermarkEnabled !== watermarkRef.current) {
+        toggleWatermark();
+      }
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '加载系统配置失败', 'error');
     }
-  }, [pushToast]);
+  }, [pushToast, toggleWatermark]);
 
   const loadAdmins = useCallback(async () => {
     setAdminsLoading(true);
@@ -379,6 +409,7 @@ export const AdminSystemPage: React.FC = () => {
       void loadLogs();
     } else if (sub === 'license') {
       void loadRuntime();
+      void loadSettings();
     }
   }, [sub, loadDictionaries, loadSettings, loadAdmins, loadOAuthClients, loadLogs, loadRuntime]);
 
@@ -635,6 +666,49 @@ export const AdminSystemPage: React.FC = () => {
   };
 
   /* ------------------ 常规与通知存储操作 ------------------ */
+  const handleToggleWatermarkSetting = useCallback(
+    async (checked: boolean) => {
+      if (watermarkSaving) return;
+      const prevChecked = watermarkRef.current;
+      if (checked !== prevChecked) {
+        toggleWatermark();
+      }
+      setSettings((prev) =>
+        prev ? { ...prev, security: { ...prev.security, watermarkEnabled: checked } } : prev
+      );
+      setWatermarkSaving(true);
+      try {
+        const updated = await updateSystemSettings({
+          security: {
+            ...(settings?.security || {
+              watermarkEnabled: checked,
+              sessionTimeoutMinutes: 120,
+              passwordMinLength: 10,
+              loginLockThreshold: 5,
+            }),
+            watermarkEnabled: checked,
+          },
+        });
+        setSettings(updated);
+        if (updated.security.watermarkEnabled !== watermarkRef.current) {
+          toggleWatermark();
+        }
+        pushToast(checked ? '防泄密暗水印已开启' : '防泄密暗水印已关闭', 'success');
+      } catch (e) {
+        if (watermarkRef.current !== prevChecked) {
+          toggleWatermark();
+        }
+        setSettings((prev) =>
+          prev ? { ...prev, security: { ...prev.security, watermarkEnabled: prevChecked } } : prev
+        );
+        pushToast(e instanceof Error ? e.message : '同步水印状态失败', 'error');
+      } finally {
+        setWatermarkSaving(false);
+      }
+    },
+    [pushToast, settings, toggleWatermark, watermarkSaving]
+  );
+
   const handleSaveCommonSettings = async () => {
     if (!settings) return;
     setSettingsSaving(true);
@@ -927,9 +1001,11 @@ export const AdminSystemPage: React.FC = () => {
         title: '更新时间',
         dataIndex: 'updatedAt',
         key: 'updatedAt',
-        width: 108,
-        sorter: (a, b) => a.updatedAt.localeCompare(b.updatedAt),
-        render: (val: string) => <span className="text-xs tabular-nums text-slate-400">{val}</span>,
+        width: 136,
+        sorter: (a, b) => (a.updatedAt || '').localeCompare(b.updatedAt || ''),
+        render: (val: string) => (
+          <span className="text-xs tabular-nums text-slate-400">{val || '—'}</span>
+        ),
       },
       {
         title: '操作',
@@ -1565,7 +1641,11 @@ export const AdminSystemPage: React.FC = () => {
                       <div className="text-[13px] font-semibold text-slate-900">防泄密暗水印</div>
                       <div className="mt-0.5 text-xs text-slate-400">页面叠加当前员工姓名与日期</div>
                     </div>
-                    <Switch checked={watermarkEnabled} onChange={toggleWatermark} />
+                    <Switch
+                      checked={settings ? settings.security.watermarkEnabled : watermarkEnabled}
+                      loading={watermarkSaving}
+                      onChange={(checked) => void handleToggleWatermarkSetting(checked)}
+                    />
                   </div>
                   <div className="flex items-center justify-between py-3">
                     <span className="text-[13px] font-medium text-slate-800">定时组织同步</span>
@@ -1669,7 +1749,7 @@ export const AdminSystemPage: React.FC = () => {
               </div>
             </FilterToolbar>
 
-            <DataTableCard>
+            <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden">
               <Table<AdminAccountItem>
                 rowKey="id"
                 size="small"
@@ -1729,17 +1809,18 @@ export const AdminSystemPage: React.FC = () => {
                 <SurfaceCard
                   title="云端隔离组件挂载"
                   icon={<Server className="h-3.5 w-3.5" />}
+                  noPadding
                   extra={
                     <StatusBadge
                       value={minioComponent?.status === 'online' ? '运行正常' : '待响应'}
                     />
                   }
                 >
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                    {runtime.components.map((comp) => (
+                  <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-5">
+                    {runtime.components.map((comp, idx) => (
                       <div
                         key={comp.key}
-                        className="rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-2.5"
+                        className={`px-4 py-3 ${idx > 0 ? 'lg:border-l lg:border-[#EDF2F7]' : ''}`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
                           <span className="truncate text-xs font-semibold text-slate-900">
@@ -2111,7 +2192,7 @@ export const AdminSystemPage: React.FC = () => {
               </div>
             </FilterToolbar>
 
-            <DataTableCard>
+            <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden">
               <Table<SystemDictionary>
                 rowKey="id"
                 size="small"
@@ -2159,7 +2240,7 @@ export const AdminSystemPage: React.FC = () => {
               </button>
             </FilterToolbar>
 
-            <DataTableCard>
+            <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden">
               <Table<OAuthClientItem>
                 rowKey="id"
                 size="small"
@@ -2264,7 +2345,7 @@ export const AdminSystemPage: React.FC = () => {
               </div>
             </FilterToolbar>
 
-            <DataTableCard>
+            <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden">
               {logTab === 'audit' ? (
                 <Table<AuditLogRecord>
                   rowKey="id"
@@ -2272,7 +2353,7 @@ export const AdminSystemPage: React.FC = () => {
                   loading={logsLoading}
                   columns={auditColumns}
                   dataSource={auditLogs}
-                  scroll={{ x: 'max-content' }}
+                  scroll={{ x: 960 }}
                   onRow={(rec) => ({
                     onClick: () => {
                       setDiffMode('table');
@@ -2293,7 +2374,7 @@ export const AdminSystemPage: React.FC = () => {
                   loading={logsLoading}
                   columns={loginColumns}
                   dataSource={loginLogs}
-                  scroll={{ x: 'max-content' }}
+                  scroll={{ x: 920 }}
                   pagination={{
                     defaultPageSize: 12,
                     showSizeChanger: true,
@@ -2325,7 +2406,10 @@ export const AdminSystemPage: React.FC = () => {
               <button
                 type="button"
                 disabled={runtimeLoading}
-                onClick={() => void loadRuntime()}
+                onClick={() => {
+                  void loadRuntime();
+                  void loadSettings();
+                }}
                 className="oa-btn-ghost h-8 px-3 text-xs"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${runtimeLoading ? 'animate-spin' : ''}`} />
@@ -2354,8 +2438,8 @@ export const AdminSystemPage: React.FC = () => {
               />
               <MetricTile
                 label="防泄密暗水印"
-                value={watermarkEnabled ? '已开启' : '已关闭'}
-                tone={watermarkEnabled ? 'emerald' : 'slate'}
+                value={(settings ? settings.security.watermarkEnabled : watermarkEnabled) ? '已开启' : '已关闭'}
+                tone={(settings ? settings.security.watermarkEnabled : watermarkEnabled) ? 'emerald' : 'slate'}
               />
             </MetricBand>
 
@@ -2364,6 +2448,7 @@ export const AdminSystemPage: React.FC = () => {
                 title="基础设施组件状态"
                 icon={<Server className="h-3.5 w-3.5" />}
                 noPadding
+                className="[&_.ant-table-thead_th::before]:!hidden"
               >
                 <Table<RuntimeComponentStatus>
                   rowKey="key"
@@ -2372,12 +2457,12 @@ export const AdminSystemPage: React.FC = () => {
                   columns={runtimeColumns}
                   dataSource={runtime.components}
                   pagination={false}
-                  scroll={{ x: 'max-content' }}
+                  scroll={{ x: 860 }}
                 />
               </SurfaceCard>
 
-              <SurfaceCard title="运行节点参数" badge={BRAND_CONFIG.version}>
-                <div className="grid grid-cols-2 gap-3.5 text-xs sm:grid-cols-3">
+              <SurfaceCard title="运行节点参数" badge={BRAND_CONFIG.version} noPadding>
+                <dl className="grid grid-cols-2 divide-y divide-[#EDF2F7] text-xs sm:grid-cols-3 sm:divide-y-0">
                   {[
                     ['后端服务', runtime.serviceName],
                     ['API 监听', runtime.apiListen],
@@ -2385,16 +2470,23 @@ export const AdminSystemPage: React.FC = () => {
                     ['主机系统', runtime.hostOs],
                     ['计算规格', runtime.hostSpec],
                     ['持续运行', runtime.uptime],
-                  ].map(([k, v]) => (
+                  ].map(([k, v], idx) => (
                     <div
                       key={k}
-                      className="rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] px-3.5 py-2.5"
+                      className={`px-5 py-3.5 ${
+                        idx >= 3 ? 'sm:border-t sm:border-[#EDF2F7]' : ''
+                      } ${idx % 3 !== 0 ? 'sm:border-l sm:border-[#EDF2F7]' : ''}`}
                     >
-                      <div className="text-[11px] text-slate-400">{k}</div>
-                      <div className="mt-1 font-mono text-xs font-semibold text-slate-900">{v}</div>
+                      <dt className="text-[11px] font-medium text-slate-400">{k}</dt>
+                      <dd
+                        className="mt-1 truncate font-mono text-[12.5px] font-semibold text-slate-900"
+                        title={v}
+                      >
+                        {v}
+                      </dd>
                     </div>
                   ))}
-                </div>
+                </dl>
               </SurfaceCard>
             </div>
           </div>
@@ -2411,7 +2503,13 @@ export const AdminSystemPage: React.FC = () => {
         title={activeDict ? `${activeDict.name} (${activeDict.code})` : ''}
         subtitle={
           activeDict
-            ? `${activeDict.category} · ${activeDict.entries.length} 项 · 更新于 ${activeDict.updatedAt}`
+            ? [
+                activeDict.category,
+                `${activeDict.entries.length} 项`,
+                activeDict.updatedAt ? `更新于 ${activeDict.updatedAt}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')
             : ''
         }
         badge={
@@ -2423,7 +2521,7 @@ export const AdminSystemPage: React.FC = () => {
         widthClass="max-w-2xl"
       >
         {activeDict && (
-          <div className="space-y-4 text-xs">
+          <div className="space-y-3.5 text-xs">
             {activeDict.ruleProtected && (
               <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/85 px-3.5 py-2.5 text-amber-900">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97706]" />
@@ -2431,54 +2529,75 @@ export const AdminSystemPage: React.FC = () => {
               </div>
             )}
 
-            <DrawerSection title="新增键值项" icon={<Plus className="h-3.5 w-3.5" />} tone="brand">
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  value={newEntryCode}
-                  onChange={(e) => setNewEntryCode(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleAddDictEntry();
-                  }}
-                  placeholder="选项编码"
-                  className="oa-input min-w-[140px] flex-1 font-mono"
-                />
-                <input
-                  value={newEntryLabel}
-                  onChange={(e) => setNewEntryLabel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleAddDictEntry();
-                  }}
-                  placeholder="显示名称"
-                  className="oa-input min-w-[150px] flex-1"
-                />
-                <InputNumber
-                  min={1}
-                  max={999}
-                  value={newEntrySort}
-                  onChange={(v) => setNewEntrySort(Number(v) || 1)}
-                  placeholder="排序"
-                  style={{ width: 76 }}
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleAddDictEntry()}
-                  className="oa-btn-brand h-[34px] shrink-0 px-3.5 text-xs"
-                >
-                  添加
-                </button>
+            <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+              {/* 新增键值项单层顶部条 */}
+              <div className="border-b border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3.5">
+                <div className="mb-2.5 flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-800">
+                  <Plus className="h-3.5 w-3.5 text-[#2356D8]" />
+                  <span>新增键值项</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 sm:items-end">
+                  <div className="sm:col-span-4">
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                      选项编码
+                    </label>
+                    <input
+                      value={newEntryCode}
+                      onChange={(e) => setNewEntryCode(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleAddDictEntry();
+                      }}
+                      placeholder="如 option_1"
+                      className="oa-input font-mono"
+                    />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                      显示名称
+                    </label>
+                    <input
+                      value={newEntryLabel}
+                      onChange={(e) => setNewEntryLabel(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleAddDictEntry();
+                      }}
+                      placeholder="如 重点客户"
+                      className="oa-input"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                      排序号
+                    </label>
+                    <InputNumber
+                      min={1}
+                      max={999}
+                      value={newEntrySort}
+                      onChange={(v) => setNewEntrySort(Number(v) || 1)}
+                      placeholder="序号"
+                      className="w-full tabular-nums"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleAddDictEntry()}
+                      className="oa-btn-brand h-[34px] w-full text-xs"
+                    >
+                      添加
+                    </button>
+                  </div>
+                </div>
               </div>
-            </DrawerSection>
 
-            <DrawerSection
-              title="字典选项清单"
-              tone="indigo"
-              badge={
+              {/* 字典选项清单 */}
+              <div className="flex items-center justify-between border-b border-[#EDF2F7] px-4 py-2.5">
+                <span className="text-[12.5px] font-semibold text-slate-800">字典选项清单</span>
                 <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1D46B8]">
-                  {activeDict.entries.length}
+                  {activeDict.entries.length} 项
                 </span>
-              }
-              noPadding
-            >
+              </div>
+
               <table className="oa-table text-xs">
                 <thead>
                   <tr>
@@ -2490,6 +2609,13 @@ export const AdminSystemPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
+                  {activeDict.entries.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-xs text-slate-400">
+                        暂无字典选项，请在上方添加
+                      </td>
+                    </tr>
+                  )}
                   {activeDict.entries.map((entry, idx) => {
                     const isEditing = editingItemId === entry.id;
                     return (
@@ -2622,7 +2748,7 @@ export const AdminSystemPage: React.FC = () => {
                   })}
                 </tbody>
               </table>
-            </DrawerSection>
+            </div>
           </div>
         )}
       </Drawer>
@@ -2697,6 +2823,13 @@ export const AdminSystemPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
+                    {auditDiffRows.length === 0 && (
+                      <tr>
+                        <td colSpan={3} className="py-6 text-center text-xs text-slate-400">
+                          无字段级变更明细
+                        </td>
+                      </tr>
+                    )}
                     {auditDiffRows.map((row) => (
                       <tr
                         key={row.key}

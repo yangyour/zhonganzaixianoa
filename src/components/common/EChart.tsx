@@ -521,7 +521,9 @@ export const EChart: React.FC<EChartProps> = ({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || chart.isDisposed()) return;
-    if (!empty) {
+    if (empty) {
+      chart.clear();
+    } else {
       chart.setOption(option as Parameters<echarts.ECharts['setOption']>[0], { notMerge: true });
     }
   }, [option, empty]);
@@ -549,7 +551,7 @@ export const EChart: React.FC<EChartProps> = ({
     >
       <div ref={containerRef} className="h-full w-full" />
       {empty && (
-        <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-[#F8FAFC]/90 text-xs text-slate-400">
+        <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-[#F8FAFC] text-xs text-slate-400">
           {emptyText}
         </div>
       )}

@@ -48,16 +48,19 @@ func listUsers(db *gorm.DB, c *gin.Context) (any, error) {
 	}
 	status := c.Query("status")
 	if status == "active_group" {
-		status = "active"
-	}
-	if status != "" && status != "all" {
+		db = db.Where("status <> 'resigned'")
+	} else if status != "" && status != "all" {
 		db = db.Where("status=?", status)
 	}
 	if keyword := c.Query("keyword"); keyword != "" {
 		q := "%" + keyword + "%"
-		db = db.Where("name ILIKE ? OR username ILIKE ? OR employee_no ILIKE ?", q, q, q)
+		db = db.Where("name ILIKE ? OR username ILIKE ? OR employee_no ILIKE ? OR title ILIKE ?", q, q, q, q)
 	}
-	err := db.Select("id, username, name, phone, email, dept_id, dept_name, manager_id, role_ids, role_name, is_admin, is_dept_lead, data_scope, title, employee_no, status, updated_at, (SELECT m.name FROM sys_users m WHERE m.id=sys_users.manager_id) AS manager_name").Order("name, id").Find(&users).Error
+	err := db.Select(`id, username, name, phone, email, dept_id,
+		COALESCE(NULLIF((SELECT d.name FROM sys_depts d WHERE d.id=sys_users.dept_id),''), sys_users.dept_name) AS dept_name,
+		manager_id, role_ids, role_name, is_admin, is_dept_lead, data_scope, title, employee_no, status, updated_at,
+		COALESCE((SELECT m.name FROM sys_users m WHERE m.id=sys_users.manager_id),'') AS manager_name`).
+		Order("name, id").Find(&users).Error
 	for i := range users {
 		u := &users[i]
 		u.RoleNames = []string{}
@@ -66,15 +69,30 @@ func listUsers(db *gorm.DB, c *gin.Context) (any, error) {
 				u.RoleNames = append(u.RoleNames, name)
 			}
 		}
+		if len(u.RoleNames) > 0 {
+			u.Role = u.RoleNames[0]
+		} else if u.Role != "" {
+			u.RoleNames = []string{u.Role}
+		}
 	}
 	return users, err
 }
 
 func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 	u := User{Status: "active", DataScope: shared.ScopeSelfOnly, RoleIDs: []string{}}
+	var before map[string]any
 	if !r.create {
 		if err := locked(tx).Omit("PasswordHash", "ManagerName").First(&u, "id=?", r.id).Error; err != nil {
 			return nil, err
+		}
+		before = map[string]any{
+			"name":      u.Name,
+			"deptId":    u.DeptID,
+			"deptName":  u.Department,
+			"title":     u.Title,
+			"managerId": u.ManagerID,
+			"roleIds":   u.RoleIDs,
+			"status":    u.Status,
 		}
 	}
 	admin := u.IsAdmin
@@ -84,6 +102,11 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 	u.ID, u.IsAdmin = r.id, admin
 	if strings.TrimSpace(u.Name) == "" || strings.TrimSpace(u.Username) == "" || u.DeptID == "" {
 		return nil, bad("请填写姓名、账号和部门")
+	}
+	switch u.Status {
+	case "active", "disabled", "resigned":
+	default:
+		return nil, bad("账号状态无效")
 	}
 	switch u.DataScope {
 	case shared.ScopeAll, shared.ScopeSelfOnly, shared.ScopeBusinessRelated, shared.ScopeDeptAndSub:
@@ -95,15 +118,19 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 	}
 	if u.ManagerID != "" {
 		var manager User
-		if err := tx.Select("id").First(&manager, "id=? AND status='active'", u.ManagerID).Error; err != nil {
+		if err := tx.Select("id, name").First(&manager, "id=? AND status='active'", u.ManagerID).Error; err != nil {
 			return nil, err
 		}
+		u.ManagerName = manager.Name
+	} else {
+		u.ManagerName = ""
 	}
 	var dept Dept
 	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&dept, "id=?", u.DeptID).Error; err != nil {
 		return nil, err
 	}
 	u.Department = dept.Name
+	u.RoleNames = []string{}
 	if len(u.RoleIDs) > 0 {
 		var roles []Role
 		if err := tx.Where("id IN ?", u.RoleIDs).Find(&roles).Error; err != nil {
@@ -112,14 +139,36 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 		if len(roles) != len(u.RoleIDs) {
 			return nil, bad("角色不存在或重复")
 		}
+		roleByID := map[string]string{}
 		for _, role := range roles {
-			if role.ID == u.RoleIDs[0] {
-				u.Role = role.Name
+			roleByID[role.ID] = role.Name
+		}
+		for _, rid := range u.RoleIDs {
+			if name := roleByID[rid]; name != "" {
+				u.RoleNames = append(u.RoleNames, name)
 			}
+		}
+		if len(u.RoleNames) > 0 {
+			u.Role = u.RoleNames[0]
 		}
 	} else {
 		u.RoleIDs = []string{}
 		u.Role = ""
+	}
+	r.detail = map[string]any{
+		"summary":    "维护组织成员 " + u.Name + " (" + u.Username + ")",
+		"beforeData": before,
+		"afterData": map[string]any{
+			"name":        u.Name,
+			"username":    u.Username,
+			"deptId":      u.DeptID,
+			"deptName":    u.Department,
+			"title":       u.Title,
+			"managerId":   u.ManagerID,
+			"managerName": u.ManagerName,
+			"roleNames":   u.RoleNames,
+			"status":      u.Status,
+		},
 	}
 	if r.create {
 		var in struct{ Password, InitialPassword string }
@@ -137,7 +186,7 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 		}
 		return &u, tx.Create(&u).Error
 	}
-	return &u, tx.Model(&u).Select("*").Omit("id", "password_hash", "is_admin").Updates(&u).Error
+	return &u, tx.Model(&u).Select("*").Omit("id", "password_hash", "is_admin", "ManagerName", "RoleNames").Updates(&u).Error
 }
 
 func resetPassword(tx *gorm.DB, r *mutation) (any, error) {
@@ -179,6 +228,7 @@ func handover(tx *gorm.DB, r *mutation) (any, error) {
 	var in struct {
 		ToUserID, TargetUserID, Remark string
 		Scopes                         []string
+		FreezeSourceAccount            bool
 		MarkResigned                   bool
 	}
 	if err := r.decode(&in); err != nil {
@@ -191,19 +241,65 @@ func handover(tx *gorm.DB, r *mutation) (any, error) {
 		return nil, bad("请选择其他在职成员接收工作")
 	}
 	var users []User
-	if err := locked(tx).Select("id").Where("id=? OR (id=? AND status='active')", r.id, in.ToUserID).Order("id").Find(&users).Error; err != nil {
+	if err := locked(tx).Select("id, name, status").Where("id=? OR (id=? AND status='active')", r.id, in.ToUserID).Order("id").Find(&users).Error; err != nil {
 		return nil, err
 	}
 	if len(users) != 2 {
 		return nil, bad("交接成员不存在或接收人已离职")
 	}
+	var sourceUser, targetUser User
+	for _, u := range users {
+		if u.ID == r.id {
+			sourceUser = u
+		} else if u.ID == in.ToUserID {
+			targetUser = u
+		}
+	}
+	// Reassign reporting lines and department leadership to the handover receiver.
+	subRes := tx.Model(&User{}).Where("manager_id=?", r.id).Update("manager_id", in.ToUserID)
+	if subRes.Error != nil {
+		return nil, subRes.Error
+	}
+	deptRes := tx.Model(&Dept{}).Where("leader_id=?", r.id).Updates(map[string]any{
+		"leader_id":   targetUser.ID,
+		"leader_name": targetUser.Name,
+	})
+	if deptRes.Error != nil {
+		return nil, deptRes.Error
+	}
+	nextStatus := sourceUser.Status
 	if in.MarkResigned {
+		nextStatus = "resigned"
 		if err := tx.Model(&User{}).Where("id=?", r.id).Update("status", "resigned").Error; err != nil {
 			return nil, err
 		}
+	} else if in.FreezeSourceAccount {
+		nextStatus = "disabled"
+		if err := tx.Model(&User{}).Where("id=?", r.id).Update("status", "disabled").Error; err != nil {
+			return nil, err
+		}
 	}
-	r.detail = map[string]any{"sourceUserId": r.id, "targetUserId": in.ToUserID, "scopes": in.Scopes, "markResigned": in.MarkResigned, "remark": in.Remark}
-	return r.detail, nil
+	transferred := int(subRes.RowsAffected + deptRes.RowsAffected)
+	r.detail = map[string]any{
+		"summary":      "执行成员工作交接：" + sourceUser.Name + " -> " + targetUser.Name,
+		"sourceUserId": r.id,
+		"targetUserId": in.ToUserID,
+		"scopes":       in.Scopes,
+		"markResigned": in.MarkResigned,
+		"remark":       in.Remark,
+		"beforeData":   map[string]any{"sourceUser": sourceUser.Name, "status": sourceUser.Status},
+		"afterData":    map[string]any{"targetUser": targetUser.Name, "status": nextStatus, "scopes": in.Scopes, "totalTransferred": transferred},
+	}
+	return map[string]any{
+		"sourceUserId":      r.id,
+		"targetUserId":      in.ToUserID,
+		"scopes":            in.Scopes,
+		"markResigned":      in.MarkResigned,
+		"remark":            in.Remark,
+		"transferredCounts": map[string]int{"customers": 0, "opportunities": 0, "contracts": 0, "workOrders": 0, "pendingWorkflows": 0},
+		"totalTransferred":  transferred,
+		"completedAt":       time.Now().In(chinaZone).Format(time.RFC3339),
+	}, nil
 }
 
 func listRoles(db *gorm.DB) (any, error) {
@@ -222,23 +318,26 @@ func listRoles(db *gorm.DB) (any, error) {
 		}
 	}
 	for i := range roles {
-		roles[i].MemberCount = len(members[roles[i].ID])
-		roles[i].MemberIDs = append([]string{}, members[roles[i].ID]...)
+		list := append([]string{}, members[roles[i].ID]...)
+		roles[i].MemberCount = len(list)
+		roles[i].MemberIDs = list
 	}
 	return roles, nil
 }
 
 func saveRole(tx *gorm.DB, r *mutation) (any, error) {
 	role := Role{DataScope: shared.ScopeSelfOnly}
+	var before map[string]any
 	if !r.create {
 		if err := locked(tx).First(&role, "id=?", r.id).Error; err != nil {
 			return nil, err
 		}
+		before = map[string]any{"name": role.Name, "code": role.Code, "groupName": role.GroupName, "dataScope": role.DataScope}
 	}
 	if err := r.decode(&role); err != nil {
 		return nil, err
 	}
-	role.ID, role.MemberIDs = r.id, nil
+	role.ID, role.MemberIDs = r.id, []string{}
 	var input struct{ Group string }
 	if err := r.decode(&input); err != nil {
 		return nil, err
@@ -251,6 +350,11 @@ func saveRole(tx *gorm.DB, r *mutation) (any, error) {
 	}
 	if strings.TrimSpace(role.Code) == "" || strings.TrimSpace(role.Name) == "" {
 		return nil, bad("请填写角色编码和名称")
+	}
+	r.detail = map[string]any{
+		"summary":    "维护组织角色 " + role.Name,
+		"beforeData": before,
+		"afterData":  map[string]any{"name": role.Name, "code": role.Code, "groupName": role.GroupName, "dataScope": role.DataScope},
 	}
 	return &role, r.persist(tx, &role)
 }

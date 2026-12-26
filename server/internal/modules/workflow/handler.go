@@ -68,25 +68,47 @@ func (m *Module) action(c *gin.Context) {
 	if r.TargetName == "" {
 		r.TargetName = r.TargetUserName
 	}
-	if r.Action == "addSign" {
+	switch r.Action {
+	case "addSign":
 		r.Action = "add_sign"
+	case "forwardRead":
+		r.Action = "forward_read"
+	case "forceComplete":
+		r.Action = "force_complete"
 	}
 	err := m.service.act(c.Request.Context(), shared.CurrentUser(c), []string{c.Param("id")}, r.ActionRequest, c.GetHeader("Idempotency-Key"))
 	finish(c, gin.H{"taskId": c.Param("id"), "action": r.Action}, err)
 }
 
-func (m *Module) batch(action string) gin.HandlerFunc {
+func (m *Module) batch(defaultAction string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var r struct {
-			TaskIDs []string `json:"taskIds"`
-			Comment string   `json:"comment"`
+			TaskIDs        []string `json:"taskIds"`
+			Action         string   `json:"action"`
+			Comment        string   `json:"comment"`
+			TargetID       string   `json:"targetId"`
+			TargetName     string   `json:"targetName"`
+			TargetUserID   string   `json:"targetUserId"`
+			TargetUserName string   `json:"targetUserName"`
 		}
 		if c.ShouldBindJSON(&r) != nil {
 			finish(c, nil, errInvalid)
 			return
 		}
-		err := m.service.act(c.Request.Context(), shared.CurrentUser(c), r.TaskIDs, ActionRequest{Action: action, Comment: r.Comment}, c.GetHeader("Idempotency-Key"))
-		finish(c, gin.H{"count": len(r.TaskIDs)}, err)
+		action := defaultAction
+		if r.Action == "approve" || r.Action == "transfer" || r.Action == "read" {
+			action = r.Action
+		}
+		if r.TargetID == "" {
+			r.TargetID = r.TargetUserID
+		}
+		if r.TargetName == "" {
+			r.TargetName = r.TargetUserName
+		}
+		err := m.service.act(c.Request.Context(), shared.CurrentUser(c), r.TaskIDs, ActionRequest{
+			Action: action, Comment: r.Comment, TargetID: r.TargetID, TargetName: r.TargetName,
+		}, c.GetHeader("Idempotency-Key"))
+		finish(c, gin.H{"count": len(r.TaskIDs), "processedCount": len(r.TaskIDs), "updatedCount": len(r.TaskIDs)}, err)
 	}
 }
 
@@ -95,16 +117,18 @@ func visible(q *gorm.DB, u *shared.AuthUser) *gorm.DB {
 	if u.IsAdmin {
 		return q
 	}
-	return q.Where(`(i.initiator_id=? OR EXISTS (SELECT 1 FROM wf_tasks t WHERE t.instance_id=i.id AND
- (`+ownerSQL+`=? OR (t.state='PENDING' AND `+canHandle+`)))
- OR EXISTS (SELECT 1 FROM wf_approval_logs l WHERE l.instance_id=i.id AND l.actor_id=?))`, u.ID, u.ID, u.ID, u.ID, u.ID)
+	aliases := userAliases(u)
+	return q.Where(`(i.initiator_id IN ? OR EXISTS (SELECT 1 FROM wf_tasks t WHERE t.instance_id=i.id AND
+ (`+ownerSQL+` IN ? OR (t.state='PENDING' AND `+canHandle+`)))
+ OR EXISTS (SELECT 1 FROM wf_approval_logs l WHERE l.instance_id=i.id AND l.actor_id IN ?))`, aliases, aliases, aliases, aliases, aliases)
 }
 
 func (m *Module) detail(c *gin.Context) {
 	db := m.db(c)
 	var i Instance
 	q := visible(db.Table("wf_instances AS i"), shared.CurrentUser(c))
-	if err := q.Where("i.id=?", c.Param("id")).Take(&i).Error; err != nil {
+	refID := c.Param("id")
+	if err := q.Where("i.id=? OR i.id=(SELECT t.instance_id FROM wf_tasks t WHERE t.id=? LIMIT 1)", refID, refID).Take(&i).Error; err != nil {
 		finish(c, nil, err)
 		return
 	}
@@ -120,6 +144,9 @@ func (m *Module) detail(c *gin.Context) {
 	}
 	markNodes(&i)
 	for j := range i.Nodes {
+		if i.Nodes[j].Type == "SUBMIT" && len(i.Nodes[j].Assignees) == 0 && i.InitiatorName != "" {
+			i.Nodes[j].Assignees = []Person{{ID: i.InitiatorID, Name: i.InitiatorName}}
+		}
 		if j > i.CurrentNodeIndex {
 			break
 		}
@@ -150,6 +177,7 @@ type item struct {
 	Amount        json.Number `json:"amount"`
 	SLADeadline   time.Time   `gorm:"column:sla_deadline" json:"slaDeadline"`
 	IsOverdue     bool        `json:"isOverdue"`
+	CustomerName  string      `json:"customerName,omitempty"`
 }
 
 const inboxJoin = "wf_tasks AS t JOIN wf_instances i ON i.id=t.instance_id"
@@ -162,6 +190,7 @@ func (m *Module) tasks(c *gin.Context) {
 		return
 	}
 	db, u := m.db(c), shared.CurrentUser(c)
+	aliases := userAliases(u)
 	mode := c.DefaultQuery("mode", "todo")
 	q := db.Table(inboxJoin)
 	fields := "t.*"
@@ -172,26 +201,28 @@ func (m *Module) tasks(c *gin.Context) {
 		if mode == "unread" {
 			kind = "CC"
 		}
-		q = q.Where("t.state='PENDING' AND t.task_type=?", kind).Where(canHandle, u.ID, u.ID)
+		q = q.Where("t.state='PENDING' AND t.task_type=?", kind).Where(canHandle, aliases, aliases)
 	case "finished", "read":
 		kind := "APPROVE"
 		if mode == "read" {
 			kind = "CC"
 		}
 		q = q.Where(`t.state='DONE' AND t.task_type=? AND EXISTS (SELECT 1 FROM wf_approval_logs a
-   WHERE a.task_id=t.id AND a.actor_id=? AND a.action IN ('approve','reject','transfer','read'))`, kind, u.ID)
+   WHERE a.task_id=t.id AND a.actor_id IN ? AND a.action IN ('approve','reject','transfer','read'))`, kind, aliases)
 		order = "t.acted_at DESC,t.id"
 	case "query-task":
 		q = visible(q, u)
 	case "mine", "query-instance":
 		q = db.Table("wf_instances AS i")
 		if mode == "mine" {
-			q = q.Where("i.initiator_id=?", u.ID)
+			q = q.Where("i.initiator_id IN ?", aliases)
 		} else {
 			q = visible(q, u)
 		}
 		fields = `i.id, i.id AS instance_id, i.created_at,i.version,i.current_node_index AS node_index,
-   i.nodes_json->i.current_node_index->>'label' AS node_name`
+   COALESCE(i.nodes_json->i.current_node_index->>'label', '') AS node_name,
+   COALESCE((SELECT string_agg(DISTINCT t2.assignee_name, '、') FROM wf_tasks t2 WHERE t2.instance_id=i.id AND t2.node_index=i.current_node_index AND t2.state='PENDING'),
+     COALESCE(i.nodes_json->i.current_node_index->'assignees'->0->>'name', '')) AS assignee_name`
 		order = "i.created_at DESC,i.id"
 	default:
 		finish(c, nil, errInvalid)
@@ -200,13 +231,13 @@ func (m *Module) tasks(c *gin.Context) {
 	q = q.Joins("JOIN wf_templates w ON w.code=i.template_code")
 	if k := strings.TrimSpace(c.Query("keyword")); k != "" {
 		k = "%" + k + "%"
-		q = q.Where("(i.title ILIKE ? OR i.instance_no ILIKE ? OR i.template_name ILIKE ?)", k, k, k)
+		q = q.Where("(i.title ILIKE ? OR i.instance_no ILIKE ? OR i.template_name ILIKE ? OR i.initiator_name ILIKE ?)", k, k, k, k)
 	}
 	if code := c.DefaultQuery("templateCode", c.DefaultQuery("templateName", c.Query("template"))); code != "" {
 		q = q.Where("(i.template_code=? OR i.template_name=?)", code, code)
 	}
-	if id := c.DefaultQuery("initiatorId", c.Query("initiator")); id != "" {
-		q = q.Where("(i.initiator_id=? OR i.initiator_name ILIKE ?)", id, "%"+id+"%")
+	if id := strings.TrimSpace(c.DefaultQuery("initiatorId", c.Query("initiator"))); id != "" {
+		q = q.Where("(i.initiator_id IN ? OR i.initiator_name ILIKE ?)", idAliases(id), "%"+id+"%")
 	}
 	if c.Query("overdueOnly") == "true" {
 		q = q.Where("i.status='RUNNING' AND i.sla_deadline<now()")
@@ -218,7 +249,8 @@ func (m *Module) tasks(c *gin.Context) {
 	}
 	var items []item
 	fields += `,i.instance_no,i.template_code,i.template_name,w.category,i.title,i.initiator_id,i.initiator_name,
-  i.dept_name,i.status,i.amount,i.sla_deadline,(i.status='RUNNING' AND i.sla_deadline<now()) AS is_overdue`
+  i.dept_name,i.status,i.amount,i.sla_deadline,(i.status='RUNNING' AND i.sla_deadline<now()) AS is_overdue,
+  COALESCE(i.form_data->>'customerName','') AS customer_name`
 	if err := q.Select(fields).Order(order).Offset((page - 1) * size).Limit(size).Scan(&items).Error; err != nil {
 		finish(c, nil, err)
 		return
@@ -227,7 +259,7 @@ func (m *Module) tasks(c *gin.Context) {
 		items = []item{}
 	}
 	var counts struct{ Todo, Unread int64 }
-	err := db.Table(inboxJoin).Where("t.state='PENDING'").Where(canHandle, u.ID, u.ID).
+	err := db.Table(inboxJoin).Where("t.state='PENDING'").Where(canHandle, aliases, aliases).
 		Select("count(*) FILTER (WHERE t.task_type='APPROVE') AS todo,count(*) FILTER (WHERE t.task_type='CC') AS unread").Scan(&counts).Error
 	if err != nil {
 		finish(c, nil, err)
@@ -238,11 +270,12 @@ func (m *Module) tasks(c *gin.Context) {
 
 func (m *Module) delegations(c *gin.Context) {
 	u := shared.CurrentUser(c)
+	aliases := userAliases(u)
 	q := m.db(c)
 	if !u.IsAdmin {
-		q = q.Where("delegator_id=? OR delegatee_id=?", u.ID, u.ID)
+		q = q.Where("delegator_id IN ? OR delegatee_id IN ?", aliases, aliases)
 	}
-	var rows []Delegation
+	rows := make([]Delegation, 0)
 	err := q.Order("created_at DESC").Find(&rows).Error
 	finish(c, rows, err)
 }
@@ -278,7 +311,7 @@ func (m *Module) delegate(c *gin.Context) {
 		return
 	}
 	u := shared.CurrentUser(c)
-	d := Delegation{DelegatorID: u.ID, DelegatorName: u.Name, DelegateeID: r.DelegateeID, DelegateeName: r.DelegateeName,
+	d := Delegation{DelegatorID: authCanonicalID(u), DelegatorName: u.Name, DelegateeID: canonicalUserID(r.DelegateeID), DelegateeName: r.DelegateeName,
 		DelegationType: r.DelegationType, ScopeTemplates: r.ScopeTemplates, StartDate: from, EndDate: to}
 	if d.DelegationType == "" {
 		d.DelegationType = "ALL"
@@ -301,7 +334,7 @@ func (m *Module) revoke(c *gin.Context) {
 	u := shared.CurrentUser(c)
 	q := m.db(c).Model(&Delegation{}).Where("id=? AND active", id)
 	if !u.IsAdmin {
-		q = q.Where("delegator_id=?", u.ID)
+		q = q.Where("delegator_id IN ?", userAliases(u))
 	}
 	result := q.Update("active", false)
 	if result.Error == nil && result.RowsAffected == 0 {

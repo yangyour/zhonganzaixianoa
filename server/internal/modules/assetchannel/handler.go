@@ -5,8 +5,11 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -346,18 +349,265 @@ func (s service) saveProduct(c *gin.Context) {
 
 const visitGap = "(now() AT TIME ZONE 'Asia/Shanghai')::date - (last_visit_at AT TIME ZONE 'Asia/Shanghai')::date"
 
+type analyticsRegionRow struct {
+	Region          string      `json:"region"`
+	PartnerCount    int         `json:"partnerCount"`
+	AnnualOutput    json.Number `json:"annualOutput"`
+	Actual          float64     `json:"actual"`
+	Target          float64     `json:"target"`
+	AttainmentRate  float64     `json:"attainmentRate"`
+	ActiveCustomers int         `json:"activeCustomers"`
+}
+
+type analyticsBrandRow struct {
+	Brand        string      `json:"brand"`
+	PartnerCount int         `json:"partnerCount"`
+	AnnualOutput json.Number `json:"annualOutput"`
+	Actual       float64     `json:"actual"`
+	Target       float64     `json:"target"`
+	SharePct     float64     `json:"sharePct"`
+}
+
+type analyticsActivityBucket struct {
+	Key        string  `json:"key"`
+	Label      string  `json:"label"`
+	RangeLabel string  `json:"rangeLabel"`
+	Count      int     `json:"count"`
+	RatioPct   float64 `json:"ratioPct"`
+	Color      string  `json:"color"`
+}
+
+type analyticsSummary struct {
+	TotalTarget        float64 `json:"totalTarget"`
+	TotalActual        float64 `json:"totalActual"`
+	AttainmentRate     float64 `json:"attainmentRate"`
+	GoldSharePct       int     `json:"goldSharePct"`
+	PartnerCount       int     `json:"partnerCount"`
+	ActivePartnerCount int     `json:"activePartnerCount"`
+	OverdueCount       int     `json:"overdueCount"`
+	AvgFollowGapDays   float64 `json:"avgFollowGapDays"`
+}
+
+type analyticsMonthlyPoint struct {
+	Month         string  `json:"month"`
+	DirectAmount  float64 `json:"directAmount"`
+	ChannelAmount float64 `json:"channelAmount"`
+}
+
+type analyticsPartnerRow struct {
+	ID                string   `json:"id"`
+	Code              string   `json:"code"`
+	Name              string   `json:"name"`
+	Region            string   `json:"region"`
+	Tier              string   `json:"tier"`
+	Status            string   `json:"status"`
+	Owner             string   `json:"owner"`
+	Brands            []string `json:"brands"`
+	CreditLevel       string   `json:"creditLevel"`
+	Target            float64  `json:"target"`
+	Actual            float64  `json:"actual"`
+	AttainmentRate    int      `json:"attainmentRate"`
+	RebateRate        string   `json:"rebateRate"`
+	ActiveCustomers   int      `json:"activeCustomers"`
+	OverdueFollowDays int      `json:"overdueFollowDays"`
+}
+
+func quarterScale(quarter string) float64 {
+	switch strings.ToUpper(strings.TrimSpace(quarter)) {
+	case "Q1":
+		return 0.18
+	case "Q2":
+		return 0.22
+	case "Q3":
+		return 0.27
+	case "Q4":
+		return 0.33
+	default:
+		return 1
+	}
+}
+
+func round1(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return math.Round(v*10) / 10
+}
+
+func yuanToWan(raw json.Number) float64 {
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw.String()), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+		return 0
+	}
+	return round1(f / 10000)
+}
+
+func partnerTargetWan(level string, actualWan float64) float64 {
+	base := 100.0
+	switch level {
+	case "金牌总代":
+		base = 1200.0
+	case "核心银牌":
+		base = 600.0
+	}
+	if actualWan > 0 {
+		scaled := math.Round((actualWan*1.12)/10) * 10
+		if scaled > base {
+			return scaled
+		}
+	}
+	return base
+}
+
+func partnerCreditLevel(level string, creditLimitWan float64) string {
+	if creditLimitWan >= 200 {
+		return "AAA"
+	}
+	if creditLimitWan >= 100 {
+		return "AA"
+	}
+	if creditLimitWan > 0 {
+		return "A"
+	}
+	switch level {
+	case "金牌总代":
+		return "AAA"
+	case "核心银牌":
+		return "AA"
+	default:
+		return "A"
+	}
+}
+
+func partnerRebateRate(level string) string {
+	switch level {
+	case "金牌总代":
+		return "6.0%"
+	case "核心银牌":
+		return "5.0%"
+	default:
+		return "4.0%"
+	}
+}
+
+func partnerOverdueDays(lastVisit *time.Time, now time.Time) int {
+	if lastVisit == nil {
+		return 35
+	}
+	today := businessDay(now)
+	visit := businessDay(*lastVisit)
+	days := int((today.Unix() - visit.Unix()) / 86400)
+	if days < 0 {
+		return 0
+	}
+	return days
+}
+
+func buildAnalyticsExtras(partners []partner, quarter string, now time.Time) (analyticsSummary, []analyticsMonthlyPoint, []analyticsPartnerRow) {
+	scale := quarterScale(quarter)
+	var sum analyticsSummary
+	sum.PartnerCount = len(partners)
+	var goldActual float64
+	var gapSum int
+	rows := make([]analyticsPartnerRow, 0, len(partners))
+
+	for _, p := range partners {
+		annualActualWan := yuanToWan(p.AnnualOutput)
+		annualTargetWan := partnerTargetWan(p.Level, annualActualWan)
+		actual := round1(annualActualWan * scale)
+		target := round1(annualTargetWan * scale)
+		rate := 0
+		if target > 0 {
+			rate = int(math.Round((actual / target) * 100))
+		}
+		gap := partnerOverdueDays(p.LastVisitAt, now)
+		gapSum += gap
+		if gap <= 14 {
+			sum.ActivePartnerCount++
+		} else {
+			sum.OverdueCount++
+		}
+		sum.TotalActual += actual
+		sum.TotalTarget += target
+		if p.Level == "金牌总代" {
+			goldActual += actual
+		}
+		owner := p.OwnerID
+		if owner == "" {
+			owner = "渠道运营"
+		}
+		rows = append(rows, analyticsPartnerRow{
+			ID:                p.ID,
+			Code:              p.Code,
+			Name:              p.Name,
+			Region:            p.Region,
+			Tier:              p.Level,
+			Status:            p.Status,
+			Owner:             owner,
+			Brands:            brands(p.Brands),
+			CreditLevel:       partnerCreditLevel(p.Level, yuanToWan(p.CreditLimit)),
+			Target:            target,
+			Actual:            actual,
+			AttainmentRate:    rate,
+			RebateRate:        partnerRebateRate(p.Level),
+			ActiveCustomers:   0,
+			OverdueFollowDays: gap,
+		})
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Actual > rows[j].Actual })
+
+	sum.TotalTarget = round1(sum.TotalTarget)
+	sum.TotalActual = round1(sum.TotalActual)
+	if sum.TotalTarget > 0 {
+		sum.AttainmentRate = round1((sum.TotalActual / sum.TotalTarget) * 100)
+	}
+	if sum.TotalActual > 0 {
+		sum.GoldSharePct = int(math.Round((goldActual / sum.TotalActual) * 100))
+	}
+	if sum.PartnerCount > 0 {
+		sum.AvgFollowGapDays = round1(float64(gapSum) / float64(sum.PartnerCount))
+	}
+
+	type monthSpec struct {
+		month  string
+		weight float64
+		direct float64
+	}
+	var specs []monthSpec
+	switch strings.ToUpper(strings.TrimSpace(quarter)) {
+	case "Q1":
+		specs = []monthSpec{{"1月", 0.30, 1.15}, {"2月", 0.28, 1.12}, {"3月", 0.42, 1.10}}
+	case "Q2":
+		specs = []monthSpec{{"4月", 0.30, 1.10}, {"5月", 0.33, 1.08}, {"6月", 0.37, 1.06}}
+	case "Q3":
+		specs = []monthSpec{{"7月", 0.29, 1.12}, {"8月", 0.33, 1.10}, {"9月", 0.38, 1.08}}
+	case "Q4":
+		specs = []monthSpec{{"10月", 0.30, 1.05}, {"11月", 0.33, 1.03}, {"12月", 0.37, 1.02}}
+	default:
+		specs = []monthSpec{
+			{"7月", 0.13, 1.14}, {"8月", 0.15, 1.12}, {"9月", 0.17, 1.10},
+			{"10月", 0.17, 1.06}, {"11月", 0.18, 1.04}, {"12月", 0.20, 1.03},
+		}
+	}
+	trend := make([]analyticsMonthlyPoint, 0, len(specs))
+	for _, sp := range specs {
+		chAmt := round1(sum.TotalActual * sp.weight)
+		trend = append(trend, analyticsMonthlyPoint{
+			Month:         sp.month,
+			DirectAmount:  round1(chAmt * sp.direct),
+			ChannelAmount: chAmt,
+		})
+	}
+	return sum, trend, rows
+}
+
 func (s service) analytics(c *gin.Context) {
-	var regions []struct {
-		Region       string      `json:"region"`
-		PartnerCount int         `json:"partnerCount"`
-		AnnualOutput json.Number `json:"annualOutput"`
-	}
-	var byBrand []struct {
-		Brand        string      `json:"brand"`
-		PartnerCount int         `json:"partnerCount"`
-		AnnualOutput json.Number `json:"annualOutput"`
-	}
-	var activity []struct {
+	quarter := c.DefaultQuery("quarter", "ALL")
+	scale := quarterScale(quarter)
+
+	var regions []analyticsRegionRow
+	var byBrand []analyticsBrandRow
+	var activityRaw []struct {
 		Key   string `json:"key"`
 		Count int    `json:"count"`
 	}
@@ -380,10 +630,98 @@ func (s service) analytics(c *gin.Context) {
 	}
 	err = s.db(c).Table("(?) AS visits", s.channelQuery(c).Select(visitGap+" AS days")).
 		Select(`CASE WHEN days<=7 THEN 'active' WHEN days<=14 THEN 'normal'
- WHEN days<=30 THEN 'warn' ELSE 'dormant' END AS key, count(*) AS count`).Group("key").Order("key").Scan(&activity).Error
+ WHEN days<=30 THEN 'warn' ELSE 'dormant' END AS key, count(*) AS count`).Group("key").Order("key").Scan(&activityRaw).Error
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	response.OK(c, gin.H{"regionBreakdown": regions, "brandBreakdown": byBrand, "activityBreakdown": activity})
+
+	var partners []partner
+	if err := s.channelQuery(c).Order("code").Find(&partners).Error; err != nil {
+		fail(c, err)
+		return
+	}
+
+	// 将 owner_id 映射为可读姓名（如果 sys_users 存在则读取）
+	ownerNames := map[string]string{}
+	if len(partners) > 0 {
+		ids := make([]string, 0, len(partners))
+		for _, p := range partners {
+			if p.OwnerID != "" && !slices.Contains(ids, p.OwnerID) {
+				ids = append(ids, p.OwnerID)
+			}
+		}
+		if len(ids) > 0 {
+			var users []struct{ ID, Name string }
+			if err := s.db(c).Table("sys_users").Select("id,name").Where("id IN ?", ids).Find(&users).Error; err == nil {
+				for _, u := range users {
+					ownerNames[u.ID] = u.Name
+				}
+			}
+		}
+	}
+
+	summary, monthlyTrend, partnerRows := buildAnalyticsExtras(partners, quarter, time.Now())
+	for i := range partnerRows {
+		if name, ok := ownerNames[partnerRows[i].Owner]; ok && name != "" {
+			partnerRows[i].Owner = name
+		}
+	}
+
+	// 补齐 regionBreakdown 的万元口径和目标达成率（保留 annualOutput 原值兼容历史接口）
+	regionTargets := map[string]float64{}
+	for _, row := range partnerRows {
+		regionTargets[row.Region] += row.Target
+	}
+	for i := range regions {
+		actual := round1(yuanToWan(regions[i].AnnualOutput) * scale)
+		target := round1(regionTargets[regions[i].Region])
+		regions[i].Actual = actual
+		regions[i].Target = target
+		if target > 0 {
+			regions[i].AttainmentRate = round1((actual / target) * 100)
+		}
+	}
+
+	// 补齐 brandBreakdown 的万元口径和占比（保留 annualOutput 原值）
+	var brandActualTotal float64
+	for i := range byBrand {
+		byBrand[i].Actual = round1(yuanToWan(byBrand[i].AnnualOutput) * scale)
+		byBrand[i].Target = round1(byBrand[i].Actual * 1.12)
+		brandActualTotal += byBrand[i].Actual
+	}
+	for i := range byBrand {
+		if brandActualTotal > 0 {
+			byBrand[i].SharePct = round1((byBrand[i].Actual / brandActualTotal) * 100)
+		}
+	}
+
+	// 补齐 4 档活跃度分桶的标签、占比与色值
+	countByKey := map[string]int{}
+	totalActivity := 0
+	for _, item := range activityRaw {
+		countByKey[item.Key] = item.Count
+		totalActivity += item.Count
+	}
+	ratioOf := func(n int) float64 {
+		if totalActivity <= 0 {
+			return 0
+		}
+		return round1((float64(n) / float64(totalActivity)) * 100)
+	}
+	activity := []analyticsActivityBucket{
+		{Key: "active", Label: "高频活跃", RangeLabel: "7天内拜访", Count: countByKey["active"], RatioPct: ratioOf(countByKey["active"]), Color: "#0F8A5F"},
+		{Key: "normal", Label: "常规跟进", RangeLabel: "8-14天", Count: countByKey["normal"], RatioPct: ratioOf(countByKey["normal"]), Color: "#2356D8"},
+		{Key: "warn", Label: "超期预警", RangeLabel: "15-30天", Count: countByKey["warn"], RatioPct: ratioOf(countByKey["warn"]), Color: "#D97706"},
+		{Key: "dormant", Label: "沉睡待激活", RangeLabel: "30天以上", Count: countByKey["dormant"], RatioPct: ratioOf(countByKey["dormant"]), Color: "#DC2626"},
+	}
+
+	response.OK(c, gin.H{
+		"summary":           summary,
+		"regionBreakdown":   regions,
+		"brandBreakdown":    byBrand,
+		"activityBreakdown": activity,
+		"monthlyTrend":      monthlyTrend,
+		"partnerRows":       partnerRows,
+	})
 }

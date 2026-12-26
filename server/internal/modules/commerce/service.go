@@ -164,7 +164,7 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 	id := uuid.NewString()
 	now := time.Now()
 	row := map[string]any{"id": id, key: target, "amount": in.Amount, "operator_id": u.ID, "remark": in.Remark, "created_at": now}
-	result := map[string]any{"docNo": id, "contractId": s.ID, "amount": in.Amount, next: used + in.Amount, "remainingAmount": total - used - in.Amount, "verifiedAt": now, "remark": in.Remark}
+	result := map[string]any{"docNo": id, "contractId": s.ID, "amount": in.Amount, next: used + in.Amount, "remainingAmount": total - used - in.Amount, "verifiedAt": now.In(beijing).Format("2006-01-02 15:04"), "remark": in.Remark}
 	if kind == "付款核销" {
 		result["purchaseOrderId"] = po.ID
 	}
@@ -177,7 +177,7 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 		}
 		row["invoice_no"], row["invoice_type"] = in.InvoiceNo, in.InvoiceType
 		result["invoiceType"] = in.InvoiceType
-		result["record"] = map[string]any{"id": id, "code": in.InvoiceNo, "kind": "invoice", "amount": in.Amount, "date": now, "operator": u.Name, "remark": in.Remark}
+		result["record"] = map[string]any{"id": id, "code": in.InvoiceNo, "kind": "invoice", "amount": in.Amount, "date": now.In(beijing).Format(time.DateOnly), "operator": u.Name, "remark": in.Remark}
 	} else if in.CashFlowID != "" || in.BankFlowNo != "" {
 		var flow struct {
 			ID, FlowNo             string
@@ -247,11 +247,14 @@ func (m module) createPurchase(tx *gorm.DB, u *shared.AuthUser, f features, in p
 	if remain != 0 {
 		return p, badRequest("采购明细合计与订单金额不符")
 	}
-	p = purchase{ID: uuid.NewString(), OrderNo: "CG-" + uuid.NewString(), ContractID: s.ID, Title: in.Title, SupplierName: in.SupplierName, Brand: in.Brand, TotalAmount: in.Amount, Status: "待入库", CreatedAt: time.Now()}
-	if err = tx.Table("com_purchase_orders").Omit("LinkedContractCode").Create(&p).Error; err != nil {
+	now := time.Now()
+	orderNo := "ZA-CG-" + now.In(beijing).Format("20060102") + "-" + strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:6])
+	p = purchase{ID: uuid.NewString(), OrderNo: orderNo, ContractID: s.ID, Title: in.Title, SupplierName: in.SupplierName, Brand: in.Brand, TotalAmount: in.Amount, Status: "待入库", CreatedAt: now}
+	if err = tx.Table("com_purchase_orders").Omit("LinkedContractCode", "OwnerName", "InboundBatches", "InboundSnCount", "OutboundBatches").Create(&p).Error; err != nil {
 		return p, err
 	}
 	p.LinkedContractCode = s.ContractNo
+	p.enrich(s.OwnerName, u.Name)
 	for _, line := range in.Items {
 		if err = tx.Table("com_purchase_order_items").Create(map[string]any{"id": uuid.NewString(), "purchase_order_id": p.ID, "product_name": line.ProductName, "quantity": line.Quantity, "unit_price": line.UnitPrice}).Error; err != nil {
 			return p, err
@@ -407,7 +410,7 @@ func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features) (c
 		for _, v := range lines {
 			fmt.Fprintf(&b, "<tr><td>%s</td><td>%d</td><td>%s</td></tr>", escape(v.ProductName), v.Quantity, v.UnitPrice)
 		}
-		fmt.Fprintf(&b, "</table><p>含税合计 %s 元</p><p>账期 %d 天</p><p>电子签章 %s（%s） %s</p>", s.TotalAmount, s.PaymentTermDays, escape(u.Name), escape(u.ID), now.Format(time.RFC3339))
+		fmt.Fprintf(&b, "</table><p>含税合计 %s 元</p><p>账期 %d 天</p><p>电子签章 %s（%s） %s</p>", s.TotalAmount, s.PaymentTermDays, escape(u.Name), escape(u.ID), now.Format("2006-01-02 15:04"))
 		ctx, cancel := context.WithTimeout(tx.Statement.Context, 10*time.Second)
 		defer cancel()
 		if _, err := m.deps.MinIO.PutObject(ctx, "zhonganoa-files", s.SealedPDFKey, strings.NewReader(b.String()), int64(b.Len()), minio.PutObjectOptions{ContentType: "text/html; charset=utf-8"}); err != nil {

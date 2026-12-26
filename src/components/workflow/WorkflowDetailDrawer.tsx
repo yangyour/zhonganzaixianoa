@@ -22,7 +22,14 @@ import {
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
-import { generateIdempotencyKey, workflowApi } from '@/services/api/workflow.api';
+import { API_MODE } from '@/services/http';
+import {
+  generateIdempotencyKey,
+  notifyWorkflowMutated,
+  resolveCanonicalUserId,
+  workflowApi,
+} from '@/services/api/workflow.api';
+import type { WorkflowTaskItem } from '@/types/oa';
 import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -76,9 +83,16 @@ export const WorkflowDetailDrawer: React.FC = () => {
   const [submittingAction, setSubmittingAction] = useState<string | null>(null);
   const [approvingOverlay, setApprovingOverlay] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<{ name: string; size: string } | null>(null);
+  const [hydratedTask, setHydratedTask] = useState<WorkflowTaskItem | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
   const approveTimerRef = useRef<number | null>(null);
 
-  const task = activeTaskModal;
+  const task = hydratedTask && activeTaskModal && hydratedTask.id === activeTaskModal.id
+    ? hydratedTask
+    : activeTaskModal;
+
+  const safeNodes = useMemo(() => (Array.isArray(task?.nodes) ? task.nodes : []), [task?.nodes]);
+  const safeLogs = useMemo(() => (Array.isArray(task?.logs) ? task.logs : []), [task?.logs]);
 
   useEffect(() => {
     return () => {
@@ -86,9 +100,13 @@ export const WorkflowDetailDrawer: React.FC = () => {
     };
   }, []);
 
-  // 切换单据时重置交互状态，避免残留上一个任务的批注与子面板
+  // 切换单据时重置交互状态，并在 remote 模式下补全完整节点与审批记录
   useEffect(() => {
-    if (!task) return;
+    if (!activeTaskModal) {
+      setHydratedTask(null);
+      setDetailLoading(false);
+      return;
+    }
     setMainTab('form');
     setSubTab('purchase');
     setComment('');
@@ -96,19 +114,61 @@ export const WorkflowDetailDrawer: React.FC = () => {
     setSealStamped(false);
     setSubmittingAction(null);
     setApprovingOverlay(false);
+    setHydratedTask(null);
+
+    const initialNodes = Array.isArray(activeTaskModal.nodes) ? activeTaskModal.nodes : [];
     const defaultReturnNode =
-      task.nodes.find((n) => n.label.includes('申请') || n.role.includes('发起'))?.label ||
-      task.nodes[0]?.label ||
+      initialNodes.find((n) => n.label.includes('申请') || n.role.includes('发起'))?.label ||
+      initialNodes[0]?.label ||
       '提交申请';
     setRejectNode(defaultReturnNode);
-  }, [task?.id]);
+
+    if (API_MODE !== 'remote') return;
+
+    let cancelled = false;
+    setDetailLoading(true);
+    const targetId = activeTaskModal.instanceId || activeTaskModal.id;
+    workflowApi
+      .getTaskDetail(targetId)
+      .then((detail) => {
+        if (cancelled || !detail) return;
+        const merged: WorkflowTaskItem = {
+          ...detail,
+          id: activeTaskModal.id,
+          instanceId: detail.instanceId || activeTaskModal.instanceId,
+          result: activeTaskModal.result || detail.result,
+          isUnread: activeTaskModal.isUnread,
+          isRead: activeTaskModal.isRead,
+          taskState: activeTaskModal.taskState || detail.taskState,
+          source: activeTaskModal.source || detail.source,
+          nodes: Array.isArray(detail.nodes) ? detail.nodes : [],
+          logs: Array.isArray(detail.logs) ? detail.logs : [],
+        };
+        setHydratedTask(merged);
+        const returnNode =
+          merged.nodes.find((n) => n.label.includes('申请') || n.role.includes('发起'))?.label ||
+          merged.nodes[0]?.label ||
+          '提交申请';
+        setRejectNode(returnNode);
+      })
+      .catch(() => {
+        // 保留列表态摘要，不阻断阅读
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTaskModal?.id, activeTaskModal?.instanceId]);
 
   const employeeOptions = useMemo(
     () =>
       ACTIVE_EMPLOYEES.map((emp) => ({
         value: emp.name,
         label: emp.name,
-        userId: emp.id,
+        userId: resolveCanonicalUserId(emp.username, emp.id),
         dept: shortDept(emp.dept),
         title: emp.title,
         disabled: emp.name === currentUserName,
@@ -118,18 +178,43 @@ export const WorkflowDetailDrawer: React.FC = () => {
   );
 
   const rejectNodeOptions = useMemo(() => {
-    if (!task) return [];
-    const activeIdx = task.nodes.findIndex((n) => n.status === 'active');
+    if (!task || safeNodes.length === 0) {
+      return [{ value: '提交申请', label: '1. 提交申请' }];
+    }
+    const activeIdx = safeNodes.findIndex((n) => n.status === 'active');
     const candidates =
       activeIdx > 0
-        ? task.nodes.filter((_, idx) => idx < activeIdx && idx > 0)
-        : task.nodes.filter((n) => n.role !== '系统' && !n.label.includes('结束'));
-    const list = candidates.length > 0 ? candidates : task.nodes;
+        ? safeNodes.filter((_, idx) => idx < activeIdx && idx > 0)
+        : safeNodes.filter((n) => n.role !== '系统' && !n.label.includes('结束'));
+    const list = candidates.length > 0 ? candidates : safeNodes;
     return list.map((n, idx) => ({
       value: n.label,
       label: `${idx + 1}. ${n.label}${n.assignee ? `（${n.assignee}）` : ''}`,
     }));
-  }, [task]);
+  }, [task, safeNodes]);
+
+  const refreshDetailAfterSubAction = async (current: WorkflowTaskItem) => {
+    if (API_MODE !== 'remote') return;
+    try {
+      const detail = await workflowApi.getTaskDetail(current.instanceId || current.id);
+      if (detail) {
+        setHydratedTask({
+          ...detail,
+          id: current.id,
+          instanceId: detail.instanceId || current.instanceId,
+          result: current.result || detail.result,
+          isUnread: current.isUnread,
+          isRead: current.isRead,
+          taskState: current.taskState || detail.taskState,
+          source: current.source || detail.source,
+          nodes: Array.isArray(detail.nodes) ? detail.nodes : [],
+          logs: Array.isArray(detail.logs) ? detail.logs : [],
+        });
+      }
+    } catch {
+      // ignore refresh failure
+    }
+  };
 
   const resetAndClose = () => {
     if (approveTimerRef.current !== null) {
@@ -159,7 +244,13 @@ export const WorkflowDetailDrawer: React.FC = () => {
       });
       setApprovingOverlay(true);
       approveTimerRef.current = window.setTimeout(() => {
-        handleTaskAction(task.id, '同意', comment);
+        if (API_MODE === 'remote') {
+          notifyWorkflowMutated();
+          pushToast('已审批通过', 'success');
+          openTaskDetail(null);
+        } else {
+          handleTaskAction(task.id, '同意', comment);
+        }
         setApprovingOverlay(false);
         setSubmittingAction(null);
         setComment('');
@@ -180,11 +271,17 @@ export const WorkflowDetailDrawer: React.FC = () => {
       await workflowApi.actOnTask(task.id, {
         action: 'transfer',
         comment,
-        targetUserId: emp?.id,
+        targetUserId: resolveCanonicalUserId(emp?.username, emp?.id),
         targetUserName: transferTo,
         idempotencyKey: generateIdempotencyKey(`transfer-${task.id}`),
       });
-      handleTaskAction(task.id, '转办', comment, transferTo);
+      if (API_MODE === 'remote') {
+        notifyWorkflowMutated();
+        pushToast(`已转办给 ${transferTo}`, 'success');
+        openTaskDetail(null);
+      } else {
+        handleTaskAction(task.id, '转办', comment, transferTo);
+      }
       setActivePanel('none');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '转办失败', 'error');
@@ -201,11 +298,17 @@ export const WorkflowDetailDrawer: React.FC = () => {
       await workflowApi.actOnTask(task.id, {
         action: 'addSign',
         comment,
-        targetUserId: emp?.id,
+        targetUserId: resolveCanonicalUserId(emp?.username, emp?.id),
         targetUserName: addSigner,
         idempotencyKey: generateIdempotencyKey(`addsign-${task.id}`),
       });
-      addSignTask(task.id, addSigner, comment);
+      if (API_MODE === 'remote') {
+        notifyWorkflowMutated();
+        pushToast(`已加签 ${addSigner}`, 'success');
+        await refreshDetailAfterSubAction(task);
+      } else {
+        addSignTask(task.id, addSigner, comment);
+      }
       setActivePanel('none');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '加签失败', 'error');
@@ -224,7 +327,13 @@ export const WorkflowDetailDrawer: React.FC = () => {
         rejectNodeName: rejectNode,
         idempotencyKey: generateIdempotencyKey(`reject-${task.id}`),
       });
-      handleTaskAction(task.id, '驳回', comment, undefined, rejectNode);
+      if (API_MODE === 'remote') {
+        notifyWorkflowMutated();
+        pushToast('已退回流程', 'warning');
+        openTaskDetail(null);
+      } else {
+        handleTaskAction(task.id, '驳回', comment, undefined, rejectNode);
+      }
       setActivePanel('none');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '退回失败', 'error');
@@ -241,11 +350,17 @@ export const WorkflowDetailDrawer: React.FC = () => {
       await workflowApi.actOnTask(task.id, {
         action: 'forwardRead',
         comment,
-        targetUserId: emp?.id,
+        targetUserId: resolveCanonicalUserId(emp?.username, emp?.id),
         targetUserName: forwardUser,
         idempotencyKey: generateIdempotencyKey(`fwd-${task.id}`),
       });
-      forwardReadTask(task.id, forwardUser, comment);
+      if (API_MODE === 'remote') {
+        notifyWorkflowMutated();
+        pushToast(`已传阅给 ${forwardUser}`, 'success');
+        await refreshDetailAfterSubAction(task);
+      } else {
+        forwardReadTask(task.id, forwardUser, comment);
+      }
       setActivePanel('none');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '传阅失败', 'error');
@@ -263,11 +378,40 @@ export const WorkflowDetailDrawer: React.FC = () => {
         comment: kind === 'forceComplete' ? comment || '终审放行，流转归档。' : comment,
         idempotencyKey: generateIdempotencyKey(`${kind}-${task.id}`),
       });
-      if (kind === 'urge') urgeTask(task.id);
-      if (kind === 'withdraw') withdrawTask(task.id);
-      if (kind === 'forceComplete') forceCompleteWorkflow(task.id, comment || '终审放行，流转归档。');
+      if (API_MODE === 'remote') {
+        notifyWorkflowMutated();
+        if (kind === 'urge') {
+          pushToast('已发送催办提醒', 'info');
+          await refreshDetailAfterSubAction(task);
+        } else if (kind === 'withdraw') {
+          pushToast('已撤回流程', 'warning');
+          openTaskDetail(null);
+        } else {
+          pushToast('已终审放行并归档', 'success');
+          openTaskDetail(null);
+        }
+      } else {
+        if (kind === 'urge') urgeTask(task.id);
+        if (kind === 'withdraw') withdrawTask(task.id);
+        if (kind === 'forceComplete') forceCompleteWorkflow(task.id, comment || '终审放行，流转归档。');
+      }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '操作失败', 'error');
+    } finally {
+      setSubmittingAction(null);
+    }
+  };
+
+  const handleMarkSingleRead = async () => {
+    if (!task || submittingAction !== null) return;
+    setSubmittingAction('read');
+    try {
+      await workflowApi.batchMarkRead([task.id], generateIdempotencyKey(`read-${task.id}`));
+      notifyWorkflowMutated();
+      pushToast('已标记为已阅', 'success');
+      openTaskDetail(null);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '标记已阅失败', 'error');
     } finally {
       setSubmittingAction(null);
     }
@@ -293,15 +437,19 @@ export const WorkflowDetailDrawer: React.FC = () => {
     );
   };
 
-  const isPending = task ? !task.isUnread && !task.isRead && task.result === '待处理' : false;
+  const isInstanceRow = Boolean(task && task.id === task.instanceId);
+  const isPending = task
+    ? !isInstanceRow && !task.isUnread && !task.isRead && task.result === '待处理' && task.workflowStatus === '进行中'
+    : false;
   const contract = task?.contractDetails;
-  const equipmentTotal = contract
-    ? contract.items.reduce((acc, item) => acc + item.qty * item.unitPrice, 0)
-    : 0;
+  const safeContractItems = Array.isArray(contract?.items) ? contract.items : [];
+  const safePaymentPlan = Array.isArray(contract?.paymentPlan) ? contract.paymentPlan : [];
+  const safeAttachments = Array.isArray(contract?.attachments) ? contract.attachments : [];
+  const equipmentTotal = safeContractItems.reduce((acc, item) => acc + item.qty * item.unitPrice, 0);
   const computedMarginRate = (() => {
     if (task?.marginRate !== undefined) return task.marginRate;
-    if (contract && contract.items.some((it) => it.costPrice !== undefined)) {
-      const costSum = contract.items.reduce(
+    if (safeContractItems.some((it) => it.costPrice !== undefined)) {
+      const costSum = safeContractItems.reduce(
         (acc, it) => acc + it.qty * (it.costPrice ?? it.unitPrice * 0.74),
         0
       );
@@ -317,7 +465,11 @@ export const WorkflowDetailDrawer: React.FC = () => {
       open={Boolean(task)}
       onClose={resetAndClose}
       title={task ? `${task.templateName}` : ''}
-      subtitle={task ? `${task.docNo} · ${task.initiator}（${task.initiatorOrg}）` : ''}
+      subtitle={
+        task
+          ? `${task.docNo || '-'} · ${task.initiator || '系统'}${task.initiatorOrg ? `（${task.initiatorOrg}）` : ''}`
+          : ''
+      }
       badge={task ? <StatusBadge value={task.workflowStatus} /> : undefined}
       tone={
         task?.isOverdue
@@ -612,6 +764,17 @@ export const WorkflowDetailDrawer: React.FC = () => {
                 <span>结果：{task.result}</span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {task.isUnread && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleMarkSingleRead()}
+                    className="oa-btn-brand py-1 text-xs"
+                  >
+                    {submittingAction === 'read' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    标记已阅
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={isBusy}
@@ -776,7 +939,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                 options={[
                   { value: 'form', label: '申请表单' },
                   { value: 'track', label: '流程跟踪图' },
-                  { value: 'logs', label: '审批记录', count: task.logs.length },
+                  { value: 'logs', label: '审批记录', count: safeLogs.length },
                 ]}
               />
               {task.dueDate && task.dueDate !== '-' && (
@@ -849,10 +1012,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
                       <div className="border-t border-[#EDF2F7] pt-5">
                         <div className="mb-3 flex flex-wrap items-center gap-1.5">
                           {[
-                            { id: 'purchase', label: `设备清单 (${contract.items.length})` },
-                            { id: 'credit', label: `账期计划 (${contract.paymentPlan.length})` },
+                            { id: 'purchase', label: `设备清单 (${safeContractItems.length})` },
+                            { id: 'credit', label: `账期计划 (${safePaymentPlan.length})` },
                             { id: 'invoice', label: '开票与毛利' },
-                            { id: 'delivery', label: `附件 (${contract.attachments.length})` },
+                            { id: 'delivery', label: `附件 (${safeAttachments.length})` },
                           ].map((st) => (
                             <button
                               key={st.id}
@@ -883,7 +1046,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                                 </tr>
                               </thead>
                               <tbody>
-                                {contract.items.map((item) => (
+                                {safeContractItems.map((item) => (
                                   <tr key={item.id} className="oa-row">
                                     <td className="py-2.5 pl-2 pr-3">
                                       <StatusBadge value={item.brand} />
@@ -921,7 +1084,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
                         {subTab === 'credit' && (
                           <div className="divide-y divide-[#EDF2F7] text-xs">
-                            {contract.paymentPlan.map((plan) => (
+                            {safePaymentPlan.map((plan) => (
                               <div key={plan.stage} className="flex items-center justify-between py-3">
                                 <div>
                                   <div className="font-medium text-slate-900">{plan.stage}</div>
@@ -970,7 +1133,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
                         {subTab === 'delivery' && (
                           <div className="divide-y divide-[#EDF2F7] text-xs">
-                            {contract.attachments.map((att) => (
+                            {safeAttachments.map((att) => (
                               <div key={att.name} className="flex items-center justify-between py-2.5">
                                 <div className="flex min-w-0 items-center gap-2.5">
                                   <Paperclip className="h-3.5 w-3.5 shrink-0 text-slate-400" />
@@ -1006,10 +1169,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
                           <div className="mt-1 tabular-nums text-slate-700">{task.dueDate}</div>
                         </div>
                       </div>
-                      {task.logs[0] && (
+                      {safeLogs[0] && (
                         <div className="border-t border-[#EDF2F7] pt-3 text-xs">
                           <div className="text-[11px] text-slate-400">申请说明</div>
-                          <p className="mt-1 leading-relaxed text-slate-700">{task.logs[0].comment}</p>
+                          <p className="mt-1 leading-relaxed text-slate-700">{safeLogs[0].comment}</p>
                         </div>
                       )}
                     </div>
@@ -1017,15 +1180,30 @@ export const WorkflowDetailDrawer: React.FC = () => {
                 </div>
               )}
 
-              {mainTab === 'track' && <WorkflowFlowchart nodes={task.nodes} logs={task.logs} />}
+              {mainTab === 'track' &&
+                (safeNodes.length > 0 ? (
+                  <WorkflowFlowchart nodes={safeNodes} logs={safeLogs} />
+                ) : detailLoading ? (
+                  <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-400">
+                    <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />
+                    正在加载流程节点...
+                  </div>
+                ) : (
+                  <div className="py-10 text-center text-xs text-slate-400">暂无流程节点信息</div>
+                ))}
 
               {mainTab === 'logs' && (
                 <div className="space-y-4">
-                  {task.logs.length === 0 ? (
+                  {detailLoading && safeLogs.length === 0 ? (
+                    <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-400">
+                      <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />
+                      正在加载审批记录...
+                    </div>
+                  ) : safeLogs.length === 0 ? (
                     <div className="py-10 text-center text-xs text-slate-400">暂无审批记录</div>
                   ) : (
                     <div className="relative space-y-5 pl-5 before:absolute before:bottom-2 before:left-[5px] before:top-2 before:w-px before:bg-[#DCE3EE]">
-                      {task.logs.map((log) => (
+                      {safeLogs.map((log) => (
                         <div key={log.id} className="relative text-xs">
                           <span className="absolute -left-[20px] top-1 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#2356D8]" />
                           <div className="flex flex-wrap items-center justify-between gap-2">

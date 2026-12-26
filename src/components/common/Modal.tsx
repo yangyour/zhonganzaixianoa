@@ -89,7 +89,7 @@ export const Modal: React.FC<ModalProps> = ({
             <div className="relative flex shrink-0 items-center justify-between gap-3 border-b border-[#E2E8F0] bg-white px-6 py-4">
               <span
                 aria-hidden="true"
-                className={`absolute bottom-3 left-0 top-3 w-[3.5px] rounded-r-full ${MODAL_ACCENT_BAR[tone]}`}
+                className={`absolute bottom-4 left-0 top-4 w-[3.5px] rounded-r-full ${MODAL_ACCENT_BAR[tone]}`}
               />
               <div className="flex min-w-0 items-center gap-3 pl-0.5">
                 {icon && (

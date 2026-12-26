@@ -64,8 +64,8 @@ func TestEditions(t *testing.T) {
 	}{
 		{"basic", 5, "sales.projects", "sales.priceApproval"},
 		{"elite", 10, "sales.priceApproval", "commerce.purchase"},
-		{"pro", 22, "consign.pmpDelivery", "hr.talent"},
-		{"enterprise", 27, "integration.wecomTicket", "commerce.loan"},
+		{"pro", 21, "consign.pmpDelivery", "hr.talent"},
+		{"enterprise", 26, "integration.wecomTicket", "commerce.loan"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			flags := presets[tc.id]

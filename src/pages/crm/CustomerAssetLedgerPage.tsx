@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
 import { VENDOR_REGISTRY, VendorLogo } from '@/components/common/VendorLogo';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -36,7 +37,7 @@ import {
   computeWarrantyTrack,
   groupCustomerAssets,
   type AssetWarrantyStatus,
-  type CustomerAssetCompanyGroup,
+  type GroupedCustomerAssetsResult,
   type SnLookupResult,
 } from '@/services/api/assetChannel.api';
 import { getTodayStr } from '@/utils/date';
@@ -46,6 +47,7 @@ const COMMON_BRANDS = Object.keys(VENDOR_REGISTRY).slice(0, 12);
 
 export const CustomerAssetLedgerPage: React.FC = () => {
   const {
+    user,
     visibleAssets,
     visibleCustomers,
     addCustomerAsset,
@@ -55,6 +57,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
   } = useOAStore();
 
   const [keyword, setKeyword] = useState('');
+  const debouncedKeyword = useDebouncedValue(keyword, 200);
   const [brandFilter, setBrandFilter] = useState('全部');
   const [statusFilter, setStatusFilter] = useState<'全部' | AssetWarrantyStatus>('全部');
 
@@ -66,8 +69,11 @@ export const CustomerAssetLedgerPage: React.FC = () => {
   const [focusCustomerName, setFocusCustomerName] = useState<string | null>(null);
   const snBoxRef = useRef<HTMLDivElement>(null);
 
-  // 远程模式分组数据覆盖（mock 模式下直接响应式复用 visibleAssets）
-  const [remoteGroups, setRemoteGroups] = useState<CustomerAssetCompanyGroup[] | null>(null);
+  // 远程模式分组数据（全量基线 + 当前筛选结果，100% 消费真实 DB 资产与汇总口径）
+  const [remoteAllResult, setRemoteAllResult] = useState<GroupedCustomerAssetsResult | null>(null);
+  const [remoteFilteredResult, setRemoteFilteredResult] =
+    useState<GroupedCustomerAssetsResult | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   // 弹窗与菜单状态
   const [createOpen, setCreateOpen] = useState(false);
@@ -143,52 +149,101 @@ export const CustomerAssetLedgerPage: React.FC = () => {
     };
   }, [snPopoverOpen]);
 
-  // remote 模式下自动调用 GET /api/v1/assets/grouped-by-customer
+  // remote 模式下先拉取全量权限内真实资产（用于品牌筛选列表与无延迟防抖预览）
+  useEffect(() => {
+    const controller = new AbortController();
+    void assetChannelApi
+      .listCustomerGroupedAssets({}, visibleAssets, controller.signal)
+      .then((res) => {
+        if (res.source === 'remote') {
+          setRemoteAllResult(res);
+        } else {
+          setRemoteAllResult(null);
+        }
+      })
+      .catch(() => {
+        setRemoteAllResult(null);
+      });
+    return () => controller.abort();
+  }, [user?.id, reloadSeq]);
+
+  // remote 模式下按当前筛选条件实时调用 GET /api/v1/assets/grouped-by-customer
   useEffect(() => {
     const controller = new AbortController();
     void assetChannelApi
       .listCustomerGroupedAssets(
-        { keyword, brand: brandFilter, status: statusFilter },
+        { keyword: debouncedKeyword, brand: brandFilter, status: statusFilter },
         visibleAssets,
         controller.signal
       )
       .then((res) => {
         if (res.source === 'remote') {
-          setRemoteGroups(res.groups);
+          setRemoteFilteredResult(res);
         } else {
-          setRemoteGroups(null);
+          setRemoteFilteredResult(null);
         }
       })
       .catch(() => {
-        setRemoteGroups(null);
+        setRemoteFilteredResult(null);
       });
     return () => controller.abort();
-  }, [keyword, brandFilter, statusFilter, visibleAssets]);
+  }, [user?.id, debouncedKeyword, brandFilter, statusFilter, reloadSeq, visibleAssets]);
+
+  const effectiveBaseAssets = remoteAllResult ? remoteAllResult.items : visibleAssets;
+
+  const customerNameOptions = useMemo(() => {
+    const names = Array.from(
+      new Set([
+        ...effectiveBaseAssets.map((a) => a.customerName),
+        ...visibleCustomers.map((c) => c.name),
+      ])
+    ).filter(Boolean);
+    return names.map((name) => ({ value: name, label: name }));
+  }, [effectiveBaseAssets, visibleCustomers]);
 
   const brands = useMemo(
     () => [
       '全部',
-      ...Array.from(new Set(visibleAssets.map((a) => canonicalBrandName(a.brand)))),
+      ...Array.from(new Set(effectiveBaseAssets.map((a) => canonicalBrandName(a.brand)))),
     ],
-    [visibleAssets]
+    [effectiveBaseAssets]
   );
 
-  // 全量资产按日期计算的实时状态分布（用于标签计数与指标带）
-  const baseGrouped = useMemo(() => groupCustomerAssets(visibleAssets, {}), [visibleAssets]);
+  // 当前搜索与品牌下的各状态分布（用于维保状态标签计数）
+  const statusTabSummary = useMemo(
+    () =>
+      groupCustomerAssets(effectiveBaseAssets, {
+        keyword,
+        brand: brandFilter,
+      }).summary,
+    [effectiveBaseAssets, keyword, brandFilter]
+  );
 
   // 当前筛选结果（一级折叠 = 客户公司 → 合同 → 原厂设备维保清单）
   const localGrouped = useMemo(
     () =>
-      groupCustomerAssets(visibleAssets, {
+      groupCustomerAssets(effectiveBaseAssets, {
         keyword,
         brand: brandFilter,
         status: statusFilter,
       }),
-    [visibleAssets, keyword, brandFilter, statusFilter]
+    [effectiveBaseAssets, keyword, brandFilter, statusFilter]
   );
 
-  const groupedAssets = remoteGroups ?? localGrouped.groups;
-  const filteredItems = localGrouped.items;
+  const activeResult =
+    remoteFilteredResult !== null && keyword.trim() === debouncedKeyword.trim()
+      ? remoteFilteredResult
+      : localGrouped;
+
+  const groupedAssets = activeResult.groups;
+  const filteredItems = activeResult.items;
+  const activeSummary = activeResult.summary;
+  const totalUnfilteredItems = remoteAllResult
+    ? remoteAllResult.summary.totalItems
+    : visibleAssets.length;
+  const hasActiveFilter = Boolean(
+    keyword.trim() || brandFilter !== '全部' || statusFilter !== '全部'
+  );
 
   const handleSnLookup = async () => {
     const q = keyword.trim();
@@ -198,7 +253,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
     }
     setSnSearching(true);
     try {
-      const result = await assetChannelApi.lookupAssetBySn(q, visibleAssets);
+      const result = await assetChannelApi.lookupAssetBySn(q, effectiveBaseAssets);
       setSnLookupResult(result);
       setSnPopoverOpen(true);
       if (result.exactMatch) {
@@ -302,6 +357,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
     setGatewayId('');
     setContractName('');
     setCreateOpen(false);
+    setReloadSeq((n) => n + 1);
   };
 
   const handleBatchImport = async () => {
@@ -342,6 +398,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
     }
     if (added > 0) {
       pushToast(`已导入 ${added} 条资产至「${cusName}」`, 'success');
+      setReloadSeq((n) => n + 1);
     }
     setImportOpen(false);
   };
@@ -364,10 +421,10 @@ export const CustomerAssetLedgerPage: React.FC = () => {
   return (
     <PageShell>
       {/* 单行筛选与动作工具条：SN 快速反查 + 维保状态筛选 + 原厂品牌二次筛选 + 新增资产 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2 xl:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 xl:flex-nowrap">
           {/* SN 快速反查输入与结果浮层 */}
-          <div ref={snBoxRef} className="relative">
+          <div ref={snBoxRef} className="relative shrink-0">
             <div className="relative flex items-center">
               <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400" />
               <input
@@ -377,6 +434,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
                   if (!e.target.value.trim()) {
                     setSnPopoverOpen(false);
                     setHighlightedAssetId(null);
+                    setFocusCustomerName(null);
                   }
                 }}
                 onKeyDown={(e) => {
@@ -386,7 +444,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
                   }
                 }}
                 placeholder="SN 快速反查 / 客户 / 合同号"
-                className="h-8 w-60 rounded-full border border-[#D8E0EB] bg-[#F8FAFC] pl-8 pr-16 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#BAC6D8] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
+                className="h-8 w-72 rounded-full border border-[#D8E0EB] bg-[#F8FAFC] pl-8 pr-[78px] text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#BAC6D8] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
               />
               {keyword && (
                 <button
@@ -395,8 +453,9 @@ export const CustomerAssetLedgerPage: React.FC = () => {
                     setKeyword('');
                     setSnPopoverOpen(false);
                     setHighlightedAssetId(null);
+                    setFocusCustomerName(null);
                   }}
-                  className="absolute right-11 text-slate-400 hover:text-slate-700"
+                  className="absolute right-[60px] text-slate-400 hover:text-slate-700"
                   aria-label="清空"
                 >
                   <X className="h-3 w-3" />
@@ -495,11 +554,12 @@ export const CustomerAssetLedgerPage: React.FC = () => {
             layoutId="asset-warranty-status-tabs"
             value={statusFilter}
             onChange={(v) => setStatusFilter(v as '全部' | AssetWarrantyStatus)}
+            className="!flex-nowrap [&>button]:!px-2.5"
             options={[
-              { value: '全部', label: '全部', count: baseGrouped.summary.totalItems },
-              { value: '在使用', label: '在保', count: baseGrouped.summary.activeCount },
-              { value: '即将过保', label: '90天临期', count: baseGrouped.summary.expiringCount },
-              { value: '已过保', label: '已过保', count: baseGrouped.summary.expiredCount },
+              { value: '全部', label: '全部', count: statusTabSummary.totalItems },
+              { value: '在使用', label: '在保', count: statusTabSummary.activeCount },
+              { value: '即将过保', label: '90天临期', count: statusTabSummary.expiringCount },
+              { value: '已过保', label: '已过保', count: statusTabSummary.expiredCount },
             ]}
           />
 
@@ -599,19 +659,19 @@ export const CustomerAssetLedgerPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
-      {/* 核心指标带 */}
+      {/* 核心指标带（与当前筛选结果及下方维保健康分布条 100% 实时同源） */}
       <MetricBand cols={4}>
         <MetricTile
           label={brandFilter !== '全部' ? `${brandFilter} 在档资产` : '在档资产'}
-          value={localGrouped.summary.totalItems}
-          unit={`共 ${localGrouped.summary.totalDevices} 台`}
+          value={activeSummary.totalItems}
+          unit={`共 ${activeSummary.totalDevices} 台`}
           icon={<HardDrive className="h-3.5 w-3.5" />}
           tone="brand"
           onClick={() => setStatusFilter('全部')}
         />
         <MetricTile
           label="在保运行"
-          value={baseGrouped.summary.activeCount}
+          value={activeSummary.activeCount}
           unit="项"
           icon={<ShieldCheck className="h-3.5 w-3.5" />}
           tone="emerald"
@@ -620,16 +680,16 @@ export const CustomerAssetLedgerPage: React.FC = () => {
         />
         <MetricTile
           label="90天临期"
-          value={baseGrouped.summary.expiringCount}
+          value={activeSummary.expiringCount}
           unit="项待续费"
           icon={<Clock className="h-3.5 w-3.5" />}
           tone="amber"
-          highlight={statusFilter === '即将过保' || baseGrouped.summary.expiringCount > 0}
+          highlight={statusFilter === '即将过保' || activeSummary.expiringCount > 0}
           onClick={() => setStatusFilter((prev) => (prev === '即将过保' ? '全部' : '即将过保'))}
         />
         <MetricTile
           label="已过保"
-          value={baseGrouped.summary.expiredCount}
+          value={activeSummary.expiredCount}
           unit="项"
           icon={<AlertTriangle className="h-3.5 w-3.5" />}
           tone="rose"
@@ -641,7 +701,9 @@ export const CustomerAssetLedgerPage: React.FC = () => {
       <AssetWarrantyLedger
         groups={groupedAssets}
         totalCount={filteredItems.length}
-        allAssets={visibleAssets}
+        totalUnfilteredCount={totalUnfilteredItems}
+        allAssets={filteredItems}
+        autoExpand={hasActiveFilter}
         activeBrand={brandFilter}
         onSelectBrand={setBrandFilter}
         activeStatus={statusFilter}
@@ -653,6 +715,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
           setBrandFilter('全部');
           setStatusFilter('全部');
           setHighlightedAssetId(null);
+          setFocusCustomerName(null);
         }}
       />
 
@@ -682,7 +745,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
               onChange={setCusName}
               className="w-full"
               optionFilterProp="label"
-              options={visibleCustomers.map((c) => ({ value: c.name, label: c.name }))}
+              options={customerNameOptions}
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -822,7 +885,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
               onChange={setCusName}
               className="w-full"
               optionFilterProp="label"
-              options={visibleCustomers.map((c) => ({ value: c.name, label: c.name }))}
+              options={customerNameOptions}
             />
           </div>
           <div>
@@ -936,7 +999,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
               onChange={setOwnerCustomer}
               className="w-full"
               optionFilterProp="label"
-              options={visibleCustomers.map((c) => ({ value: c.name, label: c.name }))}
+              options={customerNameOptions}
             />
           </div>
           <div>

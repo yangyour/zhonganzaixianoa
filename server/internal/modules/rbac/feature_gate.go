@@ -20,13 +20,13 @@ var presets = func() map[string]map[string]bool {
 	}{
 		{"basic", []string{"synergy.portal", "synergy.dailyReport", "basics.customer", "sales.leads", "sales.projects"}},
 		{"elite", []string{"synergy.roleDashboards", "synergy.expense", "sales.priceApproval", "commerce.salesContract", "target.management"}},
-		{"pro", []string{"basics.customerOp", "basics.channel", "basics.asset", "sales.ironTriangle", "commerce.purchase", "commerce.finance",
+		{"pro", []string{"basics.customerOp", "basics.asset", "sales.ironTriangle", "commerce.purchase", "commerce.finance",
 			"consign.pmpDelivery", "consign.ticket400", "operation.renewal", "operation.brandMatrix", "analysis.bi", "hr.core"}},
 		{"enterprise", []string{"kpi.builder", "hr.talent", "integration.erpFinance", "integration.msp", "integration.wecomTicket"}},
 	}
 	out := make(map[string]map[string]bool)
 	for i, t := range tiers {
-		flags := map[string]bool{"commerce.loan": false}
+		flags := map[string]bool{"commerce.loan": false, "basics.channel": false}
 		for j, tier := range tiers {
 			for _, key := range tier.added {
 				flags[key] = j <= i

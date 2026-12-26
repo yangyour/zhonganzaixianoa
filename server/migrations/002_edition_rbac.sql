@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS sys_edition_config (
 
 INSERT INTO sys_edition_config (edition_id, enabled_features) VALUES ('enterprise', '{
     "synergy.portal": true, "synergy.dailyReport": true, "synergy.roleDashboards": true, "synergy.expense": true,
-    "basics.customer": true, "basics.customerOp": true, "basics.channel": true, "basics.asset": true,
+    "basics.customer": true, "basics.customerOp": true, "basics.channel": false, "basics.asset": true,
     "sales.leads": true, "sales.projects": true, "sales.ironTriangle": true, "sales.priceApproval": true,
     "commerce.salesContract": true, "commerce.purchase": true, "commerce.finance": true, "commerce.loan": false,
     "consign.pmpDelivery": true, "consign.ticket400": true,

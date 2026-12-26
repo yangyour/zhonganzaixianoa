@@ -14,10 +14,15 @@ import { VendorLogo } from '@/components/common/VendorLogo';
 import {
   clearPersistedSealSnapshot,
   downloadStandardContractPdf,
+  extractRemoteSealSnapshot,
+  formatContractDate,
+  formatContractDateTime,
   getPersistedSealSnapshot,
   signStandardContract,
   type ContractSealSnapshot,
+  type NormalizedSalesContractRow,
 } from '@/services/api/commerce.api';
+import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { HubRow } from '@/types/oa';
 
@@ -160,11 +165,11 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
 
   useEffect(() => {
     if (!open || !contract) return;
-    const saved = getPersistedSealSnapshot(contract.id);
+    const saved = getPersistedSealSnapshot(contract.id) || extractRemoteSealSnapshot(contract);
     if (saved) {
       setSealSnapshot(saved);
-      setTemplateType(saved.templateType);
-      setIncludePerforation(saved.includePerforationSeal);
+      setTemplateType(saved.templateType || 'sales');
+      setIncludePerforation(saved.includePerforationSeal !== false);
     } else {
       setSealSnapshot(null);
       setTemplateType(contract.title.includes('续保') || contract.title.includes('维保') ? 'service' : 'sales');
@@ -225,12 +230,32 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         ];
 
   const isStamped = Boolean(sealSnapshot);
+  const isRemotelyArchived =
+    API_MODE === 'remote' && Boolean((contract as NormalizedSalesContractRow).sealed);
+  const formattedDateIso = formatContractDate(contract.date, 'iso', '-');
+  const formattedDateZh = formatContractDate(contract.date, 'zh', '-');
+  const formattedSealDateZh = formatContractDate(
+    sealSnapshot ? sealSnapshot.signedAt : contract.date,
+    'zh',
+    formattedDateZh
+  );
+  const formattedSealDateTime = sealSnapshot
+    ? formatContractDateTime(sealSnapshot.signedAt, formattedDateIso)
+    : '';
 
   const handleToggleSign = async () => {
     if (isStamped) {
+      if (isRemotelyArchived) {
+        pushToast('本合同已完成电子签章归档，不可撤回', 'info');
+        return;
+      }
       clearPersistedSealSnapshot(contract.id);
       setSealSnapshot(null);
       pushToast('已撤回本合同电子用印', 'info');
+      return;
+    }
+    if (contract.contractStageNode === '待审批' || contract.status === '待审批') {
+      pushToast('请先完成合同审批，审批通过后可加盖电子合同章', 'warning');
       return;
     }
     setSigning(true);
@@ -290,7 +315,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
       open={open}
       onClose={onClose}
       title={`${contract.code} · 制式电子合同`}
-      subtitle={`${contract.customer} · 签订日期 ${contract.date}`}
+      subtitle={`${contract.customer} · 签订日期 ${formattedDateIso}`}
       icon={<FileSignature className="h-4 w-4" />}
       badge={
         isStamped ? (
@@ -313,7 +338,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
             <CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
             <span>核验码 {sealSnapshot.verifyCode}</span>
             <span className="text-slate-300">|</span>
-            <span>{sealSnapshot.signedAt} · {sealSnapshot.signerName}</span>
+            <span>{formattedSealDateTime} · {sealSnapshot.signerName}</span>
           </div>
         ) : (
           <span className="text-[11.5px] text-slate-500">
@@ -323,19 +348,26 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
       }
       footer={
         <div className="no-print flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={signing}
-            onClick={handleToggleSign}
-            className={`text-xs ${
-              isStamped
-                ? 'oa-btn-ghost border-rose-200 text-[#BE123C] hover:border-rose-300 hover:bg-rose-50/50'
-                : 'oa-btn-subtle'
-            }`}
-          >
-            {isStamped ? <Undo2 className="h-3.5 w-3.5" /> : <Stamp className="h-3.5 w-3.5" />}
-            {signing ? '用印处理中...' : isStamped ? '撤回电子用印' : '加盖电子合同章'}
-          </button>
+          {isStamped && isRemotelyArchived ? (
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              电子用印已生效
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={signing}
+              onClick={handleToggleSign}
+              className={`text-xs ${
+                isStamped
+                  ? 'oa-btn-ghost border-rose-200 text-[#BE123C] hover:border-rose-300 hover:bg-rose-50/50'
+                  : 'oa-btn-subtle'
+              }`}
+            >
+              {isStamped ? <Undo2 className="h-3.5 w-3.5" /> : <Stamp className="h-3.5 w-3.5" />}
+              {signing ? '用印处理中...' : isStamped ? '撤回电子用印' : '加盖电子合同章'}
+            </button>
+          )}
           <button
             type="button"
             disabled={!canDownload}
@@ -388,7 +420,15 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           <input
             type="checkbox"
             checked={includePerforation}
-            onChange={(e) => setIncludePerforation(e.target.checked)}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setIncludePerforation(checked);
+              if (sealSnapshot) {
+                const updated = { ...sealSnapshot, includePerforationSeal: checked };
+                setSealSnapshot(updated);
+                onSigned?.(updated);
+              }
+            }}
             className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#2356D8] focus:ring-[#2356D8]"
           />
           <span>同时加盖右侧骑缝章</span>
@@ -433,7 +473,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           </h2>
           <div className="mt-2.5 flex flex-wrap items-center justify-center gap-5 text-[11px] text-slate-500 tabular-nums">
             <span>合同编号：{contract.code}</span>
-            <span>签订日期：{contract.date}</span>
+            <span>签订日期：{formattedDateZh}</span>
             <span>签订地点：广东省深圳市</span>
           </div>
         </div>
@@ -561,7 +601,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
             </div>
             <div className="text-slate-600">授权代表签字：{contract.owner}</div>
             <div className="text-slate-500 tabular-nums">
-              签章日期：{sealSnapshot ? sealSnapshot.signedAt.slice(0, 10) : contract.date}
+              签章日期：{formattedSealDateZh}
             </div>
 
             <AnimatePresence>
@@ -588,7 +628,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
               电子签章已生效 · 印章编号 {sealSnapshot.sealNo}
             </span>
             <span className="font-mono text-slate-400">
-              核验码 {sealSnapshot.verifyCode} · {sealSnapshot.signedAt}
+              核验码 {sealSnapshot.verifyCode} · {formattedSealDateTime}
             </span>
           </div>
         )}

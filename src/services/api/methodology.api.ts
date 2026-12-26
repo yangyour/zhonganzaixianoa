@@ -421,6 +421,69 @@ export function buildAnalysisAssistantSummary(
   };
 }
 
+function canonicalizeForCompare(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeForCompare);
+  }
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    Object.keys(obj)
+      .sort()
+      .forEach((key) => {
+        if (obj[key] !== undefined) {
+          sorted[key] = canonicalizeForCompare(obj[key]);
+        }
+      });
+    return sorted;
+  }
+  return value;
+}
+
+/**
+ * 规范化序列化销售方法论配置，用于可靠比对是否已修改（忽略 version / updatedAt 与 JSONB 键序差异）
+ */
+export function serializeMethodologyConfigForCompare(config: SalesMethodologyConfig): string {
+  const sanitized = enforceLockedSigningStage(config);
+  const { version: _version, updatedAt: _updatedAt, ...comparable } = sanitized as SalesMethodologyConfig & {
+    resetToPreset?: string;
+  };
+  delete comparable.resetToPreset;
+  return JSON.stringify(canonicalizeForCompare(comparable));
+}
+
+function mergeRemoteMethodologyConfig(
+  remote: Partial<SalesMethodologyConfig> | null | undefined,
+  fallback: SalesMethodologyConfig
+): SalesMethodologyConfig {
+  if (!remote || !Array.isArray(remote.stages) || !Array.isArray(remote.analysisItems)) {
+    return enforceLockedSigningStage(fallback);
+  }
+  const merged: SalesMethodologyConfig = {
+    ...cloneMethodologyConfig(fallback),
+    ...remote,
+    leftRingCenter: remote.leftRingCenter || fallback.leftRingCenter,
+    midRingCenter: remote.midRingCenter || fallback.midRingCenter,
+    rightRingCenter: remote.rightRingCenter || fallback.rightRingCenter,
+    tierLabels: {
+      ...(fallback.tierLabels || C631S_PRESET_CONFIG.tierLabels!),
+      ...(remote.tierLabels || {}),
+    },
+    diagnosisPrompts: {
+      ...fallback.diagnosisPrompts,
+      ...(remote.diagnosisPrompts || {}),
+    },
+    options: {
+      ...fallback.options,
+      ...(remote.options || {}),
+    },
+    stages: remote.stages,
+    analysisItems: remote.analysisItems,
+    updatedAt: remote.updatedAt || fallback.updatedAt,
+  };
+  return enforceLockedSigningStage(merged);
+}
+
 /**
  * 获取企业自定义销售方法论配置
  * GET /api/v1/sales/methodology/config
@@ -442,7 +505,7 @@ export async function getMethodologyConfig(
       method: 'GET',
       signal,
     });
-    const sanitized = enforceLockedSigningStage(res.data || localConfig);
+    const sanitized = mergeRemoteMethodologyConfig(res.data, localConfig);
     writeCachedConfig(sanitized);
     return { data: sanitized, source: 'remote' };
   } catch (err) {
@@ -474,7 +537,7 @@ export async function saveMethodologyConfig(
       method: 'PUT',
       body: JSON.stringify(sanitized),
     });
-    const finalCfg = enforceLockedSigningStage(res.data || sanitized);
+    const finalCfg = mergeRemoteMethodologyConfig(res.data, sanitized);
     writeCachedConfig(finalCfg);
     return { data: finalCfg, source: 'remote' };
   } catch (err) {
@@ -503,9 +566,9 @@ export async function resetMethodologyPreset(
   try {
     const res = await request<SalesMethodologyConfig>(METHODOLOGY_API_ENDPOINTS.config, {
       method: 'PUT',
-      body: JSON.stringify({ ...nextConfig, resetToPreset: presetId }),
+      body: JSON.stringify(nextConfig),
     });
-    const finalCfg = enforceLockedSigningStage(res.data || nextConfig);
+    const finalCfg = mergeRemoteMethodologyConfig(res.data, nextConfig);
     writeCachedConfig(finalCfg);
     return { data: finalCfg, source: 'remote' };
   } catch (err) {

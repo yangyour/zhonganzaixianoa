@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Input, InputNumber, Popconfirm, Select } from 'antd';
 import {
   Activity,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
   Clock,
   FileText,
   Plus,
@@ -42,13 +46,16 @@ import {
   maskCreditCode,
   safeNumber,
   safePercent,
+  type Customer360Payload,
 } from '@/services/api/customer.api';
 import type { CustomerContactItem, CustomerRecord, MspSyncedTicket } from '@/types/oa';
 
 interface Customer360DrawerProps {
   customerId: string | null;
+  initialCustomer?: CustomerRecord | null;
   onClose: () => void;
   onOpenProject?: (projectId: string) => void;
+  onUpdated?: () => void;
 }
 
 type MainTabKey =
@@ -103,9 +110,12 @@ const MSP_SEVERITY_OPTIONS: { value: MspSyncedTicket['severity']; label: string 
 
 export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   customerId,
+  initialCustomer = null,
   onClose,
   onOpenProject,
+  onUpdated,
 }) => {
+  const navigate = useNavigate();
   const {
     customers,
     projects,
@@ -127,7 +137,9 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     pushToast,
   } = useOAStore();
 
-  const [showMetrics, setShowMetrics] = useState(true);
+  // 默认收起经营概览，确保 1440×900 首屏完整呈现主体内容与决策链关系图
+  const [showMetrics, setShowMetrics] = useState(false);
+  const [remote360, setRemote360] = useState<Customer360Payload | null>(null);
   const [periodFilter, setPeriodFilter] = useState<'2026-Q4' | '2026-ALL' | '2025-ALL'>('2026-Q4');
   const [mainTab, setMainTab] = useState<MainTabKey>('main');
   const [mainSubTab, setMainSubTab] = useState<MainSubTabKey>('info');
@@ -164,10 +176,32 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   const [ironAfterSalesDraft, setIronAfterSalesDraft] = useState('何志伟');
   const [ironNoteDraft, setIronNoteDraft] = useState(ADMISSION_OPTIONS[0].value);
 
-  const customer: CustomerRecord | null = useMemo(
+  const storeCustomer: CustomerRecord | null = useMemo(
     () => customers.find((c) => c.id === customerId) || null,
     [customers, customerId]
   );
+
+  const customer: CustomerRecord | null = useMemo(() => {
+    const remote = remote360?.customer ?? null;
+    if (remote && (!customerId || remote.id === customerId)) {
+      const base = initialCustomer || storeCustomer;
+      return {
+        ...(base || {}),
+        ...remote,
+        contacts: remote.contacts ?? base?.contacts ?? [],
+      };
+    }
+    return initialCustomer ?? storeCustomer;
+  }, [remote360, customerId, initialCustomer, storeCustomer]);
+
+  const handleOpenProject = (projectId: string) => {
+    if (onOpenProject) {
+      onOpenProject(projectId);
+      return;
+    }
+    onClose();
+    navigate(`/application/sales/projectManage?open=${encodeURIComponent(projectId)}`);
+  };
 
   const canUnmaskPhone = hasPermission('field:unmaskPhone');
   const canUnmaskAmount = hasPermission('field:unmaskAmount');
@@ -185,9 +219,14 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   const ironTriangleEnabled = isFeatureEnabled('sales.ironTriangle');
   const erpEnabled = isFeatureEnabled('integration.erpFinance');
 
-  // 切换客户时同步拉取远端 360 档案（mock 模式静默回退）并重置局部筛选项
+  // 切换客户时拉取远端真实 360 档案（GET /api/v1/customers/:id/360）并重置局部态
   useEffect(() => {
-    if (!customerId) return;
+    if (!customerId) {
+      setRemote360(null);
+      return;
+    }
+    setShowMetrics(false);
+    setRemote360(null);
     setMainTab('main');
     setMainSubTab('info');
     setProjectTrack('sales');
@@ -201,8 +240,13 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     const controller = new AbortController();
     void customerApi
       .getCustomer360(customerId, {
-        fallback: { customer: customers.find((c) => c.id === customerId) || null },
+        fallback: { customer: initialCustomer ?? customers.find((c) => c.id === customerId) ?? null },
         signal: controller.signal,
+      })
+      .then((res) => {
+        if (res.source === 'remote' && res.data?.customer) {
+          setRemote360(res.data);
+        }
       })
       .catch(() => {});
     return () => controller.abort();
@@ -323,7 +367,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
 
     const all: { key: MainTabKey; label: string; count?: number; enabled: boolean }[] = [
       { key: 'main', label: '主信息', enabled: true },
-      { key: 'projects', label: '项目信息', count: projectTabCount, enabled: salesProjectsEnabled },
+      { key: 'projects', label: '商机项目', count: projectTabCount, enabled: salesProjectsEnabled },
       {
         key: 'forecast',
         label: '销售预测',
@@ -350,7 +394,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
       },
       {
         key: 'service',
-        label: mspEnabled ? '客户服务 / MSP' : '客户服务',
+        label: mspEnabled ? '服务/MSP' : '客户服务',
         count: serviceTabCount,
         enabled: ticket400Enabled || mspEnabled,
       },
@@ -420,6 +464,15 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
 
   const dynamicFeed = useMemo(() => {
     const events: { id: string; time: string; tag: string; text: string; operator: string }[] = [];
+    (remote360?.transfers || []).forEach((tr, idx) =>
+      events.push({
+        id: `tr-${idx}-${tr.createdAt}`,
+        time: tr.createdAt,
+        tag: '归属交接',
+        text: `客户负责人由 ${tr.fromOwnerName || tr.fromOwnerId} 交接至 ${tr.toOwnerName || tr.toOwnerId}`,
+        operator: tr.toOwnerName || tr.toOwnerId,
+      })
+    );
     if (mspEnabled) {
       relatedMsp.forEach((m) =>
         events.push({
@@ -469,6 +522,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     }
     return events.sort((a, b) => b.time.localeCompare(a.time)).slice(0, 12);
   }, [
+    remote360?.transfers,
     mspEnabled,
     contractsEnabled,
     salesProjectsEnabled,
@@ -557,8 +611,21 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
       parentId: payload.parentId || undefined,
     };
 
-    await customerApi.upsertContactNode(customer.id, nextPayload);
+    const res = await customerApi.upsertContactNode(customer.id, nextPayload);
+    const savedContact = res.data;
+    setRemote360((prev) =>
+      prev?.customer
+        ? {
+            ...prev,
+            customer: {
+              ...prev.customer,
+              contacts: [...(prev.customer.contacts || []), savedContact],
+            },
+          }
+        : prev
+    );
     addCustomerContact(customer.id, nextPayload);
+    onUpdated?.();
   };
 
   const handleUpdateDecisionNode = async (id: string, patch: Partial<DecisionContactNode>) => {
@@ -587,7 +654,11 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
 
     await customerApi.upsertContactNode(customer.id, updatedItem);
     const nextContacts = allContacts.map((c) => (c.id === id ? updatedItem : c));
+    setRemote360((prev) =>
+      prev?.customer ? { ...prev, customer: { ...prev.customer, contacts: nextContacts } } : prev
+    );
     updateCustomer(customer.id, { contacts: nextContacts });
+    onUpdated?.();
   };
 
   const handleDeleteDecisionNode = async (id: string) => {
@@ -607,7 +678,11 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     const nextContacts = allContacts
       .filter((c) => c.id !== id)
       .map((c) => (c.parentId === id ? { ...c, parentId: target.parentId } : c));
+    setRemote360((prev) =>
+      prev?.customer ? { ...prev, customer: { ...prev.customer, contacts: nextContacts } } : prev
+    );
     updateCustomer(customer.id, { contacts: nextContacts });
+    onUpdated?.();
   };
 
   const revenueChartOption: EChartsOption | null = customer.revenueHistory
@@ -742,6 +817,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
         }
         tone={customer.isIronTriangle && ironTriangleEnabled ? 'indigo' : 'brand'}
         widthClass="max-w-6xl"
+        bodyClassName="!py-3.5"
         headerExtra={
           <div className="flex items-center gap-1.5">
             {erpEnabled && (
@@ -802,9 +878,9 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
           </div>
         }
       >
-        <div className="space-y-4 text-xs">
+        <div className="space-y-3 text-xs">
           {/* 标签画像与资料完整度行 */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
             <div className="flex flex-wrap items-center gap-1.5">
               {customer.industryPosition && (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-emerald-200/80">
@@ -842,31 +918,72 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
             </div>
           </div>
 
-          {/* 可收起经营概览面板 */}
-          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+          {/* 可收起经营概览面板（默认收起，保证首屏空间优先展示业务页签与决策链关系图） */}
+          <div className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Activity className="h-3.5 w-3.5 text-[#2356D8]" />
-                <span className="font-semibold text-slate-900">经营概览</span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                  <Activity className="h-3.5 w-3.5 text-[#2356D8]" />
+                  经营概览
+                </span>
+                {!showMetrics && (
+                  <div className="hidden flex-wrap items-center gap-3 text-[11px] tabular-nums text-slate-500 sm:flex">
+                    {contractsEnabled && (
+                      <span>
+                        合同{' '}
+                        <strong className="font-semibold text-[#2356D8]">
+                          {canUnmaskAmount ? `¥${summary.contractAmtWan}万` : '***'}
+                        </strong>
+                      </span>
+                    )}
+                    {salesProjectsEnabled && (
+                      <span>
+                        在跟{' '}
+                        <strong className="font-semibold text-[#0F8A5F]">
+                          {summary.activePrjCount} 个
+                        </strong>
+                      </span>
+                    )}
+                    {targetEnabled && (
+                      <span>
+                        年目标{' '}
+                        <strong className="font-semibold text-slate-800">
+                          {customer.annualTargetWan
+                            ? canUnmaskAmount
+                              ? `¥${customer.annualTargetWan}万`
+                              : '***'
+                            : '未定标'}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="flex items-center gap-2">
-                <Select
-                  size="small"
-                  value={periodFilter}
-                  onChange={(v) => setPeriodFilter(v)}
-                  className="w-32"
-                  options={[
-                    { value: '2026-Q4', label: '2026 Q4' },
-                    { value: '2026-ALL', label: '2026 全年' },
-                    { value: '2025-ALL', label: '2025 全年' },
-                  ]}
-                />
+                {showMetrics && (
+                  <Select
+                    size="small"
+                    value={periodFilter}
+                    onChange={(v) => setPeriodFilter(v)}
+                    className="w-28"
+                    options={[
+                      { value: '2026-Q4', label: '2026 Q4' },
+                      { value: '2026-ALL', label: '2026 全年' },
+                      { value: '2025-ALL', label: '2025 全年' },
+                    ]}
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => setShowMetrics((v) => !v)}
-                  className="text-[11px] font-medium text-[#2356D8] hover:underline"
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#2356D8] transition hover:bg-[#EEF3FF]"
                 >
-                  {showMetrics ? '收起' : '展开'}
+                  <span>{showMetrics ? '收起概览' : '展开概览'}</span>
+                  {showMetrics ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
                 </button>
               </div>
             </div>
@@ -892,8 +1009,8 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
           {/* 主体双栏：左 9 业务页签（按套餐裁剪）+ 右侧动态时间轴 */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div className="space-y-3 lg:col-span-9">
-              {/* 一级页签导航（单行紧凑防孤儿折行） */}
-              <div className="flex items-center gap-0.5 overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              {/* 一级页签导航（9 签 100% 单行紧凑排布，严禁折行） */}
+              <div className="flex flex-nowrap items-center gap-0.5 overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                 {availableTabs.map((t) => {
                   const active = mainTab === t.key;
                   return (
@@ -901,17 +1018,17 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                       key={t.key}
                       type="button"
                       onClick={() => setMainTab(t.key)}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11.5px] font-medium whitespace-nowrap transition ${
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium whitespace-nowrap transition ${
                         active
-                          ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE]'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                          ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                          : 'text-slate-600 hover:bg-[#F3F6FA] hover:text-slate-900'
                       }`}
                     >
                       <span>{t.label}</span>
                       {t.count !== undefined && (
                         <span
-                          className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
-                            active ? 'bg-[#2356D8] text-white' : 'bg-slate-200/70 text-slate-500'
+                          className={`rounded-full px-1.5 py-0.2 text-[10px] leading-tight tabular-nums ${
+                            active ? 'bg-[#2356D8] text-white' : 'bg-slate-200/75 text-slate-500'
                           }`}
                         >
                           {t.count}
@@ -1072,7 +1189,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                                       <button
                                         key={p.id}
                                         type="button"
-                                        onClick={() => onOpenProject?.(p.id)}
+                                        onClick={() => handleOpenProject(p.id)}
                                         className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] px-2.5 py-1 text-[11px] font-medium text-slate-800 transition hover:border-[#2356D8] hover:bg-white hover:text-[#2356D8]"
                                       >
                                         <span className="font-mono text-[10px] font-bold text-[#3730A3]">
@@ -1113,7 +1230,16 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
 
                   {mainSubTab === 'contacts' && (
                     <div className="space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                      {/* 决策链关系图置顶：确保 1440×900 首屏内根节点、子节点与连线完整可见 */}
+                      <DecisionTreeOrgChart
+                        contacts={allContacts}
+                        canUnmaskPhone={canUnmaskPhone}
+                        onAddNode={handleAddDecisionNode}
+                        onUpdateNode={handleUpdateDecisionNode}
+                        onDeleteNode={handleDeleteDecisionNode}
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                         <div className="flex items-center gap-1">
                           {(['全部', '在职', '离职'] as const).map((st) => (
                             <button
@@ -1123,7 +1249,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                               className={`rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition ${
                                 contactStatusFilter === st
                                   ? 'bg-[#2356D8] text-white'
-                                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                  : 'bg-slate-100 text-slate-600 hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
                               }`}
                             >
                               {st} (
@@ -1303,15 +1429,6 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                           </tbody>
                         </table>
                       </div>
-
-                      {/* 可视化客户决策树（支持增删改节点） */}
-                      <DecisionTreeOrgChart
-                        contacts={allContacts}
-                        canUnmaskPhone={canUnmaskPhone}
-                        onAddNode={handleAddDecisionNode}
-                        onUpdateNode={handleUpdateDecisionNode}
-                        onDeleteNode={handleDeleteDecisionNode}
-                      />
                     </div>
                   )}
 
@@ -1515,7 +1632,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                             filteredSalesProjects.map((p) => (
                               <tr
                                 key={p.id}
-                                onClick={() => onOpenProject?.(p.id)}
+                                onClick={() => handleOpenProject(p.id)}
                                 className="oa-row group cursor-pointer"
                               >
                                 <td className="px-4 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
@@ -1527,6 +1644,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                                       />
                                     )}
                                     <span>{p.name}</span>
+                                    <ArrowUpRight className="h-3 w-3 shrink-0 text-slate-300 transition group-hover:text-[#2356D8]" />
                                   </div>
                                 </td>
                                 <td className="px-3 py-2.5">
@@ -1628,10 +1746,15 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                           .map((p) => (
                             <tr
                               key={p.id}
-                              onClick={() => onOpenProject?.(p.id)}
-                              className="oa-row cursor-pointer"
+                              onClick={() => handleOpenProject(p.id)}
+                              className="oa-row group cursor-pointer"
                             >
-                              <td className="px-4 py-2.5 font-semibold text-slate-900">{p.name}</td>
+                              <td className="px-4 py-2.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                                <span className="inline-flex items-center gap-1">
+                                  <span>{p.name}</span>
+                                  <ArrowUpRight className="h-3 w-3 text-slate-300 transition group-hover:text-[#2356D8]" />
+                                </span>
+                              </td>
                               <td className="px-3 py-2.5">
                                 <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
                                   {p.forecastBucket || '本月冲刺'}
@@ -2242,7 +2365,13 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                 type="button"
                 onClick={async () => {
                   await customerApi.updateCustomer(customer.id, { isIronTriangle: false });
+                  setRemote360((prev) =>
+                    prev?.customer
+                      ? { ...prev, customer: { ...prev.customer, isIronTriangle: false } }
+                      : prev
+                  );
                   updateCustomer(customer.id, { isIronTriangle: false });
+                  onUpdated?.();
                   setIronModalOpen(false);
                 }}
                 className="oa-btn-ghost mr-auto text-xs text-[#DC2626]"
@@ -2266,7 +2395,22 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                   admissionNote: ironNoteDraft,
                 };
                 await customerApi.promoteToIronTriangle(customer.id, payload);
+                setRemote360((prev) =>
+                  prev?.customer
+                    ? {
+                        ...prev,
+                        customer: {
+                          ...prev.customer,
+                          isIronTriangle: true,
+                          preSalesOwner: payload.preSalesOwner,
+                          afterSalesOwner: payload.afterSalesOwner,
+                          ironTriangleAdmissionNote: payload.admissionNote,
+                        },
+                      }
+                    : prev
+                );
                 promoteCustomersToIronTriangle([customer.id], payload);
+                onUpdated?.();
                 setIronModalOpen(false);
               }}
               className="oa-btn-brand text-xs"
@@ -2333,7 +2477,13 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                 const val = Number(targetDraft);
                 if (!Number.isFinite(val) || val <= 0) return;
                 await customerApi.updateCustomer(customer.id, { annualTargetWan: val });
+                setRemote360((prev) =>
+                  prev?.customer
+                    ? { ...prev, customer: { ...prev.customer, annualTargetWan: val } }
+                    : prev
+                );
                 updateKaClientTarget(customer.id, val);
+                onUpdated?.();
                 setTargetEditOpen(false);
               }}
               className="oa-btn-brand text-xs"

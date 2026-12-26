@@ -98,23 +98,32 @@ type Financials struct {
 	IsSpecial       bool        `json:"isSpecial"`
 }
 type Approval struct {
-	ID           string `json:"id"`
-	ApprovalNo   string `json:"approvalNo"`
-	ProjectID    string `json:"projectId"`
-	ProjectName  string `json:"projectName"`
-	CustomerName string `json:"customerName"`
-	OwnerID      string `json:"ownerId"`
-	Financials   `gorm:"embedded"`
-	Status       string      `json:"status"`
-	WorkflowID   string      `json:"workflowId"`
-	CreatedAt    time.Time   `json:"createdAt" gorm:"->"`
-	Items        []PriceItem `json:"items,omitempty" gorm:"-"`
-	Payments     []Payment   `json:"payments,omitempty" gorm:"-"`
+	ID                   string `json:"id"`
+	ApprovalNo           string `json:"approvalNo"`
+	ProjectID            string `json:"projectId"`
+	ProjectName          string `json:"projectName"`
+	CustomerName         string `json:"customerName"`
+	OwnerID              string `json:"ownerId"`
+	OwnerName            string `json:"ownerName,omitempty" gorm:"->"`
+	Brand                string `json:"brand,omitempty" gorm:"->"`
+	Financials           `gorm:"embedded"`
+	SalesDiscountRate    json.Number `json:"salesDiscountRate,omitempty" gorm:"-"`
+	PurchaseDiscountRate json.Number `json:"purchaseDiscountRate,omitempty" gorm:"-"`
+	Status               string      `json:"status"`
+	WorkflowID           string      `json:"workflowId"`
+	CurrentNodeName      string      `json:"currentNodeName,omitempty" gorm:"->"`
+	PendingTaskID        string      `json:"pendingTaskId,omitempty" gorm:"-"`
+	PendingTaskAction    string      `json:"pendingTaskAction,omitempty" gorm:"-"`
+	CreatedAt            time.Time   `json:"createdAt" gorm:"->"`
+	Items                []PriceItem `json:"items,omitempty" gorm:"-"`
+	Payments             []Payment   `json:"payments,omitempty" gorm:"-"`
+	Excl                 *Financials `json:"excl,omitempty" gorm:"-"`
 }
 
 func (a *Approval) mask() {
-	a.PurchaseCost, a.NetMargin, a.MarginRate = "", "", ""
+	a.PurchaseCost, a.NetMargin, a.MarginRate, a.PurchaseDiscountRate = "", "", "", ""
 	a.Payments = nil
+	a.Excl = nil
 	for i := range a.Items {
 		a.Items[i].PurchaseUnitPrice, a.Items[i].PurchaseDiscount = "", ""
 	}

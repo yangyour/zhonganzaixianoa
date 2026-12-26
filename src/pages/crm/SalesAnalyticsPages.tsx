@@ -40,7 +40,10 @@ import {
   getStageStagnationAlerts,
   getStageWinRate,
   getUnifiedSalesFunnel,
+  queryProjectsBoard,
   safeRate,
+  toFiniteNumber,
+  type NormalizedProjectRecord,
   type StageStagnationAlertsData,
   type UnifiedFunnelStage,
 } from '@/services/api/salesProject.api';
@@ -56,8 +59,13 @@ const CHART_PALETTE = [
   OA_CHART_COLORS.slateLight,
 ];
 
+function safeNum(v: unknown, fallback = 0): number {
+  const n = toFiniteNumber(v, fallback);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 function buildSparkline(finalValue: number): number[] {
-  const safe = Math.max(0, Number.isFinite(finalValue) ? finalValue : 0);
+  const safe = Math.max(0, safeNum(finalValue, 0));
   if (safe === 0) return [0, 0, 0, 0, 0, 0];
   return [0.52, 0.64, 0.73, 0.82, 0.91, 1].map((r) => Number((safe * r).toFixed(1)));
 }
@@ -71,70 +79,144 @@ export const ProjectTargetStepPage: React.FC = () => {
   const { visibleProjects, visibleSalesTargets, methodologyConfig, getVisibleHubRows } = useOAStore();
   const visibleSalesContracts = getVisibleHubRows('salesContracts');
 
-  const localFunnel = useMemo(
-    () => computeUnifiedFunnelStages(visibleProjects, methodologyConfig),
-    [visibleProjects, methodologyConfig]
-  );
-
   const [remoteFunnel, setRemoteFunnel] = useState<UnifiedFunnelStage[] | null>(null);
+  const [remoteProjects, setRemoteProjects] = useState<NormalizedProjectRecord[] | null>(null);
+  const [remoteTargetWan, setRemoteTargetWan] = useState<number | undefined>(undefined);
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
     const ctrl = new AbortController();
-    void getUnifiedSalesFunnel({}, { projects: visibleProjects, methodologyConfig }, ctrl.signal)
-      .then((res) => {
-        if (res.source === 'remote' && Array.isArray(res.data?.stages)) {
-          setRemoteFunnel(res.data.stages);
-        }
-      })
-      .catch(() => {
-        // 网络不可用时保持本地活跃项目实时聚合
-      });
+    void Promise.allSettled([
+      getUnifiedSalesFunnel({}, { projects: visibleProjects, methodologyConfig }, ctrl.signal),
+      queryProjectsBoard(
+        { statusTab: '全部' },
+        { projects: visibleProjects, targets: visibleSalesTargets, methodologyConfig },
+        ctrl.signal
+      ),
+    ]).then(([funnelRes, boardRes]) => {
+      if (
+        funnelRes.status === 'fulfilled' &&
+        funnelRes.value.source === 'remote' &&
+        Array.isArray(funnelRes.value.data?.stages)
+      ) {
+        setRemoteFunnel(funnelRes.value.data.stages);
+      }
+      if (boardRes.status === 'fulfilled' && boardRes.value.source === 'remote' && boardRes.value.data) {
+        const list = (boardRes.value.data.allProjects ?? boardRes.value.data.filtered ?? []) as NormalizedProjectRecord[];
+        setRemoteProjects(list);
+        setRemoteTargetWan(boardRes.value.data.backendTargetWan);
+      }
+    });
     return () => ctrl.abort();
-  }, [visibleProjects, methodologyConfig]);
+  }, [visibleProjects, visibleSalesTargets, methodologyConfig]);
 
-  const funnelMetrics = API_MODE === 'remote' && remoteFunnel ? remoteFunnel : localFunnel;
+  const effectiveProjects = useMemo(
+    () => (API_MODE === 'remote' && remoteProjects !== null ? remoteProjects : visibleProjects),
+    [remoteProjects, visibleProjects]
+  );
+
+  const localFunnel = useMemo(
+    () => computeUnifiedFunnelStages(effectiveProjects, methodologyConfig),
+    [effectiveProjects, methodologyConfig]
+  );
+
+  const funnelMetrics = useMemo(() => {
+    const raw = API_MODE === 'remote' && remoteFunnel ? remoteFunnel : localFunnel;
+    return raw.map((m) => {
+      const amountWan = Math.max(0, safeNum(m.amountWan, 0));
+      const winRate = Math.min(100, Math.max(0, Math.round(safeNum(m.winRate, getStageWinRate(m.stage, methodologyConfig)))));
+      const weightedAmountWan = Number.isFinite(Number(m.weightedAmountWan))
+        ? Math.max(0, Number(m.weightedAmountWan))
+        : Number(((amountWan * winRate) / 100).toFixed(2));
+      return {
+        stage: m.stage,
+        count: Math.max(0, Math.round(safeNum(m.count, 0))),
+        amountWan: Number(amountWan.toFixed(2)),
+        winRate,
+        weightedAmountWan: Number(weightedAmountWan.toFixed(2)),
+      };
+    });
+  }, [remoteFunnel, localFunnel, methodologyConfig]);
+
   const totalPipelineCount = funnelMetrics.reduce((s, m) => s + m.count, 0);
   const totalPipelineWan = Number(funnelMetrics.reduce((s, m) => s + m.amountWan, 0).toFixed(1));
   const totalWeightedWan = Number(
     funnelMetrics.reduce((s, m) => s + m.weightedAmountWan, 0).toFixed(1)
   );
 
-  const totalTargetWan = useMemo(
-    () => visibleSalesTargets.reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0),
-    [visibleSalesTargets]
-  );
-
-  const totalActualWan = useMemo(() => {
-    const contractSum = visibleSalesContracts.reduce((s, c) => s + (c.amount || 0) / 10000, 0);
-    if (contractSum > 0) return Number(contractSum.toFixed(1));
+  const totalTargetWan = useMemo(() => {
+    if (API_MODE === 'remote' && remoteTargetWan !== undefined && remoteTargetWan > 0) {
+      return Number(remoteTargetWan.toFixed(1));
+    }
     return Number(
-      visibleProjects
-        .filter((p) => p.projectStatus === '签约')
-        .reduce((s, p) => s + (p.expectedAmount || 0) / 10000, 0)
+      visibleSalesTargets
+        .reduce((s, t) => s + safeNum(t.productTargetWan, 0) + safeNum(t.renewTargetWan, 0), 0)
         .toFixed(1)
     );
-  }, [visibleSalesContracts, visibleProjects]);
+  }, [remoteTargetWan, visibleSalesTargets]);
+
+  const totalActualWan = useMemo(() => {
+    if (API_MODE === 'remote' && remoteProjects !== null) {
+      return Number(
+        remoteProjects
+          .filter((p) => p.projectStatus === '签约' || p.stage === '合同签约')
+          .reduce((s, p) => s + safeNum(p.expectedAmount, 0) / 10000, 0)
+          .toFixed(1)
+      );
+    }
+    const contractSum = visibleSalesContracts.reduce((s, c) => s + safeNum(c.amount, 0) / 10000, 0);
+    if (contractSum > 0) return Number(contractSum.toFixed(1));
+    return Number(
+      effectiveProjects
+        .filter((p) => p.projectStatus === '签约')
+        .reduce((s, p) => s + safeNum(p.expectedAmount, 0) / 10000, 0)
+        .toFixed(1)
+    );
+  }, [remoteProjects, visibleSalesContracts, effectiveProjects]);
 
   const achieveRateStr = `${safeRate(totalActualWan, totalTargetWan, 1).toFixed(1)}%`;
 
   const rankOption: EChartsOption = useMemo(() => {
-    const names = visibleSalesTargets.map((t) => t.owner);
-    const targets = visibleSalesTargets.map((t) => t.productTargetWan + t.renewTargetWan);
-    const actuals = visibleSalesTargets.map((t) =>
-      Number(
+    const useRemoteOwners = API_MODE === 'remote' && remoteProjects !== null && remoteProjects.length > 0;
+    const ownerNames = useRemoteOwners
+      ? Array.from(new Set(remoteProjects.map((p) => p.salesOwner).filter(Boolean)))
+      : visibleSalesTargets.map((t) => t.owner);
+    const names = ownerNames.length > 0 ? ownerNames : ['当前视角'];
+
+    const perOwnerTarget =
+      useRemoteOwners && totalTargetWan > 0 && names.length > 0
+        ? Number((totalTargetWan / names.length).toFixed(1))
+        : 0;
+
+    const targets = names.map((owner) => {
+      const matched = visibleSalesTargets.find((t) => t.owner === owner);
+      if (matched) return Number((safeNum(matched.productTargetWan, 0) + safeNum(matched.renewTargetWan, 0)).toFixed(1));
+      return perOwnerTarget;
+    });
+
+    const actuals = names.map((owner) => {
+      if (useRemoteOwners) {
+        return Number(
+          effectiveProjects
+            .filter((p) => p.salesOwner === owner && (p.projectStatus === '签约' || p.stage === '合同签约'))
+            .reduce((s, p) => s + safeNum(p.expectedAmount, 0) / 10000, 0)
+            .toFixed(1)
+        );
+      }
+      return Number(
         visibleSalesContracts
-          .filter((c) => c.owner === t.owner)
-          .reduce((s, c) => s + (c.amount || 0) / 10000, 0)
+          .filter((c) => c.owner === owner)
+          .reduce((s, c) => s + safeNum(c.amount, 0) / 10000, 0)
           .toFixed(1)
-      )
-    );
-    const weighted = visibleSalesTargets.map((t) => {
-      const pipe = visibleProjects
-        .filter((p) => p.salesOwner === t.owner && p.projectStatus !== '丢单' && p.stage !== '丢单/取消')
+      );
+    });
+
+    const weighted = names.map((owner) => {
+      const pipe = effectiveProjects
+        .filter((p) => p.salesOwner === owner && p.projectStatus !== '丢单' && p.stage !== '丢单/取消')
         .reduce(
           (s, p) =>
-            s + (p.expectedAmount / 10000) * (getStageWinRate(p.stage, methodologyConfig) / 100),
+            s + (safeNum(p.expectedAmount, 0) / 10000) * (getStageWinRate(p.stage, methodologyConfig) / 100),
           0
         );
       return Number(pipe.toFixed(1));
@@ -198,7 +280,7 @@ export const ProjectTargetStepPage: React.FC = () => {
         },
       ],
     };
-  }, [visibleProjects, visibleSalesContracts, visibleSalesTargets, methodologyConfig]);
+  }, [effectiveProjects, remoteProjects, totalTargetWan, visibleSalesContracts, visibleSalesTargets, methodologyConfig]);
 
   return (
     <PageShell>
@@ -273,17 +355,44 @@ export const ProjectTargetStepPage: React.FC = () => {
 
 export const ProjectFeatureItemPage: React.FC = () => {
   const navigate = useNavigate();
-  const { visibleProjects, customers } = useOAStore();
+  const { visibleProjects, visibleSalesTargets, customers, methodologyConfig } = useOAStore();
   const [scope, setScope] = useState<'active' | 'all'>('active');
+  const [remoteProjects, setRemoteProjects] = useState<NormalizedProjectRecord[] | null>(null);
+
+  useEffect(() => {
+    if (API_MODE !== 'remote') return;
+    const ctrl = new AbortController();
+    void queryProjectsBoard(
+      { statusTab: '全部' },
+      { projects: visibleProjects, targets: visibleSalesTargets, methodologyConfig },
+      ctrl.signal
+    )
+      .then((res) => {
+        if (res.source === 'remote' && res.data) {
+          setRemoteProjects(
+            (res.data.allProjects ?? res.data.filtered ?? []) as NormalizedProjectRecord[]
+          );
+        }
+      })
+      .catch(() => {
+        // 网络不可用时保持本地实时聚合
+      });
+    return () => ctrl.abort();
+  }, [visibleProjects, visibleSalesTargets, methodologyConfig]);
+
+  const baseProjects = useMemo(
+    () => (API_MODE === 'remote' && remoteProjects !== null ? remoteProjects : visibleProjects),
+    [remoteProjects, visibleProjects]
+  );
 
   const activeProjects = useMemo(
-    () => visibleProjects.filter((p) => p.projectStatus !== '丢单' && p.stage !== '丢单/取消'),
-    [visibleProjects]
+    () => baseProjects.filter((p) => p.projectStatus !== '丢单' && p.stage !== '丢单/取消'),
+    [baseProjects]
   );
 
   const scopedProjects = useMemo(
-    () => (scope === 'active' ? activeProjects : visibleProjects),
-    [scope, activeProjects, visibleProjects]
+    () => (scope === 'active' ? activeProjects : baseProjects),
+    [scope, activeProjects, baseProjects]
   );
 
   const customerIndustryMap = useMemo(() => {
@@ -295,7 +404,7 @@ export const ProjectFeatureItemPage: React.FC = () => {
   }, [customers]);
 
   const totalAmtWan = useMemo(
-    () => Number((scopedProjects.reduce((s, p) => s + (p.expectedAmount || 0), 0) / 10000).toFixed(1)),
+    () => Number((scopedProjects.reduce((s, p) => s + safeNum(p.expectedAmount, 0), 0) / 10000).toFixed(1)),
     [scopedProjects]
   );
 
@@ -398,7 +507,7 @@ export const ProjectFeatureItemPage: React.FC = () => {
           onChange={(v) => setScope(v as 'active' | 'all')}
           options={[
             { value: 'active', label: '活跃项目', count: activeProjects.length },
-            { value: 'all', label: '全部项目', count: visibleProjects.length },
+            { value: 'all', label: '全部项目', count: baseProjects.length },
           ]}
         />
         <span className="text-xs font-medium tabular-nums text-slate-500">
@@ -565,55 +674,89 @@ interface BrandCellStat {
 
 export const ProductDistributionWarnPage: React.FC = () => {
   const navigate = useNavigate();
-  const { visibleProjects, methodologyConfig } = useOAStore();
+  const { visibleProjects, visibleSalesTargets, methodologyConfig } = useOAStore();
 
   const warnDays = methodologyConfig.stageWarnDays || 14;
   const escalationDays = methodologyConfig.stageEscalationDays || 30;
 
-  const localAlerts = useMemo(
-    () =>
-      computeStageStagnationAlerts(visibleProjects, {
-        warnDays,
-        escalationDays,
-        limit: 6,
-      }),
-    [visibleProjects, warnDays, escalationDays]
-  );
-
+  const [remoteProjects, setRemoteProjects] = useState<NormalizedProjectRecord[] | null>(null);
   const [remoteAlerts, setRemoteAlerts] = useState<StageStagnationAlertsData | null>(null);
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
     const ctrl = new AbortController();
-    void getStageStagnationAlerts(
-      { warnDays, escalationDays, limit: 6 },
-      { projects: visibleProjects, warnDays, escalationDays },
+    void queryProjectsBoard(
+      { statusTab: '全部' },
+      { projects: visibleProjects, targets: visibleSalesTargets, methodologyConfig },
       ctrl.signal
     )
-      .then((res) => {
-        if (res.source === 'remote') {
-          setRemoteAlerts(res.data);
+      .then(async (boardRes) => {
+        const fetchedProjects =
+          boardRes.source === 'remote' && boardRes.data
+            ? ((boardRes.data.allProjects ?? boardRes.data.filtered ?? []) as NormalizedProjectRecord[])
+            : visibleProjects;
+        if (boardRes.source === 'remote' && boardRes.data) {
+          setRemoteProjects(fetchedProjects);
+        }
+        const warnRes = await getStageStagnationAlerts(
+          { warnDays, escalationDays, limit: 6 },
+          { projects: fetchedProjects, warnDays, escalationDays },
+          ctrl.signal
+        );
+        if (warnRes.source === 'remote' && warnRes.data) {
+          setRemoteAlerts(warnRes.data);
         }
       })
       .catch(() => {
         // 网络不可用时保持本地实时聚合
       });
     return () => ctrl.abort();
-  }, [visibleProjects, warnDays, escalationDays]);
+  }, [visibleProjects, visibleSalesTargets, methodologyConfig, warnDays, escalationDays]);
 
-  const alerts = API_MODE === 'remote' && remoteAlerts ? remoteAlerts : localAlerts;
+  const effectiveProjects = useMemo(
+    () => (API_MODE === 'remote' && remoteProjects !== null ? remoteProjects : visibleProjects),
+    [remoteProjects, visibleProjects]
+  );
+
+  const localAlerts = useMemo(
+    () =>
+      computeStageStagnationAlerts(effectiveProjects, {
+        warnDays,
+        escalationDays,
+        limit: 6,
+      }),
+    [effectiveProjects, warnDays, escalationDays]
+  );
+
+  const alertsRaw = API_MODE === 'remote' && remoteAlerts ? remoteAlerts : localAlerts;
+  const alerts: StageStagnationAlertsData = {
+    warnDays: alertsRaw?.warnDays ?? warnDays,
+    escalationDays: alertsRaw?.escalationDays ?? escalationDays,
+    platformAlerts: Array.isArray(alertsRaw?.platformAlerts) ? alertsRaw.platformAlerts : [],
+    analysisAlerts: Array.isArray(alertsRaw?.analysisAlerts) ? alertsRaw.analysisAlerts : [],
+    stageStagnantList: Array.isArray(alertsRaw?.stageStagnantList) ? alertsRaw.stageStagnantList : [],
+    unfollowedList: Array.isArray(alertsRaw?.unfollowedList) ? alertsRaw.unfollowedList : [],
+    brandDistribution: alertsRaw?.brandDistribution,
+    summary: {
+      totalActive: safeNum(alertsRaw?.summary?.totalActive, 0),
+      platformCount: safeNum(alertsRaw?.summary?.platformCount, 0),
+      analysisCount: safeNum(alertsRaw?.summary?.analysisCount, 0),
+      unfollowedOver7Count: safeNum(alertsRaw?.summary?.unfollowedOver7Count, 0),
+      atRiskAmountWan: safeNum(alertsRaw?.summary?.atRiskAmountWan, 0),
+    },
+  };
 
   // 实时提取所有可见项目涉及的原厂品牌并按总金额排序
   const brandColumns = useMemo(() => {
     const totals = new Map<string, number>();
-    visibleProjects.forEach((p) => {
+    effectiveProjects.forEach((p) => {
       const canonical = normalizeVendorName(p.brand) || p.brand || '其他品牌';
-      totals.set(canonical, (totals.get(canonical) || 0) + (p.expectedAmount || 0));
+      totals.set(canonical, (totals.get(canonical) || 0) + safeNum(p.expectedAmount, 0));
     });
     return Array.from(totals.entries())
       .sort((a, b) => b[1] - a[1])
       .map(([name]) => name);
-  }, [visibleProjects]);
+  }, [effectiveProjects]);
 
   const matrixRows = useMemo(() => {
     const defs: {
@@ -653,20 +796,20 @@ export const ProductDistributionWarnPage: React.FC = () => {
     return defs.map((def) => {
       const cells: Record<string, BrandCellStat> = {};
       brandColumns.forEach((b) => {
-        const matched = visibleProjects.filter((p) => {
+        const matched = effectiveProjects.filter((p) => {
           const canonical = normalizeVendorName(p.brand) || p.brand || '其他品牌';
           return canonical === b && def.match(p);
         });
         cells[b] = {
           count: matched.length,
           amountWan: Number(
-            (matched.reduce((s, p) => s + (p.expectedAmount || 0), 0) / 10000).toFixed(1)
+            (matched.reduce((s, p) => s + safeNum(p.expectedAmount, 0), 0) / 10000).toFixed(1)
           ),
         };
       });
       return { ...def, cells };
     });
-  }, [visibleProjects, brandColumns]);
+  }, [effectiveProjects, brandColumns]);
 
   const brandDistOption: EChartsOption = useMemo(() => {
     const getSeries = (rowKey: 'active' | 'following' | 'signed' | 'lost') => {
@@ -729,12 +872,12 @@ export const ProductDistributionWarnPage: React.FC = () => {
     () =>
       Number(
         (
-          visibleProjects
+          effectiveProjects
             .filter((p) => p.projectStatus === '跟单中')
-            .reduce((s, p) => s + (p.expectedAmount || 0), 0) / 10000
+            .reduce((s, p) => s + safeNum(p.expectedAmount, 0), 0) / 10000
         ).toFixed(1)
       ),
-    [visibleProjects]
+    [effectiveProjects]
   );
 
   const renderBrandCell = (cell: BrandCellStat | undefined, isLoss = false) => {

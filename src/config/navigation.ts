@@ -104,6 +104,7 @@ export const APP_MODULES: AppModuleConfig[] = [
           { key: 'wf-todo', label: '我的待办', path: '/workflow-center/my-unfinished-workitem', icon: 'Inbox', badgeKey: 'todoCount' },
           { key: 'wf-unread', label: '我的待阅', path: '/workflow-center/my-unread-workitem', icon: 'Mail', badgeKey: 'unreadCount' },
           { key: 'wf-finished', label: '我的已办', path: '/workflow-center/my-finished-workitem', icon: 'CheckCircle2' },
+          { key: 'wf-read', label: '我的已阅', path: '/workflow-center/my-read-workitem', icon: 'MailCheck' },
           { key: 'wf-mine', label: '我的流程', path: '/workflow-center/my-workflow', icon: 'GitBranch' },
           { key: 'wf-start', label: '发起流程', path: '/workflow-center/start-workflow', icon: 'Send' },
         ],
@@ -116,6 +117,7 @@ export const APP_MODULES: AppModuleConfig[] = [
         children: [
           { key: 'wf-delegation', label: '流程委托', path: '/workflow-center/delegation-workflow', icon: 'UserCheck' },
           { key: 'wf-instance', label: '流程实例查询', path: '/workflow-center/query-instance', icon: 'FileSearch' },
+          { key: 'wf-task-query', label: '任务查询', path: '/workflow-center/query-participant-workItem', icon: 'ListChecks' },
         ],
       },
     ],
@@ -137,6 +139,7 @@ export const APP_MODULES: AppModuleConfig[] = [
         children: [
           { key: 'CustomerOperationManage', label: '客户运营与 360°', path: '/application/basics/CustomerOperationManage', icon: 'UsersRound', featureKey: 'basics.customerOp' },
           { key: 'clientArchive', label: '客户档案', path: '/application/basics/clientArchive', icon: 'Building2', featureKey: 'basics.customer' },
+          { key: 'channelManage', label: '渠道档案', path: '/application/basics/channelManage', icon: 'HeartHandshake', featureKey: 'basics.channel' },
           { key: 'lx_client_property', label: '客户资产台账', path: '/application/basics/application-list/lx_client_property', icon: 'HardDrive', featureKey: 'basics.asset' },
         ],
       },

@@ -66,6 +66,48 @@ func TestBrandAliases(t *testing.T) {
 	}
 }
 
+func TestAnalyticsExtrasSummary(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, china)
+	recent := now.AddDate(0, 0, -3)
+	overdue := now.AddDate(0, 0, -25)
+	rows := []partner{
+		{
+			Record:       Record{ID: "chn-001", OwnerID: "user:wanghy"},
+			Code:         "QD-001",
+			Name:         "深圳南岭数通有限公司",
+			Level:        "金牌总代",
+			Region:       "华南大区",
+			CreditLimit:  "3000000",
+			AnnualOutput: "12560000",
+			LastVisitAt:  &recent,
+			Brands:       []string{"华为", "H3C"},
+			Status:       "合作中",
+		},
+		{
+			Record:       Record{ID: "chn-002", OwnerID: "user:fangm"},
+			Code:         "QD-002",
+			Name:         "杭州云堤信息技术有限公司",
+			Level:        "核心银牌",
+			Region:       "华东大区",
+			CreditLimit:  "1500000",
+			AnnualOutput: "5320000",
+			LastVisitAt:  &overdue,
+			Brands:       []string{"深信服"},
+			Status:       "预警跟进",
+		},
+	}
+	sum, trend, partnerRows := buildAnalyticsExtras(rows, "ALL", now)
+	if sum.PartnerCount != 2 || sum.ActivePartnerCount != 1 || sum.OverdueCount != 1 {
+		t.Fatalf("unexpected counts: %+v", sum)
+	}
+	if sum.TotalActual != 1788 || sum.TotalTarget <= 0 || sum.AttainmentRate <= 0 {
+		t.Fatalf("unexpected yuan->wan totals: %+v", sum)
+	}
+	if len(trend) != 6 || len(partnerRows) != 2 || partnerRows[0].Tier != "金牌总代" || partnerRows[0].CreditLevel != "AAA" {
+		t.Fatalf("unexpected trend/partnerRows: %+v %+v", trend, partnerRows)
+	}
+}
+
 type denied struct{ shared.PermissionEnforcer }
 
 func (denied) HasAction(_ context.Context, _ *shared.AuthUser, resource, action string) bool {

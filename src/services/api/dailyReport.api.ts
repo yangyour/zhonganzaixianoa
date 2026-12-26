@@ -12,12 +12,30 @@ export interface MonthlyMatrixSummary {
   reviewRate: number;
 }
 
+export interface RemoteMatrixMember {
+  id: string;
+  name: string;
+  title?: string;
+  dept: string;
+}
+
+export interface RemoteMatrixGroup {
+  deptId: string;
+  deptName: string;
+  parentId?: string;
+  members: RemoteMatrixMember[];
+  totalCount: number;
+  reviewedCount: number;
+  unreviewedCount: number;
+}
+
 export interface MonthlyMatrixPayload {
   month: string;
   dept: string;
   owner: string;
   reports: DailyReportRow[];
   summary: MonthlyMatrixSummary;
+  groups?: RemoteMatrixGroup[];
 }
 
 export interface CreateDailyReportInput {
@@ -164,6 +182,7 @@ export async function getMonthlyMatrix(
         owner: res.data?.owner || owner,
         reports: remoteReports,
         summary: res.data?.summary || summarizeReports(remoteReports),
+        groups: Array.isArray(res.data?.groups) ? res.data.groups : undefined,
       },
       source: 'remote',
     };

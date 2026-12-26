@@ -9,6 +9,7 @@ import {
   Settings,
   X,
 } from 'lucide-react';
+import { BRAND_CONFIG } from '@/config/brand';
 import {
   isNavGroup,
   type AppModuleConfig,
@@ -32,6 +33,42 @@ function countLeaves(nodes: SidebarNode[]): number {
   return nodes.reduce((sum, node) => sum + (isNavGroup(node) ? node.children.length : 1), 0);
 }
 
+function isNavPathActive(currentPath: string, itemPath: string): boolean {
+  const normalize = (p: string) => p.replace(/\/+$/, '');
+  const current = normalize(currentPath);
+  const target = normalize(itemPath);
+  return current === target || current.toLowerCase() === target.toLowerCase();
+}
+
+function findActiveLeaf(nodes: SidebarNode[], pathname: string): NavLeafItem | null {
+  for (const node of nodes) {
+    if (isNavGroup(node)) {
+      const hit = node.children.find((c) => isNavPathActive(pathname, c.path));
+      if (hit) return hit;
+    } else if (isNavPathActive(pathname, node.path)) {
+      return node;
+    }
+  }
+  return null;
+}
+
+function buildInitialCollapsedGroups(
+  sidebar: SidebarNode[],
+  pathname: string
+): Record<string, boolean> {
+  const map: Record<string, boolean> = {};
+  for (const node of sidebar) {
+    if (!isNavGroup(node)) continue;
+    const hasActive = node.children.some((c) => isNavPathActive(pathname, c.path));
+    if (hasActive) {
+      map[node.key] = false;
+    } else if (node.defaultCollapsed) {
+      map[node.key] = true;
+    }
+  }
+  return map;
+}
+
 /**
  * 商业化企业 OA 左侧二/三级菜单栏（搭配顶部一级菜单横排使用）：
  * - 冷铂浅灰底色 (#F3F6FA) + 结构化冷灰边框 (#E2E8F0)
@@ -49,7 +86,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() =>
+    buildInitialCollapsedGroups(activeModule.sidebar, location.pathname)
+  );
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterText, setFilterText] = useState('');
   const filterInputRef = useRef<HTMLInputElement | null>(null);
@@ -65,7 +104,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
       const next = { ...prev };
       for (const node of activeModule.sidebar) {
         if (!isNavGroup(node)) continue;
-        const hasActive = node.children.some((c) => c.path === location.pathname);
+        const hasActive = node.children.some((c) => isNavPathActive(location.pathname, c.path));
         if (hasActive) {
           next[node.key] = false;
         } else if (node.defaultCollapsed && next[node.key] === undefined) {
@@ -75,6 +114,18 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
       return next;
     });
   }, [activeModule, location.pathname]);
+
+  // 兜底同步浏览器标题，兼容大小写/尾斜杠等路由别名（如 query-participant-workItem）
+  const activeLeaf = useMemo(
+    () => findActiveLeaf(activeModule.sidebar, location.pathname),
+    [activeModule.sidebar, location.pathname]
+  );
+
+  useEffect(() => {
+    if (activeLeaf) {
+      document.title = `${activeLeaf.label} · ${BRAND_CONFIG.shortName}`;
+    }
+  }, [activeLeaf]);
 
   useEffect(() => {
     if (!filterOpen) return;
@@ -116,7 +167,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   };
 
   const renderLeaf = (leaf: NavLeafItem, groupLabel?: string) => {
-    const active = location.pathname === leaf.path;
+    const active = isNavPathActive(location.pathname, leaf.path);
     const LeafIcon = getNavIcon(leaf.icon);
     const badgeVal = getBadgeValue(leaf);
     const isTodo = leaf.badgeKey === 'todoCount';
@@ -133,6 +184,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           <Link
             to={leaf.path}
             aria-label={leaf.label}
+            aria-current={active ? 'page' : undefined}
             className={`group relative flex h-9 w-9 items-center justify-center rounded-[8px] transition-all duration-150 ${
               active
                 ? 'bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)] ring-1 ring-[#C7D8FE]'
@@ -167,6 +219,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
       <Link
         key={leaf.key}
         to={leaf.path}
+        aria-current={active ? 'page' : undefined}
         className={`group relative flex h-[34px] items-center justify-between gap-2 rounded-[8px] pl-2.5 pr-2 text-[12.5px] transition-colors duration-150 ${
           active
             ? 'font-semibold text-[#1D46B8]'
@@ -346,7 +399,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           filteredSidebar.map((node, idx) => {
             if (isNavGroup(node)) {
               const isClosed = !query && Boolean(collapsedGroups[node.key]);
-              const hasActiveChild = node.children.some((c) => c.path === location.pathname);
+              const hasActiveChild = node.children.some((c) => isNavPathActive(location.pathname, c.path));
 
               if (collapsed) {
                 return (

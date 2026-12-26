@@ -338,6 +338,25 @@ func (s service) postApproval(c *gin.Context) {
 	reply(c, a, err)
 }
 
+func mapPriceStatusFilter(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case "", "全部", "all":
+		return ""
+	case "draft", "审批草稿":
+		return "draft"
+	case "pending", "审批中":
+		return "pending"
+	case "approved", "审批完成", "已通过":
+		return "approved"
+	case "rejected", "已驳回":
+		return "rejected"
+	case "cancelled", "已作废":
+		return "cancelled"
+	default:
+		return strings.TrimSpace(raw)
+	}
+}
+
 func (s service) listApprovals(c *gin.Context) {
 	page, _ := strconv.Atoi(c.Query("page"))
 	size, _ := strconv.Atoi(c.Query("pageSize"))
@@ -348,9 +367,20 @@ func (s service) listApprovals(c *gin.Context) {
 		size = 20
 	}
 	u, ctx := shared.CurrentUser(c), c.Request.Context()
-	q := s.visibleApprovals(s.deps.DB.WithContext(ctx), u)
+	db := s.deps.DB.WithContext(ctx)
+	q := s.visibleApprovals(db, u)
 	if id := c.DefaultQuery("projectId", c.Query("linkedProjectId")); id != "" {
 		q = q.Where("a.project_id=?", id)
+	}
+	if status := mapPriceStatusFilter(c.Query("status")); status != "" {
+		q = q.Where("("+effectiveStatus+")=?", status)
+	}
+	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
+		like := "%" + kw + "%"
+		q = q.Where("(a.approval_no ILIKE ? OR a.project_name ILIKE ? OR a.customer_name ILIKE ? OR COALESCE(sp.owner_name, a.owner_id) ILIKE ?)", like, like, like, like)
+	}
+	if c.Query("belowRedlineOnly") == "true" {
+		q = q.Where("a.below_redline = true")
 	}
 	var total int64
 	if err := q.Session(&gorm.Session{}).Select("a.id").Count(&total).Error; err != nil {
@@ -362,12 +392,160 @@ func (s service) listApprovals(c *gin.Context) {
 		reply(c, nil, err)
 		return
 	}
-	if !s.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount") {
+	unmask := s.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount")
+	if err := s.hydrateApprovals(db, u, rows, unmask, false); err != nil {
+		reply(c, nil, err)
+		return
+	}
+	if !unmask {
 		for i := range rows {
 			rows[i].mask()
 		}
 	}
 	response.OKPage(c, rows, page, size, total)
+}
+
+func (s service) getApproval(c *gin.Context) {
+	u, ctx := shared.CurrentUser(c), c.Request.Context()
+	unmask := s.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount")
+	a, err := s.getByID(s.deps.DB.WithContext(ctx), u, c.Param("id"), unmask)
+	reply(c, a, err)
+}
+
+func (s service) calculatePreview(c *gin.Context) {
+	var in struct {
+		TaxMode                                 string
+		ExpenseEstimate, EstimatedExpenseAmount json.Number
+		RedlineRate, CompanyMarginRedline       json.Number
+		Items                                   []struct {
+			PriceItem
+			Brand, Model         string
+			Qty                  int
+			UnitPrice, CostPrice json.Number
+		}
+		Payments, PurchaseLines []Payment
+	}
+	if c.ShouldBindJSON(&in) != nil || len(in.Items) == 0 {
+		response.BadRequest(c, "请检查报价明细")
+		return
+	}
+	expense := in.ExpenseEstimate
+	if expense == "" {
+		expense = in.EstimatedExpenseAmount
+	}
+	if expense == "" {
+		expense = "0"
+	}
+	redline := in.RedlineRate
+	if redline == "" {
+		redline = in.CompanyMarginRedline
+	}
+	redline = normalizeRate(redline, "0.1800")
+
+	items := make([]PriceItem, len(in.Items))
+	for i, row := range in.Items {
+		item := row.PriceItem
+		if row.Qty != 0 && item.Quantity == 0 {
+			item.Quantity = row.Qty
+		}
+		if item.VendorBrand == "" {
+			item.VendorBrand = row.Brand
+		}
+		if item.ProductModel == "" {
+			item.ProductModel = row.Model
+		}
+		if item.SalesUnitPrice == "" && row.UnitPrice != "" {
+			item.SalesUnitPrice = row.UnitPrice
+		}
+		if item.PurchaseUnitPrice == "" && row.CostPrice != "" {
+			item.PurchaseUnitPrice = row.CostPrice
+		}
+		if item.TaxRate != "" {
+			item.TaxRate = normalizeRate(item.TaxRate, "0.1300")
+		}
+		items[i] = item
+	}
+	incl, err := CalculatePriceFinancials(items, expense, redline)
+	if err != nil {
+		reply(c, nil, err)
+		return
+	}
+	excl, err := CalculateTaxExcludedFinancials(items, expense, redline)
+	if err != nil {
+		reply(c, nil, err)
+		return
+	}
+	payments := in.Payments
+	if len(payments) == 0 && len(in.PurchaseLines) > 0 {
+		payments = in.PurchaseLines
+		for i := range payments {
+			payments[i].PurchaseDiscountRate = normalizeRate(payments[i].PurchaseDiscountRate, "0")
+		}
+	}
+	salesDisc, purchaseDisc := computeAggregateDiscounts(items, payments)
+	taxMode := "incl"
+	if in.TaxMode == "excl" {
+		taxMode = "excl"
+	}
+	response.OK(c, gin.H{
+		"taxMode":              taxMode,
+		"incl":                 incl,
+		"excl":                 excl,
+		"salesDiscountRate":    salesDisc,
+		"purchaseDiscountRate": purchaseDisc,
+	})
+}
+
+func (s service) actApproval(c *gin.Context) {
+	var in struct {
+		Action  string `json:"action"`
+		Comment string `json:"comment"`
+	}
+	if c.ShouldBindJSON(&in) != nil {
+		response.BadRequest(c, "请检查审批操作参数")
+		return
+	}
+	nextStatus := ""
+	switch strings.TrimSpace(in.Action) {
+	case "approve":
+		nextStatus = "approved"
+	case "reject":
+		nextStatus = "rejected"
+	case "cancel":
+		nextStatus = "cancelled"
+	default:
+		response.BadRequest(c, "不支持的操作类型")
+		return
+	}
+	u, ctx := shared.CurrentUser(c), c.Request.Context()
+	id := c.Param("id")
+	var out Approval
+	err := s.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.visibleApprovals(tx, u).Where("a.id=?", id).Take(&out).Error; err != nil {
+			return err
+		}
+		if out.WorkflowID != "" && out.Status == "pending" {
+			return invalid("请通过审批流程待办处理该价格单")
+		}
+		if !u.IsAdmin && (nextStatus != "cancelled" || !sameUserAlias(u, out.OwnerID)) {
+			return denied
+		}
+		if err := tx.Table("sal_price_approvals").Where("id=?", out.ID).Update("status", nextStatus).Error; err != nil {
+			return err
+		}
+		if nextStatus == "approved" {
+			if err := tx.Table("sal_projects").Where("id=?", out.ProjectID).
+				Updates(map[string]any{"price_approved": true, "updated_at": time.Now()}).Error; err != nil {
+				return err
+			}
+		}
+		out.Status = nextStatus
+		return logChange(tx, out.ProjectID, u.ID, "price_"+in.Action, strings.TrimSpace(in.Comment))
+	})
+	if err == nil && !s.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount") {
+		out.mask()
+	}
+	reply(c, out, err)
 }
 
 func (s service) latestApproval(c *gin.Context) {

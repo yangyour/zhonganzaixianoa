@@ -139,7 +139,7 @@ export interface OrgUserHandoverResult {
   completedAt: string;
 }
 
-export type OrgRoleGroup = '企业核心角色' | '系统角色';
+export type OrgRoleGroup = '企业核心角色' | '系统角色' | (string & {});
 
 export interface OrgRoleItem {
   id: string;
@@ -888,6 +888,77 @@ export async function moveOrgDeptOrder(
 // 2. 成员 CRUD、启停、调岗改上级、重置密码与工作交接 API
 // ============================================================================
 
+function normalizeDataScope(scope: unknown): DataScopeMode {
+  if (
+    scope === 'ALL' ||
+    scope === 'DEPT_AND_SUB' ||
+    scope === 'BUSINESS_RELATED' ||
+    scope === 'SELF_ONLY'
+  ) {
+    return scope;
+  }
+  return 'SELF_ONLY';
+}
+
+function normalizeOrgUser(raw: Partial<OrgUserItem> & Record<string, unknown>): OrgUserItem {
+  const roleIds = Array.isArray(raw.roleIds) ? raw.roleIds.map(String) : [];
+  const rawRoleNames = Array.isArray(raw.roleNames)
+    ? raw.roleNames.map(String).filter(Boolean)
+    : [];
+  const primaryRole =
+    rawRoleNames[0] ||
+    (typeof raw.primaryRole === 'string' ? raw.primaryRole.trim() : '') ||
+    (typeof raw.roleName === 'string' ? raw.roleName.trim() : '');
+  const roleNames = rawRoleNames.length > 0 ? rawRoleNames : primaryRole ? [primaryRole] : [];
+  const rawStatus = raw.status;
+  const status: OrgUserStatus =
+    rawStatus === 'disabled' || rawStatus === 'resigned' ? rawStatus : 'active';
+  const rawManagerId = raw.managerId ? String(raw.managerId).trim() : '';
+
+  return {
+    id: String(raw.id || ''),
+    name: String(raw.name || ''),
+    username: String(raw.username || ''),
+    phone: String(raw.phone || ''),
+    email: String(raw.email || ''),
+    deptId: String(raw.deptId || ''),
+    deptName: String(raw.deptName || ''),
+    title: typeof raw.title === 'string' ? raw.title.trim() : '',
+    roleIds,
+    roleNames,
+    primaryRole,
+    managerId: rawManagerId || null,
+    managerName: typeof raw.managerName === 'string' ? raw.managerName.trim() : '',
+    dataScope: normalizeDataScope(raw.dataScope),
+    status,
+    joinDate: typeof raw.joinDate === 'string' ? raw.joinDate : undefined,
+    resignDate: typeof raw.resignDate === 'string' ? raw.resignDate : undefined,
+  };
+}
+
+function normalizeOrgRole(raw: Partial<OrgRoleItem> & Record<string, unknown>): OrgRoleItem {
+  const dataScope = normalizeDataScope(raw.dataScope);
+  const memberIds = Array.isArray(raw.memberIds) ? raw.memberIds.map(String) : [];
+  const rawGroup =
+    (typeof raw.group === 'string' && raw.group.trim()) ||
+    (typeof raw.groupName === 'string' && raw.groupName.trim()) ||
+    '企业核心角色';
+
+  return {
+    id: String(raw.id || ''),
+    code: String(raw.code || raw.id || ''),
+    name: String(raw.name || ''),
+    group: rawGroup,
+    dataScope,
+    scopeLabel:
+      (typeof raw.scopeLabel === 'string' && raw.scopeLabel.trim()) ||
+      DATA_SCOPE_META[dataScope].label,
+    memberIds,
+    memberCount: typeof raw.memberCount === 'number' ? raw.memberCount : memberIds.length,
+    builtIn: Boolean(raw.builtIn),
+  };
+}
+
 export async function listOrgUsers(query: OrgUserQuery = {}): Promise<OrgUserListResult> {
   if (API_MODE === 'remote') {
     const params = new URLSearchParams();
@@ -904,19 +975,25 @@ export async function listOrgUsers(query: OrgUserQuery = {}): Promise<OrgUserLis
       { method: 'GET' }
     );
     const data = res.data;
-    if (Array.isArray(data)) {
-      const activeCount = data.filter((u) => u.status === 'active').length;
-      const disabledCount = data.filter((u) => u.status === 'disabled').length;
-      const resignedCount = data.filter((u) => u.status === 'resigned').length;
-      return {
-        items: data,
-        total: res.meta?.total ?? data.length,
-        activeCount,
-        disabledCount,
-        resignedCount,
-      };
-    }
-    return data;
+    const rawList = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+    const normalized = rawList.map((item) =>
+      normalizeOrgUser(item as Partial<OrgUserItem> & Record<string, unknown>)
+    );
+    const nameById = new Map(normalized.map((u) => [u.id, u.name]));
+    const items = normalized.map((u) => ({
+      ...u,
+      managerName: u.managerName || (u.managerId ? nameById.get(u.managerId) || '' : ''),
+    }));
+    const activeCount = items.filter((u) => u.status === 'active').length;
+    const disabledCount = items.filter((u) => u.status === 'disabled').length;
+    const resignedCount = items.filter((u) => u.status === 'resigned').length;
+    return {
+      items,
+      total: Array.isArray(data) ? (res.meta?.total ?? items.length) : (data?.total ?? items.length),
+      activeCount: !Array.isArray(data) && typeof data?.activeCount === 'number' ? data.activeCount : activeCount,
+      disabledCount: !Array.isArray(data) && typeof data?.disabledCount === 'number' ? data.disabledCount : disabledCount,
+      resignedCount: !Array.isArray(data) && typeof data?.resignedCount === 'number' ? data.resignedCount : resignedCount,
+    };
   }
 
   const state = syncRoleDerivedFields(loadMockState());
@@ -981,7 +1058,7 @@ export async function createOrgUser(payload: CreateOrgUserPayload): Promise<OrgU
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    return res.data;
+    return normalizeOrgUser(res.data as Partial<OrgUserItem> & Record<string, unknown>);
   }
 
   const state = loadMockState();
@@ -1035,7 +1112,7 @@ export async function updateOrgUser(
       method: 'PUT',
       body: JSON.stringify({ id, ...payload }),
     });
-    return res.data;
+    return normalizeOrgUser(res.data as Partial<OrgUserItem> & Record<string, unknown>);
   }
 
   const state = loadMockState();
@@ -1112,11 +1189,24 @@ export async function handoverOrgUser(
   payload: OrgUserHandoverPayload
 ): Promise<OrgUserHandoverResult> {
   if (API_MODE === 'remote') {
-    const res = await request<OrgUserHandoverResult>(ORG_API_ENDPOINTS.handover(id), {
+    const res = await request<Partial<OrgUserHandoverResult>>(ORG_API_ENDPOINTS.handover(id), {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    return res.data;
+    const d = res.data || {};
+    return {
+      sourceUserId: d.sourceUserId || id,
+      targetUserId: d.targetUserId || payload.targetUserId,
+      transferredCounts: d.transferredCounts || {
+        customers: 0,
+        opportunities: 0,
+        contracts: 0,
+        workOrders: 0,
+        pendingWorkflows: 0,
+      },
+      totalTransferred: typeof d.totalTransferred === 'number' ? d.totalTransferred : 0,
+      completedAt: d.completedAt || new Date().toISOString(),
+    };
   }
 
   const state = loadMockState();
@@ -1176,12 +1266,9 @@ export async function handoverOrgUser(
 export async function listOrgRoles(): Promise<OrgRoleItem[]> {
   if (API_MODE === 'remote') {
     const res = await request<OrgRoleItem[]>(ORG_API_ENDPOINTS.roles, { method: 'GET' });
-    return (res.data || []).map((r) => ({
-      ...r,
-      scopeLabel: r.scopeLabel || DATA_SCOPE_META[r.dataScope]?.label || '仅本人',
-      memberIds: r.memberIds || [],
-      memberCount: r.memberCount ?? r.memberIds?.length ?? 0,
-    }));
+    return (res.data || []).map((r) =>
+      normalizeOrgRole(r as Partial<OrgRoleItem> & Record<string, unknown>)
+    );
   }
 
   const state = syncRoleDerivedFields(loadMockState());
@@ -1193,9 +1280,12 @@ export async function createOrgRole(payload: UpsertOrgRolePayload): Promise<OrgR
   if (API_MODE === 'remote') {
     const res = await request<OrgRoleItem>(ORG_API_ENDPOINTS.roles, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        groupName: payload.group,
+      }),
     });
-    return res.data;
+    return normalizeOrgRole(res.data as Partial<OrgRoleItem> & Record<string, unknown>);
   }
 
   const state = loadMockState();
@@ -1225,9 +1315,13 @@ export async function updateOrgRole(
   if (API_MODE === 'remote') {
     const res = await request<OrgRoleItem>(ORG_API_ENDPOINTS.roleById(id), {
       method: 'PUT',
-      body: JSON.stringify({ id, ...payload }),
+      body: JSON.stringify({
+        id,
+        ...payload,
+        ...(payload.group ? { groupName: payload.group } : {}),
+      }),
     });
-    return res.data;
+    return normalizeOrgRole(res.data as Partial<OrgRoleItem> & Record<string, unknown>);
   }
 
   const state = loadMockState();
@@ -1259,7 +1353,7 @@ export async function assignOrgRoleMembers(
       method: 'PUT',
       body: JSON.stringify({ memberIds }),
     });
-    return res.data;
+    return normalizeOrgRole(res.data as Partial<OrgRoleItem> & Record<string, unknown>);
   }
 
   const state = loadMockState();

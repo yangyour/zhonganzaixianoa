@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, Clock, Flame, GitPullRequestArrow, RotateCcw, Sparkles } from 'lucide-react';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
+import { BRAND_CONFIG } from '@/config/brand';
 import { getLeafChipStyle } from '@/config/navIcons';
 import { API_MODE } from '@/services/http';
 import { sanitizeOfficialTemplates, workflowApi } from '@/services/api/workflow.api';
@@ -91,6 +92,18 @@ export const StartWorkflowPage: React.FC = () => {
   const [query, setQuery] = useState('');
   const [activeCat, setActiveCat] = useState('全部');
   const [remoteTemplates, setRemoteTemplates] = useState<WorkflowTemplate[] | null>(null);
+
+  useEffect(() => {
+    const title = `发起流程 · ${BRAND_CONFIG.shortName}`;
+    document.title = title;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) document.title = title;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
@@ -193,7 +206,7 @@ export const StartWorkflowPage: React.FC = () => {
             value={query}
             onChange={setQuery}
             placeholder="搜索流程名称或拼音（如 xsht、fybx）"
-            widthClass="w-64"
+            widthClass="w-72 sm:w-80"
           />
         </div>
       </FilterToolbar>
@@ -216,7 +229,7 @@ export const StartWorkflowPage: React.FC = () => {
             <div className="flex flex-wrap gap-2">
               {frequentTemplates.map((tpl) => (
                 <button
-                  key={tpl.id}
+                  key={tpl.id || tpl.code}
                   type="button"
                   onClick={() => openStartWorkflow(tpl)}
                   className="group inline-flex items-center gap-1.5 rounded-full border border-[#DCE3EE] bg-[#F8FAFC] px-3.5 py-1.5 text-xs font-medium text-slate-800 transition hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
@@ -259,7 +272,7 @@ export const StartWorkflowPage: React.FC = () => {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {list.map((tpl) => (
                   <button
-                    key={tpl.id}
+                    key={tpl.id || tpl.code}
                     type="button"
                     onClick={() => openStartWorkflow(tpl)}
                     className="group flex flex-col justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white p-4 text-left shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:border-[#9BB8FD] hover:shadow-[0_4px_14px_rgba(35,86,216,0.08)]"
@@ -292,7 +305,7 @@ export const StartWorkflowPage: React.FC = () => {
                     <div className="flex items-center justify-between border-t border-[#F1F5F9] pt-2.5 text-[11px] text-slate-400">
                       <span className="inline-flex items-center gap-1 tabular-nums">
                         <Clock className="h-3 w-3 text-slate-400" />
-                        平均 {tpl.avgDays}
+                        平均 {tpl.avgDays || '1.0天'}
                       </span>
                       <span className="font-medium text-slate-400 transition group-hover:text-[#2356D8]">
                         发起

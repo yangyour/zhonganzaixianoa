@@ -44,7 +44,7 @@ ALTER TABLE sys_users
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='sys_users'::regclass AND conname='sys_users_org_status') THEN
-        ALTER TABLE sys_users ADD CONSTRAINT sys_users_org_status CHECK (status IN ('active','resigned'));
+        ALTER TABLE sys_users ADD CONSTRAINT sys_users_org_status CHECK (status IN ('active','disabled','resigned'));
     END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS sys_users_dept_idx ON sys_users(dept_id, status);
@@ -59,8 +59,12 @@ CREATE TABLE IF NOT EXISTS sys_roles (
 CREATE TABLE IF NOT EXISTS sys_dictionaries (
     id text PRIMARY KEY, category text NOT NULL DEFAULT '', code text NOT NULL UNIQUE,
     name text NOT NULL, dict_type text NOT NULL DEFAULT '简单键值', description text NOT NULL DEFAULT '',
-    sort_order int NOT NULL DEFAULT 0, status text NOT NULL DEFAULT '有效'
+    sort_order int NOT NULL DEFAULT 0, status text NOT NULL DEFAULT '有效',
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE sys_dictionaries
+    ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now(),
+    ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 CREATE TABLE IF NOT EXISTS sys_dictionary_items (
     id text PRIMARY KEY, dictionary_code text NOT NULL REFERENCES sys_dictionaries(code),
     code text NOT NULL, name text NOT NULL, sort_order int NOT NULL DEFAULT 0,
@@ -78,8 +82,13 @@ CREATE TABLE IF NOT EXISTS sys_oauth_clients (
 );
 CREATE TABLE IF NOT EXISTS sys_sub_admins (
     id text PRIMARY KEY, user_id text NOT NULL UNIQUE REFERENCES sys_users(id),
-    modules jsonb NOT NULL DEFAULT '[]', org_scope text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'active'
+    is_system boolean NOT NULL DEFAULT false,
+    modules jsonb NOT NULL DEFAULT '[]', org_scope text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'active',
+    created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE sys_sub_admins
+    ADD COLUMN IF NOT EXISTS is_system boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 CREATE TABLE IF NOT EXISTS sys_audit_logs (
     id text PRIMARY KEY, seq_no bigserial NOT NULL UNIQUE, user_id text NOT NULL,
     user_name text NOT NULL, module text NOT NULL, action text NOT NULL, target_id text NOT NULL,

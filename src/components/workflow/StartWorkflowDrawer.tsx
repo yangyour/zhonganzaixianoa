@@ -3,9 +3,10 @@ import { Select } from 'antd';
 import { AlertTriangle, Calculator, CheckCircle2, FileText, Loader2, Plus, Trash2 } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { STANDARD_PRODUCT_CATALOG } from '@/mock/hubSeedData';
-import { generateIdempotencyKey, workflowApi } from '@/services/api/workflow.api';
+import { API_MODE } from '@/services/http';
+import { generateIdempotencyKey, notifyWorkflowMutated, workflowApi } from '@/services/api/workflow.api';
 import { useOAStore } from '@/store/OAStoreContext';
-import type { EquipmentLineItem } from '@/types/oa';
+import type { EquipmentLineItem, WorkflowTemplate } from '@/types/oa';
 
 const PRICING_TEMPLATE_CODES = new Set([
   'wf_price_approval',
@@ -13,6 +14,80 @@ const PRICING_TEMPLATE_CODES = new Set([
   'wf_purchase_contract',
   'wf_sales_loan',
 ]);
+
+const CUSTOMER_BIZ_CATEGORIES = new Set([
+  '客户档案',
+  '销售管理',
+  '商务管理',
+  '经营管理',
+  '交付服务',
+]);
+
+const CUSTOMER_BIZ_EXTRA_CODES = new Set(['wf_followup']);
+
+const AMOUNT_CATEGORIES = new Set(['销售管理', '商务管理', '经营管理']);
+
+const AMOUNT_EXTRA_CODES = new Set(['wf_expense', 'wf_delivery', 'wf_test', 'wf_hr_promote']);
+
+function isCustomerBizTemplate(tpl: WorkflowTemplate | null): boolean {
+  if (!tpl) return false;
+  return CUSTOMER_BIZ_CATEGORIES.has(tpl.category) || CUSTOMER_BIZ_EXTRA_CODES.has(tpl.code);
+}
+
+function needsAmountField(tpl: WorkflowTemplate | null): boolean {
+  if (!tpl || PRICING_TEMPLATE_CODES.has(tpl.code)) return false;
+  return AMOUNT_CATEGORIES.has(tpl.category) || AMOUNT_EXTRA_CODES.has(tpl.code);
+}
+
+function getRemarkPlaceholder(tpl: WorkflowTemplate): string {
+  switch (tpl.code) {
+    case 'wf_info_release':
+      return '填写发布内容要点、面向范围或补充说明';
+    case 'wf_expense':
+      return '填写费用明细、出差或招待事由及票据说明';
+    case 'wf_training':
+      return '填写培训主题、讲师安排、参训对象及课时计划';
+    case 'wf_work_report':
+    case 'wf_weekly':
+      return '填写本期工作进展、关键成果与下阶段计划';
+    case 'wf_task':
+      return '填写任务目标、协同部门与期望完成时间';
+    case 'wf_followup':
+      return '填写客户沟通要点、推进事项及后续计划';
+    case 'wf_kpi':
+      return '填写考核周期、核心指标项及评分说明';
+    case 'wf_hr_onboard':
+    case 'wf_hr_promote':
+      return '填写人员信息、评估结论及生效说明';
+    case 'wf_price_approval':
+      return '补充特价理由、折扣依据或原厂批复说明';
+    case 'wf_sales_contract':
+    case 'wf_purchase_contract':
+      return '补充合同条款、账期说明或用印交付要求';
+    case 'wf_pay_apply':
+    case 'wf_receipt_flow':
+    case 'wf_receipt_check':
+    case 'wf_pay_check':
+    case 'wf_cheque':
+      return '填写收付款事由、对公账户核对或核销说明';
+    default:
+      break;
+  }
+  switch (tpl.category) {
+    case '客户档案':
+      return '填写客户变更原因、设备 SN 信息或交接说明';
+    case '交付服务':
+      return '填写实施范围、故障现象、巡检排期或验收说明';
+    case '经营管理':
+      return '填写维保周期、续费范围或客户经营计划说明';
+    case '商务管理':
+      return '补充借测周期、出入库或退换货处理说明';
+    case '销售管理':
+      return '补充项目背景、商务条件或审批要点';
+    default:
+      return '填写申请事由、使用范围或补充说明';
+  }
+}
 
 interface DraftLine {
   id: string;
@@ -69,12 +144,17 @@ export const StartWorkflowDrawer: React.FC = () => {
   const needsPricing = Boolean(
     startTemplateModal && PRICING_TEMPLATE_CODES.has(startTemplateModal.code)
   );
+  const showCustomerBiz = isCustomerBizTemplate(startTemplateModal);
+  const showAmountInput = needsAmountField(startTemplateModal);
 
   useEffect(() => {
     if (!startTemplateModal) return;
+    const customerBiz = isCustomerBizTemplate(startTemplateModal);
     setTitle(startWorkflowPreset?.title || `${user?.name || '向望俊'}-${startTemplateModal.name}`);
-    setCustomerName(startWorkflowPreset?.customerName || customers[0]?.name || '');
-    setLinkedProjectId(startWorkflowPreset?.linkedProjectId || '');
+    setCustomerName(
+      startWorkflowPreset?.customerName || (customerBiz ? customers[0]?.name || '' : '')
+    );
+    setLinkedProjectId(customerBiz ? startWorkflowPreset?.linkedProjectId || '' : '');
     setAmount(startWorkflowPreset?.amount ? String(startWorkflowPreset.amount) : '');
     setUrgency('常规');
     setRemark(startWorkflowPreset?.remark || '');
@@ -199,22 +279,24 @@ export const StartWorkflowDrawer: React.FC = () => {
     const finalAmount =
       equipmentItems && equipmentItems.length > 0
         ? pricingSummary.salesTotal
-        : amount
+        : showAmountInput && amount
         ? Number(amount)
         : undefined;
 
+    const effectiveCustomer = showCustomerBiz ? customerName || undefined : undefined;
+    const effectiveProject = showCustomerBiz ? linkedProjectId || undefined : undefined;
     const fullRemark = urgency === '常规' ? remark : `[${urgency}] ${remark}`;
 
     setSubmitting(true);
     try {
-      await workflowApi.startInstance({
+      const created = await workflowApi.startInstance({
         templateId: startTemplateModal.id,
         templateCode: startTemplateModal.code,
         templateName: startTemplateModal.name,
         title: title.trim(),
-        customerName: customerName || undefined,
+        customerName: effectiveCustomer,
         amount: finalAmount,
-        linkedProjectId: linkedProjectId || undefined,
+        linkedProjectId: effectiveProject,
         marginRate: equipmentItems ? pricingSummary.marginRate : undefined,
         items: equipmentItems,
         urgency,
@@ -222,16 +304,22 @@ export const StartWorkflowDrawer: React.FC = () => {
         idempotencyKey: generateIdempotencyKey(`start-${startTemplateModal.code}`),
       });
 
-      startNewWorkflow({
-        template: startTemplateModal,
-        title: title.trim(),
-        customerName: customerName || undefined,
-        amount: finalAmount,
-        linkedProjectId: linkedProjectId || undefined,
-        marginRate: equipmentItems ? pricingSummary.marginRate : undefined,
-        items: equipmentItems,
-        remark: fullRemark,
-      });
+      if (API_MODE === 'remote') {
+        notifyWorkflowMutated();
+        openStartWorkflow(null);
+        pushToast(`已发起「${startTemplateModal.name}」${created.docNo ? `（${created.docNo}）` : ''}`, 'success');
+      } else {
+        startNewWorkflow({
+          template: startTemplateModal,
+          title: title.trim(),
+          customerName: effectiveCustomer,
+          amount: finalAmount,
+          linkedProjectId: effectiveProject,
+          marginRate: equipmentItems ? pricingSummary.marginRate : undefined,
+          items: equipmentItems,
+          remark: fullRemark,
+        });
+      }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '流程提交失败', 'error');
     } finally {
@@ -248,7 +336,7 @@ export const StartWorkflowDrawer: React.FC = () => {
       title={startTemplateModal ? `发起 · ${startTemplateModal.name}` : ''}
       subtitle={
         startTemplateModal
-          ? `${startTemplateModal.category} · 平均耗时 ${startTemplateModal.avgDays}`
+          ? `${startTemplateModal.category} · 平均耗时 ${startTemplateModal.avgDays || '1.0天'}`
           : ''
       }
       badge={
@@ -320,62 +408,67 @@ export const StartWorkflowDrawer: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block font-medium text-slate-600">关联商机项目</label>
-                  <Select
-                    allowClear
-                    showSearch
-                    className="w-full"
-                    placeholder="搜索项目编号或名称"
-                    value={linkedProjectId || undefined}
-                    onChange={handleProjectChange}
-                    optionFilterProp="searchText"
-                    options={projectOptions}
-                    optionRender={(oriOption) => {
-                      const data = oriOption.data as (typeof projectOptions)[number];
-                      return (
-                        <div className="flex items-center justify-between gap-2 py-0.5">
-                          <span className="truncate font-medium text-slate-800">{data.label}</span>
-                          <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] tabular-nums text-slate-500">
-                            {data.stage}
-                          </span>
-                        </div>
-                      );
-                    }}
-                  />
+              {showCustomerBiz && (
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block font-medium text-slate-600">关联商机项目</label>
+                    <Select
+                      allowClear
+                      showSearch
+                      className="w-full"
+                      placeholder="搜索项目编号或名称"
+                      value={linkedProjectId || undefined}
+                      onChange={handleProjectChange}
+                      optionFilterProp="searchText"
+                      options={projectOptions}
+                      optionRender={(oriOption) => {
+                        const data = oriOption.data as (typeof projectOptions)[number];
+                        return (
+                          <div className="flex items-center justify-between gap-2 py-0.5">
+                            <span className="truncate font-medium text-slate-800">{data.label}</span>
+                            <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] tabular-nums text-slate-500">
+                              {data.stage}
+                            </span>
+                          </div>
+                        );
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block font-medium text-slate-600">关联客户</label>
+                    <Select
+                      allowClear
+                      showSearch
+                      className="w-full"
+                      placeholder="搜索客户名称"
+                      value={customerName || undefined}
+                      onChange={(v) => setCustomerName(v || '')}
+                      optionFilterProp="searchText"
+                      options={customerOptions}
+                      optionRender={(oriOption) => {
+                        const data = oriOption.data as (typeof customerOptions)[number];
+                        return (
+                          <div className="flex items-center justify-between gap-2 py-0.5">
+                            <span className="truncate font-medium text-slate-800">{data.label}</span>
+                            <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
+                              {data.tier}
+                            </span>
+                          </div>
+                        );
+                      }}
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="mb-1.5 block font-medium text-slate-600">关联客户</label>
-                  <Select
-                    allowClear
-                    showSearch
-                    className="w-full"
-                    placeholder="搜索客户名称"
-                    value={customerName || undefined}
-                    onChange={(v) => setCustomerName(v || '')}
-                    optionFilterProp="searchText"
-                    options={customerOptions}
-                    optionRender={(oriOption) => {
-                      const data = oriOption.data as (typeof customerOptions)[number];
-                      return (
-                        <div className="flex items-center justify-between gap-2 py-0.5">
-                          <span className="truncate font-medium text-slate-800">{data.label}</span>
-                          <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
-                            {data.tier}
-                          </span>
-                        </div>
-                      );
-                    }}
-                  />
-                </div>
-              </div>
+              )}
 
-              {!needsPricing && (
+              {showAmountInput && (
                 <div>
-                  <label className="mb-1.5 block font-medium text-slate-600">涉及金额（元）</label>
+                  <label className="mb-1.5 block font-medium text-slate-600">
+                    {startTemplateModal.code === 'wf_expense' ? '报销金额（元）' : '涉及金额（元）'}
+                  </label>
                   <input
                     type="number"
+                    min={0}
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
                     placeholder="选填"
@@ -549,7 +642,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                   rows={3}
                   value={remark}
                   onChange={(e) => setRemark(e.target.value)}
-                  placeholder="补充特价理由、账期说明或交付要求"
+                  placeholder={getRemarkPlaceholder(startTemplateModal)}
                   className="oa-input"
                 />
               </div>

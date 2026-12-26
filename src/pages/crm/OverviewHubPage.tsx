@@ -12,10 +12,20 @@ import {
   ShieldCheck,
   TrendingUp,
   Wallet,
+  XCircle,
 } from 'lucide-react';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { VendorLogo } from '@/components/common/VendorLogo';
 import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
 import { PriceApprovalDecisionPanel } from '@/components/workflow/PriceApprovalDecisionPanel';
+import {
+  getPriceApprovalDetail,
+  listPriceApprovals,
+  resolvePriceRowMetrics,
+  submitPriceApprovalAction,
+  type PriceApprovalRecordMeta,
+} from '@/services/api/pricing.api';
+import { API_MODE } from '@/services/http';
 import { CategoryBar, RingGauge } from '@/components/ui/DataVizKit';
 import {
   ActionPill,
@@ -68,7 +78,7 @@ const HUB_CONFIG: Record<
     title: '价格审批总览',
     ctaLabel: '发起审批',
     templateCode: 'wf_price_approval',
-    stageTabs: ['全部', '审批草稿', '审批中', '审批完成', '已作废'],
+    stageTabs: ['全部', '审批草稿', '审批中', '审批完成', '已驳回', '已作废'],
   },
   salesContracts: {
     title: '销售合同总览',
@@ -147,7 +157,15 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   } = useOAStore();
 
   const cfg = HUB_CONFIG[hub];
-  const rows = getVisibleHubRows(hub);
+  const storeRows = getVisibleHubRows(hub);
+
+  const [remotePriceRows, setRemotePriceRows] = useState<HubRow[] | null>(null);
+  const [priceDetailsById, setPriceDetailsById] = useState<Record<string, PriceApprovalRecordMeta>>({});
+  const [activePriceMeta, setActivePriceMeta] = useState<PriceApprovalRecordMeta | null>(null);
+  const [priceActionLoading, setPriceActionLoading] = useState<'approve' | 'reject' | null>(null);
+  const [priceRefreshNonce, setPriceRefreshNonce] = useState(0);
+
+  const rows = hub === 'priceApproval' && remotePriceRows ? remotePriceRows : storeRows;
 
   const [topTab, setTopTab] = useState(cfg.topTabs?.[0] || '');
   const [stageTab, setStageTab] = useState('全部');
@@ -167,9 +185,67 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     setKeyword('');
     setSortState(null);
     setActiveRowId(null);
+    setActivePriceMeta(null);
     setPayAmountInput('');
     setPayRemarkInput('');
   }, [hub, cfg]);
+
+  // 价格审批总览挂载与刷新时真实请求 GET /api/v1/sales/price-approvals
+  useEffect(() => {
+    if (hub !== 'priceApproval') {
+      setRemotePriceRows(null);
+      setPriceDetailsById({});
+      return;
+    }
+    const controller = new AbortController();
+    void listPriceApprovals({}, storeRows, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setPriceDetailsById(res.data.detailsById || {});
+        if (res.data.remoteHasRows) {
+          setRemotePriceRows(res.data.items);
+        } else {
+          setRemotePriceRows(null);
+        }
+      })
+      .catch(() => {
+        // ignore abort or silently preserve store fallback
+      });
+    return () => controller.abort();
+  }, [hub, priceRefreshNonce]);
+
+  const activeRow = useMemo(() => rows.find((r) => r.id === activeRowId) || null, [rows, activeRowId]);
+
+  // 打开价格审批抽屉时拉取后端单条详情（含双口径高精度损益、明细行、采购付款与待办任务）
+  useEffect(() => {
+    if (hub !== 'priceApproval' || !activeRowId) {
+      setActivePriceMeta(null);
+      return;
+    }
+    const cached = priceDetailsById[activeRowId] || null;
+    setActivePriceMeta(cached);
+    if (API_MODE !== 'remote' || cached?.source !== 'remote') return;
+
+    const controller = new AbortController();
+    void getPriceApprovalDetail(activeRowId, activeRow || undefined, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (res.source === 'remote' && res.data.meta) {
+          setActivePriceMeta(res.data.meta);
+          setPriceDetailsById((prev) => ({ ...prev, [activeRowId]: res.data.meta }));
+          if (res.data.row) {
+            const refreshedRow = res.data.row;
+            setRemotePriceRows((prev) =>
+              prev ? prev.map((r) => (r.id === activeRowId ? refreshedRow : r)) : prev
+            );
+          }
+        }
+      })
+      .catch(() => {
+        // fallback cleanly to cached list metadata
+      });
+    return () => controller.abort();
+  }, [hub, activeRowId]);
 
   const filtered = useMemo(() => {
     const list = rows.filter((row) => {
@@ -204,12 +280,49 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
 
   const cellPy = rowPadY(density);
 
-  const activeRow = useMemo(() => rows.find((r) => r.id === activeRowId) || null, [rows, activeRowId]);
-
   const linearStages = useMemo(
-    () => cfg.stageTabs.filter((s) => !['全部', '已作废', '作废', '已取消', '机会丢单'].includes(s)),
+    () => cfg.stageTabs.filter((s) => !['全部', '已驳回', '已作废', '作废', '已取消', '机会丢单'].includes(s)),
     [cfg.stageTabs]
   );
+
+  const handlePriceDecision = async (action: 'approve' | 'reject') => {
+    if (!activeRow || hub !== 'priceApproval') return;
+    setPriceActionLoading(action);
+    try {
+      const meta = activePriceMeta || priceDetailsById[activeRow.id];
+      if (meta?.source === 'remote') {
+        const res = await submitPriceApprovalAction(activeRow.id, {
+          action,
+          comment: remarkDraft,
+          pendingTaskId: meta.pendingTaskId,
+          pendingTaskAction: meta.pendingTaskAction,
+        });
+        if (!res.data.ok) {
+          pushToast(res.data.message || '审批提交失败', 'warning');
+          return;
+        }
+        pushToast(
+          action === 'approve'
+            ? `${activeRow.code} 已审批通过`
+            : `${activeRow.code} 已驳回修订`,
+          action === 'approve' ? 'success' : 'info'
+        );
+        setPriceRefreshNonce((n) => n + 1);
+        setActiveRowId(null);
+      } else {
+        if (action === 'approve') {
+          advanceHubStage('priceApproval', activeRow.id, linearStages);
+        } else {
+          updateHubRow('priceApproval', activeRow.id, {
+            status: '已驳回',
+            extra: remarkDraft.trim() || '已驳回修订',
+          });
+        }
+      }
+    } finally {
+      setPriceActionLoading(null);
+    }
+  };
 
   const launchTemplate = (row?: HubRow) => {
     const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === cfg.templateCode) || WORKFLOW_TEMPLATES[0];
@@ -263,29 +376,46 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
 
   const priceStructure = useMemo(() => {
     if (hub !== 'priceApproval') return null;
-    const total = Math.max(1, filtered.length);
-    const specialCnt = filtered.filter((r) => r.isSpecialPrice || (r.salesDiscountRate ?? 78) < 80).length;
-    const normalCnt = filtered.length - specialCnt;
-    const selfCnt = filtered.filter((r) => r.businessType !== '过单').length;
-    const passCnt = filtered.length - selfCnt;
-    const ourSvcCnt = filtered.filter((r) => (r.serviceType || '我司服务') === '我司服务').length;
-    const vendorSvcCnt = filtered.filter((r) => r.serviceType === '原厂服务').length;
-    const otherSvcCnt = Math.max(0, filtered.length - ourSvcCnt - vendorSvcCnt);
-    const lowMarginCnt = filtered.filter((r) => (r.marginRate ?? 24) < 18).length;
+    const count = filtered.length;
+    const denom = Math.max(1, count);
+    const toPct1 = (n: number) => (count === 0 ? 0 : Math.round((n / denom) * 1000) / 10);
+
+    const metricsList = filtered.map((r) => ({
+      row: r,
+      metrics: resolvePriceRowMetrics(r, priceDetailsById[r.id]),
+    }));
+
+    const specialCnt = metricsList.filter((m) => m.metrics.isSpecialPrice).length;
+    const selfCnt = metricsList.filter((m) => m.row.businessType !== '过单').length;
+    const passCnt = count - selfCnt;
+    const ourSvcCnt = metricsList.filter((m) => m.metrics.serviceType === '我司服务').length;
+    const vendorSvcCnt = metricsList.filter((m) => m.metrics.serviceType === '原厂服务').length;
+    const otherSvcCnt = Math.max(0, count - ourSvcCnt - vendorSvcCnt);
+    const lowMarginCnt = metricsList.filter((m) => m.metrics.isBelowRedline).length;
+
+    const ourSvcPct = toPct1(ourSvcCnt);
+    const vendorSvcPct = toPct1(vendorSvcCnt);
+    const otherSvcPct =
+      count === 0 ? 0 : Math.max(0, Math.round((100 - ourSvcPct - vendorSvcPct) * 10) / 10);
+    const selfPct = toPct1(selfCnt);
+    const passPct = count === 0 ? 0 : Math.max(0, Math.round((100 - selfPct) * 10) / 10);
+
     return {
-      specialPct: Math.round((specialCnt / total) * 100),
-      normalPct: Math.round((normalCnt / total) * 100),
-      selfPct: Math.round((selfCnt / total) * 100),
-      passPct: Math.round((passCnt / total) * 100),
-      ourSvcPct: Math.round((ourSvcCnt / total) * 100),
-      vendorSvcPct: Math.round((vendorSvcCnt / total) * 100),
-      otherSvcPct: Math.max(0, 100 - Math.round((ourSvcCnt / total) * 100) - Math.round((vendorSvcCnt / total) * 100)),
+      specialPct: Math.round((specialCnt / denom) * 100),
+      selfPct,
+      passPct,
+      ourSvcPct,
+      vendorSvcPct,
+      otherSvcPct,
+      ourSvcCnt,
+      vendorSvcCnt,
+      otherSvcCnt,
       specialCnt,
       selfCnt,
       passCnt,
       lowMarginCnt,
     };
-  }, [filtered, hub]);
+  }, [filtered, hub, priceDetailsById]);
 
   return (
     <PageShell>
@@ -339,10 +469,26 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
           <SurfaceCard title="服务类型占比" tone="brand">
             <CategoryBar
               height={9}
+              unit="%"
               segments={[
-                { label: '我司服务', value: priceStructure.ourSvcPct, displayValue: `${priceStructure.ourSvcPct}%`, color: '#2356D8' },
-                { label: '原厂服务', value: priceStructure.vendorSvcPct, displayValue: `${priceStructure.vendorSvcPct}%`, color: '#0F8A5F' },
-                { label: '其他/无', value: priceStructure.otherSvcPct, displayValue: `${priceStructure.otherSvcPct}%`, color: '#94A3B8' },
+                {
+                  label: '我司服务',
+                  value: priceStructure.ourSvcCnt,
+                  displayValue: `${priceStructure.ourSvcPct.toFixed(1)}%`,
+                  color: '#2356D8',
+                },
+                {
+                  label: '原厂服务',
+                  value: priceStructure.vendorSvcCnt,
+                  displayValue: `${priceStructure.vendorSvcPct.toFixed(1)}%`,
+                  color: '#0F8A5F',
+                },
+                {
+                  label: '其他/无',
+                  value: priceStructure.otherSvcCnt,
+                  displayValue: `${priceStructure.otherSvcPct.toFixed(1)}%`,
+                  color: '#94A3B8',
+                },
               ]}
             />
           </SurfaceCard>
@@ -352,7 +498,9 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
               <div className="flex-1 space-y-1 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500">特价审批单</span>
-                  <span className="font-bold tabular-nums text-[#B45309]">{priceStructure.specialCnt} 单 ({priceStructure.specialPct}%)</span>
+                  <span className="font-bold tabular-nums text-[#B45309]">
+                    {priceStructure.specialCnt} 单 ({priceStructure.specialPct}%)
+                  </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500">低于18%红线</span>
@@ -366,9 +514,20 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
           <SurfaceCard title="自产 vs 过单结构" tone="emerald">
             <CategoryBar
               height={9}
+              unit="%"
               segments={[
-                { label: `自产 (${priceStructure.selfCnt}单)`, value: priceStructure.selfPct, displayValue: `${priceStructure.selfPct}%`, color: '#0F8A5F' },
-                { label: `过单 (${priceStructure.passCnt}单)`, value: priceStructure.passPct, displayValue: `${priceStructure.passPct}%`, color: '#4338CA' },
+                {
+                  label: `自产 (${priceStructure.selfCnt}单)`,
+                  value: priceStructure.selfCnt,
+                  displayValue: `${priceStructure.selfPct.toFixed(1)}%`,
+                  color: '#0F8A5F',
+                },
+                {
+                  label: `过单 (${priceStructure.passCnt}单)`,
+                  value: priceStructure.passCnt,
+                  displayValue: `${priceStructure.passPct.toFixed(1)}%`,
+                  color: '#4338CA',
+                },
               ]}
             />
           </SurfaceCard>
@@ -446,7 +605,13 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       {/* 商业化浮卡数据表 */}
       <DataTableCard>
         <div className="overflow-x-auto">
-          <table className="oa-table min-w-[880px] text-[13px]">
+          <table
+            className={
+              hub === 'priceApproval'
+                ? 'oa-table table-fixed w-full min-w-[1040px] text-[12.5px]'
+                : 'oa-table min-w-[880px] text-[13px]'
+            }
+          >
             <thead>
               <tr>
                 <SortableTh
@@ -454,45 +619,53 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                   sortKey="title"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="pl-5 pr-3"
+                  className={hub === 'priceApproval' ? 'pl-4 pr-2' : 'pl-5 pr-3'}
                 />
                 <SortableTh
                   label="客户名称"
                   sortKey="customer"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className={hub === 'priceApproval' ? 'w-[13%] px-2' : 'px-3'}
                 />
-                <th className="whitespace-nowrap px-3 py-2.5">负责人</th>
+                <th
+                  className={
+                    hub === 'priceApproval'
+                      ? 'w-[84px] whitespace-nowrap px-2 py-2.5'
+                      : 'whitespace-nowrap px-3 py-2.5'
+                  }
+                >
+                  负责人
+                </th>
                 <SortableTh
-                  label={hub === 'priceApproval' ? '销售额' : '金额'}
+                  label={hub === 'priceApproval' ? '含税额' : '金额'}
                   sortKey="amount"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
                   align="right"
-                  className="px-3"
+                  className={hub === 'priceApproval' ? 'w-[92px] px-2' : 'px-3'}
                 />
                 {hub === 'priceApproval' && (
                   <>
-                    <th className="whitespace-nowrap px-3 py-2.5 text-right">采购成本</th>
-                    <th className="whitespace-nowrap px-3 py-2.5 text-right">销售折扣</th>
-                    <th className="whitespace-nowrap px-3 py-2.5 text-right">预估毛利</th>
+                    <th className="w-[88px] whitespace-nowrap px-2 py-2.5 text-right">采购成本</th>
+                    <th className="w-[60px] whitespace-nowrap px-2 py-2.5 text-right">折扣</th>
+                    <th className="w-[86px] whitespace-nowrap px-2 py-2.5 text-right">净毛利</th>
                     <SortableTh
                       label="毛利率"
                       sortKey="marginRate"
                       sortState={sortState}
                       onSort={(k) => setSortState((p) => cycleSort(p, k))}
                       align="right"
-                      className="px-3"
+                      className="w-[74px] px-2"
                     />
                   </>
                 )}
                 <SortableTh
-                  label="阶段与进展"
+                  label={hub === 'priceApproval' ? '状态' : '阶段与进展'}
                   sortKey="progress"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className={hub === 'priceApproval' ? 'w-[82px] px-2' : 'px-3'}
                 />
                 {hub !== 'priceApproval' && <th className="whitespace-nowrap px-3 py-2.5">说明</th>}
                 <SortableTh
@@ -500,9 +673,17 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                   sortKey="date"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                  className="px-3"
+                  className={hub === 'priceApproval' ? 'w-[82px] px-2' : 'px-3'}
                 />
-                <th className="whitespace-nowrap pl-3 pr-5 py-2.5 text-right">操作</th>
+                <th
+                  className={
+                    hub === 'priceApproval'
+                      ? 'w-[86px] whitespace-nowrap pl-2 pr-4 py-2.5 text-right'
+                      : 'whitespace-nowrap pl-3 pr-5 py-2.5 text-right'
+                  }
+                >
+                  操作
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -522,114 +703,180 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                 />
               ) : (
                 filtered.map((row) => {
-                  const salesAmt = row.amount || 0;
-                  const margin = row.marginRate ?? 24.5;
-                  const purchaseAmt = row.purchaseAmount ?? Math.round(salesAmt * (1 - margin / 100));
-                  const grossProfit = Math.max(0, salesAmt - purchaseAmt);
-                  const discountPct = row.salesDiscountRate ?? (margin < 20 ? 74.5 : 81.2);
+                  const priceMeta = hub === 'priceApproval' ? priceDetailsById[row.id] : undefined;
+                  const priceMetrics =
+                    hub === 'priceApproval' ? resolvePriceRowMetrics(row, priceMeta) : null;
                   return (
-                  <tr
-                    key={row.id}
-                    onClick={() => {
-                      setActiveRowId(row.id);
-                      setRemarkDraft(row.extra || '');
-                      setPayAmountInput('');
-                      setPayRemarkInput('');
-                    }}
-                    className="oa-row group cursor-pointer"
-                  >
-                    <td className={`max-w-[290px] pl-5 pr-3 ${cellPy}`}>
-                      <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                        {row.title}
-                      </div>
-                      <div className="mt-1 flex items-center gap-1.5">
-                        <CodeChip value={row.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
-                        {hub === 'priceApproval' && (
-                          <StatusBadge value={row.businessType || '自产'} />
-                        )}
-                        {hub === 'projectDelivery' && row.deliveryChecks && (
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                              row.deliveryChecks.every(Boolean)
-                                ? 'bg-emerald-50 text-[#0F8A5F]'
-                                : 'bg-amber-50 text-[#B45309]'
-                            }`}
-                          >
-                            文档 {row.deliveryChecks.filter(Boolean).length}/4
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className={`max-w-[220px] px-3 ${cellPy} text-xs text-slate-600`}>
-                      <div className="truncate" title={row.customer}>{row.customer}</div>
-                    </td>
-                    <td className={`whitespace-nowrap px-3 ${cellPy} text-xs font-medium text-slate-700`}>
-                      <AvatarChip name={row.owner} showName />
-                    </td>
-                    <td className={`whitespace-nowrap px-3 ${cellPy} text-right text-xs`}>
-                      <AmountCell value={row.amount} />
-                    </td>
-                    {hub === 'priceApproval' && (
-                      <>
-                        <td className={`whitespace-nowrap px-3 ${cellPy} text-right text-xs tabular-nums text-slate-600`}>
-                          ¥{purchaseAmt.toLocaleString('zh-CN')}
-                        </td>
-                        <td className={`whitespace-nowrap px-3 ${cellPy} text-right text-xs font-semibold tabular-nums text-[#1D46B8]`}>
-                          {discountPct.toFixed(1)}%
-                        </td>
-                        <td className={`whitespace-nowrap px-3 ${cellPy} text-right text-xs font-semibold tabular-nums text-[#0F8A5F]`}>
-                          ¥{grossProfit.toLocaleString('zh-CN')}
-                        </td>
-                        <td className={`whitespace-nowrap px-3 ${cellPy} text-right text-xs font-bold tabular-nums`}>
-                          <span
-                            className={`inline-flex items-center rounded-full px-2 py-0.5 ${
-                              margin < 18
-                                ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
-                                : 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
-                            }`}
-                          >
-                            {margin.toFixed(1)}%
-                          </span>
-                        </td>
-                      </>
-                    )}
-                    <td className={`whitespace-nowrap px-3 ${cellPy}`}>
-                      <div className="flex items-center gap-2.5">
-                        <StatusBadge value={row.status} />
-                        {row.progress !== undefined && <ProgressBar value={row.progress} widthClass="w-14" />}
-                      </div>
-                    </td>
-                    {hub !== 'priceApproval' && (
-                      <td className={`px-3 ${cellPy} text-xs text-slate-600`}>{row.extra || '-'}</td>
-                    )}
-                    <td className={`whitespace-nowrap px-3 ${cellPy} text-xs tabular-nums text-slate-400`}>
-                      {row.date}
-                    </td>
-                    <td
-                      className={`whitespace-nowrap pl-3 pr-5 ${cellPy} text-right`}
-                      onClick={(e) => e.stopPropagation()}
+                    <tr
+                      key={row.id}
+                      onClick={() => {
+                        setActiveRowId(row.id);
+                        setRemarkDraft(row.extra || '');
+                        setPayAmountInput('');
+                        setPayRemarkInput('');
+                      }}
+                      className="oa-row group cursor-pointer"
                     >
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => pushToast(`已提醒 ${row.owner} 跟进 ${row.code}`, 'info')}
-                          className="rounded-full px-2.5 py-1 text-xs font-medium text-slate-500 opacity-0 transition hover:bg-[#EDF2F7] hover:text-slate-900 group-hover:opacity-100"
+                      <td
+                        className={
+                          hub === 'priceApproval'
+                            ? `pl-4 pr-2 ${cellPy}`
+                            : `max-w-[290px] pl-5 pr-3 ${cellPy}`
+                        }
+                      >
+                        <div
+                          className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                          title={row.title}
                         >
-                          催办
-                        </button>
-                        <ActionPill
-                          onClick={() => {
-                            setActiveRowId(row.id);
-                            setRemarkDraft(row.extra || '');
-                            setPayAmountInput('');
-                            setPayRemarkInput('');
-                          }}
-                        >
-                          {hub === 'salesContracts' ? '核销/详情' : hub === 'priceApproval' ? '毛利测算' : '详情'}
-                        </ActionPill>
-                      </div>
-                    </td>
-                  </tr>
+                          {row.title}
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 overflow-hidden">
+                          <CodeChip value={row.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                          {hub === 'priceApproval' && row.brand && (
+                            <VendorLogo brand={row.brand} size="xs" />
+                          )}
+                          {hub === 'priceApproval' && (
+                            <StatusBadge value={row.businessType || '自产'} />
+                          )}
+                          {hub === 'projectDelivery' && row.deliveryChecks && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                row.deliveryChecks.every(Boolean)
+                                  ? 'bg-emerald-50 text-[#0F8A5F]'
+                                  : 'bg-amber-50 text-[#B45309]'
+                              }`}
+                            >
+                              文档 {row.deliveryChecks.filter(Boolean).length}/4
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td
+                        className={
+                          hub === 'priceApproval'
+                            ? `px-2 ${cellPy} text-xs text-slate-600`
+                            : `max-w-[220px] px-3 ${cellPy} text-xs text-slate-600`
+                        }
+                      >
+                        <div className="truncate" title={row.customer}>
+                          {row.customer}
+                        </div>
+                      </td>
+                      <td
+                        className={`whitespace-nowrap ${
+                          hub === 'priceApproval' ? 'px-2' : 'px-3'
+                        } ${cellPy} text-xs font-medium text-slate-700`}
+                      >
+                        <AvatarChip name={row.owner} showName />
+                      </td>
+                      <td
+                        className={`whitespace-nowrap ${
+                          hub === 'priceApproval' ? 'px-2' : 'px-3'
+                        } ${cellPy} text-right text-xs`}
+                      >
+                        <AmountCell value={row.amount} />
+                      </td>
+                      {hub === 'priceApproval' && priceMetrics && (
+                        <>
+                          <td
+                            className={`whitespace-nowrap px-2 ${cellPy} text-right text-xs tabular-nums text-slate-600`}
+                          >
+                            {priceMetrics.masked
+                              ? '已隐藏'
+                              : `¥${Math.round(priceMetrics.purchaseAmount).toLocaleString('zh-CN')}`}
+                          </td>
+                          <td
+                            className={`whitespace-nowrap px-2 ${cellPy} text-right text-xs font-semibold tabular-nums text-[#1D46B8]`}
+                          >
+                            {priceMetrics.salesDiscountRate.toFixed(1)}%
+                          </td>
+                          <td
+                            className={`whitespace-nowrap px-2 ${cellPy} text-right text-xs font-semibold tabular-nums ${
+                              priceMetrics.grossProfitAmount < 0
+                                ? 'text-[#DC2626]'
+                                : 'text-[#0F8A5F]'
+                            }`}
+                          >
+                            {priceMetrics.masked
+                              ? '已隐藏'
+                              : `${priceMetrics.grossProfitAmount < 0 ? '-' : ''}¥${Math.round(
+                                  Math.abs(priceMetrics.grossProfitAmount)
+                                ).toLocaleString('zh-CN')}`}
+                          </td>
+                          <td
+                            className={`whitespace-nowrap px-2 ${cellPy} text-right text-xs font-bold tabular-nums`}
+                          >
+                            {priceMetrics.masked ? (
+                              <span className="text-slate-400">—</span>
+                            ) : (
+                              <span
+                                className={`inline-flex items-center rounded-full px-2 py-0.5 ${
+                                  priceMetrics.isBelowRedline
+                                    ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                                    : 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
+                                }`}
+                              >
+                                {priceMetrics.marginRate.toFixed(1)}%
+                              </span>
+                            )}
+                          </td>
+                        </>
+                      )}
+                      <td
+                        className={`whitespace-nowrap ${
+                          hub === 'priceApproval' ? 'px-2' : 'px-3'
+                        } ${cellPy}`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <StatusBadge value={row.status} />
+                          {hub !== 'priceApproval' && row.progress !== undefined && (
+                            <ProgressBar value={row.progress} widthClass="w-14" />
+                          )}
+                        </div>
+                      </td>
+                      {hub !== 'priceApproval' && (
+                        <td className={`px-3 ${cellPy} text-xs text-slate-600`}>{row.extra || '-'}</td>
+                      )}
+                      <td
+                        className={`whitespace-nowrap ${
+                          hub === 'priceApproval' ? 'px-2' : 'px-3'
+                        } ${cellPy} text-xs tabular-nums text-slate-400`}
+                      >
+                        {row.date}
+                      </td>
+                      <td
+                        className={`whitespace-nowrap ${
+                          hub === 'priceApproval' ? 'pl-2 pr-4' : 'pl-3 pr-5'
+                        } ${cellPy} text-right`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1.5">
+                          {hub !== 'priceApproval' && (
+                            <button
+                              type="button"
+                              onClick={() => pushToast(`已提醒 ${row.owner} 跟进 ${row.code}`, 'info')}
+                              className="rounded-full px-2.5 py-1 text-xs font-medium text-slate-500 opacity-0 transition hover:bg-[#EDF2F7] hover:text-slate-900 group-hover:opacity-100"
+                            >
+                              催办
+                            </button>
+                          )}
+                          <ActionPill
+                            onClick={() => {
+                              setActiveRowId(row.id);
+                              setRemarkDraft(row.extra || '');
+                              setPayAmountInput('');
+                              setPayRemarkInput('');
+                            }}
+                          >
+                            {hub === 'salesContracts'
+                              ? '核销/详情'
+                              : hub === 'priceApproval'
+                              ? '毛利评估'
+                              : '详情'}
+                          </ActionPill>
+                        </div>
+                      </td>
+                    </tr>
                   );
                 })
               )}
@@ -676,7 +923,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
             ? 'emerald'
             : 'brand'
         }
-        widthClass={hub === 'priceApproval' ? 'max-w-4xl' : 'max-w-2xl'}
+        widthClass={hub === 'priceApproval' ? 'max-w-5xl' : 'max-w-2xl'}
         footer={
           activeRow ? (
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
@@ -704,13 +951,38 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => updateHubRow(hub, activeRow.id, { extra: remarkDraft })}
-                  className="oa-btn-ghost text-xs"
-                >
-                  保存说明
-                </button>
+                {hub !== 'priceApproval' && (
+                  <button
+                    type="button"
+                    onClick={() => updateHubRow(hub, activeRow.id, { extra: remarkDraft })}
+                    className="oa-btn-ghost text-xs"
+                  >
+                    保存说明
+                  </button>
+                )}
+                {hub === 'priceApproval' &&
+                  (activeRow.status === '审批中' || activeRow.status === '审批草稿') && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={priceActionLoading !== null}
+                        onClick={() => void handlePriceDecision('reject')}
+                        className="oa-btn-ghost border-rose-200 text-xs text-[#DC2626] hover:border-rose-300 hover:bg-rose-50 hover:text-[#BE123C]"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        {priceActionLoading === 'reject' ? '提交中...' : '驳回修订'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={priceActionLoading !== null}
+                        onClick={() => void handlePriceDecision('approve')}
+                        className="oa-btn-brand text-xs"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        {priceActionLoading === 'approve' ? '提交中...' : '审批通过'}
+                      </button>
+                    </>
+                  )}
                 {hub === 'renewProject' && (activeRow.progress || 0) < 100 && (
                   <button
                     type="button"
@@ -722,6 +994,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                   </button>
                 )}
                 {hub !== 'renewProject' &&
+                  hub !== 'priceApproval' &&
                   linearStages.indexOf(activeRow.status) >= 0 &&
                   linearStages.indexOf(activeRow.status) < linearStages.length - 1 && (
                     <button
@@ -740,67 +1013,168 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       >
         {activeRow && (
           <div className="space-y-4 text-xs">
-            {/* 贯通式阶段进度轨 */}
-            {linearStages.length > 0 && (
-              <DrawerStepRail
-                steps={linearStages.map((stage) => ({ key: stage, label: stage }))}
-                currentIndex={Math.max(0, linearStages.indexOf(activeRow.status))}
-                completedAll={
-                  linearStages.indexOf(activeRow.status) === linearStages.length - 1
-                }
-              />
-            )}
+            {hub === 'priceApproval' ? (
+              (() => {
+                const activeMeta = activePriceMeta || priceDetailsById[activeRow.id];
+                const stepIdx = Math.max(0, linearStages.indexOf(activeRow.status));
+                const isAllDone = activeRow.status === '审批完成';
+                const rowMetrics = resolvePriceRowMetrics(activeRow, activeMeta);
+                return (
+                  <>
+                    {/* 扁平化单层头部信息条（整合 3 步状态轨 + 单据元数据，彻底去多层套盒） */}
+                    <div className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          {linearStages.map((stage, idx) => {
+                            const done = isAllDone || idx < stepIdx;
+                            const curr = !isAllDone && idx === stepIdx && activeRow.status === stage;
+                            return (
+                              <React.Fragment key={stage}>
+                                {idx > 0 && (
+                                  <span
+                                    className={`h-[1.5px] w-6 rounded-full ${
+                                      done ? 'bg-[#0F8A5F]' : 'bg-[#E2E8F0]'
+                                    }`}
+                                  />
+                                )}
+                                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                  <span
+                                    className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
+                                      done
+                                        ? 'bg-[#0F8A5F] text-white'
+                                        : curr
+                                        ? 'bg-[#2356D8] text-white ring-2 ring-[#2356D8]/20'
+                                        : 'bg-[#F1F5F9] text-slate-400'
+                                    }`}
+                                  >
+                                    {done ? <Check className="h-3 w-3 stroke-[2.8]" /> : idx + 1}
+                                  </span>
+                                  <span
+                                    className={`text-[11.5px] ${
+                                      curr
+                                        ? 'font-bold text-[#1D46B8]'
+                                        : done
+                                        ? 'font-semibold text-slate-800'
+                                        : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {stage}
+                                  </span>
+                                </span>
+                              </React.Fragment>
+                            );
+                          })}
+                        </div>
+                        {activeMeta?.currentNodeName && (
+                          <span className="rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-medium text-[#1D46B8]">
+                            当前节点：{activeMeta.currentNodeName}
+                          </span>
+                        )}
+                      </div>
 
-            <DrawerSection
-              title="单据核心信息"
-              icon={<FileText className="h-3.5 w-3.5" />}
-              tone="brand"
-              badge={
-                activeRow.progress !== undefined ? (
-                  <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 font-mono text-[10.5px] font-bold text-[#2356D8]">
-                    {activeRow.progress}%
-                  </span>
-                ) : undefined
-              }
-            >
-              <DrawerKvGrid
-                cols={2}
-                items={[
-                  {
-                    label: '单据编号',
-                    value: <span className="font-mono">{activeRow.code}</span>,
-                  },
-                  {
-                    label: '负责人',
-                    value: <AvatarChip name={activeRow.owner} size="sm" />,
-                  },
-                  {
-                    label: '含税金额',
-                    value: (
-                      <span className="tabular-nums text-[#2356D8]">
-                        {activeRow.amount ? `¥${activeRow.amount.toLocaleString('zh-CN')}` : '-'}
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-[#EDF2F7] pt-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-slate-400">单号</span>
+                          <span className="font-mono font-semibold text-slate-800">
+                            {activeRow.code}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-slate-400">负责人</span>
+                          <AvatarChip name={activeRow.owner} size="sm" showName />
+                        </div>
+                        {activeRow.brand && (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-slate-400">主品牌</span>
+                            <VendorLogo brand={activeRow.brand} size="xs" showName />
+                          </div>
+                        )}
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-slate-400">含税总额</span>
+                          <span className="font-bold tabular-nums text-[#2356D8]">
+                            {activeRow.amount ? `¥${activeRow.amount.toLocaleString('zh-CN')}` : '-'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-slate-400">日期</span>
+                          <span className="tabular-nums text-slate-700">{activeRow.date}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <PriceApprovalDecisionPanel
+                      docNo={activeRow.code}
+                      customerName={activeRow.customer}
+                      projectName={activeRow.title}
+                      brand={activeRow.brand}
+                      salesAmount={rowMetrics.salesAmount}
+                      purchaseAmount={rowMetrics.masked ? undefined : rowMetrics.purchaseAmount}
+                      marginRate={rowMetrics.masked ? undefined : rowMetrics.marginRate}
+                      expenseEstimate={rowMetrics.expenseEstimate}
+                      redlineRate={rowMetrics.redlineRate}
+                      salesDiscountRate={rowMetrics.salesDiscountRate}
+                      purchaseDiscountRate={rowMetrics.purchaseDiscountRate}
+                      financials={activeMeta?.financials}
+                      items={activeMeta?.items}
+                      backendIncl={activeMeta?.backendIncl}
+                      backendExcl={activeMeta?.backendExcl}
+                      masked={rowMetrics.masked}
+                    />
+                  </>
+                );
+              })()
+            ) : (
+              <>
+                {/* 贯通式阶段进度轨 */}
+                {linearStages.length > 0 && (
+                  <DrawerStepRail
+                    steps={linearStages.map((stage) => ({ key: stage, label: stage }))}
+                    currentIndex={Math.max(0, linearStages.indexOf(activeRow.status))}
+                    completedAll={
+                      linearStages.indexOf(activeRow.status) === linearStages.length - 1
+                    }
+                  />
+                )}
+
+                <DrawerSection
+                  title="单据核心信息"
+                  icon={<FileText className="h-3.5 w-3.5" />}
+                  tone="brand"
+                  badge={
+                    activeRow.progress !== undefined ? (
+                      <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 font-mono text-[10.5px] font-bold text-[#2356D8]">
+                        {activeRow.progress}%
                       </span>
-                    ),
-                  },
-                  {
-                    label: '单据日期',
-                    value: <span className="tabular-nums text-slate-700">{activeRow.date}</span>,
-                  },
-                ]}
-              />
-            </DrawerSection>
-
-            {hub === 'priceApproval' && (
-              <PriceApprovalDecisionPanel
-                docNo={activeRow.code}
-                customerName={activeRow.customer}
-                projectName={activeRow.title}
-                salesAmount={activeRow.amount || 928000}
-                purchaseAmount={activeRow.purchaseAmount}
-                marginRate={activeRow.marginRate}
-                salesDiscountRate={activeRow.salesDiscountRate}
-                purchaseDiscountRate={activeRow.purchaseDiscountRate}
-              />
+                    ) : undefined
+                  }
+                >
+                  <DrawerKvGrid
+                    cols={2}
+                    items={[
+                      {
+                        label: '单据编号',
+                        value: <span className="font-mono">{activeRow.code}</span>,
+                      },
+                      {
+                        label: '负责人',
+                        value: <AvatarChip name={activeRow.owner} size="sm" showName />,
+                      },
+                      {
+                        label: '含税金额',
+                        value: (
+                          <span className="tabular-nums text-[#2356D8]">
+                            {activeRow.amount ? `¥${activeRow.amount.toLocaleString('zh-CN')}` : '-'}
+                          </span>
+                        ),
+                      },
+                      {
+                        label: '单据日期',
+                        value: <span className="tabular-nums text-slate-700">{activeRow.date}</span>,
+                      },
+                    ]}
+                  />
+                </DrawerSection>
+              </>
             )}
 
             {hub === 'purchaseContracts' && (
@@ -816,7 +1190,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-500">
                     {activeRow.erpSynced
-                      ? '已双向同步至 ERP 采购入库与财务应付台账'
+                      ? '已同步至 ERP 采购入库与财务应付台账'
                       : '尚未同步 ERP 采购单，可点击右侧按钮即时推送'}
                   </div>
                 </div>
@@ -999,13 +1373,21 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
               </div>
             )}
 
-            <DrawerSection title="进展说明与跟进记录" icon={<CheckCircle2 className="h-3.5 w-3.5" />} tone="cyan">
+            <DrawerSection
+              title={hub === 'priceApproval' ? '审批意见与说明' : '进展说明与跟进记录'}
+              icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+              tone="cyan"
+            >
               <textarea
                 rows={3}
                 value={remarkDraft}
                 onChange={(e) => setRemarkDraft(e.target.value)}
                 className="oa-input"
-                placeholder="记录最新跟进情况..."
+                placeholder={
+                  hub === 'priceApproval'
+                    ? '填写审批意见或价格说明，提交审批/驳回时一并附带...'
+                    : '记录最新跟进情况...'
+                }
               />
             </DrawerSection>
           </div>

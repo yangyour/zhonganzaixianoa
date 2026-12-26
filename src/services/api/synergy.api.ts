@@ -39,11 +39,154 @@ export interface PortalOverviewData {
   metrics: PortalMetricItem[];
   personalRankings: PortalRankItem[];
   teamRankings: PortalRankItem[];
+  articles?: InfoArticle[];
+  todoCount?: number;
+  unreadCount?: number;
+  salesRate?: number;
+  strategicRate?: number;
+  collectRate?: number;
+  personalMean?: number;
+  teamMean?: number;
 }
 
 export interface RoleDashboardQuery {
   period?: 'year' | 'quarter' | 'month';
   owner?: string;
+}
+
+export interface RoleFunnelStageItem {
+  stage: string;
+  winRate: number;
+  count: number;
+  amountWan: number;
+  weightedAmountWan: number;
+}
+
+export interface RoleRemoteProjectItem {
+  id: string;
+  code?: string;
+  projectNo?: string;
+  name: string;
+  customerName?: string;
+  brand?: string;
+  stage: string;
+  projectStatus?: string;
+  winStatus?: string;
+  riskType?: string;
+  expectedAmount?: number;
+  expectedSignDate?: string;
+  salesOwner?: string;
+  preSalesOwner?: string;
+  strategyPlan?: string;
+  isKeyProject?: boolean;
+  operationMode?: 'ironTriangle' | 'standard' | string;
+  stagnantDays?: number;
+  stageStayDays?: number;
+  techApproved?: boolean;
+  hasProposalFile?: boolean;
+  proposalFileName?: string;
+}
+
+export interface RoleRemoteCustomerItem {
+  id: string;
+  code?: string;
+  name: string;
+  tier?: string;
+  industry1?: string;
+  industry?: string;
+  isMspClient?: boolean;
+  mspTenantCode?: string;
+  lastVisitAt?: string;
+  satisfaction?: number;
+  salesOwner?: string;
+  preSalesOwner?: string;
+  afterSalesOwner?: string;
+}
+
+export interface RoleSalesStats {
+  overdueProjectList: RoleRemoteProjectItem[];
+  overdueProjects: number;
+  keyFollowingProjects: RoleRemoteProjectItem[];
+  overdueCustomers: number;
+  activeCustWithOpp: number;
+  activeCustWithRev: number;
+  leadModePct: number;
+  quoteModePct: number;
+  coopModePct: number;
+  onsiteVisits: number;
+  remoteCalls: number;
+  newProjWan: number;
+  targetAchievePct: number;
+  custConvPct: number;
+  expenseRatioPct: number;
+  totalExpenseWan: number;
+  trainingCount: number;
+  todayPlanCount: number;
+  todayDoneCount: number;
+  openTicketCount: number;
+  overdueTicketCount: number;
+}
+
+export interface RolePreSalesStats {
+  totalCount: number;
+  following: RoleRemoteProjectItem[];
+  signedCount: number;
+  winAmtRate: number;
+  winCountRate: number;
+  techOkRate: number;
+  techOkCount: number;
+  proposalCount: number;
+  trainingCount: number;
+  signedAmtWan: number;
+  totalAmtWan: number;
+  lt3Cnt: number;
+  d3to5Cnt: number;
+  gt5Cnt: number;
+  lt3Pct: number;
+  d3to5Pct: number;
+  gt5Pct: number;
+  slaPassRate: number;
+}
+
+export interface RoleTrackerItem {
+  id: string;
+  label: string;
+  status: 'emerald' | 'brand' | 'amber' | 'rose' | 'slate';
+  detail?: string;
+}
+
+export interface RoleBizStats {
+  pendingSales: number;
+  pendingPurchase: number;
+  pendingLoans: number;
+  salesTotal: number;
+  doneSales: number;
+  waitPay: number;
+  waitInvoice: number;
+  waitDeliver: number;
+  waitProc: number;
+  waitApprove: number;
+  purchaseTotal: number;
+  donePurchase: number;
+  arDueSoonCnt: number;
+  arDueSoonWan: number;
+  arOverdueCnt: number;
+  arOverdueWan: number;
+  apDueSoonCnt: number;
+  apDueSoonWan: number;
+  apOverdueCnt: number;
+  apOverdueWan: number;
+  totalSalesAmtWan: number;
+  erpSyncPct: number;
+  closedRatePct: number;
+  selfOwnedCount: number;
+  passThroughCount: number;
+  selfOwnedWan: number;
+  passThroughWan: number;
+  selfOwnedPct: number;
+  passThroughPct: number;
+  overdueAmtPct: number;
+  overdueCntPct: number;
 }
 
 export interface RoleDashboardPayload {
@@ -52,6 +195,30 @@ export interface RoleDashboardPayload {
   owner: string;
   syncedAt?: string;
   summary?: Record<string, number | string>;
+  projectCount?: number;
+  salesContractCount?: number;
+  ownerOptions?: string[];
+  funnelMetrics?: RoleFunnelStageItem[];
+  weightedForecastWan?: number;
+  salesStats?: RoleSalesStats;
+  preSalesStats?: RolePreSalesStats;
+  presalesTrackerItems?: RoleTrackerItem[];
+  afterSalesScores?: { label: string; score: number }[];
+  avgAfterSalesScore?: number;
+  activeDeliveries?: number;
+  doneDeliveries?: number;
+  deliveryTotal?: number;
+  deliveryDonePct?: number;
+  active400?: number;
+  activeMsp?: number;
+  mspTotal?: number;
+  slaRate?: number;
+  onsiteLoadCount?: number;
+  scopedCustomers?: RoleRemoteCustomerItem[];
+  bizStats?: RoleBizStats;
+  arApAlerts?: { key: string; amountWan: number; count: number }[];
+  salesDonutData?: { name: string; value: number }[];
+  purchaseDonutData?: { name: string; value: number }[];
 }
 
 export interface ListArticlesParams {

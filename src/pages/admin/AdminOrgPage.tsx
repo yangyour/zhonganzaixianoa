@@ -9,13 +9,15 @@ import {
   Switch,
   Table,
   Tooltip,
+  Transfer,
 } from 'antd';
-import type { MenuProps, TableColumnsType } from 'antd';
+import type { MenuProps, TableColumnsType, TransferProps } from 'antd';
 import {
   ApartmentOutlined,
   CheckCircleFilled,
   CheckOutlined,
   EditOutlined,
+  ExclamationCircleOutlined,
   GlobalOutlined,
   KeyOutlined,
   MoreOutlined,
@@ -31,6 +33,7 @@ import {
   UserDeleteOutlined,
   UserOutlined,
 } from '@ant-design/icons';
+import { BRAND_CONFIG } from '@/config/brand';
 import { AdminSidebar } from '@/components/layout/AdminSidebar';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
@@ -40,7 +43,6 @@ import {
   DeptTreeSelect,
   EmployeeSelect,
   HighlightMatchText,
-  UserRoleTransfer,
   matchPinyinQuery,
 } from '@/components/ui/OrgEnterprisePickers';
 import {
@@ -50,6 +52,7 @@ import {
   SearchPillInput,
   SegmentedTabs,
   SurfaceCard,
+  getAvatarTone,
 } from '@/components/ui/StripeKit';
 import { CodeChip } from '@/components/ui/TableKit';
 import {
@@ -107,13 +110,209 @@ const DATA_SCOPE_TAG_CLASS: Record<DataScopeMode, string> = {
   SELF_ONLY: 'bg-[#F1F5F9] text-slate-600 ring-slate-200/80',
 };
 
-const ROLE_GROUPS: OrgRoleGroup[] = ['企业核心角色', '系统角色'];
+const DEFAULT_ROLE_GROUPS: OrgRoleGroup[] = ['企业核心角色', '系统角色'];
 
 function getUserStatusLabel(status: OrgUserStatus): string {
   if (status === 'active') return '在职';
   if (status === 'disabled') return '已停用';
   return '已离职';
 }
+
+interface TransferUserRecord {
+  key: string;
+  user: OrgUserItem;
+}
+
+const OrgMemberTransfer: React.FC<{
+  users: OrgUserItem[];
+  depts: OrgDeptNode[];
+  targetKeys: string[];
+  onChange: (nextTargetKeys: string[]) => void;
+  onlyActive?: boolean;
+  mode: 'role' | 'handover';
+  height?: number;
+  flat?: boolean;
+}> = ({
+  users,
+  depts,
+  targetKeys,
+  onChange,
+  onlyActive = true,
+  mode,
+  height = 384,
+  flat = false,
+}) => {
+  const [filterDeptId, setFilterDeptId] = useState<string | null>(null);
+  const targetSet = useMemo(() => new Set(targetKeys), [targetKeys]);
+
+  const scopedDeptIds = useMemo(() => {
+    if (!filterDeptId) return null;
+    return collectDescendantDeptIds(depts, filterDeptId);
+  }, [depts, filterDeptId]);
+
+  const dataSource: TransferUserRecord[] = useMemo(() => {
+    return users
+      .filter((u) => {
+        if (targetSet.has(u.id)) return true;
+        if (onlyActive && u.status === 'resigned') return false;
+        if (scopedDeptIds && !scopedDeptIds.has(u.deptId)) return false;
+        return true;
+      })
+      .map((u) => ({ key: u.id, user: u }));
+  }, [users, targetSet, onlyActive, scopedDeptIds]);
+
+  const sourceCandidateCount = useMemo(
+    () => dataSource.filter((item) => !targetSet.has(item.key)).length,
+    [dataSource, targetSet]
+  );
+
+  const handleTransferChange: TransferProps<TransferUserRecord>['onChange'] = (nextKeys) => {
+    onChange(nextKeys.map(String));
+  };
+
+  const rightEmptyText =
+    mode === 'handover' ? '请从左侧勾选待交接成员' : '请从左侧勾选待分配成员';
+
+  return (
+    <div className={flat ? '' : 'space-y-3'}>
+      <div
+        className={
+          flat
+            ? 'flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-2.5'
+            : 'flex flex-wrap items-center justify-between gap-2.5'
+        }
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="shrink-0 text-xs font-medium text-slate-500">按部门筛选</span>
+          <div className="w-60 max-w-full">
+            <DeptTreeSelect
+              depts={depts}
+              value={filterDeptId}
+              onChange={(val) => setFilterDeptId(typeof val === 'string' ? val : null)}
+              placeholder="全部部门（含下级）"
+              size="small"
+            />
+          </div>
+          {filterDeptId && (
+            <button
+              type="button"
+              onClick={() => setFilterDeptId(null)}
+              className="text-xs font-medium text-[#2356D8] hover:underline"
+            >
+              重置
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-2 text-xs tabular-nums text-slate-500">
+          <span className="inline-flex items-center gap-1 rounded-full bg-[#F1F5F9] px-2.5 py-0.5 font-medium text-slate-600">
+            <SwapOutlined className="text-[11px] text-slate-400" />
+            待选 {sourceCandidateCount}
+          </span>
+          <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2.5 py-0.5 font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
+            已选 {targetKeys.length}
+          </span>
+        </div>
+      </div>
+
+      <div className={flat ? 'p-4' : ''}>
+        <Transfer<TransferUserRecord>
+          className="w-full [&_.ant-transfer-list-content-item]:!py-2 [&_.ant-transfer-list-content]:!pb-3"
+          dataSource={dataSource}
+          targetKeys={targetKeys}
+          onChange={handleTransferChange}
+          titles={[
+            <span key="left" className="text-xs font-semibold text-slate-700">
+              {mode === 'handover' ? '在职候选成员' : '待选成员'}
+            </span>,
+            <span key="right" className="text-xs font-semibold text-[#1D46B8]">
+              {mode === 'handover' ? '待交接成员' : '已分配成员'}
+            </span>,
+          ]}
+          actions={mode === 'handover' ? ['加入交接', '移出'] : ['分配', '移除']}
+          showSearch
+          locale={{
+            searchPlaceholder: '搜索姓名 / 拼音 / 账号 / 部门',
+            itemUnit: '人',
+            itemsUnit: '人',
+            notFoundContent: [
+              <div key="left-empty" className="py-6 text-xs text-slate-400">
+                暂无匹配成员
+              </div>,
+              <div key="right-empty" className="py-6 text-xs text-slate-400">
+                {rightEmptyText}
+              </div>,
+            ],
+          }}
+          filterOption={(inputValue, item) =>
+            matchPinyinQuery(item.user.name, inputValue, [
+              item.user.username,
+              item.user.deptName,
+              item.user.title,
+              item.user.primaryRole,
+              item.user.phone,
+            ]).matched
+          }
+          render={(item) => {
+            const roleBadge = item.user.primaryRole || item.user.roleNames[0] || '';
+            const subLine = [item.user.deptName, item.user.title].filter(Boolean).join(' · ');
+            return (
+              <div className="flex w-full min-w-0 items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${getAvatarTone(
+                      item.user.name
+                    )}`}
+                  >
+                    {item.user.name.slice(0, 1)}
+                  </span>
+                  <div className="min-w-0 leading-tight">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-[12.5px] font-medium text-slate-900">
+                        {item.user.name}
+                      </span>
+                      <span className="truncate font-mono text-[10.5px] text-slate-400">
+                        {item.user.username}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                      {subLine || '-'}
+                    </div>
+                  </div>
+                </div>
+                {roleBadge && (
+                  <span className="shrink-0 rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
+                    {roleBadge}
+                  </span>
+                )}
+              </div>
+            );
+          }}
+          styles={{
+            root: { display: 'flex', alignItems: 'stretch', width: '100%' },
+            section: {
+              flex: 1,
+              minWidth: 236,
+              height,
+              borderRadius: 8,
+              borderColor: flat ? '#EDF2F7' : '#E2E8F0',
+              backgroundColor: '#FFFFFF',
+            },
+            header: {
+              backgroundColor: '#FAFBFD',
+              borderBottomColor: '#EDF2F7',
+            },
+            list: {
+              paddingBottom: 12,
+            },
+            actions: {
+              marginInline: 12,
+            },
+          }}
+        />
+      </div>
+    </div>
+  );
+};
 
 export const AdminOrgPage: React.FC = () => {
   const { sub = 'orguser' } = useParams();
@@ -188,6 +387,10 @@ export const AdminOrgPage: React.FC = () => {
   const [handoverRemark, setHandoverRemark] = useState('');
   const [submittingHandover, setSubmittingHandover] = useState(false);
 
+  // 办理离职二次确认弹窗
+  const [resignConfirmUser, setResignConfirmUser] = useState<OrgUserItem | null>(null);
+  const [submittingResign, setSubmittingResign] = useState(false);
+
   // 个人权限微调弹窗
   const [overrideEmp, setOverrideEmp] = useState<OrgUserItem | null>(null);
 
@@ -205,6 +408,16 @@ export const AdminOrgPage: React.FC = () => {
   const [rGroup, setRGroup] = useState<OrgRoleGroup>('企业核心角色');
   const [rScope, setRScope] = useState<DataScopeMode>('DEPT_AND_SUB');
   const [savingRole, setSavingRole] = useState(false);
+
+  useEffect(() => {
+    const label = activeSub === 'orgrole' ? '组织角色' : '部门与成员';
+    const targetTitle = `${label} · ${BRAND_CONFIG.shortName}`;
+    document.title = targetTitle;
+    const rafId = window.requestAnimationFrame(() => {
+      document.title = targetTitle;
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeSub]);
 
   const loadAllOrgData = useCallback(async () => {
     setLoadingOrg(true);
@@ -259,6 +472,21 @@ export const AdminOrgPage: React.FC = () => {
     () => allUsers.filter((u) => u.status === 'resigned').length,
     [allUsers]
   );
+
+  const activeOnlyUsers = useMemo(
+    () => allUsers.filter((u) => u.status === 'active'),
+    [allUsers]
+  );
+
+  const availableRoleGroups = useMemo(() => {
+    const set = new Set<string>();
+    roles.forEach((r) => {
+      const g = (r.group || '').trim();
+      if (g) set.add(g);
+    });
+    DEFAULT_ROLE_GROUPS.forEach((g) => set.add(g));
+    return Array.from(set);
+  }, [roles]);
 
   // 当前可见成员列表（支持含子部门、在职/离职、中文/拼音/账号/手机搜索）
   const filteredUsers = useMemo(() => {
@@ -403,7 +631,11 @@ export const AdminOrgPage: React.FC = () => {
       setUDeptId(selectedDeptId || flatDepts[1]?.id || flatDepts[0]?.id || null);
       setUTitle('');
       setUManagerId(selectedDept?.leaderId || allUsers[0]?.id || null);
-      setURoleIds(roles.find((r) => r.code === 'ROLE_SALES_STAFF') ? ['r5'] : roles[0] ? [roles[0].id] : []);
+      const defaultRole =
+        roles.find(
+          (r) => r.id === 'role:sales' || r.code === 'ROLE_SALES_STAFF' || r.name === '销售职员'
+        ) || roles[0];
+      setURoleIds(defaultRole ? [defaultRole.id] : []);
       setUStatus('active');
     }
     setUserDrawerOpen(true);
@@ -484,6 +716,17 @@ export const AdminOrgPage: React.FC = () => {
     }
   };
 
+  const handleConfirmResign = async () => {
+    if (!resignConfirmUser) return;
+    setSubmittingResign(true);
+    try {
+      await handleChangeEmploymentStatus(resignConfirmUser, 'resigned');
+      setResignConfirmUser(null);
+    } finally {
+      setSubmittingResign(false);
+    }
+  };
+
   // 重置密码
   const openResetPwdModal = (user: OrgUserItem) => {
     setResetTarget(user);
@@ -506,7 +749,10 @@ export const AdminOrgPage: React.FC = () => {
   };
 
   // 工作交接弹窗
-  const openHandoverModal = (preselectedUser?: OrgUserItem) => {
+  const openHandoverModal = (
+    preselectedUser?: OrgUserItem,
+    opts?: { markResigned?: boolean }
+  ) => {
     setHandoverSourceIds(preselectedUser ? [preselectedUser.id] : []);
     setHandoverTargetId(null);
     setHandoverScopes([
@@ -517,7 +763,7 @@ export const AdminOrgPage: React.FC = () => {
       'workOrders',
     ]);
     setHandoverFreeze(true);
-    setHandoverMarkResigned(false);
+    setHandoverMarkResigned(Boolean(opts?.markResigned));
     setHandoverRemark('');
     setHandoverOpen(true);
   };
@@ -578,7 +824,7 @@ export const AdminOrgPage: React.FC = () => {
     } else {
       setRName('');
       setRCode('');
-      setRGroup('企业核心角色');
+      setRGroup(availableRoleGroups[0] || '企业核心角色');
       setRScope('DEPT_AND_SUB');
     }
     setRoleModalOpen(true);
@@ -670,17 +916,24 @@ export const AdminOrgPage: React.FC = () => {
     }
   };
 
-  // 左侧分组角色过滤
+  // 左侧动态分组角色过滤（保留后端返回的全部角色分组）
   const groupedRoles = useMemo(() => {
     const q = roleKeyword.trim();
-    return ROLE_GROUPS.map((groupName) => ({
-      group: groupName,
-      items: roles.filter(
-        (r) =>
-          r.group === groupName &&
-          (!q || matchPinyinQuery(r.name, q, [r.code, r.scopeLabel]).matched)
-      ),
-    })).filter((section) => section.items.length > 0);
+    const groupOrder: string[] = [];
+    const byGroup = new Map<string, OrgRoleItem[]>();
+    for (const role of roles) {
+      const groupName = (role.group || '').trim() || '默认分组';
+      if (!byGroup.has(groupName)) {
+        groupOrder.push(groupName);
+        byGroup.set(groupName, []);
+      }
+      if (!q || matchPinyinQuery(role.name, q, [role.code, role.scopeLabel, groupName]).matched) {
+        byGroup.get(groupName)!.push(role);
+      }
+    }
+    return groupOrder
+      .map((group) => ({ group, items: byGroup.get(group) || [] }))
+      .filter((section) => section.items.length > 0);
   }, [roles, roleKeyword]);
 
   // 成员表列定义（基于 antd Table，支持排序与右侧固定操作列）
@@ -690,7 +943,7 @@ export const AdminOrgPage: React.FC = () => {
         title: '成员',
         dataIndex: 'name',
         key: 'name',
-        width: 210,
+        width: 180,
         fixed: 'left',
         sorter: (a, b) => a.name.localeCompare(b.name, 'zh-CN'),
         render: (_, record) => (
@@ -714,7 +967,7 @@ export const AdminOrgPage: React.FC = () => {
         title: '部门与岗位',
         dataIndex: 'deptName',
         key: 'deptName',
-        width: 215,
+        width: 164,
         sorter: (a, b) => a.deptName.localeCompare(b.deptName, 'zh-CN'),
         render: (_, record) => (
           <div className="min-w-0">
@@ -729,7 +982,9 @@ export const AdminOrgPage: React.FC = () => {
             >
               {record.deptName}
             </button>
-            <div className="mt-0.5 truncate text-[11.5px] text-slate-400">{record.title || '-'}</div>
+            <div className="mt-0.5 truncate text-[11.5px] text-slate-400">
+              {record.title || record.primaryRole || '-'}
+            </div>
           </div>
         ),
       },
@@ -737,7 +992,7 @@ export const AdminOrgPage: React.FC = () => {
         title: '直属上级',
         dataIndex: 'managerName',
         key: 'managerName',
-        width: 124,
+        width: 118,
         sorter: (a, b) => (a.managerName || '').localeCompare(b.managerName || '', 'zh-CN'),
         render: (managerName: string) =>
           managerName ? (
@@ -750,7 +1005,7 @@ export const AdminOrgPage: React.FC = () => {
         title: '组织角色',
         dataIndex: 'roleNames',
         key: 'roleNames',
-        width: 185,
+        width: 148,
         sorter: (a, b) => a.primaryRole.localeCompare(b.primaryRole, 'zh-CN'),
         render: (roleNames: string[]) => {
           if (!roleNames || roleNames.length === 0) {
@@ -783,7 +1038,7 @@ export const AdminOrgPage: React.FC = () => {
         title: '手机',
         dataIndex: 'phone',
         key: 'phone',
-        width: 132,
+        width: 124,
         render: (phone: string) => (
           <span className="font-mono text-xs tabular-nums text-slate-600">{phone || '-'}</span>
         ),
@@ -792,7 +1047,7 @@ export const AdminOrgPage: React.FC = () => {
         title: '状态',
         dataIndex: 'status',
         key: 'status',
-        width: 136,
+        width: 118,
         sorter: (a, b) => a.status.localeCompare(b.status),
         render: (status: OrgUserStatus, record) => {
           if (status === 'resigned') {
@@ -824,12 +1079,12 @@ export const AdminOrgPage: React.FC = () => {
         title: '操作',
         key: 'actions',
         fixed: 'right',
-        width: 186,
+        width: 204,
         align: 'right',
         render: (_, record) => {
           if (record.status === 'resigned') {
             return (
-              <div className="inline-flex items-center justify-end gap-1.5">
+              <div className="inline-flex items-center justify-end gap-1.5 pr-1">
                 <ActionPill onClick={() => void handleChangeEmploymentStatus(record, 'active')}>
                   恢复在职
                 </ActionPill>
@@ -866,13 +1121,13 @@ export const AdminOrgPage: React.FC = () => {
                 icon: <UserDeleteOutlined />,
                 label: '办理离职',
                 danger: true,
-                onClick: () => void handleChangeEmploymentStatus(record, 'resigned'),
+                onClick: () => setResignConfirmUser(record),
               },
             ],
           };
 
           return (
-            <div className="inline-flex items-center justify-end gap-1.5">
+            <div className="inline-flex items-center justify-end gap-1.5 pr-1">
               <ActionPill onClick={() => openUserDrawer(record)}>调岗/编辑</ActionPill>
               <ActionPill variant="neutral" onClick={() => openHandoverModal(record)}>
                 交接
@@ -1025,14 +1280,14 @@ export const AdminOrgPage: React.FC = () => {
             </FilterToolbar>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-              <div className="flex-1 overflow-auto">
+              <div className="flex-1 overflow-y-auto [&_.ant-table-thead_th::before]:!hidden [&_.ant-table-cell-fix-right]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-right]:!bg-[#FAFAFA] [&_.ant-table-row:hover>td.ant-table-cell-fix-right]:!bg-[#F5F8FF] [&_.ant-table-cell-fix-right-first::after]:!shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                 <Table<OrgUserItem>
                   rowKey="id"
                   size="middle"
                   loading={loadingOrg}
                   columns={userColumns}
                   dataSource={filteredUsers}
-                  scroll={{ x: 1080 }}
+                  scroll={{ x: 1056 }}
                   locale={{
                     emptyText: (
                       <div className="py-10">
@@ -1187,16 +1442,24 @@ export const AdminOrgPage: React.FC = () => {
 
           {/* 右侧：数据范围策略 + 成员批量穿梭分配 */}
           {activeRole && (
-            <div className="flex min-w-0 flex-1 flex-col gap-3.5 overflow-y-auto">
+            <div className="flex min-w-0 flex-1 flex-col gap-3.5 overflow-y-auto pb-2">
               <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2E8F0] !px-4 !py-2.5">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="text-[13.5px] font-semibold text-slate-900">
                     {activeRole.name}
                   </span>
-                  <CodeChip
-                    value={activeRole.code}
-                    onCopied={(v) => pushToast(`已复制角色编码 ${v}`, 'info')}
-                  />
+                  <Tooltip title={`角色编码：${activeRole.code}（点击复制）`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(activeRole.code).catch(() => {});
+                        pushToast('已复制角色编码', 'info');
+                      }}
+                      className="inline-flex items-center rounded-full bg-[#F3F6FA] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-[#E2E8F0] transition hover:bg-[#EEF3FF] hover:text-[#1D46B8] hover:ring-[#C7D8FE]"
+                    >
+                      {activeRole.group}
+                    </button>
+                  </Tooltip>
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
                       DATA_SCOPE_TAG_CLASS[activeRole.dataScope]
@@ -1281,6 +1544,7 @@ export const AdminOrgPage: React.FC = () => {
                 title="成员批量分配"
                 icon={<TeamOutlined className="text-xs" />}
                 badge={`${draftRoleMemberIds.length} 人`}
+                noPadding
                 extra={
                   roleMembersDiff.dirty ? (
                     <div className="flex items-center gap-2">
@@ -1304,13 +1568,14 @@ export const AdminOrgPage: React.FC = () => {
                   ) : null
                 }
               >
-                <UserRoleTransfer
+                <OrgMemberTransfer
                   mode="role"
+                  flat
                   users={allUsers}
                   depts={depts}
                   targetKeys={draftRoleMemberIds}
                   onChange={(nextKeys) => setDraftRoleMemberIds(nextKeys)}
-                  height={356}
+                  height={396}
                 />
               </SurfaceCard>
             </div>
@@ -1660,20 +1925,20 @@ export const AdminOrgPage: React.FC = () => {
         }
       >
         <div className="space-y-5 text-xs">
-          {/* 1. 穿梭选择待交接成员 */}
-          <UserRoleTransfer
+          {/* 1. 穿梭选择待交接成员（候选列表仅含在职/未离职成员） */}
+          <OrgMemberTransfer
             mode="handover"
             users={allUsers}
             depts={depts}
             targetKeys={handoverSourceIds}
-            onlyActive={false}
+            onlyActive
             onChange={(nextKeys) => {
               setHandoverSourceIds(nextKeys);
               if (handoverTargetId && nextKeys.includes(handoverTargetId)) {
                 setHandoverTargetId(null);
               }
             }}
-            height={252}
+            height={296}
           />
 
           {/* 2. 接收人与移交范围 */}
@@ -1681,11 +1946,11 @@ export const AdminOrgPage: React.FC = () => {
             <div>
               <label className="mb-1.5 block font-medium text-slate-600">交接接收人 *</label>
               <EmployeeSelect
-                users={allUsers}
+                users={activeOnlyUsers}
                 value={handoverTargetId}
                 onChange={(val) => setHandoverTargetId(typeof val === 'string' ? val : null)}
                 excludeUserIds={handoverSourceIds}
-                placeholder="选择接收同事"
+                placeholder="选择在职接收同事"
               />
             </div>
             <div>
@@ -1798,7 +2063,7 @@ export const AdminOrgPage: React.FC = () => {
                 className="w-full"
                 value={rGroup}
                 onChange={(val) => setRGroup(val)}
-                options={ROLE_GROUPS.map((g) => ({ value: g, label: g }))}
+                options={availableRoleGroups.map((g) => ({ value: g, label: g }))}
               />
             </div>
           </div>
@@ -1878,6 +2143,73 @@ export const AdminOrgPage: React.FC = () => {
                 </div>
               );
             })}
+          </div>
+        )}
+      </Modal>
+      {/* ===================== 弹窗 6：办理离职二次确认 ===================== */}
+      <Modal
+        open={Boolean(resignConfirmUser)}
+        onClose={() => !submittingResign && setResignConfirmUser(null)}
+        title="办理离职确认"
+        icon={<ExclamationCircleOutlined />}
+        tone="rose"
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={submittingResign}
+              onClick={() => setResignConfirmUser(null)}
+              className="oa-btn-ghost text-xs"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={submittingResign}
+              onClick={() => {
+                if (!resignConfirmUser) return;
+                const target = resignConfirmUser;
+                setResignConfirmUser(null);
+                openHandoverModal(target, { markResigned: true });
+              }}
+              className="oa-btn-subtle text-xs"
+            >
+              <SwapOutlined className="text-xs" />
+              先去工作交接
+            </button>
+            <button
+              type="button"
+              disabled={submittingResign}
+              onClick={() => void handleConfirmResign()}
+              className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#DC2626] px-3.5 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-[#B91C1C] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {submittingResign ? '处理中...' : '确认离职'}
+            </button>
+          </>
+        }
+      >
+        {resignConfirmUser && (
+          <div className="space-y-3.5 text-xs">
+            <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <AvatarChip name={resignConfirmUser.name} size="md" />
+                <div className="min-w-0">
+                  <div className="truncate text-[13px] font-semibold text-slate-900">
+                    {resignConfirmUser.name}
+                  </div>
+                  <div className="mt-0.5 truncate text-[11.5px] text-slate-500">
+                    {[resignConfirmUser.deptName, resignConfirmUser.title || resignConfirmUser.primaryRole]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                </div>
+              </div>
+              <CodeChip value={resignConfirmUser.username} copyable={false} />
+            </div>
+            <p className="leading-relaxed text-slate-600">
+              办理离职后，该成员账号将立即停用并移入离职列表。若名下仍有在跟客户、商机或待办审批，建议先完成工作交接。
+            </p>
           </div>
         )}
       </Modal>

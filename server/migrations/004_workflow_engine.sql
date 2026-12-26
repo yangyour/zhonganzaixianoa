@@ -113,18 +113,18 @@ WITH catalog(code,name,category,description,sla_hours,is_hot,sort_order,feature_
     '[
       {"label":"开始","role":"系统触发","type":"START"},
       {"label":"填写申请单","role":"销售负责人","type":"SUBMIT"},
-      {"label":"商务审批","role":"商务专员/会签","type":"APPROVE","assignees":[{"id":"admin","name":"向望俊"},{"id":"wusq","name":"吴思琪"}]},
-      {"label":"商务主管审批","role":"商务总监","type":"APPROVE","assignees":[{"id":"chenzy","name":"陈志远"}]},
-      {"label":"传阅相关参与人","role":"售前/交付","type":"CC","assignees":[{"id":"lijh","name":"李嘉豪"},{"id":"wanghy","name":"王海洋"}]},
-      {"label":"支票与用印管理","role":"财务/法务","type":"APPROVE","assignees":[{"id":"wusq","name":"吴思琪"}]},
+      {"label":"商务审批","role":"商务专员/会签","type":"APPROVE","assignees":[{"id":"user:admin","name":"向望俊"},{"id":"user:wusq","name":"吴思琪"}]},
+      {"label":"商务主管审批","role":"商务总监","type":"APPROVE","assignees":[{"id":"user:chenzy","name":"陈志远"}]},
+      {"label":"传阅相关参与人","role":"售前/交付","type":"CC","assignees":[{"id":"user:lijh","name":"李嘉豪"},{"id":"user:wanghy","name":"王海洋"}]},
+      {"label":"支票与用印管理","role":"财务/法务","type":"APPROVE","assignees":[{"id":"user:wusq","name":"吴思琪"}]},
       {"label":"结束","role":"归档生效","type":"END"}
     ]'::jsonb ELSE
     jsonb_build_array(
       '{"label":"开始","role":"系统","type":"START"}'::jsonb,
       '{"label":"提交申请","role":"发起人","type":"SUBMIT"}'::jsonb,
       jsonb_build_object('label',first_label,'role','当前审批','type','APPROVE',
-                         'assignees','[{"id":"admin","name":"向望俊"}]'::jsonb),
-      '{"label":"分管领导复核","role":"管理层","type":"APPROVE","assignees":[{"id":"chenzy","name":"陈志远"}]}'::jsonb,
+                         'assignees','[{"id":"user:admin","name":"向望俊"}]'::jsonb),
+      '{"label":"分管领导复核","role":"管理层","type":"APPROVE","assignees":[{"id":"user:chenzy","name":"陈志远"}]}'::jsonb,
       '{"label":"归档结束","role":"系统","type":"END"}'::jsonb
     ) END AS nodes_json FROM catalog
 )
@@ -135,26 +135,26 @@ ON CONFLICT DO NOTHING;
 -- 只给本次新插入的实例建任务和轨迹，重跑不会恢复已处理的待办。
 WITH sample(doc_no,code,title,owner_id,owner_name,dept,amount,kind,age_hours) AS (
     VALUES
-        ('XSHT-202612-0194','wf_sales_contract','深圳华强智造集团数据中心核心网络扩容销售合同','chenzy','陈志远','销售一部',1865000,'todo',100),
-        ('JGSP-202612-0182','wf_price_approval','比亚迪精密制造终端安全加密项目价格审批','wanghy','王海洋','大客户销售部',928000,'todo',3),
-        ('FYBX-202612-0412','wf_expense','向望俊审批-华南区Q4重点客户拜访及项目差旅费用报销','lijh','李嘉豪','技术售前部',14680,'todo',5),
-        ('XSJC-202612-0044','wf_sales_loan','深信服超融合 HCI 一体机 POC 销售借测申请','liusy','刘思远','销售二部',380000,'todo',7),
-        ('FKSQ-202612-0089','wf_pay_apply','神州数码华为核心设备首批货款付款申请','zhangm','张敏','商务采购部',642000,'todo',9),
-        ('XMJF-202612-0136','wf_delivery','迈瑞医疗零信任 SDP 安全接入项目交付验收审批','zhaojg','赵建国','交付工程部',540000,'todo',11),
-        ('CGHT-202612-0068','wf_purchase_contract','深信服全网行为管理及态势感知采购合同','zhangm','张敏','商务采购部',486000,'todo',13),
-        ('GD400-202612-0108','wf_400','广发证券分支机构防火墙 HA 切换异常 400 问题升级处理','hezw','何志伟','售后服务中心',0,'todo',15),
-        ('XFLC-202612-0051','wf_renew','中集集团 2027 年度核心网络安全维保续费流程','wusq','吴思琪','客户经营部',312000,'todo',17),
-        ('KHSQ-202612-0033','wf_client_apply','顺丰科技客户接口人变更及明星客户升级申请','chenzy','陈志远','销售一部',0,'todo',19),
-        ('SKHX-202612-0077','wf_receipt_check','腾讯音乐娱乐集团二期尾款收款核销审批','sunxm','孙晓梅','财务部',420000,'todo',21),
-        ('JXKH-2026Q4-019','wf_kpi','销售一部 2026 年 Q4 绩效考核指标拟定审批','chenzy','陈志远','销售一部',0,'todo',23),
-        ('CKYW-202612-0095','wf_stock_out','文亭态势感知一体机项目发货出库业务流','linwq','林婉晴','商务部',298000,'todo',25),
-        ('XXFB-202612-0028','wf_info_release','关于发布《2027年度战略产品销售激励与回款考核办法》的信息发布审批','zhouyt','周雅婷','综合管理部',0,'todo',27),
-        ('XSHT-202612-0188','wf_sales_contract','传阅：欣旺达电子园区无线 Wi-Fi 7 覆盖销售合同已归档','wanghy','王海洋','大客户销售部',1120000,'unread',29),
-        ('KHXJ-202612-0061','wf_inspection','传阅：平安科技数据中心 Q4 现场健康巡检报告','hezw','何志伟','售后服务中心',0,'unread',31),
-        ('XXFB-202612-0024','wf_info_release','传阅：2026年Q4战略产品（华为/深信服/IPG）签约榜通报','zhouyt','周雅婷','综合管理部',0,'unread',33),
-        ('KHPJ-202612-0042','wf_review','传阅：大族激光项目交付满意度 5.0 满分客户评价通知','zhaojg','赵建国','交付工程部',0,'unread',35),
-        ('SKLS-202612-0211','wf_receipt_flow','传阅：立讯精密工业二期项目首付款 78.6 万元已到账','sunxm','孙晓梅','财务部',786000,'read',37),
-        ('JGSP-202612-0175','wf_price_approval','南方电网数字研究院零信任安全网关项目价格审批','chenzy','陈志远','销售一部',1450000,'finished',39)
+        ('XSHT-202612-0194','wf_sales_contract','深圳华强智造集团数据中心核心网络扩容销售合同','user:chenzy','陈志远','销售一部',1865000,'todo',100),
+        ('JGSP-202612-0182','wf_price_approval','比亚迪精密制造终端安全加密项目价格审批','user:wanghy','王海洋','大客户销售部',928000,'todo',3),
+        ('FYBX-202612-0412','wf_expense','向望俊审批-华南区Q4重点客户拜访及项目差旅费用报销','user:lijh','李嘉豪','技术售前部',14680,'todo',5),
+        ('XSJC-202612-0044','wf_sales_loan','深信服超融合 HCI 一体机 POC 销售借测申请','user:fangm','方明','销售一部',380000,'todo',7),
+        ('FKSQ-202612-0089','wf_pay_apply','神州数码华为核心设备首批货款付款申请','user:zhangm','张敏','商务采购部',642000,'todo',9),
+        ('XMJF-202612-0136','wf_delivery','迈瑞医疗零信任 SDP 安全接入项目交付验收审批','user:zhaojg','赵建国','交付工程部',540000,'todo',11),
+        ('CGHT-202612-0068','wf_purchase_contract','深信服全网行为管理及态势感知采购合同','user:zhangm','张敏','商务采购部',486000,'todo',13),
+        ('GD400-202612-0108','wf_400','广发证券分支机构防火墙 HA 切换异常 400 问题升级处理','user:hezw','何志伟','售后服务中心',0,'todo',15),
+        ('XFLC-202612-0051','wf_renew','中集集团 2027 年度核心网络安全维保续费流程','user:wusq','吴思琪','客户经营部',312000,'todo',17),
+        ('KHSQ-202612-0033','wf_client_apply','顺丰科技客户接口人变更及明星客户升级申请','user:chenzy','陈志远','销售一部',0,'todo',19),
+        ('SKHX-202612-0077','wf_receipt_check','腾讯音乐娱乐集团二期尾款收款核销审批','user:sunxm','孙晓梅','财务部',420000,'todo',21),
+        ('JXKH-2026Q4-019','wf_kpi','销售一部 2026 年 Q4 绩效考核指标拟定审批','user:chenzy','陈志远','销售一部',0,'todo',23),
+        ('CKYW-202612-0095','wf_stock_out','文亭态势感知一体机项目发货出库业务流','user:linwq','林婉晴','商务部',298000,'todo',25),
+        ('XXFB-202612-0028','wf_info_release','关于发布《2027年度战略产品销售激励与回款考核办法》的信息发布审批','user:zhouyt','周雅婷','综合管理部',0,'todo',27),
+        ('XSHT-202612-0188','wf_sales_contract','传阅：欣旺达电子园区无线 Wi-Fi 7 覆盖销售合同已归档','user:wanghy','王海洋','大客户销售部',1120000,'unread',29),
+        ('KHXJ-202612-0061','wf_inspection','传阅：平安科技数据中心 Q4 现场健康巡检报告','user:hezw','何志伟','售后服务中心',0,'unread',31),
+        ('XXFB-202612-0024','wf_info_release','传阅：2026年Q4战略产品（华为/深信服/IPG）签约榜通报','user:zhouyt','周雅婷','综合管理部',0,'unread',33),
+        ('KHPJ-202612-0042','wf_review','传阅：大族激光项目交付满意度 5.0 满分客户评价通知','user:zhaojg','赵建国','交付工程部',0,'unread',35),
+        ('SKLS-202612-0211','wf_receipt_flow','传阅：立讯精密工业二期项目首付款 78.6 万元已到账','user:sunxm','孙晓梅','财务部',786000,'read',37),
+        ('JGSP-202612-0175','wf_price_approval','南方电网数字研究院零信任安全网关项目价格审批','user:chenzy','陈志远','销售一部',1450000,'finished',39)
 ), inserted AS (
     INSERT INTO wf_instances(id,instance_no,template_code,template_name,title,initiator_id,initiator_name,
         dept_name,status,current_node_index,nodes_json,form_data,amount,sla_deadline,created_at)
@@ -171,7 +171,7 @@ WITH sample(doc_no,code,title,owner_id,owner_name,dept,amount,kind,age_hours) AS
 ), tasks AS (
     INSERT INTO wf_tasks(id,instance_id,node_index,node_name,assignee_id,assignee_name,
         task_type,state,result,is_read,acted_at,created_at)
-    SELECT i.id||'-'||n.idx||'-'||(a.person->>'id'),i.id,n.idx-1,n.node->>'label',
+    SELECT i.id||'-'||n.idx||'-'||regexp_replace(a.person->>'id','^user:',''),i.id,n.idx-1,n.node->>'label',
         a.person->>'id',a.person->>'name',n.node->>'type',
         CASE WHEN i.status='RUNNING' OR n.node->>'type'='CC' THEN 'PENDING' ELSE 'DONE' END,
         CASE WHEN i.status='RUNNING' OR n.node->>'type'='CC' THEN '待处理' ELSE '同意' END,
@@ -181,7 +181,7 @@ WITH sample(doc_no,code,title,owner_id,owner_name,dept,amount,kind,age_hours) AS
     CROSS JOIN LATERAL jsonb_array_elements(n.node->'assignees') a(person)
     WHERE n.idx-1 <= i.current_node_index
     UNION ALL
-    SELECT i.id||'-cc',i.id,i.current_node_index,'归档传阅','admin','向望俊','CC',
+    SELECT i.id||'-cc',i.id,i.current_node_index,'归档传阅','user:admin','向望俊','CC',
         CASE WHEN s.kind='read' THEN 'DONE' ELSE 'PENDING' END,
         CASE WHEN s.kind='read' THEN '已阅' ELSE '待处理' END,s.kind='read',
         CASE WHEN s.kind='read' THEN i.created_at + interval '8 hours' END,i.created_at + interval '7 hours'

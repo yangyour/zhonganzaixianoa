@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUpRight,
   Building2,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Loader2,
   MessageSquare,
   Package,
@@ -41,56 +44,166 @@ import {
   claimLead as claimLeadApi,
   convertLeadToProject as convertLeadToProjectApi,
   createLead as createLeadApi,
+  formatIsoDateOnly,
   listLeads as listLeadsApi,
   safeRate,
+  type NormalizedLeadItem,
 } from '@/services/api/salesProject.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import { getTodayStr } from '@/utils/date';
 import type { EquipmentLineItem, LeadItem, ProjectRecord } from '@/types/oa';
 
-const CONVERT_BRANDS = ['华为', '深信服', 'IP-guard', '文亭', '长亭', '天融信', '安恒'] as const;
+const CONVERT_BRANDS = ['华为', '深信服', 'IP-guard', '文亭', '长亭', '天融信', '安恒', '华三'] as const;
 
-function inferConvertPreset(lead: LeadItem): {
+interface SelectOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * 商务蓝铂自定义下拉选择器（彻底替代原生黑箭头 <select>）
+ */
+const BluePlatinumSelect: React.FC<{
+  value: string;
+  onChange: (value: string) => void;
+  options: SelectOption[];
+  ariaLabel: string;
+  placeholder?: string;
+  compact?: boolean;
+  className?: string;
+}> = ({ value, onChange, options, ariaLabel, placeholder = '请选择', compact = true, className = '' }) => {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
+
+  const selected = options.find((opt) => opt.value === value);
+
+  return (
+    <div ref={wrapRef} className={`relative ${className}`}>
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={`flex items-center justify-between gap-2 rounded-[8px] border bg-white text-left transition ${
+          compact ? 'h-8 min-w-[112px] px-2.5 text-xs' : 'h-9 w-full px-3 text-[13px]'
+        } ${
+          open
+            ? 'border-[#2356D8] text-[#1D46B8] ring-2 ring-[#2356D8]/15'
+            : value
+            ? 'border-[#CBD5E1] text-slate-800 hover:border-[#94A3B8]'
+            : 'border-[#CBD5E1] text-slate-600 hover:border-[#94A3B8]'
+        }`}
+      >
+        <span className="truncate font-medium">{selected?.label ?? placeholder}</span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-150 ${
+            open ? 'rotate-180 text-[#2356D8]' : ''
+          }`}
+        />
+      </button>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="listbox"
+            initial={{ opacity: 0, y: -4, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className="absolute left-0 top-full z-40 mt-1 max-h-60 min-w-full overflow-y-auto rounded-lg border border-[#DCE3EE] bg-white py-1 shadow-[0_10px_28px_rgba(15,23,42,0.12)]"
+          >
+            {options.map((opt) => {
+              const active = opt.value === value;
+              return (
+                <button
+                  key={`${opt.value}-${opt.label}`}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onClick={() => {
+                    onChange(opt.value);
+                    setOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 whitespace-nowrap px-3 py-1.5 text-left text-xs transition ${
+                    active
+                      ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8]'
+                      : 'text-slate-700 hover:bg-[#F5F8FF] hover:text-slate-900'
+                  }`}
+                >
+                  <span className="truncate">{opt.label}</span>
+                  {active && <Check className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />}
+                </button>
+              );
+            })}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+function inferConvertPreset(lead: NormalizedLeadItem): {
   brand: string;
   productName: string;
   model: string;
   unitPrice: number;
   projectSuffix: string;
 } {
-  const text = `${lead.customer} ${lead.comments.join(' ')}`.toLowerCase();
-  if (/加密|终端|防泄密|dlp|ip-?guard|ipg/.test(text)) {
+  const realAmount = lead.estimatedAmount && lead.estimatedAmount > 0 ? lead.estimatedAmount : 0;
+  const realBrand = lead.vendorBrand && isKnownVendor(lead.vendorBrand) ? lead.vendorBrand : '';
+  const text = `${lead.customer} ${lead.title || ''} ${lead.vendorBrand || ''} ${lead.comments.join(' ')}`.toLowerCase();
+  if (realBrand === 'IP-guard' || /加密|终端|防泄密|dlp|ip-?guard|ipg/.test(text)) {
     return {
-      brand: 'IP-guard',
-      productName: '终端安全与数据防泄密平台',
+      brand: realBrand || 'IP-guard',
+      productName: lead.title || '终端安全与数据防泄密平台',
       model: 'IPG-V4-ENT',
-      unitPrice: 360000,
-      projectSuffix: '终端防泄密建设',
+      unitPrice: realAmount || 360000,
+      projectSuffix: lead.title || '终端防泄密建设',
     };
   }
-  if (/sd-?wan|零信任|防火墙|隔离|超融合|深信服/.test(text)) {
+  if (realBrand === '深信服' || /sd-?wan|零信任|防火墙|隔离|超融合|灾备|深信服/.test(text)) {
     return {
-      brand: '深信服',
-      productName: '边界安全与零信任网关',
+      brand: realBrand || '深信服',
+      productName: lead.title || '边界安全与零信任网关',
       model: 'AF-2000-FH',
-      unitPrice: 280000,
-      projectSuffix: '安全网关与组网建设',
+      unitPrice: realAmount || 280000,
+      projectSuffix: lead.title || '安全网关与组网建设',
     };
   }
-  if (/交换机|100g|数据中心|全光|无线|华为/.test(text)) {
+  if (realBrand === '华为' || /交换机|100g|数据中心|全光|无线|准入|华为/.test(text)) {
     return {
-      brand: '华为',
-      productName: '数据中心核心交换机',
+      brand: realBrand || '华为',
+      productName: lead.title || '数据中心核心交换机',
       model: 'CE16804-B',
-      unitPrice: 420000,
-      projectSuffix: '数据中心网络建设',
+      unitPrice: realAmount || 420000,
+      projectSuffix: lead.title || '数据中心网络建设',
     };
   }
   return {
-    brand: '华为',
-    productName: '网络与安全集成设备',
+    brand: realBrand || '华为',
+    productName: lead.title || '网络与安全集成设备',
     model: 'STD-2026',
-    unitPrice: 340000,
-    projectSuffix: '网络与安全建设',
+    unitPrice: realAmount || 340000,
+    projectSuffix: lead.title || '网络与安全建设',
   };
 }
 
@@ -123,13 +236,16 @@ export const SalesLeadsPage: React.FC = () => {
   } = useOAStore();
 
   const currentUser = user?.name || '向望俊';
+  const currentUserId = user?.id || '';
   const leadSources = methodologyConfig.options.customerSources;
   const riskOptions = methodologyConfig.options.riskTypes;
+  const fallbackLeadsRef = useRef(visibleLeads);
+  fallbackLeadsRef.current = visibleLeads;
 
-  // Remote 模式可选同步数据（mock 模式直接响应 OAStoreContext 实时状态）
-  const [remoteLeads, setRemoteLeads] = useState<LeadItem[] | null>(null);
-  const leads = useMemo(
-    () => (API_MODE === 'remote' && remoteLeads ? remoteLeads : visibleLeads),
+  // Remote 模式拉取真实 DB 线索（mock 模式直接响应 OAStoreContext 实时状态）
+  const [remoteLeads, setRemoteLeads] = useState<NormalizedLeadItem[] | null>(null);
+  const leads: NormalizedLeadItem[] = useMemo(
+    () => (API_MODE === 'remote' && remoteLeads ? remoteLeads : (visibleLeads as NormalizedLeadItem[])),
     [remoteLeads, visibleLeads]
   );
 
@@ -146,7 +262,10 @@ export const SalesLeadsPage: React.FC = () => {
   // 新增线索弹窗
   const [createOpen, setCreateOpen] = useState(false);
   const [newCustomer, setNewCustomer] = useState('');
+  const [newTitle, setNewTitle] = useState('');
   const [newSource, setNewSource] = useState(leadSources[0] || '原厂生态协同');
+  const [newBrand, setNewBrand] = useState<string>('华为');
+  const [newEstimatedWan, setNewEstimatedWan] = useState('');
   const [newNote, setNewNote] = useState('');
   const [creatingLead, setCreatingLead] = useState(false);
 
@@ -156,7 +275,7 @@ export const SalesLeadsPage: React.FC = () => {
   const [submittingComment, setSubmittingComment] = useState(false);
 
   // 一键转正式立项弹窗（带入客户信息与预估产品设备清单）
-  const [convertTarget, setConvertTarget] = useState<LeadItem | null>(null);
+  const [convertTarget, setConvertTarget] = useState<NormalizedLeadItem | null>(null);
   const [projName, setProjName] = useState('');
   const [projBrand, setProjBrand] = useState<string>('华为');
   const [projRiskType, setProjRiskType] = useState<ProjectRecord['riskType']>('无风险');
@@ -169,7 +288,11 @@ export const SalesLeadsPage: React.FC = () => {
     async (signal?: AbortSignal) => {
       if (API_MODE !== 'remote') return;
       try {
-        const res = await listLeadsApi({}, visibleLeads, signal);
+        const res = await listLeadsApi(
+          { tab: 'all', currentUser, currentUserId },
+          fallbackLeadsRef.current,
+          signal
+        );
         if (res.source === 'remote') {
           setRemoteLeads(res.data);
         }
@@ -177,7 +300,7 @@ export const SalesLeadsPage: React.FC = () => {
         // AbortError 或网络异常静默降级至本地状态
       }
     },
-    [visibleLeads]
+    [currentUser, currentUserId]
   );
 
   useEffect(() => {
@@ -188,7 +311,11 @@ export const SalesLeadsPage: React.FC = () => {
   }, [refreshRemoteLeads]);
 
   const isMyLead = useCallback(
-    (l: LeadItem) => l.owner === currentUser || l.salesOwner === currentUser,
+    (l: NormalizedLeadItem) =>
+      Boolean(
+        l.isMine ||
+          (l.owner && l.owner !== '-' && (l.owner === currentUser || l.salesOwner === currentUser))
+      ),
     [currentUser]
   );
 
@@ -210,28 +337,37 @@ export const SalesLeadsPage: React.FC = () => {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   }, [convertItems, manualFallbackAmount]);
 
-  const pendingCount = useMemo(() => leads.filter((l) => l.status === '待认领').length, [leads]);
+  const pendingCount = useMemo(
+    () => leads.filter((l) => l.status === '待认领' && !l.isClosed).length,
+    [leads]
+  );
   const myLeads = useMemo(() => leads.filter(isMyLead), [leads, isMyLead]);
   const myFollowingCount = useMemo(
-    () => myLeads.filter((l) => l.status === '跟进中').length,
+    () => myLeads.filter((l) => l.status === '跟进中' && !l.isClosed).length,
     [myLeads]
   );
-  const convertedCount = useMemo(() => leads.filter((l) => l.status === '已转项目').length, [leads]);
+  const convertedCount = useMemo(
+    () => leads.filter((l) => l.status === '已转项目' && !l.isClosed).length,
+    [leads]
+  );
   const convRate = useMemo(() => Math.round(safeRate(convertedCount, leads.length, 0)), [convertedCount, leads.length]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     const base = leads.filter((l) => {
       if (tab === 'pool') {
-        if (l.status !== '待认领') return false;
+        if (l.status !== '待认领' || l.isClosed) return false;
       } else {
         if (!isMyLead(l)) return false;
-        if (mineStatusFilter !== '全部' && l.status !== mineStatusFilter) return false;
+        if (mineStatusFilter === '跟进中' && (l.status !== '跟进中' || l.isClosed)) return false;
+        if (mineStatusFilter === '已转项目' && (l.status !== '已转项目' || l.isClosed)) return false;
       }
       if (
         kw &&
         !l.customer.toLowerCase().includes(kw) &&
         !l.code.toLowerCase().includes(kw) &&
+        !(l.title || '').toLowerCase().includes(kw) &&
+        !(l.vendorBrand || '').toLowerCase().includes(kw) &&
         !l.comments.some((c) => c.toLowerCase().includes(kw))
       ) {
         return false;
@@ -249,7 +385,7 @@ export const SalesLeadsPage: React.FC = () => {
     );
   }, [leads, tab, mineStatusFilter, keyword, sourceFilter, isMyLead, sortState]);
 
-  const handleClaimLead = async (item: LeadItem) => {
+  const handleClaimLead = async (item: NormalizedLeadItem) => {
     if (claimingRef.current.has(item.id)) return;
     claimingRef.current.add(item.id);
     setClaimingIds((prev) => ({ ...prev, [item.id]: true }));
@@ -257,6 +393,7 @@ export const SalesLeadsPage: React.FC = () => {
     try {
       const res = await claimLeadApi(item.id, {
         operator: currentUser,
+        operatorId: currentUserId,
         currentLeads: leads,
       });
 
@@ -271,11 +408,18 @@ export const SalesLeadsPage: React.FC = () => {
       }
 
       if (res.ok) {
-        claimLeadInStore(item.id);
-        if (API_MODE === 'remote' && res.data) {
+        if (API_MODE === 'remote' && res.source === 'remote' && res.data) {
           setRemoteLeads((prev) =>
-            prev ? prev.map((l) => (l.id === item.id ? { ...l, ...res.data } : l)) : prev
+            prev ? prev.map((l) => (l.id === item.id ? { ...l, ...res.data, isMine: true } : l)) : prev
           );
+          pushToast(res.message, 'success');
+        } else {
+          claimLeadInStore(item.id);
+          if (API_MODE === 'remote' && res.data) {
+            setRemoteLeads((prev) =>
+              prev ? prev.map((l) => (l.id === item.id ? { ...l, ...res.data, isMine: true } : l)) : prev
+            );
+          }
         }
       }
     } finally {
@@ -293,12 +437,28 @@ export const SalesLeadsPage: React.FC = () => {
     if (!cus || creatingLead) return;
     setCreatingLead(true);
     try {
-      const res = await createLeadApi({ customer: cus, source: newSource, note: newNote });
-      addLeadInStore(cus, newSource, newNote);
-      if (API_MODE === 'remote' && res.data) {
-        setRemoteLeads((prev) => (prev ? [res.data, ...prev] : prev));
+      const wanVal = Number(newEstimatedWan);
+      const estimatedYuan = Number.isFinite(wanVal) && wanVal > 0 ? Math.round(wanVal * 10000) : 0;
+      const res = await createLeadApi({
+        customer: cus,
+        title: newTitle.trim() || undefined,
+        source: newSource,
+        vendorBrand: newBrand,
+        estimatedAmount: estimatedYuan,
+        note: newNote,
+      });
+      if (API_MODE === 'remote' && res.source === 'remote' && res.data) {
+        setRemoteLeads((prev) => (prev ? [res.data, ...prev] : [res.data]));
+        pushToast(`已新增线索 ${res.data.code}`, 'success');
+      } else {
+        addLeadInStore(cus, newSource, newNote);
+        if (API_MODE === 'remote' && res.data) {
+          setRemoteLeads((prev) => (prev ? [res.data, ...prev] : prev));
+        }
       }
       setNewCustomer('');
+      setNewTitle('');
+      setNewEstimatedWan('');
       setNewNote('');
       setCreateOpen(false);
       setTab('pool');
@@ -309,11 +469,17 @@ export const SalesLeadsPage: React.FC = () => {
 
   const handleSubmitComment = async () => {
     if (!commentTarget || !commentInput.trim() || submittingComment) return;
+    if (API_MODE === 'remote' && commentTarget.status === '待认领') {
+      pushToast('请先认领线索后再新增跟进记录', 'warning');
+      return;
+    }
     const text = commentInput.trim();
     setSubmittingComment(true);
     try {
       const res = await addLeadCommentApi(commentTarget.id, text, { operator: currentUser });
-      commentLeadInStore(commentTarget.id, text);
+      if (API_MODE !== 'remote' || res.source !== 'remote') {
+        commentLeadInStore(commentTarget.id, text);
+      }
       if (API_MODE === 'remote' && res.data) {
         setRemoteLeads((prev) =>
           prev
@@ -332,12 +498,12 @@ export const SalesLeadsPage: React.FC = () => {
     }
   };
 
-  const openConvertModal = (lead: LeadItem) => {
+  const openConvertModal = (lead: NormalizedLeadItem) => {
     const matched = customers.find((c) => c.name === lead.customer);
     const preset = inferConvertPreset(lead);
     const shortName = matched?.shortName || lead.customer.slice(0, 8);
     setConvertTarget(lead);
-    setProjName(`${shortName}-${preset.projectSuffix}`);
+    setProjName(lead.title ? `${shortName}-${lead.title}` : `${shortName}-${preset.projectSuffix}`);
     setProjBrand(preset.brand);
     setProjRiskType('无风险');
     setProjSignDate(getDefaultSignDate());
@@ -391,6 +557,7 @@ export const SalesLeadsPage: React.FC = () => {
       );
       const res = await convertLeadToProjectApi(convertTarget.id, {
         projectName: projName.trim(),
+        customerId: convertTarget.customerId,
         customerName: convertTarget.customer,
         brand: projBrand,
         expectedAmount: convertEstimatedAmount,
@@ -402,22 +569,34 @@ export const SalesLeadsPage: React.FC = () => {
         operator: currentUser,
       });
 
-      convertLeadInStore(convertTarget.id, {
-        projectName: projName.trim(),
-        brand: projBrand,
-        expectedAmount: convertEstimatedAmount,
-      });
-
-      if (API_MODE === 'remote' && res.data) {
+      if (API_MODE === 'remote' && res.source === 'remote' && res.data) {
         setRemoteLeads((prev) =>
           prev
             ? prev.map((l) =>
                 l.id === convertTarget.id
-                  ? { ...l, status: '已转项目', linkedProjectCode: res.data.projectCode }
+                  ? { ...l, status: '已转项目', rawStatus: '已转立项', linkedProjectCode: res.data.projectCode }
                   : l
               )
             : prev
         );
+        pushToast(`已转立项 ${res.data.projectCode}`, 'success');
+      } else {
+        convertLeadInStore(convertTarget.id, {
+          projectName: projName.trim(),
+          brand: projBrand,
+          expectedAmount: convertEstimatedAmount,
+        });
+        if (API_MODE === 'remote' && res.data) {
+          setRemoteLeads((prev) =>
+            prev
+              ? prev.map((l) =>
+                  l.id === convertTarget.id
+                    ? { ...l, status: '已转项目', linkedProjectCode: res.data.projectCode }
+                    : l
+                )
+              : prev
+          );
+        }
       }
 
       setConvertTarget(null);
@@ -482,16 +661,16 @@ export const SalesLeadsPage: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2">
           {tab === 'mine' && (
-            <select
-              aria-label="按线索状态筛选"
+            <BluePlatinumSelect
+              ariaLabel="按线索状态筛选"
               value={mineStatusFilter}
-              onChange={(e) => setMineStatusFilter(e.target.value as typeof mineStatusFilter)}
-              className="oa-input h-8 w-auto py-1 text-xs"
-            >
-              <option value="全部">全部状态</option>
-              <option value="跟进中">跟进中</option>
-              <option value="已转项目">已转项目</option>
-            </select>
+              onChange={(v) => setMineStatusFilter(v as typeof mineStatusFilter)}
+              options={[
+                { value: '全部', label: '全部状态' },
+                { value: '跟进中', label: '跟进中' },
+                { value: '已转项目', label: '已转项目' },
+              ]}
+            />
           )}
           <SearchPillInput
             value={keyword}
@@ -499,19 +678,15 @@ export const SalesLeadsPage: React.FC = () => {
             placeholder="搜索客户、编码或备注"
             widthClass="w-48"
           />
-          <select
-            aria-label="按线索来源筛选"
+          <BluePlatinumSelect
+            ariaLabel="按线索来源筛选"
             value={sourceFilter}
-            onChange={(e) => setSourceFilter(e.target.value)}
-            className="oa-input h-8 w-auto py-1 text-xs"
-          >
-            <option value="">全部来源</option>
-            {sourceChoices.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
+            onChange={setSourceFilter}
+            options={[
+              { value: '', label: '全部来源' },
+              ...sourceChoices.map((s) => ({ value: s, label: s })),
+            ]}
+          />
           <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-brand h-8 px-3.5 text-xs">
             <Plus className="h-3.5 w-3.5" />
             新增线索
@@ -571,26 +746,45 @@ export const SalesLeadsPage: React.FC = () => {
                   const latestNote = item.comments[item.comments.length - 1];
                   const isClaiming = Boolean(claimingIds[item.id]);
                   const existingCus = customers.find((c) => c.name === item.customer);
+                  const displayDate =
+                    item.claimedAt && item.claimedAt !== '-'
+                      ? formatIsoDateOnly(item.claimedAt, item.claimedAt)
+                      : formatIsoDateOnly(item.createdAt, item.createdAt);
 
                   return (
                     <tr key={item.id} className="oa-row group">
                       <td className="whitespace-nowrap pl-5 pr-3 py-3">
                         <CodeChip value={item.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
                       </td>
-                      <td className="max-w-[320px] px-3 py-3">
+                      <td className="max-w-[340px] px-3 py-3">
                         <div className="flex items-center gap-1.5">
                           <span className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
                             {item.customer}
                           </span>
+                          {item.vendorBrand && isKnownVendor(item.vendorBrand) && (
+                            <VendorLogo brand={item.vendorBrand} size="xs" variant="glyph" />
+                          )}
                           {existingCus && (
                             <span className="shrink-0 rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-medium text-[#1D46B8]">
                               {existingCus.tier}
                             </span>
                           )}
+                          {item.estimatedAmountWan !== undefined && item.estimatedAmountWan > 0 && (
+                            <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-[#2356D8]">
+                              ¥{item.estimatedAmountWan.toFixed(1)}万
+                            </span>
+                          )}
                         </div>
-                        {latestNote && (
-                          <div className="mt-0.5 truncate text-[11px] text-slate-400" title={latestNote}>
-                            {latestNote}
+                        {(item.title || latestNote) && (
+                          <div
+                            className="mt-0.5 truncate text-[11px] text-slate-400"
+                            title={latestNote || item.title}
+                          >
+                            {item.title && item.title !== item.customer
+                              ? latestNote
+                                ? `${item.title} · ${latestNote}`
+                                : item.title
+                              : latestNote}
                           </div>
                         )}
                       </td>
@@ -600,7 +794,13 @@ export const SalesLeadsPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-3 py-3">
-                        <StatusBadge value={item.status} />
+                        {item.isClosed ? (
+                          <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-500 ring-1 ring-inset ring-slate-200">
+                            已关闭
+                          </span>
+                        ) : (
+                          <StatusBadge value={item.status} />
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600">
                         {item.owner !== '-' ? (
@@ -610,7 +810,7 @@ export const SalesLeadsPage: React.FC = () => {
                         )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-xs tabular-nums text-slate-400">
-                        {item.claimedAt && item.claimedAt !== '-' ? item.claimedAt : item.createdAt}
+                        {displayDate}
                       </td>
                       <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right">
                         <div className="inline-flex items-center gap-2">
@@ -624,7 +824,9 @@ export const SalesLeadsPage: React.FC = () => {
                             {item.comments.length}
                           </button>
 
-                          {item.status === '待认领' ? (
+                          {item.isClosed ? (
+                            <span className="text-[11px] text-slate-400">已归档</span>
+                          ) : item.status === '待认领' ? (
                             <button
                               type="button"
                               disabled={isClaiming}
@@ -693,24 +895,59 @@ export const SalesLeadsPage: React.FC = () => {
         }
       >
         <div className="space-y-3.5 text-xs">
-          <div>
-            <label className="mb-1.5 block font-medium text-slate-600">客户名称 *</label>
-            <input
-              value={newCustomer}
-              onChange={(e) => setNewCustomer(e.target.value)}
-              placeholder="输入客户全称"
-              className="oa-input"
-            />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-600">客户名称 *</label>
+              <input
+                value={newCustomer}
+                onChange={(e) => setNewCustomer(e.target.value)}
+                placeholder="输入客户全称"
+                className="oa-input"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-600">线索主题</label>
+              <input
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder="如：核心网安全升级"
+                className="oa-input"
+              />
+            </div>
           </div>
-          <div>
-            <label className="mb-1.5 block font-medium text-slate-600">线索来源</label>
-            <select value={newSource} onChange={(e) => setNewSource(e.target.value)} className="oa-input">
-              {sourceChoices.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-600">线索来源</label>
+              <BluePlatinumSelect
+                ariaLabel="选择线索来源"
+                compact={false}
+                value={newSource}
+                onChange={setNewSource}
+                options={sourceChoices.map((s) => ({ value: s, label: s }))}
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-600">意向品牌</label>
+              <BluePlatinumSelect
+                ariaLabel="选择意向品牌"
+                compact={false}
+                value={newBrand}
+                onChange={setNewBrand}
+                options={CONVERT_BRANDS.map((b) => ({ value: b, label: b }))}
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-600">预估金额（万）</label>
+              <input
+                type="number"
+                min={0}
+                step="0.1"
+                value={newEstimatedWan}
+                onChange={(e) => setNewEstimatedWan(e.target.value)}
+                placeholder="如：50"
+                className="oa-input tabular-nums"
+              />
+            </div>
           </div>
           <div>
             <label className="mb-1.5 block font-medium text-slate-600">初步需求说明</label>
@@ -846,23 +1083,18 @@ export const SalesLeadsPage: React.FC = () => {
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">主品牌</label>
-              <select
+              <BluePlatinumSelect
+                ariaLabel="选择项目主品牌"
+                compact={false}
                 value={projBrand}
-                onChange={(e) => {
-                  const nextBrand = e.target.value;
+                onChange={(nextBrand) => {
                   setProjBrand(nextBrand);
                   setConvertItems((prev) =>
                     prev.map((it, idx) => (idx === 0 ? { ...it, brand: nextBrand } : it))
                   );
                 }}
-                className="oa-input"
-              >
-                {CONVERT_BRANDS.map((b) => (
-                  <option key={b} value={b}>
-                    {b}
-                  </option>
-                ))}
-              </select>
+                options={CONVERT_BRANDS.map((b) => ({ value: b, label: b }))}
+              />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">预计签约日</label>
@@ -878,17 +1110,13 @@ export const SalesLeadsPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block font-medium text-slate-600">风险类型</label>
-              <select
+              <BluePlatinumSelect
+                ariaLabel="选择风险类型"
+                compact={false}
                 value={projRiskType}
-                onChange={(e) => setProjRiskType(e.target.value as ProjectRecord['riskType'])}
-                className="oa-input"
-              >
-                {riskOptions.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setProjRiskType(v as ProjectRecord['riskType'])}
+                options={riskOptions.map((r) => ({ value: r, label: r }))}
+              />
             </div>
             {convertItems.length === 0 && (
               <div>

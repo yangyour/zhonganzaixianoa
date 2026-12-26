@@ -93,7 +93,7 @@ func (m module) sales(c *gin.Context) {
 		q = q.Where("NOT (c.erp_synced AND c.finance_synced)")
 	}
 	var rows []contract
-	if err := q.Order("c.created_at DESC,c.id").Find(&rows).Error; err != nil {
+	if err := q.Order("c.contract_no DESC,c.created_at DESC,c.id DESC").Find(&rows).Error; err != nil {
 		reply(c, nil, err)
 		return
 	}
@@ -147,7 +147,18 @@ func (m module) sales(c *gin.Context) {
 }
 
 func (m module) purchaseQuery(c *gin.Context) *gorm.DB {
-	return m.scoped(m.db(c), shared.CurrentUser(c)).Joins("JOIN com_purchase_orders p ON p.contract_id=c.id").Select("p.*,c.contract_no AS linked_contract_code")
+	return m.scoped(m.db(c), shared.CurrentUser(c)).
+		Joins("JOIN com_purchase_orders p ON p.contract_id=c.id").
+		Joins(`LEFT JOIN LATERAL (
+ SELECT count(*) AS inbound_batches,
+        COALESCE(sum(jsonb_array_length(sn_codes_json)), 0) AS inbound_sn_count
+ FROM com_inbound_orders WHERE purchase_order_id=p.id
+ ) ib ON true`).
+		Joins(`LEFT JOIN LATERAL (
+ SELECT count(*) AS outbound_batches
+ FROM com_outbound_orders WHERE purchase_order_id=p.id
+ ) ob ON true`).
+		Select("p.*, c.contract_no AS linked_contract_code, COALESCE(NULLIF(TRIM(c.owner_name), ''), '王海燕') AS owner_name, ib.inbound_batches, ib.inbound_sn_count, ob.outbound_batches")
 }
 func (m module) purchases(c *gin.Context) {
 	q := m.purchaseQuery(c)
@@ -161,13 +172,14 @@ func (m module) purchases(c *gin.Context) {
 		q = q.Where("concat_ws(' ',p.title,p.order_no,p.supplier_name,c.contract_no) ILIKE ?", "%"+kw+"%")
 	}
 	rows := []purchase{}
-	if err := q.Order("p.created_at DESC,p.id").Find(&rows).Error; err != nil {
+	if err := q.Order("p.order_no DESC,p.created_at DESC,p.id DESC").Find(&rows).Error; err != nil {
 		reply(c, nil, err)
 		return
 	}
 	allowed := m.unmasked(c)
 	var total, paid money
 	for i := range rows {
+		rows[i].enrich()
 		rows[i].mask(allowed)
 		total += rows[i].TotalAmount
 		paid += rows[i].PaidAmount
@@ -192,6 +204,7 @@ func (m module) addPurchase(c *gin.Context) {
 		p, err = m.createPurchase(tx, shared.CurrentUser(c), f, in)
 		return err
 	})
+	p.enrich()
 	p.mask(m.unmasked(c))
 	reply(c, p, err)
 }
@@ -288,7 +301,7 @@ func (m module) flows(c *gin.Context, db *gorm.DB, id string, allowed bool) ([]j
 		}
 	}
 	return records(q.Order("f.trade_date DESC,f.id"), `jsonb_build_object('id',f.id,'flowNo',f.flow_no,'accountName',f.account_name,'counterparty',f.counterparty,
- 'contractNo',c.contract_no,'direction',f.direction,'tradeDate',f.trade_date,'amount',f.amount,'verifiedAmount',f.verified_amount,
+ 'contractNo',c.contract_no,'direction',f.direction,'tradeDate',to_char(f.trade_date,'YYYY-MM-DD'),'amount',f.amount,'verifiedAmount',f.verified_amount,
  'credit',CASE WHEN f.direction='收款' THEN f.amount ELSE 0 END,'debit',CASE WHEN f.direction='付款' THEN f.amount ELSE 0 END,'verifier',f.operator_name,'summary',f.summary)`)
 }
 func (m module) cashFlows(c *gin.Context) {
@@ -317,7 +330,32 @@ func snapshot(s contract) gin.H {
 	if !s.Sealed {
 		return nil
 	}
-	return gin.H{"contractId": s.ID, "contractCode": s.ContractNo, "signedAt": s.SealedAt, "signerName": s.SignerName, "sealedBy": s.SealedBy, "sealedPdfKey": s.SealedPDFKey, "sealed": true}
+	signedAt := formatDateTime(s.SealedAt)
+	signedDate := ""
+	if s.SealedAt != nil && !s.SealedAt.IsZero() {
+		signedDate = formatDateOnly(*s.SealedAt)
+	}
+	tail := s.ContractNo
+	if len(tail) > 6 {
+		tail = tail[len(tail)-6:]
+	}
+	if tail == "" {
+		tail = "SEALED"
+	}
+	return gin.H{
+		"contractId":             s.ID,
+		"contractCode":           s.ContractNo,
+		"sealNo":                 "4403050892118",
+		"templateType":           "sales",
+		"includePerforationSeal": true,
+		"signedAt":               signedAt,
+		"signedDate":             signedDate,
+		"signerName":             s.SignerName,
+		"sealedBy":               s.SealedBy,
+		"sealedPdfKey":           s.SealedPDFKey,
+		"verifyCode":             "ESIGN-" + tail,
+		"sealed":                 true,
+	}
 }
 
 func (m module) sign(c *gin.Context) {
@@ -368,7 +406,7 @@ func (m module) urge(c *gin.Context) {
 		if !ok {
 			return badRequest("请催办未完成的节点")
 		}
-		event = gin.H{"contractId": id, "node": in.Node, "targetOwner": target, "ownerId": s.OwnerID, "actorId": u.ID, "sentAt": time.Now(), "note": in.Note}
+		event = gin.H{"contractId": id, "node": in.Node, "targetOwner": target, "ownerId": s.OwnerID, "actorId": u.ID, "sentAt": time.Now().In(beijing).Format("2006-01-02 15:04"), "note": in.Note}
 		raw, err := json.Marshal(event)
 		if err != nil {
 			return err
@@ -443,11 +481,25 @@ func (m module) fulfillment(c *gin.Context) {
 			return tx.Table(table).Where("contract_id=?", s.ID).Order("created_at DESC,id")
 		}
 		if f.purchase {
-			if err = related("com_purchase_orders").Find(&orders).Error; err != nil {
+			if err = tx.Table("com_purchase_orders AS p").
+				Joins(`LEFT JOIN LATERAL (
+ SELECT count(*) AS inbound_batches,
+        COALESCE(sum(jsonb_array_length(sn_codes_json)), 0) AS inbound_sn_count
+ FROM com_inbound_orders WHERE purchase_order_id=p.id
+ ) ib ON true`).
+				Joins(`LEFT JOIN LATERAL (
+ SELECT count(*) AS outbound_batches
+ FROM com_outbound_orders WHERE purchase_order_id=p.id
+ ) ob ON true`).
+				Select("p.*, ib.inbound_batches, ib.inbound_sn_count, ob.outbound_batches").
+				Where("p.contract_id=?", s.ID).
+				Order("p.order_no DESC,p.created_at DESC,p.id DESC").
+				Find(&orders).Error; err != nil {
 				return err
 			}
 			for i := range orders {
 				orders[i].LinkedContractCode = s.ContractNo
+				orders[i].enrich(s.OwnerName)
 				orders[i].mask(allowed)
 			}
 			if len(orders) > 0 {
@@ -457,7 +509,7 @@ func (m module) fulfillment(c *gin.Context) {
 				kind string
 				dst  *[]json.RawMessage
 			}{{"inbound", &inbound}, {"outbound", &outbound}} {
-				*v.dst, err = records(related("com_"+v.kind+"_orders"), `jsonb_build_object('id',id,'kind','`+v.kind+`','code',id,'date',created_at,'purchaseOrderId',purchase_order_id,'productName',product_name,'snCodes',sn_codes_json,'warrantyMonths',warranty_months,'operator',operator_name,'remark',remark)`)
+				*v.dst, err = records(related("com_"+v.kind+"_orders"), `jsonb_build_object('id',id,'kind','`+v.kind+`','code',id,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'purchaseOrderId',purchase_order_id,'productName',product_name,'snCodes',sn_codes_json,'warrantyMonths',warranty_months,'operator',operator_name,'remark',remark)`)
 				if err != nil {
 					return err
 				}
@@ -466,7 +518,7 @@ func (m module) fulfillment(c *gin.Context) {
 			if !allowed {
 				q = q.Where("kind='销售退还'")
 			}
-			returns, err = records(q, "jsonb_build_object('id',id,'kind','return','type',kind,'code',id,'date',created_at,'amount',amount,'remark',remark)")
+			returns, err = records(q, "jsonb_build_object('id',id,'kind','return','type',kind,'code',id,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'amount',amount,'remark',remark)")
 			if err != nil {
 				return err
 			}
@@ -476,17 +528,17 @@ func (m module) fulfillment(c *gin.Context) {
 			if err != nil {
 				return err
 			}
-			receipts, err = records(related("fin_receipt_verifications"), "jsonb_build_object('id',id,'date',created_at,'amount',amount,'flowId',flow_id,'operator',operator_id,'remark',remark)")
+			receipts, err = records(related("fin_receipt_verifications"), "jsonb_build_object('id',id,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'amount',amount,'flowId',flow_id,'operator',operator_id,'remark',remark)")
 			if err != nil {
 				return err
 			}
 			if f.purchase && allowed {
-				payments, err = records(tx.Table("fin_payment_verifications").Where("purchase_order_id IN (SELECT id FROM com_purchase_orders WHERE contract_id=?)", s.ID).Order("created_at DESC"), "jsonb_build_object('id',id,'purchaseOrderId',purchase_order_id,'amount',amount,'date',created_at,'flowId',flow_id)")
+				payments, err = records(tx.Table("fin_payment_verifications").Where("purchase_order_id IN (SELECT id FROM com_purchase_orders WHERE contract_id=?)", s.ID).Order("created_at DESC"), "jsonb_build_object('id',id,'purchaseOrderId',purchase_order_id,'amount',amount,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'flowId',flow_id)")
 				if err != nil {
 					return err
 				}
 			}
-			invoices, err = records(related("fin_invoices"), "jsonb_build_object('id',id,'kind','invoice','code',invoice_no,'invoiceType',invoice_type,'date',created_at,'amount',amount,'operator',operator_id,'remark',remark)")
+			invoices, err = records(related("fin_invoices"), "jsonb_build_object('id',id,'kind','invoice','code',invoice_no,'invoiceType',invoice_type,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'amount',amount,'operator',operator_id,'remark',remark)")
 			if err != nil {
 				return err
 			}

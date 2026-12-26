@@ -42,6 +42,8 @@ import {
   classifyProjectRisk,
   computeAnalysisWinScore,
   formatStageLabel,
+  type CustomAnalysisItem,
+  type SalesMethodologyConfig,
 } from '@/config/salesMethodology';
 import {
   ACTIVE_PROJECT_STAGES,
@@ -51,20 +53,38 @@ import {
   SALES_SEVEN_STEPS,
   type ProjectStageName,
 } from '@/config/salesSevenSteps';
+import { API_MODE } from '@/services/http';
 import {
   advanceProjectStage as advanceProjectStageApi,
   buildProjectDiagnosisSuggestions,
+  saveProjectAnalysis,
   submitClosingSummary,
   syncNextPlanToDailyReport,
   syncPriceFromQuotation,
   toggleCheckpoint,
   toggleStageSwitch,
+  validateStageAdvanceGate,
 } from '@/services/api/methodology.api';
+import {
+  getProjectAnalysis,
+  normalizeStageKey,
+  quickUpdateProjectStrategy,
+  type NormalizedProjectRecord,
+} from '@/services/api/salesProject.api';
+import { getTodayStr } from '@/utils/date';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
-import type { ProjectClosingSummary, ProjectProductLine, ProjectRecord } from '@/types/oa';
+import type {
+  ProjectAnalysisEntry,
+  ProjectClosingSummary,
+  ProjectProductLine,
+  ProjectRecord,
+} from '@/types/oa';
 
 interface ProjectLifecycleDrawerProps {
   projectId: string | null;
+  projectOverride?: ProjectRecord | null;
+  remoteProjects?: ProjectRecord[];
+  onProjectPatched?: (id: string, patch: Partial<ProjectRecord>) => void;
   onClose: () => void;
   onOpenCustomer?: (customerName: string) => void;
 }
@@ -72,8 +92,447 @@ interface ProjectLifecycleDrawerProps {
 type TopDetailTab = 'info' | 'analysis' | 'reports' | 'history' | 'linkage';
 type LinkageSubTab = 'contract' | 'test' | 'delivery' | 'expense' | 'service';
 
+function polarPoint(cx: number, cy: number, r: number, angleDeg: number) {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+}
+
+function buildRingArc(cx: number, cy: number, innerR: number, outerR: number, startDeg: number, endDeg: number) {
+  const outerStart = polarPoint(cx, cy, outerR, startDeg);
+  const outerEnd = polarPoint(cx, cy, outerR, endDeg);
+  const innerEnd = polarPoint(cx, cy, innerR, endDeg);
+  const innerStart = polarPoint(cx, cy, innerR, startDeg);
+  const largeArc = endDeg - startDeg > 180 ? 1 : 0;
+  return [
+    `M ${outerStart.x.toFixed(2)} ${outerStart.y.toFixed(2)}`,
+    `A ${outerR} ${outerR} 0 ${largeArc} 1 ${outerEnd.x.toFixed(2)} ${outerEnd.y.toFixed(2)}`,
+    `L ${innerEnd.x.toFixed(2)} ${innerEnd.y.toFixed(2)}`,
+    `A ${innerR} ${innerR} 0 ${largeArc} 0 ${innerStart.x.toFixed(2)} ${innerStart.y.toFixed(2)}`,
+    'Z',
+  ].join(' ');
+}
+
+const RemoteThreeRingDiagram: React.FC<{
+  title: string;
+  doneCount: number;
+  totalCount: number;
+  centerCode: string;
+  centerLabel: string;
+  centerAchieved: boolean;
+  centerId?: string;
+  segments: { id: string; label: string; achieved: boolean }[];
+  activeColor: string;
+  focusedId: string | null;
+  onSelectId: (id: string) => void;
+}> = ({
+  title,
+  doneCount,
+  totalCount,
+  centerCode,
+  centerLabel,
+  centerAchieved,
+  centerId,
+  segments,
+  activeColor,
+  focusedId,
+  onSelectId,
+}) => {
+  const size = 204;
+  const cx = size / 2;
+  const cy = size / 2;
+  const innerR = 42;
+  const outerR = 90;
+  const labelR = 66;
+  const gapDeg = segments.length > 1 ? 3.2 : 0;
+  const sliceSpan = segments.length > 0 ? 360 / segments.length : 360;
+  const startOffset = segments.length >= 6 ? -30 : 0;
+
+  return (
+    <div className="flex flex-col items-center gap-1.5">
+      <svg viewBox={`0 0 ${size} ${size}`} className="h-[184px] w-[184px] shrink-0 select-none">
+        {segments.map((seg, idx) => {
+          const start = startOffset + idx * sliceSpan + gapDeg / 2;
+          const end = startOffset + (idx + 1) * sliceSpan - gapDeg / 2;
+          const pos = polarPoint(cx, cy, labelR, (start + end) / 2);
+          const isFocused = focusedId === seg.id;
+          return (
+            <g key={seg.id} onClick={() => onSelectId(seg.id)} className="cursor-pointer hover:opacity-90">
+              <path
+                d={buildRingArc(cx, cy, innerR, outerR, start, end)}
+                fill={seg.achieved ? activeColor : '#E8EEF5'}
+                stroke={isFocused ? '#0F172A' : '#FFFFFF'}
+                strokeWidth={isFocused ? 2.2 : 1.5}
+              />
+              <text
+                x={pos.x}
+                y={pos.y}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={segments.length >= 6 ? 10 : 11}
+                fontWeight={600}
+                fill={seg.achieved ? '#FFFFFF' : '#475569'}
+              >
+                {seg.label.slice(0, 4)}
+              </text>
+            </g>
+          );
+        })}
+        <g onClick={() => centerId && onSelectId(centerId)} className={centerId ? 'cursor-pointer' : ''}>
+          <circle
+            cx={cx}
+            cy={cy}
+            r={35}
+            fill={centerAchieved ? activeColor : '#F1F5F9'}
+            stroke={centerId && focusedId === centerId ? '#0F172A' : '#FFFFFF'}
+            strokeWidth={2.5}
+          />
+          <text
+            x={cx}
+            y={cy - 6}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={centerCode.length > 2 ? 11.5 : 13.5}
+            fontWeight={700}
+            fill={centerAchieved ? '#FFFFFF' : '#334155'}
+          >
+            {centerCode}
+          </text>
+          <text
+            x={cx}
+            y={cy + 10}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={10}
+            fontWeight={500}
+            fill={centerAchieved ? 'rgba(255,255,255,0.92)' : '#64748B'}
+          >
+            {centerLabel}
+          </text>
+        </g>
+      </svg>
+      <div className="flex items-center gap-1.5 text-[11px] text-slate-600">
+        <span className="max-w-[152px] truncate font-medium">{title}</span>
+        <span className="font-mono font-semibold tabular-nums text-slate-800">
+          {doneCount}/{totalCount}
+        </span>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * 远程项目专用三环赢单分析工作板（确保 PostgreSQL 实机项目实时更新 xWyF 并直写 PUT /analysis）
+ */
+const RemoteProjectAnalysisPanel: React.FC<{
+  project: ProjectRecord;
+  methodologyConfig: SalesMethodologyConfig;
+  isClosed: boolean;
+  onUpdateEntries: (
+    nextEntries: Record<string, ProjectAnalysisEntry>,
+    extraPatch?: Partial<ProjectRecord>
+  ) => void;
+  onSyncPlanToDaily: (planText: string) => void;
+  onOpenCustomize: (section?: 'elements' | 'winForce' | 'strategy') => void;
+}> = ({
+  project,
+  methodologyConfig,
+  isClosed,
+  onUpdateEntries,
+  onSyncPlanToDaily,
+  onOpenCustomize,
+}) => {
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const enabledItems = useMemo(
+    () => methodologyConfig.analysisItems.filter((it) => it.enabled),
+    [methodologyConfig.analysisItems]
+  );
+  const validItemIds = useMemo(
+    () => new Set(methodologyConfig.analysisItems.map((it) => it.id)),
+    [methodologyConfig.analysisItems]
+  );
+
+  const elementsItems = useMemo(() => enabledItems.filter((it) => it.section === 'elements'), [enabledItems]);
+  const winForceItems = useMemo(() => enabledItems.filter((it) => it.section === 'winForce'), [enabledItems]);
+  const strategyItems = useMemo(() => enabledItems.filter((it) => it.section === 'strategy'), [enabledItems]);
+
+  const entries = project.analysisEntries || {};
+  const isAchieved = (id: string) => Boolean(entries[id]?.achieved);
+
+  const scoreStats = useMemo(() => {
+    const score = computeAnalysisWinScore(methodologyConfig, entries);
+    const riskClass = classifyProjectRisk(project.riskType, project.projectStatus, {
+      winStatus: project.winStatus,
+      wScore: score.wScore,
+      fScore: score.fScore,
+    });
+    return { ...score, riskClass };
+  }, [methodologyConfig, entries, project.riskType, project.projectStatus, project.winStatus]);
+
+  const persistToBackend = async (nextEntries: Record<string, ProjectAnalysisEntry>) => {
+    const sanitized: Record<string, ProjectAnalysisEntry> = {};
+    Object.entries(nextEntries).forEach(([k, v]) => {
+      if (validItemIds.has(k)) sanitized[k] = v;
+    });
+    setSaving(true);
+    try {
+      await saveProjectAnalysis(project.id, {
+        entries: sanitized,
+        methodologyConfig,
+        riskType: project.riskType,
+        projectStatus: project.projectStatus,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const scrollToRow = (id: string) => {
+    setHighlightId(id);
+    const el = document.getElementById(`remote-analysis-row-${project.id}-${id}`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    window.setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 1800);
+  };
+
+  const leftCore = elementsItems.find((it) => it.isCenterCore);
+  const leftOuter = elementsItems.filter((it) => !it.isCenterCore);
+  const midCore = winForceItems.find((it) => it.isCenterCore);
+  const midOuter = winForceItems.filter((it) => !it.isCenterCore);
+  const rightAllDone = strategyItems.length > 0 && strategyItems.every((it) => isAchieved(it.id));
+
+  const renderSection = (
+    title: string,
+    sectionKey: 'elements' | 'winForce' | 'strategy',
+    items: CustomAnalysisItem[],
+    tone: 'blue' | 'amber' | 'emerald'
+  ) => {
+    const headerCls =
+      tone === 'blue'
+        ? 'bg-[#EEF3FF]/80 text-[#1D46B8]'
+        : tone === 'amber'
+        ? 'bg-amber-50/90 text-[#92400E]'
+        : 'bg-emerald-50/85 text-[#0F8A5F]';
+    const barCls =
+      tone === 'blue' ? 'bg-[#2356D8]' : tone === 'amber' ? 'bg-[#D97706]' : 'bg-[#0F8A5F]';
+
+    return (
+      <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        <div className={`flex items-center justify-between gap-2 px-4 py-2.5 ${headerCls}`}>
+          <div className="flex items-center gap-2">
+            <span className={`h-3.5 w-1 rounded-full ${barCls}`} />
+            <span className="text-[13px] font-bold">{title}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenCustomize(sectionKey)}
+            className="inline-flex items-center gap-1 rounded-md bg-white/85 px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-[#DCE3EE] transition hover:text-[#1D46B8]"
+          >
+            <Settings2 className="h-3 w-3" />
+            编辑话术
+          </button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[740px] border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-[#E2E8F0] bg-[#FAFBFD] text-left text-[11px] font-semibold text-slate-500">
+                <th className="w-[96px] border-r border-[#EDF2F7] px-3 py-2 text-center">维度</th>
+                <th className="w-[40%] border-r border-[#EDF2F7] px-3.5 py-2">分析要素</th>
+                <th className="border-r border-[#EDF2F7] px-3.5 py-2">信息录入</th>
+                <th className="w-[96px] px-3 py-2 text-center">是否达成</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EDF2F7]">
+              {items.map((item) => {
+                const rec = entries[item.id] || { content: '', achieved: false };
+                const isPlanRow = item.id === 'an-s-plan' || item.factorName.includes('计划');
+                return (
+                  <tr
+                    key={item.id}
+                    id={`remote-analysis-row-${project.id}-${item.id}`}
+                    className={`align-top transition-colors ${
+                      highlightId === item.id ? 'bg-[#EEF3FF]/70' : 'bg-white hover:bg-[#FAFBFD]'
+                    }`}
+                  >
+                    <td className="border-r border-[#EDF2F7] bg-[#FAFBFD]/60 px-2.5 py-3 text-center align-middle">
+                      <div className="text-sm font-bold text-[#2356D8]">{item.dimensionCode}</div>
+                      <div className="mt-0.5 text-[10.5px] text-slate-500">{item.dimensionLabel}</div>
+                    </td>
+                    <td className="border-r border-[#EDF2F7] px-3.5 py-3">
+                      <div className="font-bold text-slate-900">{item.factorName}</div>
+                      <div className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-slate-500">
+                        {item.guideQuestions.filter(Boolean).map((q, qi) => (
+                          <div key={qi}>{q}</div>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="border-r border-[#EDF2F7] px-3 py-3">
+                      {isPlanRow && (
+                        <div className="mb-1.5 flex justify-end">
+                          <button
+                            type="button"
+                            disabled={isClosed}
+                            onClick={() => onSyncPlanToDaily(rec.content || project.nextPlan || '')}
+                            className="inline-flex items-center gap-1 rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white disabled:opacity-40"
+                          >
+                            <CalendarCheck2 className="h-3 w-3" />
+                            同步至日报
+                          </button>
+                        </div>
+                      )}
+                      <textarea
+                        rows={3}
+                        disabled={isClosed}
+                        value={rec.content}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const nextEntries: Record<string, ProjectAnalysisEntry> = {
+                            ...entries,
+                            [item.id]: { ...rec, content: val, updatedAt: getTodayStr() },
+                          };
+                          const extra: Partial<ProjectRecord> = {};
+                          if (item.id === 'an-s-strategy') extra.strategyPlan = val;
+                          if (item.id === 'an-s-plan') extra.nextPlan = val;
+                          if (item.id === 'an-s-risk') extra.riskDetail = val;
+                          onUpdateEntries(nextEntries, extra);
+                        }}
+                        onBlur={() => void persistToBackend(entries)}
+                        placeholder={item.placeholder || '请录入分析依据...'}
+                        className="oa-input min-h-[76px] resize-y bg-[#FAFBFD] py-1.5 text-xs focus:bg-white"
+                      />
+                    </td>
+                    <td className="px-3 py-3 text-center align-middle">
+                      <button
+                        type="button"
+                        disabled={isClosed}
+                        aria-label={`${item.factorName}是否达成`}
+                        onClick={() => {
+                          const nextEntries: Record<string, ProjectAnalysisEntry> = {
+                            ...entries,
+                            [item.id]: { ...rec, achieved: !rec.achieved, updatedAt: getTodayStr() },
+                          };
+                          onUpdateEntries(nextEntries);
+                          void persistToBackend(nextEntries);
+                        }}
+                        className={`relative h-5 w-9 rounded-full transition-colors duration-200 disabled:opacity-40 ${
+                          rec.achieved ? 'bg-[#2356D8]' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 ${
+                            rec.achieved ? 'left-[18px]' : 'left-0.5'
+                          }`}
+                        />
+                      </button>
+                      <div
+                        className={`mt-1 text-[10.5px] font-semibold ${
+                          rec.achieved ? 'text-[#0F8A5F]' : 'text-slate-400'
+                        }`}
+                      >
+                        {rec.achieved ? '已达成' : '未达成'}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="h-4 w-1 rounded-full bg-[#2356D8]" />
+            <span className="text-sm font-bold text-slate-900">{methodologyConfig.methodologyName}</span>
+            <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${scoreStats.winLevel.cls}`}>
+              {scoreStats.winLevel.label}
+            </span>
+            <span className="font-mono text-xs font-bold tabular-nums text-[#2356D8]">
+              {scoreStats.scoreLabel}
+            </span>
+            <span className="text-[11px] tabular-nums text-slate-400">
+              已达成 {scoreStats.totalDone}/{scoreStats.totalCount}
+            </span>
+            {saving && <span className="text-[11px] text-[#2356D8]">保存中...</span>}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className={`inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${scoreStats.riskClass.badgeClass}`}>
+              {scoreStats.riskClass.tagLabel}
+            </span>
+            <button
+              type="button"
+              onClick={() => onOpenCustomize('elements')}
+              className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+            >
+              <Settings2 className="h-3.5 w-3.5 text-[#2356D8]" />
+              自定义方法论
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col items-center justify-around gap-3 py-4 lg:flex-row">
+          <RemoteThreeRingDiagram
+            title={methodologyConfig.elementsSectionTitle}
+            doneCount={scoreStats.sectionProgress.elements.done}
+            totalCount={scoreStats.sectionProgress.elements.total}
+            centerCode={methodologyConfig.leftRingCenter.code}
+            centerLabel={methodologyConfig.leftRingCenter.label}
+            centerAchieved={leftCore ? isAchieved(leftCore.id) : false}
+            centerId={leftCore?.id}
+            segments={leftOuter.map((it) => ({ id: it.id, label: it.ringLabel, achieved: isAchieved(it.id) }))}
+            activeColor="#2356D8"
+            focusedId={highlightId}
+            onSelectId={scrollToRow}
+          />
+          <ArrowRight className="h-5 w-5 shrink-0 rotate-90 text-[#93B4FD] lg:rotate-0" />
+          <RemoteThreeRingDiagram
+            title={methodologyConfig.winForceSectionTitle}
+            doneCount={scoreStats.sectionProgress.winForce.done}
+            totalCount={scoreStats.sectionProgress.winForce.total}
+            centerCode={methodologyConfig.midRingCenter.code}
+            centerLabel={methodologyConfig.midRingCenter.label}
+            centerAchieved={midCore ? isAchieved(midCore.id) : false}
+            centerId={midCore?.id}
+            segments={midOuter.map((it) => ({ id: it.id, label: it.ringLabel, achieved: isAchieved(it.id) }))}
+            activeColor="#D97706"
+            focusedId={highlightId}
+            onSelectId={scrollToRow}
+          />
+          <ArrowRight className="h-5 w-5 shrink-0 rotate-90 text-[#93B4FD] lg:rotate-0" />
+          <RemoteThreeRingDiagram
+            title={methodologyConfig.strategySectionTitle}
+            doneCount={scoreStats.sectionProgress.strategy.done}
+            totalCount={scoreStats.sectionProgress.strategy.total}
+            centerCode={methodologyConfig.rightRingCenter.code}
+            centerLabel={methodologyConfig.rightRingCenter.label}
+            centerAchieved={rightAllDone}
+            centerId={strategyItems[0]?.id}
+            segments={strategyItems.map((it) => ({ id: it.id, label: it.ringLabel, achieved: isAchieved(it.id) }))}
+            activeColor="#0F8A5F"
+            focusedId={highlightId}
+            onSelectId={scrollToRow}
+          />
+        </div>
+      </div>
+
+      {renderSection(methodologyConfig.elementsSectionTitle, 'elements', elementsItems, 'blue')}
+      {renderSection(methodologyConfig.winForceSectionTitle, 'winForce', winForceItems, 'amber')}
+      {renderSection(methodologyConfig.strategySectionTitle, 'strategy', strategyItems, 'emerald')}
+    </div>
+  );
+};
+
 export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   projectId,
+  projectOverride,
+  remoteProjects,
+  onProjectPatched,
   onClose,
   onOpenCustomer,
 }) => {
@@ -106,14 +565,59 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   } = useOAStore();
 
   const [viewingId, setViewingId] = useState<string | null>(projectId);
+  const [localOverrides, setLocalOverrides] = useState<Record<string, Partial<ProjectRecord>>>({});
+
   useEffect(() => {
     setViewingId(projectId);
   }, [projectId]);
 
-  const project = useMemo(
+  const storeProject = useMemo(
     () => projects.find((p) => p.id === viewingId) || null,
     [projects, viewingId]
   );
+
+  const baseProject = useMemo(() => {
+    if (storeProject) return storeProject;
+    if (projectOverride && projectOverride.id === viewingId) return projectOverride;
+    if (remoteProjects && viewingId) {
+      return remoteProjects.find((p) => p.id === viewingId) || null;
+    }
+    return null;
+  }, [storeProject, projectOverride, remoteProjects, viewingId]);
+
+  const isStoreProject = Boolean(storeProject);
+
+  const project: ProjectRecord | null = useMemo(() => {
+    if (!baseProject) return null;
+    const patch = localOverrides[baseProject.id];
+    const merged = patch ? { ...baseProject, ...patch } : baseProject;
+    return {
+      ...merged,
+      stage: normalizeStageKey(merged.stage),
+    };
+  }, [baseProject, localOverrides]);
+
+  // 远程项目打开时拉取真实 C631S 三环分析数据（GET /api/v1/sales/projects/:id/analysis）
+  useEffect(() => {
+    if (API_MODE !== 'remote' || !baseProject?.id) return;
+    const ctrl = new AbortController();
+    void getProjectAnalysis(baseProject.id, ctrl.signal).then((res) => {
+      if (res.source === 'remote' && Object.keys(res.data).length > 0) {
+        setLocalOverrides((prev) => ({
+          ...prev,
+          [baseProject.id]: {
+            ...(prev[baseProject.id] || {}),
+            analysisEntries: {
+              ...(baseProject.analysisEntries || {}),
+              ...(prev[baseProject.id]?.analysisEntries || {}),
+              ...res.data,
+            },
+          },
+        }));
+      }
+    });
+    return () => ctrl.abort();
+  }, [baseProject?.id]);
 
   const [topTab, setTopTab] = useState<TopDetailTab>('info');
   const [linkageSubTab, setLinkageSubTab] = useState<LinkageSubTab>('contract');
@@ -223,7 +727,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     ? methodologyConfig.stages.find((s) => s.stageKey === nextStage)
     : null;
 
-  const priceApproved = isProjectPriceApproved(project.id);
+  const priceApproved =
+    Boolean((project as NormalizedProjectRecord).priceApproved) || isProjectPriceApproved(project.id);
   const priceGateEnabled = isFeatureEnabled('sales.priceApproval');
   const coachChecks = project.coachCriteriaChecks || [false, false, false, false, false];
   const coachHitCount = coachChecks.filter(Boolean).length;
@@ -304,9 +809,14 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       project.customerName.includes(r.customerShort) ||
       (project.customerShortName && r.customerShort.includes(project.customerShortName))
   );
-  const historicalProjects = projects.filter(
-    (p) => p.customerName === project.customerName && p.id !== project.id
-  );
+  const historicalProjects = (() => {
+    const map = new Map<string, ProjectRecord>();
+    projects.forEach((p) => map.set(p.id, p));
+    (remoteProjects || []).forEach((p) => map.set(p.id, p));
+    return Array.from(map.values()).filter(
+      (p) => p.customerName === project.customerName && p.id !== project.id
+    );
+  })();
 
   // 产品线列表（兼容未初始化的存量项目，自动展示主品牌作为首行）
   const productLines: ProjectProductLine[] =
@@ -360,20 +870,120 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     setMethodConfigOpen(true);
   };
 
+  const applyProjectPatch = (
+    patch: Partial<ProjectRecord>,
+    opts?: { syncStrategyApi?: boolean; silentToast?: boolean }
+  ) => {
+    setLocalOverrides((prev) => ({
+      ...prev,
+      [project.id]: { ...(prev[project.id] || {}), ...patch },
+    }));
+    onProjectPatched?.(project.id, patch);
+    if (isStoreProject) {
+      updateProject(project.id, patch);
+    }
+    if (opts?.syncStrategyApi && API_MODE === 'remote') {
+      void quickUpdateProjectStrategy(project.id, {
+        ...(patch.riskType !== undefined ? { riskType: patch.riskType } : {}),
+        ...(patch.winStatus !== undefined ? { winStatus: patch.winStatus } : {}),
+        ...(patch.strategyPlan !== undefined ? { strategyPlan: patch.strategyPlan } : {}),
+        ...(patch.nextPlan !== undefined ? { nextPlan: patch.nextPlan } : {}),
+      });
+    }
+  };
+
   const handleToggleCheckpoint = (
     checkpointId: string,
     passed: boolean,
     note?: string,
     selectedTags?: string[]
   ) => {
-    updateProjectCheckpoint(project.id, checkpointId, passed, note, selectedTags);
-    void toggleCheckpoint(project.id, { checkpointId, passed, note, selectedTags });
+    const prevChecks = project.stageChecks || {};
+    const existing = prevChecks[checkpointId] || { passed: false, note: '', selectedTags: [] };
+    const nextRec = {
+      passed,
+      note: note !== undefined ? note : existing.note,
+      selectedTags: selectedTags !== undefined ? selectedTags : existing.selectedTags,
+    };
+    const nextChecks = { ...prevChecks, [checkpointId]: nextRec };
+    setLocalOverrides((prev) => ({
+      ...prev,
+      [project.id]: {
+        ...(prev[project.id] || {}),
+        stageChecks: nextChecks,
+        techApproved: checkpointId === 's2-tech' ? passed : project.techApproved,
+        lastFollowAt: getTodayStr(),
+      },
+    }));
+    onProjectPatched?.(project.id, { stageChecks: nextChecks });
+    if (isStoreProject) {
+      updateProjectCheckpoint(project.id, checkpointId, passed, note, selectedTags);
+    }
+    // 后端校验仅接受当前阶段的检查点，查看历史/未来阶段时不触发无意义的 400
+    if (activeStageKey === currentStageName) {
+      void toggleCheckpoint(project.id, {
+        checkpointId,
+        passed,
+        note: nextRec.note,
+        selectedTags: nextRec.selectedTags,
+      });
+    }
   };
 
-  const handleAdvance = () => {
+  const handleAdvance = async () => {
     if (!nextStage) return;
-    const res = advanceProjectStage(project.id, nextStage);
-    void advanceProjectStageApi(project.id, {
+
+    if (isStoreProject && API_MODE !== 'remote') {
+      const res = advanceProjectStage(project.id, nextStage);
+      if (!res.ok) {
+        setGateAlert(res.message || '请先完成当前阶段必检项');
+        setGateReason(res.reason || null);
+        if (res.reason === 'NEED_POC_REPORT') {
+          setInspectStage('方案评估');
+          setStageWorkTab('iron');
+        } else if (res.reason === 'NEED_HANDOVER') {
+          setInspectStage('项目中标');
+          setStageWorkTab('iron');
+        } else if (res.reason === 'NEED_CHECKPOINTS') {
+          setInspectStage(currentStageName);
+          setStageWorkTab('checklist');
+        }
+      } else {
+        setGateAlert(null);
+        setGateReason(null);
+        setInspectStage(nextStage);
+        if (nextStage === '合同签约') setJustSignedBanner(true);
+      }
+      return;
+    }
+
+    const gate = validateStageAdvanceGate({
+      project,
+      targetStage: nextStage,
+      methodologyConfig,
+      ironTriangleEnabled: isFeatureEnabled('sales.ironTriangle'),
+      priceApprovalEnabled: priceGateEnabled,
+      priceApproved,
+    });
+
+    if (!gate.ok) {
+      setGateAlert(gate.message || '请先完成当前阶段必检项');
+      setGateReason(gate.reason || null);
+      pushToast(gate.message || '请先完成当前阶段必检项', 'warning');
+      if (gate.reason === 'NEED_POC_REPORT') {
+        setInspectStage('方案评估');
+        setStageWorkTab('iron');
+      } else if (gate.reason === 'NEED_HANDOVER') {
+        setInspectStage('项目中标');
+        setStageWorkTab('iron');
+      } else if (gate.reason === 'NEED_CHECKPOINTS') {
+        setInspectStage(currentStageName);
+        setStageWorkTab('checklist');
+      }
+      return;
+    }
+
+    await advanceProjectStageApi(project.id, {
       targetStage: nextStage,
       currentStage: project.stage,
       project,
@@ -382,26 +992,36 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       priceApprovalEnabled: priceGateEnabled,
       priceApproved,
     });
-    if (!res.ok) {
-      setGateAlert(res.message || '请先完成当前阶段必填检查点与门禁要求');
-      setGateReason(res.reason || null);
-      if (res.reason === 'NEED_POC_REPORT') {
-        setInspectStage('方案评估');
-        setStageWorkTab('iron');
-      } else if (res.reason === 'NEED_HANDOVER') {
-        setInspectStage('项目中标');
-        setStageWorkTab('iron');
-      } else if (res.reason === 'NEED_CHECKPOINTS') {
-        setInspectStage(currentStageName);
-        setStageWorkTab('checklist');
-      }
+
+    const today = getTodayStr();
+    const stagePatch: Partial<ProjectRecord> = {
+      stage: nextStage,
+      projectStatus: nextStage === '合同签约' ? '签约' : project.projectStatus,
+      winStatus: nextStage === '合同签约' ? '必签' : project.winStatus,
+      stageStayDays: 0,
+      stagnantDays: 0,
+      stageEnteredAt: today,
+      lastFollowAt: today,
+    };
+
+    setLocalOverrides((prev) => ({
+      ...prev,
+      [project.id]: { ...(prev[project.id] || {}), ...stagePatch },
+    }));
+    onProjectPatched?.(project.id, stagePatch);
+    if (isStoreProject) {
+      advanceProjectStage(project.id, nextStage);
     } else {
-      setGateAlert(null);
-      setGateReason(null);
-      setInspectStage(nextStage);
-      if (nextStage === '合同签约') {
-        setJustSignedBanner(true);
-      }
+      pushToast(
+        nextStage === '合同签约' ? '项目已签约' : `已推进至「${nextStage}」`,
+        'success'
+      );
+    }
+    setGateAlert(null);
+    setGateReason(null);
+    setInspectStage(nextStage);
+    if (nextStage === '合同签约') {
+      setJustSignedBanner(true);
     }
   };
 
@@ -411,7 +1031,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       pushToast('请先填写下一步计划再同步至日报', 'warning');
       return;
     }
-    syncProjectNextPlanToDailyReport(project.id, trimmed);
+    if (isStoreProject) {
+      syncProjectNextPlanToDailyReport(project.id, trimmed);
+    }
     await syncNextPlanToDailyReport(project.id, {
       planText: trimmed,
       projectName: project.name,
@@ -420,15 +1042,39 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       owner: user?.name,
       dept: user?.department,
     });
+    if (!isStoreProject) {
+      pushToast('已同步至今日工作日报', 'success');
+    }
     setPlanSyncedFlash(true);
     window.setTimeout(() => setPlanSyncedFlash(false), 1800);
   };
 
   const handleToggleStageSwitch = async (active: boolean, reason?: string, remark?: string) => {
-    if (active) {
-      reopenProjectStageSwitch(project.id);
+    const patch: Partial<ProjectRecord> = active
+      ? {
+          stageSwitchOpen: true,
+          projectStatus: project.stage === '合同签约' ? '签约' : '跟单中',
+          stage: project.stage === '丢单/取消' ? '需求挖掘' : project.stage,
+        }
+      : {
+          stageSwitchOpen: false,
+          projectStatus: '丢单',
+          stage: '丢单/取消',
+          lossReason: reason || lossReason,
+        };
+    setLocalOverrides((prev) => ({
+      ...prev,
+      [project.id]: { ...(prev[project.id] || {}), ...patch },
+    }));
+    onProjectPatched?.(project.id, patch);
+    if (isStoreProject) {
+      if (active) {
+        reopenProjectStageSwitch(project.id);
+      } else {
+        closeProjectStageSwitch(project.id, reason || lossReason, remark);
+      }
     } else {
-      closeProjectStageSwitch(project.id, reason || lossReason, remark);
+      pushToast(active ? '已恢复项目跟进' : '已标记为丢单', active ? 'success' : 'warning');
     }
     await toggleStageSwitch(project.id, active, {
       lossReason: active ? undefined : reason || lossReason,
@@ -442,7 +1088,22 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       pushToast(res.data.message || '请完善结项信息', 'warning');
       return;
     }
-    saveProjectClosingSummary(project.id, res.data.summary);
+    const closingPatch: Partial<ProjectRecord> = {
+      closingSummary: res.data.summary,
+      ...(res.data.summary.result === 'loss'
+        ? { projectStatus: '丢单', stage: '丢单/取消', stageSwitchOpen: false, lossReason: res.data.summary.lossReason }
+        : {}),
+    };
+    setLocalOverrides((prev) => ({
+      ...prev,
+      [project.id]: { ...(prev[project.id] || {}), ...closingPatch },
+    }));
+    onProjectPatched?.(project.id, closingPatch);
+    if (isStoreProject) {
+      saveProjectClosingSummary(project.id, res.data.summary);
+    } else {
+      pushToast('结项总结已保存', 'success');
+    }
   };
 
   const launchPriceApproval = () => {
@@ -474,7 +1135,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       ];
     }
     const nextTotalWan = nextLines.reduce((s, l) => s + (Number(l.amountWan) || 0), 0);
-    updateProject(project.id, {
+    applyProjectPatch({
       productLines: nextLines,
       expectedAmount: Math.round(nextTotalWan * 10000),
     });
@@ -493,7 +1154,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   const deleteProductLine = (id: string) => {
     const nextLines = productLines.filter((l) => l.id !== id);
     const nextTotalWan = nextLines.reduce((s, l) => s + (Number(l.amountWan) || 0), 0);
-    updateProject(project.id, {
+    applyProjectPatch({
       productLines: nextLines,
       expectedAmount: nextLines.length > 0 ? Math.round(nextTotalWan * 10000) : project.expectedAmount,
     });
@@ -509,12 +1170,12 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         productLines,
       });
       if (res.data.updatedProductLines && res.data.updatedProductLines.length > 0) {
-        updateProject(project.id, {
+        applyProjectPatch({
           productLines: res.data.updatedProductLines,
           expectedAmount: res.data.syncedAmountYuan,
         });
       } else {
-        updateProject(project.id, { expectedAmount: res.data.syncedAmountYuan });
+        applyProjectPatch({ expectedAmount: res.data.syncedAmountYuan });
       }
       pushToast(res.data.message, 'success');
     } finally {
@@ -585,7 +1246,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 新增跟踪记录
               </button>
               {nextStage && !isClosed ? (
-                <button type="button" onClick={handleAdvance} className="oa-btn-brand h-8 px-3.5 text-xs">
+                <button type="button" onClick={() => void handleAdvance()} className="oa-btn-brand h-8 px-3.5 text-xs">
                   <span>
                     推进至「{nextCustomStage?.locked ? nextCustomStage.title : `${nextCustomStage?.code || ''} ${nextCustomStage?.title || nextStage}`}」
                   </span>
@@ -737,9 +1398,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         type="date"
                         disabled={isClosed}
                         value={project.expectedSignDate}
-                        onChange={(e) =>
-                          updateProject(project.id, { expectedSignDate: e.target.value })
-                        }
+                        onChange={(e) => applyProjectPatch({ expectedSignDate: e.target.value })}
                         className="oa-input h-7 w-[124px] py-0.5 text-xs tabular-nums"
                       />
                       <button
@@ -751,7 +1410,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             setForecastOpen(true);
                           } else {
                             const ym = project.expectedSignDate.slice(0, 7) || '2026-12';
-                            updateProject(project.id, {
+                            applyProjectPatch({
                               forecastMonth: ym,
                               forecastBucket: '本月冲刺',
                             });
@@ -785,9 +1444,10 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       disabled={isClosed}
                       value={project.riskType}
                       onChange={(e) =>
-                        updateProject(project.id, {
-                          riskType: e.target.value as ProjectRecord['riskType'],
-                        })
+                        applyProjectPatch(
+                          { riskType: e.target.value as ProjectRecord['riskType'] },
+                          { syncStrategyApi: true }
+                        )
                       }
                       className={`oa-input mt-0.5 h-7 py-0.5 text-xs ${
                         riskClass.category === 'high_risk'
@@ -833,7 +1493,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     <input
                       disabled={isClosed}
                       value={project.driver}
-                      onChange={(e) => updateProject(project.id, { driver: e.target.value })}
+                      onChange={(e) => applyProjectPatch({ driver: e.target.value })}
                       className="oa-input mt-0.5 h-7 py-0.5 text-xs"
                     />
                   </div>
@@ -897,7 +1557,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         rows={2}
                         disabled={isClosed}
                         value={project.background || ''}
-                        onChange={(e) => updateProject(project.id, { background: e.target.value })}
+                        onChange={(e) => applyProjectPatch({ background: e.target.value })}
                         placeholder="请输入项目背景"
                         className="oa-input border-[#EDF2F7] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
                       />
@@ -1255,7 +1915,12 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                         type="checkbox"
                                         disabled={isClosed}
                                         checked={Boolean(coachChecks[cIdx])}
-                                        onChange={() => toggleProjectCoachCriteria(project.id, cIdx)}
+                                        onChange={() => {
+                                          const nextArr = [...coachChecks];
+                                          nextArr[cIdx] = !nextArr[cIdx];
+                                          applyProjectPatch({ coachCriteriaChecks: nextArr });
+                                          if (isStoreProject) toggleProjectCoachCriteria(project.id, cIdx);
+                                        }}
                                         className="rounded border-[#CBD5E1] text-[#0F8A5F]"
                                       />
                                       <span>{item}</span>
@@ -1303,7 +1968,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                                       const next = active
                                                         ? sel.filter((x) => x.role !== role)
                                                         : [...sel.filter((x) => x.role !== role), { role, stance: st }];
-                                                      updateProject(project.id, { decisionChainSelection: next });
+                                                      applyProjectPatch({ decisionChainSelection: next });
                                                       handleToggleCheckpoint(cp.id, next.length >= 2);
                                                   }}
                                                   className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
@@ -1364,23 +2029,36 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             <input
                               disabled={isClosed}
                               value={stateRec.note}
-                              onChange={(e) =>
-                                updateProjectCheckpoint(
-                                  project.id,
-                                  cp.id,
-                                  stateRec.passed,
-                                  e.target.value,
-                                  stateRec.selectedTags
-                                )
-                              }
-                              onBlur={(e) =>
-                                void toggleCheckpoint(project.id, {
-                                  checkpointId: cp.id,
-                                  passed: stateRec.passed,
-                                  note: e.target.value,
-                                  selectedTags: stateRec.selectedTags,
-                                })
-                              }
+                              onChange={(e) => {
+                                const prevChecks = project.stageChecks || {};
+                                const nextChecks = {
+                                  ...prevChecks,
+                                  [cp.id]: { ...stateRec, note: e.target.value },
+                                };
+                                setLocalOverrides((prev) => ({
+                                  ...prev,
+                                  [project.id]: { ...(prev[project.id] || {}), stageChecks: nextChecks },
+                                }));
+                                if (isStoreProject) {
+                                  updateProjectCheckpoint(
+                                    project.id,
+                                    cp.id,
+                                    stateRec.passed,
+                                    e.target.value,
+                                    stateRec.selectedTags
+                                  );
+                                }
+                              }}
+                              onBlur={(e) => {
+                                if (activeStageKey === currentStageName) {
+                                  void toggleCheckpoint(project.id, {
+                                    checkpointId: cp.id,
+                                    passed: stateRec.passed,
+                                    note: e.target.value,
+                                    selectedTags: stateRec.selectedTags,
+                                  });
+                                }
+                              }}
                               placeholder="填写判断依据或关键客户原话..."
                               className="oa-input mt-2 h-8 py-1 text-[11.5px]"
                             />
@@ -1454,7 +2132,17 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                       key={st}
                                       type="button"
                                       disabled={isClosed}
-                                      onClick={() => updateProjectReviewGate(project.id, { [gateKey]: st })}
+                                      onClick={() => {
+                                        const nextGates = {
+                                          ati: project.reviewGates?.ati || '未触发',
+                                          atb: project.reviewGates?.atb || '未触发',
+                                          handoverSigned: Boolean(project.reviewGates?.handoverSigned),
+                                          ...project.reviewGates,
+                                          [gateKey]: st,
+                                        };
+                                        applyProjectPatch({ reviewGates: nextGates });
+                                        if (isStoreProject) updateProjectReviewGate(project.id, { [gateKey]: st });
+                                      }}
                                       className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
                                         active
                                           ? st === '已通过'
@@ -1502,9 +2190,16 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 key={k}
                                 type="button"
                                 disabled={isClosed}
-                                onClick={() =>
-                                  updateProjectDeliveryPreReview(project.id, { [k]: !checked })
-                                }
+                                onClick={() => {
+                                  const nextPre = {
+                                    siteSurvey: Boolean(project.deliveryPreReviews?.siteSurvey),
+                                    costCoverage: Boolean(project.deliveryPreReviews?.costCoverage),
+                                    slaPreAudit: Boolean(project.deliveryPreReviews?.slaPreAudit),
+                                    [k]: !checked,
+                                  };
+                                  applyProjectPatch({ deliveryPreReviews: nextPre });
+                                  if (isStoreProject) updateProjectDeliveryPreReview(project.id, { [k]: !checked });
+                                }}
                                 className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
                                   checked
                                     ? 'border-emerald-200 bg-emerald-50/40 font-semibold text-[#0F8A5F]'
@@ -1539,7 +2234,17 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 key={k}
                                 type="button"
                                 disabled={isClosed}
-                                onClick={() => updateProjectPocMeetings(project.id, { [k]: !checked })}
+                                onClick={() => {
+                                  const nextPoc = {
+                                    kickoff: Boolean(project.pocMeetings?.kickoff),
+                                    midterm: Boolean(project.pocMeetings?.midterm),
+                                    report: Boolean(project.pocMeetings?.report),
+                                    signedReportUploaded: Boolean(project.pocMeetings?.signedReportUploaded),
+                                    [k]: !checked,
+                                  };
+                                  applyProjectPatch({ pocMeetings: nextPoc });
+                                  if (isStoreProject) updateProjectPocMeetings(project.id, { [k]: !checked });
+                                }}
                                 className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
                                   checked
                                     ? 'border-emerald-200 bg-emerald-50/40 font-semibold text-[#0F8A5F]'
@@ -1561,11 +2266,20 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             <button
                               type="button"
                               disabled={isClosed}
-                              onClick={() =>
-                                updateProjectReviewGate(project.id, {
-                                  handoverSigned: !project.reviewGates?.handoverSigned,
-                                })
-                              }
+                              onClick={() => {
+                                const nextSigned = !project.reviewGates?.handoverSigned;
+                                applyProjectPatch({
+                                  reviewGates: {
+                                    ati: project.reviewGates?.ati || '未触发',
+                                    atb: project.reviewGates?.atb || '未触发',
+                                    ...project.reviewGates,
+                                    handoverSigned: nextSigned,
+                                  },
+                                });
+                                if (isStoreProject) {
+                                  updateProjectReviewGate(project.id, { handoverSigned: nextSigned });
+                                }
+                              }}
                               className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
                                 project.reviewGates?.handoverSigned
                                   ? 'bg-[#0F8A5F] text-white'
@@ -1582,27 +2296,54 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             <input
                               disabled={isClosed}
                               value={project.reviewGates?.handoverClientGoal || ''}
-                              onChange={(e) =>
-                                updateProjectReviewGate(project.id, { handoverClientGoal: e.target.value })
-                              }
+                              onChange={(e) => {
+                                applyProjectPatch({
+                                  reviewGates: {
+                                    ati: project.reviewGates?.ati || '未触发',
+                                    atb: project.reviewGates?.atb || '未触发',
+                                    handoverSigned: Boolean(project.reviewGates?.handoverSigned),
+                                    ...project.reviewGates,
+                                    handoverClientGoal: e.target.value,
+                                  },
+                                });
+                                if (isStoreProject) updateProjectReviewGate(project.id, { handoverClientGoal: e.target.value });
+                              }}
                               placeholder="客户核心目标"
                               className="oa-input h-8 bg-white text-[11px]"
                             />
                             <input
                               disabled={isClosed}
                               value={project.reviewGates?.handoverSolutionBoundary || ''}
-                              onChange={(e) =>
-                                updateProjectReviewGate(project.id, { handoverSolutionBoundary: e.target.value })
-                              }
+                              onChange={(e) => {
+                                applyProjectPatch({
+                                  reviewGates: {
+                                    ati: project.reviewGates?.ati || '未触发',
+                                    atb: project.reviewGates?.atb || '未触发',
+                                    handoverSigned: Boolean(project.reviewGates?.handoverSigned),
+                                    ...project.reviewGates,
+                                    handoverSolutionBoundary: e.target.value,
+                                  },
+                                });
+                                if (isStoreProject) updateProjectReviewGate(project.id, { handoverSolutionBoundary: e.target.value });
+                              }}
                               placeholder="方案与实施边界"
                               className="oa-input h-8 bg-white text-[11px]"
                             />
                             <input
                               disabled={isClosed}
                               value={project.reviewGates?.handoverPocConclusion || ''}
-                              onChange={(e) =>
-                                updateProjectReviewGate(project.id, { handoverPocConclusion: e.target.value })
-                              }
+                              onChange={(e) => {
+                                applyProjectPatch({
+                                  reviewGates: {
+                                    ati: project.reviewGates?.ati || '未触发',
+                                    atb: project.reviewGates?.atb || '未触发',
+                                    handoverSigned: Boolean(project.reviewGates?.handoverSigned),
+                                    ...project.reviewGates,
+                                    handoverPocConclusion: e.target.value,
+                                  },
+                                });
+                                if (isStoreProject) updateProjectReviewGate(project.id, { handoverPocConclusion: e.target.value });
+                              }}
                               placeholder="POC 结论要点"
                               className="oa-input h-8 bg-white text-[11px]"
                             />
@@ -1619,7 +2360,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 key={ev.key}
                                 type="button"
                                 disabled={isClosed}
-                                onClick={() => toggleProjectEvidence(project.id, ev.key)}
+                                onClick={() => {
+                                  applyProjectPatch({
+                                    evidenceFiles: {
+                                      ...(project.evidenceFiles || {}),
+                                      [ev.key]: !done,
+                                    },
+                                  });
+                                  if (isStoreProject) toggleProjectEvidence(project.id, ev.key);
+                                }}
                                 className={`flex items-center justify-between rounded-lg border px-3 py-2 text-[11px] font-medium ${
                                   done
                                     ? 'border-emerald-200 bg-emerald-50/30 text-slate-800'
@@ -1699,7 +2448,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                           rows={2}
                           disabled={isClosed}
                           value={project.riskDetail || ''}
-                          onChange={(e) => updateProject(project.id, { riskDetail: e.target.value })}
+                          onChange={(e) => applyProjectPatch({ riskDetail: e.target.value })}
                           placeholder="请输入项目风险"
                           className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
                         />
@@ -1734,7 +2483,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                           rows={2}
                           disabled={isClosed}
                           value={project.strategyPlan || ''}
-                          onChange={(e) => updateProject(project.id, { strategyPlan: e.target.value })}
+                          onChange={(e) => applyProjectPatch({ strategyPlan: e.target.value })}
+                          onBlur={(e) =>
+                            API_MODE === 'remote' &&
+                            void quickUpdateProjectStrategy(project.id, { strategyPlan: e.target.value })
+                          }
                           placeholder="请输入策略"
                           className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
                         />
@@ -1788,7 +2541,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                           rows={2}
                           disabled={isClosed}
                           value={project.nextPlan || ''}
-                          onChange={(e) => updateProject(project.id, { nextPlan: e.target.value })}
+                          onChange={(e) => applyProjectPatch({ nextPlan: e.target.value })}
+                          onBlur={(e) =>
+                            API_MODE === 'remote' &&
+                            void quickUpdateProjectStrategy(project.id, { nextPlan: e.target.value })
+                          }
                           placeholder="请输入下一步计划"
                           className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
                         />
@@ -2233,7 +2990,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </label>
                 </div>
 
-                <div className="space-y-3 rounded-xl border border-[#EDF2F7] bg-[#F8FAFC] p-3.5">
+                <div className="space-y-3 border-t border-[#EDF2F7] pt-3">
                   {closingDraft.result === 'win' ? (
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div>
@@ -2384,15 +3141,32 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
           )}
 
           {/* ==================== TAB 2: 项目分析（图 7–10 全量自定义方法论） ==================== */}
-          {topTab === 'analysis' && (
-            <ProjectAnalysisView
-              project={project}
-              isClosed={isClosed}
-              onOpenCustomize={(section) =>
-                openMethodConfig('analysis', { analysisSection: section })
-              }
-            />
-          )}
+          {topTab === 'analysis' &&
+            (isStoreProject ? (
+              <ProjectAnalysisView
+                project={project}
+                isClosed={isClosed}
+                onOpenCustomize={(section) =>
+                  openMethodConfig('analysis', { analysisSection: section })
+                }
+              />
+            ) : (
+              <RemoteProjectAnalysisPanel
+                project={project}
+                methodologyConfig={methodologyConfig}
+                isClosed={isClosed}
+                onUpdateEntries={(nextEntries, extraPatch) => {
+                  applyProjectPatch({
+                    analysisEntries: nextEntries,
+                    ...(extraPatch || {}),
+                  });
+                }}
+                onSyncPlanToDaily={(text) => void handleSyncPlanToDaily(text)}
+                onOpenCustomize={(section) =>
+                  openMethodConfig('analysis', { analysisSection: section })
+                }
+              />
+            ))}
 
           {/* ==================== TAB 3: 日报记录 ==================== */}
           {topTab === 'reports' && (
@@ -2418,12 +3192,12 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   同步当前计划到今日日报
                 </button>
               </div>
-              <div className="space-y-2.5">
+              <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
                 {relatedReports.length === 0 ? (
                   <div className="py-10 text-center text-slate-400">暂无关联日报记录</div>
                 ) : (
                   relatedReports.map((r) => (
-                    <div key={r.id} className="rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] p-3">
+                    <div key={r.id} className="py-3">
                       <div className="flex items-center justify-between text-[11px]">
                         <div className="flex items-center gap-2">
                           <AvatarChip name={r.owner} showName size="sm" />
@@ -2673,11 +3447,14 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               type="button"
               disabled={isClosed}
               onClick={() => {
-                updateProject(project.id, {
-                  riskDetail: diagSuggestions.riskTxt,
-                  strategyPlan: diagSuggestions.stratTxt,
-                  nextPlan: diagSuggestions.planTxt,
-                });
+                applyProjectPatch(
+                  {
+                    riskDetail: diagSuggestions.riskTxt,
+                    strategyPlan: diagSuggestions.stratTxt,
+                    nextPlan: diagSuggestions.planTxt,
+                  },
+                  { syncStrategyApi: true }
+                );
                 pushToast('已应用诊断建议至项目风险、策略与下一步计划', 'success');
                 setDiagAssistantOpen(false);
               }}
@@ -2719,10 +3496,40 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               type="button"
               onClick={() => {
                 if (!followText.trim() && !followPlan.trim() && !followStrategy.trim()) return;
-                addProjectFollowLog(project.id, followText, syncDaily, {
-                  strategy: followStrategy,
-                  plan: followPlan,
-                });
+                const today = getTodayStr();
+                const newLog = {
+                  id: `fl-${Date.now()}`,
+                  date: today,
+                  operator: user?.name || project.salesOwner,
+                  stage: project.stage,
+                  strategy: followStrategy.trim(),
+                  plan: followPlan.trim(),
+                  content: followText.trim() || followPlan.trim() || followStrategy.trim(),
+                  syncDailyReport: syncDaily,
+                };
+                applyProjectPatch(
+                  {
+                    strategyPlan: followStrategy.trim() || project.strategyPlan,
+                    nextPlan: followPlan.trim() || project.nextPlan,
+                    lastFollowAt: today,
+                    stagnantDays: 0,
+                    followCount: (project.followCount || 0) + 1,
+                    followLogs: [newLog, ...(project.followLogs || [])],
+                  },
+                  { syncStrategyApi: true }
+                );
+                if (isStoreProject) {
+                  addProjectFollowLog(project.id, followText, syncDaily, {
+                    strategy: followStrategy,
+                    plan: followPlan,
+                  });
+                } else {
+                  if (syncDaily && (followPlan.trim() || followText.trim())) {
+                    void handleSyncPlanToDaily(followPlan.trim() || followText.trim());
+                  } else {
+                    pushToast('已记录项目跟进', 'success');
+                  }
+                }
                 setFollowText('');
                 setFollowOpen(false);
               }}
@@ -2835,7 +3642,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             <button
               type="button"
               onClick={() => {
-                updateProject(project.id, {
+                applyProjectPatch({
                   forecastMonth: forecastMonthDraft,
                   forecastBucket: forecastBucketDraft,
                   forecastAmountWan: forecastAmtDraft

@@ -100,6 +100,8 @@ export const EnterprisePortalPage: React.FC = () => {
   const [infoTab, setInfoTab] = useState<InfoArticle['category']>('公司公告');
   const [readingArticleId, setReadingArticleId] = useState<string | null>(null);
   const [remoteOverview, setRemoteOverview] = useState<PortalOverviewData | null>(null);
+  const [annualRates, setAnnualRates] = useState<{ sales: number; strategic: number } | null>(null);
+  const [localReadIds, setLocalReadIds] = useState<Record<string, boolean>>({});
 
   const contractFeatureEnabled = isFeatureEnabled('commerce.salesContract');
 
@@ -295,8 +297,18 @@ export const EnterprisePortalPage: React.FC = () => {
         if (!active) return;
         if (res.source === 'remote' && res.data.metrics.length > 0) {
           setRemoteOverview(res.data);
+          if (period === 'year') {
+            const sRate = res.data.metrics.find((m) => m.key === 'sales')?.rate ?? 0;
+            const stRate = res.data.metrics.find((m) => m.key === 'strategic')?.rate ?? 0;
+            setAnnualRates({ sales: sRate, strategic: stRate });
+          }
         } else {
           setRemoteOverview(null);
+          if (period === 'year') {
+            const sRate = localOverview.metrics.find((m) => m.key === 'sales')?.rate ?? 0;
+            const stRate = localOverview.metrics.find((m) => m.key === 'strategic')?.rate ?? 0;
+            setAnnualRates({ sales: sRate, strategic: stRate });
+          }
           if (res.source === 'fallback' && res.fallbackReason) {
             pushToast(`门户数据已切换本地展示（${res.fallbackReason}）`, 'info');
           }
@@ -312,6 +324,47 @@ export const EnterprisePortalPage: React.FC = () => {
   }, [period, localOverview, pushToast]);
 
   const activeOverview = remoteOverview ?? localOverview;
+
+  const effectiveTodoCount =
+    typeof remoteOverview?.todoCount === 'number' ? remoteOverview.todoCount : todoCount;
+  const effectiveUnreadCount =
+    typeof remoteOverview?.unreadCount === 'number' ? remoteOverview.unreadCount : unreadCount;
+
+  // 合并远程资讯列表与本地已读态，并让置顶公告目标百分比与实时指标口径和谐一致
+  const effectiveArticles = useMemo(() => {
+    const sourceList =
+      remoteOverview?.articles && remoteOverview.articles.length > 0
+        ? remoteOverview.articles
+        : articles;
+    const liveSalesRate =
+      annualRates?.sales ?? activeOverview.metrics.find((m) => m.key === 'sales')?.rate ?? 0;
+    const liveStrategicRate =
+      annualRates?.strategic ??
+      activeOverview.metrics.find((m) => m.key === 'strategic')?.rate ??
+      0;
+
+    return sourceList.map((art) => {
+      const unread = localReadIds[art.id] ? false : art.unread;
+      let summary = art.summary;
+      let content = art.content;
+      if (
+        (art.id === 'art-01' || summary.includes('111.74%') || content.includes('111.74%')) &&
+        liveSalesRate > 0 &&
+        liveStrategicRate > 0
+      ) {
+        const salesTxt = formatSafePercent(liveSalesRate, 1);
+        const strategicTxt = formatSafePercent(liveStrategicRate, 1);
+        summary = summary.replace(/111\.74%/g, salesTxt).replace(/180\.88%/g, strategicTxt);
+        content = content.replace(/111\.74%/g, salesTxt).replace(/180\.88%/g, strategicTxt);
+      }
+      return {
+        ...art,
+        unread,
+        summary,
+        content,
+      };
+    });
+  }, [remoteOverview?.articles, articles, annualRates, activeOverview.metrics, localReadIds]);
 
   const rankingItems: BenchmarkRankItem[] = useMemo(() => {
     const list =
@@ -412,7 +465,7 @@ export const EnterprisePortalPage: React.FC = () => {
         {
           name: '完成率',
           type: 'bar',
-          barWidth: rankingItems.length > 6 ? 13 : 16,
+          barWidth: rankingItems.length <= 2 ? 22 : rankingItems.length > 6 ? 13 : 16,
           showBackground: true,
           backgroundStyle: {
             color: '#F1F5F9',
@@ -491,28 +544,42 @@ export const EnterprisePortalPage: React.FC = () => {
     [navigate]
   );
 
-  const casesAndWiki = useMemo(
-    () => articles.filter((a) => a.category === '公司案例集' || a.category === '知识库'),
-    [articles]
-  );
+  const casesAndWiki = useMemo(() => {
+    const primary = effectiveArticles.filter(
+      (a) => a.category === '公司案例集' || a.category === '知识库'
+    );
+    if (primary.length >= 4) return primary.slice(0, 5);
+    const seen = new Set(primary.map((a) => a.id));
+    const supplements = effectiveArticles.filter(
+      (a) =>
+        !seen.has(a.id) &&
+        (a.category === '业务流程' || a.category === '行业信息资讯' || a.category === '公司制度')
+    );
+    return [...primary, ...supplements].slice(0, 5);
+  }, [effectiveArticles]);
 
   const activeInfoList = useMemo(
-    () => articles.filter((a) => a.category === infoTab),
-    [articles, infoTab]
+    () => effectiveArticles.filter((a) => a.category === infoTab),
+    [effectiveArticles, infoTab]
   );
 
   const readingArticle = useMemo(
-    () => articles.find((a) => a.id === readingArticleId) || null,
-    [articles, readingArticleId]
+    () => effectiveArticles.find((a) => a.id === readingArticleId) || null,
+    [effectiveArticles, readingArticleId]
   );
 
-  const readingIdx = readingArticle ? articles.findIndex((a) => a.id === readingArticle.id) : -1;
-  const prevArticle = readingIdx > 0 ? articles[readingIdx - 1] : null;
+  const readingIdx = readingArticle
+    ? effectiveArticles.findIndex((a) => a.id === readingArticle.id)
+    : -1;
+  const prevArticle = readingIdx > 0 ? effectiveArticles[readingIdx - 1] : null;
   const nextArticle =
-    readingIdx >= 0 && readingIdx < articles.length - 1 ? articles[readingIdx + 1] : null;
+    readingIdx >= 0 && readingIdx < effectiveArticles.length - 1
+      ? effectiveArticles[readingIdx + 1]
+      : null;
 
   const openArticle = useCallback(
     (art: InfoArticle) => {
+      setLocalReadIds((prev) => ({ ...prev, [art.id]: true }));
       markArticleRead(art.id);
       setReadingArticleId(art.id);
       void synergyApi.markArticleRead(art.id);
@@ -547,7 +614,7 @@ export const EnterprisePortalPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 font-medium text-[#BE123C] ring-1 ring-inset ring-rose-200/80 transition hover:bg-rose-100"
           >
             <span>待办</span>
-            <strong className="font-semibold tabular-nums">{todoCount}</strong>
+            <strong className="font-semibold tabular-nums">{effectiveTodoCount}</strong>
           </button>
           <button
             type="button"
@@ -555,7 +622,7 @@ export const EnterprisePortalPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF3FF] px-2.5 py-1 font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#E0E9FF]"
           >
             <span>待阅</span>
-            <strong className="font-semibold tabular-nums">{unreadCount}</strong>
+            <strong className="font-semibold tabular-nums">{effectiveUnreadCount}</strong>
           </button>
           <button
             type="button"
@@ -593,8 +660,16 @@ export const EnterprisePortalPage: React.FC = () => {
           const visual = METRIC_VISUALS[idx] || METRIC_VISUALS[0];
           const MetricIcon = visual.Icon;
           const actualPrefix = m.key === 'collection' ? '已回' : '实绩';
+          const actualDisplay =
+            Math.abs(m.actualWan) >= 100
+              ? Math.round(m.actualWan).toLocaleString('zh-CN')
+              : Number(m.actualWan.toFixed(1)).toLocaleString('zh-CN');
+          const targetDisplay =
+            Math.abs(m.targetWan) >= 100
+              ? Math.round(m.targetWan).toLocaleString('zh-CN')
+              : Number(m.targetWan.toFixed(1)).toLocaleString('zh-CN');
           const targetLabel = m.hasTarget
-            ? `${m.key === 'collection' ? '应收' : '目标'} ¥${m.targetWan.toLocaleString('zh-CN')}万`
+            ? `${m.key === 'collection' ? '应收' : '目标'} ¥${targetDisplay}万`
             : m.key === 'collection'
             ? '暂无应收'
             : '待设定目标';
@@ -614,7 +689,7 @@ export const EnterprisePortalPage: React.FC = () => {
                 <span className="font-medium text-slate-500">{m.title}</span>
                 <div className="flex items-center gap-1.5">
                   <span className="rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-slate-700 ring-1 ring-inset ring-[#DCE3EE]">
-                    {actualPrefix} ¥{m.actualWan.toLocaleString('zh-CN')}万
+                    {actualPrefix} ¥{actualDisplay}万
                   </span>
                   <span className={`flex h-6 w-6 items-center justify-center rounded-md ${visual.chip}`}>
                     <MetricIcon className="h-3.5 w-3.5" />
@@ -713,7 +788,6 @@ export const EnterprisePortalPage: React.FC = () => {
                       </strong>
                     </span>
                   </div>
-                  <span className="text-[11px] text-slate-400">点击柱条查看季度明细</span>
                 </div>
                 <EChart
                   key={`portal-rank-chart-${period}-${rankTab}`}
@@ -786,21 +860,23 @@ export const EnterprisePortalPage: React.FC = () => {
           title="企业资讯"
           icon={<Newspaper className="h-3.5 w-3.5" />}
           tone="amber"
-          extra={
-            <SegmentedTabs
-              layoutId="portal-info-tab"
-              value={infoTab}
-              onChange={(v) => setInfoTab(v as InfoArticle['category'])}
-              options={PORTAL_INFO_TABS.map((cat) => {
-                const catUnread = articles.filter((a) => a.category === cat && a.unread).length;
-                return {
-                  value: cat,
-                  label: cat,
-                  count: catUnread > 0 ? catUnread : undefined,
-                };
-              })}
-            />
-          }
+            extra={
+              <SegmentedTabs
+                layoutId="portal-info-tab"
+                value={infoTab}
+                onChange={(v) => setInfoTab(v as InfoArticle['category'])}
+                options={PORTAL_INFO_TABS.map((cat) => {
+                  const catUnread = effectiveArticles.filter(
+                    (a) => a.category === cat && a.unread
+                  ).length;
+                  return {
+                    value: cat,
+                    label: cat,
+                    count: catUnread > 0 ? catUnread : undefined,
+                  };
+                })}
+              />
+            }
           noPadding
         >
           <div className="divide-y divide-[#EDF2F7]">
@@ -900,7 +976,7 @@ export const EnterprisePortalPage: React.FC = () => {
                 </span>
               </button>
               <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
-                {readingIdx + 1} / {articles.length}
+                {readingIdx + 1} / {effectiveArticles.length}
               </span>
               <button
                 type="button"

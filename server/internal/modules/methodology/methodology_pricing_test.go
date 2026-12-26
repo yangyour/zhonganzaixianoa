@@ -49,6 +49,76 @@ func TestCalculatePriceFinancials(t *testing.T) {
 	}
 }
 
+func TestCalculateTaxExcludedAndPreviewRoute(t *testing.T) {
+	items := []PriceItem{
+		{Quantity: 2, ListPrice: "1130.00", SalesUnitPrice: "1130.00", PurchaseUnitPrice: "791.00", TaxRate: "0.13", IsStrategic: true},
+		{Quantity: 1, ListPrice: "106.00", SalesUnitPrice: "106.00", PurchaseUnitPrice: "63.60", TaxRate: "0.06", IsGift: true},
+	}
+	excl, err := CalculateTaxExcludedFinancials(items, "50.00", "0.1800")
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	// 不含税销售 = 2 * 1000 = 2000.00；不含税采购 = 2 * 700 + 1 * 60 = 1460.00；净毛利 = 2000 - 1460 - 50 = 490.00；毛利率 = 490 / 2000 = 0.2450
+	if excl.SalesTotal != "2000.00" || excl.PurchaseCost != "1460.00" || excl.NetMargin != "490.00" || excl.MarginRate != "0.2450" || excl.BelowRedline {
+		t.Fatalf("unexpected excl financials: %+v", excl)
+	}
+
+	// 验证脱敏方法严格隐藏所有采购与毛利字段
+	a := Approval{
+		ID:                   "pa-mask",
+		Financials:           excl,
+		PurchaseDiscountRate: "0.6000",
+		Excl:                 &excl,
+		Items:                items,
+		Payments:             []Payment{{SupplierName: "深信服", PurchaseAmount: "1460.00"}},
+	}
+	a.mask()
+	encoded, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(encoded)
+	if strings.Contains(s, "purchase") || strings.Contains(s, "marginRate") || strings.Contains(s, "netMargin") || strings.Contains(s, `"excl"`) {
+		t.Fatalf("masked approval leaked sensitive keys: %s", s)
+	}
+
+	// 验证状态过滤映射与 /calculate 预览接口（同时验证 /sales/price-approvals 与 /pricing/approvals 两条路由）
+	if mapPriceStatusFilter("审批完成") != "approved" || mapPriceStatusFilter("审批中") != "pending" || mapPriceStatusFilter("全部") != "" {
+		t.Fatal("status filter mapping mismatch")
+	}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	u := &shared.AuthUser{ID: "owner", Name: "销售", IsAdmin: true}
+	deps := &shared.Deps{Perm: &testPerm{unmask: true}, Features: &features{price: true}}
+	group := router.Group("/api/v1", func(c *gin.Context) { c.Set(shared.ContextUserKey, u) })
+	RegisterRoutes(group, deps)
+
+	reqBody := `{"taxMode":"excl","estimatedExpenseAmount":50,"companyMarginRedline":18,"items":[{"brand":"深信服","model":"AF-1000","qty":2,"listPrice":1130,"unitPrice":1130,"costPrice":791,"taxRate":13,"isStrategic":true},{"brand":"华为","model":"SVC","qty":1,"listPrice":106,"unitPrice":106,"costPrice":63.6,"taxRate":6,"isGift":true}]}`
+	for _, endpoint := range []string{"/api/v1/sales/price-approvals/calculate", "/api/v1/pricing/approvals/calculate"} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", endpoint, strings.NewReader(reqBody))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatalf("%s returned %d: %s", endpoint, w.Code, w.Body.String())
+		}
+		var env struct {
+			Code int `json:"code"`
+			Data struct {
+				TaxMode string     `json:"taxMode"`
+				Incl    Financials `json:"incl"`
+				Excl    Financials `json:"excl"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil || env.Code != 0 {
+			t.Fatalf("invalid preview envelope: %s", w.Body.String())
+		}
+		if env.Data.TaxMode != "excl" || env.Data.Excl.SalesTotal != "2000.00" || env.Data.Excl.NetMargin != "490.00" || env.Data.Incl.SalesTotal != "2260.00" {
+			t.Fatalf("unexpected preview calc: %+v", env.Data)
+		}
+	}
+}
+
 func seedConfig(t *testing.T) Config {
 	t.Helper()
 	b, err := os.ReadFile("../../../migrations/009_sales_methodology_pricing.sql")

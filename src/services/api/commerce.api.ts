@@ -41,7 +41,7 @@ export interface ContractDetailTabDef {
 }
 
 /**
- * 销售合同 9 联履约页签定义（严格绑定 FeatureKey，零借测残留）
+ * 销售合同 9 联履约页签定义（严格绑定 FeatureKey）
  */
 export const CONTRACT_DETAIL_TABS: readonly ContractDetailTabDef[] = [
   { id: 'main', label: '主信息' },
@@ -343,7 +343,7 @@ export interface InvoiceResult {
 export const COMMERCE_API_ENDPOINTS = {
   salesContracts: '/commerce/sales-contracts',
   salesContractFulfillment: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/fulfillment`,
-  signStandardContract: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/sign`,
+  signStandardContract: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/seal`,
   standardContractPdf: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/pdf`,
   urgeContractNode: (id: string) => `/commerce/sales-contracts/${encodeURIComponent(id)}/urge`,
   purchaseOrders: '/commerce/purchase-orders',
@@ -416,7 +416,16 @@ function writeSealSnapshot(snapshot: ContractSealSnapshot): void {
 }
 
 export function getPersistedSealSnapshot(contractId: string): ContractSealSnapshot | null {
-  return readSealStore()[contractId] || null;
+  const saved = readSealStore()[contractId];
+  if (!saved) return null;
+  return {
+    ...saved,
+    sealNo: saved.sealNo || '4403050892118',
+    templateType: saved.templateType === 'service' ? 'service' : 'sales',
+    includePerforationSeal: saved.includePerforationSeal !== false,
+    signedAt: formatContractDateTime(saved.signedAt, getNowMinuteStr()),
+    verifyCode: saved.verifyCode || `ESIGN-${(saved.contractCode || contractId).slice(-6)}`,
+  };
 }
 
 export function clearPersistedSealSnapshot(contractId: string): void {
@@ -427,6 +436,75 @@ export function clearPersistedSealSnapshot(contractId: string): void {
   } catch {
     // 忽略
   }
+}
+
+/**
+ * 统一合同日期格式化：截断/解析任意 ISO/RFC3339（含微秒与时区偏移）为 YYYY-MM-DD 或中文日期
+ */
+export function formatContractDate(
+  value: unknown,
+  style: 'iso' | 'zh' = 'iso',
+  fallback = ''
+): string {
+  if (value === null || value === undefined || value === '') return fallback;
+
+  let y = '';
+  let m = '';
+  let d = '';
+
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return fallback;
+    y = String(value.getFullYear());
+    m = String(value.getMonth() + 1).padStart(2, '0');
+    d = String(value.getDate()).padStart(2, '0');
+  } else {
+    const raw = String(value).trim();
+    if (!raw) return fallback;
+    const match = raw.match(/^(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})/);
+    if (match) {
+      y = match[1];
+      m = match[2].padStart(2, '0');
+      d = match[3].padStart(2, '0');
+    } else {
+      const parsed = new Date(raw);
+      if (Number.isNaN(parsed.getTime())) return fallback || raw.slice(0, 10);
+      y = String(parsed.getFullYear());
+      m = String(parsed.getMonth() + 1).padStart(2, '0');
+      d = String(parsed.getDate()).padStart(2, '0');
+    }
+  }
+
+  return style === 'zh' ? `${y} 年 ${m} 月 ${d} 日` : `${y}-${m}-${d}`;
+}
+
+/**
+ * 统一合同签章/核销时间格式化：输出 YYYY-MM-DD HH:mm，杜绝微秒与 T/+08:00 泄露
+ */
+export function formatContractDateTime(value: unknown, fallback = ''): string {
+  if (value === null || value === undefined || value === '') return fallback;
+
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return fallback;
+    const datePart = formatContractDate(value, 'iso');
+    const hh = String(value.getHours()).padStart(2, '0');
+    const mm = String(value.getMinutes()).padStart(2, '0');
+    return `${datePart} ${hh}:${mm}`;
+  }
+
+  const raw = String(value).trim();
+  if (!raw) return fallback;
+  const match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{1,2}))?/);
+  if (match) {
+    const datePart = `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
+    if (match[4] && match[5]) {
+      return `${datePart} ${match[4].padStart(2, '0')}:${match[5].padStart(2, '0')}`;
+    }
+    return datePart;
+  }
+
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return formatContractDate(raw, 'iso', fallback);
+  return formatContractDateTime(parsed, fallback);
 }
 
 /**
@@ -623,6 +701,504 @@ function mapGenericRowsToCashFlows(rows?: GenericRow[]): CashFlowRecord[] {
   }));
 }
 
+const VALID_STAGE_NODE_SET = new Set<string>(CONTRACT_STAGE_NODES.map((n) => n.key));
+const STAGE_PCT_MAP = new Map<ContractStageNode, number>(
+  CONTRACT_STAGE_NODES.map((n) => [n.key, n.pct])
+);
+
+function toSafeNumber(value: unknown, fallback = 0): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.includes('*')) return fallback;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+}
+
+function toOptionalNumber(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === '') return undefined;
+  if (typeof value === 'string' && value.includes('*')) return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function toDateOnly(value: unknown, fallback = ''): string {
+  return formatContractDate(value, 'iso', fallback);
+}
+
+function normalizeOwnerName(value: unknown, fallback = '王海燕'): string {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed && trimmed !== '未知' && trimmed !== '未分配') {
+      return trimmed;
+    }
+  }
+  return fallback;
+}
+
+function normalizeStageNode(raw: unknown, status?: string): ContractStageNode {
+  if (typeof raw === 'string' && VALID_STAGE_NODE_SET.has(raw)) {
+    return raw as ContractStageNode;
+  }
+  return status === '已完成' ? '已完成' : '待采购';
+}
+
+export type NormalizedSalesContractRow = HubRow & {
+  paymentTermDays?: number;
+  warning?: string;
+  sealed?: boolean;
+  sealedAt?: string;
+  signerName?: string;
+};
+
+export type NormalizedPurchaseOrderRow = HubRow & {
+  contractId?: string;
+  inboundStatus?: '待到货' | '部分入库' | '已入库';
+  inboundProgress?: number;
+  inboundBatches?: number;
+  inboundSnCount?: number;
+  outboundBatches?: number;
+};
+
+export function extractRemoteSealSnapshot(row: HubRow | null | undefined): ContractSealSnapshot | null {
+  if (!row) return null;
+  const ext = row as NormalizedSalesContractRow;
+  if (!ext.sealed) return null;
+  const code = row.code || row.id;
+  const signedAt = ext.sealedAt
+    ? formatContractDateTime(ext.sealedAt, getTodayStr())
+    : formatContractDate(row.date, 'iso', getTodayStr());
+  return {
+    contractId: row.id,
+    contractCode: code,
+    sealNo: '4403050892118',
+    templateType: 'sales',
+    includePerforationSeal: true,
+    signedAt,
+    signerName: ext.signerName || row.owner || '系统签署',
+    verifyCode: `ESIGN-${code.slice(-6) || 'SEALED'}`,
+    pdfDownloadPath: COMMERCE_API_ENDPOINTS.standardContractPdf(row.id),
+  };
+}
+
+export function normalizePurchaseOrderRow(
+  raw: unknown,
+  fallbackOwner = '王海燕'
+): NormalizedPurchaseOrderRow {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const id = String(r.id ?? r.code ?? r.orderNo ?? '');
+  const code = String(r.code ?? r.orderNo ?? r.order_no ?? id);
+  const status = String(r.status ?? '待入库').trim() || '待入库';
+  const amount = toOptionalNumber(r.amount ?? r.totalAmount ?? r.total_amount);
+  const paidAmount = toOptionalNumber(
+    r.paidAmount ?? r.paid_amount ?? r.receivedAmount ?? r.received_amount
+  );
+  const invoiceAmount = toSafeNumber(r.invoiceAmount ?? r.invoicedAmount ?? r.invoiced_amount, 0);
+  const inboundBatches = Math.max(
+    0,
+    Math.round(toSafeNumber(r.inboundBatches ?? r.inbound_batches, 0))
+  );
+  const inboundSnCount = Math.max(
+    0,
+    Math.round(toSafeNumber(r.inboundSnCount ?? r.inbound_sn_count, 0))
+  );
+  const outboundBatches = Math.max(
+    0,
+    Math.round(toSafeNumber(r.outboundBatches ?? r.outbound_batches, 0))
+  );
+
+  const statusImpliesInboundDone =
+    status === '已入库' || status === '待出库' || status === '已出库' || status === '已完成';
+  const rawInboundStatus = typeof r.inboundStatus === 'string' ? r.inboundStatus.trim() : '';
+  let inboundStatus: '待到货' | '部分入库' | '已入库';
+  if (
+    rawInboundStatus === '已入库' ||
+    statusImpliesInboundDone ||
+    outboundBatches > 0
+  ) {
+    inboundStatus = '已入库';
+  } else if (
+    rawInboundStatus === '部分入库' ||
+    status === '部分入库' ||
+    inboundBatches > 0
+  ) {
+    inboundStatus = '部分入库';
+  } else {
+    inboundStatus = '待到货';
+  }
+
+  const rawInboundProgress = toOptionalNumber(r.inboundProgress ?? r.inbound_progress);
+  const inboundProgress =
+    inboundStatus === '已入库'
+      ? 100
+      : inboundStatus === '部分入库'
+      ? Math.max(50, Math.min(95, Math.round(rawInboundProgress ?? 60)))
+      : 0;
+
+  const rawProgress = toOptionalNumber(r.progress ?? r.progressPct);
+  const derivedProgress =
+    status === '已完成'
+      ? 100
+      : status === '已出库'
+      ? 90
+      : status === '待出库' || status === '已入库'
+      ? 75
+      : status === '部分入库'
+      ? 60
+      : status === '待入库'
+      ? 45
+      : status === '审批中' || status === '待审批'
+      ? 20
+      : status === '草稿'
+      ? 10
+      : 50;
+
+  const execRecords = Array.isArray(r.contractExecRecords)
+    ? (r.contractExecRecords as ContractExecRecord[]).map((rec) => ({
+        ...rec,
+        date: toDateOnly(rec.date, getTodayStr()),
+      }))
+    : undefined;
+
+  return {
+    id: id || `po-${code}`,
+    code: code || '-',
+    contractId:
+      typeof r.contractId === 'string' && r.contractId.trim()
+        ? r.contractId.trim()
+        : typeof r.contract_id === 'string' && r.contract_id.trim()
+        ? r.contract_id.trim()
+        : undefined,
+    title: String(r.title ?? '未命名采购合同'),
+    customer: String(r.customer ?? r.supplierName ?? r.supplier_name ?? '上游供应商'),
+    owner: normalizeOwnerName(r.owner ?? r.ownerName ?? r.owner_name, fallbackOwner),
+    amount,
+    receivedAmount: paidAmount,
+    invoiceAmount,
+    brand: typeof r.brand === 'string' ? r.brand.trim() : '',
+    status,
+    progress: Math.max(0, Math.min(100, Math.round(rawProgress ?? derivedProgress))),
+    date: toDateOnly(r.date ?? r.createdAt ?? r.created_at, ''),
+    linkedContractCode:
+      typeof r.linkedContractCode === 'string' && r.linkedContractCode.trim()
+        ? r.linkedContractCode.trim()
+        : typeof r.linked_contract_code === 'string' && r.linked_contract_code.trim()
+        ? r.linked_contract_code.trim()
+        : undefined,
+    linkedProjectId:
+      typeof r.linkedProjectId === 'string' && r.linkedProjectId.trim()
+        ? r.linkedProjectId.trim()
+        : undefined,
+    erpSynced: Boolean(r.erpSynced ?? r.erp_synced),
+    financeSynced: Boolean(r.financeSynced ?? r.finance_synced),
+    extra: typeof r.extra === 'string' ? r.extra : undefined,
+    contractExecRecords: execRecords,
+    inboundStatus,
+    inboundProgress,
+    inboundBatches,
+    inboundSnCount,
+    outboundBatches,
+  };
+}
+
+function normalizePurchaseOrderListResponse(
+  raw: unknown,
+  page: number,
+  pageSize: number
+): PurchaseOrderListResult {
+  const buildFromItems = (
+    items: NormalizedPurchaseOrderRow[],
+    rawMetrics?: Record<string, unknown>,
+    metaRaw?: Record<string, unknown>,
+    totalHint?: unknown
+  ): PurchaseOrderListResult => {
+    const computedTotal = items.reduce((s, r) => s + (r.amount || 0), 0);
+    const computedPaid = items.reduce((s, r) => s + (r.receivedAmount || 0), 0);
+    const computedInv = items.reduce((s, r) => s + (r.invoiceAmount || 0), 0);
+    const syncedCount = items.filter((r) => r.erpSynced).length;
+    const totalAmt = toOptionalNumber(rawMetrics?.totalAmt) ?? computedTotal;
+    const paidAmt = toOptionalNumber(rawMetrics?.paidAmt) ?? computedPaid;
+    const invAmt = toOptionalNumber(rawMetrics?.invAmt) ?? computedInv;
+    return {
+      items,
+      metrics: {
+        totalAmt,
+        paidAmt,
+        unpaidAmt: toOptionalNumber(rawMetrics?.unpaidAmt) ?? Math.max(0, totalAmt - paidAmt),
+        invAmt,
+        syncedCount: toOptionalNumber(rawMetrics?.syncedCount) ?? syncedCount,
+        payRate:
+          toOptionalNumber(rawMetrics?.payRate) ??
+          (totalAmt > 0 ? Math.round((paidAmt / totalAmt) * 100) : 0),
+        invRate:
+          toOptionalNumber(rawMetrics?.invRate) ??
+          (totalAmt > 0 ? Math.round((invAmt / totalAmt) * 100) : 0),
+      },
+      meta: {
+        page: Math.max(1, Math.round(toSafeNumber(metaRaw?.page, page))),
+        pageSize: Math.max(1, Math.round(toSafeNumber(metaRaw?.pageSize, pageSize))),
+        total: Math.max(
+          items.length,
+          Math.round(toSafeNumber(metaRaw?.total ?? totalHint, items.length))
+        ),
+      },
+    };
+  };
+
+  if (Array.isArray(raw)) {
+    const items = raw.map((item) => normalizePurchaseOrderRow(item));
+    return buildFromItems(items);
+  }
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawItems = Array.isArray(obj.items)
+    ? obj.items
+    : Array.isArray(obj.list)
+    ? obj.list
+    : Array.isArray(obj.rows)
+    ? obj.rows
+    : [];
+  const items = rawItems.map((item) => normalizePurchaseOrderRow(item));
+  const rawMetrics =
+    obj.metrics && typeof obj.metrics === 'object'
+      ? (obj.metrics as Record<string, unknown>)
+      : undefined;
+  const metaRaw =
+    obj.meta && typeof obj.meta === 'object' ? (obj.meta as Record<string, unknown>) : undefined;
+  return buildFromItems(items, rawMetrics, metaRaw, obj.total);
+}
+
+function normalizeExecRecord(
+  raw: unknown,
+  defaultKind: ContractExecRecord['kind']
+): ContractExecRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const id = String(r.id ?? r.code ?? `${defaultKind}-${Date.now()}`);
+  const kindRaw = String(r.kind ?? defaultKind);
+  const kind: ContractExecRecord['kind'] =
+    kindRaw === 'inbound' ||
+    kindRaw === 'outbound' ||
+    kindRaw === 'invoice' ||
+    kindRaw === 'return' ||
+    kindRaw === 'address'
+      ? kindRaw
+      : defaultKind;
+  const snRaw = Array.isArray(r.snCodes)
+    ? r.snCodes.map((s) => String(s).trim()).filter(Boolean)
+    : undefined;
+  return {
+    id,
+    kind,
+    code: String(r.code ?? id),
+    date: toDateOnly(r.date ?? r.createdAt, getTodayStr()),
+    amount: toOptionalNumber(r.amount),
+    snCodes: snRaw && snRaw.length > 0 ? snRaw : undefined,
+    address: typeof r.address === 'string' ? r.address : undefined,
+    remark: String(r.remark ?? r.invoiceType ?? r.productName ?? ''),
+    operator: String(r.operator ?? r.operatorName ?? '系统'),
+  };
+}
+
+function normalizeExecRecordList(
+  raw: unknown,
+  defaultKind: ContractExecRecord['kind']
+): ContractExecRecord[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => normalizeExecRecord(item, defaultKind))
+    .filter((item): item is ContractExecRecord => item !== null);
+}
+
+function normalizeCashFlowList(raw: unknown): CashFlowRecord[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((r, idx) => ({
+      id: String(r.id ?? r.flowNo ?? `cf-${idx}`),
+      accountName: String(r.accountName ?? ''),
+      counterparty: String(r.counterparty ?? ''),
+      contractNo: String(r.contractNo ?? ''),
+      tradeDate: toDateOnly(r.tradeDate ?? r.createdAt, ''),
+      credit: toSafeNumber(r.credit, 0),
+      debit: toSafeNumber(r.debit, 0),
+      verifier: String(r.verifier ?? r.operatorName ?? ''),
+      summary: String(r.summary ?? r.direction ?? '对公收款'),
+    }));
+}
+
+export function normalizeSalesContractRow(raw: unknown): NormalizedSalesContractRow {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const id = String(r.id ?? r.code ?? r.contractNo ?? '');
+  const code = String(r.code ?? r.contractNo ?? r.contract_no ?? id);
+  const status = String(r.status ?? '进行中');
+  const stageNode = normalizeStageNode(
+    r.contractStageNode ?? r.fulfillmentNode ?? r.fulfillment_node,
+    status
+  );
+  const amount = toSafeNumber(r.amount ?? r.totalAmount ?? r.total_amount, 0);
+  const receivedAmount = toSafeNumber(r.receivedAmount ?? r.received_amount, 0);
+  const invoiceAmount = toSafeNumber(
+    r.invoiceAmount ?? r.invoicedAmount ?? r.invoiced_amount,
+    0
+  );
+  const purchaseAmount = toOptionalNumber(r.purchaseAmount ?? r.purchase_amount);
+  const paymentTermDays = toSafeNumber(r.paymentTermDays ?? r.payment_term_days, 0);
+  const warning = typeof r.warning === 'string' ? r.warning.trim() : '';
+  const daysToExpiry = toOptionalNumber(r.daysToExpiry ?? r.days_to_expiry);
+  const businessRaw = String(r.businessType ?? r.contractMode ?? r.contract_mode ?? '自产');
+  const businessType: '自产' | '过单' = businessRaw === '过单' ? '过单' : '自产';
+  const rawProgress = toOptionalNumber(r.progress ?? r.progressPct ?? r.progress_pct);
+  const progress = Math.max(
+    0,
+    Math.min(100, Math.round(rawProgress ?? STAGE_PCT_MAP.get(stageNode) ?? 10))
+  );
+
+  let subGroup = typeof r.subGroup === 'string' && r.subGroup.trim() ? r.subGroup.trim() : undefined;
+  if (!subGroup) {
+    if (warning || (daysToExpiry !== undefined && daysToExpiry <= 7 && receivedAmount < amount)) {
+      subGroup = '7天临期/超期预警';
+    } else if (paymentTermDays > 0) {
+      subGroup = '账期合同';
+    }
+  }
+
+  const execRecords = Array.isArray(r.contractExecRecords)
+    ? (r.contractExecRecords as ContractExecRecord[])
+    : undefined;
+
+  return {
+    id: id || `sc-${code}`,
+    code: code || '-',
+    title: String(r.title ?? '未命名销售合同'),
+    customer: String(r.customer ?? r.customerName ?? r.customer_name ?? '未知客户'),
+    owner: String(r.owner ?? r.ownerName ?? r.owner_name ?? '未分配'),
+    amount,
+    purchaseAmount,
+    receivedAmount,
+    invoiceAmount,
+    marginRate: toOptionalNumber(r.marginRate ?? r.margin_rate),
+    businessType,
+    serviceType:
+      typeof r.serviceType === 'string' && r.serviceType.trim() ? r.serviceType.trim() : undefined,
+    deliveryAddress:
+      typeof r.deliveryAddress === 'string' && r.deliveryAddress.trim()
+        ? r.deliveryAddress.trim()
+        : undefined,
+    contractExecRecords: execRecords,
+    status,
+    subGroup,
+    brand: typeof r.brand === 'string' ? r.brand.trim() : '',
+    progress,
+    date: toDateOnly(r.date ?? r.createdAt ?? r.created_at, ''),
+    expiryDate: toDateOnly(r.expiryDate ?? r.dueDate ?? r.due_date, '') || undefined,
+    daysToExpiry,
+    linkedProjectId:
+      typeof r.linkedProjectId === 'string'
+        ? r.linkedProjectId
+        : typeof r.projectId === 'string'
+        ? r.projectId
+        : undefined,
+    linkedPurchaseCode:
+      typeof r.linkedPurchaseCode === 'string' && r.linkedPurchaseCode.trim()
+        ? r.linkedPurchaseCode.trim()
+        : undefined,
+    erpSynced: Boolean(r.erpSynced ?? r.erp_synced),
+    financeSynced: Boolean(r.financeSynced ?? r.finance_synced),
+    contractStageNode: stageNode,
+    paymentTermDays,
+    warning: warning || undefined,
+    sealed: Boolean(r.sealed),
+    sealedAt: r.sealedAt ? formatContractDateTime(r.sealedAt, '') || undefined : undefined,
+    signerName: typeof r.signerName === 'string' ? r.signerName : undefined,
+  };
+}
+
+function normalizeStageCounts(
+  rawCounts: unknown,
+  rows: HubRow[]
+): Record<ContractStageNode, { count: number; amount: number }> {
+  const computed = computeStageCounts(rows);
+  if (!rawCounts || typeof rawCounts !== 'object' || Array.isArray(rawCounts)) {
+    return computed;
+  }
+  const source = rawCounts as Record<string, unknown>;
+  const map = {} as Record<ContractStageNode, { count: number; amount: number }>;
+  for (const node of CONTRACT_STAGE_NODES) {
+    const entry = source[node.key];
+    if (typeof entry === 'number' && Number.isFinite(entry)) {
+      map[node.key] = { count: Math.max(0, Math.round(entry)), amount: computed[node.key].amount };
+    } else if (entry && typeof entry === 'object') {
+      const obj = entry as Record<string, unknown>;
+      map[node.key] = {
+        count: Math.max(0, Math.round(toSafeNumber(obj.count, computed[node.key].count))),
+        amount: toSafeNumber(obj.amount, computed[node.key].amount),
+      };
+    } else {
+      map[node.key] = computed[node.key];
+    }
+  }
+  return map;
+}
+
+function normalizeSalesMetrics(rawMetrics: unknown, rows: HubRow[]): SalesContractMetrics {
+  const computed = computeSalesMetrics(rows);
+  if (!rawMetrics || typeof rawMetrics !== 'object' || Array.isArray(rawMetrics)) {
+    return computed;
+  }
+  const m = rawMetrics as Record<string, unknown>;
+  const totalSales = toOptionalNumber(m.totalSales) ?? computed.totalSales;
+  const totalReceived = toOptionalNumber(m.totalReceived) ?? computed.totalReceived;
+  return {
+    totalSales,
+    totalPurchase: toOptionalNumber(m.totalPurchase) ?? computed.totalPurchase,
+    totalReceived,
+    unreceived: toOptionalNumber(m.unreceived) ?? Math.max(0, totalSales - totalReceived),
+    invoicedTotal: toOptionalNumber(m.invoicedTotal) ?? computed.invoicedTotal,
+    collectionRate:
+      toOptionalNumber(m.collectionRate) ??
+      (totalSales > 0 ? Math.round((totalReceived / totalSales) * 100) : 0),
+    syncedCount: toOptionalNumber(m.syncedCount) ?? computed.syncedCount,
+  };
+}
+
+function normalizeSalesContractListResponse(
+  raw: unknown,
+  page: number,
+  pageSize: number
+): SalesContractListResult {
+  if (Array.isArray(raw)) {
+    const items = raw.map(normalizeSalesContractRow);
+    return {
+      items,
+      stageCounts: computeStageCounts(items),
+      metrics: computeSalesMetrics(items),
+      meta: { page, pageSize, total: items.length },
+    };
+  }
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawItems = Array.isArray(obj.items)
+    ? obj.items
+    : Array.isArray(obj.list)
+    ? obj.list
+    : Array.isArray(obj.rows)
+    ? obj.rows
+    : [];
+  const items = rawItems.map(normalizeSalesContractRow);
+  const metaRaw = (obj.meta && typeof obj.meta === 'object' ? obj.meta : {}) as Record<string, unknown>;
+  return {
+    items,
+    stageCounts: normalizeStageCounts(obj.stageCounts ?? obj.nodeCounts, items),
+    metrics: normalizeSalesMetrics(obj.metrics, items),
+    meta: {
+      page: Math.max(1, Math.round(toSafeNumber(metaRaw.page, page))),
+      pageSize: Math.max(1, Math.round(toSafeNumber(metaRaw.pageSize, pageSize))),
+      total: Math.max(items.length, Math.round(toSafeNumber(metaRaw.total ?? obj.total, items.length))),
+    },
+  };
+}
+
 /**
  * 1. 查询销售合同列表及 7 节点统计聚合
  * GET /api/v1/commerce/sales-contracts
@@ -684,14 +1260,14 @@ export async function listSalesContracts(
       page,
       pageSize,
     });
-    const res = await request<SalesContractListResult | HubRow[]>(
+    const res = await request<unknown>(
       `${COMMERCE_API_ENDPOINTS.salesContracts}${qs}`,
       { method: 'GET', signal }
     );
-    if (Array.isArray(res.data)) {
-      return { data: buildLocal(res.data), source: 'remote' };
-    }
-    return { data: res.data, source: 'remote' };
+    return {
+      data: normalizeSalesContractListResponse(res.data, page, pageSize),
+      source: 'remote',
+    };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: buildLocal(fallbackRows), source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -810,14 +1386,65 @@ export async function getSalesContractFulfillment(
   }
 
   try {
-    const res = await request<SalesContractFulfillmentAggregate>(
+    const res = await request<unknown>(
       COMMERCE_API_ENDPOINTS.salesContractFulfillment(id),
       { method: 'GET', signal }
     );
+    const local = buildLocal();
+    const raw = (res.data && typeof res.data === 'object' ? res.data : {}) as Record<string, unknown>;
+    const normalizedContract = raw.contract ? normalizeSalesContractRow(raw.contract) : local.contract;
+    const rawLinked =
+      raw.linkedPurchase && typeof raw.linkedPurchase === 'object'
+        ? (raw.linkedPurchase as Record<string, unknown>)
+        : null;
+    const normalizedLinkedPurchase: HubRow | null = rawLinked
+      ? normalizePurchaseOrderRow(
+          {
+            ...rawLinked,
+            linkedContractCode: rawLinked.linkedContractCode ?? normalizedContract?.code,
+            brand: rawLinked.brand ?? normalizedContract?.brand,
+          },
+          normalizedContract?.owner || '王海燕'
+        )
+      : local.linkedPurchase;
+
+    const rawSeal =
+      raw.sealedSnapshot && typeof raw.sealedSnapshot === 'object'
+        ? (raw.sealedSnapshot as Record<string, unknown>)
+        : null;
+    const normalizedSeal: ContractSealSnapshot | null = rawSeal
+      ? {
+          contractId: String(rawSeal.contractId ?? id),
+          contractCode: String(rawSeal.contractCode ?? normalizedContract?.code ?? id),
+          sealNo: String(rawSeal.sealNo ?? '4403050892118'),
+          templateType: rawSeal.templateType === 'service' ? 'service' : 'sales',
+          includePerforationSeal: rawSeal.includePerforationSeal !== false,
+          signedAt: formatContractDateTime(rawSeal.signedAt, getTodayStr()),
+          signerName: String(rawSeal.signerName ?? normalizedContract?.owner ?? ''),
+          verifyCode: String(
+            rawSeal.verifyCode ?? `ESIGN-${String(rawSeal.contractCode ?? id).slice(-6)}`
+          ),
+          pdfDownloadPath: String(
+            rawSeal.pdfDownloadPath ?? COMMERCE_API_ENDPOINTS.standardContractPdf(id)
+          ),
+        }
+      : extractRemoteSealSnapshot(normalizedContract) ?? local.sealedSnapshot;
+
     return {
       data: {
-        ...res.data,
+        contract: normalizedContract,
+        linkedPurchase: normalizedLinkedPurchase,
+        inboundRecords: normalizeExecRecordList(raw.inboundRecords, 'inbound'),
+        outboundRecords: normalizeExecRecordList(raw.outboundRecords, 'outbound'),
+        invoiceRecords: normalizeExecRecordList(raw.invoiceRecords, 'invoice'),
+        returnRecords: normalizeExecRecordList(raw.returnRecords, 'return'),
+        addressRecords: normalizeExecRecordList(raw.addressRecords, 'address'),
+        cashFlows: normalizeCashFlowList(raw.cashFlows),
+        checklist: Array.isArray(raw.checklist)
+          ? (raw.checklist as ContractFulfillmentCheckItem[])
+          : local.checklist,
         availableTabs: getVisibleContractTabs(fallbackContext.isFeatureEnabled),
+        sealedSnapshot: normalizedSeal,
       },
       source: 'remote',
     };
@@ -829,7 +1456,7 @@ export async function getSalesContractFulfillment(
 
 /**
  * 3. 标准制式合同电子用印签章确认（落存签章快照与核验码）
- * POST /api/v1/commerce/sales-contracts/:id/sign
+ * POST /api/v1/commerce/sales-contracts/:id/seal
  */
 export async function signStandardContract(
   id: string,
@@ -857,7 +1484,7 @@ export async function signStandardContract(
     }
 
     try {
-      const res = await request<ContractSealSnapshot>(
+      const res = await request<Record<string, unknown>>(
         COMMERCE_API_ENDPOINTS.signStandardContract(id),
         {
           method: 'POST',
@@ -865,10 +1492,24 @@ export async function signStandardContract(
           body: JSON.stringify({ ...payload, idempotencyKey: key }),
         }
       );
-      const snapshot = res.data || localSnapshot;
+      const raw = res.data && typeof res.data === 'object' ? res.data : {};
+      const snapshot: ContractSealSnapshot = {
+        contractId: String(raw.contractId ?? id),
+        contractCode: String(raw.contractCode ?? contractCode),
+        sealNo: String(raw.sealNo ?? localSnapshot.sealNo),
+        templateType: payload.templateType,
+        includePerforationSeal: payload.includePerforationSeal !== false,
+        signedAt: formatContractDateTime(raw.signedAt, nowStr),
+        signerName: String(raw.signerName ?? localSnapshot.signerName),
+        verifyCode: String(raw.verifyCode ?? localSnapshot.verifyCode),
+        pdfDownloadPath: String(raw.pdfDownloadPath ?? localSnapshot.pdfDownloadPath),
+      };
       writeSealSnapshot(snapshot);
       return { data: snapshot, source: 'remote' };
     } catch (err) {
+      if (err instanceof Error && /\(400\)|审批/.test(err.message)) {
+        throw err;
+      }
       writeSealSnapshot(localSnapshot);
       return { data: localSnapshot, source: 'fallback', fallbackReason: getErrMessage(err) };
     }
@@ -1001,14 +1642,14 @@ export async function listPurchaseOrders(
       page,
       pageSize,
     });
-    const res = await request<PurchaseOrderListResult | HubRow[]>(
+    const res = await request<unknown>(
       `${COMMERCE_API_ENDPOINTS.purchaseOrders}${qs}`,
       { method: 'GET', signal }
     );
-    if (Array.isArray(res.data)) {
-      return { data: buildLocal(res.data), source: 'remote' };
-    }
-    return { data: res.data, source: 'remote' };
+    return {
+      data: normalizePurchaseOrderListResponse(res.data, page, pageSize),
+      source: 'remote',
+    };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: buildLocal(fallbackRows), source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -1024,7 +1665,7 @@ export async function createPurchaseOrder(
 ): Promise<ApiCallResult<HubRow>> {
   const key = payload.idempotencyKey || generateIdempotencyKey('po');
   return runIdempotent(`po:${key}`, async () => {
-    const today = payload.date || getTodayStr();
+    const today = formatContractDate(payload.date, 'iso', getTodayStr());
     const ym = today.slice(0, 7).replace('-', '');
     const localPo: HubRow = {
       id: `pc-${Date.now()}`,
@@ -1032,12 +1673,12 @@ export async function createPurchaseOrder(
       title: payload.title.trim(),
       customer: payload.supplierName.trim(),
       brand: payload.brand || '深信服',
-      owner: payload.owner || '张敏',
+      owner: normalizeOwnerName(payload.owner, '王海燕'),
       amount: Math.max(0, Number(payload.amount) || 0),
       receivedAmount: 0,
       invoiceAmount: 0,
-      status: '进行中',
-      progress: 15,
+      status: '待入库',
+      progress: 45,
       date: today,
       linkedContractCode: payload.linkedContractCode,
       linkedProjectId: payload.linkedProjectId,
@@ -1051,12 +1692,15 @@ export async function createPurchaseOrder(
     }
 
     try {
-      const res = await request<HubRow>(COMMERCE_API_ENDPOINTS.purchaseOrders, {
+      const res = await request<unknown>(COMMERCE_API_ENDPOINTS.purchaseOrders, {
         method: 'POST',
         headers: { 'Idempotency-Key': key },
         body: JSON.stringify({ ...payload, idempotencyKey: key }),
       });
-      return { data: res.data || localPo, source: 'remote' };
+      return {
+        data: res.data ? normalizePurchaseOrderRow(res.data, localPo.owner) : localPo,
+        source: 'remote',
+      };
     } catch (err) {
       return { data: localPo, source: 'fallback', fallbackReason: getErrMessage(err) };
     }
@@ -1242,11 +1886,19 @@ export async function listCashFlows(
       direction: params.direction && params.direction !== 'all' ? params.direction : undefined,
       keyword: params.keyword?.trim(),
     });
-    const res = await request<CashFlowRecord[]>(`${COMMERCE_API_ENDPOINTS.cashFlows}${qs}`, {
+    const res = await request<unknown>(`${COMMERCE_API_ENDPOINTS.cashFlows}${qs}`, {
       method: 'GET',
       signal,
     });
-    return { data: Array.isArray(res.data) ? res.data : filterLocal(base), source: 'remote' };
+    const rawList = Array.isArray(res.data)
+      ? res.data
+      : res.data && typeof res.data === 'object' && Array.isArray((res.data as Record<string, unknown>).items)
+      ? (res.data as Record<string, unknown>).items
+      : null;
+    return {
+      data: rawList ? normalizeCashFlowList(rawList) : filterLocal(base),
+      source: 'remote',
+    };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: filterLocal(base), source: 'fallback', fallbackReason: getErrMessage(err) };

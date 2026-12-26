@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -6,7 +6,10 @@ import {
   ArrowRightLeft,
   Award,
   BadgeCheck,
+  Ban,
   Building2,
+  CheckCircle2,
+  Clock3,
   CreditCard,
   Crown,
   Download,
@@ -20,7 +23,6 @@ import {
 import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { maskPhone } from '@/components/common/PermissionGuard';
-import { StatusBadge } from '@/components/common/StatusBadge';
 import { VENDOR_REGISTRY, VendorLogo } from '@/components/common/VendorLogo';
 import { RingGauge } from '@/components/ui/DataVizKit';
 import {
@@ -43,15 +45,303 @@ import {
   canonicalBrandName,
   getChannelCreditProfile,
 } from '@/services/api/assetChannel.api';
+import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { ChannelPartnerRecord } from '@/types/oa';
+import { getTodayStr } from '@/utils/date';
 import { exportSafeCsv } from '@/utils/exportCsv';
 
 interface ChannelManagePageProps {
   mode?: 'archive' | 'operation';
 }
 
+type NormalizedChannelRecord = ChannelPartnerRecord & {
+  remoteCreditLimitWan?: number;
+};
+
 const CHANNEL_BRAND_OPTIONS = Object.keys(VENDOR_REGISTRY).slice(0, 10);
+
+const OWNER_ID_NAME_MAP: Record<string, string> = {
+  'user:admin': '向望俊',
+  'user:xiangwangjun': '向望俊',
+  'user:chenzy': '陈志远',
+  'user:wanghy': '王海洋',
+  'user:fangm': '方明',
+  'user:lijh': '李嘉豪',
+  'user:wusq': '吴思琪',
+  'user:sunxm': '孙晓梅',
+  ...Object.fromEntries(ORG_EMPLOYEES.map((e) => [e.id, e.name])),
+  ...Object.fromEntries(ORG_EMPLOYEES.map((e) => [`user:${e.username}`, e.name])),
+};
+
+const TIER_DEFAULT_TARGET: Record<ChannelPartnerRecord['tier'], number> = {
+  金牌总代: 1200,
+  核心银牌: 600,
+  认证伙伴: 100,
+};
+
+const TIER_DEFAULT_REBATE: Record<ChannelPartnerRecord['tier'], string> = {
+  金牌总代: '6.0%',
+  核心银牌: '5.0%',
+  认证伙伴: '4.0%',
+};
+
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function toWanFromYuan(value: unknown): number | null {
+  const n = toFiniteNumber(value);
+  if (n === null || n < 0) return null;
+  if (n === 0) return 0;
+  const wan = n / 10000;
+  return Number.isInteger(wan) ? wan : Number(wan.toFixed(1));
+}
+
+function toDateOnly(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : trimmed.slice(0, 10);
+}
+
+function computeOverdueDays(dateStr: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return 0;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const visitMs = new Date(y, (m || 1) - 1, d || 1).getTime();
+  const [ty, tm, td] = getTodayStr().split('-').map(Number);
+  const todayMs = new Date(ty, (tm || 1) - 1, td || 1).getTime();
+  if (!Number.isFinite(visitMs) || !Number.isFinite(todayMs)) return 0;
+  return Math.max(0, Math.floor((todayMs - visitMs) / 86400000));
+}
+
+function normalizeChannelTier(raw: unknown): ChannelPartnerRecord['tier'] {
+  const val = typeof raw === 'string' ? raw.trim() : '';
+  const lower = val.toLowerCase();
+  if (val === '金牌总代' || val === '金牌' || lower === 'gold' || lower === 'gold_partner') {
+    return '金牌总代';
+  }
+  if (val === '核心银牌' || val === '银牌' || lower === 'silver' || lower === 'silver_partner') {
+    return '核心银牌';
+  }
+  if (
+    val === '认证伙伴' ||
+    val === '认证渠道' ||
+    lower === 'certified' ||
+    lower === 'partner'
+  ) {
+    return '认证伙伴';
+  }
+  return '认证伙伴';
+}
+
+function normalizeChannelStatus(raw: unknown): ChannelPartnerRecord['status'] {
+  const val = typeof raw === 'string' ? raw.trim() : '';
+  const lower = val.toLowerCase();
+  if (
+    val === '合作中' ||
+    val === '正常合作' ||
+    val === '生效中' ||
+    lower === 'active' ||
+    lower === 'normal' ||
+    lower === 'enabled'
+  ) {
+    return '合作中';
+  }
+  if (
+    val === '预警跟进' ||
+    val === '超期预警' ||
+    lower === 'warning' ||
+    lower === 'warn' ||
+    lower === 'overdue'
+  ) {
+    return '预警跟进';
+  }
+  if (
+    val === '准入审核' ||
+    val === '待审核' ||
+    lower === 'pending' ||
+    lower === 'review' ||
+    lower === 'audit'
+  ) {
+    return '准入审核';
+  }
+  if (
+    val === '已冻结' ||
+    val === '暂停合作' ||
+    val === '已停用' ||
+    lower === 'inactive' ||
+    lower === 'disabled' ||
+    lower === 'frozen'
+  ) {
+    return '已冻结';
+  }
+  return '合作中';
+}
+
+function normalizeChannelRegion(raw: unknown): ChannelPartnerRecord['region'] {
+  const val = typeof raw === 'string' ? raw.trim() : '';
+  if (val === '华南大区' || val.includes('华南')) return '华南大区';
+  if (val === '华东大区' || val.includes('华东')) return '华东大区';
+  if (val === '华北大区' || val.includes('华北')) return '华北大区';
+  if (val === '西南大区' || val.includes('西南')) return '西南大区';
+  return '华南大区';
+}
+
+function normalizeChannelRecord(raw: unknown): NormalizedChannelRecord {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const tier = normalizeChannelTier(r.tier ?? r.level);
+  const region = normalizeChannelRegion(r.region);
+  const status = normalizeChannelStatus(r.status);
+
+  const explicitActual = toFiniteNumber(r.actualAmount);
+  const outputWan = toWanFromYuan(r.annualOutput);
+  const actualAmount = Math.max(0, explicitActual ?? outputWan ?? 0);
+
+  const explicitCreditWan = toFiniteNumber(r.creditLimitWan);
+  const creditWanFromYuan = toWanFromYuan(r.creditLimit);
+  const remoteCreditLimitWan = explicitCreditWan ?? creditWanFromYuan ?? undefined;
+
+  const explicitTarget = toFiniteNumber(r.annualTarget);
+  const derivedTarget = Math.max(
+    TIER_DEFAULT_TARGET[tier],
+    actualAmount > 0 ? Math.round((actualAmount * 1.12) / 10) * 10 : TIER_DEFAULT_TARGET[tier]
+  );
+  const annualTarget =
+    explicitTarget !== null && explicitTarget > 0 ? explicitTarget : derivedTarget;
+
+  const rawCreditLevel = typeof r.creditLevel === 'string' ? r.creditLevel.trim().toUpperCase() : '';
+  const creditLevel: ChannelPartnerRecord['creditLevel'] =
+    rawCreditLevel === 'AAA' || rawCreditLevel === 'AA' || rawCreditLevel === 'A'
+      ? rawCreditLevel
+      : remoteCreditLimitWan !== undefined
+      ? remoteCreditLimitWan >= 200
+        ? 'AAA'
+        : remoteCreditLimitWan >= 100
+        ? 'AA'
+        : 'A'
+      : tier === '金牌总代'
+      ? 'AAA'
+      : tier === '核心银牌'
+      ? 'AA'
+      : 'A';
+
+  const ownerIdRaw = typeof r.ownerId === 'string' ? r.ownerId.trim() : '';
+  const ownerRaw =
+    typeof r.owner === 'string' && r.owner.trim()
+      ? r.owner.trim()
+      : typeof r.ownerName === 'string' && r.ownerName.trim()
+      ? r.ownerName.trim()
+      : OWNER_ID_NAME_MAP[ownerIdRaw] ||
+        (ownerIdRaw && !ownerIdRaw.startsWith('user:') ? ownerIdRaw : '') ||
+        '渠道运营';
+
+  const lastFollowAt = toDateOnly(r.lastFollowAt ?? r.lastVisitAt);
+  const explicitOverdue = toFiniteNumber(r.overdueFollowDays);
+  const overdueFollowDays =
+    explicitOverdue !== null && explicitOverdue >= 0
+      ? Math.round(explicitOverdue)
+      : lastFollowAt
+      ? computeOverdueDays(lastFollowAt)
+      : 0;
+
+  const brands = Array.isArray(r.brands)
+    ? r.brands.map((b) => String(b).trim()).filter(Boolean)
+    : [];
+
+  const followLogs = Array.isArray(r.followLogs)
+    ? r.followLogs
+        .filter((l): l is Record<string, unknown> => Boolean(l && typeof l === 'object'))
+        .map((l, idx) => ({
+          id: String(l.id ?? `fl-${idx}`),
+          date: toDateOnly(l.date ?? l.createdAt) || getTodayStr(),
+          operator: String(
+            l.operator ?? OWNER_ID_NAME_MAP[String(l.operatorId ?? '')] ?? '渠道运营'
+          ),
+          content: String(l.content ?? ''),
+        }))
+    : [];
+
+  const rebateRate =
+    typeof r.rebateRate === 'string' && r.rebateRate.trim()
+      ? r.rebateRate.trim()
+      : TIER_DEFAULT_REBATE[tier];
+
+  return {
+    id: String(r.id ?? r.code ?? `ch-${Math.random().toString(36).slice(2, 8)}`),
+    code: String(r.code ?? r.id ?? '-'),
+    name: String(r.name ?? '未命名渠道'),
+    tier,
+    region,
+    status,
+    owner: ownerRaw,
+    annualTarget,
+    actualAmount,
+    rebateRate,
+    activeCustomers: Math.max(0, Math.round(toFiniteNumber(r.activeCustomers) ?? 0)),
+    contractCount: Math.max(0, Math.round(toFiniteNumber(r.contractCount) ?? 0)),
+    overdueFollowDays,
+    lastFollowAt,
+    brands,
+    contactName: String(r.contactName ?? '').trim() || '待补充',
+    contactPhone: String(r.contactPhone ?? '').trim(),
+    creditLevel,
+    followLogs,
+    remoteCreditLimitWan,
+  };
+}
+
+function resolveChannelCredit(ch: NormalizedChannelRecord) {
+  const base = getChannelCreditProfile(ch);
+  const creditLimitWan =
+    typeof ch.remoteCreditLimitWan === 'number' &&
+    Number.isFinite(ch.remoteCreditLimitWan) &&
+    ch.remoteCreditLimitWan > 0
+      ? ch.remoteCreditLimitWan
+      : Number.isFinite(base.creditLimitWan)
+      ? base.creditLimitWan
+      : 0;
+  const rawUsed = Math.round((ch.actualAmount || 0) * 0.14);
+  const creditUsedWan = Math.min(Math.round(creditLimitWan * 0.85), Math.max(0, rawUsed));
+  const availableWan = Math.max(0, creditLimitWan - creditUsedWan);
+  const utilizationPct =
+    creditLimitWan > 0 ? Math.min(100, Math.round((creditUsedWan / creditLimitWan) * 100)) : 0;
+  return {
+    ...base,
+    creditLimitWan,
+    creditUsedWan,
+    availableWan,
+    utilizationPct,
+  };
+}
+
+function formatSafePhone(phone: string | undefined, canUnmask: boolean): string {
+  const raw = (phone || '').trim();
+  if (!raw) return '-';
+  if (canUnmask) return raw;
+  if (raw.includes('*')) return raw;
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 11) {
+    return `${digits.slice(0, 3)}****${digits.slice(-4)}`;
+  }
+  if (digits.length >= 7) {
+    return `${digits.slice(0, 3)}****${digits.slice(-2)}`;
+  }
+  return maskPhone(raw, false);
+}
+
+const DEFAULT_TIER_META = {
+  cls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200/90',
+  icon: <BadgeCheck className="h-3 w-3 shrink-0" />,
+};
 
 const TIER_META: Record<
   ChannelPartnerRecord['tier'],
@@ -65,20 +355,59 @@ const TIER_META: Record<
     cls: 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]',
     icon: <Award className="h-3 w-3 shrink-0" />,
   },
-  认证伙伴: {
-    cls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200/90',
-    icon: <BadgeCheck className="h-3 w-3 shrink-0" />,
+  认证伙伴: DEFAULT_TIER_META,
+};
+
+const DEFAULT_STATUS_META = {
+  label: '正常合作',
+  cls: 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80',
+  icon: <CheckCircle2 className="h-3 w-3 shrink-0" />,
+};
+
+const STATUS_META: Record<
+  ChannelPartnerRecord['status'],
+  { label: string; cls: string; icon: React.ReactNode }
+> = {
+  合作中: DEFAULT_STATUS_META,
+  预警跟进: {
+    label: '预警跟进',
+    cls: 'bg-rose-50 text-[#BE123C] ring-1 ring-inset ring-rose-200/80',
+    icon: <AlertTriangle className="h-3 w-3 shrink-0" />,
+  },
+  准入审核: {
+    label: '准入审核',
+    cls: 'bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200/80',
+    icon: <Clock3 className="h-3 w-3 shrink-0" />,
+  },
+  已冻结: {
+    label: '暂停合作',
+    cls: 'bg-[#F1F5F9] text-slate-600 ring-1 ring-inset ring-slate-200/90',
+    icon: <Ban className="h-3 w-3 shrink-0" />,
   },
 };
 
-const ChannelTierBadge: React.FC<{ tier: ChannelPartnerRecord['tier'] }> = ({ tier }) => {
-  const meta = TIER_META[tier];
+const ChannelTierBadge: React.FC<{ tier?: string }> = ({ tier }) => {
+  const normalized = normalizeChannelTier(tier);
+  const meta = TIER_META[normalized] ?? DEFAULT_TIER_META;
   return (
     <span
       className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${meta.cls}`}
     >
       {meta.icon}
-      <span>{tier}</span>
+      <span>{normalized}</span>
+    </span>
+  );
+};
+
+const ChannelStatusBadge: React.FC<{ status?: string }> = ({ status }) => {
+  const normalized = normalizeChannelStatus(status);
+  const meta = STATUS_META[normalized] ?? DEFAULT_STATUS_META;
+  return (
+    <span
+      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11.5px] font-medium leading-tight ${meta.cls}`}
+    >
+      {meta.icon}
+      <span>{meta.label}</span>
     </span>
   );
 };
@@ -105,7 +434,9 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
   const [keyword, setKeyword] = useState('');
   const debouncedKw = useDebouncedValue(keyword, 180);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [remoteChannels, setRemoteChannels] = useState<ChannelPartnerRecord[] | null>(null);
+  const [remoteChannels, setRemoteChannels] = useState<NormalizedChannelRecord[] | null>(null);
+  const [allRemoteChannels, setAllRemoteChannels] = useState<NormalizedChannelRecord[] | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   const [detailId, setDetailId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<
@@ -138,11 +469,30 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
     []
   );
 
-  const sourceChannels = remoteChannels ?? channels;
+  const normalizedStoreChannels = useMemo(
+    () => channels.map((c) => normalizeChannelRecord(c)),
+    [channels]
+  );
+  const channelsRef = useRef(channels);
+  channelsRef.current = channels;
 
-  // remote 模式下同步调用 GET /api/v1/channels
+  const sourceChannels = allRemoteChannels ?? remoteChannels ?? normalizedStoreChannels;
+  const currentUserId = user?.id ?? '';
+
+  // remote 模式下同步调用 GET /api/v1/channels，统一规范化后端字段并严防无限请求
   useEffect(() => {
+    if (API_MODE !== 'remote') {
+      setRemoteChannels(null);
+      setAllRemoteChannels(null);
+      return;
+    }
     const controller = new AbortController();
+    const isUnfiltered =
+      tierTab === '全部' &&
+      regionFilter === '全部大区' &&
+      !onlyOverdue &&
+      debouncedKw.trim() === '';
+
     void assetChannelApi
       .listChannels(
         {
@@ -152,31 +502,48 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
           overdueOnly: onlyOverdue,
           keyword: debouncedKw,
         },
-        channels,
+        channelsRef.current,
         controller.signal
       )
       .then((res) => {
+        if (controller.signal.aborted) return;
         if (res.source === 'remote') {
-          setRemoteChannels(res.items);
+          const normalized = (Array.isArray(res.items) ? res.items : []).map((item) =>
+            normalizeChannelRecord(item)
+          );
+          setRemoteChannels(normalized);
+          if (isUnfiltered) {
+            setAllRemoteChannels(normalized);
+          }
         } else {
           setRemoteChannels(null);
+          setAllRemoteChannels(null);
         }
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setRemoteChannels(null);
+        setAllRemoteChannels(null);
       });
     return () => controller.abort();
-  }, [activeMode, tierTab, regionFilter, onlyOverdue, debouncedKw, channels]);
+  }, [currentUserId, activeMode, tierTab, regionFilter, onlyOverdue, debouncedKw, reloadSeq]);
 
   const activeChannel = useMemo(
-    () => sourceChannels.find((c) => c.id === detailId) || null,
-    [sourceChannels, detailId]
+    () =>
+      (remoteChannels ?? normalizedStoreChannels).find((c) => c.id === detailId) ||
+      sourceChannels.find((c) => c.id === detailId) ||
+      null,
+    [remoteChannels, normalizedStoreChannels, sourceChannels, detailId]
   );
 
   const filtered = useMemo(() => {
-    if (remoteChannels) return remoteChannels;
+    if (remoteChannels) {
+      return activeMode === 'operation'
+        ? remoteChannels.filter((c) => c.status !== '已冻结')
+        : remoteChannels;
+    }
     const kw = debouncedKw.trim().toLowerCase();
-    return channels.filter((c) => {
+    return normalizedStoreChannels.filter((c) => {
       if (activeMode === 'operation' && c.status === '已冻结') return false;
       if (tierTab !== '全部' && c.tier !== tierTab) return false;
       if (regionFilter !== '全部大区' && c.region !== regionFilter) return false;
@@ -188,7 +555,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
           c.owner,
           c.contactName,
           c.region,
-          ...c.brands.map(canonicalBrandName),
+          ...(c.brands || []).map(canonicalBrandName),
         ]
           .join(' ')
           .toLowerCase();
@@ -196,20 +563,28 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
       }
       return true;
     });
-  }, [remoteChannels, channels, activeMode, tierTab, regionFilter, onlyOverdue, debouncedKw]);
+  }, [
+    remoteChannels,
+    normalizedStoreChannels,
+    activeMode,
+    tierTab,
+    regionFilter,
+    onlyOverdue,
+    debouncedKw,
+  ]);
 
   const metrics = useMemo(() => {
-    const totalTarget = sourceChannels.reduce((s, c) => s + c.annualTarget, 0);
-    const totalActual = sourceChannels.reduce((s, c) => s + c.actualAmount, 0);
+    const totalTarget = sourceChannels.reduce((s, c) => s + (c.annualTarget || 0), 0);
+    const totalActual = sourceChannels.reduce((s, c) => s + (c.actualAmount || 0), 0);
     const rate = totalTarget > 0 ? ((totalActual / totalTarget) * 100).toFixed(1) : '0.0';
-    const overdueCount = sourceChannels.filter((c) => c.overdueFollowDays > 14).length;
+    const overdueCount = sourceChannels.filter((c) => (c.overdueFollowDays || 0) > 14).length;
     const totalCreditLimit = sourceChannels.reduce(
-      (s, c) => s + getChannelCreditProfile(c).creditLimitWan,
+      (s, c) => s + resolveChannelCredit(c).creditLimitWan,
       0
     );
     const goldCount = sourceChannels.filter((c) => c.tier === '金牌总代').length;
     const estRebateWan = sourceChannels.reduce(
-      (s, c) => s + c.actualAmount * ((parseFloat(c.rebateRate) || 0) / 100),
+      (s, c) => s + (c.actualAmount || 0) * ((parseFloat(c.rebateRate) || 0) / 100),
       0
     );
     return {
@@ -217,7 +592,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
       totalActual,
       rate,
       overdueCount,
-      totalCreditLimit,
+      totalCreditLimit: Number(totalCreditLimit.toFixed(1)),
       goldCount,
       estRebateWan: Number(estRebateWan.toFixed(1)),
     };
@@ -237,7 +612,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
 
   const handleExport = () => {
     if (!canExport) {
-      pushToast('当前账号未授予渠道数据导出权限', 'warning');
+      pushToast('当前账号暂不支持导出渠道数据，请联系管理员开通', 'warning');
       return;
     }
     exportSafeCsv(
@@ -259,13 +634,13 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
         '联系电话',
       ],
       filtered.map((c) => {
-        const credit = getChannelCreditProfile(c);
+        const credit = resolveChannelCredit(c);
         return [
           c.code,
           c.name,
           c.tier,
           c.region,
-          c.status,
+          STATUS_META[c.status]?.label ?? c.status,
           c.owner,
           c.creditLevel,
           credit.creditLimitWan,
@@ -274,7 +649,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
           c.rebateRate,
           c.overdueFollowDays,
           c.contactName,
-          maskPhone(c.contactPhone, canUnmaskPhone),
+          formatSafePhone(c.contactPhone, canUnmaskPhone),
         ];
       })
     );
@@ -284,11 +659,30 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
   const handleSubmitFollowUp = async () => {
     if (!activeChannel || !followText.trim()) return;
     const content = followText.trim();
-    await assetChannelApi.addChannelFollowUp(activeChannel.id, {
+    const res = await assetChannelApi.addChannelFollowUp(activeChannel.id, {
       content,
       operator: user?.name || '当前用户',
     });
     addChannelFollowUp(activeChannel.id, content);
+    if (API_MODE === 'remote') {
+      const applyFollow = (list: NormalizedChannelRecord[] | null) =>
+        list
+          ? list.map((item) =>
+              item.id === activeChannel.id
+                ? {
+                    ...item,
+                    overdueFollowDays: 0,
+                    lastFollowAt: res.lastFollowAt || getTodayStr(),
+                    status: item.status === '预警跟进' ? ('合作中' as const) : item.status,
+                    followLogs: [res.log, ...(item.followLogs || [])],
+                  }
+                : item
+            )
+          : list;
+      setRemoteChannels(applyFollow);
+      setAllRemoteChannels(applyFollow);
+      setReloadSeq((n) => n + 1);
+    }
     setFollowText('');
   };
 
@@ -301,6 +695,9 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
       operator: user?.name || '当前用户',
     });
     handoverChannels(selectedIds, targetOwner);
+    if (API_MODE === 'remote') {
+      setReloadSeq((n) => n + 1);
+    }
     setSelectedIds([]);
     setHandoverOpen(false);
   };
@@ -333,6 +730,9 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
     };
     await assetChannelApi.createChannel(payload);
     addChannel(payload);
+    if (API_MODE === 'remote') {
+      setReloadSeq((n) => n + 1);
+    }
     setDraftName('');
     setDraftContact('');
     setDraftPhone('');
@@ -560,13 +960,13 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                   filtered.map((ch) => {
                     const pct = Math.min(
                       100,
-                      Math.round((ch.actualAmount / Math.max(1, ch.annualTarget)) * 100)
+                      Math.round(((ch.actualAmount || 0) / Math.max(1, ch.annualTarget || 1)) * 100)
                     );
-                    const credit = getChannelCreditProfile(ch);
-                    const overdueHigh = ch.overdueFollowDays >= 30;
-                    const overdueMed = ch.overdueFollowDays > 14 && !overdueHigh;
+                    const credit = resolveChannelCredit(ch);
+                    const overdueHigh = (ch.overdueFollowDays || 0) >= 30;
+                    const overdueMed = (ch.overdueFollowDays || 0) > 14 && !overdueHigh;
                     const estRebate = (
-                      ch.actualAmount *
+                      (ch.actualAmount || 0) *
                       ((parseFloat(ch.rebateRate) || 0) / 100)
                     ).toFixed(1);
 
@@ -613,7 +1013,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                             </span>
                           </div>
                           <div className="mt-1.5 flex flex-wrap gap-1">
-                            {ch.brands.map((b) => (
+                            {(ch.brands || []).map((b) => (
                               <VendorLogo
                                 key={b}
                                 brand={b}
@@ -629,17 +1029,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                           <div className="mt-1 text-[11px] text-slate-400">{ch.region}</div>
                         </td>
                         <td className="px-3 py-3">
-                          <StatusBadge
-                            value={
-                              ch.status === '预警跟进'
-                                ? '已超时'
-                                : ch.status === '准入审核'
-                                ? '待处理'
-                                : ch.status === '已冻结'
-                                ? '已停用'
-                                : '生效中'
-                            }
-                          />
+                          <ChannelStatusBadge status={ch.status} />
                         </td>
                         <td className="px-3 py-3">
                           <AvatarChip name={ch.owner} showName size="sm" />
@@ -735,8 +1125,8 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                         <td className="px-3 py-3">
                           <div className="font-medium text-slate-700">{ch.contactName}</div>
                           <div className="flex items-center gap-1 font-mono text-[11px] text-slate-400">
-                            <span>{maskPhone(ch.contactPhone, canUnmaskPhone)}</span>
-                            {!canUnmaskPhone && (
+                            <span>{formatSafePhone(ch.contactPhone, canUnmaskPhone)}</span>
+                            {!canUnmaskPhone && ch.contactPhone && (
                               <Lock className="h-2.5 w-2.5 shrink-0 text-slate-300" />
                             )}
                           </div>
@@ -803,7 +1193,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
           activeChannel ? (
             <div className="flex items-center gap-1.5">
               <ChannelTierBadge tier={activeChannel.tier} />
-              <StatusBadge value={activeChannel.status} />
+              <ChannelStatusBadge status={activeChannel.status} />
             </div>
           ) : undefined
         }
@@ -813,12 +1203,13 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
         {activeChannel &&
           (() => {
             const chRate = Math.round(
-              (activeChannel.actualAmount / Math.max(1, activeChannel.annualTarget)) * 100
+              ((activeChannel.actualAmount || 0) / Math.max(1, activeChannel.annualTarget || 1)) *
+                100
             );
-            const credit = getChannelCreditProfile(activeChannel);
-            const handoverLogs = activeChannel.followLogs.filter((l) =>
-              l.content.includes('交接')
-            );
+            const credit = resolveChannelCredit(activeChannel);
+            const safeLogs = activeChannel.followLogs || [];
+            const safeBrands = activeChannel.brands || [];
+            const handoverLogs = safeLogs.filter((l) => l.content.includes('交接'));
             return (
               <div className="space-y-4 text-xs">
                 {/* 顶部指标速览 */}
@@ -888,8 +1279,8 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                   options={[
                     { value: 'overview', label: '基础档案' },
                     { value: 'performance', label: '业绩返点' },
-                    { value: 'brands', label: '授权品牌', count: activeChannel.brands.length },
-                    { value: 'follows', label: '跟进时间轴', count: activeChannel.followLogs.length },
+                    { value: 'brands', label: '授权品牌', count: safeBrands.length },
+                    { value: 'follows', label: '跟进时间轴', count: safeLogs.length },
                     { value: 'contracts', label: '关联履约', count: activeChannel.contractCount },
                     { value: 'handover', label: '工作交接' },
                     { value: 'credit', label: '资质信用' },
@@ -914,8 +1305,10 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                           label: '联系电话',
                           value: (
                             <span className="inline-flex items-center gap-1.5 font-mono">
-                              <span>{maskPhone(activeChannel.contactPhone, canUnmaskPhone)}</span>
-                              {!canUnmaskPhone && (
+                              <span>
+                                {formatSafePhone(activeChannel.contactPhone, canUnmaskPhone)}
+                              </span>
+                              {!canUnmaskPhone && activeChannel.contactPhone && (
                                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-sans text-slate-500">
                                   已脱敏
                                 </span>
@@ -1002,18 +1395,24 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                     tone="indigo"
                   >
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      {activeChannel.brands.map((b) => (
-                        <div
-                          key={b}
-                          className="flex items-center justify-between border-b border-[#EDF2F7] py-2.5 last:border-b-0 sm:border-b-0 sm:border-r sm:pr-4 sm:even:border-r-0 sm:even:pr-0"
-                        >
-                          <VendorLogo brand={b} size="md" variant="tile" showName />
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
-                            <ShieldCheck className="h-3 w-3" />
-                            已授牌
-                          </span>
+                      {safeBrands.length === 0 ? (
+                        <div className="col-span-full py-6 text-center text-slate-400">
+                          暂未登记授权原厂品牌
                         </div>
-                      ))}
+                      ) : (
+                        safeBrands.map((b) => (
+                          <div
+                            key={b}
+                            className="flex items-center justify-between border-b border-[#EDF2F7] py-2.5 last:border-b-0 sm:border-b-0 sm:border-r sm:pr-4 sm:even:border-r-0 sm:even:pr-0"
+                          >
+                            <VendorLogo brand={b} size="md" variant="tile" showName />
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                              <ShieldCheck className="h-3 w-3" />
+                              已授牌
+                            </span>
+                          </div>
+                        ))
+                      )}
                     </div>
                   </DrawerSection>
                 )}
@@ -1047,25 +1446,31 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                           记录跟进
                         </button>
                       </div>
-                      <div className="relative space-y-3 pl-5 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-0.5 before:bg-[#DCE3EE]">
-                        {activeChannel.followLogs.map((log, idx) => (
-                          <div
-                            key={log.id}
-                            className="relative border-b border-[#EDF2F7] pb-3 last:border-b-0 last:pb-0"
-                          >
-                            <span
-                              className={`absolute -left-[19px] top-1.5 h-2.5 w-2.5 rounded-full ring-4 ring-white ${
-                                idx === 0 ? 'bg-[#2356D8]' : 'bg-[#94A3B8]'
-                              }`}
-                            />
-                            <div className="flex items-center justify-between text-[11px] text-slate-400">
-                              <span className="font-semibold text-slate-800">{log.operator}</span>
-                              <span className="tabular-nums">{log.date}</span>
+                      {safeLogs.length === 0 ? (
+                        <div className="py-6 text-center text-slate-400">
+                          暂无跟进记录，可在上方补充首条拜访纪要
+                        </div>
+                      ) : (
+                        <div className="relative space-y-3 pl-5 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-0.5 before:bg-[#DCE3EE]">
+                          {safeLogs.map((log, idx) => (
+                            <div
+                              key={log.id}
+                              className="relative border-b border-[#EDF2F7] pb-3 last:border-b-0 last:pb-0"
+                            >
+                              <span
+                                className={`absolute -left-[19px] top-1.5 h-2.5 w-2.5 rounded-full ring-4 ring-white ${
+                                  idx === 0 ? 'bg-[#2356D8]' : 'bg-[#94A3B8]'
+                                }`}
+                              />
+                              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                                <span className="font-semibold text-slate-800">{log.operator}</span>
+                                <span className="tabular-nums">{log.date}</span>
+                              </div>
+                              <p className="mt-1 leading-relaxed text-slate-700">{log.content}</p>
                             </div>
-                            <p className="mt-1 leading-relaxed text-slate-700">{log.content}</p>
-                          </div>
-                        ))}
-                      </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </DrawerSection>
                 )}

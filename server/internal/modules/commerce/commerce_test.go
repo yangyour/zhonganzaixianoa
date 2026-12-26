@@ -346,3 +346,94 @@ func TestCommercePostgres(t *testing.T) {
 	want("/commerce/purchase-orders", "", 403)
 	want("/finance/cash-flows", "", 403)
 }
+
+func TestDateAndPurchaseJSONSerialization(t *testing.T) {
+	ts := time.Date(2026, 12, 26, 10, 59, 5, 918527000, beijing)
+	s := contract{
+		ID:          "sc-1",
+		ContractNo:  "ZA-XS-2026-101",
+		Title:       "云边界防火墙扩容",
+		OwnerName:   "王海洋",
+		DueDate:     "2027-01-15T00:00:00Z",
+		Sealed:      true,
+		SealedAt:    &ts,
+		SignerName:  "王海洋",
+		DeliveredAt: &ts,
+		CreatedAt:   ts,
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	if strings.Contains(body, "T10:59") || strings.Contains(body, "+08:00") || strings.Contains(body, "918527") {
+		t.Fatalf("contract leaked ISO timestamp: %s", body)
+	}
+	for _, wantSub := range []string{`"date":"2026-12-26"`, `"expiryDate":"2027-01-15"`, `"sealedAt":"2026-12-26 10:59"`, `"deliveredAt":"2026-12-26"`} {
+		if !strings.Contains(body, wantSub) {
+			t.Fatalf("missing %s in %s", wantSub, body)
+		}
+	}
+
+	snap := snapshot(s)
+	snapRaw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapBody := string(snapRaw)
+	if strings.Contains(snapBody, "T10:59") || strings.Contains(snapBody, "+08:00") {
+		t.Fatalf("snapshot leaked ISO timestamp: %s", snapBody)
+	}
+	if !strings.Contains(snapBody, `"signedAt":"2026-12-26 10:59"`) || !strings.Contains(snapBody, `"sealNo":"4403050892118"`) {
+		t.Fatalf("unexpected snapshot: %s", snapBody)
+	}
+
+	cases := []struct {
+		status       string
+		inBatches    int
+		ownerIn      string
+		wantOwner    string
+		wantInStatus string
+		wantInPct    int
+	}{
+		{"草稿", 0, "", "王海燕", "待到货", 0},
+		{"待审批", 0, "未知", "王海燕", "待到货", 0},
+		{"审批中", 0, "林晓慧", "林晓慧", "待到货", 0},
+		{"待入库", 0, "王海洋", "王海洋", "待到货", 0},
+		{"部分入库", 1, "方明", "方明", "部分入库", 60},
+		{"已入库", 1, "方明", "方明", "已入库", 100},
+		{"待出库", 1, "方明", "方明", "已入库", 100},
+		{"已出库", 1, "王海洋", "王海洋", "已入库", 100},
+		{"已完成", 1, "方明", "方明", "已入库", 100},
+	}
+	for _, tc := range cases {
+		po := purchase{
+			ID:             "po-" + tc.status,
+			OrderNo:        "ZA-CG-2026-104",
+			Title:          "采购测试",
+			SupplierName:   "原厂供应商",
+			OwnerName:      tc.ownerIn,
+			Status:         tc.status,
+			InboundBatches: tc.inBatches,
+			CreatedAt:      ts,
+		}
+		po.enrich()
+		po.mask(true)
+		poRaw, err := json.Marshal(po)
+		if err != nil {
+			t.Fatal(err)
+		}
+		poBody := string(poRaw)
+		if strings.Contains(poBody, "T10:59") || strings.Contains(poBody, "+08:00") || strings.Contains(poBody, "未知") {
+			t.Fatalf("%s leaked timestamp or unknown owner: %s", tc.status, poBody)
+		}
+		if po.InboundStatus != tc.wantInStatus || po.InboundProgress != tc.wantInPct {
+			t.Fatalf("%s: got (%s,%d), want (%s,%d)", tc.status, po.InboundStatus, po.InboundProgress, tc.wantInStatus, tc.wantInPct)
+		}
+		if !strings.Contains(poBody, fmt.Sprintf(`"owner":"%s"`, tc.wantOwner)) ||
+			!strings.Contains(poBody, fmt.Sprintf(`"ownerName":"%s"`, tc.wantOwner)) ||
+			!strings.Contains(poBody, `"date":"2026-12-26"`) {
+			t.Fatalf("%s unexpected json: %s", tc.status, poBody)
+		}
+	}
+}

@@ -114,8 +114,94 @@ func (l AuditLog) validHash() bool {
 	return err == nil && l.CurrHash == hash
 }
 
+type auditQueryFilter struct {
+	StartDate string
+	EndDate   string
+	Module    string
+	Operator  string
+	Keyword   string
+}
+
+func parseAuditDetailPayload(raw json.RawMessage) (summary string, beforeData map[string]any, afterData map[string]any) {
+	var parsed map[string]any
+	if len(raw) == 0 || json.Unmarshal(raw, &parsed) != nil || len(parsed) == 0 {
+		return "", nil, nil
+	}
+	if s, ok := parsed["summary"].(string); ok && strings.TrimSpace(s) != "" {
+		summary = strings.TrimSpace(s)
+	} else if s, ok := parsed["message"].(string); ok && strings.TrimSpace(s) != "" {
+		summary = strings.TrimSpace(s)
+	}
+	if b, ok := parsed["beforeData"].(map[string]any); ok {
+		beforeData = b
+	} else if b, ok := parsed["before"].(map[string]any); ok {
+		beforeData = b
+	}
+	if a, ok := parsed["afterData"].(map[string]any); ok {
+		afterData = a
+	} else if a, ok := parsed["after"].(map[string]any); ok {
+		afterData = a
+	}
+	if beforeData == nil && afterData == nil {
+		cleaned := make(map[string]any, len(parsed))
+		for k, v := range parsed {
+			if k == "summary" || k == "message" || k == "beforeData" || k == "afterData" {
+				continue
+			}
+			cleaned[k] = v
+		}
+		if len(cleaned) > 0 {
+			afterData = cleaned
+		}
+	}
+	if summary == "" && len(raw) > 2 {
+		summary = string(raw)
+	}
+	return summary, beforeData, afterData
+}
+
+func matchesAuditFilter(l AuditLog, username, timeStr string, f auditQueryFilter) bool {
+	datePart := timeStr
+	if len(datePart) >= 10 {
+		datePart = datePart[:10]
+	}
+	if f.StartDate != "" && datePart < f.StartDate {
+		return false
+	}
+	if f.EndDate != "" && datePart > f.EndDate {
+		return false
+	}
+	if f.Module != "" && f.Module != "全部" && !strings.EqualFold(l.Module, f.Module) {
+		return false
+	}
+	if f.Operator != "" {
+		op := strings.ToLower(strings.TrimSpace(f.Operator))
+		if !strings.Contains(strings.ToLower(l.UserName), op) && !strings.Contains(strings.ToLower(username), op) {
+			return false
+		}
+	}
+	if f.Keyword != "" {
+		kw := strings.ToLower(strings.TrimSpace(f.Keyword))
+		joined := strings.ToLower(strings.Join([]string{l.UserName, username, l.Module, l.Action, l.TargetID, l.IP, string(l.Detail)}, " "))
+		if !strings.Contains(joined, kw) {
+			return false
+		}
+	}
+	return true
+}
+
 // Verify the complete chain from one snapshot while retaining only the requested page.
-func auditPage(db *gorm.DB, page, size int) (any, error) {
+func auditPage(db *gorm.DB, page, size int, filter auditQueryFilter) (any, error) {
+	usernames := map[string]string{}
+	var userRows []struct {
+		ID       string
+		Username string
+	}
+	_ = db.Table("sys_users").Select("id, username").Find(&userRows).Error
+	for _, u := range userRows {
+		usernames[u.ID] = u.Username
+	}
+
 	rows, err := db.Model(&AuditLog{}).Order("seq_no DESC").Rows()
 	if err != nil {
 		return nil, err
@@ -123,6 +209,7 @@ func auditPage(db *gorm.DB, page, size int) (any, error) {
 	defer rows.Close()
 	logs := make([]AuditLog, 0, size)
 	total := 0
+	matched := 0
 	expected := ""
 	broken := 0
 	head := ""
@@ -140,9 +227,34 @@ func auditPage(db *gorm.DB, page, size int) (any, error) {
 			broken++
 		}
 		expected = l.PrevHash
-		if total/size == page-1 {
-			logs = append(logs, l)
-			items = append(items, map[string]any{"id": l.ID, "seqNo": l.SeqNo, "operator": l.UserName, "username": l.UserID, "action": l.Action, "module": l.Module, "target": l.TargetID, "time": l.CreatedAt, "detail": string(l.Detail), "ip": l.IP, "prevHash": l.PrevHash, "currHash": l.CurrHash, "hashVerified": verified})
+		uname := usernames[l.UserID]
+		if uname == "" {
+			uname = strings.TrimPrefix(l.UserID, "user:")
+		}
+		timeStr := l.CreatedAt.In(chinaZone).Format("2006-01-02 15:04:05")
+		if matchesAuditFilter(l, uname, timeStr, filter) {
+			if matched/size == page-1 {
+				summaryText, beforeData, afterData := parseAuditDetailPayload(l.Detail)
+				logs = append(logs, l)
+				items = append(items, map[string]any{
+					"id":           l.ID,
+					"seqNo":        l.SeqNo,
+					"operator":     l.UserName,
+					"username":     uname,
+					"action":       l.Action,
+					"module":       l.Module,
+					"target":       l.TargetID,
+					"time":         timeStr,
+					"detail":       summaryText,
+					"beforeData":   beforeData,
+					"afterData":    afterData,
+					"ip":           l.IP,
+					"prevHash":     l.PrevHash,
+					"currHash":     l.CurrHash,
+					"hashVerified": verified,
+				})
+			}
+			matched++
 		}
 		total++
 	}
@@ -152,6 +264,13 @@ func auditPage(db *gorm.DB, page, size int) (any, error) {
 	if expected != "" && broken < total {
 		broken++
 	}
-	summary := map[string]any{"total": total, "verifiedCount": total - broken, "brokenCount": broken, "allValid": broken == 0, "headHash": head, "checkedAt": time.Now()}
-	return map[string]any{"logs": logs, "items": items, "summary": summary, "verifyChain": broken == 0, "total": total, "page": page, "pageSize": size}, nil
+	summary := map[string]any{
+		"total":         total,
+		"verifiedCount": total - broken,
+		"brokenCount":   broken,
+		"allValid":      broken == 0,
+		"headHash":      head,
+		"checkedAt":     time.Now().In(chinaZone).Format("2006-01-02 15:04:05"),
+	}
+	return map[string]any{"logs": logs, "items": items, "summary": summary, "verifyChain": broken == 0, "total": matched, "page": page, "pageSize": size}, nil
 }
