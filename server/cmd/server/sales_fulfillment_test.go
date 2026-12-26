@@ -213,11 +213,17 @@ func TestSalesToFulfillment(t *testing.T) {
 	assert("(SELECT expected_amount=500000.02 AND stage='3-3' FROM sal_projects WHERE id=?) AND (SELECT status='approved' AND sales_total=500000.02 AND purchase_cost=480000.02 FROM sal_price_approvals WHERE id=? AND project_id=?)", p.ID, quote.ID, p.ID)
 	t.Logf("项目 %s 价审 %s 销售 500000.02 采购 480000.02", p.ID, quote.ID)
 
+	// 项目负责人没有代办合同的写权限，不能借签约确认发起合同。
+	call("POST", base+"sales-contract", contractForm, 403)
 	login(owner)
 	var instance workflow.Instance
 	check(json.Unmarshal(post(base+"sales-contract", contractForm), &instance))
 	id := instance.RelatedBizID
 	assert("(SELECT count(*)=0 FROM del_pmp_orders WHERE contract_id=?)", id)
+	// 与看板和抽屉相同，签约只提交阶段，不需要知道商务合同编号。
+	const sign = `{"currentStage":"项目中标","targetStage":"合同签约"}`
+	login(sales)
+	call("POST", base+"advance-stage", sign, 400)
 	approve(instance.ID, 4)
 	assert("(SELECT count(*)=1 FROM com_sales_contract_items WHERE contract_id=? AND quantity=2 AND unit_price=250000.01)", id)
 	assert("(SELECT count(*)=1 FROM del_pmp_orders WHERE contract_id=? AND project_id=? AND customer_id='crm:002082' AND grade_level='A' AND contract_amount=500000.02)", id, p.ID)
@@ -233,28 +239,73 @@ func TestSalesToFulfillment(t *testing.T) {
 	}
 	node("待采购")
 	sale := "/commerce/sales-contracts/" + id
-	call("POST", base+"advance-stage", "{}", 400)
-	var stamp struct{ SealedPDFKey string }
-	check(json.Unmarshal(post(sale+"/seal", "{}"), &stamp))
-	if !strings.HasPrefix(stamp.SealedPDFKey, "commerce/seals/") {
-		t.Fatal("签章缺少文件")
-	}
-	defer func() {
-		if err := storage.RemoveObject(ctx, cfg.MinioBucket, stamp.SealedPDFKey, minio.RemoveObjectOptions{}); err != nil {
-			t.Error(err)
+	login(sales)
+	call("POST", base+"advance-stage", sign, 400)
+	login(owner)
+	seal := func(path string) {
+		t.Helper()
+		var stamp struct{ SealedPDFKey string }
+		check(json.Unmarshal(post(path+"/seal", "{}"), &stamp))
+		if !strings.HasPrefix(stamp.SealedPDFKey, "commerce/seals/") {
+			t.Fatal("签章缺少文件")
 		}
-	}()
-	doc, err := storage.GetObject(ctx, cfg.MinioBucket, stamp.SealedPDFKey, minio.GetObjectOptions{})
-	check(err)
-	var header [5]byte
-	_, err = io.ReadFull(doc, header[:])
-	check(doc.Close())
-	check(err)
-	if string(header[:]) != "%PDF-" {
-		t.Fatal("签章 PDF 无效")
+		t.Cleanup(func() {
+			if err := storage.RemoveObject(ctx, cfg.MinioBucket, stamp.SealedPDFKey, minio.RemoveObjectOptions{}); err != nil {
+				t.Error(err)
+			}
+		})
+		doc, err := storage.GetObject(ctx, cfg.MinioBucket, stamp.SealedPDFKey, minio.GetObjectOptions{})
+		check(err)
+		var header [5]byte
+		_, err = io.ReadFull(doc, header[:])
+		check(doc.Close())
+		check(err)
+		if string(header[:]) != "%PDF-" {
+			t.Fatal("签章 PDF 无效")
+		}
 	}
-	post(base+"advance-stage", fmt.Sprintf(`{"contractId":%q,"targetStage":"合同签约"}`, id))
-	assert("(SELECT stage='4-1' AND win_rate=100 AND price_approved FROM sal_projects WHERE id=?)", p.ID)
+	seal(sale)
+
+	// 隔离分支再按同一报价完整审批和签章一份合同，负责人不得在两份合同时自动签约。
+	check(tx.SavePoint("ambiguous_contract").Error)
+	var other workflow.Instance
+	otherForm := strings.Replace(contractForm, "{", `{"idempotencyKey":"another-sale",`, 1)
+	check(json.Unmarshal(post(base+"sales-contract", otherForm), &other))
+	if other.RelatedBizID == id {
+		t.Fatal("第二份合同未创建")
+	}
+	approve(other.ID, 4)
+	seal("/commerce/sales-contracts/" + other.RelatedBizID)
+	login(sales)
+	call("POST", base+"advance-stage", sign, 400)
+	check(tx.RollbackTo("ambiguous_contract").Error)
+	t.Log("两份同项目同额已签章合同均不可见时，拒绝自动确认")
+
+	login("user:fangm")
+	call("POST", base+"advance-stage", sign, 404)
+	login(sales)
+	call("GET", sale+"/fulfillment", "", 404)
+	call("POST", base+"advance-stage", fmt.Sprintf(`{"contractId":%q,"targetStage":"合同签约"}`, id), 400)
+	assert("(SELECT stage='3-3' FROM sal_projects WHERE id=?)", p.ID)
+	signed := post(base+"advance-stage", sign)
+	var confirmed struct {
+		OK               bool
+		ProjectID, Stage string
+	}
+	check(json.Unmarshal(signed, &confirmed))
+	if !confirmed.OK || confirmed.ProjectID != p.ID || confirmed.Stage != "合同签约" || strings.Contains(string(signed), "contractId") || strings.Contains(string(signed), id) {
+		t.Fatal("签约结果错误或暴露不可见合同")
+	}
+	assert("(SELECT stage='4-1' AND win_rate=100 AND price_approved AND owner_id=? FROM sal_projects WHERE id=?)", sales, p.ID)
+	assert("(SELECT owner_id=? AND project_id=? FROM com_sales_contracts WHERE id=?)", owner, p.ID, id)
+	assert("(SELECT count(*)=1 FROM sal_project_follow_logs WHERE project_id=? AND actor_id=? AND action='advance' AND content='项目中标 → 合同签约')", p.ID, sales)
+	call("GET", sale+"/fulfillment", "", 404)
+	rawPrice := string(call("GET", "/sales/price-approvals/"+quote.ID, "", 200))
+	if strings.Contains(rawPrice, "purchaseUnitPrice") || strings.Contains(rawPrice, "purchaseCost") || strings.Contains(rawPrice, "netMargin") {
+		t.Fatal("签约后暴露底价")
+	}
+	t.Log("原销售签约成功，未返回合同编号；未终审、未签章、无关销售、显式指定不可见合同均被拒绝")
+	login(owner)
 	t.Logf("销售合同 %s 自动派发交付单 %s", id, order)
 
 	// 两台设备同批入库、分批出库，未出库设备绝不能提前进入客户台账。
@@ -393,6 +444,16 @@ func TestSalesToFulfillment(t *testing.T) {
 		if !done[key] {
 			t.Fatal("合同未联动", key)
 		}
+	}
+	// 项目确认签约不会把商务名下的合同、采购或银行流水授权给销售。
+	login(sales)
+	call("GET", sale+"/fulfillment", "", 404)
+	var purchases struct{ Items []json.RawMessage }
+	var flows []json.RawMessage
+	check(json.Unmarshal(call("GET", "/commerce/purchase-orders?keyword="+po.LinkedContractCode, "", 200), &purchases))
+	check(json.Unmarshal(call("GET", "/finance/cash-flows?contractNo="+po.LinkedContractCode, "", 200), &flows))
+	if len(purchases.Items) != 0 || len(flows) != 0 {
+		t.Fatal("签约扩大了采购或资金流水的可见范围")
 	}
 	t.Log("PMP 14 项、KCP1–4、五维评价 4.8；收付款及双向开票各 1 笔，履约 100%，ERP 2 条仅入库")
 }

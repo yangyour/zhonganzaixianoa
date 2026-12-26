@@ -247,7 +247,9 @@ func (s service) advance(ctx context.Context, tx *gorm.DB, u *shared.AuthUser, p
 			if err != nil {
 				return "", err
 			}
-			detail += " · " + p.ContractID
+			if p.ContractID != "" {
+				detail += " · " + p.ContractID
+			}
 		} else if contractID != "" {
 			return "", invalid("当前套餐未开通销售合同")
 		}

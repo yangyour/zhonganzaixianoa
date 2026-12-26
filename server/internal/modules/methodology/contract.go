@@ -81,9 +81,11 @@ func (s service) startSalesContract(c *gin.Context) {
 
 // 只读取已签章的不可编辑合同，避免与商务签章的“先合同、后项目”锁序相反。
 func (s service) signedContract(tx *gorm.DB, u *shared.AuthUser, p project, id string) (string, error) {
-	q := s.deps.Perm.ApplyDataScope(tx.Table("com_sales_contracts AS c"), u, shared.ScopeColumns{
-		OwnerCol: "c.owner_id", DeptCol: "c.dept_id", SalesCol: "c.owner_id", PreSalesCol: "c.owner_id", AfterSalesCol: "c.owner_id", CollabArrayCol: "c.collaborators",
-	}).Where(`c.project_id=? AND c.customer_id=? AND c.customer_id<>'' AND c.customer_name=?
+	// 项目已按当前账号的范围加锁。签约核验与合同读取分开，隐藏合同只参与唯一性判断。
+	visible := s.deps.Perm.ApplyDataScope(tx.Table("com_sales_contracts AS v"), u, shared.ScopeColumns{
+		OwnerCol: "v.owner_id", DeptCol: "v.dept_id", SalesCol: "v.owner_id", PreSalesCol: "v.owner_id", AfterSalesCol: "v.owner_id", CollabArrayCol: "v.collaborators",
+	}).Select("v.id")
+	q := tx.Table("com_sales_contracts AS c").Joins("LEFT JOIN (?) AS visible ON visible.id=c.id", visible).Where(`c.project_id=? AND c.customer_id=? AND c.customer_id<>'' AND c.customer_name=?
         AND EXISTS (SELECT 1 FROM crm_customers customer WHERE customer.id=c.customer_id AND customer.name=c.customer_name)
         AND c.total_amount=?::numeric
         AND c.sealed AND c.sealed_at IS NOT NULL AND c.sealed_pdf_key<>''
@@ -91,18 +93,24 @@ func (s service) signedContract(tx *gorm.DB, u *shared.AuthUser, p project, id s
         AND (SELECT w.status='APPROVED' AND w.amount=c.total_amount FROM wf_instances w
             WHERE w.template_code='wf_sales_contract' AND w.related_biz_type='salesContract' AND w.related_biz_id=c.id
             ORDER BY w.created_at DESC,w.id DESC LIMIT 1)`, p.ID, p.CustomerID, p.CustomerName, p.ExpectedAmount)
+	// 只有项目负责人可在不指定合同编号时确认代办合同。显式指定和其他账号仍受合同权限限制。
 	if id != "" {
-		q = q.Where("c.id=?", id)
+		q = q.Where("visible.id=?", id)
+	} else if u.ID != p.OwnerID {
+		q = q.Where("visible.id IS NOT NULL")
 	}
-	var ids []string
-	if err := q.Limit(2).Pluck("c.id", &ids).Error; err != nil {
+	var matches []struct{ ID string }
+	if err := q.Select("coalesce(visible.id,'') AS id").Limit(2).Find(&matches).Error; err != nil {
 		return "", err
 	}
-	if len(ids) == 0 {
+	if len(matches) == 0 {
 		return "", invalid("请核对项目客户和金额，并完成销售合同审批与签章")
 	}
-	if len(ids) > 1 {
+	if len(matches) > 1 {
+		if matches[0].ID == "" || matches[1].ID == "" {
+			return "", invalid("请联系商务核对项目关联的销售合同")
+		}
 		return "", invalid("请指定已签章的销售合同")
 	}
-	return ids[0], nil
+	return matches[0].ID, nil
 }
