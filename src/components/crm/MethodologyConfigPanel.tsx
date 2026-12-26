@@ -113,6 +113,9 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
     serializeMethodologyConfigForCompare(methodologyConfig)
   );
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(API_MODE === 'remote');
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   const [selectedStageIdx, setSelectedStageIdx] = useState(() => {
     if (!initialStageKey) return 0;
     const found = methodologyConfig.stages.findIndex((s) => s.stageKey === initialStageKey);
@@ -144,17 +147,27 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
   useEffect(() => {
     if (API_MODE !== 'remote') return;
     const controller = new AbortController();
+    setLoading(true);
+    setLoadFailed(false);
     void getMethodologyConfig(methodologyConfig, controller.signal)
       .then((res) => {
+        if (controller.signal.aborted) return;
+        if (res.source !== 'remote') {
+          setLoadFailed(true);
+          return;
+        }
         const normalized = enforceLockedSigningStage(res.data);
         setDraft(normalized);
         setBaselineSnapshot(serializeMethodologyConfigForCompare(normalized));
       })
       .catch(() => {
-        // ignore abort or fallback silently
+        if (!controller.signal.aborted) setLoadFailed(true);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, []);
+  }, [reload]);
 
   useEffect(() => {
     setTab(initialTab);
@@ -412,6 +425,13 @@ export const MethodologyConfigPanel: React.FC<MethodologyConfigPanelProps> = ({
     { key: 'lossReasons', label: '丢单原因' },
     { key: 'customerSources', label: '客户与线索来源' },
   ];
+
+  if (loading) return <div role="status" className="p-4 text-xs text-slate-500">正在读取销售方法论...</div>;
+  if (loadFailed) return (
+    <button type="button" className="oa-btn-ghost" onClick={() => setReload((n) => n + 1)}>
+      加载失败，重新读取销售方法论
+    </button>
+  );
 
   return (
     <div className={compact ? 'space-y-4 text-xs' : 'space-y-4 p-6 text-xs'}>

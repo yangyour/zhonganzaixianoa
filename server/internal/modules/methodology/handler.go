@@ -189,6 +189,23 @@ func (s service) analysis(c *gin.Context, tx *gorm.DB, _ *shared.AuthUser, p pro
 		if len(a.Entries) != len(a.Elements)+len(a.Trend)+len(a.Strategy) {
 			return nil, invalid("分析项已变化，请刷新后再试")
 		}
+		// 仅更新这次修改的分析内容，避免其他行的勾选覆盖从看板单独修改的策略。
+		var prior Analysis
+		if err := tx.Table("sal_project_analyses").Where("project_id=?", p.ID).Limit(1).Find(&prior).Error; err != nil {
+			return nil, err
+		}
+		changes := map[string]any{}
+		for id, column := range map[string]string{"an-s-risk": "risk_detail", "an-s-strategy": "strategy_plan", "an-s-plan": "next_plan"} {
+			if entry, ok := a.Strategy[id]; ok && entry.Content != prior.Strategy[id].Content {
+				changes[column] = entry.Content
+			}
+		}
+		if len(changes) > 0 {
+			changes["updated_at"] = time.Now()
+			if err := tx.Table("sal_projects").Where("id=?", p.ID).Updates(changes).Error; err != nil {
+				return nil, err
+			}
+		}
 		a.UpdatedAt = time.Now()
 		err = tx.Table("sal_project_analyses").Clauses(clause.OnConflict{UpdateAll: true}).Create(&a).Error
 	}
@@ -257,19 +274,19 @@ func (s service) closeProject(c *gin.Context, tx *gorm.DB, u *shared.AuthUser, p
 	if in.Result != "" && in.ResultType != "" {
 		return nil, invalid("请只提交一种结项结果")
 	}
-	if in.Result == "win" {
-		if _, err := time.Parse(time.DateOnly, in.ActualSignDate); err != nil || !amountPattern.MatchString(in.ActualSignAmountWan.String()) || decimal(in.ActualSignAmountWan).Sign() <= 0 {
-			return nil, invalid("请填写实际签约金额和日期")
-		}
-	} else if in.Result == "loss" && strings.TrimSpace(in.LossReason) == "" {
-		return nil, invalid("请选择丢单原因")
-	}
 	if in.ResultType == "" {
 		in.ResultType = map[string]string{"win": "won", "loss": "lost"}[in.Result]
 	}
-	if in.ResultType != "won" || in.Result == "" {
-		in.ActualSignAmountWan = ""
-		in.ActualSignDate = ""
+	if in.ResultType == "won" {
+		if _, err := time.Parse(time.DateOnly, in.ActualSignDate); err != nil || !amountPattern.MatchString(in.ActualSignAmountWan.String()) || decimal(in.ActualSignAmountWan).Sign() <= 0 {
+			return nil, invalid("请填写实际签约金额和日期")
+		}
+		in.ReasonCode, in.LossReason = "", ""
+	} else {
+		in.ActualSignAmountWan, in.ActualSignDate = "", ""
+		if strings.TrimSpace(in.ReasonCode) == "" && strings.TrimSpace(in.LossReason) == "" {
+			return nil, invalid("请选择丢单原因")
+		}
 	}
 	if in.SummaryText == "" {
 		in.SummaryText = in.Remark
@@ -289,9 +306,6 @@ func (s service) closeProject(c *gin.Context, tx *gorm.DB, u *shared.AuthUser, p
 		if p.Stage == "4-1" {
 			return nil, invalid("已签约项目不能转为丢单或取消")
 		}
-		if err := tx.Table("sal_projects").Where("id=?", p.ID).Updates(map[string]any{"stage": "lost", "win_rate": 0, "stage_active": false, "stage_entered_at": time.Now(), "updated_at": time.Now()}).Error; err != nil {
-			return nil, err
-		}
 	default:
 		return nil, invalid("请选择结项结果")
 	}
@@ -301,7 +315,22 @@ func (s service) closeProject(c *gin.Context, tx *gorm.DB, u *shared.AuthUser, p
 		return nil, res.Error
 	}
 	if res.RowsAffected == 0 {
-		return nil, invalid("项目已提交复盘")
+		// 响应丢失后允许同一提交人重试相同内容，不改变最初结项日期。
+		var count int64
+		err := tx.Table("sal_project_closing_summaries").Where(`project_id=? AND result_type=? AND created_by=? AND reason_code=? AND summary_text=? AND status_desc=?
+   AND actual_sign_amount_wan IS NOT DISTINCT FROM NULLIF(?,'')::numeric AND actual_sign_date IS NOT DISTINCT FROM NULLIF(?,'')::date`,
+			p.ID, in.ResultType, u.ID, in.ReasonCode, in.SummaryText, in.StatusDesc, in.ActualSignAmountWan.String(), in.ActualSignDate).Count(&count).Error
+		if err != nil {
+			return nil, err
+		}
+		if count != 1 {
+			return nil, invalid("项目已提交复盘")
+		}
+	} else if in.ResultType != "won" {
+		if err := tx.Table("sal_projects").Where("id=?", p.ID).Updates(map[string]any{"stage": "lost", "win_rate": 0, "stage_active": false, "stage_entered_at": time.Now(), "updated_at": time.Now()}).Error; err != nil {
+			return nil, err
+		}
+
 	}
 	return gin.H{"ok": true, "projectId": p.ID, "resultType": in.ResultType}, nil
 }

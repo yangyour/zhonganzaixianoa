@@ -169,12 +169,15 @@ func TestLockedSigningStage(t *testing.T) {
 
 type features struct {
 	shared.FeatureChecker
-	price   bool
-	edition string
+	disableDaily bool
+	price        bool
+	edition      string
 }
 
 func (f *features) IsEnabled(_ context.Context, key string) bool {
 	switch key {
+	case "synergy.dailyReport":
+		return !f.disableDaily
 	case "commerce.salesContract":
 		return f.edition == "elite" || f.edition == "pro" || f.edition == "enterprise"
 	case "commerce.purchase", "commerce.finance", "consign.pmpDelivery", "sales.ironTriangle":
@@ -301,7 +304,7 @@ func TestPostgresRoutes(t *testing.T) {
 	}
 	schema := "be9_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	run("CREATE SCHEMA " + schema + "; SET LOCAL search_path=" + schema)
-	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql", "010_commerce_contracts_finance.sql", "025_commerce_fulfillment.sql", "028_price_details.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql"} {
+	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql", "010_commerce_contracts_finance.sql", "025_commerce_fulfillment.sql", "028_price_details.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql", "042_project_records.sql", "042_project_records.sql"} {
 		b, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -370,6 +373,10 @@ func TestPostgresRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	call("PUT", base+"analysis", string(payload), 200)
+	var risk string
+	if err := tx.Table("sal_projects").Select("risk_detail").Where("id='p'").Scan(&risk).Error; err != nil || risk != "项目分析" {
+		t.Fatal(err, risk)
+	}
 	var analysis Analysis
 	if err := json.Unmarshal([]byte(call("GET", base+"analysis", "", 200)), &analysis); err != nil || len(analysis.Entries) != 14 {
 		t.Fatal(analysis, err)
@@ -419,7 +426,32 @@ func TestPostgresRoutes(t *testing.T) {
 			checkRealAttachment(t, cfg, deps, router)
 		})
 	}
-	call("POST", base+"sync-quotation", "{}", 200)
+	call("POST", base+"sync-quotation", "{}", 400)
+	t.Run("FollowLog", func(t *testing.T) {
+		path := "sales/projects/x/"
+		flags.disableDaily = true
+		call("POST", path+"sync-daily-report", `{"planText":"拒绝"}`, 403)
+		call("GET", path+"daily-reports", "", 403)
+		call("POST", path+"follow-logs", `{"id":"deny","plan":"拒绝","syncDailyReport":true}`, 403)
+		flags.disableDaily = false
+		body := `{"id":"log-1","plan":"复查方案","strategy":"明确需求","operator":"冒名","syncDailyReport":true}`
+		for range 2 {
+			got := call("POST", path+"follow-logs", body, 200)
+			if strings.Contains(got, "冒名") || !strings.Contains(got, "项目中标") {
+				t.Fatal(got)
+			}
+		}
+		call("POST", path+"follow-logs", strings.Replace(body, "明确需求", "改写", 1), 400)
+		var n int64
+		if err := tx.Table("sal_project_follow_logs").Where("project_id='x' AND action='follow'").Count(&n).Error; err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
+		if got := call("GET", path+"daily-reports", "", 200); !strings.Contains(got, "复查方案") {
+			t.Fatal(got)
+		}
+		call("GET", "sales/projects/other/daily-reports", "", 404)
+		call("POST", "sales/projects/other/follow-logs", body, 404)
+	})
 	testContractEditions(t, tx, flags, u, deps, call, run)
 	// 使用 M07 的实际项目表沿七步法推进，检查业务人员无法自行通过 ATI/ATB。
 	run(`UPDATE sal_projects SET owner_id='owner',is_iron_triangle=true WHERE id='sal-p-1'`)
@@ -473,6 +505,7 @@ func TestPostgresRoutes(t *testing.T) {
 	call("POST", path, `{"projectId":"x","items":[{"quantity":1,"salesUnitPrice":100,"purchaseUnitPrice":97}]}`, 200)
 	call("POST", "sales/projects/x/advance-stage", "", 400)
 	flags.price = false
+	call("POST", "sales/projects/x/sync-quotation", "{}", 403)
 	call("POST", "sales/projects/x/advance-stage", "", 200)
 	flags.price = true
 	call("POST", "sales/projects/normal/advance-stage", "", 200)
@@ -613,11 +646,16 @@ func TestPostgresRoutes(t *testing.T) {
 	call("POST", "sales/projects/reject/stage-switch", `{"active":false}`, 200)
 	call("POST", "sales/projects/reject/closing-summary", `{"resultType":"cancelled","reasonCode":"budget","summaryText":"预算取消"}`, 200)
 	call("POST", "sales/projects/reject/stage-switch", `{"active":true}`, 400)
+	for range 2 {
+		call("POST", "sales/projects/reject/closing-summary", `{"resultType":"cancelled","reasonCode":"budget","summaryText":"预算取消"}`, 200)
+	}
+	call("POST", "sales/projects/reject/closing-summary", `{"result":"loss","lossReason":"重复改写"}`, 400)
+	call("POST", base+"closing-summary", `{"resultType":"won"}`, 400)
 	for _, n := range []int{1001, 1000} {
 		want := 200
 		if n > 1000 {
 			want = 400
 		}
-		call("POST", base+"closing-summary", `{"resultType":"won","summaryText":"`+strings.Repeat("中", n)+`"}`, want)
+		call("POST", base+"closing-summary", `{"result":"win","actualSignAmountWan":1.25,"actualSignDate":"2026-12-26","summaryText":"`+strings.Repeat("中", n)+`"}`, want)
 	}
 }

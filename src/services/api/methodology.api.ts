@@ -18,7 +18,8 @@ import {
   type SalesMethodologyConfig,
 } from '@/config/salesMethodology';
 import { ACTIVE_PROJECT_STAGES, type ProjectStageName } from '@/config/salesSevenSteps';
-import { API_MODE, request } from '@/services/http';
+import { listSalesContracts } from '@/services/api/commerce.api';
+import { API_MODE, downloadBlob, request } from '@/services/http';
 import {
   getLatestProjectQuotation,
   type LatestProjectQuotation,
@@ -29,6 +30,7 @@ import type {
   ProjectAnalysisEntry,
   ProjectAttachmentItem,
   ProjectClosingSummary,
+  ProjectFollowLog,
   ProjectProductLine,
   ProjectRecord,
 } from '@/types/oa';
@@ -137,6 +139,7 @@ export interface SyncNextPlanResult {
 export interface SyncPriceFromQuotationResult {
   projectId: string;
   matched: boolean;
+  quotationId?: string;
   quotation: LatestProjectQuotation | null;
   syncedAmountYuan: number;
   syncedAmountWan: number;
@@ -161,6 +164,7 @@ export interface ToggleStageSwitchResult {
 export interface SubmitClosingSummaryResult {
   ok: boolean;
   projectId: string;
+  resultType?: string;
   summary: ProjectClosingSummary;
   message?: string;
 }
@@ -187,7 +191,7 @@ function isAbortError(err: unknown): boolean {
 }
 
 function getErrMessage(err: unknown): string {
-  return err instanceof Error ? err.message : '方法论接口暂不可用，已切换本地模式';
+  return err instanceof Error ? err.message : '操作失败，请重试';
 }
 
 function readCachedConfig(): SalesMethodologyConfig | null {
@@ -457,7 +461,7 @@ function mergeRemoteMethodologyConfig(
   fallback: SalesMethodologyConfig
 ): SalesMethodologyConfig {
   if (!remote || !Array.isArray(remote.stages) || !Array.isArray(remote.analysisItems)) {
-    return enforceLockedSigningStage(fallback);
+    throw new Error('方法论配置不完整');
   }
   const merged: SalesMethodologyConfig = {
     ...cloneMethodologyConfig(fallback),
@@ -492,7 +496,7 @@ export async function getMethodologyConfig(
   fallbackConfig?: SalesMethodologyConfig,
   signal?: AbortSignal
 ): Promise<ApiCallResult<SalesMethodologyConfig>> {
-  const localConfig = enforceLockedSigningStage(
+  const localConfig = API_MODE === 'remote' ? cloneMethodologyConfig(C631S_PRESET_CONFIG) : enforceLockedSigningStage(
     fallbackConfig || readCachedConfig() || cloneMethodologyConfig(C631S_PRESET_CONFIG)
   );
 
@@ -603,6 +607,9 @@ export async function toggleCheckpoint(
         body: JSON.stringify(payload),
       }
     );
+    if (res.data?.projectId !== projectId || res.data.checkpointId !== payload.checkpointId || res.data.passed !== payload.passed) {
+      throw new Error('未收到项目更新确认');
+    }
     return {
       data: { ...localResult, ...(res.data || {}) },
       source: 'remote',
@@ -657,6 +664,9 @@ export async function advanceProjectStage(
         }),
       }
     );
+    if (res.data?.projectId !== projectId || res.data.ok !== true) {
+      throw new Error('未收到项目更新确认');
+    }
     return {
       data: { ...localCheck, ...(res.data || {}) },
       source: 'remote',
@@ -706,6 +716,9 @@ export async function saveProjectAnalysis(
         }),
       }
     );
+    if (res.data?.projectId !== projectId || !res.data.entries) {
+      throw new Error('未收到项目更新确认');
+    }
     return {
       data: { ...localResult, ...(res.data || {}) },
       source: 'remote',
@@ -745,6 +758,9 @@ export async function syncNextPlanToDailyReport(
         body: JSON.stringify({ ...payload, planText, date }),
       }
     );
+    if (res.data?.projectId !== projectId || !res.data.reportCode || res.data.planText !== planText) {
+      throw new Error('未收到项目更新确认');
+    }
     return {
       data: { ...localResult, ...(res.data || {}) },
       source: 'remote',
@@ -808,7 +824,10 @@ export async function syncPriceFromQuotation(
     return { data: localResult, source: 'mock' };
   }
 
-  if (!quotation || quotation.linkedProjectId !== projectId) {
+  if (quoteRes.source !== 'remote') {
+    return { data: { ...localResult, matched: false }, source: 'fallback', fallbackReason: '报价单读取失败，请重试' };
+  }
+  if (!quotation?.approvalId || quotation.linkedProjectId !== projectId) {
     return { data: { ...localResult, matched: false }, source: 'fallback', fallbackReason: '暂无可同步的报价单' };
   }
 
@@ -820,12 +839,15 @@ export async function syncPriceFromQuotation(
         body: JSON.stringify({ quotationId: quotation?.approvalId }),
       }
     );
+    if (res.data?.projectId !== projectId || !res.data.matched || res.data.quotationId !== quotation.approvalId || Number(res.data.syncedAmountYuan) !== Number(quotation.salesAmount)) {
+      throw new Error('未收到项目更新确认');
+    }
     return {
       data: { ...localResult, ...(res.data || {}) },
       source: 'remote',
     };
   } catch (err) {
-    return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: { ...localResult, matched: false }, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
@@ -862,6 +884,9 @@ export async function toggleStageSwitch(
         }),
       }
     );
+    if (res.data?.projectId !== projectId || res.data.active !== active) {
+      throw new Error('未收到项目更新确认');
+    }
     return {
       data: { ...localResult, ...(res.data || {}) },
       source: 'remote',
@@ -886,6 +911,7 @@ export async function submitClosingSummary(
   };
 
   if (normalized.result === 'win') {
+    delete normalized.lossReason;
     if (!normalized.actualSignAmountWan || normalized.actualSignAmountWan <= 0) {
       return {
         data: {
@@ -920,6 +946,10 @@ export async function submitClosingSummary(
     };
   }
 
+  if (normalized.result === 'loss') {
+    delete normalized.actualSignDate;
+    delete normalized.actualSignAmountWan;
+  }
   const localResult: SubmitClosingSummaryResult = {
     ok: true,
     projectId,
@@ -938,12 +968,15 @@ export async function submitClosingSummary(
         body: JSON.stringify(normalized),
       }
     );
+    if (res.data?.projectId !== projectId || res.data.ok !== true || res.data.resultType !== (normalized.result === 'win' ? 'won' : 'lost')) {
+      throw new Error('未收到项目更新确认');
+    }
     return {
       data: { ...localResult, ...(res.data || {}) },
       source: 'remote',
     };
   } catch (err) {
-    return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: { ...localResult, ok: false }, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
@@ -992,4 +1025,56 @@ export async function uploadProjectAttachment(
   } catch (err) {
     return { data: localItem, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
+}
+
+export async function listAnalysisAttachments(id: string, signal: AbortSignal) {
+  const res = await request<{ id: string; name: string; sizeBytes: number; uploadedAt: string }[]>(
+    METHODOLOGY_API_ENDPOINTS.attachments(id), { signal }
+  );
+  return res.data;
+}
+
+export function downloadAnalysisAttachment(projectId: string, file: { id: string; name: string }) {
+  return downloadBlob(METHODOLOGY_API_ENDPOINTS.attachments(projectId) + '/' + encodeURIComponent(file.id), file.name);
+}
+
+export async function listProjectReports(id: string, signal: AbortSignal) {
+  const res = await request<{ id: string; date: string; owner: string; workType: string; plan: string; result: string }[]>(
+    `/sales/projects/${encodeURIComponent(id)}/daily-reports`, { signal }
+  );
+  return res.data;
+}
+
+export async function saveProjectFollow(id: string, log: Pick<ProjectFollowLog, 'id' | 'strategy' | 'plan' | 'content' | 'syncDailyReport'>) {
+  const res = await request<ProjectFollowLog>(`/sales/projects/${encodeURIComponent(id)}/follow-logs`, {
+    method: 'POST', body: JSON.stringify(log),
+  });
+  if (res.data?.id !== log.id || !res.data.date) throw new Error('未收到跟踪记录');
+  return res.data;
+}
+
+export async function projectContracts(project: ProjectRecord, signal: AbortSignal) {
+  const rows: HubRow[] = [];
+  for (let page = 1; ; page++) {
+    const { data } = await listSalesContracts({ keyword: project.customerName, page, pageSize: 100 }, [], signal);
+    rows.push(...data.items.filter((item) => item.linkedProjectId === project.id));
+    if (!data.items.length || page * 100 >= (data.meta.total ?? 0)) return rows;
+  }
+}
+
+export async function startProjectContract(project: ProjectRecord, title: string, days: number) {
+  const { data } = await request<{ id: string; relatedBizType: string; relatedBizId: string }>(
+    `/sales/projects/${encodeURIComponent(project.id)}/sales-contract`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        title: title.trim(), amount: project.expectedAmount.toFixed(2),
+        businessType: project.projectType, paymentTermDays: days,
+      }),
+    }
+  );
+  if (!data?.id || data.relatedBizType !== 'salesContract' || !data.relatedBizId) {
+    throw new Error('未收到合同审批确认');
+  }
+  return data.relatedBizId;
 }

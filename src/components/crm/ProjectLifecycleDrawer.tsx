@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { QuoteTerms, initialQuoteTerms } from '@/components/crm/QuoteTerms';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -67,6 +68,12 @@ import {
   toggleCheckpoint,
   toggleStageSwitch,
   uploadProjectAttachment,
+  listAnalysisAttachments,
+  downloadAnalysisAttachment,
+  listProjectReports,
+  projectContracts,
+  startProjectContract,
+  saveProjectFollow,
   validateStageAdvanceGate,
 } from '@/services/api/methodology.api';
 import {
@@ -78,7 +85,8 @@ import {
 import {
   getProjectAnalysis,
   normalizeStageKey,
-  quickUpdateProjectStrategy,
+  saveProjectFields,
+  saveProjectLines,
   type NormalizedProjectRecord,
 } from '@/services/api/salesProject.api';
 import { getTodayStr } from '@/utils/date';
@@ -244,6 +252,7 @@ const RemoteProjectAnalysisPanel: React.FC<{
     nextEntries: Record<string, ProjectAnalysisEntry>,
     extraPatch?: Partial<ProjectRecord>
   ) => void;
+  onSaved: (patch: Partial<ProjectRecord>) => void;
   onSyncPlanToDaily: (planText: string) => void;
   onOpenCustomize: (section?: 'elements' | 'winForce' | 'strategy') => void;
 }> = ({
@@ -251,6 +260,7 @@ const RemoteProjectAnalysisPanel: React.FC<{
   methodologyConfig,
   isClosed,
   onUpdateEntries,
+  onSaved,
   onSyncPlanToDaily,
   onOpenCustomize,
 }) => {
@@ -258,7 +268,19 @@ const RemoteProjectAnalysisPanel: React.FC<{
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const pending = useRef(Promise.resolve());
-  const { pushToast, user } = useOAStore();
+  const changedFields = useRef<Partial<ProjectRecord>>({});
+  const { pushToast, user, isFeatureEnabled } = useOAStore();
+  const [attachments, setAttachments] = useState<Awaited<ReturnType<typeof listAnalysisAttachments>>>([]);
+  const [attachmentRefresh, setAttachmentRefresh] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void listAnalysisAttachments(project.id, controller.signal).then((rows) => {
+      if (!controller.signal.aborted) setAttachments(rows);
+    }).catch(() => {
+      if (!controller.signal.aborted) pushToast('附件列表读取失败', 'warning');
+    });
+    return () => controller.abort();
+  }, [project.id, attachmentRefresh, pushToast]);
   const [uploading, setUploading] = useState(false);
 
   const upload = async (file: File) => {
@@ -269,6 +291,7 @@ const RemoteProjectAnalysisPanel: React.FC<{
         pushToast('附件未上传，请检查文件或存储设置', 'warning');
         return;
       }
+      setAttachmentRefresh((n) => n + 1);
       pushToast(`已上传「${result.data.name}」`, 'success');
     } finally {
       setUploading(false);
@@ -306,6 +329,7 @@ const RemoteProjectAnalysisPanel: React.FC<{
     Object.entries(nextEntries).forEach(([k, v]) => {
       if (validItemIds.has(k)) sanitized[k] = v;
     });
+    const fields = { ...changedFields.current };
     // 失焦和勾选会连续提交整张分析表，按编辑顺序写入。
     setSaving(true);
     const task = pending.current.then(async () => {
@@ -316,7 +340,14 @@ const RemoteProjectAnalysisPanel: React.FC<{
         projectStatus: project.projectStatus,
       });
       setSaveFailed(result.source !== 'remote');
-      if (result.source !== 'remote') pushToast('分析未保存，请重试', 'warning');
+      if (result.source !== 'remote') {
+        pushToast('分析未保存，请重试', 'warning');
+      } else {
+        onSaved({ analysisEntries: result.data.entries, ...fields });
+        for (const key of Object.keys(fields) as (keyof ProjectRecord)[]) {
+          if (changedFields.current[key] === fields[key]) delete changedFields.current[key];
+        }
+      }
     });
     pending.current = task;
     await task;
@@ -415,7 +446,7 @@ const RemoteProjectAnalysisPanel: React.FC<{
                       </div>
                     </td>
                     <td className="border-r border-[#EDF2F7] px-3 py-3">
-                      {isPlanRow && (
+                      {isPlanRow && isFeatureEnabled('synergy.dailyReport') && (
                         <div className="mb-1.5 flex justify-end">
                           <button
                             type="button"
@@ -442,6 +473,7 @@ const RemoteProjectAnalysisPanel: React.FC<{
                           if (item.id === 'an-s-strategy') extra.strategyPlan = val;
                           if (item.id === 'an-s-plan') extra.nextPlan = val;
                           if (item.id === 'an-s-risk') extra.riskDetail = val;
+                          Object.assign(changedFields.current, extra);
                           onUpdateEntries(nextEntries, extra);
                         }}
                         onBlur={() => void persistToBackend(entries)}
@@ -576,6 +608,20 @@ const RemoteProjectAnalysisPanel: React.FC<{
       {renderSection(methodologyConfig.elementsSectionTitle, 'elements', elementsItems, 'blue')}
       {renderSection(methodologyConfig.winForceSectionTitle, 'winForce', winForceItems, 'amber')}
       {renderSection(methodologyConfig.strategySectionTitle, 'strategy', strategyItems, 'emerald')}
+      {attachments.length > 0 && (
+        <div className="divide-y divide-[#EDF2F7] rounded-xl border border-[#E2E8F0] bg-white px-4">
+          {attachments.map((file) => (
+            <button type="button" key={file.id}
+              onClick={() => void downloadAnalysisAttachment(project.id, file).catch(() => pushToast('附件下载失败，请重试', 'warning'))}
+              className="flex w-full items-center gap-2 py-3 text-left text-[#2356D8] hover:text-[#1B44B0]">
+              <FileCheck2 className="h-4 w-4 shrink-0" />
+              <span className="flex-1 truncate">{file.name}</span>
+              <span className="text-slate-500">{Math.ceil(file.sizeBytes / 1024)} KB</span>
+              下载
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
@@ -630,7 +676,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   );
 
   const baseProject = useMemo(() => {
-    if (storeProject) return storeProject;
+    if (API_MODE !== 'remote' && storeProject) return storeProject;
     if (projectOverride && projectOverride.id === viewingId) return projectOverride;
     if (remoteProjects && viewingId) {
       return remoteProjects.find((p) => p.id === viewingId) || null;
@@ -638,7 +684,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     return null;
   }, [storeProject, projectOverride, remoteProjects, viewingId]);
 
-  const isStoreProject = Boolean(storeProject);
+  const isStoreProject = API_MODE !== 'remote' && Boolean(storeProject);
 
   const project: ProjectRecord | null = useMemo(() => {
     if (!baseProject) return null;
@@ -755,9 +801,55 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   const [forecastBucketDraft, setForecastBucketDraft] = useState<'本月冲刺' | '本季必保' | '下季储备'>('本月冲刺');
   const [forecastAmtDraft, setForecastAmtDraft] = useState('');
 
+  const priceGateEnabled = isFeatureEnabled('sales.priceApproval');
+  const contractEnabled = isFeatureEnabled('commerce.salesContract');
+  const [contracts, setContracts] = useState<HubRow[]>([]);
+  const [contractState, setContractState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [contractRefresh, setContractRefresh] = useState(0);
+  const [contractOpen, setContractOpen] = useState(false);
+  const [contractTitle, setContractTitle] = useState('');
+  const [paymentDays, setPaymentDays] = useState('');
+  const [startingContract, setStartingContract] = useState(false);
+  useEffect(() => {
+    if (API_MODE !== 'remote' || !baseProject || !contractEnabled || topTab !== 'linkage') return;
+    const controller = new AbortController();
+    setContractState('loading');
+    void projectContracts(baseProject, controller.signal).then((rows) => {
+      if (controller.signal.aborted) return;
+      setContracts(rows);
+      setContractState('ready');
+    }).catch(() => {
+      if (!controller.signal.aborted) setContractState('error');
+    });
+    return () => controller.abort();
+  }, [baseProject?.id, baseProject?.customerName, contractEnabled, topTab, contractRefresh]);
+
+  const dailyEnabled = isFeatureEnabled('synergy.dailyReport');
+  const [reportRefresh, setReportRefresh] = useState(0);
+  const [reports, setReports] = useState<Awaited<ReturnType<typeof listProjectReports>>>([]);
+  const [savingFollow, setSavingFollow] = useState(false);
+  const [savingLines, setSavingLines] = useState(false);
+  const [savingClosing, setSavingClosing] = useState(false);
+  const followId = useRef('');
+  const writes = useRef(Promise.resolve());
+  const [failedFields, setFailedFields] = useState<Partial<ProjectRecord>>({});
+  const [savingFields, setSavingFields] = useState(false);
+
+  useEffect(() => {
+    setReports([]);
+    if (API_MODE !== 'remote' || !baseProject?.id || !dailyEnabled) return;
+    const controller = new AbortController();
+    void listProjectReports(baseProject.id, controller.signal).then((rows) => {
+      if (!controller.signal.aborted) setReports(rows);
+    }).catch(() => {
+      if (!controller.signal.aborted) pushToast('日报读取失败，请重试', 'warning');
+    });
+    return () => controller.abort();
+  }, [baseProject?.id, dailyEnabled, reportRefresh, pushToast]);
+
   // 远程项目加载真实关联价格审批台账（GET /api/v1/sales/price-approvals?linkedProjectId=...）
   useEffect(() => {
-    if (API_MODE !== 'remote' || !baseProject?.id) {
+    if (API_MODE !== 'remote' || !baseProject?.id || !priceGateEnabled) {
       setRemoteProjectPrices(null);
       return;
     }
@@ -776,10 +868,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       })
       .catch(() => {});
     return () => ctrl.abort();
-  }, [baseProject?.id, priceListRefreshNonce]);
+  }, [baseProject?.id, priceListRefreshNonce, priceGateEnabled]);
 
+  const costMissing = priceDraftItems.some((item) => item.costPrice == null || !Number.isFinite(item.costPrice));
   const priceDraftPreview = useMemo(
-    () =>
+    () => costMissing ? null :
       calculatePriceFinancials(
         priceDraftItems,
         [],
@@ -787,24 +880,31 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         DEFAULT_MARGIN_REDLINE,
         { taxMode: 'incl' }
       ),
-    [priceDraftItems, priceExpenseDraft]
+    [priceDraftItems, priceExpenseDraft, costMissing]
   );
 
   useEffect(() => {
     if (!project) return;
+    setTopTab('info');
+    setFailedFields({});
+    setAddingProductLine(false);
+    setFollowOpen(false);
+    setPlanSyncedFlash(false);
+    setStageWorkTab('checklist');
     setInspectStage(null);
     setGateAlert(null);
     setGateReason(null);
     setJustSignedBanner(false);
     setPriceModalOpen(false);
     setPriceSubmitError(null);
+    setQuoteSearch('');
     setTrackerFilter('全部跟踪人');
     setClosingDraft(
       project.closingSummary || {
         result: project.projectStatus === '丢单' ? 'loss' : 'win',
-        statusDesc: project.projectStatus === '签约' ? '已签约' : '已中标待签',
-        actualSignAmountWan: Number((project.expectedAmount / 10000).toFixed(2)),
-        actualSignDate: project.expectedSignDate || '',
+        statusDesc: project.projectStatus === '丢单' ? '已丢单' : '已签约',
+        actualSignAmountWan: undefined,
+        actualSignDate: '',
         lossReason: project.lossReason || methodologyConfig.options.lossReasons[0] || '',
         remark: '',
       }
@@ -837,7 +937,6 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     ? methodologyConfig.stages.find((s) => s.stageKey === nextStage)
     : null;
 
-  const priceGateEnabled = isFeatureEnabled('sales.priceApproval');
   const coachChecks = project.coachCriteriaChecks || [false, false, false, false, false];
   const coachHitCount = coachChecks.filter(Boolean).length;
   const isIronActive =
@@ -845,7 +944,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   const stageStay = project.stageStayDays ?? project.stagnantDays ?? 0;
   const unupdatedDays = project.stagnantDays ?? 0;
 
-  const matchedCustomer = customers.find((c) => c.name === project.customerName);
+  const matchedCustomer = API_MODE === 'remote' ? undefined : customers.find((c) => c.name === project.customerName);
   const liveCoachCount = (() => {
     const contactCoaches = (matchedCustomer?.contacts || []).filter(
       (ct) => ct.stance === '教练' || ct.tendency === '教练'
@@ -858,17 +957,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     if (project.brand) set.add(project.brand);
     (project.items || []).forEach((it) => it.brand && set.add(it.brand));
     (project.productLines || []).forEach((pl) => pl.brand && set.add(pl.brand));
-    return Math.max(1, set.size);
+    return set.size;
   })();
   const allEvidences = SALES_SEVEN_STEPS.flatMap((s) => s.evidences);
   const archivedEvidencesCount = allEvidences.filter((e) => Boolean(project.evidenceFiles?.[e.key])).length;
   const evidencePct = allEvidences.length
     ? Math.round((archivedEvidencesCount / allEvidences.length) * 100)
     : 0;
-  const liveAnnualOutputWan =
-    matchedCustomer?.revenueHistory?.y2026 ??
-    Number((((matchedCustomer?.totalAmount || 0) + project.expectedAmount) / 10000).toFixed(1));
-  const kaTargetWan = matchedCustomer?.annualTargetWan || Math.max(200, Math.round(liveAnnualOutputWan * 1.25));
+  const liveAnnualOutputWan = matchedCustomer?.revenueHistory?.y2026 ?? 0;
+  const kaTargetWan = matchedCustomer?.annualTargetWan ?? 0;
   const kaTargetPct = kaTargetWan > 0 ? Math.round((liveAnnualOutputWan / kaTargetWan) * 100) : 0;
   const pocDoneCount = [
     project.pocMeetings?.kickoff,
@@ -901,7 +998,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     if (!q) return true;
     return r.code.toLowerCase().includes(q) || r.title.toLowerCase().includes(q);
   });
-  const relatedContracts = (hubData.salesContracts || []).filter(
+  const relatedContracts = API_MODE === 'remote' ? contracts.filter((r) => r.linkedProjectId === project.id) : (hubData.salesContracts || []).filter(
     (r) => r.linkedProjectId === project.id || r.customer === project.customerName
   );
   const relatedDeliveries = (hubData.projectDelivery || []).filter(
@@ -919,14 +1016,14 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   const relatedServices = (hubData.serviceManage || []).filter(
     (r) => r.customer === project.customerName
   );
-  const relatedReports = dailyReports.filter(
+  const relatedReports = API_MODE === 'remote' ? reports : dailyReports.filter(
     (r) =>
       project.customerName.includes(r.customerShort) ||
       (project.customerShortName && r.customerShort.includes(project.customerShortName))
   );
   const historicalProjects = (() => {
     const map = new Map<string, ProjectRecord>();
-    projects.forEach((p) => map.set(p.id, p));
+    if (API_MODE !== 'remote') projects.forEach((p) => map.set(p.id, p));
     (remoteProjects || []).forEach((p) => map.set(p.id, p));
     return Array.from(map.values()).filter(
       (p) => p.customerName === project.customerName && p.id !== project.id
@@ -935,7 +1032,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
 
   // 产品线列表（兼容未初始化的存量项目，自动展示主品牌作为首行）
   const productLines: ProjectProductLine[] =
-    project.productLines && project.productLines.length > 0
+    project.productLines && (API_MODE === 'remote' || project.productLines.length > 0)
       ? project.productLines
       : [
           {
@@ -985,27 +1082,60 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     setMethodConfigOpen(true);
   };
 
-  const applyProjectPatch = (
-    patch: Partial<ProjectRecord>,
-    opts?: { syncStrategyApi?: boolean; silentToast?: boolean }
-  ) => {
+  const setDraft = (patch: Partial<ProjectRecord>) => {
     setLocalOverrides((prev) => ({
-      ...prev,
-      [project.id]: { ...(prev[project.id] || {}), ...patch },
+      ...prev, [project.id]: { ...prev[project.id], ...patch },
     }));
-    onProjectPatched?.(project.id, patch);
-    if (isStoreProject) {
-      updateProject(project.id, patch);
-    }
-    if (opts?.syncStrategyApi && API_MODE === 'remote') {
-      void quickUpdateProjectStrategy(project.id, {
-        ...(patch.riskType !== undefined ? { riskType: patch.riskType } : {}),
-        ...(patch.winStatus !== undefined ? { winStatus: patch.winStatus } : {}),
-        ...(patch.strategyPlan !== undefined ? { strategyPlan: patch.strategyPlan } : {}),
-        ...(patch.nextPlan !== undefined ? { nextPlan: patch.nextPlan } : {}),
-      });
-    }
   };
+
+  const applyProjectPatch = (patch: Partial<ProjectRecord>) => {
+    setDraft(patch);
+    onProjectPatched?.(project.id, patch);
+    if (isStoreProject) updateProject(project.id, patch);
+  };
+
+  // 同一项目按操作顺序提交，失败的输入留在抽屉内，确认后才更新看板。
+  const persistFields = (patch: Partial<ProjectRecord>) => {
+    if (API_MODE !== 'remote') {
+      applyProjectPatch(patch);
+      return Promise.resolve(true);
+    }
+    setDraft(patch);
+    setSavingFields(true);
+    const task = writes.current.then(async () => {
+      try {
+        const saved = await saveProjectFields(project.id, patch);
+        const confirmed = Object.fromEntries(Object.keys(patch).map((key) => [key, saved[key as keyof ProjectRecord]]));
+        onProjectPatched?.(project.id, confirmed);
+        setFailedFields((prev) => {
+          const remaining = { ...prev };
+          for (const key of Object.keys(patch)) delete remaining[key as keyof ProjectRecord];
+          return remaining;
+        });
+        return true;
+      } catch {
+        setFailedFields((prev) => ({ ...prev, ...patch }));
+        pushToast('项目信息未保存，请重试', 'warning');
+        return false;
+      }
+    });
+    const pending = task.then(() => {
+      if (writes.current === pending) setSavingFields(false);
+    });
+    writes.current = pending;
+    return task;
+  };
+
+  const editText = (key: 'driver' | 'background' | 'riskDetail' | 'strategyPlan' | 'nextPlan') => ({
+    value: project[key] || '',
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      (isStoreProject ? applyProjectPatch : setDraft)({ [key]: e.currentTarget.value }),
+    onBlur: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (API_MODE === 'remote' && e.currentTarget.value !== (baseProject?.[key] || '')) {
+        void persistFields({ [key]: e.currentTarget.value });
+      }
+    },
+  });
 
   const formatCheckpointError = (reason: string | undefined, isIronGate = false): string => {
     if (reason && !/^接口请求失败\s*\(\d+\)$/.test(reason.trim())) {
@@ -1061,7 +1191,6 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             ...(prev[project.id] || {}),
             stageChecks: nextChecks,
             techApproved: checkpointId === 's2-tech' ? passed : project.techApproved,
-            lastFollowAt: getTodayStr(),
           },
         }));
         onProjectPatched?.(project.id, { stageChecks: nextChecks });
@@ -1234,12 +1363,17 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
 
         let errMsg = rawReason;
         if (!hasSpecificMsg) {
-          if (rawReason.includes('403')) {
+          if (/\(5\d\d\)/.test(rawReason)) {
+            errMsg = '阶段未更新，请重试';
+          } else if (rawReason.includes('403')) {
             errMsg = '无权推进此项目阶段';
           } else if (project.stageSwitchOpen === false) {
             errMsg = '项目已暂停，请先恢复跟进';
           } else if (needPrice) {
             errMsg = '请先完成价格审批，再推进签约';
+          } else if (nextStage === '合同签约' && contractEnabled && !missingReqs.length) {
+            errMsg = '请核对合同金额，并完成销售合同审批与签章';
+            setTopTab('linkage');
           } else if (needAti && missingReqs.length === 0) {
             errMsg = '请先通过铁三角 ATI 评审';
           } else if (needAtb && missingReqs.length === 0) {
@@ -1251,7 +1385,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
           } else if (missingReqs.length > 0) {
             errMsg = `请先完成当前阶段必检要点：${missingReqs.map((c) => c.title).join('、')}`;
           } else {
-            errMsg = '阶段推进未通过校验，请核对当前阶段必检要点、铁三角评审与价格审批状态';
+            errMsg = '阶段未更新，请核对推进条件后重试';
           }
         }
 
@@ -1289,11 +1423,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       const stagePatch: Partial<ProjectRecord> = {
         stage: nextStage,
         projectStatus: nextStage === '合同签约' ? '签约' : project.projectStatus,
-        winStatus: nextStage === '合同签约' ? '必签' : project.winStatus,
+        winStatus: project.winStatus,
         stageStayDays: 0,
-        stagnantDays: 0,
         stageEnteredAt: today,
-        lastFollowAt: today,
       };
 
       setLocalOverrides((prev) => ({
@@ -1320,15 +1452,21 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     }
   };
 
+  const openFollow = () => {
+    followId.current = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    setSyncDaily(dailyEnabled);
+    setFollowOpen(true);
+  };
+
   const handleSyncPlanToDaily = async (text: string) => {
+    if (!dailyEnabled) return;
+    setPlanSyncedFlash(false);
     const trimmed = text.trim();
     if (!trimmed) {
       pushToast('请先填写下一步计划再同步至日报', 'warning');
       return;
     }
-    if (isStoreProject) {
-      syncProjectNextPlanToDailyReport(project.id, trimmed);
-    }
+    if (isStoreProject) syncProjectNextPlanToDailyReport(project.id, trimmed);
     const sync = await syncNextPlanToDailyReport(project.id, {
       planText: trimmed,
       projectName: project.name,
@@ -1344,6 +1482,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     if (!isStoreProject) {
       pushToast('已同步至今日工作日报', 'success');
     }
+    if (sync.source === 'remote') setReportRefresh((n) => n + 1);
     setPlanSyncedFlash(true);
     window.setTimeout(() => setPlanSyncedFlash(false), 1800);
   };
@@ -1398,7 +1537,14 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   };
 
   const handleSubmitClosing = async () => {
+    if (savingClosing || project.closingSummary) return;
+    if (API_MODE === 'remote' && closingDraft.result === 'win' && project.stage !== '合同签约') {
+      pushToast('请先完成合同签约', 'warning');
+      return;
+    }
+    setSavingClosing(true);
     const res = await submitClosingSummary(project.id, closingDraft);
+    setSavingClosing(false);
     if (res.source === 'fallback' || !res.data.ok) {
       pushToast(res.data.message || '结项信息未保存，请核对后重试', 'warning');
       return;
@@ -1426,23 +1572,18 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       project.items && project.items.length > 0
         ? project.items.map((it, idx) => {
             const unit = Math.max(0, Number(it.unitPrice) || 0);
-            const list = Math.max(unit, Number(it.listPrice) || Math.round(unit / 0.85));
-            const cost =
-              it.costPrice !== undefined
-                ? Math.max(0, Number(it.costPrice) || 0)
-                : Math.round(unit * 0.72);
+            const list = it.listPrice ?? unit;
             return {
               ...it,
               id: it.id || `prj-pa-${Date.now()}-${idx}`,
               qty: Math.max(1, Math.round(Number(it.qty) || 1)),
               listPrice: list,
               unitPrice: unit,
-              costPrice: cost,
               taxRate: Number.isFinite(Number(it.taxRate)) ? Number(it.taxRate) : 13,
             };
           })
         : productLines.map((pl, idx) => {
-            const unit = Math.max(10000, Math.round((Number(pl.amountWan) || 0) * 10000));
+            const unit = Math.round(pl.amountWan * 1_000_000) / 100;
             return {
               id: `prj-pa-${Date.now()}-${idx}`,
               brand: pl.brand || project.brand || '深信服',
@@ -1452,9 +1593,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               spec: pl.salesScene || '标准配置',
               unit: '套',
               qty: 1,
-              listPrice: Math.round(unit / 0.85),
+              listPrice: unit,
               unitPrice: unit,
-              costPrice: Math.round(unit * 0.72),
               taxRate: 13,
               isStrategic: true,
               isGift: false,
@@ -1471,6 +1611,10 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   const handleSubmitProjectPriceApproval = async () => {
     if (priceDraftItems.length === 0) {
       setPriceSubmitError('请至少保留一条产品报价明细');
+      return;
+    }
+    if (costMissing) {
+      setPriceSubmitError('请填写每项采购成本');
       return;
     }
     const invalidRow = priceDraftItems.find(
@@ -1520,7 +1664,29 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     }
   };
 
-  const saveProductLine = () => {
+  const saveLines = async (lines: ProjectProductLine[]) => {
+    if (savingLines) return false;
+    setSavingLines(true);
+    try {
+      const saved = API_MODE === 'remote' ? await saveProjectLines(project, lines) : {
+        productLines: lines,
+        expectedAmount: Math.round(lines.reduce((sum, line) => sum + line.amountWan, 0) * 10000),
+      };
+      applyProjectPatch(saved);
+      return true;
+    } catch (err) {
+      pushToast(err instanceof RangeError ? err.message : '产品信息未保存，请重试', 'warning');
+      return false;
+    } finally {
+      setSavingLines(false);
+    }
+  };
+
+  const saveProductLine = async () => {
+    if (API_MODE === 'remote' && !lineDraft.brand?.trim()) {
+      pushToast('请输入产品品牌', 'warning');
+      return;
+    }
     if (!lineDraft.productLine.trim()) {
       pushToast('请输入产品线名称', 'warning');
       return;
@@ -1536,11 +1702,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         { ...lineDraft, id: `pl-${Date.now()}`, amountWan: Number(lineDraft.amountWan) || 0 },
       ];
     }
-    const nextTotalWan = nextLines.reduce((s, l) => s + (Number(l.amountWan) || 0), 0);
-    applyProjectPatch({
-      productLines: nextLines,
-      expectedAmount: Math.round(nextTotalWan * 10000),
-    });
+    if (!await saveLines(nextLines)) return;
+
     setAddingProductLine(false);
     setEditingLineId(null);
     setLineDraft({
@@ -1553,13 +1716,10 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     pushToast('产品线与预签金额汇总已更新', 'success');
   };
 
-  const deleteProductLine = (id: string) => {
+  const deleteProductLine = async (id: string) => {
     const nextLines = productLines.filter((l) => l.id !== id);
-    const nextTotalWan = nextLines.reduce((s, l) => s + (Number(l.amountWan) || 0), 0);
-    applyProjectPatch({
-      productLines: nextLines,
-      expectedAmount: nextLines.length > 0 ? Math.round(nextTotalWan * 10000) : project.expectedAmount,
-    });
+    if (!await saveLines(nextLines)) return;
+
     pushToast('已移除该产品线行', 'info');
   };
 
@@ -1572,10 +1732,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         productLines,
       });
       if (res.source === 'fallback' || !res.data.matched) {
-        pushToast(res.fallbackReason || '暂无可同步的报价单', 'warning');
+        pushToast(res.fallbackReason?.startsWith('暂无') ? res.fallbackReason : '报价单未同步，请重试', 'warning');
         return;
       }
       if (res.source === 'remote' && res.data.quotation?.items?.length) {
+        setAddingProductLine(false);
         // 项目只保留销售侧明细，不将采购价带入项目记录。
         const items = res.data.quotation.items.map(({ costPrice, ...item }) => item);
         applyProjectPatch({
@@ -1650,6 +1811,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </strong>
                 </span>
               )}
+              {savingFields ? <span role="status">保存中...</span> : Object.keys(failedFields).length > 0 && (
+                <button type="button" className="text-[#DC2626]" onClick={() => void persistFields(failedFields)}>
+                  重新保存项目信息
+                </button>
+              )}
               <span className="tabular-nums">· 赢单评分 {analysisScoreBadge}</span>
             </div>
             <div className="flex items-center gap-2">
@@ -1660,7 +1826,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   setFollowStrategy(project.strategyPlan || '');
                   setFollowPlan(project.nextPlan || '');
                   setFollowText('');
-                  setFollowOpen(true);
+                  openFollow();
                 }}
                 className="oa-btn-ghost h-8 text-xs disabled:opacity-40"
               >
@@ -1757,13 +1923,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 [
                   { key: 'info', label: '项目信息' },
                   { key: 'analysis', label: `项目分析 (${methodologyConfig.methodologyName})`, badge: analysisScoreBadge },
-                  { key: 'reports', label: '日报记录', count: relatedReports.length },
+                  ...(dailyEnabled ? [{ key: 'reports', label: '日报记录', count: relatedReports.length }] : []),
                   { key: 'history', label: '历史项目', count: historicalProjects.length },
-                  {
-                    key: 'linkage',
-                    label: '合同与交付',
-                    count: relatedContracts.length + relatedDeliveries.length + relatedTests.length,
-                  },
+                  ...(API_MODE === 'remote'
+                    ? (contractEnabled ? [{ key: 'linkage', label: '销售合同' }] : [])
+                    : [{ key: 'linkage', label: '合同与交付', count: relatedContracts.length + relatedDeliveries.length + relatedTests.length }]),
                 ] as { key: TopDetailTab; label: string; count?: number; badge?: string }[]
               ).map((t) => {
                 const active = topTab === t.key;
@@ -1833,22 +1997,24 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         type="date"
                         disabled={isClosed}
                         value={project.expectedSignDate}
-                        onChange={(e) => applyProjectPatch({ expectedSignDate: e.target.value })}
+                        onChange={(e) => void persistFields({ expectedSignDate: e.target.value })}
                         className="oa-input h-7 w-[124px] py-0.5 text-xs tabular-nums"
                       />
                       <button
                         type="button"
                         disabled={isClosed}
-                        onClick={() => {
+                        onClick={async () => {
                           if (project.forecastMonth) {
                             setForecastMonthDraft(project.forecastMonth);
+                            setForecastBucketDraft(project.forecastBucket || '本月冲刺');
+                            setForecastAmtDraft(String(project.forecastAmountWan ?? project.expectedAmount / 10000));
                             setForecastOpen(true);
                           } else {
-                            const ym = project.expectedSignDate.slice(0, 7) || '2026-12';
-                            applyProjectPatch({
+                            const ym = project.expectedSignDate.slice(0, 7) || getTodayStr().slice(0, 7);
+                            if (!await persistFields({
                               forecastMonth: ym,
                               forecastBucket: '本月冲刺',
-                            });
+                            })) return;
                             pushToast(`已纳入 ${ym} 销售预测`, 'success');
                           }
                         }}
@@ -1879,10 +2045,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       disabled={isClosed}
                       value={project.riskType}
                       onChange={(e) =>
-                        applyProjectPatch(
-                          { riskType: e.target.value as ProjectRecord['riskType'] },
-                          { syncStrategyApi: true }
-                        )
+                        void persistFields({ riskType: e.target.value as ProjectRecord['riskType'] })
+
                       }
                       className={`oa-input mt-0.5 h-7 py-0.5 text-xs ${
                         riskClass.category === 'high_risk'
@@ -1927,8 +2091,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     <label className="block text-[11px] text-slate-400">项目驱动力</label>
                     <input
                       disabled={isClosed}
-                      value={project.driver}
-                      onChange={(e) => applyProjectPatch({ driver: e.target.value })}
+                      {...editText('driver')}
+
                       className="oa-input mt-0.5 h-7 py-0.5 text-xs"
                     />
                   </div>
@@ -1991,8 +2155,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       <textarea
                         rows={2}
                         disabled={isClosed}
-                        value={project.background || ''}
-                        onChange={(e) => applyProjectPatch({ background: e.target.value })}
+                        {...editText('background')}
+
                         placeholder="请输入项目背景"
                         className="oa-input border-[#EDF2F7] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
                       />
@@ -2359,7 +2523,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                         onChange={() => {
                                           const nextArr = [...coachChecks];
                                           nextArr[cIdx] = !nextArr[cIdx];
-                                          applyProjectPatch({ coachCriteriaChecks: nextArr });
+                                          void persistFields({ coachCriteriaChecks: nextArr });
                                           if (isStoreProject) toggleProjectCoachCriteria(project.id, cIdx);
                                         }}
                                         className="rounded border-[#CBD5E1] text-[#0F8A5F]"
@@ -2379,14 +2543,14 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                     <span className="font-semibold text-slate-800">
                                       决策链角色立场（已标 {sel.length} 席）
                                     </span>
-                                    <button
+                                    {isStoreProject && <button
                                       type="button"
                                       disabled={isClosed || sel.length === 0}
                                       onClick={() => syncDecisionChainToCustomer(project.id, sel)}
                                       className="rounded bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#2356D8] hover:text-white disabled:opacity-40"
                                     >
                                       同步至客户决策树
-                                    </button>
+                                    </button>}
                                   </div>
                                   <div className="space-y-1">
                                     {DECISION_CHAIN_ROLES.map((role) => {
@@ -2409,7 +2573,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                                       const next = active
                                                         ? sel.filter((x) => x.role !== role)
                                                         : [...sel.filter((x) => x.role !== role), { role, stance: st }];
-                                                      applyProjectPatch({ decisionChainSelection: next });
+                                                      void persistFields({ decisionChainSelection: next });
                                                       handleToggleCheckpoint(cp.id, next.length >= 2);
                                                   }}
                                                   className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
@@ -2468,7 +2632,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             )}
 
                             <input
-                              disabled={isClosed}
+                              disabled={isClosed || (API_MODE === 'remote' && activeStageKey !== currentStageName)}
                               value={stateRec.note}
                               onChange={(e) => {
                                 const prevChecks = project.stageChecks || {};
@@ -2500,6 +2664,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                   }).then((res) => {
                                     if (res.source !== 'remote') {
                                       pushToast(formatCheckpointError(res.fallbackReason, false), 'warning');
+                                    } else {
+                                      onProjectPatched?.(project.id, { stageChecks: project.stageChecks });
                                     }
                                   });
                                 }
@@ -2635,7 +2801,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                     slaPreAudit: Boolean(project.deliveryPreReviews?.slaPreAudit),
                                     [k]: !checked,
                                   };
-                                  applyProjectPatch({ deliveryPreReviews: nextPre });
+                                  void persistFields({ deliveryPreReviews: nextPre });
                                   if (isStoreProject) updateProjectDeliveryPreReview(project.id, { [k]: !checked });
                                 }}
                                 className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
@@ -2680,7 +2846,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                     signedReportUploaded: Boolean(project.pocMeetings?.signedReportUploaded),
                                     [k]: !checked,
                                   };
-                                  applyProjectPatch({ pocMeetings: nextPoc });
+                                  void persistFields({ pocMeetings: nextPoc });
                                   if (isStoreProject) updateProjectPocMeetings(project.id, { [k]: !checked });
                                 }}
                                 className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
@@ -2706,7 +2872,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                               disabled={isClosed}
                               onClick={() => {
                                 const nextSigned = !project.reviewGates?.handoverSigned;
-                                applyProjectPatch({
+                                void persistFields({
                                   reviewGates: {
                                     ati: project.reviewGates?.ati || '未触发',
                                     atb: project.reviewGates?.atb || '未触发',
@@ -2734,8 +2900,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             <input
                               disabled={isClosed}
                               value={project.reviewGates?.handoverClientGoal || ''}
+                              onBlur={() => { if (API_MODE === 'remote' && project.reviewGates) void persistFields({ reviewGates: project.reviewGates }); }}
                               onChange={(e) => {
-                                applyProjectPatch({
+                                setDraft({
                                   reviewGates: {
                                     ati: project.reviewGates?.ati || '未触发',
                                     atb: project.reviewGates?.atb || '未触发',
@@ -2752,8 +2919,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             <input
                               disabled={isClosed}
                               value={project.reviewGates?.handoverSolutionBoundary || ''}
+                              onBlur={() => { if (API_MODE === 'remote' && project.reviewGates) void persistFields({ reviewGates: project.reviewGates }); }}
                               onChange={(e) => {
-                                applyProjectPatch({
+                                setDraft({
                                   reviewGates: {
                                     ati: project.reviewGates?.ati || '未触发',
                                     atb: project.reviewGates?.atb || '未触发',
@@ -2770,8 +2938,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             <input
                               disabled={isClosed}
                               value={project.reviewGates?.handoverPocConclusion || ''}
+                              onBlur={() => { if (API_MODE === 'remote' && project.reviewGates) void persistFields({ reviewGates: project.reviewGates }); }}
                               onChange={(e) => {
-                                applyProjectPatch({
+                                setDraft({
                                   reviewGates: {
                                     ati: project.reviewGates?.ati || '未触发',
                                     atb: project.reviewGates?.atb || '未触发',
@@ -2799,7 +2968,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 type="button"
                                 disabled={isClosed}
                                 onClick={() => {
-                                  applyProjectPatch({
+                                  void persistFields({
                                     evidenceFiles: {
                                       ...(project.evidenceFiles || {}),
                                       [ev.key]: !done,
@@ -2885,8 +3054,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         <textarea
                           rows={2}
                           disabled={isClosed}
-                          value={project.riskDetail || ''}
-                          onChange={(e) => applyProjectPatch({ riskDetail: e.target.value })}
+                          {...editText('riskDetail')}
+
                           placeholder="请输入项目风险"
                           className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
                         />
@@ -2920,12 +3089,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         <textarea
                           rows={2}
                           disabled={isClosed}
-                          value={project.strategyPlan || ''}
-                          onChange={(e) => applyProjectPatch({ strategyPlan: e.target.value })}
-                          onBlur={(e) =>
-                            API_MODE === 'remote' &&
-                            void quickUpdateProjectStrategy(project.id, { strategyPlan: e.target.value })
-                          }
+                          {...editText('strategyPlan')}
+
                           placeholder="请输入策略"
                           className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
                         />
@@ -2950,9 +3115,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         </span>
                       </button>
                       <div className="flex shrink-0 items-center gap-2.5">
-                        <button
+                        {dailyEnabled && (<button
                           type="button"
-                          disabled={isClosed}
+                          disabled={isClosed || !project.nextPlan?.trim()}
                           onClick={() => void handleSyncPlanToDaily(project.nextPlan || '')}
                           className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white disabled:opacity-40"
                         >
@@ -2962,7 +3127,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             <CalendarCheck2 className="h-3 w-3" />
                           )}
                           {planSyncedFlash ? '已同步日报' : '同步至日报'}
-                        </button>
+                        </button>)}
                         <button
                           type="button"
                           onClick={() => setPlanExpanded((v) => !v)}
@@ -2978,12 +3143,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         <textarea
                           rows={2}
                           disabled={isClosed}
-                          value={project.nextPlan || ''}
-                          onChange={(e) => applyProjectPatch({ nextPlan: e.target.value })}
-                          onBlur={(e) =>
-                            API_MODE === 'remote' &&
-                            void quickUpdateProjectStrategy(project.id, { nextPlan: e.target.value })
-                          }
+                          {...editText('nextPlan')}
+
                           placeholder="请输入下一步计划"
                           className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
                         />
@@ -3001,15 +3162,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     <span className="text-[13px] font-bold text-slate-900">产品信息</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
+                    {priceGateEnabled && (<button
                       type="button"
-                      disabled={isClosed || syncingQuote || !priceGateEnabled}
+                      disabled={isClosed || project.stage === '合同签约' || syncingQuote || savingLines}
                       onClick={() => void syncFromQuoteSystem()}
                       className="oa-btn-subtle h-7 px-2.5 text-[11px] disabled:opacity-40"
                     >
                       <RefreshCw className={`h-3 w-3 ${syncingQuote ? 'animate-spin' : ''}`} />
                       {syncingQuote ? '同步中...' : '同步报价单价格'}
-                    </button>
+                    </button>)}
                     <button
                       type="button"
                       disabled={isClosed}
@@ -3033,7 +3194,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 </div>
 
                 {addingProductLine && (
-                  <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-[#C7D8FE] bg-[#F8FAFF] p-3 sm:grid-cols-5">
+                  <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-[#C7D8FE] bg-[#F8FAFF] p-3 sm:grid-cols-6">
+                    <input className="oa-input h-8 text-xs" aria-label="产品品牌" value={lineDraft.brand || ''}
+                      onChange={(e) => setLineDraft((p) => ({ ...p, brand: e.target.value }))} />
                     <select
                       value={lineDraft.ownerGroup}
                       onChange={(e) => setLineDraft((p) => ({ ...p, ownerGroup: e.target.value }))}
@@ -3072,7 +3235,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       ))}
                     </select>
                     <div className="flex items-center gap-1.5">
-                      <button type="button" onClick={saveProductLine} className="oa-btn-brand h-8 flex-1 text-xs">
+                      <button type="button" disabled={savingLines} onClick={() => void saveProductLine()} className="oa-btn-brand h-8 flex-1 text-xs">
                         保存
                       </button>
                       <button
@@ -3131,7 +3294,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                               </button>
                               <button
                                 type="button"
-                                disabled={isClosed || productLines.length <= 1}
+                                disabled={savingLines || isClosed || productLines.length <= 1}
                                 onClick={() => deleteProductLine(line.id)}
                                 className="text-[#DC2626] hover:underline disabled:opacity-30"
                               >
@@ -3196,7 +3359,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         setFollowStrategy(project.strategyPlan || '');
                         setFollowPlan(project.nextPlan || '');
                         setFollowText('');
-                        setFollowOpen(true);
+                        openFollow();
                       }}
                       className="oa-btn-brand h-7 px-2.5 text-[11px] disabled:opacity-40"
                     >
@@ -3256,7 +3419,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               </div>
 
               {/* 6. 报价单（按现有报价体系与价格毛利审批体系进行，严格对齐图 6 红字批注） */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              {priceGateEnabled && (<div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
@@ -3375,10 +3538,10 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     </table>
                   </div>
                 )}
-              </div>
+              </div>)}
 
               {/* 7. 赢单 / 丢单总结（对齐图 6 区块 4） */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              <fieldset disabled={savingClosing || Boolean(project.closingSummary)} className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
@@ -3389,7 +3552,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     onClick={() => void handleSubmitClosing()}
                     className="oa-btn-brand h-7 px-3 text-[11px]"
                   >
-                    保存结项总结
+                    {project.closingSummary ? '已归档' : savingClosing ? '保存中...' : '保存结项总结'}
                   </button>
                 </div>
 
@@ -3518,7 +3681,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     />
                   </div>
                 </div>
-              </div>
+              </fieldset>
 
               {/* 铁三角产出概要（仅铁三角项目保留） */}
               {isIronActive && (
@@ -3533,7 +3696,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   }
                 >
                   <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-12">
-                    <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] sm:grid-cols-4 sm:divide-x sm:divide-y-0 lg:col-span-8">
+                    <div className={`grid grid-cols-2 divide-y divide-[#EDF2F7] sm:grid-cols-4 sm:divide-x sm:divide-y-0 ${kaTargetWan > 0 ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
                       <div className="px-3 py-1 first:pl-0">
                         <div className="text-[11px] text-slate-400">内部教练</div>
                         <div className="mt-0.5 text-base font-bold tabular-nums text-[#3730A3]">
@@ -3559,7 +3722,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         </div>
                       </div>
                     </div>
-                    <div className="border-t border-[#EDF2F7] pt-3 lg:col-span-4 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+                    {kaTargetWan > 0 && <div className="border-t border-[#EDF2F7] pt-3 lg:col-span-4 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
                       <div className="mb-1.5 flex items-center justify-between text-[11px]">
                         <span className="text-slate-500">客户年度达成</span>
                         <span className="font-bold tabular-nums text-slate-900">
@@ -3572,7 +3735,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         color={kaTargetPct >= 100 ? '#0F8A5F' : '#2356D8'}
                         height={7}
                       />
-                    </div>
+                    </div>}
                   </div>
                 </DrawerSection>
               )}
@@ -3595,8 +3758,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 project={project}
                 methodologyConfig={methodologyConfig}
                 isClosed={isClosed || analysisReady !== project.id}
+                onSaved={(patch) => onProjectPatched?.(project.id, patch)}
                 onUpdateEntries={(nextEntries, extraPatch) => {
-                  applyProjectPatch({
+                  setDraft({
                     analysisEntries: nextEntries,
                     ...(extraPatch || {}),
                   });
@@ -3609,7 +3773,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             ))}
 
           {/* ==================== TAB 3: 日报记录 ==================== */}
-          {topTab === 'reports' && (
+          {dailyEnabled && topTab === 'reports' && (
             <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
               <div className="mb-3 flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -3623,7 +3787,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   disabled={isClosed}
                   onClick={() =>
                     void handleSyncPlanToDaily(
-                      project.nextPlan || project.strategyPlan || `推进项目「${project.name}」`
+                      project.nextPlan || ''
                     )
                   }
                   className="oa-btn-brand h-7 px-2.5 text-[11px]"
@@ -3718,9 +3882,28 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
           )}
 
           {/* ==================== TAB 5: 合同与交付联动 ==================== */}
-          {topTab === 'linkage' && (
+          {topTab === 'linkage' && (API_MODE !== 'remote' || contractEnabled) && (
             <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-white p-4">
-              <SegmentedTabs
+              {API_MODE === 'remote' ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link className="oa-btn-ghost h-8 text-xs" to="/application/commerce/contractsOverview">合同台账</Link>
+                  {isFeatureEnabled('consign.pmpDelivery') && <>
+                    <Link className="oa-btn-ghost h-8 text-xs" to="/application/consign/projectTestOverview">项目测试</Link>
+                    <Link className="oa-btn-ghost h-8 text-xs" to="/application/consign/projectDeliveryOverview">项目交付</Link>
+                  </>}
+                  {isFeatureEnabled('synergy.expense') && <Link className="oa-btn-ghost h-8 text-xs" to="/application/synergy/application-list/lx_expense_account">费用报销</Link>}
+                  {isFeatureEnabled('consign.ticket400') && <Link className="oa-btn-ghost h-8 text-xs" to="/application/consign/serviceManagementOverview">服务工单</Link>}
+                  <button type="button" className="oa-btn-ghost ml-auto h-8 text-xs"
+                    onClick={() => setContractRefresh((n) => n + 1)}>刷新</button>
+                  {project.stage === '项目中标' && !isClosed && contractState === 'ready' && !relatedContracts.length && (
+                    <button type="button" className="oa-btn-brand h-8 text-xs" onClick={() => {
+                      setContractTitle(project.name + '销售合同');
+                      setPaymentDays('');
+                      setContractOpen(true);
+                    }}>发起合同审批</button>
+                  )}
+                </div>
+              ) : <SegmentedTabs
                 layoutId="prj-linkage-subtab"
                 value={linkageSubTab}
                 onChange={(v) => setLinkageSubTab(v as LinkageSubTab)}
@@ -3731,7 +3914,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   { value: 'expense', label: '费用报销', count: relatedExpenses.length },
                   { value: 'service', label: '服务工单', count: relatedServices.length },
                 ]}
-              />
+              />}
 
               {linkageSubTab === 'contract' && (
                 <table className="oa-table text-xs">
@@ -3744,7 +3927,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {relatedContracts.length === 0 ? (
+                    {API_MODE === 'remote' && contractState !== 'ready' ? (
+                      <tr><td colSpan={4} className="py-6 text-center text-slate-500">
+                        {contractState === 'loading' ? '正在读取合同...' : '合同读取失败，请刷新'}
+                      </td></tr>
+                    ) : relatedContracts.length === 0 ? (
                       <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联销售合同</td></tr>
                     ) : (
                       relatedContracts.map((c) => (
@@ -3872,6 +4059,32 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         </div>
       </Drawer>
 
+      {contractEnabled && <Modal open={contractOpen} title="发起合同审批"
+        onClose={() => { if (!startingContract) setContractOpen(false); }}
+        footer={<button className="oa-btn-brand text-xs" type="button"
+          disabled={startingContract || !contractTitle.trim() || !/^\d+$/.test(paymentDays)}
+          onClick={async () => {
+            setStartingContract(true);
+            try {
+              await startProjectContract(project, contractTitle, Number(paymentDays));
+              setContractOpen(false);
+              setContractRefresh((n) => n + 1);
+              pushToast('已发起合同审批', 'success');
+            } catch {
+              pushToast('合同未提交，请核对客户、金额和审批状态', 'warning');
+            } finally {
+              setStartingContract(false);
+            }
+          }}>{startingContract ? '提交中...' : '提交审批'}</button>}>
+        <div className="space-y-3 text-xs">
+          <div className="flex justify-between"><span>{project.customerName}</span><AmountCell value={project.expectedAmount} /></div>
+          <label className="block">合同名称<input className="oa-input mt-1" value={contractTitle}
+            onChange={(e) => setContractTitle(e.currentTarget.value)} /></label>
+          <label className="block">账期（天）<input className="oa-input mt-1" type="number" min={0}
+            value={paymentDays} onChange={(e) => setPaymentDays(e.currentTarget.value)} /></label>
+        </div>
+      </Modal>}
+
       {/* 项目诊断助手弹窗 */}
       <Modal
         open={diagAssistantOpen}
@@ -3886,15 +4099,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             <button
               type="button"
               disabled={isClosed}
-              onClick={() => {
-                applyProjectPatch(
+              onClick={async () => {
+                if (!await persistFields(
                   {
                     riskDetail: diagSuggestions.riskTxt,
                     strategyPlan: diagSuggestions.stratTxt,
                     nextPlan: diagSuggestions.planTxt,
-                  },
-                  { syncStrategyApi: true }
-                );
+                  }
+                )) return;
+
                 pushToast('已应用诊断建议至项目风险、策略与下一步计划', 'success');
                 setDiagAssistantOpen(false);
               }}
@@ -3934,42 +4147,45 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (!followText.trim() && !followPlan.trim() && !followStrategy.trim()) return;
-                const today = getTodayStr();
+              disabled={savingFollow}
+              onClick={async () => {
+                if (!followText.trim() && !followPlan.trim() && !followStrategy.trim()) {
+                  pushToast('请填写跟踪内容', 'warning');
+                  return;
+                }
                 const newLog = {
-                  id: `fl-${Date.now()}`,
-                  date: today,
-                  operator: user?.name || project.salesOwner,
-                  stage: project.stage,
+                  id: followId.current,
                   strategy: followStrategy.trim(),
                   plan: followPlan.trim(),
                   content: followText.trim() || followPlan.trim() || followStrategy.trim(),
-                  syncDailyReport: syncDaily,
+                  syncDailyReport: dailyEnabled && syncDaily,
                 };
-                applyProjectPatch(
-                  {
-                    strategyPlan: followStrategy.trim() || project.strategyPlan,
-                    nextPlan: followPlan.trim() || project.nextPlan,
-                    lastFollowAt: today,
-                    stagnantDays: 0,
-                    followCount: (project.followCount || 0) + 1,
-                    followLogs: [newLog, ...(project.followLogs || [])],
-                  },
-                  { syncStrategyApi: true }
-                );
-                if (isStoreProject) {
-                  addProjectFollowLog(project.id, followText, syncDaily, {
-                    strategy: followStrategy,
-                    plan: followPlan,
-                  });
-                } else {
-                  if (syncDaily && (followPlan.trim() || followText.trim())) {
-                    void handleSyncPlanToDaily(followPlan.trim() || followText.trim());
-                  } else {
-                    pushToast('已记录项目跟进', 'success');
+                if (API_MODE === 'remote') {
+                  if (savingFollow) return;
+                  setSavingFollow(true);
+                  try {
+                    const log = await saveProjectFollow(project.id, newLog);
+                    applyProjectPatch({
+                      strategyPlan: log.strategy || project.strategyPlan,
+                      nextPlan: log.plan || project.nextPlan,
+                      lastFollowAt: log.date, stagnantDays: 0,
+                      followCount: project.followCount + 1,
+                      followLogs: [log, ...(project.followLogs || [])],
+                    });
+                    if (log.syncDailyReport) setReportRefresh((n) => n + 1);
+                    pushToast(log.syncDailyReport ? '已保存跟踪记录并同步日报' : '已保存跟踪记录', 'success');
+                    setFollowOpen(false);
+                  } catch {
+                    pushToast('跟踪记录未保存，请重试', 'warning');
+                  } finally {
+                    setSavingFollow(false);
                   }
+                  return;
                 }
+                addProjectFollowLog(project.id, followText, dailyEnabled && syncDaily, {
+                  strategy: followStrategy,
+                  plan: followPlan,
+                });
                 setFollowText('');
                 setFollowOpen(false);
               }}
@@ -4009,7 +4225,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               className="oa-input"
             />
           </div>
-          <label className="inline-flex cursor-pointer items-center gap-2 text-slate-600">
+          {dailyEnabled && (<label className="inline-flex cursor-pointer items-center gap-2 text-slate-600">
             <input
               type="checkbox"
               checked={syncDaily}
@@ -4017,7 +4233,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               className="rounded border-[#CBD5E1] text-[#2356D8]"
             />
             <span>同步记入今日工作日报</span>
-          </label>
+          </label>)}
         </div>
       </Modal>
 
@@ -4078,14 +4294,14 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => {
-                applyProjectPatch({
+              onClick={async () => {
+                if (!await persistFields({
                   forecastMonth: forecastMonthDraft,
                   forecastBucket: forecastBucketDraft,
                   forecastAmountWan: forecastAmtDraft
                     ? Number(forecastAmtDraft)
                     : Number((project.expectedAmount / 10000).toFixed(1)),
-                });
+                })) return;
                 pushToast(`已更新销售预测：${forecastBucketDraft}（${forecastMonthDraft}）`, 'success');
                 setForecastOpen(false);
               }}
@@ -4149,6 +4365,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         tone="brand"
         maxWidthClass="max-w-4xl"
         footerLeft={
+          !priceDraftPreview ? <span className="text-xs text-slate-500">请填写每项采购成本</span> :
           <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
             <span className="text-slate-500">
               含税总额 <strong className="text-slate-900">¥{priceDraftPreview.salesAmount.toLocaleString('zh-CN')}</strong>
@@ -4216,8 +4433,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 </span>
                 <span>
                   单据类型：
-                  <strong className={priceDraftPreview.isSpecialPrice === '特价单' ? 'text-[#B45309]' : 'text-[#0F8A5F]'}>
-                    {priceDraftPreview.isSpecialPrice}
+                  <strong className={priceDraftPreview?.isSpecialPrice === '特价单' ? 'text-[#B45309]' : 'text-[#0F8A5F]'}>
+                    {priceDraftPreview?.isSpecialPrice || '待核算'}
                   </strong>
                 </span>
               </div>
@@ -4254,9 +4471,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       spec: '标准配置',
                       unit: '台',
                       qty: 1,
-                      listPrice: 50000,
-                      unitPrice: 42000,
-                      costPrice: 30000,
+                      listPrice: 0,
+                      unitPrice: 0,
                       taxRate: 13,
                       isStrategic: false,
                       isGift: false,
@@ -4384,12 +4600,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         <input
                           type="number"
                           min={0}
-                          value={it.costPrice ?? 0}
+                          aria-label="采购成本"
+                          placeholder="请填写"
+                          step="0.01"
+                          value={it.costPrice ?? ''}
                           onChange={(e) =>
                             setPriceDraftItems((prev) =>
                               prev.map((row) =>
                                 row.id === it.id
-                                  ? { ...row, costPrice: Math.max(0, Number(e.target.value) || 0) }
+                                  ? { ...row, costPrice: e.target.value === '' ? undefined : Number(e.target.value) }
                                   : row
                               )
                             )

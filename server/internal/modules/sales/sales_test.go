@@ -249,7 +249,7 @@ func salesDB(t *testing.T) *gorm.DB {
 	if err := db.Raw("SELECT current_schema()").Scan(&current).Error; err != nil || current != schema {
 		t.Fatal("invalid schema", err)
 	}
-	for _, file := range []string{"002_edition_rbac.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql"} {
+	for _, file := range []string{"002_edition_rbac.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql", "042_project_records.sql", "042_project_records.sql"} {
 		raw, err := os.ReadFile("../../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -274,6 +274,8 @@ func TestPostgresSales(t *testing.T) {
 		role := "role:sales"
 		if name == "lijh" {
 			role = "role:presales"
+		} else if name == "chenzy" {
+			role = "role:delivery"
 		}
 		c.Set(shared.ContextUserKey, &shared.AuthUser{ID: "user:" + name, Name: name, DeptID: "dept:sales-1", RoleIDs: []string{role}})
 	}), deps)
@@ -376,6 +378,18 @@ func TestPostgresSales(t *testing.T) {
 		}
 	})
 
+	t.Run("ProjectRecords", func(t *testing.T) {
+		path := "projects/sal-p-1"
+		body := `{"driver":"扩容","background":"系统迁移","riskDetail":"预算待确认","strategyPlan":"分批","nextPlan":"核对","collaboration":{"coachCriteriaChecks":[true,false],"forecastMonth":"2027-02"},"items":[{"brand":"测试","productName":"测试设备","ownerGroup":"安全","salesScene":"迁移","qty":2,"unitPrice":10.12}]}`
+		check(t, "wanghy", "PATCH", path, body, 200)
+		check(t, "wanghy", "PATCH", path, `{"collaboration":{"forecastBucket":"本月冲刺"}}`, 200)
+		got := check(t, "wanghy", "GET", "projects/board", "", 200)
+		for _, key := range []string{"扩容", "系统迁移", "预算待确认", "分批", "核对", "本月冲刺", "2027-02", "coachCriteriaChecks", "测试设备", "安全", "迁移", "20.24"} {
+			if !strings.Contains(got, key) {
+				t.Fatalf("missing %s", key)
+			}
+		}
+	})
 	t.Run("EquipmentReplacement", func(t *testing.T) {
 		path := "projects/sal-p-1"
 		body := `{"expectedAmount":9999,"items":[{"brand":"甲厂","productName":"交换机","model":"A","spec":"48口","invoiceName":"网络设备","qty":3,"unitPrice":12.34,"taxRate":13,"serviceYears":3,"listPrice":20,"costPrice":8,"isStrategic":true},{"brand":"乙厂","model":"B","qty":2,"unitPrice":11,"isGift":true}]}`
@@ -452,6 +466,33 @@ func TestPostgresSales(t *testing.T) {
 				}
 			}
 		}
+	})
+	t.Run("IronTeamAndArchive", func(t *testing.T) {
+		body := check(t, "wanghy", "POST", "projects", `{"isIronTriangle":true,"name":"协作项目","customerName":"深圳市思乐数据技术有限公司","riskType":"无风险","followMode":"配合跟进","projectType":"过单","products":[{"vendorBrand":"品牌","productModel":"设备","quantity":1,"unitPrice":9}]}`, 200)
+		var out struct{ Data project }
+		if json.Unmarshal([]byte(body), &out) != nil || out.Data.PreSalesOwnerID != "user:lijh" || out.Data.DeliveryOwnerID != "user:chenzy" {
+			t.Fatal(body)
+		}
+		id := out.Data.ID
+		check(t, "wanghy", "PATCH", "projects/"+id, `{"collaboration":{"handoverSigned":true,"pocMeetings":{"kickoff":true}}}`, 200)
+		for _, who := range []string{"wanghy", "lijh", "chenzy", "fangm"} {
+			got := check(t, who, "GET", "projects/board?keyword=协作项目", "", 200)
+			for _, value := range []string{id, "handoverSigned", "kickoff", "配合跟进", "过单"} {
+				if strings.Contains(got, value) != (who != "fangm") {
+					t.Fatal(who, value)
+				}
+			}
+		}
+		if err := db.Exec("UPDATE sal_projects SET stage='lost',stage_active=false WHERE id=?", id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec("INSERT INTO sal_project_closing_summaries(project_id,result_type,reason_code,summary_text,created_by) VALUES (?,'lost','竞标','预算取消','user:wanghy')", id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(check(t, "wanghy", "GET", "projects/board?includePaused=true", "", 200), "预算取消") || strings.Contains(check(t, "wanghy", "GET", "projects/board", "", 200), "预算取消") {
+			t.Fatal("归档项目读取错误")
+		}
+		check(t, "wanghy", "PATCH", "projects/"+id, `{"driver":"改写"}`, 400)
 	})
 	t.Run("BindAndEdit", func(t *testing.T) {
 		payload := `{"name":"新增项目","customerName":"深圳市思乐数据技术有限公司","riskType":"无风险","products":[{"vendorBrand":"华为","productModel":"S1","quantity":1,"unitPrice":2}]}`

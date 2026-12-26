@@ -14,6 +14,7 @@ import type {
   EquipmentLineItem,
   LeadItem,
   ProjectAnalysisEntry,
+  ProjectProductLine,
   ProjectRecord,
   SalesTargetRecord,
 } from '@/types/oa';
@@ -647,15 +648,15 @@ export function normalizeProjectDto(raw: unknown): NormalizedProjectRecord {
   const rawBrands = Array.isArray(obj.vendorBrands)
     ? (obj.vendorBrands as unknown[]).map((b) => String(b ?? '').trim()).filter(Boolean)
     : [];
-  const primaryBrandRaw = rawBrands[0] || String(obj.brand ?? '').trim() || '华为';
+  const primaryBrandRaw = rawBrands[0] || String(obj.brand ?? '').trim() || '';
   const primaryBrand = normalizeVendorName(primaryBrandRaw) || primaryBrandRaw;
   const vendorBrands = rawBrands.length > 0 ? rawBrands.map((b) => normalizeVendorName(b) || b) : [primaryBrand];
 
   const today = getTodayStr();
   const expectedSignDate =
-    formatIsoDateOnly(obj.expectedSignDate) || formatDate(addDays(parseIsoDate(today), 30));
+    formatIsoDateOnly(obj.expectedSignDate);
   const stageEnteredAt = formatIsoDateOnly(obj.stageEnteredAt, today);
-  const lastFollowAt = formatIsoDateOnly(obj.lastFollowAt ?? obj.updatedAt ?? obj.createdAt, today);
+  const lastFollowAt = formatIsoDateOnly(obj.lastFollowAt ?? obj.createdAt ?? obj.updatedAt, today);
   const stageStayDays =
     obj.stageStayDays !== undefined && obj.stageStayDays !== null
       ? toNonNegInt(obj.stageStayDays)
@@ -668,10 +669,14 @@ export function normalizeProjectDto(raw: unknown): NormalizedProjectRecord {
   const isIronTriangle = Boolean(obj.isIronTriangle || obj.operationMode === 'ironTriangle');
   const salesOwner = String(obj.ownerName ?? obj.salesOwner ?? '未分配');
   const deptName = String(obj.deptName ?? '').trim() || EMP_DEPT_LOOKUP.get(salesOwner) || '';
-  const preSalesOwner = resolveEmployeeName(obj.preSalesOwner ?? obj.preSalesOwnerId, '李嘉豪');
-  const afterSalesOwner = resolveEmployeeName(obj.afterSalesOwner ?? obj.deliveryOwnerId, '何志伟');
+  const preSalesOwner = resolveEmployeeName(obj.preSalesOwner ?? obj.preSalesOwnerId, '未分配');
+  const afterSalesOwner = resolveEmployeeName(obj.afterSalesOwner ?? obj.deliveryOwnerId, '未分配');
 
   const expectedAmount = Math.max(0, toFiniteNumber(obj.expectedAmount, 0));
+  const collaboration = (obj.collaboration || {}) as Partial<ProjectRecord> & Partial<ProjectRecord['reviewGates']>;
+  const checks = obj.stageChecks as ProjectRecord['stageChecks'];
+  const review = (key: string) => checks?.[key]?.passed ? '已通过' : checks?.[key]?.note === '待评审' ? '待评审' : '未触发';
+  const items = (obj.items || []) as (EquipmentLineItem & { ownerGroup?: string; salesScene?: string })[];
 
   return {
     id: String(obj.id ?? `prj-${Date.now()}`),
@@ -686,7 +691,25 @@ export function normalizeProjectDto(raw: unknown): NormalizedProjectRecord {
     projectType: obj.projectType === '过单' ? '过单' : '自产',
     followMode:
       obj.followMode === '选型报价' || obj.followMode === '配合跟进' ? obj.followMode : '主导项目',
-    driver: String(obj.driver ?? '').trim() || '业务升级与合规建设',
+    driver: String(obj.driver ?? ''),
+    background: String(obj.background ?? ''),
+    riskDetail: String(obj.riskDetail ?? ''),
+    forecastMonth: collaboration.forecastMonth,
+    forecastBucket: collaboration.forecastBucket,
+    forecastAmountWan: collaboration.forecastAmountWan,
+    coachCriteriaChecks: collaboration.coachCriteriaChecks,
+    decisionChainSelection: collaboration.decisionChainSelection,
+    deliveryPreReviews: collaboration.deliveryPreReviews,
+    pocMeetings: collaboration.pocMeetings,
+    evidenceFiles: collaboration.evidenceFiles,
+    reviewGates: {
+      ati: review('ATI'),
+      atb: review('ATB'),
+      handoverSigned: Boolean(collaboration.handoverSigned),
+      handoverClientGoal: collaboration.handoverClientGoal,
+      handoverSolutionBoundary: collaboration.handoverSolutionBoundary,
+      handoverPocConclusion: collaboration.handoverPocConclusion,
+    },
     expectedSignDate,
     expectedAmount,
     salesOwner,
@@ -700,7 +723,7 @@ export function normalizeProjectDto(raw: unknown): NormalizedProjectRecord {
     source: String(obj.source ?? '').trim() || '自主拓展',
     loanStatus:
       obj.loanStatus === '借测中' || obj.loanStatus === '已退库' ? obj.loanStatus : '无借测',
-    followCount: Math.max(1, toNonNegInt(obj.followCount, 1)),
+    followCount: Array.isArray(obj.followLogs) ? obj.followLogs.length : toNonNegInt(obj.followCount, 0),
     lastFollowAt,
     brand: primaryBrand,
     vendorBrands,
@@ -711,6 +734,8 @@ export function normalizeProjectDto(raw: unknown): NormalizedProjectRecord {
     nextPlan: String(obj.nextPlan ?? ''),
     isKeyProject: Boolean(obj.isKeyProject || isIronTriangle),
     operationMode: isIronTriangle ? 'ironTriangle' : 'standard',
+    admissionType: obj.admissionType as ProjectRecord['admissionType'],
+    lossReason: (obj.closingSummary as ProjectRecord['closingSummary'])?.lossReason,
     stageSwitchOpen: stageActive,
     priceApproved: Boolean(obj.priceApproved),
     escalationLevel: String(obj.escalationLevel ?? ''),
@@ -727,7 +752,14 @@ export function normalizeProjectDto(raw: unknown): NormalizedProjectRecord {
     items: Array.isArray(obj.items) ? (obj.items as ProjectRecord['items']) : undefined,
     productLines: Array.isArray(obj.productLines)
       ? (obj.productLines as ProjectRecord['productLines'])
-      : undefined,
+      : items.map((it) => ({
+          id: it.id,
+          ownerGroup: it.ownerGroup || '',
+          salesScene: it.salesScene || '',
+          brand: it.brand,
+          productLine: it.productName || it.model,
+          amountWan: it.isGift ? 0 : Math.round(it.qty * it.unitPrice * 100) / 1_000_000,
+        })),
     closingSummary:
       obj.closingSummary && typeof obj.closingSummary === 'object'
         ? (obj.closingSummary as ProjectRecord['closingSummary'])
@@ -1348,7 +1380,8 @@ export function filterProjectsForBoard(
     if (params.owner && params.owner !== '全部' && p.salesOwner !== params.owner) {
       return false;
     }
-    if (params.brand && params.brand !== '全部' && p.brand !== params.brand) {
+    if (params.brand && params.brand !== '全部' && p.brand !== params.brand &&
+        !(p as NormalizedProjectRecord).vendorBrands?.includes(params.brand)) {
       return false;
     }
     if (!options.ignoreStage && params.stage && params.stage !== '全部' && p.stage !== params.stage) {
@@ -1490,7 +1523,7 @@ export function computeProjectsBoardSnapshot(
       ? Number(dynamicTargetWan.toFixed(2))
       : options.overrideTargetWan !== undefined && options.overrideTargetWan > 0
       ? Number(options.overrideTargetWan.toFixed(2))
-      : 1010;
+      : 0;
   const rawTotalWan = Number(
     (filtered.reduce((s, p) => s + toFiniteNumber(p.expectedAmount, 0), 0) / 10000).toFixed(2)
   );
@@ -1664,7 +1697,7 @@ function adaptBackendBoardPayload(
       : {}) as Record<string, unknown>;
     const backendTargetAmountYuan = toFiniteNumber(achievement.targetAmount, 0);
     const backendTargetWan =
-      backendTargetAmountYuan > 0 ? yuanToWan(backendTargetAmountYuan, 2) : undefined;
+      backendTargetAmountYuan > 0 ? yuanToWan(backendTargetAmountYuan, 2) : 0;
 
     return computeProjectsBoardSnapshot(mappedProjects, fallbackContext?.targets ?? [], params, {
       methodologyConfig: fallbackContext?.methodologyConfig,
@@ -1782,6 +1815,13 @@ export async function createProject(
       method: 'POST',
       body: JSON.stringify({
         name: payload.name,
+        background: payload.background,
+        projectType: payload.projectType,
+        followMode: payload.followMode,
+        source: payload.source,
+        admissionType: payload.admissionType,
+        driver: payload.driver,
+        riskDetail: payload.riskDetail,
         customerName: payload.customerName,
         winStatus: payload.winStatus || '参与',
         expectedSignDate: formatIsoDateOnly(payload.expectedSignDate) || undefined,
@@ -1834,7 +1874,7 @@ export async function quickUpdateProjectStrategy(
   if (payload.nextPlan !== undefined) body.nextPlan = payload.nextPlan.trim();
 
   if (Object.keys(body).length === 0) {
-    return { data: localResult, source: 'remote' };
+    return { data: localResult, source: 'fallback', fallbackReason: '没有可更新的内容' };
   }
 
   try {
@@ -1842,7 +1882,7 @@ export async function quickUpdateProjectStrategy(
       method: 'PATCH',
       body: JSON.stringify(body),
     });
-    if (res.data && typeof res.data === 'object') {
+    if (res.data && typeof res.data === 'object' && (res.data as ProjectRecord).id === id) {
       const mapped = normalizeProjectDto(res.data);
       return {
         data: {
@@ -1860,7 +1900,7 @@ export async function quickUpdateProjectStrategy(
         source: 'remote',
       };
     }
-    return { data: localResult, source: 'remote' };
+    throw new Error('未收到更新后的项目');
   } catch (err) {
     return { data: localResult, source: 'fallback', fallbackReason: getErrorMessage(err) };
   }
@@ -2281,6 +2321,7 @@ export async function getProjectAnalysis(
       { method: 'GET', signal }
     );
     const rd = res.data;
+    if (rd?.projectId !== projectId || !rd.entries) throw new Error('项目分析读取失败');
     const merged: Record<string, ProjectAnalysisEntry> = {};
     if (rd && typeof rd === 'object') {
       const buckets = [rd.elements, rd.trend, rd.strategy, rd.entries];
@@ -2317,3 +2358,54 @@ export const salesProjectApi = {
   getStageStagnationAlerts,
   getProjectAnalysis,
 };
+
+export async function saveProjectFields(id: string, patch: Partial<ProjectRecord>) {
+  const { driver, background, riskDetail, strategyPlan, nextPlan, expectedSignDate, riskType,
+    forecastMonth, forecastBucket, forecastAmountWan, coachCriteriaChecks, decisionChainSelection,
+    deliveryPreReviews, pocMeetings, evidenceFiles, reviewGates } = patch;
+  const collaboration = {
+    forecastMonth, forecastBucket, forecastAmountWan, coachCriteriaChecks, decisionChainSelection,
+    deliveryPreReviews, pocMeetings, evidenceFiles,
+    handoverSigned: reviewGates?.handoverSigned,
+    handoverClientGoal: reviewGates?.handoverClientGoal,
+    handoverSolutionBoundary: reviewGates?.handoverSolutionBoundary,
+    handoverPocConclusion: reviewGates?.handoverPocConclusion,
+  };
+  const res = await request<NormalizedProjectRecord>(SALES_PROJECT_ENDPOINTS.projectById(id), {
+    method: 'PATCH',
+    body: JSON.stringify({
+      driver, background, riskDetail, strategyPlan, nextPlan, expectedSignDate, riskType,
+      collaboration: Object.values(collaboration).some((v) => v !== undefined) ? collaboration : undefined,
+    }),
+  });
+  if (res.data?.id !== id) throw new Error('未收到更新后的项目');
+  return normalizeProjectDto(res.data);
+}
+
+// 产品线沿用设备行。已有数量不变，金额须能折算为精确到分的单价。
+export async function saveProjectLines(project: ProjectRecord, lines: ProjectProductLine[]) {
+  const items = lines.map((line) => {
+    const original = project.items?.find((item) => item.id === line.id);
+    const qty = original?.qty || 1;
+    const cents = Math.round(line.amountWan * 1_000_000);
+    if (!Number.isSafeInteger(cents) || cents < 0 || cents % qty !== 0 || (original?.isGift && cents !== 0)) {
+      throw new RangeError(original?.isGift ? '赠品金额应为零' : '金额需能按设备数量均分到分');
+    }
+    return {
+      ...original,
+      brand: line.brand || project.brand,
+      model: original?.model || line.productLine,
+      productName: line.productLine.trim(),
+      ownerGroup: line.ownerGroup,
+      salesScene: line.salesScene,
+      qty,
+      unitPrice: original?.isGift ? original.unitPrice : cents / qty / 100,
+    };
+  });
+  const res = await request<NormalizedProjectRecord>(SALES_PROJECT_ENDPOINTS.projectById(project.id), {
+    method: 'PATCH', body: JSON.stringify({ items }),
+  });
+  if (res.data?.id !== project.id || res.data.items?.length !== lines.length) throw new Error('设备明细未更新');
+  const { productLines, expectedAmount, brand, vendorBrands, priceApproved, items: saved } = normalizeProjectDto(res.data);
+  return { productLines, expectedAmount, brand, vendorBrands, priceApproved, items: saved };
+}

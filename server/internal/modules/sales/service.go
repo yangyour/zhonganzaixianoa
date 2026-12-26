@@ -122,13 +122,13 @@ func (s service) bindProjectCustomer(tx *gorm.DB, u *shared.AuthUser, p *project
 		OwnerCol: "owner_id", DeptCol: "dept_id", SalesCol: "owner_id", PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators",
 	})
 	normalized := customer.NormalizeName(p.CustomerName)
-	var customer struct{ ID, Name string }
+	var customer struct{ ID, Name, PreSalesOwnerID, DeliveryOwnerID string }
 	if p.CustomerID != "" {
 		q = q.Where("id=?", p.CustomerID)
 	} else {
 		q = q.Where("normalized_name=?", normalized)
 	}
-	err := q.Select("id,name").Clauses(clause.Locking{Strength: "SHARE"}).Take(&customer).Error
+	err := q.Select("id,name,pre_sales_owner_id,delivery_owner_id").Clauses(clause.Locking{Strength: "SHARE"}).Take(&customer).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) && p.CustomerID == "" {
 		// 名称匹配到其他销售的客户时，不允许省略编号绕开客户权限。
 		var exists bool
@@ -143,16 +143,27 @@ func (s service) bindProjectCustomer(tx *gorm.DB, u *shared.AuthUser, p *project
 		return err
 	}
 	p.CustomerID, p.CustomerName = customer.ID, customer.Name
+	if p.IsIronTriangle {
+		p.PreSalesOwnerID = first(p.PreSalesOwnerID, customer.PreSalesOwnerID)
+		p.DeliveryOwnerID = first(p.DeliveryOwnerID, customer.DeliveryOwnerID)
+	}
 	return nil
 }
 
 func (s service) createProject(db *gorm.DB, u *shared.AuthUser, in projectInput, leadID string) (project, error) {
 	id := uuid.NewString()
-	p := project{ID: id, ProjectNo: number("PRJ", id), Name: first(in.Name, in.ProjectName),
+	p := project{ID: id, Background: in.Background, Driver: in.Driver, RiskDetail: in.RiskDetail, ProjectNo: number("PRJ", id), Name: first(in.Name, in.ProjectName),
 		CustomerID: in.CustomerID, CustomerName: first(in.CustomerName), OwnerID: u.ID, OwnerName: u.Name, DeptID: u.DeptID, DeptName: u.Department,
 		PreSalesOwnerID: in.PreSalesOwnerID, DeliveryOwnerID: in.DeliveryOwnerID, Collaborators: append([]string{}, in.Collaborators...),
 		WinStatus: first(in.WinStatus, "参与"), Stage: "1-1", StageEnteredAt: time.Now(), StageActive: true,
 		RiskType: first(in.RiskType), StrategyPlan: first(in.StrategyPlan), NextPlan: first(in.NextPlan), IsKeyProject: in.IsKeyProject, IsIronTriangle: in.IsIronTriangle}
+	p.ProjectType, p.FollowMode, p.Source = first(in.ProjectType, "自产"), first(in.FollowMode, "主导项目"), first(in.Source, "主动拓展")
+	if p.IsIronTriangle {
+		if !s.deps.Features.IsEnabled(db.Statement.Context, "sales.ironTriangle") {
+			return p, invalid("未开通铁三角")
+		}
+		p.AdmissionType = in.AdmissionType
+	}
 	if !validPool(p.WinStatus) {
 		return p, invalid("请选择必签、可控或参与")
 	}
@@ -194,6 +205,7 @@ func (s service) createProject(db *gorm.DB, u *shared.AuthUser, in projectInput,
 			}
 			action = "线索转立项"
 			p.Name = first(p.Name, l.Title)
+			p.Source = l.Source
 			p.CustomerID, p.CustomerName = l.CustomerID, l.CustomerName
 			p.RiskType = first(p.RiskType, "待评估")
 			if len(rows) == 0 {
@@ -241,6 +253,9 @@ func (s service) projects(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 func withEquipment(db *gorm.DB) *gorm.DB {
 	// 只投影当前查询范围内的检查点、三环与复盘，刷新后与项目抽屉保持一致。
 	return db.Select(`sal_projects.*,
+        (SELECT jsonb_agg(content::jsonb ORDER BY created_at DESC,id DESC)
+            FROM sal_project_follow_logs WHERE project_id=sal_projects.id AND action='follow') AS follow_logs,
+        (SELECT max(created_at) FROM sal_project_follow_logs WHERE project_id=sal_projects.id AND action='follow') AS last_follow_at,
         (SELECT jsonb_object_agg(checkpoint_key, jsonb_build_object('passed',checked,'note',note,'selectedTags',selected_tags) ORDER BY checked_at,stage_code)
             FROM sal_project_checkpoints WHERE project_id=sal_projects.id) AS stage_checks,
         (SELECT elements_json || trend_json || strategy_json FROM sal_project_analyses WHERE project_id=sal_projects.id) AS analysis_entries,
@@ -255,10 +270,17 @@ func withEquipment(db *gorm.DB) *gorm.DB {
 func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patch strategyPatch) (project, error) {
 	var p project
 	changes := map[string]any{}
-	for key, v := range map[string]*string{"risk_type": patch.RiskType, "win_status": patch.WinStatus, "strategy_plan": patch.StrategyPlan, "next_plan": patch.NextPlan} {
+	for key, v := range map[string]*string{"driver": patch.Driver, "background": patch.Background, "risk_detail": patch.RiskDetail, "risk_type": patch.RiskType, "win_status": patch.WinStatus, "strategy_plan": patch.StrategyPlan, "next_plan": patch.NextPlan} {
 		if v != nil {
 			changes[key] = strings.TrimSpace(*v)
 		}
+	}
+	if patch.Collaboration != nil {
+		data, err := json.Marshal(patch.Collaboration)
+		if err != nil {
+			return p, err
+		}
+		changes["collaboration"] = gorm.Expr("collaboration || ?::jsonb", string(data))
 	}
 	if patch.Name != nil {
 		if first(*patch.Name) == "" {
@@ -313,6 +335,15 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 		if err := s.projects(tx, u).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", id).Take(&p).Error; err != nil {
 			return err
 		}
+		if p.Stage == "lost" {
+			return invalid("丢单项目已归档")
+		}
+		if patch.Collaboration != nil {
+			c := patch.Collaboration
+			if (c.DeliveryPreReviews != nil || c.PocMeetings != nil || c.HandoverSigned != nil || c.HandoverClientGoal != nil || c.HandoverSolutionBoundary != nil || c.HandoverPocConclusion != nil || c.EvidenceFiles != nil) && (!p.IsIronTriangle || !s.deps.Features.IsEnabled(tx.Statement.Context, "sales.ironTriangle")) {
+				return invalid("项目未启用铁三角")
+			}
+		}
 		if patch.CustomerID != nil {
 			if !p.StageActive || p.Stage == "lost" || p.Stage == "4-1" || (p.CustomerID != "" && !strings.HasPrefix(p.CustomerID, "sal-c-")) {
 				return invalid("仅跟进中且未关联客户的项目可以补充客户")
@@ -327,6 +358,7 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 			"name": p.Name, "expected_sign_date": p.ExpectedSignDate, "is_key_project": p.IsKeyProject,
 			"win_status": p.WinStatus, "risk_type": p.RiskType,
 			"strategy_plan": p.StrategyPlan, "next_plan": p.NextPlan,
+			"background": p.Background, "driver": p.Driver, "risk_detail": p.RiskDetail, "collaboration": p.Collaboration,
 		}
 		if items != nil {
 			if !p.StageActive || p.Stage == "4-1" || p.Stage == "lost" {
@@ -363,6 +395,7 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 			"name": p.Name, "expected_sign_date": p.ExpectedSignDate, "is_key_project": p.IsKeyProject,
 			"win_status": p.WinStatus, "risk_type": p.RiskType,
 			"strategy_plan": p.StrategyPlan, "next_plan": p.NextPlan,
+			"background": p.Background, "driver": p.Driver, "risk_detail": p.RiskDetail, "collaboration": p.Collaboration,
 		}
 		return writeTrack(tx, u, id, "更新策略", map[string]any{"before": before, "after": after})
 	})
@@ -461,10 +494,9 @@ func normalizeStageParam(v string) string {
 }
 
 func filtered(db *gorm.DB, q url.Values, now time.Time, limits stageLimits, includePaused bool) (*gorm.DB, error) {
-	db = db.Where("stage IN ?", stages)
-	// 仅项目看板可显式读取暂停记录，漏斗与预警仍只统计活跃项目。
+	// 看板可读取暂停和丢单归档，漏斗与预警仍只统计活跃项目。
 	if !includePaused {
-		db = db.Where("stage_active")
+		db = db.Where("stage IN ? AND stage_active", stages)
 	}
 	for key, column := range map[string]string{
 		"deptId": "dept_id", "ownerId": "owner_id", "customerId": "customer_id",
