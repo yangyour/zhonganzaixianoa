@@ -420,7 +420,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
   const renderCell = (
     col: ModuleSchema['columns'][number],
     value: unknown,
-    options?: { inTable?: boolean; isFirstCol?: boolean }
+    options?: { inTable?: boolean; isFirstCol?: boolean; isLastCol?: boolean }
   ) => {
     if (value === null || value === undefined || value === '') {
       return <span className="text-slate-300">-</span>;
@@ -459,6 +459,11 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           return (
             <CodeChip
               value={text}
+              className={
+                options?.inTable && visibleCols.length >= 7
+                  ? 'max-w-[132px] [&>span]:truncate'
+                  : undefined
+              }
               onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
             />
           );
@@ -467,11 +472,16 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           return <AvatarChip name={text} showName />;
         }
         if (options?.inTable) {
+          const widthClass =
+            visibleCols.length >= 7
+              ? options.isLastCol
+                ? 'max-w-[168px]'
+                : 'max-w-[132px]'
+              : 'max-w-[204px]';
           return (
             <span
-              className={`block truncate ${options.isFirstCol ? '' : 'text-slate-700'} ${
-                visibleCols.length >= 7 ? 'max-w-[184px]' : 'max-w-[204px]'
-              }`}
+              className={`block truncate ${options.isFirstCol ? '' : 'text-slate-700'} ${widthClass}`}
+              title={text}
             >
               {text}
             </span>
@@ -1012,7 +1022,11 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                             }`}
                             title={isPlainTextCol && rawText ? rawText : undefined}
                           >
-                            {renderCell(col, rawVal, { inTable: true, isFirstCol: colIdx === 0 })}
+                            {renderCell(col, rawVal, {
+                              inTable: true,
+                              isFirstCol: colIdx === 0,
+                              isLastCol: isLastVisibleCol,
+                            })}
                           </td>
                         );
                       })}

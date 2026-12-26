@@ -536,15 +536,26 @@ const CustomerArchiveContent: React.FC = () => {
     const hrSalesPeers = hrEmployees.filter(
       (e) => e.status !== '已离职' && e.track === '销售序列' && e.name !== effectiveFrom
     );
+    const PUBLIC_SALES_VENDOR_CERTS: Record<string, string[]> = {
+      向望俊: ['华为'],
+      陈志远: ['长亭'],
+      方明: ['华为'],
+      王海洋: ['IP-guard'],
+    };
     const candidateEmployees =
       hrSalesPeers.length > 0
         ? hrEmployees
         : activeSalesEmployees
             .filter((e) => e.name !== effectiveFrom)
             .map((emp) => {
-              const seedMatch = INITIAL_HR_EMPLOYEES.find((s) => s.name === emp.name);
-              if (seedMatch) return seedMatch;
               const baseTemplate = INITIAL_HR_EMPLOYEES[0];
+              const certTemplate = baseTemplate.certificates[0];
+              const projectBrands = projects
+                .filter((p) => p.salesOwner === emp.name && p.brand)
+                .map((p) => p.brand);
+              const vendorList = Array.from(
+                new Set([...(PUBLIC_SALES_VENDOR_CERTS[emp.name] || []), ...projectBrands])
+              );
               return {
                 ...baseTemplate,
                 id: emp.id,
@@ -554,7 +565,14 @@ const CustomerArchiveContent: React.FC = () => {
                 dept: emp.dept,
                 title: emp.role,
                 track: '销售序列' as const,
-                certificates: [],
+                currentPerfScore: vendorList.length > 0 ? 92 : 68,
+                competencyScores: { d1: 80, d2: 80, d3: vendorList.length > 0 ? 90 : 70, d4: 80, d5: 80 },
+                certificates: vendorList.map((vendor, i) => ({
+                  ...certTemplate,
+                  id: `pub-cert-${emp.id}-${i}`,
+                  name: `${vendor} 认证`,
+                  vendor,
+                })),
                 contributions: [],
                 salaryHonorLogs: [],
               };
@@ -577,6 +595,12 @@ const CustomerArchiveContent: React.FC = () => {
     hrEmployees,
     activeSalesEmployees,
   ]);
+
+  useEffect(() => {
+    if (handoverOpen && handoverRecs.length > 0) {
+      setHandoverToOwner(handoverRecs[0].name);
+    }
+  }, [handoverOpen]);
 
   const handoverFromOptions = useMemo(() => {
     const names = canApproveOrHandoverAll
