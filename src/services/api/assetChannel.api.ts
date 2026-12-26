@@ -3,7 +3,7 @@ import { ORG_EMPLOYEES } from '@/mock/businessData';
 import { INITIAL_CHANNELS } from '@/mock/channelData';
 import { INITIAL_CUSTOMER_ASSETS } from '@/mock/enhancedSeedData';
 import { MODULE_SCHEMAS } from '@/mock/schemas';
-import { API_MODE, request } from '@/services/http';
+import { API_MODE, downloadBlob, request } from '@/services/http';
 import type { ChannelPartnerRecord, CustomerAssetItem } from '@/types/oa';
 import { getTodayStr } from '@/utils/date';
 
@@ -525,7 +525,7 @@ function mapApiWarrantyStatus(raw: unknown): AssetWarrantyStatus | undefined {
 export function normalizeRemoteAssetItem(
   raw: unknown,
   fallbackCustomerName?: string
-): CustomerAssetItem {
+): CustomerAssetItem & { remark?: string } {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const serviceStart = toDateOnly(r.serviceStart) || '';
   const serviceEnd = toDateOnly(r.serviceEnd ?? r.expireDate) || '';
@@ -541,6 +541,7 @@ export function normalizeRemoteAssetItem(
     id: String(r.id ?? `ast-${Math.random().toString(36).slice(2, 8)}`),
     customerName: String(r.customerName ?? fallbackCustomerName ?? '未命名客户').trim() || '未命名客户',
     brand: canonicalBrandName(String(r.vendorBrand ?? r.brand ?? '其他')),
+    remark: typeof r.remark === 'string' ? r.remark.trim() : undefined,
     productName: productNameRaw || modelRaw || '网络安全设备',
     spec: specRaw || modelRaw || productNameRaw || '-',
     snCode: snRaw || gwRaw || '-',
@@ -1081,29 +1082,16 @@ export async function lookupAssetBySn(
     return { query: trimmed, exactMatch: null, matches: [], source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    // 精确 SN 查无记录时，尝试用 grouped-by-customer 模糊搜索真实库（支持前缀/型号/合同号）
-    try {
-      const grouped = await listCustomerGroupedAssets({ keyword: trimmed }, fallbackAssets, signal);
-      if (grouped.source === 'remote') {
-        const lower = trimmed.toLowerCase();
-        const exact =
-          grouped.items.find(
-            (a) =>
-              a.snCode.toLowerCase() === lower ||
-              (a.gatewayId && a.gatewayId.toLowerCase() === lower)
-          ) || (grouped.items.length === 1 ? grouped.items[0] : null);
-        return {
-          query: trimmed,
-          exactMatch: exact,
-          matches: grouped.items,
-          source: 'remote',
-        };
-      }
-    } catch {
-      // 忽略二次探测错误，降级本地
+    if (getErrReason(err).includes('(404)')) {
+      return { query: trimmed, exactMatch: null, matches: [], source: 'remote' };
     }
-    return { ...runLocal(), source: 'fallback', fallbackReason: getErrReason(err) };
+    return { query: trimmed, exactMatch: null, matches: [], source: 'fallback', fallbackReason: getErrReason(err) };
   }
+}
+
+export function exportAssets(keyword: string, brand: string, status: '全部' | AssetWarrantyStatus) {
+  const qs = buildQueryString({ keyword: keyword.trim(), brand, warrantyStatus: mapWarrantyStatusToApi(status) });
+  return downloadBlob(`/assets/export${qs}`, '客户资产维保台账.csv');
 }
 
 /**
@@ -1132,38 +1120,37 @@ export async function upsertCustomerAsset(
     qty: Math.max(1, Math.round(Number(payload.qty) || 1)),
     serviceStart,
     serviceEnd,
-    contractCode: payload.contractCode?.trim() || 'XSHT-NEW',
+    contractCode: payload.contractCode?.trim() || (API_MODE === 'remote' ? '' : 'XSHT-NEW'),
     contractName: payload.contractName?.trim() || undefined,
     status: computed.status,
   };
 
   if (API_MODE === 'remote') {
-    try {
-      const endpoint = isUpdate
-        ? ASSET_CHANNEL_ENDPOINTS.assetById(existingId)
-        : ASSET_CHANNEL_ENDPOINTS.assets;
-      const bodyPayload: Record<string, unknown> = {
-        ...(isUpdate ? { id: existingId } : {}),
-        ...(payload.customerId?.trim() ? { customerId: payload.customerId.trim() } : {}),
-        customerName: normalizedRecord.customerName,
-        contractNo: normalizedRecord.contractCode,
-        vendorBrand: normalizedRecord.brand,
-        productModel: normalizedRecord.spec || normalizedRecord.productName,
-        snCode: normalizedRecord.snCode,
-        gatewayId: normalizedRecord.gatewayId,
-        quantity: normalizedRecord.qty,
-        serviceStart: normalizedRecord.serviceStart,
-        serviceEnd: normalizedRecord.serviceEnd,
-        remark: payload.remark?.trim() || '',
-      };
-      const res = await request<unknown>(endpoint, {
-        method: isUpdate ? 'PUT' : 'POST',
-        body: JSON.stringify(bodyPayload),
-      });
-      if (res.data) return normalizeRemoteAssetItem(res.data, normalizedRecord.customerName);
-    } catch {
-      // 后端尚未就绪时降级写入本地状态
-    }
+    const endpoint = isUpdate
+      ? ASSET_CHANNEL_ENDPOINTS.assetById(existingId)
+      : ASSET_CHANNEL_ENDPOINTS.assets;
+    const bodyPayload: Record<string, unknown> = {
+      ...(isUpdate ? { id: existingId } : {}),
+      ...(payload.customerId?.trim() ? { customerId: payload.customerId.trim() } : {}),
+      customerName: normalizedRecord.customerName,
+      contractNo: normalizedRecord.contractCode,
+      productName: normalizedRecord.productName,
+      contractName: normalizedRecord.contractName,
+      vendorBrand: normalizedRecord.brand,
+      productModel: normalizedRecord.spec || normalizedRecord.productName,
+      snCode: normalizedRecord.snCode,
+      gatewayId: normalizedRecord.gatewayId,
+      quantity: normalizedRecord.qty,
+      serviceStart: normalizedRecord.serviceStart,
+      serviceEnd: normalizedRecord.serviceEnd,
+      remark: payload.remark?.trim() || '',
+    };
+    const res = await request<unknown>(endpoint, {
+      method: isUpdate ? 'PUT' : 'POST',
+      body: JSON.stringify(bodyPayload),
+    });
+    if (!(res.data as { id?: string })?.id) throw new Error('未收到资产编号，请刷新后核对');
+    return normalizeRemoteAssetItem(res.data, normalizedRecord.customerName);
   }
 
   const idx = mockAssets.findIndex((a) => a.id === normalizedRecord.id);
