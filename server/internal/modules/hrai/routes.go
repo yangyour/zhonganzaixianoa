@@ -63,6 +63,7 @@ func RegisterRoutesWithWebhook(r, public *gin.RouterGroup, deps *shared.Deps) {
 		group.DELETE(path+"/:id", h)
 	}
 	core.GET("/bootstrap", m.hrBootstrap)
+	m.registerOriginals(core)
 	core.POST("/employees/:id/certificates", hr, m.employeeCertificate)
 	core.PUT("/employees/:id/certificates/:certId/renew", hr, m.renewCertificate)
 	core.POST("/employees/:id/lifecycle", hr, m.lifecycle)

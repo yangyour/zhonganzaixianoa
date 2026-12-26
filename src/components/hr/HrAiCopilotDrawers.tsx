@@ -34,6 +34,7 @@ import { AmountCell, CodeChip } from '@/components/ui/TableKit';
 import { TRACK_DIMENSION_LABELS, calcPortraitMatchScore } from '@/mock/hrSeedData';
 import { isRemoteApiMode } from '@/services/api/auth.api';
 import { hrApi } from '@/services/api/hr.api';
+import { HrOriginalFiles, useHrOriginals } from '@/components/hr/HrOriginalFiles';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import type {
@@ -622,6 +623,7 @@ export const CandidateInterviewDrawer: React.FC<{
 }> = ({ candidate, onClose, onOnboard }) => {
   const { employees, portraitMolds: drafts, recruitmentMolds, updateCandidateInterview } = useHRStore();
   const portraitMolds = recruitmentMolds || drafts;
+  const originals = useHrOriginals('candidates', candidate?.id);
 
   const [scoresDraft, setScoresDraft] = useState<CompetencyFiveScores>(
     candidate?.candScores || { d1: 85, d2: 85, d3: 85, d4: 85, d5: 85 }
@@ -780,6 +782,17 @@ export const CandidateInterviewDrawer: React.FC<{
       }
     >
       <div className="space-y-4">
+        {originals.path && (
+          <div key={candidate.id} className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-[#EDF2F7] pb-3">
+            <HrOriginalFiles originals={originals} editable={candidate.stage !== '已入职'} />
+            {[...new Set(candidate.vendorCerts)].map((vendor) => (
+              <div key={vendor} className="flex min-w-0 items-center gap-2">
+                <VendorLogo brand={vendor} size="xs" variant="pill" />
+                <HrOriginalFiles originals={originals} editable={candidate.stage !== '已入职'} vendor={vendor} />
+              </div>
+            ))}
+          </div>
+        )}
         {/* 第一部分：双雷达对比 + 亮点短板与谈薪参考 */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <DrawerSection

@@ -139,6 +139,7 @@ func enrichRecords(db *gorm.DB, path string, rows []gin.H) error {
 			r["joinDate"] = r["hireDate"]
 			r["leaveDate"] = r["offboardDate"]
 		case "candidates":
+			delete(r, "resumeKey")
 			status, _ := r["status"].(string)
 			stage, _ := r["interviewStage"].(string)
 			r["stage"] = candidateStage(status, stage)
@@ -148,6 +149,7 @@ func enrichRecords(db *gorm.DB, path string, rows []gin.H) error {
 			r["applyTitle"] = r["title"]
 			r["code"] = "ZP-" + id
 		case "certificates":
+			delete(r, "fileKey")
 			r["vendor"] = r["vendorBrand"]
 		case "leaves":
 			emp, _ := r["employeeId"].(string)
@@ -311,7 +313,7 @@ func (m module) createEmployee(c *gin.Context, body map[string]any) {
 
 func (m module) employeeCertificate(c *gin.Context) {
 	var in struct{ Name, Category, Vendor, VendorBrand, Level, CertNo, IssueDate, ExpireDate, FileKey string }
-	if c.ShouldBindJSON(&in) != nil || strings.TrimSpace(in.Name) == "" {
+	if c.ShouldBindJSON(&in) != nil || strings.TrimSpace(in.Name) == "" || in.FileKey != "" {
 		result(c, nil, errInvalid)
 		return
 	}
@@ -327,9 +329,9 @@ func (m module) employeeCertificate(c *gin.Context) {
 	}
 	id := uuid.NewString()
 	db := m.db(c)
-	err := changed(db.Exec(`INSERT INTO hr_employee_certificates(id,employee_id,name,category,vendor_brand,level,cert_no,issue_date,expire_date,file_key)
-        SELECT ?,id,?,?,?,?,?,nullif(?,'')::date,nullif(?,'')::date,? FROM hr_employee_archives WHERE id=? AND status='active'`,
-		id, in.Name, in.Category, in.VendorBrand, in.Level, in.CertNo, in.IssueDate, in.ExpireDate, in.FileKey, c.Param("id")))
+	err := changed(db.Exec(`INSERT INTO hr_employee_certificates(id,employee_id,name,category,vendor_brand,level,cert_no,issue_date,expire_date)
+        SELECT ?,id,?,?,?,?,?,nullif(?,'')::date,nullif(?,'')::date FROM hr_employee_archives WHERE id=? AND status='active'`,
+		id, in.Name, in.Category, in.VendorBrand, in.Level, in.CertNo, in.IssueDate, in.ExpireDate, c.Param("id")))
 	if err != nil {
 		result(c, nil, err)
 		return

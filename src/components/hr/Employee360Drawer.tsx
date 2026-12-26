@@ -42,6 +42,7 @@ import {
 import { ActionPill, AvatarChip, SegmentedTabs } from '@/components/ui/StripeKit';
 import { AmountCell, CodeChip } from '@/components/ui/TableKit';
 import { TRACK_DIMENSION_LABELS } from '@/mock/hrSeedData';
+import { HrOriginalFiles, useHrOriginals } from '@/components/hr/HrOriginalFiles';
 import { useHRStore } from '@/store/HRStoreContext';
 import { isRemoteApiMode } from '@/services/api/auth.api';
 import { useOAStore } from '@/store/OAStoreContext';
@@ -99,6 +100,8 @@ export const Employee360Drawer: React.FC = () => {
     offboardEmployeeWithHandover,
   } = useHRStore();
 
+  const originals = useHrOriginals('employees', emp?.id);
+  const canUpload = canViewAllSalaries && emp?.status !== '已离职';
   const [tab, setTab] = useState<'profile' | 'certs' | 'growth' | 'competency'>('profile');
   const [certFilter, setCertFilter] = useState<'全部' | '原厂认证' | '行业资质' | '学历学位'>('全部');
   const [certModalOpen, setCertModalOpen] = useState(false);
@@ -545,6 +548,7 @@ export const Employee360Drawer: React.FC = () => {
                       <span className="font-semibold text-slate-800">简历核心履历：</span>
                       {emp.resumeSummary}
                     </div>
+                    <HrOriginalFiles key={emp.id} originals={originals} editable={canUpload} />
                     {emp.leaveReason && (
                       <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-rose-200/80 bg-rose-50/70 px-4 py-2.5 text-xs text-[#BE123C]">
                         <AlertCircle className="h-4 w-4 shrink-0" />
@@ -616,10 +620,12 @@ export const Employee360Drawer: React.FC = () => {
                           </button>
                         ))}
                       </div>
-                      <ActionPill onClick={() => setCertModalOpen(true)}>
-                        <Plus className="h-3.5 w-3.5" />
-                        新增证书留底
-                      </ActionPill>
+                      {canUpload && (
+                        <ActionPill onClick={() => setCertModalOpen(true)}>
+                          <Plus className="h-3.5 w-3.5" />
+                          新增证书留底
+                        </ActionPill>
+                      )}
                     </div>
                   }
                 >
@@ -672,7 +678,7 @@ export const Employee360Drawer: React.FC = () => {
                                 value={c.certNo}
                                 onCopied={(v) => pushToast(`已复制证书编号 ${v}`, 'info')}
                               />
-                              {soon ? (
+                              {soon && canUpload ? (
                                 <div className="inline-flex items-center gap-1.5">
                                   <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200/80 tabular-nums">
                                     <AlertCircle className="h-3 w-3" />
@@ -699,6 +705,7 @@ export const Employee360Drawer: React.FC = () => {
                                 </span>
                               )}
                             </div>
+                            <HrOriginalFiles originals={originals} editable={canUpload} certificateId={c.id} />
                           </div>
                         </div>
                       );

@@ -67,6 +67,12 @@ func (m module) onboard(c *gin.Context) {
 		if e := storeVendorCerts(tx, id, parseStringSlice(vendors)); e != nil {
 			return e
 		}
+		// 同一候选人只录用一次。沿用原件，不复制或移动对象。
+		if e := tx.Exec(`UPDATE hr_original_files f SET employee_id=?,
+            certificate_id=(SELECT id FROM hr_employee_certificates WHERE employee_id=? AND vendor_brand=f.vendor AND f.vendor<>'')
+            WHERE candidate_id=?`, id, id, c.Param("id")).Error; e != nil {
+			return e
+		}
 		return changed(tx.Exec("UPDATE hr_candidates SET status='onboarded',employee_id=? WHERE id=?", id, c.Param("id")))
 	})
 	if err != nil {

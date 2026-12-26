@@ -120,6 +120,7 @@ export interface HrEmployeeArchive {
 
 export interface HrCandidateRecord {
   id: string;
+  employeeId?: string;
   code: string;
   name: string;
   applyTitle: string;

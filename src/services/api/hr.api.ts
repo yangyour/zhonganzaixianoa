@@ -1091,6 +1091,7 @@ function adaptCandidatesFromRaw(rawCandidates: RawRec[]): HrCandidateRecord[] {
       applyTitle: strVal(raw.applyTitle || raw.title, seed?.applyTitle || '高级解决方案顾问'),
       track,
       dept: resolveDeptName(raw, seed?.dept),
+      employeeId: strVal(raw.employeeId) || undefined,
       stage: normCandidateStage(raw.stage ?? raw.status, seed?.stage || '简历初筛'),
       education: normEducation(raw.education, seed?.education || '本科'),
       school: strVal(raw.school, seed?.school || '—'),
@@ -1512,7 +1513,7 @@ export async function createEmployee(
 
 export async function addEmployeeCertificateApi(
   empId: string,
-  cert: Omit<EmployeeCertificate, 'id'> & { fileKey?: string },
+  cert: Omit<EmployeeCertificate, 'id'>,
   localCert: EmployeeCertificate
 ): Promise<HrApiResult<EmployeeCertificate>> {
   if (!isRemoteApiMode()) {

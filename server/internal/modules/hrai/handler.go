@@ -24,8 +24,8 @@ type resourceSpec struct {
 
 var resources = []resourceSpec{
 	{"employees", "hr_employee_archives", "name dept_id track title hire_date education school major work_years previous_company resume_summary", false, false},
-	{"candidates", "hr_candidates", "name dept_id track title status resume_key resume_summary phone education school major work_years last_company expected_salary_k vendor_certs cert_summary interviewer cand_scores interview_note", false, true},
-	{"certificates", "hr_employee_certificates", "employee_id vendor_brand name expire_date file_key category level cert_no issue_date", false, false},
+	{"candidates", "hr_candidates", "name dept_id track title status resume_summary phone education school major work_years last_company expected_salary_k vendor_certs cert_summary interviewer cand_scores interview_note", false, true},
+	{"certificates", "hr_employee_certificates", "employee_id vendor_brand name expire_date category level cert_no issue_date", false, false},
 	{"attendance", "hr_attendance_monthly", "employee_id month days", false, false},
 	{"leaves", "hr_leave_requests", "employee_id start_date end_date reason status type days approver", false, false},
 	{"payroll", "hr_payroll_slips", "employee_id month base_salary net_pay perf_bonus contribution_bonus social_deduction", false, false},
@@ -239,6 +239,10 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 		}
 		if body == nil {
 			response.BadRequest(c, "请填写记录")
+			return
+		}
+		if s.path == "candidates" && body["resumeKey"] != nil || s.path == "certificates" && body["fileKey"] != nil {
+			response.BadRequest(c, "请从档案上传原件")
 			return
 		}
 		if s.path == "candidates" && id != "" && body["status"] != nil && body["status"] != "rejected" {
