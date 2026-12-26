@@ -345,21 +345,21 @@ func summarizeCustomerOp(rows []customerOpRawRow) customerOpSummary {
 	var totalOutputWan, renewAmtWan, repeatAmtWan float64
 
 	for _, r := range rows {
-		signedWan := roundOneDecimal(r.OutputY1Wan)
+		signedWan := roundWan(r.OutputY1Wan)
 		if r.ContractWan > 0 {
-			signedWan = roundOneDecimal(r.ContractWan)
+			signedWan = roundWan(r.ContractWan)
 		}
 		if signedWan < 0 {
 			signedWan = 0
 		}
-		renewWan := roundOneDecimal(r.RenewWan)
+		renewWan := roundWan(r.RenewWan)
 		if renewWan < 0 {
 			renewWan = 0
 		}
 		if renewWan > signedWan {
 			renewWan = signedWan
 		}
-		nonRenewWan := roundOneDecimal(signedWan - renewWan)
+		nonRenewWan := roundWan(signedWan - renewWan)
 		tier := normalizeCustomerTier(r.Tier)
 		ind := strings.TrimSpace(r.Industry)
 		if ind == "" {
@@ -370,23 +370,23 @@ func summarizeCustomerOp(rows []customerOpRawRow) customerOpSummary {
 		}
 		if r.IsRepeat {
 			repeatCustomers++
-			repeatAmtWan = roundOneDecimal(repeatAmtWan + nonRenewWan)
+			repeatAmtWan = roundWan(repeatAmtWan + nonRenewWan)
 		}
 		if signedWan > 0 {
 			signedCustomers++
 		}
-		renewAmtWan = roundOneDecimal(renewAmtWan + renewWan)
-		totalOutputWan = roundOneDecimal(totalOutputWan + signedWan)
+		renewAmtWan = roundWan(renewAmtWan + renewWan)
+		totalOutputWan = roundWan(totalOutputWan + signedWan)
 		list = append(list, ranked{
 			raw:       r,
 			tier:      tier,
 			industry:  ind,
 			signedWan: signedWan,
 			renewWan:  renewWan,
-			targetWan: roundOneDecimal(r.AnnualTargetWan),
+			targetWan: roundWan(r.AnnualTargetWan),
 		})
 	}
-	newAmtWan := roundOneDecimal(totalOutputWan - repeatAmtWan - renewAmtWan)
+	newAmtWan := roundWan(totalOutputWan - repeatAmtWan - renewAmtWan)
 	if newAmtWan < 0 {
 		newAmtWan = 0
 	}
@@ -426,13 +426,13 @@ func summarizeCustomerOp(rows []customerOpRawRow) customerOpSummary {
 	indMap := map[string]*customerOpIndustryStat{}
 	for _, it := range list {
 		tierCount[it.tier]++
-		tierSum[it.tier] = roundOneDecimal(tierSum[it.tier] + it.signedWan)
+		tierSum[it.tier] = roundWan(tierSum[it.tier] + it.signedWan)
 		st := indMap[it.industry]
 		if st == nil {
 			st = &customerOpIndustryStat{Name: it.industry}
 			indMap[it.industry] = st
 		}
-		st.Wan = roundOneDecimal(st.Wan + it.signedWan)
+		st.Wan = roundWan(st.Wan + it.signedWan)
 		st.Count++
 	}
 
@@ -440,10 +440,10 @@ func summarizeCustomerOp(rows []customerOpRawRow) customerOpSummary {
 	totalCustomers := len(list)
 	for _, tier := range tierOrder {
 		cnt := tierCount[tier]
-		sumWan := roundOneDecimal(tierSum[tier])
+		sumWan := roundWan(tierSum[tier])
 		avgWan := 0.0
 		if cnt > 0 {
-			avgWan = roundOneDecimal(sumWan / float64(cnt))
+			avgWan = roundWan(sumWan / float64(cnt))
 		}
 		sharePct := 0.0
 		if totalCustomers > 0 {
@@ -498,6 +498,21 @@ func contractFilter(kind string) string {
 	}
 	return ""
 }
+
+// 按产品行归属在途金额，没有产品行时只计一次项目预计额。
+func pipelineDetails(b report) string {
+	brand, amount, join := `nullif(p.vendor_brands_json->>0,'')`, "p.expected_amount", ""
+	if b.Available["sal_project_products"] {
+		brand = `nullif(i.vendor_brand,''),` + brand
+		amount = "coalesce(i.subtotal,p.expected_amount)"
+		join = " LEFT JOIN sal_project_products i ON i.project_id=p.id"
+	}
+	return `SELECT p.id,p.owner_id,p.customer_id,coalesce(` + brand + `,'未分配') brand,` + amount + ` amount
+ FROM sal_projects p` + join + ` CROSS JOIN cfg
+ WHERE p.stage_active AND p.stage NOT IN ('4-1','lost') AND p.owner_id IN (SELECT id FROM people)
+ AND p.expected_sign_date>=first_day AND p.expected_sign_date<last_day`
+}
+
 func (m module) queryCustomerOp(c *gin.Context, b report) (*customerOpSummary, error) {
 	if !b.Available["crm_customers"] {
 		return nil, nil
@@ -506,30 +521,30 @@ func (m module) queryCustomerOp(c *gin.Context, b report) (*customerOpSummary, e
 	if b.Contracts {
 		contracts = `SELECT customer_id,
    sum(total_amount)/10000 contract_wan,
-   coalesce(sum(total_amount) FILTER (WHERE contract_no LIKE 'XSHT-XF-%' OR title LIKE '%续%'),0)/10000 renew_wan
+   coalesce(sum(total_amount) FILTER (WHERE true` + contractFilter("续费") + `),0)/10000 renew_wan
    FROM com_sales_contracts,cfg
-   WHERE ` + signed + contractFilter(c.Query("contractType")) + ` AND owner_id IN (SELECT id FROM people) AND (filter_brand='' OR brand=ANY(string_to_array(filter_brand,','))) AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi
+   WHERE ` + signed + contractFilter(c.Query("contractType")) + ` AND owner_id IN (SELECT id FROM people) AND (filter_brand='' OR coalesce(nullif(brand,''),'未分配')=ANY(string_to_array(filter_brand,','))) AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi
    GROUP BY customer_id`
 	}
 	projects := `SELECT ''::text customer_id,0::int project_count WHERE false`
 	if b.Projects {
-		projects = `SELECT customer_id,count(*)::int project_count FROM sal_projects
-   WHERE stage_active AND stage NOT IN ('4-1','lost') AND owner_id IN (SELECT id FROM people) GROUP BY customer_id`
+		projects = `SELECT customer_id,count(DISTINCT id)::int project_count FROM (` + pipelineDetails(b) + `) p,cfg
+   WHERE filter_brand='' OR brand=ANY(string_to_array(filter_brand,',')) GROUP BY customer_id`
 	}
-	sql := `WITH people AS (?),cfg AS (SELECT ?::timestamptz lo,?::timestamptz hi,?::text filter_brand),
+	sql := `WITH people AS (?),cfg AS (SELECT ?::timestamptz lo,?::timestamptz hi,?::text filter_brand,?::date first_day,?::date last_day),
  s AS (` + contracts + `), p AS (` + projects + `)
  SELECT c.id,c.name,coalesce(c.industry,'') industry,coalesce(c.tier,'常规客户') tier,
  coalesce(nullif(c.owner_name,''),u.name) owner_name,coalesce(c.follow_status,'') follow_status,
  coalesce(c.annual_target,0)/10000 annual_target_wan,
  coalesce(s.contract_wan,0) contract_wan,coalesce(s.renew_wan,0) renew_wan,
- coalesce(c.output_y1,0)/10000 output_y1_wan,
  (coalesce(c.output_y2,0)>0 OR coalesce(c.output_y3,0)>0) is_repeat,
  coalesce(p.project_count,0) project_count
  FROM crm_customers c JOIN people u ON u.id=c.owner_id
  LEFT JOIN s ON s.customer_id=c.id LEFT JOIN p ON p.customer_id=c.id
+ WHERE (SELECT filter_brand FROM cfg)='' OR s.customer_id IS NOT NULL OR p.customer_id IS NOT NULL
  ORDER BY c.id`
 	var rows []customerOpRawRow
-	if err := m.db(c).Raw(sql, b.People, b.Start, b.End, b.Brand).Scan(&rows).Error; err != nil {
+	if err := m.db(c).Raw(sql, b.People, b.Start, b.End, b.Brand, b.Start.Format(time.DateOnly), b.End.Format(time.DateOnly)).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	summary := summarizeCustomerOp(rows)
@@ -569,7 +584,7 @@ func (m module) matrix(c *gin.Context) {
 	}
 	sort.Strings(brands)
 	b.Brand = strings.Join(brands, ",")
-	cacheName := "matrix:" + mode + ":" + contractType
+	cacheName := fmt.Sprintf("matrix:%s:%s:%t", mode, contractType, b.Projects)
 	key, hit := m.cached(c, b, cacheName)
 	if hit {
 		return
@@ -952,31 +967,37 @@ func (m module) realtime(c *gin.Context) {
 // Use the report's authorized owner set and time bounds for the split. One union
 // keeps contract revenue independent of the number of projects for a customer.
 func (m module) brandDetails(c *gin.Context, b report, kind string, out gin.H) error {
-	contracts := `SELECT ''::text brand,''::text customer_id,0 fresh,0 renewal,0 pipeline WHERE false`
+	contracts := `SELECT ''::text owner_id,''::text brand,''::text customer_id,0 fresh,0 renewal,0 pipeline WHERE false`
 	if b.Contracts {
-		contracts = `SELECT coalesce(nullif(brand,''),'未分配'),customer_id,
+		contracts = `SELECT owner_id,coalesce(nullif(brand,''),'未分配'),customer_id,
           CASE WHEN true` + contractFilter("新购") + ` THEN total_amount ELSE 0 END,
           CASE WHEN true` + contractFilter("续费") + ` THEN total_amount ELSE 0 END,0
           FROM com_sales_contracts,cfg WHERE ` + signed + contractFilter(kind) + `
           AND owner_id IN (SELECT id FROM people) AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi`
 	}
-	projects := `SELECT ''::text brand,''::text customer_id,0 fresh,0 renewal,0 pipeline WHERE false`
-	if b.Projects && b.Available["sal_project_products"] {
-		projects = `SELECT coalesce(nullif(i.vendor_brand,''),p.vendor_brands_json->>0,'未分配'),p.customer_id,0,0,
-          coalesce(i.subtotal,p.expected_amount)
-          FROM sal_projects p LEFT JOIN sal_project_products i ON i.project_id=p.id CROSS JOIN cfg
-          WHERE stage_active AND stage NOT IN ('4-1','lost') AND p.owner_id IN (SELECT id FROM people)
-          AND expected_sign_date>=first_day AND expected_sign_date<last_day`
+	projects := `SELECT ''::text owner_id,''::text brand,''::text customer_id,0 fresh,0 renewal,0 pipeline WHERE false`
+	if b.Projects {
+		projects = `SELECT owner_id,brand,customer_id,0,0,amount FROM (` + pipelineDetails(b) + `) p`
+	}
+	// 在去重和合计之前按品牌、负责人及年度战略标记裁剪，不能仅过滤返回的品牌列表。
+	filter := ` WHERE (?='' OR d.brand=ANY(string_to_array(?,',')))`
+	if c.Query("mode") == "strategicTarget" {
+		if b.Targets {
+			filter += ` AND EXISTS(SELECT 1 FROM tgt_sales_targets t JOIN tgt_sales_product_lines l ON l.target_id=t.id
+			WHERE t.year=extract(year FROM (SELECT first_day FROM cfg)) AND t.owner_id=d.owner_id AND l.brand=d.brand AND l.is_strategic)`
+		} else {
+			filter += " AND false"
+		}
 	}
 	customers := "0"
 	if b.Available["crm_customers"] {
 		customers = "(SELECT count(*) FROM crm_customers WHERE owner_id IN (SELECT id FROM people))"
 	}
 	q := `WITH people AS (?),cfg AS (SELECT ?::timestamptz lo,?::timestamptz hi,?::date first_day,?::date last_day),
-      details(brand,customer_id,fresh,renewal,pipeline) AS (` + contracts + " UNION ALL " + projects + `)
+      details(owner_id,brand,customer_id,fresh,renewal,pipeline) AS (` + contracts + " UNION ALL " + projects + `)
       SELECT brand,grouping(brand)=1 AS overall, count(distinct nullif(customer_id,'')) AS client_count,
         sum(fresh)/10000 AS new_wan,sum(renewal)/10000 AS renew_wan,sum(pipeline)/10000 AS pipeline_wan,
-        ` + customers + ` AS customer_base FROM details GROUP BY GROUPING SETS ((brand),())`
+        ` + customers + ` AS customer_base FROM details d` + filter + ` GROUP BY GROUPING SETS ((brand),())`
 	var rows []struct {
 		Brand        string  `json:"-"`
 		Overall      bool    `json:"-"`
@@ -986,7 +1007,7 @@ func (m module) brandDetails(c *gin.Context, b report, kind string, out gin.H) e
 		RenewWan     float64 `json:"renewWan"`
 		PipelineWan  float64 `json:"pipelineWan"`
 	}
-	if err := m.db(c).Raw(q, b.People, b.Start, b.End, b.Start.Format(time.DateOnly), b.End.Format(time.DateOnly)).Scan(&rows).Error; err != nil {
+	if err := m.db(c).Raw(q, b.People, b.Start, b.End, b.Start.Format(time.DateOnly), b.End.Format(time.DateOnly), b.Brand, b.Brand).Scan(&rows).Error; err != nil {
 		return err
 	}
 	stats := gin.H{}
@@ -997,6 +1018,18 @@ func (m module) brandDetails(c *gin.Context, b report, kind string, out gin.H) e
 			stats[row.Brand] = row
 		}
 	}
-	out["brandStats"] = stats
+	// 仅有在途项目的品牌也应出现在经营明细中。
+	brands := out["brands"].([]string)
+	known := map[string]bool{}
+	for _, brand := range brands {
+		known[brand] = true
+	}
+	for brand := range stats {
+		if !known[brand] {
+			brands = append(brands, brand)
+		}
+	}
+	sort.Strings(brands)
+	out["brands"], out["brandStats"] = brands, stats
 	return nil
 }

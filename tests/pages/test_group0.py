@@ -2,7 +2,7 @@
 from playwright.sync_api import expect
 import os
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 import re
 
 RATIO = "/application/target/application-list/lx_target_ratio"
@@ -136,14 +136,15 @@ def test_ka_cancel_zero_and_reload(page, login):
     page.get_by_role("button",name="取消",exact=True).click()
     page.get_by_role("button",name="调目标").first.click()
     expect(annual).to_have_value(original)
-    annual.fill("123")
+    annual.fill("123.000001")
     q4.fill("0")
     with page.expect_response(lambda r:r.request.method=='PUT' and '/targets/ka-clients/' in r.url) as changed:
         page.get_by_role("button",name="保存",exact=True).click()
     assert changed.value.ok
+    assert changed.value.request.post_data_json['annualTarget']==1230000.01
     assert changed.value.request.post_data_json['quarterTargetWan']==0
     annual,q4=open_edit()
-    expect(annual).to_have_value("123")
+    expect(annual).to_have_value("123.000001")
     expect(q4).to_have_value("0")
     capture(page,"M14-ka-zero")
     annual.fill("")
@@ -196,7 +197,7 @@ def test_bi_new_sales_match_server(page,login):
         page.get_by_role("button",name='新购',exact=True).click()
     assert resp.value.ok
     amount=resp.value.json()['data']['total']['total']['signedWan']
-    amount_text=f"{amount:,.1f}".removesuffix(".0")
+    amount_text=f"{amount:,.6f}".rstrip("0").rstrip(".")
     expect(page.get_by_text("实际签约完成",exact=True).locator("../..")).to_contain_text('¥'+amount_text,timeout=3500)
     page.get_by_role("button",name='全年',exact=True).click()
     page.get_by_label("筛选原厂",exact=True).click()
@@ -204,7 +205,40 @@ def test_bi_new_sales_match_server(page,login):
         page.locator(".ant-select-item-option-content").filter(has_text="深信服").first.click()
     assert filtered.value.json()["data"]["brands"] == ["深信服"]
     expect(page.get_by_text("深信服小计",exact=True)).to_be_visible()
+    def two_brands(response):
+        query = parse_qs(urlsplit(response.url).query)
+        return api("/analytics/bi-matrix")(response) and query.get("brand") == ["深信服,华为"]
+    with page.expect_response(two_brands) as selected:
+        page.locator(".ant-select-item-option-content").filter(has_text="华为").first.click()
+    data = selected.value.json()["data"]
+    assert set(data["brands"]) == {"深信服", "华为"}
+    page.keyboard.press("Escape")
+    expect(page.get_by_text("深信服、华为小计", exact=True)).to_be_visible()
+    subtotal = f"{data['total']['total']['signedWan']:,.6f}".rstrip("0").rstrip(".")
+    expect(page.get_by_text("实际签约完成", exact=True).locator("../..")).to_contain_text("¥" + subtotal)
     capture(page,"M14-bi")
+
+def test_sales_month_switch(page, login):
+    login(page)
+    route = api("/targets/sales-sandbox")
+    with page.expect_response(route):
+        page.goto("/application/target/application-list/lx_sales_target")
+    with page.expect_response(lambda r: route(r) and "period=MONTH" in r.url):
+        page.get_by_role("button", name="月度", exact=True).click()
+    picker = page.get_by_label("目标月份", exact=True)
+    expect(picker.locator("option")).to_have_count(12)
+    month = "1" if picker.input_value() != "1" else "12"
+    with page.expect_response(lambda r: route(r) and parse_qs(urlsplit(r.url).query).get("month") == [month]) as changed:
+        picker.select_option(month)
+    payload = changed.value.json()["data"]
+    assert payload["period"] == "MONTH"
+    target = f"{payload['summary']['totalTargetWan']:,.6f}".rstrip("0").rstrip(".")
+    label = page.get_by_text(f"{payload['year']} 年 {month} 月目标", exact=True)
+    expect(label.locator("../..")).to_contain_text("¥" + target)
+    with page.expect_response(lambda r: route(r) and "period=YEAR" in r.url) as annual:
+        page.get_by_role("button", name="全年", exact=True).click()
+    assert "month" not in parse_qs(urlsplit(annual.value.url).query)
+    expect(picker).to_have_count(0)
 
 def test_sales_target_failed_save_keeps_editor(page,login):
     login(page)
