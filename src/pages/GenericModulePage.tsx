@@ -24,6 +24,8 @@ import { TargetRatioPage } from '@/pages/analytics/TargetRatioPage';
 import { KpiManagePage } from '@/pages/analytics/KpiManagePage';
 import { SalesTargetBoardPage } from '@/pages/analytics/SalesTargetBoardPage';
 import { KaClientTargetPage } from '@/pages/analytics/KaClientTargetPage';
+import { SalesContractBoardPage } from '@/pages/commerce/SalesContractBoardPage';
+import { PurchaseContractBoardPage } from '@/pages/commerce/PurchaseContractBoardPage';
 import { CustomerAssetLedgerPage } from '@/pages/crm/CustomerAssetLedgerPage';
 import { ExternalConfigPage } from '@/pages/admin/ExternalConfigPage';
 
@@ -671,6 +673,23 @@ const RemoteGenericLedgerPage: React.FC<RemoteGenericLedgerPageProps> = ({ code,
   );
 };
 
+function FinanceContracts({ code }: { code: string }) {
+  const { hasPermission, isFeatureEnabled } = useOAStore();
+  const sales = isFeatureEnabled('commerce.salesContract');
+  const purchase = isFeatureEnabled('commerce.purchase') && hasPermission('field:unmaskAmount');
+  const invoice = code === 'lx_invoice_list';
+  const [inputInvoice, setInputInvoice] = useState(!sales);
+  const usePurchase = code === 'lx_pay_orders' || (invoice && inputInvoice);
+  if (usePurchase ? !purchase : !sales) {
+    return <div role="alert" className="p-6 text-sm text-slate-600">当前账号无法查看该台账</div>;
+  }
+  const props = {
+    financeTab: invoice ? 'invoice' as const : 'payment' as const,
+    onSwitchInvoice: invoice && sales && purchase ? () => setInputInvoice(current => !current) : undefined,
+  };
+  return usePurchase ? <PurchaseContractBoardPage {...props} /> : <SalesContractBoardPage {...props} />;
+}
+
 export const GenericModulePage: React.FC = () => {
   const { code = '' } = useParams();
   const navigate = useNavigate();
@@ -723,6 +742,10 @@ export const GenericModulePage: React.FC = () => {
         </div>
       </div>
     );
+  }
+
+  if (API_MODE === 'remote' && ['lx_receipt_check_list', 'lx_pay_orders', 'lx_invoice_list'].includes(code)) {
+    return <FinanceContracts key={`${user?.id}:${code}`} code={code} />;
   }
 
   // 专属增强业务页分派
