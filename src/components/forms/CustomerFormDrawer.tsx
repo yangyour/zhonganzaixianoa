@@ -92,7 +92,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   const [name, setName] = useState('');
   const [shortName, setShortName] = useState('');
   const [creditCode, setCreditCode] = useState('');
-  const [qixinMeta, setQixinMeta] = useState<QixinBusinessInfo | null>(null);
+  const [qixinMeta, setQixinMeta] = useState<Partial<QixinBusinessInfo> | null>(null);
   const [qixinLoading, setQixinLoading] = useState(false);
 
   const [isListed, setIsListed] = useState<'是' | '否'>('是');
@@ -252,27 +252,46 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     ]);
   };
 
+  const lookup = useRef<AbortController | null>(null);
+  const clearLookup = () => {
+    lookup.current?.abort();
+    setQixinLoading(false);
+    setQixinMeta(null);
+  };
+  useEffect(() => {
+    if (!open) {
+      clearLookup();
+      resetForm();
+    }
+    return () => lookup.current?.abort();
+  }, [open]);
+
   const lookupQixin = async () => {
     const query = name.trim() || normalizedCredit;
     if (!query) {
       pushToast('请先输入客户名称或统一社会信用代码', 'warning');
       return;
     }
+    clearLookup();
+    const controller = new AbortController();
+    lookup.current = controller;
     setQixinLoading(true);
     try {
       const res = await customerApi.queryQixinBusinessInfo(query, {
         existingCustomers: collisionPool,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       const info = res.data;
       setQixinMeta(info);
       setName(info.name);
-      setShortName(info.shortName);
-      setCreditCode(info.creditCode);
-      setAddress(info.address);
-      setScale(info.scale);
-      setIsListed(info.isListed);
-      setIndustry1(info.industry1);
-      setIndustry2(info.industry2);
+      if (info.shortName) setShortName(info.shortName);
+      if (info.creditCode) setCreditCode(info.creditCode);
+      if (info.address) setAddress(info.address);
+      if (info.scale) setScale(info.scale);
+      if (info.isListed === '是' || info.isListed === '否') setIsListed(info.isListed);
+      if (info.industry1) setIndustry1(info.industry1);
+      if (info.industry2) setIndustry2(info.industry2);
 
       const hit = findCustomerCollision(
         { name: info.name, creditCode: info.creditCode },
@@ -283,8 +302,12 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
       } else {
         pushToast('已补全工商登记信息', 'success');
       }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        pushToast(error instanceof Error ? error.message : '工商查询失败，请稍后重试', 'warning');
+      }
     } finally {
-      setQixinLoading(false);
+      if (!controller.signal.aborted) setQixinLoading(false);
     }
   };
 
@@ -380,7 +403,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
         projectCount: 0,
         source,
         scale,
-        address: address || '深圳市南山区科技园',
+        address: address.trim(),
         activeStatus: '高活跃',
         totalAmount: 0,
         contacts: contacts
@@ -396,14 +419,24 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
         creditCode: normalizedCredit || undefined,
       });
 
-      if (normalizedCredit) {
-        registerCustomerCreditCode(baseCustomer.name, normalizedCredit);
+      if (isRemoteApiMode()) {
+        if (res.source !== 'remote') {
+          pushToast(res.fallbackReason || '客户保存失败', 'warning');
+          return;
+        }
+        const saved = await Promise.all((baseCustomer.contacts || []).map(({ id, ...contact }) =>
+          customerApi.upsertContactNode(res.data.id, contact)
+        ));
+        const failed = saved.filter((item) => item.source !== 'remote').length;
+        if (failed) {
+          pushToast(`客户已创建，${failed} 位联系人未保存，请在客户档案补录`, 'warning');
+        } else {
+          pushToast(`已创建客户「${res.data.name}」`, 'success');
+        }
+      } else {
+        if (normalizedCredit) registerCustomerCreditCode(baseCustomer.name, normalizedCredit);
+        addCustomer({ ...baseCustomer, code: res.data.code });
       }
-
-      addCustomer({
-        ...baseCustomer,
-        code: res.data.code,
-      });
       onCreated?.(res.data);
       resetForm();
       onClose();
@@ -446,7 +479,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
           </button>
           <button
             type="button"
-            disabled={submitting || Boolean(collision)}
+            disabled={submitting || qixinLoading || Boolean(collision)}
             onClick={handleSave}
             className="oa-btn-brand text-xs disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -464,6 +497,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                 <Input
                   value={name}
                   onChange={(e) => {
+                    clearLookup();
                     setName(e.target.value);
                     setInlineClaimOpen(false);
                   }}
@@ -525,6 +559,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               <Input
                 value={creditCode}
                 onChange={(e) => {
+                  clearLookup();
                   setCreditCode(normalizeCreditCode(e.target.value));
                   setInlineClaimOpen(false);
                 }}
@@ -551,12 +586,10 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                   <CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
                   工商核验通过
                 </span>
-                <span>法定代表人：{qixinMeta.legalRepresentative}</span>
-                <span className="tabular-nums">注册资本：{qixinMeta.registeredCapital}</span>
-                <span className="tabular-nums">成立：{qixinMeta.establishedDate}</span>
-                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-medium text-[#0F8A5F]">
-                  {qixinMeta.regStatus}
-                </span>
+                {qixinMeta.legalRepresentative && <span>法定代表人：{qixinMeta.legalRepresentative}</span>}
+                {qixinMeta.registeredCapital && <span className="tabular-nums">注册资本：{qixinMeta.registeredCapital}</span>}
+                {qixinMeta.establishedDate && <span className="tabular-nums">成立：{qixinMeta.establishedDate}</span>}
+                {qixinMeta.regStatus && <span className="text-[#0F8A5F]">{qixinMeta.regStatus}</span>}
               </div>
             )}
 
@@ -732,13 +765,15 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                 className="w-full"
                 showSearch
                 optionFilterProp="label"
-                value={salesOwner}
+                disabled={isRemoteApiMode()}
+                value={isRemoteApiMode() ? meName : salesOwner}
                 onChange={(v) => setSalesOwner(v)}
                 options={buildOwnerOptions('销售', salesOwner)}
                 optionRender={renderEmployeeOption}
               />
             </div>
 
+            {!isRemoteApiMode() && <>
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">售前负责人</label>
               <Select
@@ -778,6 +813,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               />
             </div>
 
+            </>}
             <div className="sm:col-span-2 lg:col-span-3">
               <label className="mb-1.5 block text-xs font-medium text-slate-600">办公地址</label>
               <Input
@@ -948,7 +984,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
           </div>
         </DrawerSection>
 
-        <DrawerSection title="架构与拓扑附件" icon={<UploadCloud className="h-3.5 w-3.5" />} tone="cyan">
+        {!isRemoteApiMode() && <DrawerSection title="架构与拓扑附件" icon={<UploadCloud className="h-3.5 w-3.5" />} tone="cyan">
           <input
             ref={fileInputRef}
             type="file"
@@ -989,7 +1025,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               ))}
             </div>
           )}
-        </DrawerSection>
+        </DrawerSection>}
       </div>
     </Drawer>
   );

@@ -1,3 +1,4 @@
+import { isRemoteApiMode } from '@/services/api/auth.api';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Input, InputNumber, Popconfirm, Select } from 'antd';
@@ -191,6 +192,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
         contacts: remote.contacts ?? base?.contacts ?? [],
       };
     }
+    if (isRemoteApiMode()) return null;
     return initialCustomer ?? storeCustomer;
   }, [remote360, customerId, initialCustomer, storeCustomer]);
 
@@ -217,7 +219,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   const targetEnabled = isFeatureEnabled('target.management');
   const expenseEnabled = isFeatureEnabled('synergy.expense');
   const ironTriangleEnabled = isFeatureEnabled('sales.ironTriangle');
-  const erpEnabled = isFeatureEnabled('integration.erpFinance');
+  const erpEnabled = !isRemoteApiMode() && isFeatureEnabled('integration.erpFinance');
 
   // 切换客户时拉取远端真实 360 档案（GET /api/v1/customers/:id/360）并重置局部态
   useEffect(() => {
@@ -244,8 +246,12 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
         signal: controller.signal,
       })
       .then((res) => {
-        if (res.source === 'remote' && res.data?.customer) {
+        if (controller.signal.aborted) return;
+        if (res.source === 'remote' && res.data?.customer?.id === customerId) {
           setRemote360(res.data);
+        } else if (isRemoteApiMode()) {
+          pushToast('无法查看该客户档案', 'warning');
+          onClose();
         }
       })
       .catch(() => {});
@@ -607,6 +613,12 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     contactStatusFilter === '全部' ? true : (ct.status || '在职') === contactStatusFilter
   );
 
+  const saved = (result: { source: string; fallbackReason?: string }) => {
+    if (result.source !== 'fallback') return true;
+    pushToast(result.fallbackReason || '保存失败', 'warning');
+    return false;
+  };
+
   // 联系人决策树节点 CRUD（双模 API + OAStore 实时同步）
   const handleAddDecisionNode = async (payload: Omit<DecisionContactNode, 'id'>) => {
     const roleVal = (payload.decisionRole || payload.authority || '选型决策') as NonNullable<
@@ -633,6 +645,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     };
 
     const res = await customerApi.upsertContactNode(customer.id, nextPayload);
+    if (!saved(res)) return;
     const savedContact = res.data;
     setRemote360((prev) =>
       prev?.customer
@@ -681,7 +694,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
       parentId: patch.parentId !== undefined ? patch.parentId || undefined : existing.parentId,
     };
 
-    await customerApi.upsertContactNode(customer.id, updatedItem);
+    if (!saved(await customerApi.upsertContactNode(customer.id, updatedItem))) return;
     const nextContacts = allContacts.map((c) => (c.id === id ? updatedItem : c));
     setRemote360((prev) =>
       prev?.customer ? { ...prev, customer: { ...prev.customer, contacts: nextContacts } } : prev
@@ -697,12 +710,12 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     // 先将直接下级上移挂接至父节点，确保远端删除校验与树结构均不断链
     const directChildren = allContacts.filter((c) => c.parentId === id);
     for (const child of directChildren) {
-      await customerApi.upsertContactNode(customer.id, {
+      if (!saved(await customerApi.upsertContactNode(customer.id, {
         ...child,
         parentId: target.parentId || null,
-      });
+      }))) return;
     }
-    await customerApi.deleteContactNode(customer.id, id);
+    if (!saved(await customerApi.deleteContactNode(customer.id, id))) return;
 
     const nextContacts = allContacts
       .filter((c) => c.id !== id)
@@ -2405,7 +2418,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  await customerApi.updateCustomer(customer.id, { isIronTriangle: false });
+                  if (!saved(await customerApi.updateCustomer(customer.id, { isIronTriangle: false }))) return;
                   setRemote360((prev) =>
                     prev?.customer
                       ? { ...prev, customer: { ...prev.customer, isIronTriangle: false } }
@@ -2435,7 +2448,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                   afterSalesOwner: ironAfterSalesDraft.trim() || '何志伟',
                   admissionNote: ironNoteDraft,
                 };
-                await customerApi.promoteToIronTriangle(customer.id, payload);
+                if (!saved(await customerApi.promoteToIronTriangle(customer.id, payload))) return;
                 setRemote360((prev) =>
                   prev?.customer
                     ? {
@@ -2517,7 +2530,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
               onClick={async () => {
                 const val = Number(targetDraft);
                 if (!Number.isFinite(val) || val <= 0) return;
-                await customerApi.updateCustomer(customer.id, { annualTargetWan: val });
+                if (!saved(await customerApi.updateCustomer(customer.id, { annualTargetWan: val }))) return;
                 setRemote360((prev) =>
                   prev?.customer
                     ? { ...prev, customer: { ...prev.customer, annualTargetWan: val } }
