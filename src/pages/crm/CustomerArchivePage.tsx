@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Input, Select, Switch, Tooltip } from 'antd';
 import {
@@ -42,8 +42,10 @@ import {
 } from '@/components/ui/StripeKit';
 import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
 import { isRemoteApiMode } from '@/services/api/auth.api';
+import { getAuthToken, request } from '@/services/http';
 import {
   CLAIM_REQUESTS_UPDATED_EVENT,
+  CUSTOMER_API_ENDPOINTS,
   customerApi,
   directoryItemToCustomerRecord,
   getCustomerCreditCode,
@@ -66,7 +68,18 @@ const HANDOVER_REASON_OPTIONS: { value: CustomerTransferRecord['reasonType']; la
   { value: '主管统筹调整', label: '主管统筹调整' },
 ];
 
+type ArchiveClaim = Omit<CustomerClaimRequest, 'status'> & {
+  status: CustomerClaimRequest['status'] | '已失效';
+  canReview?: boolean;
+};
+
 export const CustomerArchivePage: React.FC = () => {
+  const { user } = useOAStore();
+  // 切换账号时一并清除申请、审批意见和未提交的交接选择。
+  return <CustomerArchiveContent key={isRemoteApiMode() ? user?.id : 'demo'} />;
+};
+
+const CustomerArchiveContent: React.FC = () => {
   const navigate = useNavigate();
   const {
     user,
@@ -134,25 +147,60 @@ export const CustomerArchivePage: React.FC = () => {
   const [recordsTab, setRecordsTab] = useState<'claims' | 'transfers'>('claims');
   const [reviewComments, setReviewComments] = useState<Record<string, string>>({});
   const [reviewingClaimId, setReviewingClaimId] = useState<string | null>(null);
-  const [remoteClaimRequests, setRemoteClaimRequests] = useState<CustomerClaimRequest[]>(() =>
-    customerApi.listStoredRemoteClaimRequests()
-  );
+  const remote = isRemoteApiMode();
+  const [remoteClaimRequests, setRemoteClaimRequests] = useState<ArchiveClaim[]>([]);
+  const session = useRef<AbortController | null>(null);
 
-  // 监听跨组件（如新建客户撞单划转）新增/更新的真实后端划转申请（含真实 UUID）
+  useLayoutEffect(() => {
+    if (!remote || !user?.id) return;
+    const controller = new AbortController();
+    session.current = controller;
+    const token = getAuthToken();
+    const checkSession = () => {
+      if (getAuthToken() === token) return;
+      controller.abort();
+      setRemoteClaimRequests([]);
+      setReviewComments({});
+      setRecordsDrawerOpen(false);
+    };
+    window.addEventListener('storage', checkSession);
+    return () => {
+      controller.abort();
+      window.removeEventListener('storage', checkSession);
+    };
+  }, [remote, user?.id]);
+
   useEffect(() => {
+    const account = session.current;
+    if (!remote || !user?.id || !account || account.signal.aborted) return;
+    let current: AbortController | undefined;
     const syncClaims = () => {
-      setRemoteClaimRequests(customerApi.listStoredRemoteClaimRequests());
+      if (account.signal.aborted) return;
+      current?.abort();
+      current = new AbortController();
+      const { signal } = current;
+      void request<ArchiveClaim[]>(CUSTOMER_API_ENDPOINTS.claimRequests, { signal })
+        .then(({ data }) => {
+          if (signal.aborted || account.signal.aborted) return;
+          setRemoteClaimRequests(Array.isArray(data) ? data : []);
+        })
+        .catch(() => {
+          if (signal.aborted || account.signal.aborted) return;
+          setRemoteClaimRequests([]);
+          pushToast('加载划转申请失败', 'warning');
+        });
     };
     syncClaims();
     window.addEventListener(CLAIM_REQUESTS_UPDATED_EVENT, syncClaims);
-    window.addEventListener('storage', syncClaims);
     return () => {
+      current?.abort();
       window.removeEventListener(CLAIM_REQUESTS_UPDATED_EVENT, syncClaims);
-      window.removeEventListener('storage', syncClaims);
     };
-  }, [reloadSeq]);
+  }, [remote, user?.id, reloadSeq, recordsDrawerOpen, pushToast]);
 
-  const effectiveClaimRequests = isRemoteApiMode() ? remoteClaimRequests : customerClaimRequests;
+  const effectiveClaimRequests: ArchiveClaim[] = remote ? remoteClaimRequests : customerClaimRequests;
+  const canReviewClaim = (claim: ArchiveClaim) =>
+    claim.status === '待审批' && (remote ? claim.canReview === true : canApproveOrHandoverAll);
 
   // 非管理员切换账号时同步锁定原负责人为本人
   useEffect(() => {
@@ -557,44 +605,32 @@ export const CustomerArchivePage: React.FC = () => {
       pushToast('请填写客户关系或跟进计划', 'warning');
       return;
     }
-    const ownerEmp = empMap.get(claimTarget.salesOwner);
-    const approverName =
-      ownerEmp?.manager && ownerEmp.manager !== '-' ? ownerEmp.manager : '陈志远';
+    const signal = session.current?.signal;
+    if (remote && (!signal || signal.aborted)) return;
     setClaimSubmitting(true);
     try {
-      const res = await customerApi.submitClaimOrTransferRequest({
+      const payload = {
         customerId: claimTarget.id,
-        customerName: claimTarget.name,
-        currentOwner: claimTarget.salesOwner,
-        applicant: meName,
-        applicantDept: user?.department,
-        approver: approverName,
         reasonType: claimReasonType,
         relationDesc: claimDesc.trim(),
-      });
-      if (isRemoteApiMode()) {
-        if (res.source !== 'remote') {
-          pushToast(res.fallbackReason || '提交归属划转申请失败', 'warning');
-          return;
-        }
-        setRemoteClaimRequests(customerApi.listStoredRemoteClaimRequests());
-        pushToast(
-          `已提交「${claimTarget.shortName || claimTarget.name}」归属划转申请`,
-          'success'
-        );
-        setClaimTarget(null);
-        setClaimDesc('');
-        setReloadSeq((n) => n + 1);
-        return;
+      };
+      if (remote) {
+        const { data } = await request<{ id: string }>(CUSTOMER_API_ENDPOINTS.claimRequests, {
+          method: 'POST',
+          signal,
+          body: JSON.stringify({ ...payload, requestType: 'transfer' }),
+        });
+        if (signal?.aborted) return;
+        if (!data?.id) throw new Error('缺少申请编号');
+        pushToast(`已提交「${claimTarget.shortName || claimTarget.name}」归属划转申请`, 'success');
+      } else {
+        requestCustomerClaim(payload);
       }
-      requestCustomerClaim({
-        customerId: claimTarget.id,
-        reasonType: claimReasonType,
-        relationDesc: claimDesc.trim(),
-      });
       setClaimTarget(null);
       setClaimDesc('');
       setReloadSeq((n) => n + 1);
+    } catch {
+      if (!signal?.aborted) pushToast('划转申请提交失败，请检查是否已提交', 'warning');
     } finally {
       setClaimSubmitting(false);
     }
@@ -615,64 +651,77 @@ export const CustomerArchivePage: React.FC = () => {
       return;
     }
     const targetIds = handoverTargetCustomers.map((c) => c.id);
+    const signal = session.current?.signal;
+    if (remote && (!signal || signal.aborted)) return;
     setHandoverSubmitting(true);
     try {
-      await customerApi.transferCustomers({
+      const payload = {
         customerIds: targetIds,
         fromOwner: effectiveFrom,
         toOwner: handoverToOwner,
         reasonType: handoverReason,
         syncActiveProjects: handoverSyncProjects,
         remark: handoverRemark.trim(),
-      });
-      handoverCustomers({
-        customerIds: targetIds,
-        fromOwner: effectiveFrom,
-        toOwner: handoverToOwner,
-        reasonType: handoverReason,
-        syncActiveProjects: handoverSyncProjects,
-        remark: handoverRemark,
-      });
+      };
+      if (remote) {
+        const result = await customerApi.transferCustomers(payload);
+        if (signal?.aborted) return;
+        if (result.source !== 'remote' || result.data.transferredCount !== targetIds.length) {
+          pushToast(result.fallbackReason || '交接未完成，请刷新后核对', 'warning');
+          return;
+        }
+        pushToast(`已交接 ${result.data.transferredCount} 家客户至「${result.data.toOwner}」`, 'success');
+      } else {
+        handoverCustomers(payload);
+      }
       setSelectedIds([]);
       setHandoverOpen(false);
       setReloadSeq((n) => n + 1);
+    } catch {
+      if (!signal?.aborted) pushToast('交接失败，请刷新后核对', 'warning');
     } finally {
       setHandoverSubmitting(false);
     }
   };
 
-  const handleReviewClaim = async (req: CustomerClaimRequest, decision: '已同意' | '已驳回') => {
-    if (reviewingClaimId) return;
+  const handleReviewClaim = async (req: ArchiveClaim, decision: '已同意' | '已驳回') => {
+    const signal = session.current?.signal;
+    if (reviewingClaimId || !canReviewClaim(req) || (remote && (!signal || signal.aborted))) return;
     const comment = reviewComments[req.id] || '';
     setReviewingClaimId(req.id);
     try {
-      const res = await customerApi.reviewClaimRequest(req.id, decision, comment);
-      if (isRemoteApiMode()) {
-        if (res.source !== 'remote') {
-          pushToast(res.fallbackReason || '审批提交失败，请核对权限与申请状态', 'warning');
-          return;
-        }
-        setRemoteClaimRequests(customerApi.listStoredRemoteClaimRequests());
+      if (remote) {
+        const { data } = await request<{ id: string; status: string }>(
+          CUSTOMER_API_ENDPOINTS.reviewClaimRequest(req.id),
+          {
+            method: 'POST',
+            signal,
+            body: JSON.stringify({
+              action: decision === '已同意' ? 'approve' : 'reject',
+              comment: comment.trim(),
+            }),
+          }
+        );
+        if (signal?.aborted) return;
+        if (data?.id !== req.id || data.status !== decision) throw new Error('审批结果不一致');
         pushToast(
           decision === '已同意'
             ? `已同意「${req.customerName}」划转至 ${req.applicant}`
             : `已驳回「${req.customerName}」归属划转申请`,
           decision === '已同意' ? 'success' : 'info'
         );
-        setReviewComments((prev) => {
-          const next = { ...prev };
-          delete next[req.id];
-          return next;
-        });
-        setReloadSeq((n) => n + 1);
-        return;
+      } else {
+        handleCustomerClaim(req.id, decision);
       }
-      handleCustomerClaim(req.id, decision);
       setReviewComments((prev) => {
         const next = { ...prev };
         delete next[req.id];
         return next;
       });
+      setReloadSeq((n) => n + 1);
+    } catch {
+      if (signal?.aborted) return;
+      pushToast('审批失败，请核对权限与申请状态', 'warning');
       setReloadSeq((n) => n + 1);
     } finally {
       setReviewingClaimId(null);
@@ -680,7 +729,7 @@ export const CustomerArchivePage: React.FC = () => {
   };
 
   const pendingClaimMap = useMemo(() => {
-    const map = new Map<string, CustomerClaimRequest>();
+    const map = new Map<string, ArchiveClaim>();
     effectiveClaimRequests
       .filter((r) => r.status === '待审批')
       .forEach((r) => map.set(r.customerId, r));
@@ -1464,6 +1513,8 @@ export const CustomerArchivePage: React.FC = () => {
                               ? '已完成'
                               : req.status === '已驳回'
                               ? '驳回'
+                              : req.status === '已失效'
+                              ? '已失效'
                               : '审批中'
                           }
                         />
@@ -1481,7 +1532,7 @@ export const CustomerArchivePage: React.FC = () => {
                       <div className="rounded-lg bg-[#F8FAFC] px-3 py-2 text-slate-600">
                         {req.relationDesc}
                       </div>
-                      {req.status === '待审批' && canApproveOrHandoverAll && (
+                      {canReviewClaim(req) && (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <Input
                             size="small"
