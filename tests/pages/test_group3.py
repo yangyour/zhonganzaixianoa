@@ -358,6 +358,51 @@ def test_m08_analysis_and_retry(page, login, base_url):
     expect(page.get_by_text("已上传「isolated.txt」")).to_have_count(0)
 
 
+def test_m08_project_records(page, login, base_url):
+    pid = new_project(page, login, base_url)["projectId"]
+    path = f"/sales/projects/{pid}"
+    page.goto(base_url + BOARD + "?open=" + pid)
+    tag = uuid4().hex[:6]
+    fields = [("请输入项目背景", "background"), ("请输入项目风险", "riskDetail"),
+              ("请输入策略", "strategyPlan"), ("请输入下一步计划", "nextPlan")]
+    page.route("**/api/v1" + path, lambda route: route.abort("failed"), times=1)
+    background = page.get_by_placeholder(fields[0][0], exact=True)
+    background.fill(tag)
+    background.press("Tab")
+    with page.expect_response(api(path, "PATCH")) as retried:
+        button(page, "重新保存项目信息").click()
+    assert data(retried.value)["background"] == tag
+    for placeholder, key in fields[1:]:
+        field = page.get_by_placeholder(placeholder, exact=True)
+        field.fill(key + tag)
+        with page.expect_response(api(path, "PATCH")) as saved:
+            field.press("Tab")
+        assert data(saved.value)[key] == key + tag
+    button(page, "新增跟踪记录").click()
+    page.get_by_placeholder("记录本次客户沟通结论与关键反馈...").fill("跟踪" + tag)
+    with page.expect_response(api(path + "/follow-logs", "POST")) as follow:
+        button(page, "保存跟踪记录").click()
+    assert data(follow.value)["syncDailyReport"] is True
+    with page.expect_response(api(path + "/daily-reports")) as reports:
+        page.reload()
+    assert any(row["plan"] == "nextPlan" + tag for row in data(reports.value))
+    expect(background).to_have_value(tag)
+    for placeholder, key in fields[1:]:
+        expect(page.get_by_placeholder(placeholder, exact=True)).to_have_value(key + tag)
+    expect(page.get_by_text("跟踪" + tag, exact=True)).to_be_visible()
+    page.get_by_text("作为丢单结束", exact=True).click()
+    page.get_by_placeholder("请输入赢单关键经验或丢单复盘说明...").fill(tag)
+    page.route("**/api/v1" + path + "/closing-summary", lambda route: route.abort("failed"), times=1)
+    button(page, "保存结项总结").click()
+    expect(page.get_by_text("结项信息未保存，请核对后重试")).to_be_visible()
+    with page.expect_response(api(path + "/closing-summary", "POST")) as closed:
+        button(page, "保存结项总结").click()
+    assert data(closed.value)["resultType"] == "lost"
+    page.reload()
+    expect(page.get_by_placeholder("请输入赢单关键经验或丢单复盘说明...")).to_have_value(tag)
+    expect(button(page, "已归档").last).to_be_disabled()
+
+
 def test_m08_pause_and_resume(page, login, base_url):
     project = new_project(page, login, base_url)
     project_id = project["projectId"]
@@ -455,6 +500,10 @@ def test_m09_project_quote(page, login, base_url):
     expect(page.get_by_label("报价标题")).not_to_have_value("已取消的报价")
     title = "项目报价" + uuid4().hex[:8]
     page.get_by_label("报价标题").fill(title)
+    cost = page.get_by_label("采购成本", exact=True).first
+    expect(cost).to_have_value("")
+    expect(page.get_by_text("请填写每项采购成本").first).to_be_visible()
+    cost.fill("70000")
     page.get_by_label("业务类型").select_option(label="过单")
     page.get_by_label("服务类型").select_option(label="无服务")
     page.get_by_label("对客收款账期").fill("月结60天")

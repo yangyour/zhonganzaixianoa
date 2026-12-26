@@ -39,6 +39,9 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	projects.PUT("/methodology/config", s.putConfig)
 	p := projects.Group("/projects/:id")
 	p.GET("/analysis", requireAction("sales.projects", "view"), s.withProject(s.analysis))
+	p.GET("/attachments", requireAction("sales.projects", "view"), s.withProject(s.attachments))
+	p.GET("/attachments/:file", requireAction("sales.projects", "view"), s.downloadAttachment)
+	p.GET("/daily-reports", feature("synergy.dailyReport"), requireAction("sales.projects", "view"), s.withProject(s.reports))
 	p.Use(requireAction("sales.projects", "update"))
 	p.POST("/checkpoints", s.withProject(s.checkpoint))
 	p.PUT("/checkpoints", s.withProject(s.checkpoint))
@@ -48,6 +51,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	p.POST("/stage-switch", s.withProject(s.stageSwitch))
 	p.POST("/sync-daily-report", feature("synergy.dailyReport"), s.withProject(s.syncReport))
 	p.POST("/sync-quotation", feature("sales.priceApproval"), s.withProject(s.syncQuotation))
+	p.POST("/follow-logs", s.withProject(s.follow))
 	p.POST("/attachments", s.uploadAttachment)
 	p.POST("/closing-summary", s.withProject(s.closeProject))
 	registerPriceRoutes := func(group *gin.RouterGroup) {

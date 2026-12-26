@@ -236,12 +236,14 @@ export const SalesProjectBoardPage: React.FC = () => {
           const allList = (res.data.allProjects ?? res.data.filtered ?? []) as NormalizedProjectRecord[];
           setRemoteProjects(allList);
           setRemoteTargetWan(res.data.backendTargetWan);
+        } else if (!signal?.aborted) {
+          pushToast('项目看板读取失败，请刷新重试', 'warning');
         }
       } catch {
-        // AbortError 或网络异常时保持安全兜底
+        if (!signal?.aborted) pushToast('项目看板读取失败，请刷新重试', 'warning');
       }
     },
-    [baseEmpDeptMap]
+    [baseEmpDeptMap, pushToast]
   );
 
   useEffect(() => {
@@ -300,7 +302,7 @@ export const SalesProjectBoardPage: React.FC = () => {
   );
 
   const brands = useMemo(
-    () => ['全部', ...Array.from(new Set(sourceProjects.map((p) => p.brand).filter(Boolean)))],
+    () => ['全部', ...Array.from(new Set(sourceProjects.flatMap((p) => p.vendorBrands || [p.brand]).filter(Boolean)))],
     [sourceProjects]
   );
   const customerNames = useMemo(
@@ -369,7 +371,7 @@ export const SalesProjectBoardPage: React.FC = () => {
   // 基于真实项目池计算三栏手风琴驾驶舱快照（12 维筛选 + 节奏桶 + 7 阶漏斗 + 停滞升级统计）
   const board = useMemo(
     () =>
-      computeProjectsBoardSnapshot(sourceProjects, visibleSalesTargets, queryParams, {
+      computeProjectsBoardSnapshot(sourceProjects, API_MODE === 'remote' ? [] : visibleSalesTargets, queryParams, {
         methodologyConfig,
         empDeptMap,
         overrideTargetWan: remoteTargetWan,
@@ -553,8 +555,7 @@ export const SalesProjectBoardPage: React.FC = () => {
         strategyPlan: strategyClean,
         nextPlan: nextPlanClean,
         winStatus: winStatusDraft,
-        lastFollowAt: rhythmDates.today,
-        stagnantDays: 0,
+        ...(API_MODE !== 'remote' ? { lastFollowAt: rhythmDates.today, stagnantDays: 0 } : {}),
       };
       const result = await quickUpdateProjectStrategy(project.id, {
         strategyPlan: strategyClean,
@@ -566,7 +567,7 @@ export const SalesProjectBoardPage: React.FC = () => {
         pushToast('策略未保存，请刷新后重试', 'warning');
         return;
       }
-      const inStore = visibleProjects.some((x) => x.id === project.id);
+      const inStore = API_MODE !== 'remote' && visibleProjects.some((x) => x.id === project.id);
       handleRemoteProjectPatch(project.id, patch);
 
       if (inStore) {
@@ -594,7 +595,7 @@ export const SalesProjectBoardPage: React.FC = () => {
       return;
     }
     handleRemoteProjectPatch(project.id, { riskType: nextRisk });
-    if (visibleProjects.some((x) => x.id === project.id)) {
+    if (API_MODE !== 'remote' && visibleProjects.some((x) => x.id === project.id)) {
       updateProject(project.id, { riskType: nextRisk });
     } else {
       pushToast(`风险类型已更新为「${nextRisk}」`, 'success');
@@ -606,14 +607,19 @@ export const SalesProjectBoardPage: React.FC = () => {
     nextStage: ProjectRecord['stage']
   ) => {
     if (nextStage === project.stage) return;
-    const inStore = visibleProjects.some((x) => x.id === project.id);
+    if (API_MODE === 'remote' && nextStage === '丢单/取消') {
+      setActiveProjectId(project.id);
+      pushToast('请填写丢单总结', 'info');
+      return;
+    }
+    const inStore = API_MODE !== 'remote' && visibleProjects.some((x) => x.id === project.id);
     if (inStore && API_MODE !== 'remote') {
       advanceProjectStage(project.id, nextStage);
       return;
     }
 
     const effectivePriceApproved =
-      Boolean(project.priceApproved) || isProjectPriceApproved(project.id);
+      Boolean(project.priceApproved) || (API_MODE !== 'remote' && isProjectPriceApproved(project.id));
     const gate = validateStageAdvanceGate({
       project,
       targetStage: nextStage,
@@ -623,7 +629,7 @@ export const SalesProjectBoardPage: React.FC = () => {
       priceApproved: effectivePriceApproved,
     });
 
-    if (!gate.ok) {
+    if (API_MODE !== 'remote' && !gate.ok) {
       pushToast(gate.message || '请先在项目详情内完成必检要点后再推进阶段', 'warning');
       setActiveProjectId(project.id);
       return;
@@ -647,10 +653,9 @@ export const SalesProjectBoardPage: React.FC = () => {
       stage: nextStage,
       projectStatus:
         nextStage === '合同签约' ? '签约' : nextStage === '丢单/取消' ? '丢单' : '跟单中',
-      winStatus: nextStage === '合同签约' ? '必签' : project.winStatus,
+      winStatus: project.winStatus,
       stageStayDays: 0,
-      stagnantDays: 0,
-      lastFollowAt: rhythmDates.today,
+      ...(API_MODE !== 'remote' ? { lastFollowAt: rhythmDates.today, stagnantDays: 0 } : {}),
     };
     handleRemoteProjectPatch(project.id, patch);
     if (inStore) {
@@ -790,7 +795,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                               return;
                             }
                             handleRemoteProjectPatch(p.id, { winStatus: nextWin });
-                            if (visibleProjects.some((x) => x.id === p.id)) {
+                            if (API_MODE !== 'remote' && visibleProjects.some((x) => x.id === p.id)) {
                               updateProject(p.id, { winStatus: nextWin });
                             } else {
                               pushToast(`已移入${nextWin}池`, 'success');
@@ -1227,7 +1232,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             tone="brand"
             extra={
               <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-bold tabular-nums text-[#1D46B8]">
-                {metrics.achievePct}%
+                {metrics.targetWan > 0 ? `${metrics.achievePct}%` : '未设目标'}
               </span>
             }
           >
@@ -1236,7 +1241,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                 <div className="mb-1 flex items-center justify-between">
                   <span className="text-slate-500">已签约 / 目标</span>
                   <span className="font-bold tabular-nums text-slate-900">
-                    ¥{metrics.signedWan.toFixed(1)}万 / ¥{metrics.targetWan.toLocaleString('zh-CN')}万
+                    ¥{metrics.signedWan.toFixed(1)}万 / {metrics.targetWan > 0 ? `¥${metrics.targetWan.toLocaleString('zh-CN')}万` : '—'}
                   </span>
                 </div>
                 <ProgressBar value={metrics.achievePct} tone="brand" />
@@ -1777,6 +1782,7 @@ export const SalesProjectBoardPage: React.FC = () => {
         }}
       />
       <ProjectLifecycleDrawer
+        key={activeProjectId || 'closed'}
         projectId={activeProjectId}
         projectOverride={activeProjectRecord}
         methodologyOverride={methodologyConfig}

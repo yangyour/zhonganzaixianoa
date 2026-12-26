@@ -227,6 +227,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
 }) => {
   const {
     methodologyConfig,
+    isFeatureEnabled,
     updateProject,
     updateProjectAnalysisEntry,
     syncProjectNextPlanToDailyReport,
@@ -508,7 +509,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
                               <RefreshCw className="h-3 w-3" />
                               同步至跟踪记录
                             </button>
-                            <button
+                            {isFeatureEnabled('synergy.dailyReport') && <button
                               type="button"
                               disabled={isClosed}
                               onClick={() => void handleSyncNextPlan(rec.content || project.nextPlan || '')}
@@ -520,7 +521,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
                                 <CalendarCheck2 className="h-3 w-3" />
                               )}
                               {planSyncedFlash ? '已同步日报' : '同步至日报'}
-                            </button>
+                            </button>}
                           </div>
                         )}
                         <textarea

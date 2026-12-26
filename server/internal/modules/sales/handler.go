@@ -286,8 +286,11 @@ func (s service) board(c *gin.Context) {
 	for _, p := range rows {
 		p.describe(now, limits)
 		group := pools[p.WinStatus]
-		group.add(p.ExpectedAmount)
 		group.Rows = append(group.Rows, p)
+		group.add(p.ExpectedAmount)
+		if p.Stage == "lost" {
+			continue
+		}
 		current.add(p.ExpectedAmount)
 		risk[p.RiskGroup].add(p.ExpectedAmount)
 		if p.Stage == "4-1" && p.StageEnteredAt.In(businessZone).Year() == now.Year() {

@@ -96,6 +96,13 @@ func checkRealAttachment(t *testing.T, cfg *config.Config, deps *shared.Deps, ro
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || key != "sales/attachments/"+out.Data.ID {
 		t.Fatalf("OA upload failed, status %d", w.Code)
 	}
+	for path, status := range map[string]int{"/p/attachments": 200, "/p/attachments/" + out.Data.ID: 200, "/x/attachments/" + out.Data.ID: 404, "/other/attachments/" + out.Data.ID: 404} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/sales/projects"+path, nil).WithContext(ctx))
+		if w.Code != status || status == 200 && (path == "/p/attachments" && !strings.Contains(w.Body.String(), out.Data.ID) || path != "/p/attachments" && w.Body.String() != data) {
+			t.Fatalf("attachment route %s: %d", path, w.Code)
+		}
+	}
 	var count int64
 	if err := deps.DB.Table("sal_project_attachments").Where("id=? AND project_id='p' AND uploaded_by='owner' AND object_key=? AND size_bytes=?", out.Data.ID, key, len(data)).Count(&count).Error; err != nil || count != 1 {
 		t.Fatal("attachment metadata mismatch")
