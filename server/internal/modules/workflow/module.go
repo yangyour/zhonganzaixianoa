@@ -27,6 +27,7 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
 	g.POST("/tasks/batch-approve", m.batch("approve"))
 	g.GET("/delegations", m.delegations)
 	g.POST("/delegations", m.delegate)
+	g.PUT("/delegations/:id", m.delegate)
 	g.DELETE("/delegations/:id", m.revoke)
 	g.DELETE("/delegations", m.revoke)
 }

@@ -110,6 +110,7 @@ type Delegation struct {
 func (Delegation) TableName() string { return "wf_delegations" }
 
 type StartRequest struct {
+	IdempotencyKey string          `json:"idempotencyKey"`
 	TemplateCode   string          `json:"templateCode" binding:"required"`
 	Title          string          `json:"title" binding:"required"`
 	FormData       json.RawMessage `json:"formData"`

@@ -45,6 +45,9 @@ func (m *Module) start(c *gin.Context) {
 		finish(c, nil, errInvalid)
 		return
 	}
+	if key := c.GetHeader("Idempotency-Key"); key != "" {
+		r.IdempotencyKey = key
+	}
 	i, err := m.service.start(c.Request.Context(), shared.CurrentUser(c), r)
 	if err == nil {
 		markNodes(i)
@@ -96,8 +99,17 @@ func (m *Module) batch(defaultAction string) gin.HandlerFunc {
 			return
 		}
 		action := defaultAction
-		if r.Action == "approve" || r.Action == "transfer" || r.Action == "read" {
+		if r.Action != "" && r.Action != defaultAction {
+			if defaultAction != "approve" || r.Action != "transfer" {
+				finish(c, nil, errInvalid)
+				return
+			}
 			action = r.Action
+		}
+		u := shared.CurrentUser(c)
+		if defaultAction == "approve" && !u.IsAdmin && (m.service.deps.Perm == nil || !m.service.deps.Perm.HasAction(c.Request.Context(), u, "workflow", "batchApprove")) {
+			finish(c, nil, errForbidden)
+			return
 		}
 		if r.TargetID == "" {
 			r.TargetID = r.TargetUserID
@@ -208,7 +220,7 @@ func (m *Module) tasks(c *gin.Context) {
 			kind = "CC"
 		}
 		q = q.Where(`t.state='DONE' AND t.task_type=? AND EXISTS (SELECT 1 FROM wf_approval_logs a
-   WHERE a.task_id=t.id AND a.actor_id IN ? AND a.action IN ('approve','reject','transfer','read'))`, kind, aliases)
+   WHERE a.task_id=t.id AND a.actor_id IN ? AND a.action IN ('approve','force_complete','reject','transfer','read'))`, kind, aliases)
 		order = "t.acted_at DESC,t.id"
 	case "query-task":
 		q = visible(q, u)
@@ -231,7 +243,7 @@ func (m *Module) tasks(c *gin.Context) {
 	q = q.Joins("JOIN wf_templates w ON w.code=i.template_code")
 	if k := strings.TrimSpace(c.Query("keyword")); k != "" {
 		k = "%" + k + "%"
-		q = q.Where("(i.title ILIKE ? OR i.instance_no ILIKE ? OR i.template_name ILIKE ? OR i.initiator_name ILIKE ?)", k, k, k, k)
+		q = q.Where("(i.title ILIKE ? OR i.instance_no ILIKE ? OR i.template_name ILIKE ? OR i.initiator_name ILIKE ? OR i.form_data->>'customerName' ILIKE ?)", k, k, k, k, k)
 	}
 	if code := c.DefaultQuery("templateCode", c.DefaultQuery("templateName", c.Query("template"))); code != "" {
 		q = q.Where("(i.template_code=? OR i.template_name=?)", code, code)
@@ -239,8 +251,41 @@ func (m *Module) tasks(c *gin.Context) {
 	if id := strings.TrimSpace(c.DefaultQuery("initiatorId", c.Query("initiator"))); id != "" {
 		q = q.Where("(i.initiator_id IN ? OR i.initiator_name ILIKE ?)", idAliases(id), "%"+id+"%")
 	}
-	if c.Query("overdueOnly") == "true" {
+	filter := c.Query("subFilter")
+	switch mode {
+	case "todo":
+		if filter == "系统转办" {
+			q = q.Where("t.delegated_from<>'' OR EXISTS (SELECT 1 FROM wf_approval_logs l WHERE l.instance_id=i.id AND l.node_index=t.node_index AND l.action='transfer' AND l.target_id=t.assignee_id)")
+		}
+	case "mine", "query-instance":
+		if statuses := map[string][]string{"进行中": {"RUNNING"}, "已完成": {"APPROVED"}, "流程异常": {"REJECTED"}, "已作废": {"CANCELLED", "WITHDRAWN"}, "审批草稿": {"DRAFT"}}[filter]; len(statuses) > 0 {
+			q = q.Where("i.status IN ?", statuses)
+		}
+	case "query-task":
+		switch filter {
+		case "未打开":
+			q = q.Where("t.state='PENDING' AND t.task_type='CC' AND NOT t.is_read")
+		case "处理中":
+			q = q.Where("t.state='PENDING' AND (t.task_type='APPROVE' OR t.is_read)")
+		case "已完成":
+			q = q.Where("t.state='DONE'")
+		case "被取消":
+			q = q.Where("t.state='CANCELLED'")
+		}
+	}
+	if c.Query("overdueOnly") == "true" || (mode == "todo" && filter == "已超时") {
 		q = q.Where("i.status='RUNNING' AND i.sla_deadline<now()")
+	}
+	sortColumns := map[string]string{"amount": "i.amount", "summaryAmount": "i.amount", "dueDate": "i.sla_deadline", "docNo": "i.instance_no", "title": "i.title", "initiator": "i.initiator_name", "templateName": "i.template_name", "receivedAt": "t.created_at", "createdAt": "t.created_at", "handledAt": "t.acted_at"}
+	if mode == "mine" || mode == "query-instance" {
+		sortColumns["createdAt"], sortColumns["receivedAt"], sortColumns["handledAt"] = "i.created_at", "i.created_at", "i.updated_at"
+	}
+	if col := sortColumns[c.Query("sortBy")]; col != "" {
+		dir := " DESC"
+		if c.Query("sortDir") == "asc" {
+			dir = " ASC"
+		}
+		order = col + dir + " NULLS LAST," + order
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
@@ -258,20 +303,27 @@ func (m *Module) tasks(c *gin.Context) {
 	if items == nil {
 		items = []item{}
 	}
-	var counts struct{ Todo, Unread int64 }
-	err := db.Table(inboxJoin).Where("t.state='PENDING'").Where(canHandle, aliases, aliases).
-		Select("count(*) FILTER (WHERE t.task_type='APPROVE') AS todo,count(*) FILTER (WHERE t.task_type='CC') AS unread").Scan(&counts).Error
+	todo, unread, err := InboxCounts(db, u)
 	if err != nil {
 		finish(c, nil, err)
 		return
 	}
-	response.OKPage(c, gin.H{"items": items, "todoCount": counts.Todo, "unreadCount": counts.Unread}, page, size, total)
+	response.OKPage(c, gin.H{"items": items, "todoCount": todo, "unreadCount": unread}, page, size, total)
+}
+
+// InboxCounts applies the same active delegation checks to the portal and workflow inbox.
+func InboxCounts(db *gorm.DB, u *shared.AuthUser) (int64, int64, error) {
+	aliases := userAliases(u)
+	var counts struct{ Todo, Unread int64 }
+	err := db.Table(inboxJoin).Where("t.state='PENDING'").Where(canHandle, aliases, aliases).
+		Select("count(*) FILTER (WHERE t.task_type='APPROVE') AS todo,count(*) FILTER (WHERE t.task_type='CC' AND NOT t.is_read) AS unread").Scan(&counts).Error
+	return counts.Todo, counts.Unread, err
 }
 
 func (m *Module) delegations(c *gin.Context) {
 	u := shared.CurrentUser(c)
 	aliases := userAliases(u)
-	q := m.db(c)
+	q := m.db(c).Where("active")
 	if !u.IsAdmin {
 		q = q.Where("delegator_id IN ? OR delegatee_id IN ?", aliases, aliases)
 	}
@@ -323,7 +375,8 @@ func (m *Module) delegate(c *gin.Context) {
 		finish(c, nil, errInvalid)
 		return
 	}
-	err := createDelegation(m.db(c), &d)
+	d.ID = c.Param("id")
+	err := saveDelegation(m.db(c), &d)
 	finish(c, d, err)
 }
 func (m *Module) revoke(c *gin.Context) {

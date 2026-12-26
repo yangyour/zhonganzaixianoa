@@ -88,20 +88,49 @@ func userAliases(u *shared.AuthUser) []string {
 }
 
 func (s *Service) start(ctx context.Context, u *shared.AuthUser, r StartRequest) (*Instance, error) {
+	return StartInTx(s.deps.DB.WithContext(ctx), s.deps, u, r)
+}
+
+// StartInTx joins the caller's transaction so a business document cannot be
+// committed without its initial task and approval history.
+func StartInTx(db *gorm.DB, deps *shared.Deps, u *shared.AuthUser, r StartRequest) (*Instance, error) {
 	if r.Amount == "" {
 		r.Amount = "0"
 	}
 	if len(r.FormData) == 0 {
 		r.FormData = []byte("{}")
 	}
-	if !amountPattern.MatchString(r.Amount.String()) || strings.TrimSpace(r.Title) == "" || r.FormData[0] != '{' {
+	if len(r.IdempotencyKey) > 256 || !amountPattern.MatchString(r.Amount.String()) || strings.TrimSpace(r.Title) == "" || r.FormData[0] != '{' {
 		return nil, errInvalid
 	}
 	uid := authCanonicalID(u)
 	var i Instance
-	err := s.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if r.IdempotencyKey != "" {
+			// Serialize retries before looking up the immutable start log.
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "zhonganoa:wf:start:"+uid+":"+r.IdempotencyKey).Error; err != nil {
+				return err
+			}
+			var previous string
+			if err := tx.Model(&ApprovalLog{}).Select("instance_id").Where("actor_id=? AND action='start' AND idempotency_key=?", uid, r.IdempotencyKey).Limit(1).Scan(&previous).Error; err != nil {
+				return err
+			}
+			if previous != "" {
+				err := tx.Where("id=? AND template_code=? AND title=? AND amount=? AND related_biz_type=? AND related_biz_id=? AND form_data=?::jsonb", previous, r.TemplateCode, r.Title, r.Amount, r.RelatedBizType, r.RelatedBizID, string(r.FormData)).Take(&i).Error
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return errConflict
+				}
+				return err
+			}
+		}
 		var t Template
 		if err := tx.Take(&t, "code = ?", r.TemplateCode).Error; err != nil {
+			return err
+		}
+		if deps.Features != nil && !deps.Features.IsEnabled(tx.Statement.Context, t.FeatureKey) {
+			return errForbidden
+		}
+		if err := bindDocument(tx, u, &r); err != nil {
 			return err
 		}
 		nodes, err := snapshot(t, Person{uid, u.Name})
@@ -116,7 +145,7 @@ func (s *Service) start(ctx context.Context, u *shared.AuthUser, r StartRequest)
 		if err := tx.Create(&i).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&ApprovalLog{InstanceID: i.ID, NodeIndex: 1, ActorID: uid, ActorName: u.Name, Action: "start"}).Error; err != nil {
+		if err := tx.Create(&ApprovalLog{InstanceID: i.ID, NodeIndex: 1, ActorID: uid, ActorName: u.Name, Action: "start", IdempotencyKey: r.IdempotencyKey}).Error; err != nil {
 			return err
 		}
 		return dispatch(tx, &i)
@@ -215,10 +244,11 @@ func (s *Service) act(ctx context.Context, u *shared.AuthUser, ids []string, r A
 			return errInvalid
 		}
 	case "transfer", "add_sign", "forward_read":
-		if strings.TrimSpace(r.TargetID) == "" || strings.TrimSpace(r.TargetName) == "" {
-			return errInvalid
+		p, err := recipient(s.deps.DB.WithContext(ctx), r.TargetID, r.TargetName)
+		if err != nil {
+			return err
 		}
-		r.TargetID = canonicalUserID(r.TargetID)
+		r.TargetID, r.TargetName = p.ID, p.Name
 	default:
 		return errInvalid
 	}
@@ -308,6 +338,22 @@ func (s *Service) forwardRead(ctx context.Context, u *shared.AuthUser, targetRef
 	}
 	uid := authCanonicalID(u)
 	return db.Transaction(func(tx *gorm.DB) error {
+		if key != "" {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&i, "id=?", i.ID).Error; err != nil {
+				return err
+			}
+			var previous ApprovalLog
+			q := tx.Where("instance_id=? AND actor_id=? AND action='forward_read' AND idempotency_key=?", i.ID, uid, key).Limit(1).Find(&previous)
+			if q.Error != nil {
+				return q.Error
+			}
+			if q.RowsAffected > 0 {
+				if previous.TargetID != r.TargetID || previous.Comment != r.Comment {
+					return errConflict
+				}
+				return nil
+			}
+		}
 		nodeName := "二次传阅"
 		if i.CurrentNodeIndex >= 0 && i.CurrentNodeIndex < len(i.Nodes) {
 			nodeName = i.Nodes[i.CurrentNodeIndex].Label
@@ -354,7 +400,7 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 	aliases := userAliases(u)
 	uid := authCanonicalID(u)
 	if !u.IsAdmin {
-		if r.Action == "force_complete" {
+		if r.Action == "force_complete" || (r.Action == "withdraw" && !slices.Contains(aliases, i.InitiatorID)) {
 			return nil, errForbidden
 		}
 		var allowed bool
@@ -497,6 +543,9 @@ func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, 
 	if q.RowsAffected != 1 {
 		return nil, errConflict
 	}
+	if err := s.finishDocument(tx, &i); err != nil {
+		return nil, err
+	}
 	if i.Status == "APPROVED" {
 		return s.record(tx, &i)
 	}
@@ -559,21 +608,56 @@ func createsCycle(edges []Delegation, d Delegation) bool {
 	return visit(d.DelegateeID, d.StartDate, d.EndDate, d.ScopeTemplates)
 }
 
-func createDelegation(db *gorm.DB, d *Delegation) error {
+// Resolve against active accounts. The caller cannot forge a recipient's name.
+func recipient(db *gorm.DB, id, name string) (Person, error) {
+	q := db.Table("sys_users").Select("id,name").Where("status='active'")
+	if bareUserID(id) != "" {
+		q = q.Where("id IN ? OR username=?", idAliases(id), bareUserID(id))
+	} else if strings.TrimSpace(name) != "" {
+		q = q.Where("name=?", strings.TrimSpace(name))
+	} else {
+		return Person{}, errInvalid
+	}
+	var rows []Person
+	if err := q.Limit(2).Find(&rows).Error; err != nil {
+		return Person{}, err
+	}
+	if len(rows) != 1 {
+		return Person{}, errInvalid
+	}
+	rows[0].ID = canonicalUserID(rows[0].ID)
+	return rows[0], nil
+}
+
+func saveDelegation(db *gorm.DB, d *Delegation) error {
 	d.DelegatorID = canonicalUserID(d.DelegatorID)
-	d.DelegateeID = canonicalUserID(d.DelegateeID)
-	if d.StartDate.After(d.EndDate) || d.DelegatorID == "" || d.DelegateeID == "" || strings.TrimSpace(d.DelegateeName) == "" {
+	p, err := recipient(db, d.DelegateeID, d.DelegateeName)
+	if err != nil {
+		return err
+	}
+	d.DelegateeID, d.DelegateeName = p.ID, p.Name
+	if d.StartDate.After(d.EndDate) || d.DelegatorID == "" {
 		return errInvalid
 	}
 	if d.ScopeTemplates == nil {
 		d.ScopeTemplates = []string{}
 	}
-	d.ID = uuid.NewString()
+	creating := d.ID == ""
+	if creating {
+		d.ID = uuid.NewString()
+	}
 	d.Active = true
 	return db.Transaction(func(tx *gorm.DB) error {
 		// 串行校验并插入，避免 A→B 与 B→A 同时通过各自的快照。
 		if err := tx.Exec("LOCK TABLE wf_delegations IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
 			return err
+		}
+		if !creating {
+			var current Delegation
+			if err := tx.Where("id=? AND active AND delegator_id IN ?", d.ID, idAliases(d.DelegatorID)).Take(&current).Error; err != nil {
+				return err
+			}
+			d.CreatedAt = current.CreatedAt
 		}
 		if len(d.ScopeTemplates) > 0 {
 			var matched []Template
@@ -600,12 +684,15 @@ func createDelegation(db *gorm.DB, d *Delegation) error {
 			d.ScopeTemplates = resolved
 		}
 		var edges []Delegation
-		if err := tx.Where("active AND start_date <= ? AND end_date >= ?", d.EndDate, d.StartDate).Find(&edges).Error; err != nil {
+		if err := tx.Where("id<>? AND active AND start_date <= ? AND end_date >= ?", d.ID, d.EndDate, d.StartDate).Find(&edges).Error; err != nil {
 			return err
 		}
 		if createsCycle(edges, *d) {
 			return errCycle
 		}
-		return tx.Create(d).Error
+		if creating {
+			return tx.Create(d).Error
+		}
+		return tx.Model(d).Select("delegatee_id", "delegatee_name", "start_date", "end_date", "delegation_type", "scope_templates").Updates(d).Error
 	})
 }

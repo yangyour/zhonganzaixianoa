@@ -190,6 +190,10 @@ func testDB(t *testing.T) *gorm.DB {
 			t.Fatal(err)
 		}
 	}
+	if err := db.Exec(`CREATE TABLE sys_users(id text PRIMARY KEY,username text, name text,status text DEFAULT 'active');
+        INSERT INTO sys_users(id,username,name) SELECT 'user:'||x,x,x FROM unnest(ARRAY['admin','wanghy','lijh','wusq','chenzy']) x`).Error; err != nil {
+		t.Fatal(err)
+	}
 	return db
 }
 
@@ -286,7 +290,9 @@ func TestWorkflow(t *testing.T) {
 	request("user:wanghy", "GET", "instances/demo-XSHT-202612-0194", "", 404)
 	request("user:admin", "GET", "instances/demo-XSHT-202612-0194", "", 200)
 	ctx := context.Background()
-	user := func(id string) *shared.AuthUser { return &shared.AuthUser{ID: id, Username: bareUserID(id), Name: bareUserID(id)} }
+	user := func(id string) *shared.AuthUser {
+		return &shared.AuthUser{ID: id, Username: bareUserID(id), Name: bareUserID(id)}
+	}
 	start := func(code string) *Instance {
 		t.Helper()
 		i, err := s.start(ctx, user("user:wanghy"), StartRequest{TemplateCode: code, Title: "华南项目", Amount: "10.25"})
@@ -319,11 +325,17 @@ func TestWorkflow(t *testing.T) {
 		task := pending(&i, "admin")
 		path := "tasks/" + task.ID + "/action"
 		request("wanghy", "POST", path, `{"action":"approve"}`, 403)
+		request("admin", "POST", "tasks/batch-read", `{"taskIds":["`+task.ID+`"],"action":"approve"}`, 400)
+		request("admin", "POST", "tasks/batch-approve", `{"taskIds":["`+task.ID+`"],"action":"reject"}`, 400)
+		request("wanghy", "POST", "tasks/batch-approve", `{"taskIds":["`+task.ID+`"]}`, 403)
+		request("admin", "POST", path, `{"action":"transfer","targetUserId":"unknown","targetUserName":"王海洋"}`, 400)
 		request("admin", "POST", path, `{"action":"urge"}`, 200)
 		request("admin", "POST", path, `{"action":"addSign","targetUserId":"lijh","targetUserName":"李嘉豪"}`, 200)
 		act(pending(&i, "lijh"), "approve")
 		request("admin", "POST", path, `{"action":"transfer","targetId":"wusq","targetName":"吴思琪"}`, 200)
-		act(pending(&i, "wusq"), "withdraw")
+		current := pending(&i, "wusq")
+		request("wusq", "POST", "tasks/"+current.ID+"/action", `{"action":"withdraw"}`, 403)
+		request("wanghy", "POST", "tasks/"+current.ID+"/action", `{"action":"withdraw"}`, 200)
 		assertCount(t, db, "wf_instances", "id=? AND status='WITHDRAWN'", 1, i.ID)
 	})
 	t.Run("atomic batch", func(t *testing.T) {
@@ -386,6 +398,11 @@ func TestWorkflow(t *testing.T) {
 			t.Fatal(err)
 		}
 		request("lijh", "POST", "delegations", rule("admin"), 400)
+		request("lijh", "PUT", "delegations/"+d.ID, rule("wanghy"), 404)
+		request("admin", "PUT", "delegations/"+d.ID, rule("missing"), 400)
+		request("admin", "PUT", "delegations/"+d.ID, rule("wanghy"), 200)
+		assertCount(t, db, "wf_delegations", "id=? AND delegatee_id='user:wanghy'", 1, d.ID)
+		request("admin", "PUT", "delegations/"+d.ID, rule("lijh"), 200)
 		request("lijh", "GET", "delegations", "", 200)
 		i := start("wf_expense")
 		task := pending(i, "lijh")
@@ -401,9 +418,10 @@ func TestWorkflow(t *testing.T) {
 	})
 
 	t.Run("different keys and feature bypass", func(t *testing.T) {
+		i := start("wf_expense")
 		deps.Features = disabled{}
 		defer func() { deps.Features = nil }()
-		i := start("wf_expense")
+		request("wanghy", "POST", "instances", `{"templateCode":"wf_sales_loan","title":"借测"}`, 403)
 		act(pending(i, "admin"), "approve")
 		task := pending(i, "chenzy")
 		results := make(chan error, 8)
