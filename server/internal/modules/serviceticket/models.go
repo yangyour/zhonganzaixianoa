@@ -41,6 +41,9 @@ type TicketInput struct {
 }
 
 type extraction struct {
+	Category  string `json:"category,omitempty"`
+	IssueType string `json:"issueType,omitempty"`
+	Summary   string `json:"summary,omitempty"`
 	Source    string `json:"source,omitempty"`
 	SNCode    string `json:"snCode,omitempty"`
 	Model     string `json:"model,omitempty"`
@@ -71,6 +74,8 @@ type Ticket struct {
 func (Ticket) TableName() string { return "srv_tickets_400" }
 
 type screenshot struct {
+	Category  string `json:"category"`
+	IssueType string `json:"issueType"`
 	TicketInput
 	ChatID        string `json:"chatId"`
 	MsgID         string `json:"msgId"`

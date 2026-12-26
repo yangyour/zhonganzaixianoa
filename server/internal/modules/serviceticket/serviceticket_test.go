@@ -334,34 +334,16 @@ func TestBindingPreviewAndInspections(t *testing.T) {
 	if request(r, "POST", "/wecom/bindings", `{"chatId":"new","groupName":"新群","customerId":"other"}`, "").Code != 404 {
 		t.Fatal("越权改绑")
 	}
-	ocr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Header.Get("Content-Type") != "image/png" {
-			t.Error("图片格式错误")
-		}
-		fmt.Fprint(w, `{"text":"型号：USG6500 断网"}`)
-	}))
-	defer ocr.Close()
-	t.Setenv("WECOM_OCR_URL", ocr.URL)
-	t.Setenv("WECOM_OCR_TOKEN", "")
-	obj := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Method != "PUT" || !strings.HasPrefix(req.URL.Path, "/zhonganoa-files/wecom/") {
-			t.Errorf("错误的上传目标 %s %s", req.Method, req.URL.Path)
-		}
-		w.Header().Set("ETag", `"test"`)
-	}))
-	defer obj.Close()
-	var err error
-	d.MinIO, err = minio.New(strings.TrimPrefix(obj.URL, "http://"), &minio.Options{Region: "us-east-1"})
-	must(t, err)
-	preview := result[Ticket](t, request(r, "POST", "/wecom/parse-screenshot", `{"chatId":"new","imageBase64":"iVBORw0KGgo="}`, ""))
-	if preview.ID != "" || preview.OCRExtractedJSON.Model != "USG6500" || preview.ScreenshotKey == "" {
+	mockOCR(t, d)
+	preview := result[Ticket](t, request(r, "POST", "/wecom/parse-screenshot", `{"chatId":"new","imageBase64":"iVBORw0KGgo=","text":"photo.png","ocrText":"误导文字"}`, ""))
+	if preview.ID != "" || preview.OCRExtractedJSON.Source != "截图辅助识别" || preview.OCRExtractedJSON.Category != "故障处理" || preview.OCRExtractedJSON.Model != "USG6500" || preview.ScreenshotKey == "" {
 		t.Fatal(preview)
 	}
 	preview.Title = "防火墙断网"
 	confirmed, err := json.Marshal(preview)
 	must(t, err)
 	ticket := result[Ticket](t, request(r, "POST", "/400", string(confirmed), ""))
-	if ticket.ID == "" || ticket.ScreenshotKey != preview.ScreenshotKey || ticket.Title != preview.Title || ticket.WecomChatID != "new" {
+	if ticket.ID == "" || ticket.OCRExtractedJSON != preview.OCRExtractedJSON || ticket.ScreenshotKey != preview.ScreenshotKey || ticket.Title != preview.Title || ticket.WecomChatID != "new" {
 		t.Fatal(ticket)
 	}
 	row := result[inspection](t, request(r, "POST", "/inspections", `{"customerId":"crm:002082","title":"巡检","scheduledDate":"2026-12-26"}`, ""))
@@ -409,14 +391,13 @@ func TestMSP(t *testing.T) {
 	token := uuid.NewString()
 	t.Setenv("MSP_API_TOKEN", token)
 	t.Setenv("MSP_WEBHOOK_SECRET", token)
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mockGateway(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			t.Error("派单未认证")
 		}
 		fmt.Fprint(w, `{"externalTicketId":"msp-1"}`)
-	}))
-	defer api.Close()
-	t.Setenv("MSP_DISPATCH_URL", api.URL)
+	})
+	t.Setenv("MSP_DISPATCH_URL", "https://dispatch.invalid")
 	out := result[mspTicket](t, request(r, "POST", "/msp/dispatch", `{"customerId":"crm:002082","eventType":"威胁处置","title":"服务器异常","engineerName":"工程师","severity":"紧急"}`, ""))
 	if out.ExternalTicketID != "msp-1" || out.Direction != "outbound" {
 		t.Fatal(out)
@@ -521,6 +502,7 @@ func checkMiddleware(t *testing.T, d *shared.Deps, r reply) {
 	var err error
 	d.MinIO, err = infra.ConnectMinIO(cfg)
 	must(t, err)
+	mockRecognition(t)
 	s := service{d}
 	data := []byte("\x89PNG\r\n\x1a\n" + uuid.NewString())
 	preview, err := s.draft(d.DB.WithContext(ctx), nil, screenshot{ChatID: "chat", Image: data, Text: "离线"})
@@ -532,6 +514,11 @@ func checkMiddleware(t *testing.T, d *shared.Deps, r reply) {
 	}()
 	info, err := d.MinIO.StatObject(ctx, cfg.MinioBucket, preview.ScreenshotKey, minio.StatObjectOptions{})
 	must(t, err)
+	confirmed, err := s.draft(d.DB.WithContext(ctx), nil, screenshot{ChatID: "chat", ScreenshotKey: preview.ScreenshotKey})
+	must(t, err)
+	if confirmed.OCRExtractedJSON != preview.OCRExtractedJSON || confirmed.OCRExtractedJSON.Source != "截图辅助识别" {
+		t.Fatal("原图识别结果未保留")
+	}
 	if info.Size != int64(len(data)) {
 		t.Fatal("截图长度不符")
 	}

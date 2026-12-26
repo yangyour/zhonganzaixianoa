@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/minio/minio-go/v7"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -62,8 +61,8 @@ func (s service) customer(db *gorm.DB, u *shared.AuthUser, c *Customer) error {
 var (
 	snPattern    = regexp.MustCompile(`(?i)(?:\bS/?N\b|序列号|Serial\s*(?:No\.?|Number))\s*[:：=#]?\s*([A-Z0-9][A-Z0-9._-]{2,63})`)
 	modelPattern = regexp.MustCompile(`(?i)(?:型号|model)\s*[:：=]?\s*([A-Z0-9][A-Z0-9._/-]{1,63})`)
-	bareModel    = regexp.MustCompile(`(?i)\b(?:AF|IPG|USG|NGFW|aTrust|SafeLine-WAF|S[0-9]{4}|CE[0-9]{4})[-A-Z0-9]*[0-9][-A-Z0-9]*\b`)
-	errorPattern = regexp.MustCompile(`(?i)(?:报错码|错误码|故障码|error(?:\s*code)?|deny rule)\s*[:：=#]?\s*([A-Z0-9_-]+)`)
+	bareModel    = regexp.MustCompile(`(?i)\b(?:AF|AC|EDR|IPG|USG|NGFW|aTrust|SafeLine-WAF|S[0-9]{4}|CE[0-9]{4})[-A-Z0-9]*[0-9][-A-Z0-9]*\b`)
+	errorPattern = regexp.MustCompile(`(?i)(?:报错码|错误码|故障码|error(?:\s*code)?|deny rule)\s*[:：=#]?\s*([A-Z0-9_-]{1,64})`)
 	faultPattern = regexp.MustCompile(`(?i)拒绝访问|无法登录|无法上网|无法连接|连接超时|断网|离线|掉线|丢包|宕机|异常|告警|Deny rule|timeout|offline`)
 )
 
@@ -74,9 +73,14 @@ func extract(text string) extraction {
 		}
 		return ""
 	}
-	x := extraction{Source: "截图辅助识别", SNCode: capture(snPattern), Model: capture(modelPattern), ErrorCode: capture(errorPattern), Fault: faultPattern.FindString(text)}
+	x := extraction{Source: "文字提取", SNCode: capture(snPattern), Model: capture(modelPattern), ErrorCode: capture(errorPattern), Fault: faultPattern.FindString(text)}
 	if x.Model == "" {
 		x.Model = bareModel.FindString(snPattern.ReplaceAllString(text, ""))
+	}
+	x.Category, x.IssueType = classify(text, x)
+	x.Summary = strings.TrimSpace(strings.Join([]string{x.Model, x.Fault, x.ErrorCode}, " "))
+	if x.Summary == "" {
+		x.Summary = x.IssueType
 	}
 	return x
 }
@@ -169,41 +173,44 @@ func (s service) draft(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket, 
 			t.AssigneeID = b.DefaultAssigneeID
 			t.AssigneeName = ""
 		}
+		if u != nil && in.CustomerID == "" && strings.TrimSpace(in.CustomerName) != "" && strings.TrimSpace(in.CustomerName) != b.CustomerName {
+			if err := s.customer(db, u, &in.Customer); err != nil {
+				return t, err
+			}
+		}
 		if u != nil && in.CustomerID != "" && in.CustomerID != b.CustomerID {
 			// 人工纠正客户后解除原群关联，避免把新客户的信息回推给旧群。
 			t.CustomerID, t.ChannelName, t.WecomChatID, t.AssigneeID = in.CustomerID, in.ChannelName, "", in.AssigneeID
 		}
 	}
-	text := strings.TrimSpace(in.OCRText)
-	if text == "" {
-		text = strings.TrimSpace(in.Text)
+	// 先确认客户范围，再把截图交给已配置的识别服务。
+	if err := s.customer(db, u, &t.Customer); err != nil {
+		return t, err
 	}
-	kind := http.DetectContentType(in.Image)
-	if len(in.Image) > 0 {
-		if kind != "image/png" && kind != "image/jpeg" && kind != "image/webp" {
-			return t, inputError("请上传 PNG、JPEG 或 WebP 图片")
+	prefixKey := b.ChatID + "\x00" + b.CustomerID
+	if !hasBinding || t.WecomChatID == "" {
+		prefixKey = "manual\x00" + t.CustomerID
+	}
+	prefix := fmt.Sprintf("wecom/%x/", sha256.Sum256([]byte(prefixKey)))
+	x, text, kind, err := s.recognize(db.Statement.Context, in, prefix)
+	if err != nil {
+		return t, err
+	}
+	original := x
+	if u != nil {
+		if category := strings.TrimSpace(in.Category); category != "" {
+			x.Category = category
 		}
-		if text == "" {
-			var result struct{ Text string }
-			if err := post(db.Statement.Context, os.Getenv("WECOM_OCR_URL"), os.Getenv("WECOM_OCR_TOKEN"), kind, in.Image, &result); err != nil {
-				return t, err
-			}
-			text = strings.TrimSpace(result.Text)
+		if issue := strings.TrimSpace(in.IssueType); issue != "" {
+			x.IssueType = issue
 		}
 	}
-	if text == "" && len(in.Image) == 0 {
-		text = strings.TrimSpace(in.Description)
-	}
-	if text == "" {
-		return t, inputError("请提供截图或识别文字")
-	}
-	x := extract(text)
 	t.OCRExtractedJSON = x
 	if t.SNCode == "" {
 		t.SNCode = x.SNCode
 	}
 	if t.Title == "" {
-		t.Title = strings.TrimSpace(strings.Join([]string{x.Model, x.Fault, x.ErrorCode}, " "))
+		t.Title = x.Summary
 	}
 	if t.Title == "" {
 		t.Title = "企微群故障报修"
@@ -214,25 +221,12 @@ func (s service) draft(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket, 
 	if err := s.enrich(db, u, &t); err != nil {
 		return t, err
 	}
-	prefixKey := b.ChatID + "\x00" + b.CustomerID
-	if !hasBinding || t.WecomChatID == "" {
-		prefixKey = "manual\x00" + t.CustomerID
-	}
-	prefix := fmt.Sprintf("wecom/%x/", sha256.Sum256([]byte(prefixKey)))
+	t.ScreenshotKey = in.ScreenshotKey
 	if len(in.Image) > 0 {
-		if s.deps.MinIO == nil {
-			return t, errIntegration
-		}
 		t.ScreenshotKey = fmt.Sprintf("%s%x", prefix, sha256.Sum256(in.Image))
-		_, err := s.deps.MinIO.PutObject(db.Statement.Context, "zhonganoa-files", t.ScreenshotKey, bytes.NewReader(in.Image), int64(len(in.Image)), minio.PutObjectOptions{ContentType: kind})
-		if err != nil {
-			return t, errIntegration
+		if err := s.saveScreenshot(db.Statement.Context, t.ScreenshotKey, in.Image, kind, original); err != nil {
+			return t, err
 		}
-	} else if in.ScreenshotKey != "" {
-		if !strings.HasPrefix(in.ScreenshotKey, prefix) || !validHash.MatchString(strings.TrimPrefix(in.ScreenshotKey, prefix)) {
-			return t, inputError("截图标识无效")
-		}
-		t.ScreenshotKey = in.ScreenshotKey
 	}
 	return t, nil
 }
