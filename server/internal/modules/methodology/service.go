@@ -1,0 +1,412 @@
+package methodology
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"zhonganoa-server/internal/modules/workflow"
+	"zhonganoa-server/internal/shared"
+)
+
+var presets = map[string]string{"c631s": "C631S", "meddpicc": "MEDDPICC", "agile": "Agile"}
+
+// M07 漏斗存储稳定编号。方法论显示编号可随预设变化，签约在配置里为 4-0，项目表为 4-1。
+var stageCodes = [...]string{"1-1", "2-1", "2-2", "3-1", "3-2", "3-3", "4-1"}
+var stageKeys = [...]string{"需求挖掘", "方案评估", "项目立项", "采购准备", "采购执行", "项目中标", "合同签约"}
+
+func validateConfig(cfg Config) error {
+	if presets[cfg.PresetID] == "" || len(cfg.Stages) != len(stageKeys) {
+		return invalid("请选择有效预设并保留完整七步，最后一步为合同签约（100%）")
+	}
+	codes := map[string]bool{}
+	for i, s := range cfg.Stages {
+		if s.StageKey != stageKeys[i] || strings.TrimSpace(s.Title) == "" || strings.TrimSpace(s.Code) == "" || codes[s.Code] {
+			return invalid("阶段顺序、名称或编号无效")
+		}
+		codes[s.Code] = true
+		if i == 6 {
+			if s.Title != "合同签约" || s.Code != "4-0" || s.GroupLabel != "签约" || s.WinRate != 100 || !s.Locked {
+				return invalid("第七步须锁定为合同签约（100%）")
+			}
+		} else if s.WinRate < 0 || s.WinRate >= 100 || s.GroupLabel == "签约" || strings.TrimSpace(s.Title) == "合同签约" {
+			return invalid("只有最后一步可以签约")
+		}
+		keys := map[string]bool{}
+		for _, cp := range s.Checkpoints {
+			if strings.TrimSpace(cp.ID) == "" || strings.TrimSpace(cp.Title) == "" || keys[cp.ID] || cp.ID == "ATI" || cp.ID == "ATB" {
+				return invalid("检查点编号或名称无效")
+			}
+			keys[cp.ID] = true
+		}
+	}
+	ids := map[string]bool{}
+	for _, d := range cfg.AnalysisItems {
+		if d.ID == "" || ids[d.ID] || (d.Section != "elements" && d.Section != "winForce" && d.Section != "strategy") {
+			return invalid("请检查三环分析项")
+		}
+		ids[d.ID] = true
+	}
+	return nil
+}
+
+const configView = `config_json || jsonb_build_object('version',version,'updatedAt',updated_at)`
+
+func readConfig(db *gorm.DB) (json.RawMessage, error) {
+	var raw []byte
+	err := db.Raw("SELECT " + configView + " FROM sys_sales_methodology_configs WHERE id=1").Row().Scan(&raw)
+	return raw, err
+}
+
+func currentConfig(tx *gorm.DB) (Config, error) {
+	var cfg Config
+	var raw []byte
+	err := tx.Raw("SELECT config_json FROM sys_sales_methodology_configs WHERE id=1 FOR SHARE").Row().Scan(&raw)
+	if err != nil {
+		return cfg, err
+	}
+	if err = json.Unmarshal(raw, &cfg); err != nil {
+		return cfg, err
+	}
+	return cfg, validateConfig(cfg)
+}
+
+func (s service) projects(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
+	return s.deps.Perm.ApplyDataScope(db.Table("sal_projects AS p"), u, shared.ScopeColumns{
+		OwnerCol: "p.owner_id", DeptCol: "p.dept_id", SalesCol: "p.owner_id", PreSalesCol: "p.pre_sales_owner_id",
+		AfterSalesCol: "p.delivery_owner_id", CollabArrayCol: "p.collaborators",
+	})
+}
+
+func (s service) lockProject(tx *gorm.DB, u *shared.AuthUser, id string) (project, error) {
+	var p project
+	err := s.projects(tx, u).Select("p.id,p.owner_id,p.name,p.customer_name,p.stage,p.stage_active,p.is_iron_triangle,p.price_approved,p.next_plan").
+		Where("p.id=?", id).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&p).Error
+	return p, err
+}
+
+func activeIndex(p project) (int, error) {
+	if p.Stage == "4-1" || p.Stage == "lost" {
+		return 0, invalid("项目已结束")
+	}
+	if !p.StageActive {
+		return 0, invalid("项目已暂停，请先恢复跟进")
+	}
+	idx := slices.Index(stageCodes[:], p.Stage)
+	if idx < 0 || idx >= 6 {
+		return 0, invalid("当前项目不能继续推进")
+	}
+	return idx, nil
+}
+
+func reviewKey(index int) string {
+	switch index {
+	case 0:
+		return "ATI"
+	case 4:
+		return "ATB"
+	}
+	return ""
+}
+
+func checkStage(p project, stage Stage, index int, checked map[string]bool, ironEnabled bool) error {
+	var missing []string
+	for _, cp := range stage.Checkpoints {
+		if cp.Required && !checked[cp.ID] {
+			missing = append(missing, cp.Title)
+		}
+	}
+	if len(missing) > 0 {
+		return invalid("请先完成：" + strings.Join(missing, "、"))
+	}
+	if ironEnabled && p.IsIronTriangle {
+		key := reviewKey(index)
+		if key != "" && !checked[key] {
+			return invalid("请先通过铁三角 " + key + " 评审")
+		}
+	}
+	return nil
+}
+
+// 审批结果只取本单绑定的 M04 实例，不能用历史通过单抵消后续驳回。
+const effectiveStatus = `CASE WHEN a.workflow_id IS NULL THEN a.status
+ WHEN w.status='APPROVED' THEN 'approved' WHEN w.status='REJECTED' THEN 'rejected'
+ WHEN w.status IN ('WITHDRAWN','CANCELLED') THEN 'cancelled' ELSE 'pending' END`
+
+func approvalQuery(db *gorm.DB) *gorm.DB {
+	return db.Table("sal_price_approvals AS a").Joins("LEFT JOIN wf_instances AS w ON w.id=a.workflow_id AND w.related_biz_id=a.id AND w.template_code='wf_price_approval'")
+}
+
+func (s service) CheckProjectPricingGate(ctx context.Context, tx *gorm.DB, p *project) error {
+	if !s.deps.Features.IsEnabled(ctx, "sales.priceApproval") {
+		return nil
+	}
+	var latest struct {
+		Required bool
+		Status   string
+	}
+	err := approvalQuery(tx).Select("a.below_redline OR a.is_special AS required,"+effectiveStatus+" AS status").
+		Where("a.project_id=?", p.ID).Order("a.created_at DESC,a.id DESC").Limit(1).Find(&latest).Error
+	if err != nil {
+		return err
+	}
+	if (latest.Required || latest.Status == "rejected") && latest.Status != "approved" {
+		return invalid("请先完成价格审批，再推进签约")
+	}
+	if latest.Status == "approved" {
+		p.PriceApproved = true
+	}
+	// M10 的合同详情直接读取报价表。在签约事务中固化本项目各单据的最终结果。
+	return tx.Exec(`UPDATE sal_price_approvals AS a SET status=`+effectiveStatus+`
+ FROM wf_instances AS w WHERE a.project_id=? AND w.id=a.workflow_id AND w.related_biz_id=a.id
+ AND w.template_code='wf_price_approval' AND w.status<>'RUNNING' AND a.status='pending'`, p.ID).Error
+}
+
+func logChange(tx *gorm.DB, id, user, action, content string) error {
+	return tx.Exec("INSERT INTO sal_project_follow_logs(project_id,actor_id,action,content) VALUES (?,?,?,?)", id, user, action, content).Error
+}
+
+func (s service) advance(ctx context.Context, tx *gorm.DB, u *shared.AuthUser, p project, current, target string) (string, error) {
+	idx, err := activeIndex(p)
+	if err != nil {
+		return "", err
+	}
+	next := stageKeys[idx+1]
+	if current != "" && current != p.Stage && current != stageKeys[idx] || target != "" && target != next && target != stageCodes[idx+1] {
+		return "", invalid("阶段已变化，请刷新后逐步推进")
+	}
+	cfg, err := currentConfig(tx)
+	if err != nil {
+		return "", err
+	}
+	stage := cfg.Stages[idx]
+	var keys []string
+	if err = tx.Table("sal_project_checkpoints").Where("project_id=? AND stage_code=? AND checked", p.ID, stage.Code).Pluck("checkpoint_key", &keys).Error; err != nil {
+		return "", err
+	}
+	checked := map[string]bool{}
+	for _, key := range keys {
+		checked[key] = true
+	}
+	if err = checkStage(p, stage, idx, checked, p.IsIronTriangle && s.deps.Features.IsEnabled(ctx, "sales.ironTriangle")); err != nil {
+		return "", err
+	}
+	fields := map[string]any{"stage": stageCodes[idx+1], "win_rate": cfg.Stages[idx+1].WinRate,
+		"stage_entered_at": gorm.Expr("clock_timestamp()"), "updated_at": gorm.Expr("clock_timestamp()")}
+	if next == "合同签约" {
+		if err = s.CheckProjectPricingGate(ctx, tx, &p); err != nil {
+			return "", err
+		}
+		fields["price_approved"] = p.PriceApproved
+	}
+	if err = tx.Table("sal_projects").Where("id=?", p.ID).Updates(fields).Error; err != nil {
+		return "", err
+	}
+	return next, logChange(tx, p.ID, u.ID, "advance", stageKeys[idx]+" → "+next)
+}
+
+func scoreAnalysis(cfg Config, a *Analysis) error {
+	if a.Entries == nil {
+		a.Entries = map[string]Entry{}
+		for _, group := range []map[string]Entry{a.Elements, a.Trend, a.Strategy} {
+			for k, v := range group {
+				if _, ok := a.Entries[k]; ok {
+					return invalid("分析项重复")
+				}
+				a.Entries[k] = v
+			}
+		}
+	}
+	a.Elements, a.Trend, a.Strategy = map[string]Entry{}, map[string]Entry{}, map[string]Entry{}
+	a.WCount, a.FCount = 0, 0
+	for _, d := range cfg.AnalysisItems {
+		entry, ok := a.Entries[d.ID]
+		if !ok {
+			continue
+		}
+		switch d.Section {
+		case "elements":
+			a.Elements[d.ID] = entry
+		case "strategy":
+			a.Strategy[d.ID] = entry
+		case "winForce":
+			a.Trend[d.ID] = entry
+			if d.Enabled && entry.Achieved {
+				if d.IsCenterCore {
+					a.WCount++
+				} else {
+					a.FCount++
+				}
+			}
+		}
+	}
+	a.WinGrade = fmt.Sprintf("%dW%dF", a.WCount, a.FCount)
+	return nil
+}
+
+// 每行优先使用品牌和产品线精确匹配的规则，同级或混合报价取较高红线。
+func redlineFor(tx *gorm.DB, items []PriceItem) (json.Number, error) {
+	var rules []struct {
+		ProductLine, VendorBrand string
+		RedlineRate              json.Number
+	}
+	if err := tx.Table("sys_margin_redlines").Find(&rules).Error; err != nil {
+		return "", err
+	}
+	var result json.Number
+	for _, item := range items {
+		best := -1
+		var rate json.Number
+		for _, r := range rules {
+			if r.ProductLine != "" && r.ProductLine != item.ProductLine || r.VendorBrand != "" && r.VendorBrand != item.VendorBrand {
+				continue
+			}
+			level := 0
+			if r.ProductLine != "" {
+				level++
+			}
+			if r.VendorBrand != "" {
+				level++
+			}
+			if level > best || level == best && decimal(r.RedlineRate).Cmp(decimal(rate)) > 0 {
+				best, rate = level, r.RedlineRate
+			}
+		}
+		if best < 0 {
+			return "", invalid("请先设置公司毛利红线")
+		}
+		if result == "" || decimal(rate).Cmp(decimal(result)) > 0 {
+			result = rate
+		}
+	}
+	return result, nil
+}
+
+// M04 没有导出发起方法。按模板快照建立首批待办，后续派发、会签、驳回和终审均由 M04 处理。
+// 表单仅携带业务标识，不复制受保护的采购与毛利字段。
+func startWorkflow(tx *gorm.DB, u *shared.AuthUser, a *Approval) error {
+	var t workflow.Template
+	if err := tx.Take(&t, "code=?", "wf_price_approval").Error; err != nil {
+		return err
+	}
+	nodes := t.Nodes
+	if len(nodes) < 4 || nodes[0].Type != "START" || nodes[1].Type != "SUBMIT" || nodes[2].Type != "APPROVE" || nodes[len(nodes)-1].Type != "END" {
+		return invalid("请检查价格审批模板")
+	}
+	nodes[1].Assignees = []workflow.Person{{ID: u.ID, Name: u.Name}}
+	var managers []workflow.Person
+	seen := map[string]bool{}
+	for _, node := range nodes[2 : len(nodes)-1] {
+		if len(node.Assignees) == 0 || node.Type != "APPROVE" && node.Type != "CC" {
+			return invalid("请检查审批人员")
+		}
+		if node.Type != "APPROVE" {
+			continue
+		}
+		for _, person := range node.Assignees {
+			if !seen[person.ID] && (strings.Contains(node.Label, "总经理") || strings.Contains(node.Role, "总监") || node.Role == "管理层") {
+				managers = append(managers, person)
+				seen[person.ID] = true
+			}
+		}
+	}
+	if a.BelowRedline {
+		if len(managers) < 2 {
+			return invalid("请先配置价格审批的高管会签人员")
+		}
+		nodes = slices.Insert(nodes, len(nodes)-1, workflow.Node{Label: "低毛利高管会签", Role: "总经理/商务总监", Type: "APPROVE", Assignees: managers})
+	}
+	form, err := json.Marshal(map[string]string{"approvalId": a.ID, "projectId": a.ProjectID})
+	if err != nil {
+		return err
+	}
+	inst := workflow.Instance{ID: a.WorkflowID, InstanceNo: a.ApprovalNo, TemplateCode: t.Code, TemplateName: t.Name, Title: a.ProjectName + "价格审批",
+		InitiatorID: u.ID, InitiatorName: u.Name, DeptName: u.Department, Status: "RUNNING", CurrentNodeIndex: 2, Nodes: nodes,
+		FormData: form, Amount: a.SalesTotal, RelatedBizType: "priceApproval", RelatedBizID: a.ID,
+		SLADeadline: time.Now().Add(time.Duration(t.SLAHours) * time.Hour), Version: 1}
+	if err = tx.Create(&inst).Error; err != nil {
+		return err
+	}
+	if err = tx.Create(&workflow.ApprovalLog{InstanceID: inst.ID, NodeIndex: 1, ActorID: u.ID, ActorName: u.Name, Action: "start"}).Error; err != nil {
+		return err
+	}
+	for _, person := range nodes[2].Assignees {
+		task := workflow.Task{ID: uuid.NewString(), InstanceID: inst.ID, NodeIndex: 2, NodeName: nodes[2].Label, AssigneeID: person.ID, AssigneeName: person.Name, TaskType: "APPROVE", State: "PENDING", Result: "待处理", Version: 1}
+		if err = tx.Create(&task).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func createApproval(tx *gorm.DB, u *shared.AuthUser, p project, items []PriceItem, payments []Payment, expense json.Number) (*Approval, error) {
+	if p.Stage == "4-1" || p.Stage == "lost" {
+		return nil, invalid("项目已结束")
+	}
+	redline, err := redlineFor(tx, items)
+	if err != nil {
+		return nil, err
+	}
+	fin, err := CalculatePriceFinancials(items, expense, redline)
+	if err != nil {
+		return nil, err
+	}
+	id := uuid.NewString()
+	a := &Approval{ID: id, ApprovalNo: "JGSP-" + time.Now().Format("20060102") + "-" + id[:12], ProjectID: p.ID, ProjectName: p.Name,
+		CustomerName: p.CustomerName, OwnerID: p.OwnerID, Financials: fin, Status: "pending", WorkflowID: uuid.NewString(), Items: items, Payments: payments}
+	if err = prepareDetails(a); err != nil {
+		return nil, err
+	}
+	if err = tx.Table("sal_price_approvals").Clauses(clause.Returning{}).Create(a).Error; err != nil {
+		return nil, err
+	}
+	if err = tx.Table("sal_price_approval_items").Create(&a.Items).Error; err != nil {
+		return nil, err
+	}
+	if len(a.Payments) > 0 {
+		if err = tx.Table("sal_price_purchase_payments").Create(&a.Payments).Error; err != nil {
+			return nil, err
+		}
+	}
+	if p.PriceApproved {
+		if err = tx.Table("sal_projects").Where("id=?", p.ID).Updates(map[string]any{"price_approved": false, "updated_at": time.Now()}).Error; err != nil {
+			return nil, err
+		}
+	}
+	if err = startWorkflow(tx, u, a); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func (s service) visibleApprovals(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
+	return approvalQuery(db).Where("a.project_id IN (?)", s.projects(db, u).Select("p.id")).
+		Select(`a.id,a.approval_no,a.project_id,a.project_name,a.customer_name,a.owner_id,a.sales_total,
+ a.purchase_cost,a.expense_estimate,a.net_margin,a.margin_rate,a.redline_rate,a.below_redline,
+ a.strategic_amount,a.is_special,a.created_at,a.workflow_id,` + effectiveStatus + " AS status").Order("a.created_at DESC,a.id DESC")
+}
+
+func (s service) latest(db *gorm.DB, u *shared.AuthUser, projectID string) (*Approval, error) {
+	var a Approval
+	err := s.visibleApprovals(db, u).Where("a.project_id=? AND ("+effectiveStatus+") IN ('approved','draft')", projectID).Take(&a).Error
+	if err != nil {
+		return nil, err
+	}
+	if err = db.Table("sal_price_approval_items").Where("approval_id=?", a.ID).Order("id").Find(&a.Items).Error; err != nil {
+		return nil, err
+	}
+	if !s.deps.Perm.HasAction(db.Statement.Context, u, "field", "unmaskAmount") {
+		a.mask()
+	} else {
+		if err = db.Table("sal_price_purchase_payments").Where("approval_id=?", a.ID).Order("id").Find(&a.Payments).Error; err != nil {
+			return nil, err
+		}
+	}
+	return &a, nil
+}

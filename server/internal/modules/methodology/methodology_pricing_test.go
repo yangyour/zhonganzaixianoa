@@ -1,0 +1,378 @@
+package methodology
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"zhonganoa-server/internal/config"
+	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/modules/rbac"
+	"zhonganoa-server/internal/modules/workflow"
+	"zhonganoa-server/internal/shared"
+)
+
+func TestCalculatePriceFinancials(t *testing.T) {
+	paid := PriceItem{Quantity: 2, SalesUnitPrice: "500.10", PurchaseUnitPrice: "350.05", TaxRate: "0.13", IsStrategic: true}
+	gift := PriceItem{Quantity: 3, SalesUnitPrice: "99.98", PurchaseUnitPrice: "50.01", IsGift: true, IsStrategic: true, TaxRate: "0.06"}
+	for _, tc := range []struct {
+		name                                       string
+		items                                      []PriceItem
+		expense, sales, cost, net, rate, strategic json.Number
+		below                                      bool
+	}{
+		{"常规报价", []PriceItem{paid}, "50.10", "1000.20", "700.10", "250.00", "0.2500", "1000.20", false},
+		{"低毛利", []PriceItem{paid}, "200.10", "1000.20", "700.10", "100.00", "0.1000", "1000.20", true},
+		{"赠送硬件全额扣成本及混合税率", []PriceItem{paid, gift}, "50.10", "1000.20", "850.13", "99.97", "0.1000", "1000.20", true},
+		{"全赠零销售额", []PriceItem{gift}, "2.00", "0.00", "150.03", "-152.03", "0.0000", "0.00", true},
+		{"等于红线", []PriceItem{{Quantity: 1, SalesUnitPrice: "1000", PurchaseUnitPrice: "820"}}, "0", "1000.00", "820.00", "180.00", "0.1800", "0.00", false},
+		{"四舍五入前低于红线", []PriceItem{{Quantity: 1, SalesUnitPrice: "1000", PurchaseUnitPrice: "820.01"}}, "0", "1000.00", "820.01", "179.99", "0.1800", "0.00", true},
+		{"超过浮点精确整数范围", []PriceItem{{Quantity: 1, SalesUnitPrice: "9007199254740993.11", PurchaseUnitPrice: "9007199254740993.10"}}, "0", "9007199254740993.11", "9007199254740993.10", "0.01", "0.0000", "0.00", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := CalculatePriceFinancials(tc.items, tc.expense, "0.1800")
+			if err != nil || got.SalesTotal != tc.sales || got.PurchaseCost != tc.cost || got.NetMargin != tc.net || got.MarginRate != tc.rate || got.BelowRedline != tc.below || got.StrategicAmount != tc.strategic {
+				t.Fatalf("got %+v, %v", got, err)
+			}
+		})
+	}
+	for _, bad := range []PriceItem{{Quantity: -1, IsGift: true, PurchaseUnitPrice: "100"}, {Quantity: 1, IsGift: true}, {Quantity: 1, PurchaseUnitPrice: "0.001", SalesUnitPrice: "5"}, {Quantity: 2, PurchaseUnitPrice: "9999999999999999.99", IsGift: true}} {
+		if _, err := CalculatePriceFinancials([]PriceItem{bad}, "0", "0.18"); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
+
+func seedConfig(t *testing.T) Config {
+	t.Helper()
+	b, err := os.ReadFile("../../../migrations/009_sales_methodology_pricing.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(string(b), "$c631s$")
+	var cfg Config
+	if len(parts) != 3 || json.Unmarshal([]byte(parts[1]), &cfg) != nil || len(cfg.AnalysisItems) != 14 || validateConfig(cfg) != nil {
+		t.Fatal("invalid C631S seed")
+	}
+	return cfg
+}
+func TestLockedSigningStage(t *testing.T) {
+	for name, change := range map[string]func(*Config){
+		"删除":   func(c *Config) { c.Stages = c.Stages[:6] },
+		"改名":   func(c *Config) { c.Stages[6].Title = "待签约" },
+		"改权重":  func(c *Config) { c.Stages[6].WinRate = 99 },
+		"解锁":   func(c *Config) { c.Stages[6].Locked = false },
+		"改终态键": func(c *Config) { c.Stages[6].StageKey = "丢单/取消" },
+		"提前签约": func(c *Config) { c.Stages[1].WinRate = 100 },
+		"重复阶段": func(c *Config) { c.Stages[1] = c.Stages[0] },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := seedConfig(t)
+			change(&cfg)
+			if validateConfig(cfg) == nil {
+				t.Fatal("expected rejection")
+			}
+		})
+	}
+	cfg := seedConfig(t)
+	cfg.Stages[0].Title = "定制需求"
+	if err := validateConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type features struct {
+	shared.FeatureChecker
+	price bool
+}
+
+func (f *features) IsEnabled(_ context.Context, key string) bool {
+	return key != "sales.priceApproval" || f.price
+}
+
+func TestStageGates(t *testing.T) {
+	if _, err := activeIndex(project{Stage: "3-3"}); err == nil || !strings.Contains(err.Error(), "暂停") {
+		t.Fatal("paused project advanced")
+	}
+	p := project{StageActive: true, Stage: "3-3", IsIronTriangle: true}
+	s := service{&shared.Deps{Features: &features{}}}
+	// nil DB 确保关闭特性时连审批表都不会查询。
+	if err := s.CheckProjectPricingGate(context.Background(), nil, &p); err != nil {
+		t.Fatal(err)
+	}
+	cfg := seedConfig(t)
+	for _, tc := range []struct {
+		index   int
+		enabled bool
+		missing string
+	}{{0, true, "ATI"}, {4, true, "ATB"}, {0, false, ""}, {3, true, ""}} {
+		stage := cfg.Stages[tc.index]
+		checks := map[string]bool{}
+		for _, cp := range stage.Checkpoints {
+			if cp.Required {
+				checks[cp.ID] = true
+			}
+		}
+		err := checkStage(p, stage, tc.index, checks, tc.enabled)
+		if tc.missing == "" && err != nil || tc.missing != "" && (err == nil || !strings.Contains(err.Error(), tc.missing)) {
+			t.Errorf("gate %+v: %v", tc, err)
+		}
+		checks[tc.missing] = true
+		if err = checkStage(p, stage, tc.index, checks, tc.enabled); err != nil {
+			t.Error(err)
+		}
+	}
+	err := checkStage(p, cfg.Stages[0], 0, nil, false)
+	if err == nil || !strings.Contains(err.Error(), "客户需求明确") || !strings.Contains(err.Error(), "时间规划清晰") {
+		t.Fatalf("missing list: %v", err)
+	}
+}
+
+func TestWinGrade(t *testing.T) {
+	cfg := seedConfig(t)
+	a := Analysis{Entries: map[string]Entry{}, WCount: 99, FCount: 99, WinGrade: "fake"}
+	for _, item := range cfg.AnalysisItems {
+		a.Entries[item.ID] = Entry{Achieved: true}
+	}
+	if err := scoreAnalysis(cfg, &a); err != nil || a.WinGrade != "1W3F" {
+		t.Fatalf("grade %s: %v", a.WinGrade, err)
+	}
+	for i, d := range cfg.AnalysisItems {
+		if d.Section == "winForce" && d.IsCenterCore {
+			cfg.AnalysisItems[i].Enabled = false
+		}
+	}
+	if err := scoreAnalysis(cfg, &a); err != nil || a.WinGrade != "0W3F" {
+		t.Fatalf("disabled: %s %v", a.WinGrade, err)
+	}
+}
+
+type testPerm struct {
+	shared.PermissionEnforcer
+	unmask bool
+}
+
+func (p *testPerm) HasAction(_ context.Context, u *shared.AuthUser, r, a string) bool {
+	return u.IsAdmin || r == "sales.projects" && (a == "view" || a == "update" && u.ID == "owner") || r == "field" && a == "unmaskAmount" && p.unmask
+}
+func (p *testPerm) ApplyDataScope(db *gorm.DB, u *shared.AuthUser, cols shared.ScopeColumns) *gorm.DB {
+	return (&rbac.Module{}).ApplyDataScope(db, u, cols)
+}
+
+type auditLog struct{ count int }
+
+func (a *auditLog) Record(_ context.Context, _ *shared.AuthUser, _, _, _ string, _ map[string]any, _ string) {
+	a.count++
+}
+
+// 在专用库的独立事务内运行，包含 DDL、工作流待办及日报的所有变更均回滚。
+func TestPostgresRoutes(t *testing.T) {
+	if os.Getenv("METHODOLOGY_TEST_POSTGRES") != "1" {
+		t.Skip("set METHODOLOGY_TEST_POSTGRES=1 for PostgreSQL")
+	}
+	cfg := config.Load()
+	if cfg.PGUser != "zhonganoa_app" || cfg.PGDatabase != "zhonganoa" {
+		t.Fatal("unexpected database")
+	}
+	db, err := database.ConnectPostgres(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := db.Begin()
+	defer tx.Rollback()
+	run := func(query string) {
+		t.Helper()
+		if err := tx.Exec(query).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	schema := "be9_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	run("CREATE SCHEMA " + schema + "; SET LOCAL search_path=" + schema)
+	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql"} {
+		b, err := os.ReadFile("../../../migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(string(b))
+	}
+	run(`INSERT INTO sal_projects(id,project_no,name,customer_name,owner_id,owner_name,dept_id,dept_name,stage,win_rate,expected_amount,risk_type)
+ SELECT id,id,'项目','客户',CASE WHEN id='other' THEN 'other' ELSE 'owner' END,'销售','d','部门','3-3',90,1000,'无风险'
+ FROM unnest(ARRAY['p','x','other','normal','reject']) AS id;
+ UPDATE sal_projects SET pre_sales_owner_id='tech' WHERE id='p';`)
+	perm, flags, audit := &testPerm{}, &features{price: true}, &auditLog{}
+	deps := &shared.Deps{DB: tx, Perm: perm, Features: flags, Audit: audit}
+	u := &shared.AuthUser{ID: "owner", Name: "销售", IsAdmin: true, DataScope: shared.ScopeSelfOnly}
+	router := gin.New()
+	group := router.Group("/api/v1", func(c *gin.Context) { c.Set(shared.ContextUserKey, u) })
+	RegisterRoutes(group, deps)
+	workflow.NewModule(deps).RegisterRoutes(group)
+	call := func(method, path, body string, status int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(method, "/api/v1/"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(w, r)
+		var envelope struct {
+			Data    json.RawMessage
+			Message string
+		}
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &envelope) != nil {
+			t.Fatalf("%s %s returned %d: %.350s", method, path, w.Code, w.Body.String())
+		}
+		if status != 200 {
+			return envelope.Message
+		}
+		return string(envelope.Data)
+	}
+	configPath := "sales/methodology/config"
+	raw := call("GET", configPath, "", 200)
+	saved := call("PUT", configPath, strings.Replace(raw, "需求识别", "需求确认", 1), 200)
+	if !strings.Contains(saved, `"version":2`) && !strings.Contains(saved, `"version": 2`) || audit.count != 1 {
+		t.Fatalf("config version or audit %.150s", saved)
+	}
+	call("PUT", configPath, strings.ReplaceAll(raw, "合同签约", "绕开签约"), 400)
+	u.IsAdmin = false
+	call("PUT", configPath, raw, 403)
+	base := "sales/projects/p/"
+	call("GET", "sales/projects/other/analysis", "", 404)
+	u.ID, u.DataScope = "tech", shared.ScopeBusinessRelated
+	call("GET", base+"analysis", "", 200)
+	call("POST", base+"stage-switch", `{"active":false}`, 403)
+	call("GET", "sales/projects/other/analysis", "", 404)
+	u.ID, u.DataScope = "owner", shared.ScopeSelfOnly
+	call("POST", base+"stage-switch", `{"active":false}`, 200)
+	if msg := call("POST", base+"advance-stage", "", 400); !strings.Contains(msg, "暂停") {
+		t.Fatal(msg)
+	}
+	call("POST", base+"stage-switch", `{"active":true}`, 200)
+	call("POST", base+"advance-stage", "", 400)
+	config := seedConfig(t)
+	// 使用 M07 的实际项目表沿七步法推进，检查业务人员无法自行通过 ATI/ATB。
+	run(`UPDATE sal_projects SET owner_id='owner',is_iron_triangle=true WHERE id='sal-p-1'`)
+	iron := "sales/projects/sal-p-1/"
+	for i, stage := range config.Stages[:6] {
+		for _, cp := range stage.Checkpoints {
+			if cp.Required {
+				call("POST", iron+"checkpoints", `{"checkpointKey":"`+cp.ID+`","checked":true}`, 200)
+			}
+		}
+		if key := reviewKey(i); key != "" {
+			if msg := call("POST", iron+"advance-stage", "", 400); !strings.Contains(msg, key) {
+				t.Fatal(msg)
+			}
+			review := `{"checkpointKey":"` + key + `","checked":true}`
+			call("POST", iron+"checkpoints", review, 403)
+			u.IsAdmin = true
+			call("POST", iron+"checkpoints", review, 200)
+			u.IsAdmin = false
+		}
+		call("POST", iron+"advance-stage", `{"currentStage":"`+stageCodes[i]+`","targetStage":"`+stageCodes[i+1]+`"}`, 200)
+	}
+	call("POST", iron+"advance-stage", "", 400)
+	for _, cp := range config.Stages[5].Checkpoints {
+		if cp.Required {
+			for _, id := range []string{"p", "x", "normal", "reject"} {
+				call("POST", "sales/projects/"+id+"/checkpoints", `{"checkpointKey":"`+cp.ID+`","checked":true}`, 200)
+			}
+		}
+	}
+	for _, item := range config.AnalysisItems {
+		if item.Section == "winForce" && item.IsCenterCore {
+			call("PUT", base+"analysis", `{"entries":{"`+item.ID+`":{"achieved":true}},"fCount":33}`, 200)
+			if got := call("GET", base+"analysis", "", 200); !strings.Contains(got, "1W0F") {
+				t.Fatal(got)
+			}
+		}
+	}
+	for range 2 {
+		call("POST", base+"sync-daily-report", `{"date":"2026-12-26","planText":"复核报价"}`, 200)
+	}
+	var n int64
+	if err := tx.Table("syn_daily_reports").Where("source_project_id='p'").Count(&n).Error; err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	path := "sales/price-approvals"
+	call("POST", path, `{"projectId":"x","items":[{"quantity":1,"salesUnitPrice":100,"purchaseUnitPrice":97}]}`, 200)
+	call("POST", "sales/projects/x/advance-stage", "", 400)
+	flags.price = false
+	call("POST", "sales/projects/x/advance-stage", "", 200)
+	flags.price = true
+	call("POST", "sales/projects/normal/advance-stage", "", 200)
+	call("POST", base+"closing-summary", `{"resultType":"won"}`, 400)
+	perm.unmask = true
+	run(`INSERT INTO sys_margin_redlines(product_line,vendor_brand,redline_rate) VALUES ('','原厂',0.23)`)
+	body := `{"projectId":"p","expenseEstimate":10,"netMargin":99999,"redlineRate":0,"status":"approved","items":[
+ {"quantity":2,"vendorBrand":"原厂","listPrice":500,"salesUnitPrice":500,"purchaseUnitPrice":350},
+ {"quantity":2,"isGift":true,"salesUnitPrice":175,"purchaseUnitPrice":45}],
+ "payments":[{"supplierName":"原厂","purchaseAmount":790,"paymentCycle":"30天"}]}`
+	var rejected Approval
+	if err := json.Unmarshal([]byte(call("POST", path, strings.Replace(body, `"projectId":"p"`, `"projectId":"reject"`, 1), 200)), &rejected); err != nil {
+		t.Fatal(err)
+	}
+	var first workflow.Task
+	if err := tx.Where("instance_id=? AND state='PENDING'", rejected.WorkflowID).Take(&first).Error; err != nil {
+		t.Fatal(err)
+	}
+	u.ID = first.AssigneeID
+	call("POST", "workflows/tasks/"+first.ID+"/action", `{"action":"reject","comment":"成本过高"}`, 200)
+	u.ID = "owner"
+	call("POST", "sales/projects/reject/advance-stage", "", 400)
+	if rows := call("GET", path+"?projectId=reject", "", 200); !strings.Contains(rows, "rejected") {
+		t.Fatal(rows)
+	}
+	var a Approval
+	got := call("POST", path, body, 200)
+	if err := json.Unmarshal([]byte(got), &a); err != nil || a.NetMargin != "200.00" || a.RedlineRate != "0.2300" || !a.BelowRedline || a.Status != "pending" || len(a.Items) != 2 {
+		t.Fatal(got, err)
+	}
+	call("POST", base+"advance-stage", "", 400)
+	for i := 0; i < 4; i++ {
+		var task workflow.Task
+		if err := tx.Where("instance_id=? AND state='PENDING'", a.WorkflowID).Take(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+		if i >= 2 && task.NodeName != "低毛利高管会签" {
+			t.Fatal(task.NodeName)
+		}
+		u.ID = task.AssigneeID
+		call("POST", "workflows/tasks/"+task.ID+"/action", `{"action":"approve"}`, 200)
+		u.ID = "owner"
+		if i < 3 {
+			call("POST", base+"advance-stage", "", 400)
+		}
+	}
+	latest := path + "/latest-by-project/p"
+	if got = call("GET", latest, "", 200); !strings.Contains(got, "purchaseUnitPrice") || !strings.Contains(got, "approved") || !strings.Contains(got, "30天") {
+		t.Fatal(got)
+	}
+	perm.unmask = false
+	for _, url := range []string{latest, path} {
+		got = call("GET", url, "", 200)
+		if !strings.Contains(got, a.ID) || strings.Contains(got, "purchase") || strings.Contains(got, "marginRate") || strings.Contains(got, "netMargin") {
+			t.Fatal(got)
+		}
+	}
+	call("POST", base+"advance-stage", `{"targetStage":"合同签约"}`, 200)
+	if err := tx.Table("sal_price_approvals").Where("id=? AND status='approved'", a.ID).Count(&n).Error; err != nil || n != 1 {
+		t.Fatalf("签约时审批状态未更新: %v", err)
+	}
+	if err := tx.Table("sal_projects").Where("id IN ('p','x','normal') AND stage='4-1' AND win_rate=100 AND price_approved=(id='p')").Count(&n).Error; err != nil || n != 3 {
+		t.Fatalf("签约状态不符 %d: %v", n, err)
+	}
+	call("POST", "sales/projects/reject/stage-switch", `{"active":false}`, 200)
+	call("POST", "sales/projects/reject/closing-summary", `{"resultType":"cancelled","reasonCode":"budget","summaryText":"预算取消"}`, 200)
+	call("POST", "sales/projects/reject/stage-switch", `{"active":true}`, 400)
+	for _, n := range []int{1001, 1000} {
+		want := 200
+		if n > 1000 {
+			want = 400
+		}
+		call("POST", base+"closing-summary", `{"resultType":"won","summaryText":"`+strings.Repeat("中", n)+`"}`, want)
+	}
+}

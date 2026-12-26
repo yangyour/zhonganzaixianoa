@@ -1,0 +1,54 @@
+package methodology
+
+import (
+	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
+	s := service{deps}
+	sales := r.Group("/sales", func(c *gin.Context) {
+		if u := shared.CurrentUser(c); u == nil || u.ID == "" {
+			response.Unauthorized(c, "请先登录")
+			c.Abort()
+		} else if deps.Perm == nil || deps.Features == nil {
+			response.Forbidden(c, "权限服务不可用")
+			c.Abort()
+		}
+	})
+	feature := func(key string) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			if !deps.Features.IsEnabled(c.Request.Context(), key) {
+				response.Forbidden(c, "此功能未开通")
+				c.Abort()
+			}
+		}
+	}
+	projectAction := func(action string) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			if !deps.Perm.HasAction(c.Request.Context(), shared.CurrentUser(c), "sales.projects", action) {
+				response.Forbidden(c, "无权操作此项目")
+				c.Abort()
+			}
+		}
+	}
+	projects := sales.Group("", feature("sales.projects"))
+	projects.GET("/methodology/config", s.getConfig)
+	projects.PUT("/methodology/config", s.putConfig)
+	p := projects.Group("/projects/:id")
+	p.GET("/analysis", projectAction("view"), s.withProject(s.analysis))
+	p.Use(projectAction("update"))
+	p.POST("/checkpoints", s.withProject(s.checkpoint))
+	p.PUT("/checkpoints", s.withProject(s.checkpoint))
+	p.POST("/advance-stage", s.withProject(s.advanceStage))
+	p.PUT("/analysis", s.withProject(s.analysis))
+	p.POST("/stage-switch", s.withProject(s.stageSwitch))
+	p.POST("/sync-daily-report", feature("synergy.dailyReport"), s.withProject(s.syncReport))
+	p.POST("/closing-summary", s.withProject(s.closeProject))
+	prices := sales.Group("/price-approvals", feature("sales.priceApproval"))
+	prices.GET("", s.listApprovals)
+	prices.POST("", projectAction("update"), s.postApproval)
+	prices.GET("/latest-by-project/:projectId", s.latestApproval)
+	prices.GET("/project/:projectId/latest", s.latestApproval)
+}
