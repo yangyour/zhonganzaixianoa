@@ -91,7 +91,7 @@ func TestExternalPostgres(t *testing.T) {
 	schema := "ext_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	exec("CREATE SCHEMA " + schema)
 	exec("SET LOCAL search_path TO " + schema)
-	for _, file := range []string{"003_org_dict_audit.sql", "026_external_configs.sql", "026_external_configs.sql"} {
+	for _, file := range []string{"003_org_dict_audit.sql", "026_external_configs.sql", "026_external_configs.sql", "040_external_service_types.sql", "040_external_service_types.sql"} {
 		sql, err := os.ReadFile("../../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -181,5 +181,20 @@ func TestExternalPostgres(t *testing.T) {
 				t.Fatal("credential leaked into audit")
 			}
 		}
+	}
+
+	for _, kind := range []string{"ERP 订单", "企业微信", "截图识别", "MSP 派单"} {
+		raw = call("POST", "", `{"code":"service","name":"服务","provider":"集成测试","serviceType":"`+kind+`","authType":"API Key","endpoint":"https://example.invalid/service","apiKeyPlain":"`+apiKey+`","apiSecretPlain":"`+secret+`"}`, 200)
+		var env struct{ Data externalConfig }
+		if err := json.Unmarshal([]byte(raw), &env); err != nil || env.Data.Enabled || env.Data.ServiceType != kind {
+			t.Fatal("wrong service or default enabled")
+		}
+		path = "/" + env.Data.ID
+		call("PUT", path, `{"endpoint":"https://second.invalid/service"}`, 200)
+		var changed externalConfig
+		if err := tx.First(&changed, "id=?", env.Data.ID).Error; err != nil || changed.APIKeyEnc != "" || changed.APISecretEnc != "" {
+			t.Fatal("credential reused after endpoint change")
+		}
+		call("DELETE", path, "", 200)
 	}
 }

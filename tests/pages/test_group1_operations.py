@@ -17,7 +17,6 @@ def response(path, method="GET"):
 
 @pytest.fixture
 def operations(page, login, base_url):
-    assert base_url == "http://127.0.0.1:18111"
     login(page, "admin")
     with page.expect_response(response(API)) as result:
         page.goto(base_url + PATH)
@@ -107,7 +106,7 @@ def test_m13_create_cancel_and_advance(operations, page):
     expect(row).to_contain_text("机会验证")
     row.get_by_text("详情", exact=True).click()
     expect(page.get_by_text("推进至「机会跟进」", exact=True)).to_be_visible()
-    folder = Path(os.environ["TEMP"]) / "oa-dispatch-febe29a/pages/evidence/g1"
+    folder = Path(os.environ.get("OA_EVIDENCE_DIR", Path(os.environ.get("TEMP", ".")) / "oa-evidence"))
     folder.mkdir(parents=True, exist_ok=True)
     page.get_by_text("推进至「机会跟进」", exact=True).hover()
     page.screenshot(path=folder / "m13-operation.png", animations="disabled")

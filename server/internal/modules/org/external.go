@@ -110,7 +110,7 @@ func saveExternal(tx *gorm.DB, r *mutation) (any, error) {
 	if v.Code == "" || v.Name == "" || v.Provider == "" {
 		return nil, bad("请填写编码、服务名称和服务商")
 	}
-	if !slices.Contains([]string{"地图定位", "工商查验", "全文检索", "电子签章", "财税同步"}, v.ServiceType) ||
+	if !slices.Contains([]string{"地图定位", "工商查验", "全文检索", "电子签章", "财税同步", "ERP 订单", "企业微信", "截图识别", "MSP 派单"}, v.ServiceType) ||
 		!slices.Contains([]string{"API Key", "OAuth2", "HMAC-SHA256", "内网令牌"}, v.AuthType) {
 		return nil, bad("请选择服务和认证类型")
 	}
@@ -118,6 +118,8 @@ func saveExternal(tx *gorm.DB, r *mutation) (any, error) {
 		return nil, err
 	}
 	if previous != v.Endpoint {
+		// An edited endpoint must not inherit credentials provisioned for another service.
+		v.APIKeyEnc, v.APISecretEnc = "", ""
 		v.LatencyMs = 0
 		v.LastTestedAt = nil
 	}
