@@ -1,3 +1,4 @@
+import { PriceVoucherInput } from '@/components/crm/PriceVoucher';
 import { QuoteTerms, initialQuoteTerms } from '@/components/crm/QuoteTerms';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -337,6 +338,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   const navigate = useNavigate();
   const {
     user,
+    hasPermission,
     projects,
     getVisibleHubRows,
     openStartWorkflow,
@@ -365,7 +367,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   const [priceCreateOpen, setPriceCreateOpen] = useState(false);
   const [priceProjectId, setPriceProjectId] = useState('');
   const [priceItems, setPriceItems] = useState<EquipmentLineItem[]>(() => buildInitialPriceItems(null));
-  const [payments, setPayments] = useState<PurchasePaymentLine[]>([]);
+  const [payments, setPayments] = useState<(PurchasePaymentLine & { scan?: File })[]>([]);
   const [priceExpenseInput, setPriceExpenseInput] = useState('0');
   const [terms, setTerms] = useState(() => initialQuoteTerms());
   const [priceApplyReason, setPriceApplyReason] = useState('');
@@ -413,6 +415,12 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     setPayAmountInput('');
     setPayRemarkInput('');
   }, [hub, cfg]);
+
+  useEffect(() => {
+    setPriceCreateOpen(false);
+    setPayments([]);
+    setPriceItems([]);
+  }, [hub, user?.id]);
 
   // 价格审批总览挂载与刷新时真实请求 GET /api/v1/sales/price-approvals
   useEffect(() => {
@@ -544,7 +552,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     ]);
   };
 
-  const updatePayment = (id: string, patch: Partial<PurchasePaymentLine>) => {
+  const updatePayment = (id: string, patch: Partial<PurchasePaymentLine> & { scan?: File }) => {
     setPayments(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row));
     setPriceCreateError(null);
   };
@@ -576,6 +584,10 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       row.purchaseAmount < 0 || !Number.isFinite(row.purchaseDiscountRate) ||
       row.purchaseDiscountRate < 0 || row.purchaseDiscountRate > 100 || Number(row.purchaseDiscountRate.toFixed(2)) !== row.purchaseDiscountRate)) {
       setPriceCreateError('请核对供应商、采购金额和采购折扣');
+      return;
+    }
+    if (payments.reduce((bytes, row) => bytes + (row.scan?.size ?? 0), 0) > 32 * 1024 * 1024) {
+      setPriceCreateError('批文合计不能超过 32 MB');
       return;
     }
     const expenseVal = Number(priceExpenseInput);
@@ -619,6 +631,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
         ...(prev || (API_MODE === 'remote' ? [] : storeRows)).filter((r) => r.id !== createdRow.id),
       ]);
       setPriceCreateOpen(false);
+      setPayments([]);
       if (API_MODE === 'remote') {
         setPriceRefreshNonce((n) => n + 1);
       }
@@ -2307,7 +2320,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
               </div>
             </div>
 
-            <div className="space-y-2">
+            <fieldset disabled={priceCreateSubmitting} className="space-y-2">
               <button type="button" className="oa-btn-ghost h-7 text-xs"
                 onClick={() => setPayments(rows => [...rows, {
                   id: 'payment-' + Date.now(), supplierName: '', brandLine: '', supplierPhone: '', supplierContact: '',
@@ -2336,13 +2349,23 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                     <input type="checkbox" checked={row.isSpecialPurchase}
                       onChange={e => updatePayment(row.id, { isSpecialPurchase: e.target.checked })} />特价采购
                   </label>
+                  {API_MODE === 'remote' && hasPermission('field:unmaskAmount') && (
+                    <div className="col-span-2 flex min-w-0 items-center gap-2 sm:order-last sm:col-span-4">
+                      <PriceVoucherInput
+                        file={row.scan}
+                        disabled={priceCreateSubmitting}
+                        onChange={scan => updatePayment(row.id, { scan })}
+                        onError={setPriceCreateError}
+                      />
+                    </div>
+                  )}
                   <button type="button" className="oa-btn-ghost justify-self-end" aria-label="移除采购付款明细"
                     onClick={() => setPayments(rows => rows.filter(item => item.id !== row.id))}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
               ))}
-            </div>
+            </fieldset>
             <QuoteTerms value={terms} onChange={setTerms} />
             <div>
               <label className="mb-1.5 block font-semibold text-slate-700">申请说明</label>

@@ -80,16 +80,24 @@ type PriceItem struct {
 	ServiceYears      int         `json:"serviceYears"`
 }
 type Payment struct {
-	ApprovalID           string      `json:"-"`
-	SupplierName         string      `json:"supplierName"`
-	BrandLine            string      `json:"brandLine"`
-	PaymentCycle         string      `json:"paymentCycle"`
-	DueDate              *string     `json:"dueDate,omitempty"`
-	PurchaseAmount       json.Number `json:"purchaseAmount"`
-	PurchaseDiscountRate json.Number `json:"purchaseDiscountRate"`
-	IsSpecialPurchase    bool        `json:"isSpecialPurchase"`
-	VendorApprovalNo     string      `json:"vendorApprovalNo"`
-	ObjectKey            string      `json:"objectKey"`
+	ID                   int64        `json:"id,string,omitempty" gorm:"primaryKey;autoIncrement"`
+	VoucherName          string       `json:"-"`
+	VoucherType          string       `json:"-"`
+	VoucherSize          int64        `json:"-"`
+	VoucherUploadedBy    string       `json:"-"`
+	VoucherUploadedAt    *time.Time   `json:"-"`
+	Voucher              *voucherInfo `json:"voucher,omitempty" gorm:"-"`
+	CanUploadVoucher     bool         `json:"canUploadVoucher,omitempty" gorm:"-"`
+	ApprovalID           string       `json:"-"`
+	SupplierName         string       `json:"supplierName"`
+	BrandLine            string       `json:"brandLine"`
+	PaymentCycle         string       `json:"paymentCycle"`
+	DueDate              *string      `json:"dueDate,omitempty"`
+	PurchaseAmount       json.Number  `json:"purchaseAmount"`
+	PurchaseDiscountRate json.Number  `json:"purchaseDiscountRate"`
+	IsSpecialPurchase    bool         `json:"isSpecialPurchase"`
+	VendorApprovalNo     string       `json:"vendorApprovalNo"`
+	ObjectKey            string       `json:"-"`
 }
 type Financials struct {
 	SalesTotal      json.Number `json:"salesTotal"`

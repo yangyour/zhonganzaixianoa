@@ -1,5 +1,6 @@
 """M05–M09 真实页面回归，仅允许在第三组隔离环境执行。"""
 import os
+from base64 import b64decode
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -463,6 +464,23 @@ def test_m09_quote(page, login, base_url):
     gift.get_by_placeholder("型号").fill("DEMO-GIFT")
     gift.locator('input[type="number"]').last.fill("37.45")
     button(gift, "赠送").click()
+    # 页面隔离实例不接对象存储，附件失败时不得发起审批或清空用户输入。
+    button(page, "添加采购付款明细").click()
+    page.get_by_label("供应商", exact=True).fill("批文回归")
+    page.get_by_label("采购金额", exact=True).fill("82037.70")
+    page.get_by_label("采购折扣", exact=True).fill("80")
+    page.get_by_label("原厂批文扫描件").set_input_files({
+        "name": "voucher.png", "mimeType": "image/png",
+        "buffer": b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    })
+    with page.expect_response(api(path, "POST")) as failed:
+        button(page, "提交价格审批").click()
+    assert failed.value.status == 500
+    assert "multipart/form-data" in failed.value.request.headers["content-type"]
+    expect(page.get_by_text("批文未上传，请检查存储设置", exact=True).first).to_be_visible()
+    expect(page.get_by_text("voucher.png", exact=True)).to_be_visible()
+    expect(page.get_by_label("报价标题")).to_have_value(title)
+    button(page, "移除采购付款明细").click()
     with page.expect_response(api(path, "POST")) as saved:
         button(page, "提交价格审批").click()
     quote = data(saved.value)

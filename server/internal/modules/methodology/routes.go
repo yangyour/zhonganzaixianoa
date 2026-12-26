@@ -62,6 +62,8 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 		group.GET("/project/:projectId/latest", s.latestApproval)
 		group.GET("/:id", s.getApproval)
 		group.POST("/:id/action", s.actApproval)
+		group.POST("/:id/payments/:payment/voucher", requireAction("sales.priceApproval", "submitPrice"), s.uploadPriceVoucher)
+		group.GET("/:id/payments/:payment/voucher", requireAction("data", "download"), s.downloadPriceVoucher)
 	}
 	registerPriceRoutes(sales.Group("/price-approvals", feature("sales.priceApproval")))
 	registerPriceRoutes(r.Group("/pricing/approvals", requireAuth, feature("sales.priceApproval")))

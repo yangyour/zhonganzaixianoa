@@ -156,7 +156,23 @@ export interface BackendPriceItemDTO {
   serviceYears?: number;
 }
 
+export interface PriceVoucher {
+  name: string;
+  size: number;
+  contentType: 'application/pdf' | 'image/png' | 'image/jpeg';
+}
+
+export interface QuotedPayment extends PurchasePaymentLine {
+  approvalId?: string;
+  paymentId?: string;
+  voucher?: PriceVoucher;
+  canUploadVoucher?: boolean;
+}
+
 export interface BackendPricePaymentDTO {
+  id?: string;
+  voucher?: PriceVoucher;
+  canUploadVoucher?: boolean;
   supplierName?: string;
   brandLine?: string;
   paymentCycle?: string;
@@ -165,7 +181,6 @@ export interface BackendPricePaymentDTO {
   purchaseDiscountRate?: string | number;
   isSpecialPurchase?: boolean;
   vendorApprovalNo?: string;
-  objectKey?: string;
 }
 
 export interface BackendPriceApprovalDTO extends BackendFinancialSummaryDTO {
@@ -223,7 +238,7 @@ export interface PriceApprovalRecordMeta {
   belowRedline?: boolean;
   masked?: boolean;
   items?: EquipmentLineItem[];
-  purchaseLines?: PurchasePaymentLine[];
+  purchaseLines?: QuotedPayment[];
   financials?: PriceApprovalFinancials;
   backendIncl?: BackendCalculatedBasis;
   backendExcl?: BackendCalculatedBasis;
@@ -290,7 +305,7 @@ export interface CreatePriceApprovalPayload {
   estimatedExpenseAmount?: number;
   companyMarginRedline?: number;
   items: EquipmentLineItem[];
-  purchaseLines?: PurchasePaymentLine[];
+  purchaseLines?: (PurchasePaymentLine & { scan?: File })[];
 }
 
 export interface CreatedPriceApprovalRecord {
@@ -1073,10 +1088,14 @@ export function adaptBackendPriceApproval(dto: BackendPriceApprovalDTO): {
         }))
       : undefined;
 
-  const purchaseLines: PurchasePaymentLine[] | undefined =
+  const purchaseLines: QuotedPayment[] | undefined =
     !masked && Array.isArray(dto.payments)
       ? dto.payments.map((p, idx) => ({
-          id: `${dto.id}-pay-${idx + 1}`,
+          id: dto.id + '-pay-' + (p.id || idx + 1),
+          approvalId: dto.id,
+          paymentId: p.id,
+          voucher: p.voucher,
+          canUploadVoucher: p.canUploadVoucher,
           supplierName: p.supplierName?.trim() || '—',
           supplierContact: '',
           supplierPhone: '',
@@ -1419,7 +1438,7 @@ async function requestPricingJson<T>(
   const { timeoutMs = 15000, signal: externalSignal, ...fetchOpts } = options;
   const token = getAuthToken();
   const headers: HeadersInit = {
-    'Content-Type': 'application/json',
+    ...(fetchOpts.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(fetchOpts.headers || {}),
   };
@@ -1466,6 +1485,40 @@ async function requestPricingJson<T>(
     window.clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
   }
+}
+
+const voucherPath = (approvalId: string, paymentId: string) =>
+  PRICING_API_ENDPOINTS.detail(approvalId) + '/payments/' + encodeURIComponent(paymentId) + '/voucher';
+
+export async function uploadPriceVoucher(approvalId: string, paymentId: string, file: File) {
+  const body = new FormData();
+  body.append('file', file);
+  const { data } = await requestPricingJson<{
+    approvalId: string; paymentId: string; uploaded: boolean; voucher?: PriceVoucher;
+  }>(voucherPath(approvalId, paymentId), { method: 'POST', body, timeoutMs: 60000 });
+  if (!data?.uploaded || data.approvalId !== approvalId || data.paymentId !== paymentId) {
+    throw new Error('未确认上传结果，请刷新核对');
+  }
+  return data;
+}
+
+export async function readPriceVoucher(
+  approvalId: string, paymentId: string, voucher: PriceVoucher, signal: AbortSignal
+): Promise<Blob> {
+  const token = getAuthToken();
+  const response = await fetch(API_BASE_URL + voucherPath(approvalId, paymentId), {
+    headers: token ? { Authorization: 'Bearer ' + token } : {},
+    cache: 'no-store',
+    signal,
+  });
+  if (!response.ok) throw new Error(response.status === 403 ? '无权查看批文' : '批文读取失败');
+  const file = await response.blob();
+  if (signal.aborted || getAuthToken() !== token) throw new DOMException('已取消', 'AbortError');
+  if (!['image/jpeg', 'image/png', 'application/pdf'].includes(file.type) ||
+      file.type !== voucher.contentType || !file.size || file.size !== voucher.size) {
+    throw new Error('批文内容不完整，请重新查看');
+  }
+  return file;
 }
 
 function formatBackendRate(raw: unknown, fallbackRate = 0.13): string {
@@ -1664,35 +1717,40 @@ export async function createPriceApproval(
     !hasNumber(line.purchaseDiscountRate) || line.purchaseDiscountRate < 0 || line.purchaseDiscountRate > 100)) {
     return { data: localResult, source: 'fallback', fallbackReason: '请核对采购金额和采购折扣' };
   }
-  const backendPayments = purchaseLines.map((p) => ({
-      supplierName: p.supplierName?.trim() || '',
-      brandLine: p.brandLine?.trim() || '',
-      paymentCycle: p.paymentCycle?.trim() || '',
-      purchaseAmount: round2(Math.max(0, safeNum(p.purchaseAmount, 0))).toFixed(2),
-      purchaseDiscountRate: formatBackendRate(p.purchaseDiscountRate, 0),
-      isSpecialPurchase: Boolean(p.isSpecialPurchase),
-      vendorApprovalNo: p.vendorApprovalNo?.trim() || '',
-      objectKey: '',
-    }));
+  const quote = JSON.stringify({
+    projectId,
+    title: payload.title.trim(),
+    businessType: payload.businessType || '自产',
+    serviceType: payload.serviceType || '我司服务',
+    salesPaymentCycle: payload.salesPaymentCycle?.trim() || '',
+    applyReason: payload.applyReason?.trim() || '',
+    linkedProjectId: projectId,
+    expenseEstimate: round2(expense).toFixed(2),
+    items: backendItems,
+    payments: purchaseLines.map(line => ({
+      supplierName: line.supplierName?.trim() || '',
+      brandLine: line.brandLine?.trim() || '',
+      paymentCycle: line.paymentCycle?.trim() || '',
+      purchaseAmount: round2(line.purchaseAmount).toFixed(2),
+      purchaseDiscountRate: formatBackendRate(line.purchaseDiscountRate, 0),
+      isSpecialPurchase: Boolean(line.isSpecialPurchase),
+      vendorApprovalNo: line.vendorApprovalNo?.trim() || '',
+    })),
+  });
 
   try {
-    const res = await requestPricingJson<BackendPriceApprovalDTO | Partial<CreatedPriceApprovalRecord>>(
+    let body: string | FormData = quote;
+    if (purchaseLines.some(line => line.scan)) {
+      const form = new FormData();
+      form.append('quote', quote);
+      purchaseLines.forEach(({ scan }, index) => {
+        if (scan) form.append('voucher-' + index, scan);
+      });
+      body = form;
+    }
+    const res = await requestPricingJson<BackendPriceApprovalDTO>(
       PRICING_API_ENDPOINTS.create,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          projectId,
-          title: payload.title.trim(),
-          businessType: payload.businessType || '自产',
-          serviceType: payload.serviceType || '我司服务',
-          salesPaymentCycle: payload.salesPaymentCycle?.trim() || '',
-          applyReason: payload.applyReason?.trim() || '',
-          linkedProjectId: projectId,
-          expenseEstimate: round2(expense).toFixed(2),
-          items: backendItems,
-          payments: backendPayments,
-        }),
-      }
+      { method: 'POST', body, timeoutMs: body instanceof FormData ? 60000 : 15000 }
     );
 
     if (isBackendPriceApprovalDTO(res.data) && res.data.id && res.data.projectId === projectId) {

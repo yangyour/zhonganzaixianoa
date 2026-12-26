@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { isKnownVendor, VendorLogo } from '@/components/common/VendorLogo';
+import { PriceVoucherCell } from '@/components/crm/PriceVoucher';
 import { Modal } from '@/components/common/Modal';
 import {
   DEFAULT_MARGIN_REDLINE,
@@ -665,7 +666,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                       {Number.isFinite(pl.purchaseAmount) ? formatCurrency(pl.purchaseAmount) : '—'}
                     </td>
                     <td className="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right">
-                      {API_MODE === 'remote' ? (pl.vendorApprovalNo || '—') : (
+                      {API_MODE === 'remote' ? <PriceVoucherCell line={pl} /> : (
                       <button
                         type="button"
                         onClick={() => setPreviewLine(pl)}
