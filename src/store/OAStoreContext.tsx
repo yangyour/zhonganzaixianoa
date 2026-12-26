@@ -1163,9 +1163,9 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (username: string, password: string): boolean => {
       const normalizedUser = username.trim().toLowerCase();
       const matchedPersona = BRAND_CONFIG.demoPersonas.find((p) => p.username === normalizedUser);
-      const validDemoPwd = password === 'zazx@2026' || password === '123456';
+      const validDemoPwd = password === '123' || password === 'zazx@2026' || password === '123456';
       if (!matchedPersona || !validDemoPwd) {
-        pushToast('账号或密码错误（演示可用 admin / zazx@2026）', 'error');
+        pushToast('账号或密码错误，请核对后重新输入', 'error');
         return false;
       }
       const nextUser = buildUserFromPersona(matchedPersona.id, '账号密码');

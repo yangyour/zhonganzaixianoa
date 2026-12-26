@@ -107,7 +107,9 @@ export const LoginPage: React.FC = () => {
       const canUseLocalStoreLogin =
         Boolean(matchedDemo) && (password === '123' || password === 'zazx@2026' || password === '123456');
 
-      if (canUseLocalStoreLogin) {
+      if (res.data.source === 'remote') {
+        loginWithSSO('账号密码', res.data.user.personaId || 'admin');
+      } else if (canUseLocalStoreLogin) {
         login(trimmedUser, password);
       } else {
         loginWithSSO('账号密码', res.data.user.personaId || 'admin');
