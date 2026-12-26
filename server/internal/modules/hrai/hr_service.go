@@ -55,8 +55,16 @@ func (m module) onboard(c *gin.Context) {
 		if e := provision(tx, id, in.Username, string(hash), person, *in.BaseSalary); e != nil {
 			return e
 		}
-		if e := tx.Exec(`UPDATE hr_employee_archives a SET education=c.education,school=c.school,work_years=c.work_years,
-            previous_company=c.last_company FROM hr_candidates c WHERE c.id=? AND a.id=?`, c.Param("id"), id).Error; e != nil {
+		if e := tx.Exec(`UPDATE hr_employee_archives a SET education=c.education,school=c.school,major=c.major,work_years=c.work_years,
+            previous_company=c.last_company,resume_summary=concat_ws(E'\n',nullif(c.resume_summary,''),nullif(c.cert_summary,'')) FROM hr_candidates c WHERE c.id=? AND a.id=?`, c.Param("id"), id).Error; e != nil {
+			return e
+		}
+		var vendors string
+		if e := tx.Raw(`UPDATE sys_users u SET phone=c.phone FROM hr_candidates c
+            WHERE c.id=? AND u.id=? RETURNING c.vendor_certs::text`, c.Param("id"), id).Row().Scan(&vendors); e != nil {
+			return e
+		}
+		if e := storeVendorCerts(tx, id, parseStringSlice(vendors)); e != nil {
 			return e
 		}
 		return changed(tx.Exec("UPDATE hr_candidates SET status='onboarded',employee_id=? WHERE id=?", id, c.Param("id")))
@@ -93,6 +101,9 @@ func (m module) archiveEmployee(c *gin.Context, id, successorID, successorName, 
 	data := gin.H{"empId": id, "archivedAt": time.Now().UTC(), "action": "离职归档", "date": time.Now().Format(time.DateOnly), "handedOverCount": 0}
 	err := m.db(c).Transaction(func(tx *gorm.DB) error {
 		var next successor
+		if err := lockActiveArchive(tx, id); err != nil {
+			return err
+		}
 		if successorID != "" || successorName != "" {
 			q := tx.Table("sys_users").Select("id,name,dept_id,dept_name").Where("status='active' AND role_ids @> '[\"role:sales\"]'::jsonb")
 			if successorID != "" {
@@ -131,13 +142,29 @@ func (m module) archiveEmployee(c *gin.Context, id, successorID, successorName, 
 		if e := tx.Exec("INSERT INTO hr_lifecycle_milestones(id,employee_id,event,detail) VALUES(?,?,'离职归档',?)", uuid.NewString(), id, detail).Error; e != nil {
 			return e
 		}
+		data["handoverId"] = uuid.NewString()
 		if next.ID != "" {
-			owner := map[string]any{"owner_id": next.ID, "owner_name": next.Name, "dept_id": next.DeptID, "dept_name": next.DeptName, "updated_at": gorm.Expr("now()")}
-			customers := tx.Table("crm_customers").Where("owner_id=?", id).Updates(owner)
+			// CRM 转移履历、待认领申请与档案在同一事务内处理。
+			if e := tx.Exec(`INSERT INTO crm_customer_transfer_logs(customer_id,from_owner_id,to_owner_id,operator_id,reason,batch_id)
+              SELECT id,owner_id,?,?,'员工离职交接',? FROM crm_customers WHERE owner_id=? ORDER BY id FOR UPDATE`,
+				next.ID, shared.CurrentUser(c).ID, data["handoverId"], id).Error; e != nil {
+				return e
+			}
+			if e := tx.Exec(`UPDATE crm_customer_claim_requests SET status='superseded'
+              WHERE status='pending' AND customer_id IN (SELECT customer_id FROM crm_customer_transfer_logs WHERE batch_id=?)`, data["handoverId"]).Error; e != nil {
+				return e
+			}
+			owner := func() map[string]any {
+				return map[string]any{"owner_id": next.ID, "owner_name": next.Name, "dept_id": next.DeptID, "dept_name": next.DeptName, "updated_at": gorm.Expr("now()")}
+			}
+			customerOwner := owner()
+			customerOwner["pre_sales_owner_id"] = gorm.Expr("coalesce(nullif(pre_sales_owner_id,?), '')", next.ID)
+			customerOwner["delivery_owner_id"] = gorm.Expr("coalesce(nullif(delivery_owner_id,?), '')", next.ID)
+			customers := tx.Table("crm_customers").Where("owner_id=?", id).Updates(customerOwner)
 			if customers.Error != nil {
 				return customers.Error
 			}
-			projects := tx.Table("sal_projects").Where("owner_id=?", id).Where(activeProjects).Updates(owner)
+			projects := tx.Table("sal_projects").Where("owner_id=?", id).Where(activeProjects).Updates(owner())
 			if projects.Error != nil {
 				return projects.Error
 			}
@@ -148,7 +175,6 @@ func (m module) archiveEmployee(c *gin.Context, id, successorID, successorName, 
 		if e := tx.Raw("UPDATE sys_auth_sessions SET revoked=true WHERE user_id=? AND NOT revoked RETURNING id", id).Scan(&sessions).Error; e != nil {
 			return e
 		}
-		data["handoverId"] = uuid.NewString()
 		if e := org.AppendAudit(tx, shared.CurrentUser(c), "hr", "offboard-handover", id, data, c.ClientIP()); e != nil {
 			return e
 		}
@@ -188,6 +214,9 @@ func (m module) adjust(c *gin.Context) {
 	}
 	id := uuid.NewString()
 	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		if err := lockActiveArchive(tx, in.EmployeeID); err != nil {
+			return err
+		}
 		var slip struct {
 			ID         string
 			BaseSalary float64
@@ -226,7 +255,8 @@ func (m module) loadTalentGrid(db *gorm.DB, yearParam string) ([]talentGridRow, 
 	var rows []talentGridRow
 	var err error
 	if db.Dialector.Name() == "postgres" {
-		err = db.Raw(`SELECT a.id employee_id,a.name,g.grade,b.composite_score FROM hr_employee_archives a
+		err = db.Raw(`SELECT a.id employee_id,a.name,g.grade,least(99,round((SELECT avg(value::numeric) FROM jsonb_array_elements_text(b.dimensions))) +
+          least(8,round(coalesce((SELECT sum(points) FROM hr_contribution_records r WHERE r.employee_id=a.id AND extract(year FROM r.created_at)=g.year),0)/10.0))) AS composite_score FROM hr_employee_archives a
  JOIN hr_annual_growth_records g ON g.employee_id=a.id JOIN hr_competency_assessments b ON b.employee_id=a.id AND b.year=g.year
  WHERE a.status='active' AND g.year=coalesce(nullif(?,'')::int,extract(year FROM current_date)) ORDER BY a.id`, yearParam).Scan(&rows).Error
 	} else {
@@ -265,7 +295,7 @@ func advice(c *gin.Context, items any, basis string, err error) {
 func (m module) radar(c *gin.Context) {
 	var rows []certificate
 	db := m.db(c).Table("hr_employee_certificates AS cert").Select("cert.employee_id,cert.name,cert.vendor_brand,cert.expire_date").
-		Joins("JOIN hr_employee_archives a ON a.id=cert.employee_id AND a.status='active' AND cert.expire_date IS NOT NULL")
+		Joins("JOIN hr_employee_archives a ON a.id=cert.employee_id AND a.status='active' AND cert.expire_date IS NOT NULL AND cert.category='原厂认证' AND (cert.issue_date IS NULL OR cert.issue_date<=current_date)")
 	if brand := c.Query("vendorBrand"); brand != "" {
 		db = db.Where("cert.vendor_brand=?", brand)
 	}
@@ -299,6 +329,20 @@ func (m module) successorVendors(c *gin.Context, source string, ids []string) (m
 
 const validCert = "(issue_date IS NULL OR issue_date<=current_date) AND (expire_date IS NULL OR expire_date>=current_date)"
 
+// 人事推荐与评估只统计发起人按业务权限能看到的项目、客户和交付单。
+func (m module) visibleBusiness(c *gin.Context, table, flag string) *gorm.DB {
+	u, ctx := shared.CurrentUser(c), c.Request.Context()
+	q := m.db(c).Table(table)
+	if m.Perm == nil || !m.Features.IsEnabled(ctx, flag) || (flag != "basics.customer" && !m.Perm.HasAction(ctx, u, flag, "view")) {
+		return q.Where("1=0")
+	}
+	cols := shared.ScopeColumns{OwnerCol: "owner_id", SalesCol: "owner_id", PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators", DeptCol: "dept_id"}
+	if table == "del_pmp_orders" {
+		cols.PreSalesCol, cols.AfterSalesCol = "tech_lead_id", "tech_lead_id"
+	}
+	return m.Perm.ApplyDataScope(q, u, cols)
+}
+
 func (m module) recommend(kind string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tracks := []string{"销售序列", "售前方案", "交付售后"}
@@ -313,9 +357,12 @@ func (m module) recommend(kind string) gin.HandlerFunc {
 			}
 		}
 		var rows []recommendation
+		projects := m.visibleBusiness(c, "sal_projects", "sales.projects").Where(activeProjects).Select("owner_id,pre_sales_owner_id,delivery_owner_id")
+		var delivery *gorm.DB
 		deliveryLoad := "0"
 		if kind != "offboard-successor-recommend" && m.Features.IsEnabled(c.Request.Context(), "consign.pmpDelivery") {
-			deliveryLoad = "(SELECT count(*) FROM del_pmp_orders d WHERE d.tech_lead_id=a.id AND d.pmp_stage<>'完成')"
+			delivery = m.visibleBusiness(c, "del_pmp_orders", "consign.pmpDelivery").Where("pmp_stage<>'完成'").Select("tech_lead_id")
+			deliveryLoad = "(SELECT count(*) FROM (?) d WHERE d.tech_lead_id=a.id)"
 		}
 		brand := c.Query("vendorBrand")
 		var in struct {
@@ -345,6 +392,7 @@ func (m module) recommend(kind string) gin.HandlerFunc {
 				source = ids[0]
 			}
 		}
+		args := []any{}
 		extra := ""
 		var matches map[string][]string
 		handover := kind == "offboard-successor-recommend" && c.Request.Method == "POST"
@@ -355,18 +403,24 @@ func (m module) recommend(kind string) gin.HandlerFunc {
 				result(c, nil, e)
 				return
 			}
-			extra = "(SELECT count(*) FROM crm_customers WHERE owner_id=a.id) clients,"
+			args = append(args, m.visibleBusiness(c, "crm_customers", "basics.customer").Select("owner_id"))
+			extra = "(SELECT count(*) FROM (?) c WHERE c.owner_id=a.id) clients,"
 			if m.Features.IsEnabled(c.Request.Context(), "hr.talent") {
 				extra += "(SELECT grade FROM hr_annual_growth_records WHERE employee_id=a.id ORDER BY year DESC LIMIT 1) grade,"
 			}
 		}
+		args = append(args, source, brand, brand, projects)
+		if delivery != nil {
+			args = append(args, delivery)
+		}
+		args = append(args, tracks, kind, source)
 		err := m.db(c).Raw(`SELECT a.id employee_id,a.name,a.track,a.title,u.dept_name,`+extra+`coalesce(a.dept_id=(SELECT dept_id FROM sys_users WHERE id=?),false) same_dept,
  (SELECT count(*) FROM hr_employee_certificates e WHERE e.employee_id=a.id AND `+validCert+` AND (?='' OR vendor_brand=?)) certificates,
- (SELECT count(*) FROM sal_projects p WHERE `+activeProjects+` AND a.id IN (owner_id,pre_sales_owner_id,delivery_owner_id)) projects, `+deliveryLoad+` deliveries
+ (SELECT count(*) FROM (?) p WHERE a.id IN (owner_id,pre_sales_owner_id,delivery_owner_id)) projects, `+deliveryLoad+` deliveries
  FROM hr_employee_archives a JOIN sys_users u ON u.id=a.id WHERE a.status='active' AND u.status='active'
  AND a.track IN ? AND (?<>'offboard-successor-recommend' OR (a.id<>? AND u.role_ids @> '["role:sales"]'::jsonb))
  AND NOT EXISTS(SELECT 1 FROM hr_leave_requests l WHERE l.employee_id=a.id AND l.status='approved' AND current_date BETWEEN start_date AND end_date)
- ORDER BY a.id`, source, brand, brand, tracks, kind, source).Scan(&rows).Error
+ ORDER BY a.id`, args...).Scan(&rows).Error
 		for i, r := range rows {
 			score := 50 + min(r.Certificates, 3)*10 - min(r.Projects+r.Deliveries, 10)*4
 			if r.SameDept {

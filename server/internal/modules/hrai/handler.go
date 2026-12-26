@@ -24,7 +24,7 @@ type resourceSpec struct {
 
 var resources = []resourceSpec{
 	{"employees", "hr_employee_archives", "name dept_id track title hire_date education school major work_years previous_company resume_summary", false, false},
-	{"candidates", "hr_candidates", "name dept_id track title status resume_key education school work_years last_company expected_salary_k vendor_certs cert_summary interviewer cand_scores interview_note", false, true},
+	{"candidates", "hr_candidates", "name dept_id track title status resume_key resume_summary phone education school major work_years last_company expected_salary_k vendor_certs cert_summary interviewer cand_scores interview_note", false, true},
 	{"certificates", "hr_employee_certificates", "employee_id vendor_brand name expire_date file_key category level cert_no issue_date", false, false},
 	{"attendance", "hr_attendance_monthly", "employee_id month days", false, false},
 	{"leaves", "hr_leave_requests", "employee_id start_date end_date reason status type days approver", false, false},
@@ -205,6 +205,10 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 		if s.path == "leaves" && staff {
 			q = q.Where("status='pending'")
 		}
+		freezeOnExit := s.path == "certificates" || s.path == "performance" || s.path == "competency" || s.path == "contributions" || s.path == "idp"
+		if freezeOnExit {
+			q = q.Where("employee_id IN (SELECT id FROM hr_employee_archives WHERE status='active')")
+		}
 		if s.path == "performance" {
 			q = q.Where("archived_at IS NULL")
 		}
@@ -237,12 +241,20 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 			response.BadRequest(c, "请填写记录")
 			return
 		}
-		if s.path == "employees" && id == "" && body["employeeId"] == nil {
+		if s.path == "candidates" && id != "" && body["status"] != nil && body["status"] != "rejected" {
+			result(c, nil, errInvalid)
+			return
+		}
+		if s.path == "employees" && id == "" && (body["employeeId"] == nil || body["baseMonthlySalary"] != nil) {
 			m.createEmployee(c, body)
 			return
 		}
 		if s.path == "competency" && id != "" && body["scores"] != nil {
 			m.saveScores(c, body)
+			return
+		}
+		if s.path == "leaves" && id != "" && (body["status"] != nil || body["approver"] != nil) {
+			result(c, nil, errInvalid)
 			return
 		}
 		if s.path == "leaves" && id == "" {
@@ -251,6 +263,7 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 				return
 			}
 			delete(body, "status")
+			delete(body, "approver")
 		}
 		if s.path == "leaves" && !staff && (body["empId"] != nil && body["empId"] != u.ID || body["empName"] != nil && u.Name != "" && body["empName"] != u.Name) {
 			response.Forbidden(c, "仅可提交本人请假")
@@ -307,7 +320,7 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 				}
 				body["deptId"] = ids[0]
 			}
-			if body["status"] == "Offer" || body["stage"] == "Offer待入职" {
+			if id == "" && (body["status"] == "Offer" || body["stage"] == "Offer待入职") {
 				body["status"] = "offer"
 			}
 		}
@@ -364,6 +377,10 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 		if s.path == "candidates" || s.path == "portraits" {
 			values["updated_at"] = time.Now()
 		}
+		if s.path == "portraits" && id != "" && db.Dialector.Name() == "postgres" {
+			// 首次编辑也保留修改前的招聘口径，直到 HR 确认同步。
+			values["recruitment_snapshot"] = gorm.Expr("coalesce(recruitment_snapshot,to_jsonb(t)-'recruitment_snapshot'-'synced_at')")
+		}
 		if s.path == "payroll" && (values["perf_bonus"] != nil || values["contribution_bonus"] != nil || values["social_deduction"] != nil) {
 			values["net_pay"] = nil
 		}
@@ -383,7 +400,17 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 				}
 			}
 			values["id"] = id
-			err = db.Table(s.table).Create(&values).Error
+			if freezeOnExit {
+				emp, _ := values["employee_id"].(string)
+				err = db.Transaction(func(tx *gorm.DB) error {
+					if e := lockActiveArchive(tx, emp); e != nil {
+						return e
+					}
+					return tx.Table(s.table).Create(&values).Error
+				})
+			} else {
+				err = db.Table(s.table).Create(&values).Error
+			}
 		} else {
 			delete(values, "employee_id")
 			if s.path == "payroll" {
@@ -521,6 +548,22 @@ func (m module) hrBootstrap(c *gin.Context) {
 	}
 
 	candidates := make([]gin.H, 0)
+	if staff && db.Dialector.Name() == "postgres" {
+		// 人事可能看不到销售明细，只提示离职时是否必须指定接棒人。
+		var owners []string
+		if err := db.Raw("SELECT owner_id FROM crm_customers WHERE owner_id<>'' UNION SELECT owner_id FROM sal_projects WHERE " + activeProjects).Scan(&owners).Error; err != nil {
+			result(c, nil, err)
+			return
+		}
+		busy := make(map[string]bool, len(owners))
+		for _, id := range owners {
+			busy[id] = true
+		}
+		for _, row := range employees {
+			id, _ := row["id"].(string)
+			row["requiresHandover"] = busy[id]
+		}
+	}
 	if staff {
 		candidates, err = records(db.Table("hr_candidates AS t"))
 		if err != nil {
@@ -738,6 +781,9 @@ func (m module) recordSalaryOrHonor(c *gin.Context) {
 	}
 	id := uuid.NewString()
 	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		if err := lockActiveArchive(tx, empID); err != nil {
+			return err
+		}
 		var slip struct {
 			ID         string
 			BaseSalary float64

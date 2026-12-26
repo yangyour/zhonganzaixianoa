@@ -109,8 +109,8 @@ func (m module) saveScores(c *gin.Context, body map[string]any) {
 }
 func (m module) addContribution(c *gin.Context) {
 	var in struct {
-		Dimension, Title, MetricText string
-		Points                       int
+		Dimension, Title, MetricText, SourceKey string
+		Points                                  int
 	}
 	if c.ShouldBindJSON(&in) != nil || strings.TrimSpace(in.Title) == "" || strings.TrimSpace(in.Dimension) == "" {
 		result(c, nil, errInvalid)
@@ -118,7 +118,23 @@ func (m module) addContribution(c *gin.Context) {
 	}
 	now := time.Now()
 	row := gin.H{"id": uuid.NewString(), "employee_id": c.Param("id"), "dimension": in.Dimension, "title": in.Title, "description": in.Title, "metric_text": in.MetricText, "points": in.Points, "verified_by": shared.CurrentUser(c).Name, "created_at": now}
-	err := m.db(c).Table("hr_contribution_records").Create(map[string]any(row)).Error
+	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		if e := lockActiveArchive(tx, c.Param("id")); e != nil {
+			return e
+		}
+		if in.SourceKey != "" {
+			evidence, err := m.contributionEvidence(c, tx, in.SourceKey, nil)
+			if err != nil {
+				return err
+			}
+			if len(evidence) != 1 || evidence[0]["empId"] != c.Param("id") || evidence[0]["title"] != in.Title ||
+				evidence[0]["dimension"] != in.Dimension || evidence[0]["metricText"] != in.MetricText || evidence[0]["points"] != in.Points {
+				return errConflict
+			}
+			row["id"] = "oa:" + in.SourceKey
+		}
+		return tx.Table("hr_contribution_records").Create(map[string]any(row)).Error
+	})
 	result(c, gin.H{"id": row["id"], "year": now.Year(), "dimension": in.Dimension, "title": in.Title, "metricText": in.MetricText, "points": in.Points, "verifiedBy": row["verified_by"], "date": now.Format(time.DateOnly)}, err)
 }
 func (m module) saveIDP(c *gin.Context) {

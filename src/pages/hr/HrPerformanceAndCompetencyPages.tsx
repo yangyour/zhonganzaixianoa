@@ -126,7 +126,7 @@ export const HrPerformancePage: React.FC = () => {
 
   const calibrationAudits = useMemo(
     () =>
-      activeEmployees.map((emp) => ({
+      activeEmployees.filter((e) => e.hasPerformance !== false).map((emp) => ({
         emp,
         analysis: analyzePerfCalibration(
           emp,
@@ -146,7 +146,7 @@ export const HrPerformancePage: React.FC = () => {
 
   const filtered = useMemo(() => {
     const list = activeEmployees.filter((e) => {
-      if (gradeFilter !== '全部' && e.currentPerfGrade !== gradeFilter) return false;
+      if (gradeFilter !== '全部' && (e.hasPerformance === false || e.currentPerfGrade !== gradeFilter)) return false;
       if (keyword.trim()) {
         const kw = keyword.trim().toLowerCase();
         return (
@@ -173,30 +173,31 @@ export const HrPerformancePage: React.FC = () => {
     });
   }, [activeEmployees, gradeFilter, keyword, sortState, getLiveOaMetrics]);
 
-  const highPerfCount = activeEmployees.filter(
+  const rated = useMemo(() => activeEmployees.filter((e) => e.hasPerformance !== false), [activeEmployees]);
+  const highPerfCount = rated.filter(
     (e) => e.currentPerfGrade === 'S' || e.currentPerfGrade === 'A'
   ).length;
-  const highPerfPct = Math.round((highPerfCount / Math.max(1, activeEmployees.length)) * 100);
-  const avgScore = activeEmployees.length
+  const highPerfPct = Math.round((highPerfCount / Math.max(1, rated.length)) * 100);
+  const avgScore = rated.length
     ? (
-        activeEmployees.reduce((s, e) => s + e.currentPerfScore, 0) / activeEmployees.length
+        rated.reduce((s, e) => s + e.currentPerfScore, 0) / rated.length
       ).toFixed(1)
-    : '0.0';
+    : '—';
 
   const gradeCounts = useMemo<Record<HrPerformanceGrade, number>>(
     () => ({
-      S: activeEmployees.filter((e) => e.currentPerfGrade === 'S').length,
-      A: activeEmployees.filter((e) => e.currentPerfGrade === 'A').length,
-      'B+': activeEmployees.filter((e) => e.currentPerfGrade === 'B+').length,
-      B: activeEmployees.filter((e) => e.currentPerfGrade === 'B').length,
-      C: activeEmployees.filter((e) => e.currentPerfGrade === 'C').length,
+      S: rated.filter((e) => e.currentPerfGrade === 'S').length,
+      A: rated.filter((e) => e.currentPerfGrade === 'A').length,
+      'B+': rated.filter((e) => e.currentPerfGrade === 'B+').length,
+      B: rated.filter((e) => e.currentPerfGrade === 'B').length,
+      C: rated.filter((e) => e.currentPerfGrade === 'C').length,
     }),
-    [activeEmployees]
+    [rated]
   );
 
   const rankItems = useMemo(
     () =>
-      [...activeEmployees]
+      [...rated]
         .sort((a, b) => b.currentPerfScore - a.currentPerfScore)
         .slice(0, 6)
         .map((e) => ({
@@ -206,7 +207,7 @@ export const HrPerformancePage: React.FC = () => {
           value: e.currentPerfScore,
           metaTag: e.currentPerfGrade,
         })),
-    [activeEmployees]
+    [rated]
   );
 
   const cellPy = rowPadY(density);
@@ -238,7 +239,7 @@ export const HrPerformancePage: React.FC = () => {
               ...GRADES.map((g) => ({
                 value: g,
                 label: g,
-                count: activeEmployees.filter((e) => e.currentPerfGrade === g).length,
+                count: rated.filter((e) => e.currentPerfGrade === g).length,
               })),
             ]}
           />
@@ -287,8 +288,8 @@ export const HrPerformancePage: React.FC = () => {
 
       <MetricBand cols={4}>
         <MetricTile
-          label="2026 年度参评人数"
-          value={activeEmployees.length}
+          label="本年度已核定人数"
+          value={rated.length}
           unit="人"
           subLabel={`S 级 ${gradeCounts.S} 人 · A 级 ${gradeCounts.A} 人`}
           icon={<Award className="h-3.5 w-3.5" />}
@@ -308,7 +309,6 @@ export const HrPerformancePage: React.FC = () => {
           label="全员平均考核分"
           value={avgScore}
           unit="分"
-          sparkline={[84.2, 85.8, 87.5, 88.9, Number(avgScore)]}
           subLabel="绩优基准 88 分"
           icon={<Target className="h-3.5 w-3.5" />}
           tone="teal"
@@ -326,14 +326,14 @@ export const HrPerformancePage: React.FC = () => {
       {/* 上半区：左正态分布校准 + 右绩优标杆榜 */}
       <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 xl:grid-cols-12">
         <SurfaceCard
-          title="2026 年度绩效等级正态分布"
-          badge={`${activeEmployees.length} 人`}
+          title="本年度绩效等级分布"
+          badge={`${rated.length} 人`}
           icon={<Award className="h-3.5 w-3.5" />}
           className="xl:col-span-7"
         >
           <PerfNormalDistChart
             counts={gradeCounts}
-            total={activeEmployees.length}
+            total={rated.length}
             selectedGrade={gradeFilter}
             onSelectGrade={setGradeFilter}
           />
@@ -344,7 +344,7 @@ export const HrPerformancePage: React.FC = () => {
                 grade: 'S 卓越',
                 guide: '建议 ≤20%',
                 maxPct: 20,
-                count: activeEmployees.filter((e) => e.currentPerfGrade === 'S').length,
+                count: rated.filter((e) => e.currentPerfGrade === 'S').length,
                 tone: 'text-[#2356D8]',
               },
               {
@@ -352,7 +352,7 @@ export const HrPerformancePage: React.FC = () => {
                 grade: 'A 优秀',
                 guide: '建议 30%',
                 maxPct: 40,
-                count: activeEmployees.filter((e) => e.currentPerfGrade === 'A').length,
+                count: rated.filter((e) => e.currentPerfGrade === 'A').length,
                 tone: 'text-[#0F8A5F]',
               },
               {
@@ -360,7 +360,7 @@ export const HrPerformancePage: React.FC = () => {
                 grade: 'B+ 良好',
                 guide: '建议 35%',
                 maxPct: 45,
-                count: activeEmployees.filter((e) => e.currentPerfGrade === 'B+').length,
+                count: rated.filter((e) => e.currentPerfGrade === 'B+').length,
                 tone: 'text-[#0E7490]',
               },
               {
@@ -368,14 +368,14 @@ export const HrPerformancePage: React.FC = () => {
                 grade: 'B / C 辅导',
                 guide: '建议 ≤15%',
                 maxPct: 20,
-                count: activeEmployees.filter(
+                count: rated.filter(
                   (e) => e.currentPerfGrade === 'B' || e.currentPerfGrade === 'C'
                 ).length,
                 tone: 'text-[#D97706]',
               },
             ].map((item) => {
               const actualPct = Math.round(
-                (item.count / Math.max(1, activeEmployees.length)) * 100
+                (item.count / Math.max(1, rated.length)) * 100
               );
               const overQuota = actualPct > item.maxPct;
               const active = gradeFilter === item.key;
@@ -542,7 +542,7 @@ export const HrPerformancePage: React.FC = () => {
                         <div className="w-32 space-y-1">
                           <div className="flex items-center justify-between text-[11px] tabular-nums">
                             <span className="font-bold text-slate-900">
-                              {emp.currentPerfScore.toFixed(1)} 分
+                              {emp.hasPerformance === false ? '—' : emp.currentPerfScore.toFixed(1)} 分
                             </span>
                             <span className="text-slate-400">线 88</span>
                           </div>
@@ -555,7 +555,7 @@ export const HrPerformancePage: React.FC = () => {
                         </div>
                       </td>
                       <td className={`px-3 ${cellPy}`}>
-                        <StatusBadge value={emp.currentPerfGrade} />
+                        <StatusBadge value={emp.hasPerformance === false ? '待核定' : emp.currentPerfGrade} />
                       </td>
                       <td className={`max-w-[240px] truncate px-3 text-slate-600 ${cellPy}`}>
                         {emp.evaluatorNote}
@@ -881,9 +881,9 @@ export const HrPerformancePage: React.FC = () => {
                               </td>
                               <td className="whitespace-nowrap px-3 py-3 tabular-nums">
                                 <div className="inline-flex items-center gap-1.5">
-                                  <StatusBadge value={emp.currentPerfGrade} />
+                                  <StatusBadge value={emp.hasPerformance === false ? '待核定' : emp.currentPerfGrade} />
                                   <span className="font-semibold text-slate-800">
-                                    {emp.currentPerfScore.toFixed(1)}分
+                                    {emp.hasPerformance === false ? '—' : emp.currentPerfScore.toFixed(1)}分
                                   </span>
                                 </div>
                               </td>
@@ -1150,9 +1150,10 @@ export const CompetencyAssessPage: React.FC = () => {
     });
   }, [selectedEmp, draftScores, selectedMoldBench, formatDimLabel]);
 
+  const annualContributions = selectedEmp?.contributions.filter((c) => c.year === new Date().getFullYear()) || [];
   const liveDraftComposite = useMemo(() => {
     if (!selectedEmp) return 85;
-    const pts = selectedEmp.contributions.reduce((s, c) => s + c.points, 0);
+    const pts = getLiveOaMetrics(selectedEmp).contributionPoints;
     return Math.min(99, calcAvgCompetency(draftScores) + Math.min(8, Math.round(pts / 10)));
   }, [selectedEmp, draftScores]);
 
@@ -1492,7 +1493,7 @@ export const CompetencyAssessPage: React.FC = () => {
                       {Math.min(
                         8,
                         Math.round(
-                          selectedEmp.contributions.reduce((s, c) => s + c.points, 0) / 10
+                          getLiveOaMetrics(selectedEmp).contributionPoints / 10
                         )
                       )}
                     </div>
@@ -1564,7 +1565,7 @@ export const CompetencyAssessPage: React.FC = () => {
               <div className="border-t border-[#EDF2F7] pt-3">
                 <div className="mb-2 flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-800">
-                    本年突出贡献（{selectedEmp.contributions.length} 项）
+                    本年突出贡献（{annualContributions.length} 项）
                   </span>
                   <button
                     type="button"
@@ -1574,13 +1575,13 @@ export const CompetencyAssessPage: React.FC = () => {
                     + 新增贡献项
                   </button>
                 </div>
-                {selectedEmp.contributions.length === 0 ? (
+                {annualContributions.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-[#DCE3EE] py-4 text-center text-[11.5px] text-slate-400">
                     暂未登记专项贡献，点击右上角新增
                   </div>
                 ) : (
                   <div className="divide-y divide-[#EDF2F7]">
-                    {selectedEmp.contributions.map((ct) => (
+                    {annualContributions.map((ct) => (
                       <div
                         key={ct.id}
                         className="flex items-start justify-between gap-2.5 py-2 first:pt-0 last:pb-0 text-xs"
@@ -1637,7 +1638,7 @@ export const CompetencyAssessPage: React.FC = () => {
       >
         {selectedEmp &&
           (() => {
-            const curPts = selectedEmp.contributions.reduce((s, c) => s + c.points, 0);
+            const curPts = getLiveOaMetrics(selectedEmp).contributionPoints;
             const nextPts = curPts + cPoints;
             const dims = getDimSuggestions(selectedEmp.track);
             return (

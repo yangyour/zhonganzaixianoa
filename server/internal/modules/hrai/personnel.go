@@ -191,6 +191,10 @@ func provision(tx *gorm.DB, id, username, hash string, person candidate, salary 
 		id, strings.TrimSpace(username), hash, person.Name, person.DeptID, person.DeptID, person.Title, asJSON(roles), "EMP-"+strings.ToUpper(strings.TrimPrefix(id, "user:")[:12])).Error; e != nil {
 		return e
 	}
+	return createArchive(tx, id, person, salary)
+}
+
+func createArchive(tx *gorm.DB, id string, person candidate, salary float64) error {
 	if e := tx.Exec("INSERT INTO hr_employee_archives(id,name,dept_id,track,title) VALUES(?,?,?,?,?)", id, person.Name, person.DeptID, person.Track, person.Title).Error; e != nil {
 		return e
 	}
@@ -203,12 +207,32 @@ func provision(tx *gorm.DB, id, username, hash string, person candidate, salary 
 	return milestone(tx, id, "入职建档")
 }
 
+func lockActiveArchive(tx *gorm.DB, id string) error {
+	var row struct{ ID string }
+	return tx.Table("hr_employee_archives").Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND status='active'", id).Take(&row).Error
+}
+
+func storeVendorCerts(tx *gorm.DB, id string, vendors []string) error {
+	seen := map[string]bool{}
+	for _, cert := range vendors {
+		cert = strings.TrimSpace(cert)
+		if cert == "" || seen[cert] {
+			continue
+		}
+		seen[cert] = true
+		if e := tx.Exec("INSERT INTO hr_employee_certificates(id,employee_id,name,vendor_brand) VALUES(?,?,?,?)", uuid.NewString(), id, cert, cert).Error; e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 func (m module) createEmployee(c *gin.Context, body map[string]any) {
 	var in struct {
-		Name, Dept, DeptID, Track, Title, Education, School, Major, Phone, PreviousCompany, ResumeSummary, Username string
-		WorkYears                                                                                                   float64
-		BaseMonthlySalary                                                                                           *float64
-		VendorCerts                                                                                                 []string
+		EmployeeID, Name, Dept, DeptID, Track, Title, Education, School, Major, Phone, PreviousCompany, ResumeSummary, Username string
+		WorkYears                                                                                                               float64
+		BaseMonthlySalary                                                                                                       *float64
+		VendorCerts                                                                                                             []string
 	}
 	if json.Unmarshal([]byte(asJSON(body)), &in) != nil || strings.TrimSpace(in.Name) == "" || in.Track == "" || in.BaseMonthlySalary == nil || *in.BaseMonthlySalary < 0 {
 		result(c, nil, errInvalid)
@@ -239,22 +263,31 @@ func (m module) createEmployee(c *gin.Context, body map[string]any) {
 			return errInvalid
 		}
 		person := candidate{Name: in.Name, DeptID: ids[0], Title: in.Title, Track: in.Track}
-		if e := provision(tx, id, in.Username, string(hash), person, *in.BaseMonthlySalary); e != nil {
+		if in.EmployeeID != "" {
+			var account struct{ ID, DeptID, Name string }
+			if e := tx.Table("sys_users").Select("id,dept_id,name").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND status='active'", in.EmployeeID).Take(&account).Error; e != nil {
+				return e
+			}
+			if account.DeptID != person.DeptID || account.Name != person.Name {
+				return errInvalid
+			}
+			id = account.ID
+			if e := createArchive(tx, id, person, *in.BaseMonthlySalary); e != nil {
+				return e
+			}
+		} else if e := provision(tx, id, in.Username, string(hash), person, *in.BaseMonthlySalary); e != nil {
 			return e
 		}
-		if e := tx.Exec("UPDATE sys_users SET phone=? WHERE id=?", in.Phone, id).Error; e != nil {
-			return e
+		if _, ok := body["phone"]; ok {
+			if e := tx.Exec("UPDATE sys_users SET phone=? WHERE id=?", in.Phone, id).Error; e != nil {
+				return e
+			}
 		}
 		if e := tx.Exec(`UPDATE hr_employee_archives SET education=?,school=?,major=?,work_years=?,previous_company=?,resume_summary=? WHERE id=?`, in.Education, in.School, in.Major, in.WorkYears, in.PreviousCompany, in.ResumeSummary, id).Error; e != nil {
 			return e
 		}
-		for _, cert := range in.VendorCerts {
-			if strings.TrimSpace(cert) == "" {
-				continue
-			}
-			if e := tx.Exec("INSERT INTO hr_employee_certificates(id,employee_id,name,vendor_brand) VALUES(?,?,?,?)", uuid.NewString(), id, cert, cert).Error; e != nil {
-				return e
-			}
+		if e := storeVendorCerts(tx, id, in.VendorCerts); e != nil {
+			return e
 		}
 		if v := body["competencyScores"]; v != nil {
 			scores, e := fiveScores(v)
@@ -271,7 +304,7 @@ func (m module) createEmployee(c *gin.Context, body map[string]any) {
 	})
 	if err == nil {
 		employee["baseMonthlySalary"] = *in.BaseMonthlySalary
-		employee["passwordResetRequired"] = true
+		employee["passwordResetRequired"] = in.EmployeeID == ""
 	}
 	result(c, employee, err)
 }
@@ -313,7 +346,7 @@ func (m module) renewCertificate(c *gin.Context) {
 		result(c, nil, errInvalid)
 		return
 	}
-	err := changed(m.db(c).Exec("UPDATE hr_employee_certificates SET expire_date=? WHERE id=? AND employee_id=? AND (expire_date IS NULL OR expire_date<?) AND (issue_date IS NULL OR issue_date<=?)", in.ExpireDate, c.Param("certId"), c.Param("id"), in.ExpireDate, in.ExpireDate))
+	err := changed(m.db(c).Exec("UPDATE hr_employee_certificates SET expire_date=? WHERE id=? AND employee_id=? AND EXISTS (SELECT 1 FROM hr_employee_archives a WHERE a.id=employee_id AND a.status='active') AND (expire_date IS NULL OR expire_date<?) AND (issue_date IS NULL OR issue_date<=?)", in.ExpireDate, c.Param("certId"), c.Param("id"), in.ExpireDate, in.ExpireDate))
 	result(c, gin.H{"certId": c.Param("certId"), "expireDate": in.ExpireDate}, err)
 }
 
@@ -338,7 +371,7 @@ func (m module) interview(c *gin.Context) {
 		}
 		stage = candidateStage(cand.Status, cand.InterviewStage)
 		i := slices.Index(stages, stage)
-		if i < 0 || i >= len(stages)-2 {
+		if i < 0 || i >= len(stages)-1 || i == len(stages)-2 && (in.AdvanceStage || in.Stage != "") {
 			return errConflict
 		}
 		values := map[string]any{"updated_at": now}
