@@ -633,11 +633,13 @@ export const AdminMenuManagePage: React.FC = () => {
                 okText="删除"
                 cancelText="取消"
                 okButtonProps={{ danger: true }}
-                onConfirm={() => void handleDeleteMenu(record)}
+                onConfirm={() => handleDeleteMenu(record)}
               >
-                <ActionPill variant="danger" className="!px-2.5 !py-0.5 !text-[11.5px]">
-                  删除
-                </ActionPill>
+                <span className="inline-flex">
+                  <ActionPill variant="danger" className="!px-2.5 !py-0.5 !text-[11.5px]">
+                    删除
+                  </ActionPill>
+                </span>
               </Popconfirm>
             )}
           </div>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   DatePicker,
@@ -38,9 +38,13 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { API_MODE } from '@/services/http';
+import { ExternalConfigPage } from '@/pages/admin/ExternalConfigPage';
 import { BRAND_CONFIG } from '@/config/brand';
 import {
   ADMIN_MODULE_OPTIONS,
+  AUDIT_MODULE_LABELS,
+  exportAuditLogs,
   DICT_DOMAINS,
   createAdmin,
   createDictionary,
@@ -102,6 +106,7 @@ type RangePickerValue = React.ComponentProps<typeof DatePicker.RangePicker>['val
 
 const CONNECT_SIDEBAR = [
   { id: 'integration-setting', label: '通知与存储', icon: 'Cable' },
+  { id: 'integration-setting-external', label: '外部服务', icon: 'Plug' },
   { id: 'apiConfiguration', label: '开放接口', icon: 'KeyRound' },
 ];
 
@@ -122,6 +127,7 @@ const SYSTEM_PAGE_TITLES: Record<string, string> = {
   license: '系统运行状态',
   dataDictionary: '数据字典',
   'integration-setting': '通知与存储',
+  'integration-setting-external': '外部服务',
   apiConfiguration: '开放接口',
   'portal-auth': '权限与套餐',
   'sales-methodology': '销售方法论',
@@ -255,6 +261,16 @@ function mapComponentStatusLabel(status: RuntimeComponentStatus['status']): stri
   return '已超时';
 }
 
+const remote = API_MODE === 'remote';
+
+function changes<T extends object>(current: T, saved: T) {
+  const changed: Partial<T> = {};
+  for (const key of Object.keys(current) as (keyof T)[]) {
+    if (current[key] !== saved[key]) changed[key] = current[key];
+  }
+  return changed;
+}
+
 export const AdminSystemPage: React.FC = () => {
   const { sub = 'common-setting' } = useParams();
   const navigate = useNavigate();
@@ -274,6 +290,7 @@ export const AdminSystemPage: React.FC = () => {
 
   /* ------------------ 常规设置 & 通知存储 ------------------ */
   const [settings, setSettings] = useState<SystemSettingsState | null>(null);
+  const savedSettings = useRef<SystemSettingsState | null>(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [intTab, setIntTab] = useState<'storage' | 'preview' | 'mail' | 'notify'>('storage');
   const [testingChannel, setTestingChannel] = useState(false);
@@ -324,6 +341,7 @@ export const AdminSystemPage: React.FC = () => {
   const [oauthClients, setOauthClients] = useState<OAuthClientItem[]>([]);
   const [oauthLoading, setOauthLoading] = useState(false);
   const [oauthKw, setOauthKw] = useState('');
+  const [creatingClient, setCreatingClient] = useState(false);
   const [newClientOpen, setNewClientOpen] = useState(false);
   const [ncId, setNcId] = useState('');
   const [ncName, setNcName] = useState('');
@@ -345,6 +363,10 @@ export const AdminSystemPage: React.FC = () => {
   const [auditModuleFilter, setAuditModuleFilter] = useState<string | undefined>(undefined);
   const [loginSourceFilter, setLoginSourceFilter] = useState<string | undefined>(undefined);
   const [logKw, setLogKw] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const logSeq = useRef(0);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
   const [auditSummary, setAuditSummary] = useState<AuditChainSummary | null>(null);
   const [loginLogs, setLoginLogs] = useState<LoginLogRecord[]>([]);
@@ -370,15 +392,32 @@ export const AdminSystemPage: React.FC = () => {
     }
   }, [pushToast]);
 
+  const settingsSeq = useRef(0);
   const loadSettings = useCallback(async () => {
+    const seq = ++settingsSeq.current;
+    setSettings(null);
     try {
       const data = await getSystemSettings();
+      if (seq !== settingsSeq.current) return;
+      savedSettings.current = data;
       setSettings(data);
       setWatermarkEnabled(data.security.watermarkEnabled);
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '加载系统配置失败', 'error');
     }
   }, [pushToast, setWatermarkEnabled]);
+
+  useEffect(() => {
+    setNewOrgSecret('');
+    setNewStorageAccessKey('');
+    setNewStorageSecretKey('');
+    setNewMailSecret('');
+    setShowOrgSecretInput(false);
+    setShowStorageSecretInput(false);
+    setShowMailSecretInput(false);
+    setRevealedSecretModal(null);
+    return () => { settingsSeq.current++; logSeq.current++; };
+  }, [sub]);
 
   const loadAdmins = useCallback(async () => {
     setAdminsLoading(true);
@@ -404,32 +443,52 @@ export const AdminSystemPage: React.FC = () => {
     }
   }, [pushToast]);
 
-  const loadLogs = useCallback(async () => {
+  const auditQuery = useMemo(() => ({
+    startDate: dateRangeStr[0] || undefined,
+    endDate: dateRangeStr[1] || undefined,
+    module: auditModuleFilter,
+    keyword: logKw || undefined,
+    page: auditPage,
+  }), [dateRangeStr, auditModuleFilter, logKw, auditPage]);
+
+  const loadLogs = useCallback(async (verify = false) => {
+    const seq = ++logSeq.current;
     setLogsLoading(true);
     try {
-      const [auditRes, loginRes] = await Promise.all([
-        listAuditLogs({
-          startDate: dateRangeStr[0] || undefined,
-          endDate: dateRangeStr[1] || undefined,
-          module: auditModuleFilter,
-          keyword: logKw || undefined,
-        }),
-        listLoginLogs({
-          startDate: dateRangeStr[0] || undefined,
-          endDate: dateRangeStr[1] || undefined,
-          source: loginSourceFilter,
-          keyword: logKw || undefined,
-        }),
-      ]);
-      setAuditLogs(auditRes.items);
-      setAuditSummary(auditRes.summary);
-      setLoginLogs(loginRes);
-    } catch (e) {
-      pushToast(e instanceof Error ? e.message : '加载日志失败', 'error');
+      if (logTab === 'audit') {
+        const result = await listAuditLogs(auditQuery);
+        if (seq !== logSeq.current) return;
+        setAuditLogs(result.items);
+        setAuditTotal(result.total ?? result.items.length);
+        setAuditSummary(result.summary);
+        if (verify) pushToast(result.summary.allValid ? '校验通过' : '校验异常', result.summary.allValid ? 'success' : 'error');
+      } else {
+        const rows = await listLoginLogs({ ...auditQuery, source: loginSourceFilter });
+        if (seq === logSeq.current) setLoginLogs(rows);
+      }
+    } catch {
+      if (seq !== logSeq.current) return;
+      setAuditLogs([]);
+      setAuditTotal(0);
+      setAuditSummary(null);
+      setLoginLogs([]);
+      pushToast('加载日志失败，请重试', 'error');
     } finally {
-      setLogsLoading(false);
+      if (seq === logSeq.current) setLogsLoading(false);
     }
-  }, [auditModuleFilter, dateRangeStr, logKw, loginSourceFilter, pushToast]);
+  }, [auditQuery, loginSourceFilter, logTab, pushToast]);
+
+  const handleExport = async () => {
+    if (exporting || logsLoading) return;
+    setExporting(true);
+    try {
+      await exportAuditLogs(auditQuery);
+    } catch {
+      pushToast('导出失败，请检查权限或稍后重试', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const loadRuntime = useCallback(async () => {
     setRuntimeLoading(true);
@@ -545,15 +604,27 @@ export const AdminSystemPage: React.FC = () => {
   }, [oauthClients, oauthKw]);
 
   const auditModuleOptions = useMemo(() => {
+    if (remote) {
+      const labels = new Map(Object.entries(AUDIT_MODULE_LABELS));
+      for (const row of auditLogs) if (row.moduleCode) labels.set(row.moduleCode, row.module);
+      return Array.from(labels, ([value, name]) => ({
+        value,
+        label: [...labels.values()].filter(label => label === name).length > 1 ? `${name} · ${value}` : name,
+      }));
+    }
     const fixed = ['数据字典', '系统设置', '管理员授权', '开放接口', '商务管理', '销售管理', '经营分析', '外部对接'];
     const dynamic = auditLogs.map((l) => l.module);
     return Array.from(new Set([...fixed, ...dynamic])).map((m) => ({ value: m, label: m }));
   }, [auditLogs]);
 
   const copyText = useCallback(
-    (text: string, label = '内容') => {
-      navigator.clipboard?.writeText(text).catch(() => {});
-      pushToast(`已复制${label}`, 'info');
+    async (text: string, label = '内容') => {
+      try {
+        await navigator.clipboard.writeText(text);
+        pushToast(`已复制${label}`, 'info');
+      } catch {
+        pushToast('复制失败，请检查剪贴板权限', 'error');
+      }
     },
     [pushToast]
   );
@@ -723,7 +794,7 @@ export const AdminSystemPage: React.FC = () => {
   /* ------------------ 常规与通知存储操作 ------------------ */
   const handleToggleWatermarkSetting = useCallback(
     async (checked: boolean) => {
-      if (watermarkSaving) return;
+      if (watermarkSaving || settingsSaving) return;
       const prevChecked = settings ? settings.security.watermarkEnabled : watermarkEnabled;
       setWatermarkEnabled(checked);
       setSettings((prev) =>
@@ -732,17 +803,10 @@ export const AdminSystemPage: React.FC = () => {
       setWatermarkSaving(true);
       try {
         const updated = await updateSystemSettings({
-          security: {
-            ...(settings?.security || {
-              watermarkEnabled: checked,
-              sessionTimeoutMinutes: 120,
-              passwordMinLength: 10,
-              loginLockThreshold: 5,
-            }),
-            watermarkEnabled: checked,
-          },
+          security: { watermarkEnabled: checked },
         });
-        setSettings(updated);
+        savedSettings.current = updated;
+        setSettings(prev => prev && ({ ...prev, security: { ...prev.security, watermarkEnabled: updated.security.watermarkEnabled } }));
         setWatermarkEnabled(updated.security.watermarkEnabled);
         pushToast(checked ? '防泄密暗水印已开启' : '防泄密暗水印已关闭', 'success');
       } catch (e) {
@@ -755,23 +819,25 @@ export const AdminSystemPage: React.FC = () => {
         setWatermarkSaving(false);
       }
     },
-    [pushToast, setWatermarkEnabled, settings, watermarkEnabled, watermarkSaving]
+    [pushToast, setWatermarkEnabled, settings, settingsSaving, watermarkEnabled, watermarkSaving]
   );
 
   const handleSaveCommonSettings = async () => {
-    if (!settings) return;
+    const saved = savedSettings.current;
+    if (!settings || !saved || settingsSaving || watermarkSaving) return;
     setSettingsSaving(true);
     try {
       const updated = await updateSystemSettings({
         orgSync: {
-          ...settings.orgSync,
+          ...changes(settings.orgSync, saved.orgSync),
           ...(newOrgSecret.trim() ? { appSecretPlain: newOrgSecret.trim() } : {}),
         },
         security: {
-          ...settings.security,
+          ...changes(settings.security, saved.security),
           watermarkEnabled,
         },
       });
+      savedSettings.current = updated;
       setSettings(updated);
       setNewOrgSecret('');
       setShowOrgSecretInput(false);
@@ -784,22 +850,35 @@ export const AdminSystemPage: React.FC = () => {
   };
 
   const handleSaveIntegrationSettings = async () => {
-    if (!settings) return;
+    const saved = savedSettings.current;
+    if (!settings || !saved || settingsSaving || watermarkSaving) return;
     setSettingsSaving(true);
     try {
+      // 首次填写地址时，服务端也需要界面上未手动改动的协议、端口和加密方式。
+      const storage = changes(settings.storage, saved.storage);
+      const mail = changes(settings.mail, saved.mail);
+      if (storage.endpoint !== undefined || storage.bucket !== undefined) {
+        storage.protocol = settings.storage.protocol;
+        storage.useSSL = settings.storage.useSSL;
+      }
+      if (mail.smtpHost !== undefined) {
+        mail.smtpPort = settings.mail.smtpPort;
+        mail.useSsl = settings.mail.useSsl;
+      }
       const updated = await updateSystemSettings({
         storage: {
-          ...settings.storage,
+          ...storage,
           ...(newStorageAccessKey.trim() ? { accessKeyPlain: newStorageAccessKey.trim() } : {}),
           ...(newStorageSecretKey.trim() ? { secretKeyPlain: newStorageSecretKey.trim() } : {}),
         },
-        preview: settings.preview,
+        preview: changes(settings.preview, saved.preview),
         mail: {
-          ...settings.mail,
+          ...mail,
           ...(newMailSecret.trim() ? { authSecretPlain: newMailSecret.trim() } : {}),
         },
-        notify: settings.notify,
+        notify: changes(settings.notify, saved.notify),
       });
+      savedSettings.current = updated;
       setSettings(updated);
       setNewStorageAccessKey('');
       setNewStorageSecretKey('');
@@ -815,12 +894,20 @@ export const AdminSystemPage: React.FC = () => {
   };
 
   const handleTestChannel = async () => {
+    if (!settings || !savedSettings.current || testingChannel || settingsSaving) return;
+    if (Object.keys(changes(settings[intTab], savedSettings.current[intTab])).length ||
+        (intTab === 'storage' && (newStorageAccessKey || newStorageSecretKey)) ||
+        (intTab === 'mail' && newMailSecret)) {
+      pushToast('请先保存配置再测试', 'warning');
+      return;
+    }
     setTestingChannel(true);
     try {
       const res = await testChannelConnection(intTab);
       pushToast(`${res.message}（${res.latencyMs} ms）`, res.ok ? 'success' : 'error');
     } catch (e) {
-      pushToast(e instanceof Error ? e.message : '连接探测失败', 'error');
+      const blocked = e instanceof Error && e.message.includes('(403)');
+      pushToast(blocked ? '未获准测试连接' : '连接测试失败，请稍后重试', 'error');
     } finally {
       setTestingChannel(false);
     }
@@ -870,10 +957,12 @@ export const AdminSystemPage: React.FC = () => {
   );
 
   const handleCreateClient = async () => {
+    if (creatingClient) return;
     if (!ncId.trim()) {
       pushToast('请填写 Client ID', 'warning');
       return;
     }
+    setCreatingClient(true);
     try {
       const res = await createOAuthClient({
         clientId: ncId.trim(),
@@ -890,22 +979,25 @@ export const AdminSystemPage: React.FC = () => {
       setNcName('');
       setNcRedirect('https://');
       setNcRemark('');
-      setRevealedSecretModal({
+      if (res.oneTimeSecret) setRevealedSecretModal({
         clientId: res.client.clientId,
         name: res.client.name,
         secret: res.oneTimeSecret,
       });
-      pushToast('客户端已创建', 'success');
+      pushToast(res.oneTimeSecret ? '客户端已创建' : '客户端已创建，重置密钥后可复制', 'success');
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '创建客户端失败', 'error');
+    } finally {
+      setCreatingClient(false);
     }
   };
 
   const handleRotateSecret = async (client: OAuthClientItem) => {
     try {
       const res = await rotateOAuthClientSecret(client.id);
+      if (!res.oneTimeSecret) throw new Error('未获取新密钥，请重试');
       setOauthClients((prev) => prev.map((c) => (c.id === client.id ? res.client : c)));
-      setRevealedSecretModal({
+      if (res.oneTimeSecret) setRevealedSecretModal({
         clientId: res.client.clientId,
         name: res.client.name,
         secret: res.oneTimeSecret,
@@ -929,20 +1021,7 @@ export const AdminSystemPage: React.FC = () => {
   const handleReverifyChain = async () => {
     setVerifyingChain(true);
     try {
-      const res = await listAuditLogs({
-        startDate: dateRangeStr[0] || undefined,
-        endDate: dateRangeStr[1] || undefined,
-        module: auditModuleFilter,
-        keyword: logKw || undefined,
-      });
-      setAuditLogs(res.items);
-      setAuditSummary(res.summary);
-      pushToast(
-        res.summary.allValid
-          ? `哈希链校验通过（${res.summary.verifiedCount}/${res.summary.total} 条完整）`
-          : `检测到 ${res.summary.brokenCount} 条校验异常`,
-        res.summary.allValid ? 'success' : 'error'
-      );
+      await loadLogs(true);
     } finally {
       setVerifyingChain(false);
     }
@@ -1185,7 +1264,9 @@ export const AdminSystemPage: React.FC = () => {
               okButtonProps={{ danger: true }}
               onConfirm={() => void handleRemoveAdmin(rec.id)}
             >
-              <ActionPill variant="danger">移除</ActionPill>
+              <span className="inline-flex">
+                <ActionPill variant="danger">移除</ActionPill>
+              </span>
             </Popconfirm>
           );
         },
@@ -1202,7 +1283,7 @@ export const AdminSystemPage: React.FC = () => {
         width: 220,
         render: (_, rec) => (
           <div>
-            <div className="text-xs font-semibold text-slate-900">{rec.name}</div>
+            {!remote && <div className="text-xs font-semibold text-slate-900">{rec.name}</div>}
             <div className="mt-1">
               <CodeChip value={rec.clientId} onCopied={() => pushToast('已复制 Client ID', 'info')} />
             </div>
@@ -1219,8 +1300,8 @@ export const AdminSystemPage: React.FC = () => {
         ),
       },
       {
-        title: '授权模式',
-        dataIndex: 'grantTypes',
+        title: remote ? '权限范围' : '授权模式',
+        dataIndex: remote ? 'scopes' : 'grantTypes',
         key: 'grantTypes',
         width: 210,
         render: (types: string[]) => (
@@ -1251,6 +1332,7 @@ export const AdminSystemPage: React.FC = () => {
         title: '有效期',
         dataIndex: 'accessTokenValidity',
         key: 'validity',
+        hidden: remote,
         width: 108,
         align: 'center',
         render: (val: number) => (
@@ -1280,24 +1362,28 @@ export const AdminSystemPage: React.FC = () => {
             </ActionPill>
             <Popconfirm
               title="重置客户端密钥？"
-              description="旧密钥将立即失效，新密钥仅展示一次。"
+              description="旧密钥将立即失效，请及时复制新密钥。"
               okText="重置"
               cancelText="取消"
-              onConfirm={() => void handleRotateSecret(rec)}
+              onConfirm={() => handleRotateSecret(rec)}
             >
-              <ActionPill>
-                <RotateCcw className="h-3 w-3" />
-                重置
-              </ActionPill>
+              <span className="inline-flex">
+                <ActionPill>
+                  <RotateCcw className="h-3 w-3" />
+                  重置
+                </ActionPill>
+              </span>
             </Popconfirm>
             <Popconfirm
               title={`确认删除客户端「${rec.clientId}」？`}
               okText="删除"
               cancelText="取消"
               okButtonProps={{ danger: true }}
-              onConfirm={() => void handleDeleteClient(rec.id)}
+              onConfirm={() => handleDeleteClient(rec.id)}
             >
-              <ActionPill variant="danger">删除</ActionPill>
+              <span className="inline-flex">
+                <ActionPill variant="danger">删除</ActionPill>
+              </span>
             </Popconfirm>
           </div>
         ),
@@ -1576,7 +1662,7 @@ export const AdminSystemPage: React.FC = () => {
   const isAuthDomain = sub === 'portal-auth';
   const isMethodologyDomain = sub === 'sales-methodology';
   const isAiAgentsDomain = sub === 'ai-agents';
-  const isConnectDomain = sub === 'integration-setting' || sub === 'apiConfiguration';
+  const isConnectDomain = sub === 'integration-setting' || sub === 'integration-setting-external' || sub === 'apiConfiguration';
 
   const auditDiffRows = useMemo(
     () => (auditDetail ? buildJsonDiffRows(auditDetail.beforeData, auditDetail.afterData) : []),
@@ -1629,14 +1715,14 @@ export const AdminSystemPage: React.FC = () => {
             <FilterToolbar>
               <div className="flex w-full flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-3">
-                  <StatusBadge value="生效中" />
+                  <StatusBadge value={settings.orgSync.syncEnabled ? '已启用' : '已停用'} />
                   <span className="text-xs tabular-nums text-slate-400">
-                    最近同步 {settings.orgSync.lastSyncAt}
+                    {settings.orgSync.lastSyncAt && `最近同步 ${settings.orgSync.lastSyncAt}`}
                   </span>
                 </div>
                 <button
                   type="button"
-                  disabled={settingsSaving}
+                  disabled={settingsSaving || testingChannel || watermarkSaving}
                   onClick={() => void handleSaveCommonSettings()}
                   className="oa-btn-brand h-8 px-4 text-xs"
                 >
@@ -1708,14 +1794,14 @@ export const AdminSystemPage: React.FC = () => {
                   <div>
                     <label className="mb-1.5 flex items-center justify-between font-medium text-slate-600">
                       <span>AppSecret（已脱敏 {settings.orgSync.appSecretMasked}）</span>
-                      <button
+                      {!remote && <button
                         type="button"
                         onClick={() => setShowOrgSecretInput((v) => !v)}
                         className="text-slate-400 hover:text-slate-800"
                         title={showOrgSecretInput ? '隐藏输入' : '查看新密钥输入'}
                       >
                         {showOrgSecretInput ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                      </button>
+                      </button>}
                     </label>
                     <input
                       type={showOrgSecretInput ? 'text' : 'password'}
@@ -1752,6 +1838,7 @@ export const AdminSystemPage: React.FC = () => {
                     </div>
                     <Switch
                       checked={settings ? settings.security.watermarkEnabled : watermarkEnabled}
+                      disabled={settingsSaving}
                       loading={watermarkSaving}
                       onChange={(checked) => void handleToggleWatermarkSetting(checked)}
                     />
@@ -1878,6 +1965,7 @@ export const AdminSystemPage: React.FC = () => {
         )}
 
         {/* 3. 通知与存储 */}
+        {sub === 'integration-setting-external' && <ExternalConfigPage />}
         {sub === 'integration-setting' && settings && (
           <div>
             <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
@@ -1895,7 +1983,7 @@ export const AdminSystemPage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={testingChannel}
+                  disabled={testingChannel || settingsSaving}
                   onClick={() => void handleTestChannel()}
                   className="oa-btn-ghost h-8 px-3 text-xs"
                 >
@@ -1904,7 +1992,7 @@ export const AdminSystemPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={settingsSaving}
+                  disabled={settingsSaving || testingChannel || watermarkSaving}
                   onClick={() => void handleSaveIntegrationSettings()}
                   className="oa-btn-brand h-8 px-3.5 text-xs"
                 >
@@ -2078,7 +2166,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div>
                       <label className="mb-1.5 flex items-center justify-between font-medium text-slate-600">
                         <span>Secret Key（{settings.storage.secretKeyMasked}）</span>
-                        <button
+                        {!remote && <button
                           type="button"
                           onClick={() => setShowStorageSecretInput((v) => !v)}
                           className="text-slate-400 hover:text-slate-800"
@@ -2088,7 +2176,7 @@ export const AdminSystemPage: React.FC = () => {
                           ) : (
                             <Eye className="h-3.5 w-3.5" />
                           )}
-                        </button>
+                        </button>}
                       </label>
                       <input
                         type={showStorageSecretInput ? 'text' : 'password'}
@@ -2201,7 +2289,7 @@ export const AdminSystemPage: React.FC = () => {
                     <div>
                       <label className="mb-1.5 flex items-center justify-between font-medium text-slate-600">
                         <span>发信授权码（{settings.mail.authSecretMasked}）</span>
-                        <button
+                        {!remote && <button
                           type="button"
                           onClick={() => setShowMailSecretInput((v) => !v)}
                           className="text-slate-400 hover:text-slate-800"
@@ -2211,7 +2299,7 @@ export const AdminSystemPage: React.FC = () => {
                           ) : (
                             <Eye className="h-3.5 w-3.5" />
                           )}
-                        </button>
+                        </button>}
                       </label>
                       <input
                         type={showMailSecretInput ? 'text' : 'password'}
@@ -2356,7 +2444,7 @@ export const AdminSystemPage: React.FC = () => {
                 <SearchPillInput
                   value={oauthKw}
                   onChange={setOauthKw}
-                  placeholder="Client ID / 客户端名称"
+                  placeholder={remote ? 'Client ID' : 'Client ID / 客户端名称'}
                   widthClass="w-56"
                 />
                 <span className="text-xs font-medium tabular-nums text-slate-500">
@@ -2400,8 +2488,8 @@ export const AdminSystemPage: React.FC = () => {
                 value={logTab}
                 onChange={(v) => setLogTab(v as 'audit' | 'login')}
                 options={[
-                  { value: 'audit', label: '操作审计', count: auditLogs.length },
-                  { value: 'login', label: '登录日志', count: loginLogs.length },
+                  { value: 'audit', label: '操作审计', count: auditTotal },
+                  { value: 'login', label: '登录日志', count: logTab === 'login' ? loginLogs.length : undefined },
                 ]}
               />
 
@@ -2412,6 +2500,7 @@ export const AdminSystemPage: React.FC = () => {
                   value={dateRangeVal}
                   placeholder={['开始日期', '结束日期']}
                   onChange={(dates, strings) => {
+                    setAuditPage(1);
                     setDateRangeVal(dates);
                     setDateRangeStr([strings[0] || '', strings[1] || '']);
                   }}
@@ -2423,7 +2512,7 @@ export const AdminSystemPage: React.FC = () => {
                     allowClear
                     placeholder="业务模块"
                     value={auditModuleFilter}
-                    onChange={(v) => setAuditModuleFilter(v)}
+                    onChange={(v) => { setAuditPage(1); setAuditModuleFilter(v); }}
                     style={{ width: 116 }}
                     options={auditModuleOptions}
                   />
@@ -2445,11 +2534,18 @@ export const AdminSystemPage: React.FC = () => {
 
                 <SearchPillInput
                   value={logKw}
-                  onChange={setLogKw}
+                  onChange={(v) => { setAuditPage(1); setLogKw(v); }}
                   placeholder={logTab === 'login' ? '搜索姓名、账号或登录 IP' : '操作人 / 对象 / IP'}
                   widthClass={logTab === 'login' ? 'w-52' : 'w-44'}
                 />
 
+                {remote && logTab === 'audit' && (
+                  <button type="button" className="oa-btn-brand h-8 px-3 text-xs"
+                    disabled={logsLoading || exporting || !auditSummary}
+                    onClick={() => void handleExport()}>
+                    {exporting ? '导出中…' : '导出审计'}
+                  </button>
+                )}
                 {logTab === 'audit' && auditSummary && (
                   <button
                     type="button"
@@ -2496,7 +2592,8 @@ export const AdminSystemPage: React.FC = () => {
                   })}
                   pagination={{
                     defaultPageSize: 12,
-                    showSizeChanger: true,
+                    showSizeChanger: !remote,
+                    ...(remote ? { current: auditPage, total: auditTotal, onChange: setAuditPage } : {}),
                     showTotal: (t) => `共 ${t} 条`,
                   }}
                 />
@@ -2863,7 +2960,7 @@ export const AdminSystemPage: React.FC = () => {
                                 okText="删除"
                                 cancelText="取消"
                                 okButtonProps={{ danger: true }}
-                                onConfirm={() => void handleDeleteDictEntry(entry.id)}
+                                onConfirm={() => handleDeleteDictEntry(entry.id)}
                               >
                                 <button
                                   type="button"
@@ -3203,22 +3300,22 @@ export const AdminSystemPage: React.FC = () => {
       {/* 弹窗 3：新增开放接口客户端 */}
       <Modal
         open={newClientOpen}
-        onClose={() => setNewClientOpen(false)}
+        onClose={() => !creatingClient && setNewClientOpen(false)}
         title="新增开放接口客户端"
         icon={<KeyRound className="h-4 w-4" />}
         footer={
           <>
-            <button type="button" onClick={() => setNewClientOpen(false)} className="oa-btn-ghost text-xs">
+            <button type="button" disabled={creatingClient} onClick={() => setNewClientOpen(false)} className="oa-btn-ghost text-xs">
               取消
             </button>
-            <button type="button" onClick={() => void handleCreateClient()} className="oa-btn-brand text-xs">
+            <button type="button" disabled={creatingClient} onClick={() => void handleCreateClient()} className="oa-btn-brand text-xs">
               创建并生成密钥
             </button>
           </>
         }
       >
         <div className="space-y-3.5 text-xs">
-          <div className="grid grid-cols-2 gap-3">
+          <div className={remote ? '' : 'grid grid-cols-2 gap-3'}>
             <div>
               <label className="mb-1 block font-medium text-slate-600">Client ID *</label>
               <input
@@ -3228,7 +3325,7 @@ export const AdminSystemPage: React.FC = () => {
                 className="oa-input font-mono"
               />
             </div>
-            <div>
+            {!remote && <div>
               <label className="mb-1 block font-medium text-slate-600">客户端名称</label>
               <input
                 value={ncName}
@@ -3236,9 +3333,9 @@ export const AdminSystemPage: React.FC = () => {
                 placeholder="例如 BI 报表同步客户端"
                 className="oa-input"
               />
-            </div>
+            </div>}
           </div>
-          <div>
+          {!remote && <div>
             <label className="mb-1 block font-medium text-slate-600">授权模式</label>
             <Select
               mode="multiple"
@@ -3247,7 +3344,7 @@ export const AdminSystemPage: React.FC = () => {
               onChange={setNcGrants}
               options={GRANT_TYPE_OPTIONS}
             />
-          </div>
+          </div>}
           <div>
             <label className="mb-1 block font-medium text-slate-600">权限范围</label>
             <Select
@@ -3259,7 +3356,7 @@ export const AdminSystemPage: React.FC = () => {
             />
           </div>
           <div className="grid grid-cols-3 gap-3">
-            <div className="col-span-2">
+            <div className={remote ? 'col-span-3' : 'col-span-2'}>
               <label className="mb-1 block font-medium text-slate-600">回调地址</label>
               <input
                 value={ncRedirect}
@@ -3268,7 +3365,7 @@ export const AdminSystemPage: React.FC = () => {
                 className="oa-input font-mono"
               />
             </div>
-            <div>
+            {!remote && <div>
               <label className="mb-1 block font-medium text-slate-600">有效期（秒）</label>
               <InputNumber
                 min={300}
@@ -3277,9 +3374,9 @@ export const AdminSystemPage: React.FC = () => {
                 value={ncValidity}
                 onChange={(v) => setNcValidity(Number(v) || 7200)}
               />
-            </div>
+            </div>}
           </div>
-          <div>
+          {!remote && <div>
             <label className="mb-1 block font-medium text-slate-600">备注</label>
             <input
               value={ncRemark}
@@ -3287,7 +3384,7 @@ export const AdminSystemPage: React.FC = () => {
               placeholder="用途说明"
               className="oa-input"
             />
-          </div>
+          </div>}
         </div>
       </Modal>
 
@@ -3311,7 +3408,7 @@ export const AdminSystemPage: React.FC = () => {
         {revealedSecretModal && (
           <div className="space-y-3 text-xs">
             <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-amber-900">
-              密钥仅展示这一次，关闭弹窗后系统仅保留掩码指纹。
+              请复制新密钥，关闭后无法再次获取。
             </div>
             <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3.5">
               <div className="text-[11px] text-slate-400">Client ID</div>
@@ -3330,7 +3427,7 @@ export const AdminSystemPage: React.FC = () => {
                 </button>
               </div>
               <div className="mt-1 break-all rounded-md border border-[#C7D8FE] bg-white px-2.5 py-2 font-mono text-xs font-semibold text-[#1D46B8]">
-                {revealedSecretModal.secret}
+                ••••••••
               </div>
             </div>
           </div>

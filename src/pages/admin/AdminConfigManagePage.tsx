@@ -460,11 +460,13 @@ export const AdminConfigManagePage: React.FC = () => {
                 okText="删除"
                 cancelText="取消"
                 okButtonProps={{ danger: true }}
-                onConfirm={() => void handleDeleteConfig(record)}
+                onConfirm={() => handleDeleteConfig(record)}
               >
-                <ActionPill variant="danger" className="!px-2.5 !py-0.5 !text-[11.5px]">
-                  删除
-                </ActionPill>
+                <span className="inline-flex">
+                  <ActionPill variant="danger" className="!px-2.5 !py-0.5 !text-[11.5px]">
+                    删除
+                  </ActionPill>
+                </span>
               </Popconfirm>
             )}
           </div>
