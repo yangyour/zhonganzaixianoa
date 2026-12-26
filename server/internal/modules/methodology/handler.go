@@ -323,6 +323,10 @@ func (s service) postApproval(c *gin.Context) {
 		response.BadRequest(c, "请检查报价明细")
 		return
 	}
+	if in.ProjectID != "" && in.LinkedProjectID != "" && in.ProjectID != in.LinkedProjectID {
+		response.BadRequest(c, "关联项目不一致")
+		return
+	}
 	if in.ProjectID == "" {
 		in.ProjectID = in.LinkedProjectID
 	}
@@ -356,9 +360,7 @@ func (s service) postApproval(c *gin.Context) {
 		if row.Qty != 0 && item.Quantity == 0 {
 			item.Quantity = row.Qty
 			item.TaxRate = percentToRate(item.TaxRate)
-			if item.PurchaseUnitPrice == "" {
-				item.PurchaseUnitPrice = "0"
-			}
+
 		}
 		items[i] = item
 	}
@@ -376,7 +378,7 @@ func (s service) postApproval(c *gin.Context) {
 		reply(c, nil, err)
 		return
 	}
-	if !s.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount") {
+	if !s.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount") || (!u.IsAdmin && !sameUserAlias(u, a.OwnerID)) {
 		a.mask()
 	}
 	row := gin.H{"id": a.ID, "code": a.ApprovalNo, "title": a.Title, "customer": a.CustomerName, "owner": u.Name,
@@ -613,7 +615,7 @@ func (s service) actApproval(c *gin.Context) {
 		out.Status = nextStatus
 		return logChange(tx, out.ProjectID, u.ID, "price_"+in.Action, strings.TrimSpace(in.Comment))
 	})
-	if err == nil && !s.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount") {
+	if err == nil && (!s.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount") || (!u.IsAdmin && !out.Reviewer && !sameUserAlias(u, out.ProjectOwner))) {
 		out.mask()
 	}
 	reply(c, out, err)

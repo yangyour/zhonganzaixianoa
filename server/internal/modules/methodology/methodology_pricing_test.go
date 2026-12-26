@@ -181,7 +181,7 @@ func (f *features) IsEnabled(_ context.Context, key string) bool {
 		return f.edition == "" || f.edition == "pro" || f.edition == "enterprise"
 	case "sales.priceApproval":
 		return f.price
-	case "integration.erp":
+	case "integration.erpFinance":
 		return f.edition == "enterprise"
 	}
 	return true
@@ -555,6 +555,28 @@ func TestPostgresRoutes(t *testing.T) {
 	if got = call("GET", latest, "", 200); !strings.Contains(got, "purchaseUnitPrice") || !strings.Contains(got, "approved") || !strings.Contains(got, "30天") {
 		t.Fatal(got)
 	}
+	u.ID, u.DataScope = "tech", shared.ScopeBusinessRelated
+	for _, url := range []string{latest, path + "?projectId=p", path + "/" + a.ID} {
+		if value := call("GET", url, "", 200); !strings.Contains(value, a.ID) || strings.Contains(value, "purchaseUnitPrice") || strings.Contains(value, "netMargin") {
+			t.Fatal("unrelated collaborator saw cost", url)
+		}
+	}
+	u.ID, u.DataScope = "owner", shared.ScopeSelfOnly
+	run("SAVEPOINT supersede_quote")
+	var newer Approval
+	if err := json.Unmarshal([]byte(call("POST", path, body, 200)), &newer); err != nil {
+		t.Fatal(err)
+	}
+	if got := call("GET", latest, "", 200); !strings.Contains(got, newer.ID) {
+		t.Fatal("old approved quote superseded the newest pending quote")
+	}
+	call("POST", base+"sync-quotation", `{"quotationId":"`+a.ID+`"}`, 400)
+	run("UPDATE wf_instances SET status='REJECTED' WHERE id='" + newer.WorkflowID + "'")
+	if got := call("GET", latest, "", 200); got != "null" {
+		t.Fatal("rejected quote restored old quote")
+	}
+	call("POST", base+"advance-stage", "", 400)
+	run("ROLLBACK TO SAVEPOINT supersede_quote")
 	perm.unmask = false
 	for _, url := range []string{latest, path, path + "/" + a.ID} {
 		got = call("GET", url, "", 200)

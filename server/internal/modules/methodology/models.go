@@ -111,6 +111,8 @@ type QuoteFields struct {
 }
 
 type Approval struct {
+	ProjectOwner string `json:"-" gorm:"->"`
+	Reviewer     bool   `json:"-" gorm:"->"`
 	QuoteFields
 	ID                   string `json:"id"`
 	ApprovalNo           string `json:"approvalNo"`

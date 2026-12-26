@@ -53,6 +53,9 @@ func testContractEditions(t *testing.T, tx *gorm.DB, flags *features, u *shared.
 				call("POST", advance, `{"currentStage":"`+stageCodes[i]+`"}`, 200)
 			}
 		}
+		if edition == "basic" || edition == "elite" {
+			run("UPDATE sal_project_products SET list_price=100 WHERE project_id='" + edition + "'")
+		}
 		if edition == "basic" {
 			call("POST", start, form, 403)
 			call("POST", advance, `{"targetStage":"4-0"}`, 200)
@@ -61,6 +64,35 @@ func testContractEditions(t *testing.T, tx *gorm.DB, flags *features, u *shared.
 				t.Fatal("basic dispatched contract", err)
 			}
 			continue
+		}
+		if edition == "elite" {
+			if msg := call("POST", start, form, 400); !strings.Contains(msg, "价格审批") {
+				t.Fatal(msg)
+			}
+			path := "sales/price-approvals"
+			call("POST", path, `{"projectId":"elite","items":[{"qty":1,"unitPrice":100}]}`, 400)
+			call("POST", path, `{"projectId":"elite","linkedProjectId":"pro","items":[{"qty":1,"unitPrice":100,"costPrice":50}]}`, 400)
+			var quote Approval
+			if err := json.Unmarshal([]byte(call("POST", path, `{"projectId":"elite","items":[{"qty":2,"brand":"华三","model":"S2","productName":"设备","listPrice":100,"unitPrice":50,"costPrice":48}]}`, 200)), &quote); err != nil || !quote.BelowRedline {
+				t.Fatal(err)
+			}
+			for range 4 {
+				call("POST", start, form, 400)
+				var task workflow.Task
+				if err := tx.Where("instance_id=? AND state='PENDING'", quote.WorkflowID).Take(&task).Error; err != nil {
+					t.Fatal(err)
+				}
+				u.ID = task.AssigneeID
+				call("POST", "workflows/tasks/"+task.ID+"/action", `{"action":"approve"}`, 200)
+				u.ID = "user:owner"
+			}
+			if msg := call("POST", start, form, 400); !strings.Contains(msg, "同步") {
+				t.Fatal(msg)
+			}
+			call("POST", base+"sync-quotation", `{"quotationId":"`+quote.ID+`"}`, 200)
+			run("UPDATE wf_instances SET amount=99 WHERE id='" + quote.WorkflowID + "'")
+			call("POST", start, form, 400)
+			run("UPDATE wf_instances SET amount=100 WHERE id='" + quote.WorkflowID + "'")
 		}
 		call("POST", advance, "", 400)
 		call("POST", start, "{}", 400)

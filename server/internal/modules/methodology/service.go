@@ -143,7 +143,7 @@ const effectiveStatus = `CASE WHEN a.workflow_id IS NULL THEN a.status
  WHEN w.status IN ('WITHDRAWN','CANCELLED') THEN 'cancelled' ELSE 'pending' END`
 
 func approvalQuery(db *gorm.DB) *gorm.DB {
-	return db.Table("sal_price_approvals AS a").Joins("LEFT JOIN wf_instances AS w ON w.id=a.workflow_id AND w.related_biz_id=a.id AND w.template_code='wf_price_approval'")
+	return db.Table("sal_price_approvals AS a").Joins("LEFT JOIN wf_instances AS w ON w.id=a.workflow_id AND w.related_biz_id=a.id AND w.related_biz_type='priceApproval' AND w.amount=a.sales_total AND w.template_code='wf_price_approval'")
 }
 
 func (s service) CheckProjectPricingGate(ctx context.Context, tx *gorm.DB, p *project) error {
@@ -151,28 +151,47 @@ func (s service) CheckProjectPricingGate(ctx context.Context, tx *gorm.DB, p *pr
 		return nil
 	}
 	var latest struct {
-		Required bool
-		Stale    bool
-		Status   string
+		ID, Status                              string
+		Required, Stale, Broken, AmountMismatch bool
 	}
-	err := approvalQuery(tx).Joins("JOIN sal_projects sp ON sp.id=a.project_id").Select("coalesce(a.created_at < sp.equipment_changed_at,false) AS stale,a.below_redline OR a.is_special AS required,"+effectiveStatus+" AS status").
+	err := approvalQuery(tx).Joins("JOIN sal_projects sp ON sp.id=a.project_id").Select(`a.id,
+        coalesce(a.created_at < sp.equipment_changed_at,false) AS stale,
+        a.workflow_id IS NOT NULL AND w.id IS NULL AS broken,
+        a.sales_total<>sp.expected_amount AS amount_mismatch,
+        a.below_redline OR a.is_special AS required,`+effectiveStatus+" AS status").
 		Where("a.project_id=?", p.ID).Order("a.created_at DESC,a.id DESC").Limit(1).Find(&latest).Error
 	if err != nil {
 		return err
 	}
-	if latest.Stale {
-		return invalid("设备明细已更改，请重新提交报价")
+	if latest.Stale || latest.Broken {
+		return invalid("报价或审批信息已变化，请重新提交报价")
 	}
-	if (latest.Required || latest.Status == "rejected") && latest.Status != "approved" {
+	// 未发起报价时也按核算器的八折规则检查项目，避免特价直接签约。
+	var discounted bool
+	if err = tx.Raw(`SELECT coalesce(sum(subtotal)<sum(quantity*list_price)*0.8,false)
+        FROM sal_project_products WHERE project_id=? AND NOT is_gift`, p.ID).Row().Scan(&discounted); err != nil {
+		return err
+	}
+	p.PriceApproved = latest.Status == "approved"
+	if (discounted || latest.Required || latest.Status == "rejected") && !p.PriceApproved {
 		return invalid("请先完成价格审批，再推进签约")
 	}
-	if latest.Status == "approved" {
-		p.PriceApproved = true
+	if p.PriceApproved {
+		// 同额不同明细不能沿用旧报价。同步接口使用报价行 ID 替换项目设备。
+		var mismatch bool
+		if err = tx.Raw(`SELECT EXISTS(
+            SELECT 1 FROM (SELECT * FROM sal_price_approval_items WHERE approval_id=?) a
+            FULL JOIN (SELECT * FROM sal_project_products WHERE project_id=?) i ON i.id='quote-item:'||a.id
+            WHERE a.id IS NULL OR i.id IS NULL OR i.quantity<>a.quantity OR i.is_gift<>a.is_gift
+              OR i.unit_price<>a.sales_unit_price OR i.vendor_brand<>a.vendor_brand OR i.product_model<>a.product_model
+        )`, latest.ID, p.ID).Row().Scan(&mismatch); err != nil {
+			return err
+		}
+		if latest.AmountMismatch || mismatch {
+			return invalid("请先同步已批准的报价单")
+		}
 	}
-	// M10 的合同详情直接读取报价表。在签约事务中固化本项目各单据的最终结果。
-	return tx.Exec(`UPDATE sal_price_approvals AS a SET status=`+effectiveStatus+`
- FROM wf_instances AS w WHERE a.project_id=? AND w.id=a.workflow_id AND w.related_biz_id=a.id
- AND w.template_code='wf_price_approval' AND w.status<>'RUNNING' AND a.status='pending'`, p.ID).Error
+	return nil
 }
 
 func logChange(tx *gorm.DB, id, user, action, content string) error {
@@ -436,13 +455,26 @@ func (s service) visibleApprovals(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 		Joins("LEFT JOIN sal_projects AS sp ON sp.id=a.project_id").
 		Where("a.project_id IN (?)", s.projects(db, u).Select("p.id")).
 		Select(`a.id,a.approval_no,a.title,a.business_type,a.service_type,a.apply_reason,a.sales_payment_cycle,a.project_id,a.project_name,a.customer_name,a.owner_id,
+ sp.owner_id AS project_owner,
+ EXISTS(SELECT 1 FROM wf_tasks t WHERE t.instance_id=w.id AND t.task_type='APPROVE'
+    AND t.assignee_id IN ?) AS reviewer,
  COALESCE(NULLIF(sp.owner_name,''), a.owner_id) AS owner_name,
  COALESCE((SELECT nullif(i.vendor_brand,'') FROM sal_price_approval_items i WHERE i.approval_id=a.id ORDER BY i.id LIMIT 1),sp.vendor_brands_json->>0,'') AS brand,
  a.sales_total,a.purchase_cost,a.expense_estimate,a.net_margin,a.margin_rate,a.redline_rate,
  a.below_redline,a.strategic_amount,a.is_special,a.created_at,a.workflow_id,
- CASE WHEN w.status='RUNNING' THEN COALESCE(w.nodes_json->(w.current_node_index)->>'label','') ELSE '' END AS current_node_name,` +
-			effectiveStatus + " AS status").
+ CASE WHEN w.status='RUNNING' THEN COALESCE(w.nodes_json->(w.current_node_index)->>'label','') ELSE '' END AS current_node_name,`+
+			effectiveStatus+" AS status", userIDs(u)).
 		Order("a.created_at DESC,a.id DESC")
+}
+
+func userIDs(u *shared.AuthUser) []string {
+	ids := []string{}
+	for _, key := range []string{u.ID, u.Username} {
+		if id := strings.TrimPrefix(strings.TrimSpace(key), "user:"); id != "" {
+			ids = append(ids, id, "user:"+id)
+		}
+	}
+	return ids
 }
 
 func sameUserAlias(u *shared.AuthUser, assigneeID string) bool {
@@ -530,6 +562,9 @@ func (s service) hydrateApprovals(db *gorm.DB, u *shared.AuthUser, rows []Approv
 				row.PendingTaskAction = "forceComplete"
 			}
 		}
+		if !u.IsAdmin && !row.Reviewer && !sameUserAlias(u, row.ProjectOwner) {
+			row.mask()
+		}
 	}
 	return nil
 }
@@ -552,8 +587,10 @@ func (s service) getByID(db *gorm.DB, u *shared.AuthUser, id string, unmask bool
 
 func (s service) latest(db *gorm.DB, u *shared.AuthUser, projectID string) (*Approval, error) {
 	var a Approval
-	err := s.visibleApprovals(db, u).Where("(sp.equipment_changed_at IS NULL OR a.created_at>=sp.equipment_changed_at) AND a.project_id=? AND ("+effectiveStatus+") IN ('approved','pending')", projectID).
-		Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN (" + effectiveStatus + ")='approved' THEN 0 ELSE 1 END, a.created_at DESC,a.id DESC"}}).Take(&a).Error
+	// 先锁定最新一单再判断可用性，不回退到已被替代的历史报价。
+	err := s.visibleApprovals(db, u).Where(`a.project_id=? AND (sp.equipment_changed_at IS NULL OR a.created_at>=sp.equipment_changed_at)
+        AND (a.workflow_id IS NULL OR w.id IS NOT NULL)`, projectID).Where("a.id=(SELECT id FROM sal_price_approvals WHERE project_id=? ORDER BY created_at DESC,id DESC LIMIT 1)", projectID).
+		Where("(" + effectiveStatus + ") IN ('approved','pending','draft')").Take(&a).Error
 	if err != nil {
 		return nil, err
 	}
