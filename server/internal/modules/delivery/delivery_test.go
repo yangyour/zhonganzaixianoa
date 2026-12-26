@@ -293,6 +293,14 @@ func TestPostgresRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := tx.Exec(`
+ CREATE TEMP TABLE crm_customers(id text,name text,owner_id text,pre_sales_owner_id text,delivery_owner_id text,collaborators jsonb,is_iron_triangle boolean);
+ INSERT INTO crm_customers VALUES ('test','客户','test-owner','','','[]',false),('hidden','其他','other','','','[]',false);
+ CREATE TEMP TABLE com_sales_contracts(id text,customer_id text,customer_name text,project_id text,status text,owner_id text,collaborators jsonb,total_amount numeric, delivered_at timestamptz);
+ INSERT INTO com_sales_contracts VALUES ('test-c','test','客户','','履约中','test-owner','[]',1000000,null),('hidden-c','test','客户','','履约中','other','[]',1000000,null);
+ `).Error; err != nil {
+		t.Fatal(err)
+	}
 	var seeds []order
 	if err := tx.Order("order_type").Find(&seeds).Error; err != nil || len(seeds) != 2 {
 		t.Fatalf("seeds: %d, %v", len(seeds), err)
@@ -334,8 +342,31 @@ func TestPostgresRoutes(t *testing.T) {
 		t.Fatal("unexpected seed access")
 	}
 	for _, typ := range []string{"DELIVERY", "POC_TEST"} {
-		features.iron = typ == "DELIVERY"
-		raw := call("POST", "/orders", fmt.Sprintf(`{"orderType":%q,"customerId":"test","customerName":"客户","serviceProviderType":"我司服务","contractAmount":1000000,"gradeLevel":"标准","ownerId":"evil","pmpStage":"完成","collaborators":["partner"]}`, typ), 200)
+		features.iron = true
+		scratch := call("POST", "/orders", fmt.Sprintf(`{"orderType":%q,"customerId":"test","customerName":"客户","title":"原单据","serviceProviderType":"原厂服务","collaborators":["partner"]}`, typ), 200)
+		var draft struct{ ID string }
+		if err := json.Unmarshal([]byte(scratch), &draft); err != nil || draft.ID == "" {
+			t.Fatal(scratch)
+		}
+		path := "/orders/" + draft.ID
+		u.ID = "partner"
+		call("PUT", path, `{"title":"他人修改"}`, 403)
+		call("DELETE", path, "", 403)
+		u.ID = "test-owner"
+		call("PUT", path, `{"title":"单据修订","serviceProviderType":"我司服务","contractAmount":500000,"pmpStage":"完成"}`, 200)
+		saved := call("GET", path, "", 200)
+		if !strings.Contains(saved, "单据修订") || !strings.Contains(saved, `"gradeLevel":"A"`) || !strings.Contains(saved, `"pmpStage":"启动"`) {
+			t.Fatal(saved)
+		}
+		call("DELETE", path, "", 200)
+		call("GET", path, "", 404)
+		call("POST", "/orders", `{"orderType":"DELIVERY","customerId":"hidden","customerName":"客户","serviceProviderType":"我司服务"}`, 404)
+		call("POST", "/orders", `{"orderType":"DELIVERY","customerId":"test","customerName":"客户","contractId":"hidden-c","serviceProviderType":"我司服务"}`, 404)
+		contractID := ""
+		if typ == "DELIVERY" {
+			contractID = "test-c"
+		}
+		raw := call("POST", "/orders", fmt.Sprintf(`{"orderType":%q,"customerId":"test","customerName":"客户","serviceProviderType":"我司服务","contractId":%q,"contractAmount":1000000,"gradeLevel":"标准","ownerId":"evil","pmpStage":"完成","collaborators":["partner"]}`, typ, contractID), 200)
 		var created struct{ ID, GradeLevel, OwnerID, PMPStage, ContractAmount string }
 		if err := json.Unmarshal([]byte(raw), &created); err != nil || created.ID == "" || created.GradeLevel != "S" || created.OwnerID != u.ID || created.PMPStage != "启动" || created.ContractAmount != "***" {
 			t.Fatalf("create: %s %v", raw, err)
@@ -344,6 +375,7 @@ func TestPostgresRoutes(t *testing.T) {
 		post := func(path, body string, status int) string { t.Helper(); return call("POST", base+path, body, status) }
 		call("PUT", base+"/assign", `{"techLeadId":"tech","techLeadName":"工程师"}`, 200)
 		u.ID = "other"
+		call("GET", base, "", 404)
 		post("/advance", "", 404)
 		if call("GET", "/analytics", "", 200) != "[]" {
 			t.Fatal("analytics leaked")
@@ -355,6 +387,10 @@ func TestPostgresRoutes(t *testing.T) {
 			}
 		}
 		u.ID = "test-owner"
+		if !strings.Contains(call("GET", base, "", 200), created.ID) {
+			t.Fatal("missing order detail")
+		}
+		call("PATCH", base+"/checklist/kickoffMeeting", `{"key":"topoUploaded","checked":true}`, 400)
 		post("/notify-stakeholders", `{"stakeholders":[{"name":"项目经理","email":"test@example.invalid"}]}`, 503)
 		post("/checklist", `{"key":"unknown","checked":true}`, 400)
 		for i, stage := range stages[:len(stages)-1] {
@@ -365,7 +401,7 @@ func TestPostgresRoutes(t *testing.T) {
 				post("/checklist", fmt.Sprintf(`{"key":%q,"checked":true}`, key), 200)
 			}
 			next := stages[i+1]
-			if gate := gateBefore[next]; features.iron && gate != "" {
+			if gate := gateBefore[next]; typ == "DELIVERY" && features.iron && gate != "" {
 				post("/advance", "", 400)
 				post("/kcp", fmt.Sprintf(`{"key":%q,"passed":true}`, gate), 200)
 			}
@@ -386,11 +422,19 @@ func TestPostgresRoutes(t *testing.T) {
 				}
 				post("/reviews", body, 400)
 			}
-			if !strings.Contains(post("/advance", "", 200), next) {
+			post("/advance", `{"fromStage":"过期"}`, 400)
+			post("/advance", `{"toStage":"跳过"}`, 400)
+			if !strings.Contains(post("/advance", fmt.Sprintf(`{"fromStage":%q,"toStage":%q}`, stage, next), 200), next) {
 				t.Fatalf("expected %s", next)
 			}
 		}
 		post("/advance", "", 400)
+		if typ == "DELIVERY" {
+			var n int64
+			if err := tx.Table("com_sales_contracts").Where("id='test-c' AND delivered_at IS NOT NULL").Count(&n).Error; err != nil || n != 1 {
+				t.Fatal("missing contract delivery", err)
+			}
+		}
 		result := call("GET", "/orders?type="+typ, "", 200)
 		if !strings.Contains(result, `"status":"failed"`) || !strings.Contains(result, `"avgScore":4.8`) {
 			t.Fatal(result)

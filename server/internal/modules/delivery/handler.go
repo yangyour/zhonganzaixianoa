@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 	"zhonganoa-server/internal/shared"
 )
 
-var errDenied = errors.New("无权指派该单据")
+var errDenied = errors.New("无权操作该单据")
 
 func fail(c *gin.Context, err error) {
 	var invalid inputError
@@ -91,6 +92,9 @@ func (h handler) list(c *gin.Context) {
 	if q == nil {
 		return
 	}
+	if id := c.Param("id"); id != "" {
+		q = q.Where("id=?", id)
+	}
 	var rows []order
 	err := q.Preload("Risks", func(db *gorm.DB) *gorm.DB { return db.Order("created_at DESC") }).
 		Preload("Review").Preload("Stakeholders").Order("created_at DESC, id").Find(&rows).Error
@@ -102,6 +106,14 @@ func (h handler) list(c *gin.Context) {
 	for i, o := range rows {
 		data[i] = h.view(shared.CurrentUser(c), o)
 	}
+	if c.Param("id") != "" {
+		if len(data) == 0 {
+			fail(c, gorm.ErrRecordNotFound)
+			return
+		}
+		response.OK(c, data[0])
+		return
+	}
 	response.OK(c, data)
 }
 
@@ -109,6 +121,11 @@ func (h handler) stats(c *gin.Context) {
 	q := h.visible(c)
 	if q == nil {
 		return
+	}
+	if months := map[string]int{"quarter": 3, "6m": 6, "12m": 12}[c.Query("range")]; months > 0 {
+		now := time.Now().In(time.FixedZone("CST", 8*3600))
+		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+		q = q.Where("created_at>=? AND created_at<?", start.AddDate(0, 1-months, 0), start.AddDate(0, 1, 0))
 	}
 	rows, err := analytics(h.DB.WithContext(c.Request.Context()), q)
 	if err != nil {
@@ -118,8 +135,96 @@ func (h handler) stats(c *gin.Context) {
 	response.OK(c, rows)
 }
 
+func (h handler) edit(c *gin.Context) {
+	u := shared.CurrentUser(c)
+	var updated order
+	err := h.change(c, "update", func(tx *gorm.DB, o *order) error {
+		if !u.IsAdmin && u.ID != o.OwnerID {
+			return errDenied
+		}
+		var in struct {
+			Title               *string           `json:"title"`
+			ServiceProviderType *string           `json:"serviceProviderType" binding:"omitempty,oneof=原厂服务 我司服务 第三方服务"`
+			HandoverSummary     map[string]string `json:"handoverSummary"`
+			ContractAmount      *float64          `json:"contractAmount" binding:"omitempty,gte=0,lt=10000000000000000"`
+			IsIronTriangle      *bool             `json:"isIronTriangle"`
+		}
+		if c.ShouldBindJSON(&in) != nil {
+			return inputError("请检查交付信息")
+		}
+		if in.Title == nil && in.ServiceProviderType == nil && in.HandoverSummary == nil && in.ContractAmount == nil && in.IsIronTriangle == nil {
+			return inputError("请填写修改内容")
+		}
+		if in.ServiceProviderType != nil {
+			o.ServiceProviderType = *in.ServiceProviderType
+		}
+		if o.HandoverSummary == nil {
+			o.HandoverSummary = map[string]string{}
+		}
+		for key, val := range in.HandoverSummary {
+			o.HandoverSummary[key] = val
+		}
+		if in.Title != nil {
+			o.HandoverSummary["title"] = strings.TrimSpace(*in.Title)
+		}
+		if in.ContractAmount != nil || in.IsIronTriangle != nil {
+			if o.PMPStage != "启动" || o.ContractID != "" || o.ProjectID != "" {
+				return inputError("请在原合同或项目中核对定级信息")
+			}
+			if in.ContractAmount != nil {
+				if math.Round(*in.ContractAmount*100)/100 != *in.ContractAmount {
+					return inputError("合同金额最多保留两位小数")
+				}
+				o.ContractAmount = *in.ContractAmount
+			}
+			if in.IsIronTriangle != nil {
+				o.IsIronTriangle = *in.IsIronTriangle
+			}
+			o.GradeLevel = ComputeDeliveryGrade(o.ContractAmount, o.IsIronTriangle)
+		}
+		err := tx.Model(o).Select("ServiceProviderType", "HandoverSummary", "ContractAmount", "IsIronTriangle", "GradeLevel", "UpdatedAt").Updates(o).Error
+		updated = *o
+		return err
+	})
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, h.view(u, updated))
+}
+
+func (h handler) remove(c *gin.Context) {
+	u := shared.CurrentUser(c)
+	err := h.change(c, "delete", func(tx *gorm.DB, o *order) error {
+		if !u.IsAdmin && u.ID != o.OwnerID {
+			return errDenied
+		}
+		if o.PMPStage != "启动" {
+			return inputError("已推进的单据不能删除")
+		}
+		for _, model := range []any{&risk{}, &stakeholder{}, &review{}} {
+			var n int64
+			if err := tx.Model(model).Where("order_id=?", o.ID).Count(&n).Error; err != nil {
+				return err
+			}
+			if n != 0 {
+				return inputError("单据已有处理记录，不能删除")
+			}
+		}
+		return tx.Delete(o).Error
+	})
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, gin.H{"id": c.Param("id")})
+}
+
 func (h handler) create(c *gin.Context) {
-	var in OrderInput
+	var in struct {
+		OrderInput
+		Title string `json:"title"`
+	}
 	if !bind(c, &in) {
 		return
 	}
@@ -136,8 +241,18 @@ func (h handler) create(c *gin.Context) {
 		return
 	}
 	u := shared.CurrentUser(c)
-	o := newOrder(in, u)
-	if err := h.DB.WithContext(c.Request.Context()).Create(&o).Error; err != nil {
+	var o order
+	err := h.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := h.resolveLinks(tx, u, &in.OrderInput); err != nil {
+			return err
+		}
+		o = newOrder(in.OrderInput, u)
+		if in.Title != "" {
+			o.HandoverSummary["title"] = strings.TrimSpace(in.Title)
+		}
+		return tx.Create(&o).Error
+	})
+	if err != nil {
 		fail(c, err)
 		return
 	}
@@ -175,6 +290,10 @@ func (h handler) checklist(c *gin.Context) {
 	in.Key = strings.TrimSpace(in.Key)
 	if in.Key == "" {
 		in.Key = strings.TrimSpace(c.Param("key"))
+	}
+	if c.Param("key") != "" && c.Param("key") != in.Key {
+		response.BadRequest(c, "检查项不一致")
+		return
 	}
 	if in.Key == "" {
 		response.BadRequest(c, "请选择检查项")
@@ -221,6 +340,10 @@ func (h handler) kcp(c *gin.Context) {
 		key = strings.TrimSpace(c.Param("kcpCode"))
 	}
 	key = strings.ToLower(key)
+	if path := c.Param("kcpCode"); path != "" && !strings.EqualFold(path, key) {
+		response.BadRequest(c, "评审项不一致")
+		return
+	}
 	if key == "" {
 		response.BadRequest(c, "请选择评审项")
 		return
@@ -232,6 +355,13 @@ func (h handler) kcp(c *gin.Context) {
 		}
 		if o.KCPGates == nil {
 			o.KCPGates = map[string]bool{"kcp1": false, "kcp2": false, "kcp3": false, "kcp4": false}
+		}
+		if !*in.Passed && o.KCPGates[key] {
+			for i, stage := range stages {
+				if gateBefore[stage] == key && i <= slices.Index(stages, o.PMPStage) {
+					return inputError("该评审已通过，不能撤销")
+				}
+			}
 		}
 		o.KCPGates[key] = *in.Passed
 		updated = o.KCPGates
@@ -251,8 +381,22 @@ func (h handler) kcp(c *gin.Context) {
 
 func (h handler) advance(c *gin.Context) {
 	enabled := h.Features != nil && h.Features.IsEnabled(c.Request.Context(), "sales.ironTriangle")
-	var next string
+	var in struct{ FromStage, ToStage, Hub string }
+	if c.Request.ContentLength != 0 && !bind(c, &in) {
+		return
+	}
+	var previous, next string
 	err := h.change(c, "advance", func(tx *gorm.DB, o *order) error {
+		previous = o.PMPStage
+		if in.FromStage != "" && in.FromStage != previous {
+			return inputError("阶段已变化，请刷新")
+		}
+		if in.Hub != "" {
+			kind, ok := normalizeOrderType(in.Hub)
+			if !ok || kind != o.OrderType {
+				return inputError("单据类型不匹配")
+			}
+		}
 		if o.PMPStage == "执行" {
 			if err := tx.Where("order_id = ? AND NOT resolved", o.ID).Find(&o.Risks).Error; err != nil {
 				return err
@@ -263,13 +407,21 @@ func (h handler) advance(c *gin.Context) {
 		if err != nil {
 			return err
 		}
+		if in.ToStage != "" && in.ToStage != next {
+			return inputError("请按顺序推进")
+		}
+		if next == "完成" && o.OrderType == "DELIVERY" && o.ContractID != "" {
+			if err := tx.Table("com_sales_contracts").Where("id=? AND customer_id=? AND delivered_at IS NULL AND status<>?", o.ContractID, o.CustomerID, "待审批").Update("delivered_at", time.Now()).Error; err != nil {
+				return err
+			}
+		}
 		return tx.Model(o).Update("pmp_stage", next).Error
 	})
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	response.OK(c, gin.H{"pmpStage": next})
+	response.OK(c, gin.H{"pmpStage": next, "fromStage": previous, "toStage": next, "isFinal": next == "完成", "id": c.Param("id"), "ok": true})
 }
 
 func (h handler) assign(c *gin.Context) {
@@ -432,4 +584,57 @@ func (h handler) notify(c *gin.Context) {
 		return
 	}
 	response.OK(c, gin.H{"batchId": batch, "status": status, "count": len(records)})
+}
+
+// Resolve references under the creator's scope before the order can grant collaborators access.
+func (h handler) resolveLinks(tx *gorm.DB, u *shared.AuthUser, in *OrderInput) error {
+	scope := shared.ScopeColumns{OwnerCol: "owner_id", DeptCol: "dept_id", SalesCol: "owner_id", PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators"}
+	query := func(table string, cols shared.ScopeColumns) *gorm.DB {
+		q := tx.Table(table)
+		if h.Perm != nil {
+			return h.Perm.ApplyDataScope(q, u, cols)
+		}
+		if u.IsAdmin {
+			return q
+		}
+		return q.Where("owner_id=?", u.ID)
+	}
+	if in.ContractID != "" {
+		cols := scope
+		cols.PreSalesCol, cols.AfterSalesCol = "owner_id", "owner_id"
+		var linked struct {
+			ID, CustomerID, CustomerName, ProjectID, Status string
+			TotalAmount                                     float64
+		}
+		if err := query("com_sales_contracts", cols).Select("id,customer_id,customer_name,project_id,total_amount,status").Where("id=?", in.ContractID).Take(&linked).Error; err != nil {
+			return err
+		}
+		if linked.CustomerID != in.CustomerID || (in.ProjectID != "" && in.ProjectID != linked.ProjectID) {
+			return inputError("项目、客户与合同不匹配")
+		}
+		if linked.Status == "待审批" {
+			return inputError("请先完成合同审批")
+		}
+		in.CustomerName, in.ContractAmount, in.ProjectID = linked.CustomerName, linked.TotalAmount, linked.ProjectID
+	} else if in.ProjectID != "" {
+		var project struct {
+			CustomerName   string
+			IsIronTriangle bool
+		}
+		if err := query("sal_projects", scope).Select("customer_name,is_iron_triangle").Where("id=? AND customer_id=?", in.ProjectID, in.CustomerID).Take(&project).Error; err != nil {
+			return err
+		}
+		in.CustomerName, in.IsIronTriangle = project.CustomerName, project.IsIronTriangle
+	} else if h.Perm != nil {
+		var customer struct {
+			Name           string
+			IsIronTriangle bool
+		}
+		if err := query("crm_customers", scope).Select("name,is_iron_triangle").Where("id=?", in.CustomerID).Take(&customer).Error; err != nil {
+			return err
+		}
+		in.CustomerName = customer.Name
+		in.IsIronTriangle = in.IsIronTriangle || customer.IsIronTriangle
+	}
+	return nil
 }

@@ -109,14 +109,16 @@ func (o *order) nextStage(ironEnabled bool) (string, error) {
 	if index < 0 || index+1 >= len(stages) || required[o.OrderType] == nil {
 		return "", inputError("当前阶段无法推进")
 	}
-	for _, key := range required[o.OrderType][o.PMPStage] {
-		if !o.Checklist[key] {
-			return "", inputError("请先完成" + o.PMPStage + "阶段的必做项")
+	for _, stage := range stages[:index+1] {
+		for _, key := range required[o.OrderType][stage] {
+			if !o.Checklist[key] {
+				return "", inputError("请先完成" + stage + "阶段的必做项")
+			}
 		}
 	}
 	next := stages[index+1]
 	priority := o.IsIronTriangle || o.GradeLevel == "SS" || o.GradeLevel == "S" || o.GradeLevel == "A"
-	if gate := gateBefore[next]; gate != "" && ironEnabled && priority && !o.KCPGates[gate] {
+	if gate := gateBefore[next]; o.OrderType == "DELIVERY" && gate != "" && ironEnabled && priority && !o.KCPGates[gate] {
 		return "", inputError("请先通过 " + strings.ToUpper(gate) + " 评审")
 	}
 	if next == "收尾" {
