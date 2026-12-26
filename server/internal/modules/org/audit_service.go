@@ -196,34 +196,36 @@ func matchesAuditFilter(l AuditLog, username, timeStr string, f auditQueryFilter
 	return true
 }
 
-// Verify the complete chain from one snapshot while retaining only the requested page.
-func auditPage(db *gorm.DB, page, size int, filter auditQueryFilter) (any, error) {
+// 列表与导出按同一顺序校验完整审计链，筛选只影响输出。
+func scanAudit(db *gorm.DB, filter auditQueryFilter, visit func(AuditLog, string, string, bool, int) error) (map[string]any, int, error) {
 	usernames := map[string]string{}
 	var userRows []struct {
 		ID       string
 		Username string
 	}
-	_ = db.Table("sys_users").Select("id, username").Find(&userRows).Error
+	if err := db.Table("sys_users").Select("id, username").Find(&userRows).Error; err != nil {
+		return nil, 0, err
+	}
 	for _, u := range userRows {
 		usernames[u.ID] = u.Username
 	}
 
 	rows, err := db.Model(&AuditLog{}).Order("seq_no DESC").Rows()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	logs := make([]AuditLog, 0, size)
+
 	total := 0
 	matched := 0
 	expected := ""
 	broken := 0
 	head := ""
-	items := make([]map[string]any, 0, size)
+
 	for rows.Next() {
 		var l AuditLog
 		if err = db.ScanRows(rows, &l); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if total == 0 {
 			head = l.CurrHash
@@ -239,33 +241,15 @@ func auditPage(db *gorm.DB, page, size int, filter auditQueryFilter) (any, error
 		}
 		timeStr := l.CreatedAt.In(chinaZone).Format("2006-01-02 15:04:05")
 		if matchesAuditFilter(l, uname, timeStr, filter) {
-			if matched/size == page-1 {
-				summaryText, beforeData, afterData := parseAuditDetailPayload(l.Detail)
-				logs = append(logs, l)
-				items = append(items, map[string]any{
-					"id":           l.ID,
-					"seqNo":        l.SeqNo,
-					"operator":     l.UserName,
-					"username":     uname,
-					"action":       l.Action,
-					"module":       l.Module,
-					"target":       l.TargetID,
-					"time":         timeStr,
-					"detail":       summaryText,
-					"beforeData":   beforeData,
-					"afterData":    afterData,
-					"ip":           l.IP,
-					"prevHash":     l.PrevHash,
-					"currHash":     l.CurrHash,
-					"hashVerified": verified,
-				})
+			if err := visit(l, uname, timeStr, verified, matched); err != nil {
+				return nil, 0, err
 			}
 			matched++
 		}
 		total++
 	}
 	if err = rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if expected != "" && broken < total {
 		broken++
@@ -278,5 +262,38 @@ func auditPage(db *gorm.DB, page, size int, filter auditQueryFilter) (any, error
 		"headHash":      head,
 		"checkedAt":     time.Now().In(chinaZone).Format("2006-01-02 15:04:05"),
 	}
-	return map[string]any{"logs": logs, "items": items, "summary": summary, "verifyChain": broken == 0, "total": matched, "page": page, "pageSize": size}, nil
+	return summary, matched, nil
+}
+
+func auditPage(db *gorm.DB, page, size int, filter auditQueryFilter) (any, error) {
+	logs := make([]AuditLog, 0, size)
+	items := make([]map[string]any, 0, size)
+	summary, matched, err := scanAudit(db, filter, func(l AuditLog, uname, timeStr string, verified bool, matched int) error {
+		if matched/size == page-1 {
+			summaryText, beforeData, afterData := parseAuditDetailPayload(l.Detail)
+			logs = append(logs, l)
+			items = append(items, map[string]any{
+				"id":           l.ID,
+				"seqNo":        l.SeqNo,
+				"operator":     l.UserName,
+				"username":     uname,
+				"action":       l.Action,
+				"module":       l.Module,
+				"target":       l.TargetID,
+				"time":         timeStr,
+				"detail":       summaryText,
+				"beforeData":   beforeData,
+				"afterData":    afterData,
+				"ip":           l.IP,
+				"prevHash":     l.PrevHash,
+				"currHash":     l.CurrHash,
+				"hashVerified": verified,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"logs": logs, "items": items, "summary": summary, "verifyChain": summary["allValid"], "total": matched, "page": page, "pageSize": size}, nil
 }

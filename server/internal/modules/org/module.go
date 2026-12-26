@@ -110,14 +110,9 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 		if page < 1 || size < 1 || size > 500 {
 			return nil, bad("分页参数无效")
 		}
-		return auditPage(db, page, size, auditQueryFilter{
-			StartDate: c.Query("startDate"),
-			EndDate:   c.Query("endDate"),
-			Module:    c.Query("module"),
-			Operator:  c.Query("operator"),
-			Keyword:   c.Query("keyword"),
-		})
+		return auditPage(db, page, size, auditFilter(c))
 	}))
+	sys.GET("/audit-logs/export", m.exportAudit)
 	sys.GET("/runtime", m.runtime)
 	return nil
 }
