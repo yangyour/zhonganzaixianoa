@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/shared"
 )
 
@@ -29,6 +30,11 @@ func (a account) user(sid string) *shared.AuthUser {
 
 // Resolve the UI's PermissionCode set through the same enforcer as business routes.
 func (m *Module) fillPermissions(ctx context.Context, u *shared.AuthUser) {
+	if p, ok := m.deps.Perm.(interface {
+		ScopeSnapshot(*shared.AuthUser) shared.DataScopeMode
+	}); ok {
+		u.DataScope = p.ScopeSnapshot(u)
+	}
 	for _, code := range []string{
 		"admin:access", "data:export", "data:download", "data:batchDelete",
 		"field:unmaskPhone", "field:unmaskAmount", "workflow:batchApprove",
@@ -80,6 +86,15 @@ func (m *Module) startSession(ctx context.Context, a account, entry loginLog) (s
 	}
 	entry.Status, entry.Message = "success", "登录成功"
 	err = d.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// bcrypt 校验期间可能发生密码重置或停用。持锁复核至会话提交。
+		var current account
+		if err := tx.Table("sys_users").Clauses(clause.Locking{Strength: "SHARE"}).
+			Where("id = ? AND username = ? AND status = ?", a.ID, a.Username, activeStatus).Take(&current).Error; err != nil {
+			return err
+		}
+		if current.PasswordHash != a.PasswordHash {
+			return gorm.ErrRecordNotFound
+		}
 		if err := tx.Create(&s).Error; err != nil {
 			return err
 		}
@@ -91,16 +106,24 @@ func (m *Module) startSession(ctx context.Context, a account, entry loginLog) (s
 	return s, token, err
 }
 
-func (m *Module) revoke(ctx context.Context, sid string) error {
+func (m *Module) revoke(ctx context.Context, sid string, actor *shared.AuthUser, ip string) error {
 	// Persist first. A failed Redis write must never make a revoked JWT usable.
 	var s session
-	res := m.deps.DB.WithContext(ctx).Model(&s).Clauses(clause.Returning{}).
-		Where("id = ?", sid).Update("revoked", true)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
+	err := m.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&s).Clauses(clause.Returning{}).Where("id = ?", sid).Update("revoked", true)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if actor == nil {
+			return nil
+		}
+		return org.AppendAudit(tx, actor, "auth", "force-logout", s.UserID, map[string]any{"summary": "强制下线"}, ip)
+	})
+	if err != nil {
+		return err
 	}
 	return m.blacklist(ctx, s)
 }

@@ -38,7 +38,7 @@ func (m *Module) putEdition(c *gin.Context) {
 		response.BadRequest(c, "请选择有效套餐")
 		return
 	}
-	cfg, err := m.changeEdition(c.Request.Context(), shared.CurrentUser(c).ID, func(cfg *EditionConfig) {
+	cfg, err := m.changeEdition(c.Request.Context(), shared.CurrentUser(c), c.ClientIP(), "edition", func(cfg *EditionConfig) {
 		cfg.EditionID = req.EditionID
 		cfg.EnabledFeatures = maps.Clone(presets[req.EditionID])
 	})
@@ -58,7 +58,11 @@ func (m *Module) putFeature(c *gin.Context) {
 		response.BadRequest(c, "功能不存在")
 		return
 	}
-	cfg, err := m.changeEdition(c.Request.Context(), shared.CurrentUser(c).ID, func(cfg *EditionConfig) {
+	if closedFeature(req.Key) && *req.Enabled {
+		response.BadRequest(c, "此功能暂不开放")
+		return
+	}
+	cfg, err := m.changeEdition(c.Request.Context(), shared.CurrentUser(c), c.ClientIP(), req.Key, func(cfg *EditionConfig) {
 		cfg.EnabledFeatures[req.Key] = *req.Enabled
 	})
 	respond(c, cfg, err)
@@ -120,12 +124,23 @@ func (m *Module) updateRole(c *gin.Context, field string, change func(*RolePermi
 			if !role.matches(id) {
 				continue
 			}
+			before := role
 			change(&role)
 			role.UpdatedAt = tx.NowFunc()
-			return tx.Clauses(clause.OnConflict{
+			if err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "role_id"}},
 				DoUpdates: clause.AssignmentColumns([]string{field, "updated_at"}),
-			}).Create(&role).Error
+			}).Create(&role).Error; err != nil {
+				return err
+			}
+			if field == "data_scope" && tx.Migrator().HasTable("sys_roles") {
+				if err := tx.Table("sys_roles").Where("id=?", role.RoleID).Update("data_scope", role.DataScope).Error; err != nil {
+					return err
+				}
+			}
+			return m.appendAudit(tx, shared.CurrentUser(c), "roles", field, role.RoleID, map[string]any{
+				"summary": "更新角色权限", "beforeData": before, "afterData": role,
+			}, c.ClientIP())
 		}
 		return gorm.ErrRecordNotFound
 	})
@@ -183,15 +198,25 @@ func (m *Module) putOverride(c *gin.Context) {
 		return
 	}
 	o.Permission = o.ResourceCode + ":" + o.ActionCode
+	if !actionPattern.MatchString(o.Permission) {
+		response.BadRequest(c, "操作编码无效")
+		return
+	}
 	err := m.refresh(c.Request.Context(), func(tx *gorm.DB) error {
 		if o.Effect == "CLEAR" {
-			return tx.Where("user_id = ? AND resource_code = ? AND action_code = ?", o.UserID, o.ResourceCode, o.ActionCode).Delete(&UserActionOverride{}).Error
+			if err := tx.Where("user_id = ? AND resource_code = ? AND action_code = ?", o.UserID, o.ResourceCode, o.ActionCode).Delete(&UserActionOverride{}).Error; err != nil {
+				return err
+			}
+		} else {
+			o.UpdatedAt = tx.NowFunc()
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "user_id"}, {Name: "resource_code"}, {Name: "action_code"}},
+				DoUpdates: clause.AssignmentColumns([]string{"user_name", "effect", "updated_by", "updated_at"}),
+			}, clause.Returning{}).Create(&o).Error; err != nil {
+				return err
+			}
 		}
-		o.UpdatedAt = tx.NowFunc()
-		return tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "user_id"}, {Name: "resource_code"}, {Name: "action_code"}},
-			DoUpdates: clause.AssignmentColumns([]string{"user_name", "effect", "updated_by", "updated_at"}),
-		}, clause.Returning{}).Create(&o).Error
+		return m.auditOverride(tx, c, o)
 	})
 	respond(c, o, err)
 }
@@ -203,7 +228,18 @@ func (m *Module) deleteOverride(c *gin.Context) {
 		return
 	}
 	err = m.refresh(c.Request.Context(), func(tx *gorm.DB) error {
-		return checkRow(tx.Delete(&UserActionOverride{}, id))
+		var o UserActionOverride
+		if err := checkRow(tx.Clauses(clause.Returning{}).Delete(&o, id)); err != nil {
+			return err
+		}
+		o.Effect = "CLEAR"
+		return m.auditOverride(tx, c, o)
 	})
 	respond(c, gin.H{"id": id}, err)
+}
+
+func (m *Module) auditOverride(tx *gorm.DB, c *gin.Context, o UserActionOverride) error {
+	return m.appendAudit(tx, shared.CurrentUser(c), "rbac", "user-overrides", o.UserID, map[string]any{
+		"summary": "更新个人权限", "permission": o.ResourceCode + ":" + o.ActionCode, "effect": o.Effect,
+	}, c.ClientIP())
 }

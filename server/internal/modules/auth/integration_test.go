@@ -21,10 +21,14 @@ import (
 
 type testPermissions struct {
 	shared.PermissionEnforcer
-	download bool
+	download   bool
+	blockAdmin bool
 }
 
 func (p *testPermissions) HasAction(_ context.Context, u *shared.AuthUser, resource, action string) bool {
+	if p.blockAdmin && resource == "admin" && action == "access" {
+		return false
+	}
 	return u.IsAdmin || (p.download && u.ID == "user:wanghy" && resource == "data" && action == "download")
 }
 
@@ -63,6 +67,11 @@ func TestAuthIntegration(t *testing.T) {
 	}
 	exec(string(migration))
 	exec(string(migration))
+	org, err := os.ReadFile("../../../migrations/003_org_dict_audit.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(org))
 	exec("CREATE TABLE sys_configs(config_key text PRIMARY KEY,config_value text,is_builtin boolean)")
 	exec("INSERT INTO sys_configs VALUES ('security.session.timeout_minutes','30',true)")
 	var seeds []account
@@ -138,6 +147,10 @@ func TestAuthIntegration(t *testing.T) {
 	if strings.Contains(request("GET", "me", user, "", 200), "data:download") {
 		t.Fatal("stale permission")
 	}
+	permissions.blockAdmin = true
+	request("GET", "sessions", admin, "", 403)
+	request("GET", "me", admin, "", 200)
+	permissions.blockAdmin = false
 	request("GET", "sessions", user, "", 403)
 	request("DELETE", "sessions/"+sid, user, "", 403)
 	request("GET", "login-logs", user, "", 403)
@@ -152,7 +165,17 @@ func TestAuthIntegration(t *testing.T) {
 		t.Fatal("missing failed login or resolved display name")
 	}
 	request("PUT", "password", user, `{"oldPassword":"wrong","newPassword":"changed"}`, 400)
+	oldSession, _ := login("wanghy", "123")
+	var stale account
+	if err := tx.Table("sys_users").Where("username = ?", "wanghy").Take(&stale).Error; err != nil {
+		t.Fatal(err)
+	}
 	request("PUT", "password", user, `{"oldPassword":"123","newPassword":"changed"}`, 200)
+	request("GET", "me", oldSession, "", 401)
+	if s, _, err := m.startSession(ctx, stale, loginLog{}); err == nil {
+		keys = append(keys, deps.RedisKey("session:"+s.ID))
+		t.Fatal("stale password accepted")
+	}
 	exec(string(migration))
 	request("POST", "login", "", `{"username":"wanghy","password":"123"}`, 401)
 	other, _ := login("wanghy", "changed")
@@ -184,4 +207,8 @@ func TestAuthIntegration(t *testing.T) {
 	request("GET", "me", other, "", 401)
 	request("POST", "logout", admin, "", 200)
 	request("GET", "me", admin, "", 401)
+	var audits int64
+	if err := tx.Table("sys_audit_logs").Where("module='auth' AND action IN ('password','force-logout')").Count(&audits).Error; err != nil || audits != 2 {
+		t.Fatal("missing auth audit")
+	}
 }

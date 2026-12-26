@@ -75,3 +75,29 @@ func applyScope(db *gorm.DB, u *shared.AuthUser, scope shared.DataScopeMode, col
 		return db.Where("1 = 0")
 	}
 }
+
+// ScopeSnapshot 用于登录资料。多种不相容的范围按最小值显示，查询仍逐个求交集。
+func (m *Module) ScopeSnapshot(u *shared.AuthUser) shared.DataScopeMode {
+	if u.IsAdmin {
+		return shared.ScopeAll
+	}
+	m.policyMu.RLock()
+	defer m.policyMu.RUnlock()
+	var result shared.DataScopeMode
+	for _, id := range u.RoleIDs {
+		scope, ok := m.scopes[roleSubject(id)]
+		if !ok {
+			continue
+		}
+		switch {
+		case result == "" || result == shared.ScopeAll:
+			result = scope
+		case scope != shared.ScopeAll && scope != result:
+			return shared.ScopeSelfOnly
+		}
+	}
+	if result == "" {
+		return u.DataScope
+	}
+	return result
+}

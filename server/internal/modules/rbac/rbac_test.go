@@ -47,6 +47,8 @@ func testModule(t *testing.T) *Module {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// SQLite 不提供 PostgreSQL 审计链，事务与链的实测在集成测试中进行。
+	m.appendAudit = func(*gorm.DB, *shared.AuthUser, string, string, string, map[string]any, string) error { return nil }
 	return m
 }
 
@@ -69,7 +71,7 @@ func TestEditions(t *testing.T) {
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			flags := presets[tc.id]
-			_, err := m.changeEdition(ctx, "admin", func(e *EditionConfig) { e.EditionID = tc.id; e.EnabledFeatures = maps.Clone(flags) })
+			_, err := m.changeEdition(ctx, &shared.AuthUser{ID: "admin"}, "", "edition", func(e *EditionConfig) { e.EditionID = tc.id; e.EnabledFeatures = maps.Clone(flags) })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -113,6 +115,7 @@ func TestActions(t *testing.T) {
 		{"个人允许只覆盖指定动作", "user:special", []string{"role:restricted"}, "export", false},
 		{"王海洋下载", "user:wanghy", []string{"role:sales"}, "download", true},
 		{"王海洋导出", "user:wanghy", []string{"role:sales"}, "export", true},
+		{"管理员个人禁下载", "user:fangm", []string{"role:admin"}, "download", false},
 		{"方明禁下载", "user:fangm", []string{"role:sales"}, "download", false},
 		{"裸账号方明", "fangm", []string{"sales"}, "download", false},
 		{"裸账号王海洋", "wanghy", []string{"sales"}, "download", true},
@@ -123,7 +126,7 @@ func TestActions(t *testing.T) {
 		{"未授权", "user:other", nil, "download", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			u := &shared.AuthUser{ID: tc.id, RoleIDs: tc.roles}
+			u := &shared.AuthUser{ID: tc.id, RoleIDs: tc.roles, IsAdmin: tc.name == "管理员个人禁下载"}
 			if got := m.HasAction(context.Background(), u, "data", tc.action); got != tc.want {
 				t.Fatalf("got %v", got)
 			}
@@ -235,10 +238,24 @@ func TestRoutes(t *testing.T) {
 	call(admin, "PUT", "features", `{"key":"fake","enabled":false}`, 400)
 	call(admin, "PUT", "features", `{"key":"commerce.loan"}`, 400)
 	call(sales, "GET", "loan", "", 403)
-	call(admin, "PUT", "features", `{"key":"commerce.loan","enabled":true}`, 200)
-	call(sales, "GET", "loan", "", 204)
+	call(admin, "PUT", "features", `{"key":"commerce.loan","enabled":true}`, 400)
+	call(admin, "PUT", "features", `{"key":"basics.channel","enabled":true}`, 400)
+	call(sales, "GET", "loan", "", 403)
 	call(admin, "PUT", "features", `{"key":"commerce.loan","enabled":false}`, 200)
 	call(sales, "GET", "loan", "", 403)
+	audit := m.appendAudit
+	m.appendAudit = func(*gorm.DB, *shared.AuthUser, string, string, string, map[string]any, string) error {
+		return fmt.Errorf("audit unavailable")
+	}
+	call(admin, "PUT", "edition", `{"editionId":"basic"}`, 500)
+	call(admin, "PUT", "features", `{"key":"analysis.bi","enabled":false}`, 500)
+	call(admin, "PUT", "roles/sales/scope", `{"dataScope":"ALL"}`, 500)
+	call(admin, "PUT", "roles/sales/menus", `{"deniedMenus":["sales"]}`, 500)
+	call(admin, "PUT", "user-overrides", `{"userId":"wanghy","userName":"王海洋","permission":"data:download","effect":"DENY"}`, 500)
+	if !m.IsEnabled(context.Background(), "analysis.bi") || !m.HasAction(context.Background(), sales, "data", "download") || m.scopes["role:sales"] != shared.ScopeSelfOnly {
+		t.Fatal("审计失败后权限变化")
+	}
+	m.appendAudit = audit
 	call(admin, "PUT", "edition", `{"editionId":"basic"}`, 200)
 	if m.IsEnabled(context.Background(), "analysis.bi") {
 		t.Fatal("切换套餐未重置开关")

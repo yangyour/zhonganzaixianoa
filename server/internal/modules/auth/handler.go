@@ -11,11 +11,13 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
+	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
 
 func (m *Module) login(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	var in struct {
 		Username string `json:"username" binding:"required"`
 		Password string `json:"password" binding:"required"`
@@ -51,6 +53,10 @@ func (m *Module) login(c *gin.Context) {
 		return
 	}
 	s, token, err := m.startSession(ctx, a, entry)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.Unauthorized(c, entry.Message)
+		return
+	}
 	if err != nil {
 		unavailable(c)
 		return
@@ -68,7 +74,11 @@ func (m *Module) logout(c *gin.Context)      { m.endSession(c, shared.CurrentUse
 func (m *Module) forceLogout(c *gin.Context) { m.endSession(c, c.Param("id")) }
 
 func (m *Module) endSession(c *gin.Context, sid string) {
-	err := m.revoke(c.Request.Context(), sid)
+	var actor *shared.AuthUser
+	if c.Request.Method == "DELETE" {
+		actor = shared.CurrentUser(c)
+	}
+	err := m.revoke(c.Request.Context(), sid, actor, c.ClientIP())
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.NotFound(c, "会话不存在")
 		return
@@ -106,14 +116,28 @@ func (m *Module) password(c *gin.Context) {
 		return
 	}
 	// Another password change may have completed during bcrypt verification.
-	result := db.Table("sys_users").Where("id = ? AND password_hash = ? AND status = ?", id, a.PasswordHash, activeStatus).
-		Updates(map[string]any{"password_hash": string(hash), "updated_at": gorm.Expr("NOW()")})
-	if result.Error != nil {
-		unavailable(c)
+	actor := shared.CurrentUser(c)
+	err = db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Table("sys_users").Where("id = ? AND password_hash = ? AND status = ?", id, a.PasswordHash, activeStatus).
+			Updates(map[string]any{"password_hash": string(hash), "updated_at": gorm.Expr("NOW()")})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		// 中间件逐次核对持久化状态，保留当前改密会话。
+		if err := tx.Model(&session{}).Where("user_id=? AND id<>? AND NOT revoked", id, actor.SessionID).Update("revoked", true).Error; err != nil {
+			return err
+		}
+		return org.AppendAudit(tx, actor, "auth", "password", id, map[string]any{"summary": "修改登录密码"}, c.ClientIP())
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.BadRequest(c, "账号已变更，请重试")
 		return
 	}
-	if result.RowsAffected != 1 {
-		response.BadRequest(c, "账号已变更，请重试")
+	if err != nil {
+		unavailable(c)
 		return
 	}
 	response.OK(c, gin.H{"updated": true})

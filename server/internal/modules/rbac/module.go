@@ -63,8 +63,8 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
 	admin.PUT("/roles/:id/menu-grants", m.putMenuGrants)
 
 	group := admin.Group("/rbac")
-	group.PUT("/edition", m.putEdition)
-	group.PUT("/features", m.putFeature)
+	group.PUT("/edition", m.RequireAction("edition", "manage"), m.putEdition)
+	group.PUT("/features", m.RequireAction("edition", "manage"), m.putFeature)
 	group.GET("/matrix", m.matrix)
 	group.PUT("/roles/:roleId/menus", m.putMenus)
 	group.PUT("/roles/:roleId/scope", m.putScope)
@@ -115,4 +115,32 @@ func (m *Module) refresh(ctx context.Context, write func(*gorm.DB) error) error 
 		m.engine, m.scopes, m.aliases = next, scopes, aliases
 	}
 	return err
+}
+
+// RefreshOrgRole 将组织页修改的范围同步到既有权限记录，保留按钮与菜单配置。
+func (m *Module) RefreshOrgRole(ctx context.Context, id string, write func(*gorm.DB) error) error {
+	return m.refresh(ctx, func(tx *gorm.DB) error {
+		if err := write(tx); err != nil {
+			return err
+		}
+		var r org.Role
+		if err := tx.First(&r, "id=?", id).Error; err != nil {
+			return err
+		}
+		roles, err := listRoles(tx)
+		if err != nil {
+			return err
+		}
+		for _, role := range roles {
+			if role.RoleID != id {
+				continue
+			}
+			ids := []string{id}
+			if role.legacyID != "" {
+				ids = append(ids, role.legacyID)
+			}
+			return tx.Model(&RolePermission{}).Where("role_id IN ?", ids).Updates(map[string]any{"data_scope": r.DataScope, "role_name": r.Name}).Error
+		}
+		return gorm.ErrRecordNotFound
+	})
 }

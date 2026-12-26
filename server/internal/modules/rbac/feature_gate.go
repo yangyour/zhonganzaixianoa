@@ -3,7 +3,9 @@ package rbac
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"time"
+	"zhonganoa-server/internal/shared"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -37,6 +39,21 @@ var presets = func() map[string]map[string]bool {
 	return out
 }()
 
+func closedFeature(key string) bool {
+	return key == "commerce.loan" || key == "basics.channel"
+}
+
+func (cfg *EditionConfig) enforceLimits() {
+	if cfg.EnabledFeatures == nil {
+		cfg.EnabledFeatures = map[string]bool{}
+	}
+	for key := range cfg.EnabledFeatures {
+		if closedFeature(key) {
+			cfg.EnabledFeatures[key] = false
+		}
+	}
+}
+
 const editionCacheTTL = 30 * time.Second
 
 // 与更新互斥，防止旧查询在切换套餐后重新填入缓存。
@@ -47,6 +64,7 @@ func (m *Module) activeEdition(ctx context.Context) (EditionConfig, error) {
 	if m.deps.Redis != nil {
 		raw, err := m.deps.Redis.Get(ctx, m.deps.RedisKey("edition:active")).Bytes()
 		if err == nil && json.Unmarshal(raw, &cfg) == nil && presets[cfg.EditionID] != nil && len(cfg.EnabledFeatures) == len(presets["enterprise"]) {
+			cfg.enforceLimits()
 			return cfg, nil
 		}
 	}
@@ -54,6 +72,7 @@ func (m *Module) activeEdition(ctx context.Context) (EditionConfig, error) {
 	if err := m.deps.DB.WithContext(ctx).First(&cfg, 1).Error; err != nil {
 		return cfg, err
 	}
+	cfg.enforceLimits()
 	m.cacheEdition(ctx, cfg)
 	return cfg, nil
 }
@@ -85,7 +104,7 @@ func (m *Module) RequireFeature(key string) gin.HandlerFunc {
 	}
 }
 
-func (m *Module) changeEdition(ctx context.Context, by string, change func(*EditionConfig)) (EditionConfig, error) {
+func (m *Module) changeEdition(ctx context.Context, actor *shared.AuthUser, ip, target string, change func(*EditionConfig)) (EditionConfig, error) {
 	m.editionMu.Lock()
 	defer m.editionMu.Unlock()
 	var cfg EditionConfig
@@ -93,9 +112,17 @@ func (m *Module) changeEdition(ctx context.Context, by string, change func(*Edit
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&cfg, 1).Error; err != nil {
 			return err
 		}
+		before := cfg
+		before.EnabledFeatures = maps.Clone(cfg.EnabledFeatures)
+		cfg.enforceLimits()
 		change(&cfg)
-		cfg.UpdatedBy = by
-		return tx.Save(&cfg).Error
+		cfg.UpdatedBy = actor.ID
+		if err := tx.Save(&cfg).Error; err != nil {
+			return err
+		}
+		return m.appendAudit(tx, actor, "rbac", "update", target, map[string]any{
+			"summary": "更新套餐与功能开关", "beforeData": before, "afterData": cfg,
+		}, ip)
 	})
 	if err == nil {
 		m.cacheEdition(ctx, cfg)

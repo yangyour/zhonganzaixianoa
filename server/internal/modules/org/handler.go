@@ -124,14 +124,23 @@ func (m *Module) write(module, action string, fn writeFunc) gin.HandlerFunc {
 			return
 		}
 		var result any
-		err = m.deps.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		write := func(tx *gorm.DB) error {
 			var e error
 			result, e = fn(tx, &r)
 			if e != nil {
 				return e
 			}
 			return appendAudit(tx, shared.CurrentUser(c), module, action, r.id, r.detail, c.ClientIP())
-		})
+		}
+		ctx := c.Request.Context()
+		// 组织角色和授权中心共用同一次策略刷新，审计或策略加载失败则整体回滚。
+		if policies, ok := m.deps.Perm.(interface {
+			RefreshOrgRole(context.Context, string, func(*gorm.DB) error) error
+		}); ok && module == "roles" && action != "members" {
+			err = policies.RefreshOrgRole(ctx, r.id, write)
+		} else {
+			err = m.deps.DB.WithContext(ctx).Transaction(write)
+		}
 		respond(c, result, err)
 	}
 }

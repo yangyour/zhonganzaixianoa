@@ -48,6 +48,7 @@ func (m *Module) parseToken(raw string) (*jwt.RegisteredClaims, error) {
 
 func (m *Module) AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
 		scheme, raw, ok := strings.Cut(c.GetHeader("Authorization"), " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") {
 			unauthorized(c)
@@ -91,6 +92,15 @@ func (m *Module) AuthMiddleware() gin.HandlerFunc {
 		}
 		u := a.user(claims.ID)
 		m.fillPermissions(ctx, u)
+		// 个人禁止后台访问时，所有管理路由共用此限制。套餐读取供登录后的导航使用。
+		path := c.FullPath()
+		if u.IsAdmin && d.Perm != nil && !d.Perm.HasAction(ctx, u, "admin", "access") &&
+			((strings.Contains(path, "/admin/") && !(c.Request.Method == "GET" && strings.HasSuffix(path, "/admin/rbac/edition"))) ||
+				strings.Contains(path, "/auth/sessions") || strings.HasSuffix(path, "/auth/login-logs")) {
+			c.Abort()
+			response.Forbidden(c, "无权进入管理后台")
+			return
+		}
 		c.Set(shared.ContextUserKey, u)
 		c.Next()
 	}

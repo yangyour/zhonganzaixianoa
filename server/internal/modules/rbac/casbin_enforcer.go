@@ -76,9 +76,6 @@ func (m *Module) HasAction(ctx context.Context, user *shared.AuthUser, resource,
 	if user == nil || user.ID == "" || ctx.Err() != nil {
 		return false
 	}
-	if user.IsAdmin {
-		return true
-	}
 	m.policyMu.RLock()
 	defer m.policyMu.RUnlock()
 	// 独立主体避免继承的 deny 掩盖个人 allow。EnforceEx 区分显式拒绝和未命中。
@@ -100,7 +97,7 @@ func (m *Module) HasAction(ctx context.Context, user *shared.AuthUser, resource,
 			allowed = allowed || ok
 		}
 	}
-	return allowed
+	return allowed || user.IsAdmin
 }
 
 func (m *Module) RequireAction(resource, action string) gin.HandlerFunc {
