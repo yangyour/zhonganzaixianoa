@@ -60,12 +60,12 @@ const BRAND_CHOICES = [
 ];
 
 const PERIOD_LABELS: Record<SalesTargetPeriod, string> = {
-  YEAR: '2026 年度总目标',
+  YEAR: '年度总目标',
   Q1: 'Q1 季度目标',
   Q2: 'Q2 季度目标',
   Q3: 'Q3 季度目标',
   Q4: 'Q4 季度目标',
-  MONTH: '本月冲刺目标',
+  MONTH: (new Date().getMonth() + 1) + ' 月目标',
 };
 
 const fmtWan = (v: number): string =>
@@ -78,6 +78,8 @@ const fmtSubWan = (v: number): string =>
 
 export const SalesTargetBoardPage: React.FC = () => {
   const {
+    user,
+    hasPermission,
     visibleSalesTargets,
     getVisibleHubRows,
     visibleProjects,
@@ -87,6 +89,9 @@ export const SalesTargetBoardPage: React.FC = () => {
     pushToast,
   } = useOAStore();
 
+  const canManage = API_MODE !== 'remote' || hasPermission('kpi:manage');
+  const currentYear = new Date().getFullYear();
+  const [year, setYear] = useState(currentYear);
   const [period, setPeriod] = useState<SalesTargetPeriod>('YEAR');
   const [deptFilter, setDeptFilter] = useState('全部部门');
   const [keyword, setKeyword] = useState('');
@@ -96,10 +101,11 @@ export const SalesTargetBoardPage: React.FC = () => {
   const [revision,reload] = useState(0);
   const [fetchFailed,setFetchFailed] = useState(false);
   const [remoteSandbox, setRemoteSandbox] = useState<SalesTargetSandboxData | null>(null);
+  const [departments, setDepartments] = useState<string[]>([]);
   const [remoteRatios, setRemoteRatios] = useState<QuarterRatioConfig | null>(null);
 
   const activeRatios = remoteRatios ?? targetRatios;
-  const salesContracts = getVisibleHubRows('salesContracts');
+  const salesContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
   const contractEnabled = isFeatureEnabled('commerce.salesContract');
 
   useEffect(() => {
@@ -108,13 +114,22 @@ export const SalesTargetBoardPage: React.FC = () => {
       return;
     }
     const ac = new AbortController();
-    getQuarterRatios(targetRatios, ac.signal)
+    setRemoteRatios(null);
+    getQuarterRatios(targetRatios, ac.signal, String(year))
       .then((res) => {
-        if (res.source === 'remote') setRemoteRatios(res.data);
+        if (!ac.signal.aborted && res.source === 'remote') setRemoteRatios(res.data);
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [targetRatios]);
+  }, [targetRatios, year, user?.id, revision]);
+
+  useEffect(() => {
+    setEditing(null);
+    setDepartments([]);
+    setRemoteSandbox(null);
+    setDeptFilter('全部部门');
+    setKeyword('');
+  }, [year, user?.id]);
 
   const localSandbox = useMemo(
     () =>
@@ -148,7 +163,7 @@ export const SalesTargetBoardPage: React.FC = () => {
     setFetchFailed(false);
     const ac = new AbortController();
     getSalesTargetSandbox(
-      { period, dept: deptFilter, keyword },
+      { year, period, dept: deptFilter, keyword },
       {
         salesTargets: visibleSalesTargets,
         salesContracts,
@@ -160,13 +175,17 @@ export const SalesTargetBoardPage: React.FC = () => {
     )
       .then((res) => {
         if (ac.signal.aborted) return;
-        if (res.source === 'remote') setRemoteSandbox(res.data);
-        else setFetchFailed(true);
+        if (res.source === 'remote') {
+          setRemoteSandbox(res.data);
+          if (deptFilter === '全部部门') setDepartments(res.data.deptOptions);
+        } else setFetchFailed(true);
       })
       .catch(() => { if (!ac.signal.aborted) setFetchFailed(true); });
     return () => ac.abort();
   }, [
     revision,
+    year,
+    user?.id,
     period,
     deptFilter,
     keyword,
@@ -320,18 +339,13 @@ export const SalesTargetBoardPage: React.FC = () => {
     setEditing({
       id: `st-${Date.now()}`,
       owner: '',
-      dept: '销售一部（政企与制造）',
-      leader: '陈志远',
-      year: new Date().getFullYear(),
-      productTargetWan: 600,
-      renewTargetWan: 150,
-      strategicTargetWan: 480,
-      brandTargets: [
-        { brand: '华为', targetWan: 260, isStrategic: true },
-        { brand: '深信服', targetWan: 240, isStrategic: true },
-        { brand: 'IP-guard', targetWan: 150, isStrategic: true },
-        { brand: '长亭', targetWan: 100, isStrategic: false },
-      ],
+      dept: '',
+      leader: '',
+      year,
+      productTargetWan: 0,
+      renewTargetWan: 0,
+      strategicTargetWan: 0,
+      brandTargets: [],
     });
   };
 
@@ -340,7 +354,7 @@ export const SalesTargetBoardPage: React.FC = () => {
       {/* 四联目标倒推沙盘：总目标 / 已签约 / 待冲刺缺口 / 必签商机缺口覆盖倍数 */}
       <MetricBand cols={4}>
         <MetricTile
-          label={PERIOD_LABELS[period]}
+          label={year + ' 年 ' + PERIOD_LABELS[period]}
           value={`¥${summary.totalTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}`}
           unit="万 · 含新签与续费"
           icon={<Target className="h-3.5 w-3.5" />}
@@ -394,16 +408,22 @@ export const SalesTargetBoardPage: React.FC = () => {
 
       {/* 单行筛选与操作工具条 */}
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
+        {API_MODE === 'remote' && (
+          <select aria-label="目标年度" className="oa-input h-8 w-auto py-1 text-xs"
+            value={year} onChange={(e) => setYear(Number(e.target.value))}>
+            {[currentYear + 1, currentYear, currentYear - 1].map(y => <option key={y} value={y}>{y} 年</option>)}
+          </select>
+        )}
         <SegmentedTabs
           layoutId="sales-target-period"
           value={period}
           onChange={(v) => setPeriod(v as SalesTargetPeriod)}
           options={[
             { value: 'YEAR', label: '全年' },
-            { value: 'Q1', label: `Q1 (${activeRatios.q1}%)` },
-            { value: 'Q2', label: `Q2 (${activeRatios.q2}%)` },
-            { value: 'Q3', label: `Q3 (${activeRatios.q3}%)` },
-            { value: 'Q4', label: `Q4 (${activeRatios.q4}%)` },
+            { value: 'Q1', label: API_MODE === 'remote' && !remoteRatios ? 'Q1' : `Q1 (${activeRatios.q1}%)` },
+            { value: 'Q2', label: API_MODE === 'remote' && !remoteRatios ? 'Q2' : `Q2 (${activeRatios.q2}%)` },
+            { value: 'Q3', label: API_MODE === 'remote' && !remoteRatios ? 'Q3' : `Q3 (${activeRatios.q3}%)` },
+            { value: 'Q4', label: API_MODE === 'remote' && !remoteRatios ? 'Q4' : `Q4 (${activeRatios.q4}%)` },
             { value: 'MONTH', label: '月度' },
           ]}
         />
@@ -414,7 +434,7 @@ export const SalesTargetBoardPage: React.FC = () => {
             onChange={(e) => setDeptFilter(e.target.value)}
             className="oa-input h-8 w-auto py-1 text-xs"
           >
-            {deptOptions.map((d) => (
+            {(departments.length ? departments : deptOptions).map((d) => (
               <option key={d} value={d}>
                 {d}
               </option>
@@ -426,10 +446,10 @@ export const SalesTargetBoardPage: React.FC = () => {
             placeholder="搜索销售、部门或品牌"
             widthClass="w-60"
           />
-          <button type="button" onClick={openCreateModal} className="oa-btn-brand h-8 px-3.5 text-xs">
+          {canManage && <button type="button" onClick={openCreateModal} className="oa-btn-brand h-8 px-3.5 text-xs">
             <Plus className="h-3.5 w-3.5" />
             新增目标
-          </button>
+          </button>}
         </div>
       </FilterToolbar>
 
@@ -526,7 +546,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                             <VendorLogo brand={bt.brand} size="xs" />
                             <span>{bt.brand}</span>
                             <span className="font-mono">
-                              {Math.round(bt.targetWan * periodFactor).toLocaleString('zh-CN')}万
+                              {fmtSubWan(bt.targetWan * periodFactor)}万
                             </span>
                           </span>
                         ))}
@@ -546,7 +566,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                       </div>
                     </td>
                     <td className="whitespace-nowrap pl-2 pr-4 py-3 text-right">
-                      <ActionPill
+                      {canManage && <ActionPill
                         onClick={() =>
                           setEditing({
                             ...row.record,
@@ -556,7 +576,7 @@ export const SalesTargetBoardPage: React.FC = () => {
                       >
                         <Edit3 className="h-3 w-3" />
                         拆解
-                      </ActionPill>
+                      </ActionPill>}
                     </td>
                   </tr>
                 ))
@@ -632,7 +652,9 @@ export const SalesTargetBoardPage: React.FC = () => {
                 <label className="mb-1 block font-medium text-slate-700">所属部门</label>
                 <input
                   value={editing.dept}
+                  readOnly={API_MODE === 'remote'}
                   onChange={(e) => setEditing({ ...editing, dept: e.target.value })}
+                  placeholder="按销售人员所属部门确定"
                   className="oa-input"
                 />
               </div>

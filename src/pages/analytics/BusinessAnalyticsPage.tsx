@@ -528,13 +528,14 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       return;
     }
     const ac = new AbortController();
+    setRemoteRatios(null);
     getQuarterRatios(targetRatios, ac.signal, year)
       .then((res) => {
-        if (res.source === 'remote') setRemoteRatios(res.data);
+        if (!ac.signal.aborted && res.source === 'remote') setRemoteRatios(res.data);
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [targetRatios, year]);
+  }, [targetRatios, year, user?.id, revision]);
 
   const visibleSalesContracts = useMemo(
     () => getVisibleHubRows('salesContracts'),
@@ -566,6 +567,11 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       activeRatios,
     ]
   );
+
+  useEffect(() => {
+    setRemoteMatrix(null);
+    setRatioOpen(false);
+  }, [year, user?.id]);
 
   const matrixCtxRef = useRef({
     salesTargets: visibleSalesTargets,
@@ -1317,7 +1323,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                 label:
                   q === 'ALL'
                     ? '全年'
-                    : `${q} (${activeRatios[q.toLowerCase() as keyof QuarterRatioConfig]}%)`,
+                    : API_MODE === 'remote' && !remoteRatios ? q : `${q} (${activeRatios[q.toLowerCase() as keyof QuarterRatioConfig]}%)`,
               }))}
             />
             <SegmentedTabs
@@ -1566,7 +1572,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               label:
                 q === 'ALL'
                   ? '全年'
-                  : `${q}·${activeRatios[q.toLowerCase() as keyof QuarterRatioConfig]}%`,
+                  : API_MODE === 'remote' && !remoteRatios ? q : `${q}·${activeRatios[q.toLowerCase() as keyof QuarterRatioConfig]}%`,
             }))}
           />
           <SegmentedTabs
@@ -1602,6 +1608,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           />
           <button
             type="button"
+            disabled={API_MODE === 'remote' && (!remoteRatios || !hasPermission('kpi:manage'))}
             onClick={() => {
               setRatioDraft(activeRatios);
               setRatioOpen(true);
