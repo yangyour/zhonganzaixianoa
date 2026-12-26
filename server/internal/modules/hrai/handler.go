@@ -710,8 +710,8 @@ func (m module) recordSalaryOrHonor(c *gin.Context) {
 		Reason      string   `json:"reason"`
 		Confirmed   bool     `json:"confirmed"`
 	}
-	if c.ShouldBindJSON(&in) != nil {
-		response.BadRequest(c, "请检查填写内容")
+	if c.ShouldBindJSON(&in) != nil || !in.Confirmed {
+		response.BadRequest(c, "请确认薪酬或荣誉变动")
 		return
 	}
 	empID := strings.TrimSpace(in.EmployeeID)

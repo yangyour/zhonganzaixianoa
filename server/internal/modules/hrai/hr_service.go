@@ -277,6 +277,28 @@ func (m module) radar(c *gin.Context) {
 	advice(c, rows, "在职员工原厂证书在到期前 120 天内预警，负数表示已过期", err)
 }
 
+// 客户与在途商机都在当前用户可见范围内时，才使用商机品牌匹配接棒人的有效认证。
+func (m module) successorVendors(c *gin.Context, source string, ids []string) (map[string][]string, error) {
+	matches := make(map[string][]string)
+	u, ctx := shared.CurrentUser(c), c.Request.Context()
+	if len(ids) == 0 || m.Perm == nil || !m.Features.IsEnabled(ctx, "basics.customer") || !m.Features.IsEnabled(ctx, "sales.projects") || !m.Perm.HasAction(ctx, u, "sales.projects", "view") {
+		return matches, nil
+	}
+	cols := shared.ScopeColumns{OwnerCol: "owner_id", SalesCol: "owner_id", PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators", DeptCol: "dept_id"}
+	customers := m.Perm.ApplyDataScope(m.db(c).Table("crm_customers"), u, cols).Select("id").Where("owner_id=? AND id IN ?", source, ids)
+	projects := m.Perm.ApplyDataScope(m.db(c).Table("sal_projects"), u, cols).Select("jsonb_array_elements_text(vendor_brands_json)").Where(activeProjects).Where("customer_id IN (?)", customers)
+	var certs []struct{ EmployeeID, VendorBrand string }
+	err := m.db(c).Table("hr_employee_certificates").Distinct("employee_id", "vendor_brand").
+		Where(validCert).Where("vendor_brand <> '' AND vendor_brand IN (?)", projects).
+		Order("vendor_brand").Find(&certs).Error
+	for _, cert := range certs {
+		matches[cert.EmployeeID] = append(matches[cert.EmployeeID], cert.VendorBrand)
+	}
+	return matches, err
+}
+
+const validCert = "(issue_date IS NULL OR issue_date<=current_date) AND (expire_date IS NULL OR expire_date>=current_date)"
+
 func (m module) recommend(kind string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tracks := []string{"销售序列", "售前方案", "交付售后"}
@@ -298,6 +320,7 @@ func (m module) recommend(kind string) gin.HandlerFunc {
 		brand := c.Query("vendorBrand")
 		var in struct {
 			Brand, FromOwner string
+			CustomerIDs      []string
 			IsDelivery       *bool
 		}
 		if c.Request.Method == "POST" {
@@ -323,11 +346,22 @@ func (m module) recommend(kind string) gin.HandlerFunc {
 			}
 		}
 		extra := ""
-		if kind == "offboard-successor-recommend" && c.Request.Method == "POST" {
-			extra = "(SELECT count(*) FROM crm_customers WHERE owner_id=a.id) clients,(SELECT grade FROM hr_annual_growth_records WHERE employee_id=a.id ORDER BY year DESC LIMIT 1) grade,"
+		var matches map[string][]string
+		handover := kind == "offboard-successor-recommend" && c.Request.Method == "POST"
+		if handover {
+			var e error
+			matches, e = m.successorVendors(c, source, in.CustomerIDs)
+			if e != nil {
+				result(c, nil, e)
+				return
+			}
+			extra = "(SELECT count(*) FROM crm_customers WHERE owner_id=a.id) clients,"
+			if m.Features.IsEnabled(c.Request.Context(), "hr.talent") {
+				extra += "(SELECT grade FROM hr_annual_growth_records WHERE employee_id=a.id ORDER BY year DESC LIMIT 1) grade,"
+			}
 		}
 		err := m.db(c).Raw(`SELECT a.id employee_id,a.name,a.track,a.title,u.dept_name,`+extra+`coalesce(a.dept_id=(SELECT dept_id FROM sys_users WHERE id=?),false) same_dept,
- (SELECT count(*) FROM hr_employee_certificates e WHERE e.employee_id=a.id AND expire_date>=current_date AND (?='' OR vendor_brand=?)) certificates,
+ (SELECT count(*) FROM hr_employee_certificates e WHERE e.employee_id=a.id AND `+validCert+` AND (?='' OR vendor_brand=?)) certificates,
  (SELECT count(*) FROM sal_projects p WHERE `+activeProjects+` AND a.id IN (owner_id,pre_sales_owner_id,delivery_owner_id)) projects, `+deliveryLoad+` deliveries
  FROM hr_employee_archives a JOIN sys_users u ON u.id=a.id WHERE a.status='active' AND u.status='active'
  AND a.track IN ? AND (?<>'offboard-successor-recommend' OR (a.id<>? AND u.role_ids @> '["role:sales"]'::jsonb))
@@ -340,6 +374,14 @@ func (m module) recommend(kind string) gin.HandlerFunc {
 			}
 			rows[i].Score = float64(score)
 			rows[i].Reasons = []string{r.Track, fmt.Sprintf("有效证书 %d 张", r.Certificates), fmt.Sprintf("在途项目 %d 个", r.Projects)}
+			if handover {
+				vendors := matches[r.EmployeeID]
+				rows[i].Score += 14*float64(len(vendors)) - 3.5*float64(r.Clients)
+				if len(vendors) > 0 {
+					rows[i].Reasons = append(rows[i].Reasons, "匹配认证 "+strings.Join(vendors, "、"))
+				}
+				rows[i].Reasons = append(rows[i].Reasons, fmt.Sprintf("现管客户 %d 家", r.Clients))
+			}
 			if kind == "delivery-dispatch-recommend" {
 				rows[i].Reasons = append(rows[i].Reasons, fmt.Sprintf("在办交付单 %d 个", r.Deliveries))
 			}
@@ -365,7 +407,7 @@ func (m module) recommend(kind string) gin.HandlerFunc {
 					item["matchedCertText"], item["loadText"], item["score"], item["isHeavyLoad"] = r.Reasons[1], load, r.Score, r.Projects+r.Deliveries >= 5
 				case "offboard-successor-recommend":
 					item["dept"], item["perfGrade"], item["currentClients"] = r.DeptName, r.Grade, r.Clients
-					item["matchedVendors"] = []string{}
+					item["matchedVendors"] = append([]string{}, matches[r.EmployeeID]...)
 					item["draftRemark"] = fmt.Sprintf("由%s接手，当前负责 %d 家客户。", r.Name, r.Clients)
 				}
 				out = append(out, item)

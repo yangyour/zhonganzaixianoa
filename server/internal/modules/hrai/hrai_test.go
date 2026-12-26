@@ -279,12 +279,16 @@ func TestPostgres(t *testing.T) {
 	exec("UPDATE crm_customers SET owner_id=? WHERE id='crm:002082'", id)
 	exec("UPDATE sal_projects SET owner_id=?,stage='1-1',stage_active=true WHERE id='sal-p-1'", id)
 	exec("UPDATE sal_projects SET owner_id=?,stage='4-1' WHERE id='sal-p-2'", id)
+	testBusinessRecommendations(t, d, id)
 	path := "/hr/employees/" + id + "/offboard-handover"
 	handover := `{"successorId":"user:fangm"}`
 	exec("UPDATE sys_users SET name='方明' WHERE username='nested'")
 	call("POST", path, `{"successorName":"方明"}`, 400)
 	exec("UPDATE sys_users SET name='新员工' WHERE username='nested'")
+	call("POST", "/hr/employees/"+id+"/lifecycle", `{"action":"离职归档","detail":"测试"}`, 409)
 	call("POST", path, handover, 500)
+	assert("EXISTS(SELECT 1 FROM sys_auth_sessions WHERE id=? AND NOT revoked) AND EXISTS(SELECT 1 FROM hr_employee_archives WHERE id=? AND status='active')", sid, id)
+	assert("(SELECT owner_id=? FROM crm_customers WHERE id='crm:002082') AND (SELECT owner_id=? FROM sal_projects WHERE id='sal-p-1')", id, id)
 	assert("EXISTS(SELECT 1 FROM sys_users WHERE id=? AND status='active') AND NOT EXISTS(SELECT 1 FROM sys_audit_logs)", id)
 	d.Redis, err = infra.ConnectRedis(cfg)
 	check(err)
@@ -300,6 +304,8 @@ func TestPostgres(t *testing.T) {
 	}
 	assert("EXISTS(SELECT 1 FROM sys_auth_sessions WHERE id=? AND revoked) AND EXISTS(SELECT 1 FROM sys_audit_logs WHERE target_id=? AND curr_hash<>'')", sid, id)
 	assert("(SELECT owner_id='user:fangm' FROM crm_customers WHERE id='crm:002082') AND (SELECT owner_id='user:fangm' FROM sal_projects WHERE id='sal-p-1') AND (SELECT owner_id=? FROM sal_projects WHERE id='sal-p-2')", id)
+	call("POST", path, handover, 404)
+	assert("(SELECT count(*)=1 FROM sys_audit_logs WHERE target_id=?)", id)
 	testPersonnel(t, d, call)
 	testRetrieval(t, d, call)
 	testFinance(t, d, call)

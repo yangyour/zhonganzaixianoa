@@ -426,7 +426,7 @@ func (m module) parseResume(c *gin.Context) {
 
 type heldCert struct {
 	ID, EmployeeID, EmpName, DeptName, Track, Name, VendorBrand, Category, Level, CertNo string
-	ExpireDate                                                                           *time.Time
+	IssueDate, ExpireDate                                                                *time.Time
 }
 
 func activeCerts(db *gorm.DB) ([]heldCert, error) {
@@ -519,6 +519,11 @@ func (m module) vendorReadiness(c *gin.Context) {
 		names := []string{}
 		expiring := 0
 		for _, r := range certs {
+			if r.IssueDate != nil {
+				if days, _ := expiryWarning(day, *r.IssueDate); days > 0 {
+					continue
+				}
+			}
 			if !strings.EqualFold(s.Brand, r.VendorBrand) || r.VendorBrand == "" {
 				continue
 			}

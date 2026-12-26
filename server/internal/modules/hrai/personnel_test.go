@@ -78,13 +78,22 @@ func testPersonnel(t *testing.T, d *shared.Deps, call func(string, string, strin
 	if e := d.DB.Raw("SELECT id FROM hr_payroll_slips WHERE employee_id=?", id).Row().Scan(&slip); e != nil {
 		t.Fatal(e)
 	}
-	call("POST", "/hr/salary-honors", fmt.Sprintf(`{"empId":%q,"afterSalary":6000,"reason":"晋升","changeType":"晋升调薪"}`, id), 200)
+	call("POST", "/hr/salary-honors", fmt.Sprintf(`{"empId":%q,"afterSalary":6000,"reason":"晋升","changeType":"晋升调薪","confirmed":true}`, id), 200)
+	call("POST", "/hr/salary-honors", fmt.Sprintf(`{"empId":%q,"afterSalary":9000,"reason":"建议","changeType":"晋升调薪","confirmed":false}`, id), 400)
+	call("POST", "/hr/salary-honors", fmt.Sprintf(`{"empId":%q,"afterSalary":9000,"reason":"建议"}`, id), 400)
+	call("POST", "/hr/salary-honors", fmt.Sprintf(`{"empId":%q,"honorTitle":"年度优秀","changeType":"荣誉表彰","reason":"优秀","confirmed":true}`, id), 200)
+	if raw := call("GET", emp+"/360", "", 200); !strings.Contains(raw, "年度优秀") || !strings.Contains(raw, "薪酬调整") || strings.Contains(raw, `"newSalary":9000`) {
+		t.Fatal("360 salary and honor history")
+	}
+	if raw := user("GET", emp+"/360", "", 200); strings.Contains(raw, "salaryAdjustments") || strings.Contains(raw, "newSalary") {
+		t.Fatal("unpublished adjustment exposed")
+	}
 	call("PUT", "/hr/payroll/"+slip, `{"perfBonus":500,"contributionBonus":300,"socialDeduction":400}`, 200)
 	call("POST", "/hr/payroll/"+slip+"/release", "", 200)
 	if raw := user("GET", "/hr/payroll", "", 200); !strings.Contains(raw, `"netPay":6400`) {
 		t.Fatal(raw)
 	}
-	call("POST", "/hr/salary-honors", fmt.Sprintf(`{"empId":%q,"afterSalary":6500,"reason":"晋升","changeType":"晋升调薪"}`, id), 409)
+	call("POST", "/hr/salary-honors", fmt.Sprintf(`{"empId":%q,"afterSalary":6500,"reason":"晋升","changeType":"晋升调薪","confirmed":true}`, id), 409)
 	for _, kind := range []string{"retention-merit", "perf-calibration", "competency-anchor", "idp-draft"} {
 		path := "/hr/ai/" + kind
 		payload := fmt.Sprintf(`{"empId":%q,"draftGrade":"A","draftScore":91}`, id)
@@ -95,8 +104,24 @@ func testPersonnel(t *testing.T, d *shared.Deps, call func(string, string, strin
 	}
 	call("POST", "/hr/ai/interview-copilot", fmt.Sprintf(`{"candidateId":%q}`, cand), 200)
 	call("POST", "/hr/ai/discover-contributions", `{"dismissedKeys":[]}`, 200)
-	call("POST", "/hr/ai/tech-dispatch", `{"brand":"华为","isDelivery":false}`, 200)
-	call("POST", "/hr/ai/iron-triangle", `{"brand":"华为"}`, 200)
+	if err := d.DB.Exec("UPDATE hr_employee_certificates SET issue_date=current_date-10,expire_date=current_date+1 WHERE id=?", cert).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DB.Exec("UPDATE hr_leave_requests SET end_date=current_date-1,start_date=current_date-1 WHERE id=?", lv).Error; err != nil {
+		t.Fatal(err)
+	}
+	if raw := call("POST", "/hr/ai/tech-dispatch", `{"brand":"华为","isDelivery":false}`, 200); !strings.Contains(raw, id) || !strings.Contains(raw, "有效证书 2 张") {
+		t.Fatal("dispatch cert match")
+	}
+	if raw := call("POST", "/hr/ai/iron-triangle", `{"brand":"华为"}`, 200); !strings.Contains(raw, id) || !strings.Contains(raw, `"hasBrandCert":true`) {
+		t.Fatal("pre-sales match")
+	}
+	if err := d.DB.Exec("UPDATE hr_leave_requests SET end_date=current_date,start_date=current_date WHERE id=?", lv).Error; err != nil {
+		t.Fatal(err)
+	}
+	if raw := call("POST", "/hr/ai/tech-dispatch", `{"brand":"华为","isDelivery":false}`, 200); strings.Contains(raw, id) {
+		t.Fatal("leave ignored")
+	}
 	call("POST", "/hr/ai/handover-successor", `{"fromOwner":"方明"}`, 200)
 	call("POST", "/hr/ai/leave-conflict", fmt.Sprintf(`{"leaveId":%q}`, lv), 200)
 	call("POST", "/hr/ai/talent-roi", "", 200)
@@ -112,4 +137,61 @@ func testPersonnel(t *testing.T, d *shared.Deps, call func(string, string, strin
 	}
 	call("POST", emp+"/lifecycle", `{"action":"离职归档","detail":"离职"}`, 200)
 	call("GET", "/hr/bootstrap", "", 200)
+}
+
+func testBusinessRecommendations(t *testing.T, d *shared.Deps, source string) {
+	t.Helper()
+	db := d.DB
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if err := db.Exec(query, args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("SAVEPOINT recommendations")
+	defer exec("ROLLBACK TO SAVEPOINT recommendations")
+	copyDeps := *d
+	copyDeps.Perm = adminAllOrSelfScope{}
+	flags := d.Features.(featureFlags)
+	defer func() { flags["hr.core"] = true; flags["hr.talent"] = true }()
+	admin := testAPI(t, &copyDeps, &shared.AuthUser{ID: "user:admin", IsAdmin: true})
+	hr := testAPI(t, &copyDeps, &shared.AuthUser{ID: "user:admin", Role: "HR"})
+	user := testAPI(t, &copyDeps, &shared.AuthUser{ID: source, IsDeptLead: true, DataScope: shared.ScopeAll})
+	exec("UPDATE sal_projects SET customer_id='crm:002082',vendor_brands_json='[\"华为\"]' WHERE id='sal-p-1'")
+	exec(`INSERT INTO hr_annual_growth_records(id,employee_id,grade,score) VALUES('perf','user:fangm','S',99);
+    INSERT INTO hr_employee_certificates(id,employee_id,vendor_brand,name,issue_date,expire_date) VALUES
+    ('valid','user:fangm','华为','a',current_date,NULL),('expired','user:fangm','华为','b',NULL,current_date-1),
+    ('future','user:fangm','华为','c',current_date+1,NULL),
+    ('soon','user:fangm','华为','d',NULL,current_date+120)`)
+	body := fmt.Sprintf(`{"fromOwner":%q,"customerIds":["crm:002082"]}`, source)
+	path := "/hr/ai/handover-successor"
+	raw := admin("POST", path, body, 200)
+	if !strings.Contains(raw, `"matchedVendors":["华为"]`) || !strings.Contains(raw, `"perfGrade":"S"`) || !strings.Contains(raw, "有效证书 2 张") || strings.Contains(raw, source) {
+		t.Fatal("successor ranking or certificate validity")
+	}
+	if strings.Contains(hr("POST", path, body, 200), "匹配认证") {
+		t.Fatal("hidden project brand exposed")
+	}
+	if strings.Contains(admin("POST", path, strings.ReplaceAll(body, "crm:002082", "unknown"), 200), "匹配认证") {
+		t.Fatal("unknown customer contributed a match")
+	}
+	if raw := admin("POST", "/hr/ai/vendor-cert-readiness", `{"vendorStats":[{"brand":"华为"}]}`, 200); !strings.Contains(raw, `"certifiedCount":1`) || !strings.Contains(raw, `"expiringCount":1`) {
+		t.Fatal("vendor readiness")
+	}
+	user("POST", path, body, 403)
+	user("POST", "/hr/ai/talent-roi", "{}", 403)
+	user("GET", "/hr/payroll/other", "", 403)
+	user("GET", "/hr/payroll?employeeId=user:fangm", "", 403)
+	if raw := admin("POST", "/hr/ai/talent-roi", "{}", 200); !strings.Contains(raw, `"annualCostWan":10.92`) || !strings.Contains(raw, `"quadrant"`) {
+		t.Fatal("annualized ROI")
+	}
+	flags["hr.talent"] = false
+	admin("POST", "/hr/ai/talent-roi", "{}", 403)
+	if raw := admin("POST", path, body, 200); strings.Contains(raw, `"perfGrade":"S"`) {
+		t.Fatal("talent disabled")
+	}
+	flags["hr.core"] = false
+	for _, kind := range []string{"iron-triangle", "tech-dispatch", "vendor-cert-readiness", "handover-successor", "talent-roi"} {
+		admin("POST", "/hr/ai/"+kind, "{}", 403)
+	}
 }
