@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -27,6 +28,7 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
 			return
 		}
 	})
+	g.Use(rbac.RequireMenu(m.deps, "synergy"))
 	group := func(key string) *gin.RouterGroup {
 		if m.deps.Features == nil {
 			return g
@@ -34,15 +36,17 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
 		return g.Group("", m.deps.Features.RequireFeature("synergy."+key))
 	}
 	portal := group("portal")
-	portal.GET("/portal/overview", m.overview)
+	portal.GET("/portal/overview", rbac.RequireMenu(m.deps, "syn-portals", "enterprisePortal"), m.overview)
+	portal.Use(rbac.RequireMenu(m.deps, "syn-daily", "lx_info_release"))
 	portal.GET("/articles", m.listArticles)
 	portal.POST("/articles", m.createArticle)
 	portal.GET("/articles/:id", m.listArticles)
 	portal.PUT("/articles/:id", m.editArticle)
 	portal.DELETE("/articles/:id", m.editArticle)
 	portal.POST("/articles/:id/read", m.readArticle)
-	group("roleDashboards").GET("/dashboards/:role", m.dashboard)
+	group("roleDashboards").GET("/dashboards/:role", rbac.RequireMenu(m.deps, "syn-portals"), m.dashboard)
 	daily := group("dailyReport")
+	daily.Use(rbac.RequireMenu(m.deps, "syn-portals", "workReportDashboard"))
 	daily.GET("/daily-reports/matrix", m.getMatrix)
 	daily.POST("/daily-reports", m.createReport)
 	daily.GET("/daily-reports/:id", m.report)
@@ -57,11 +61,14 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
 	daily.PUT("/work-plans/:id", m.plans)
 	daily.DELETE("/work-plans/:id", m.plans)
 	office := group("expense")
-	office.GET("/expenses", m.expenses)
-	office.POST("/expenses", m.expenses)
-	office.GET("/expenses/:id", m.expenses)
-	office.PUT("/expenses/:id", m.expenses)
-	office.DELETE("/expenses/:id", m.expenses)
+	office.Use(rbac.RequireMenu(m.deps, "syn-daily"))
+	claims := office.Group("", rbac.RequireMenu(m.deps, "lx_expense_account"))
+	claims.GET("/expenses", m.expenses)
+	claims.POST("/expenses", m.expenses)
+	claims.GET("/expenses/:id", m.expenses)
+	claims.PUT("/expenses/:id", m.expenses)
+	claims.DELETE("/expenses/:id", m.expenses)
+	office.Use(rbac.RequireMenu(m.deps, "lx_business_cultivate"))
 	office.GET("/trainings", m.trainings)
 	office.POST("/trainings", m.trainings)
 	office.GET("/trainings/:id", m.trainings)

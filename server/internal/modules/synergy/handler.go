@@ -18,12 +18,16 @@ import (
 	"zhonganoa-server/internal/shared"
 )
 
+var errExpenseConflict = errors.New("报销申请已变更，请核对原单")
+
 func finish(c *gin.Context, data any, err error) {
 	switch {
 	case err == nil:
 		response.OK(c, data)
 	case errors.Is(err, errInvalid), errors.Is(err, errPending):
 		response.BadRequest(c, err.Error())
+	case errors.Is(err, errExpenseConflict):
+		response.Fail(c, http.StatusConflict, 40901, err.Error())
 	case errors.Is(err, errDenied):
 		response.Forbidden(c, err.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
@@ -534,7 +538,44 @@ func (m *Module) saveExpense(c *gin.Context) {
 		if err := prepareExpense(&a, u); err != nil {
 			return err
 		}
+		form, err := json.Marshal(gin.H{"customerName": a.Customer, "category": a.Category, "items": a.Items, "remark": a.Remark, "date": a.Date})
+		if err != nil {
+			return err
+		}
+		var key string
 		if id == "" {
+			if raw := strings.TrimSpace(c.GetHeader("Idempotency-Key")); raw != "" {
+				key = "expense:" + raw
+				if len(key) > 256 {
+					return errInvalid
+				}
+				// 先锁定与发起流程相同的请求号，重试不能再创建第二张报销单。
+				uid := "user:" + strings.TrimPrefix(u.ID, "user:")
+				if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "zhonganoa:wf:start:"+uid+":"+key).Error; err != nil {
+					return err
+				}
+				var prior struct {
+					ID, WorkflowID, Status string
+					Matches                bool
+				}
+				q := tx.Raw(`SELECT w.related_biz_id AS id,w.id AS workflow_id,coalesce(a.status,'') AS status,
+                    w.form_data=?::jsonb AND w.related_biz_type='expense' AND a.id IS NOT NULL AND NOT EXISTS(
+                        SELECT 1 FROM wf_instances newer WHERE newer.related_biz_type='expense' AND newer.related_biz_id=a.id AND newer.id<>w.id
+                    ) AS matches
+                    FROM wf_approval_logs l JOIN wf_instances w ON w.id=l.instance_id
+                    LEFT JOIN syn_expense_accounts a ON a.id=w.related_biz_id AND a.owner_id=?
+                    WHERE l.actor_id=? AND l.action='start' AND l.idempotency_key=?`, string(form), u.ID, uid, key).Scan(&prior)
+				if q.Error != nil {
+					return q.Error
+				}
+				if q.RowsAffected > 0 {
+					if !prior.Matches {
+						return errExpenseConflict
+					}
+					a.ID, a.DocNo, a.WorkflowID, a.Status = prior.ID, prior.ID, prior.WorkflowID, prior.Status
+					return nil
+				}
+			}
 			if err := tx.Table(table).Omit("Items").Create(&a).Error; err != nil {
 				return err
 			}
@@ -553,12 +594,8 @@ func (m *Module) saveExpense(c *gin.Context) {
 		if err := tx.Create(&a.Items).Error; err != nil {
 			return err
 		}
-		form, err := json.Marshal(gin.H{"customerName": a.Customer, "category": a.Category, "items": a.Items, "remark": a.Remark, "date": a.Date})
-		if err != nil {
-			return err
-		}
 		inst, err := workflow.StartInTx(tx, m.deps, u, workflow.StartRequest{
-			TemplateCode: "wf_expense", Title: a.Customer + " · " + a.Category + "报销",
+			TemplateCode: "wf_expense", IdempotencyKey: key, Title: a.Customer + " · " + a.Category + "报销",
 			Amount: json.Number(strconv.FormatFloat(a.Amount, 'f', 2, 64)), FormData: form, RelatedBizType: "expense", RelatedBizID: a.ID,
 		})
 		if err == nil {

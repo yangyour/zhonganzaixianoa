@@ -135,7 +135,7 @@ function toCustomerRecord(item: RoleRemoteCustomerItem): CustomerRecord {
     name: item.name,
     shortName: item.name,
     tier,
-    industry1: item.industry1 || item.industry || '政企行业',
+    industry1: item.industry1 || item.industry || '—',
     industry2: '',
     industryPosition: '挑战者',
     customerAgeType: '老客户',
@@ -152,7 +152,7 @@ function toCustomerRecord(item: RoleRemoteCustomerItem): CustomerRecord {
     visitCount: 1,
     deliveryCount: 1,
     operationStatus: '经营中',
-    satisfaction: Number(item.satisfaction ?? 4.7),
+    satisfaction: Number(item.satisfaction ?? 0),
     isListed: '否',
     lastVisitAt: item.lastVisitAt || '—',
     unfollowedDays: 0,
@@ -191,6 +191,7 @@ interface RoleDashboardPageProps {
 export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) => {
   const navigate = useNavigate();
   const {
+    user,
     visibleProjects,
     visibleCustomers,
     visibleDailyReports,
@@ -211,6 +212,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
   const [inspectProject, setInspectProject] = useState<ProjectRecord | null>(null);
   const [inspectCustomer, setInspectCustomer] = useState<CustomerRecord | null>(null);
   const [remoteDashboard, setRemoteDashboard] = useState<RoleDashboardPayload | null>(null);
+  const [loadedUser, setLoadedUser] = useState<string>();
   const [remoteOwnerCache, setRemoteOwnerCache] = useState<string[]>([]);
 
   // 角色看板切换时重置成员筛选、远程缓存与浮层，杜绝跨角色残留筛选与 ECharts 竞态
@@ -221,7 +223,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
     setInspectCustomer(null);
     setRemoteDashboard(null);
     setRemoteOwnerCache([]);
-  }, [role]);
+  }, [role, user?.id]);
 
   // remote 模式下同步拉取岗位看板聚合数据，快速切换自动中止旧请求
   useEffect(() => {
@@ -236,6 +238,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         if (!active) return;
         if (res.source === 'remote' && res.data?.role === role &&
             res.data.period === period && res.data.owner === ownerFilter) {
+          setLoadedUser(user?.id);
           setRemoteDashboard(res.data);
           if (ownerFilter === '全部可见' && Array.isArray(res.data.ownerOptions)) {
             setRemoteOwnerCache(res.data.ownerOptions);
@@ -249,9 +252,9 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       active = false;
       controller.abort();
     };
-  }, [role, period, ownerFilter, retry]);
+  }, [role, period, ownerFilter, retry, user?.id]);
 
-  const isRemoteActive = remoteDashboard?.role === role &&
+  const isRemoteActive = loadedUser === user?.id && remoteDashboard?.role === role &&
     remoteDashboard.period === period && remoteDashboard.owner === ownerFilter;
 
   const rawSalesContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
@@ -1726,10 +1729,12 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                           {c.lastVisitAt}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-amber-600">
-                          <span className="inline-flex items-center gap-1">
-                            <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                            {c.satisfaction.toFixed(1)}
-                          </span>
+                          {c.satisfaction > 0 ? (
+                            <span className="inline-flex items-center gap-1">
+                              <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                              {c.satisfaction.toFixed(1)}
+                            </span>
+                          ) : <span className="text-slate-500">暂无评价</span>}
                         </td>
                       </tr>
                     ))
@@ -1916,6 +1921,12 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     empty={bizArApEmpty}
                     emptyText="当前周期暂无到期或超期账款"
                   />
+                  {isRemoteActive && remoteDashboard?.bizStats && (
+                    <div className="flex gap-4 text-xs text-slate-600">
+                      {!!remoteDashboard.bizStats.arUndatedCnt && <span>应收未填到期日 {remoteDashboard.bizStats.arUndatedCnt} 笔</span>}
+                      {!!remoteDashboard.bizStats.apUndatedCnt && <span>应付未填到期日 {remoteDashboard.bizStats.apUndatedCnt} 笔</span>}
+                    </div>
+                  )}
                 </div>
               </SurfaceCard>
             </div>
@@ -2153,13 +2164,15 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     size={58}
                     strokeWidth={5.5}
                     color="#0F8A5F"
-                    label={inspectCustomer.satisfaction.toFixed(1)}
+                    label={inspectCustomer.satisfaction > 0 ? inspectCustomer.satisfaction.toFixed(1) : '—'}
                     subLabel="口碑"
                   />
                   <div>
                     <div className="text-[11px] text-slate-400">五维满意度</div>
                     <div className="mt-0.5 font-bold text-amber-600">
-                      <StarRatingChip score={inspectCustomer.satisfaction} suffix=" / 5.0" />
+                      {inspectCustomer.satisfaction > 0
+                        ? <StarRatingChip score={inspectCustomer.satisfaction} suffix=" / 5.0" />
+                        : <span className="text-slate-500">暂无评价</span>}
                     </div>
                   </div>
                 </div>
@@ -2178,7 +2191,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     {
                       label: 'MSP 托管状态',
                       value: inspectCustomer.isMspClient
-                        ? `已上线（${inspectCustomer.mspTenantCode}）`
+                        ? inspectCustomer.mspTenantCode ? `已上线（${inspectCustomer.mspTenantCode}）` : '已上线'
                         : '未开通',
                       span2: true,
                     },

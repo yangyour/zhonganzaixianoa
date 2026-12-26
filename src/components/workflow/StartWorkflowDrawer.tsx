@@ -1,4 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ContractApprovalModal } from '@/components/commerce/ContractApprovalModal';
+import { createExpense } from '@/services/api/synergy.api';
+import { getTodayStr } from '@/utils/date';
 import { Select } from 'antd';
 import { AlertTriangle, Calculator, CheckCircle2, FileText, Loader2, Plus, Trash2 } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
@@ -132,6 +136,9 @@ export const StartWorkflowDrawer: React.FC = () => {
     user,
   } = useOAStore();
 
+  const navigate = useNavigate();
+  const expense = API_MODE === 'remote' && startTemplateModal?.code === 'wf_expense';
+  const [expenseDate, setExpenseDate] = useState('');
   const [title, setTitle] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [linkedProjectId, setLinkedProjectId] = useState('');
@@ -148,11 +155,24 @@ export const StartWorkflowDrawer: React.FC = () => {
   const showCustomerBiz = isCustomerBizTemplate(startTemplateModal);
   const showAmountInput = needsAmountField(startTemplateModal);
 
+  // 报价和交付要从业务单据选择实际项目、产品和交付单。
+  const businessPage = API_MODE === 'remote' && startTemplateModal
+    ? ({ wf_price_approval: '/application/sales/priceApprovalAnalysis',
+         wf_delivery: '/application/consign/projectDeliveryOverview' } as Record<string, string>)[startTemplateModal.code]
+    : undefined;
+  useEffect(() => {
+    if (businessPage) {
+      openStartWorkflow(null);
+      navigate(businessPage);
+    }
+  }, [businessPage, navigate, openStartWorkflow]);
+
   useEffect(() => {
     submission.current = null;
     if (!startTemplateModal) return;
     const customerBiz = isCustomerBizTemplate(startTemplateModal);
-    setTitle(startWorkflowPreset?.title || `${user?.name || '向望俊'}-${startTemplateModal.name}`);
+    setExpenseDate(getTodayStr());
+    setTitle(expense ? '' : startWorkflowPreset?.title || `${user?.name || '向望俊'}-${startTemplateModal.name}`);
     setCustomerName(
       startWorkflowPreset?.customerName || (customerBiz && API_MODE !== 'remote' ? customers[0]?.name || '' : '')
     );
@@ -254,7 +274,7 @@ export const StartWorkflowDrawer: React.FC = () => {
     e?.preventDefault();
     if (!startTemplateModal || submitting) return;
     if (!title.trim()) {
-      pushToast('请填写审批标题', 'warning');
+      pushToast(expense ? '请填写报销类别' : '请填写审批标题', 'warning');
       return;
     }
 
@@ -309,9 +329,24 @@ export const StartWorkflowDrawer: React.FC = () => {
         remark: fullRemark,
       };
       // 响应丢失时原样重试复用同一请求号，修改申请或重新打开抽屉才换号。
-      const serialized = JSON.stringify(payload);
+      const serialized = JSON.stringify(expense ? { ...payload, expenseDate, customerName } : payload);
       if (submission.current?.payload !== serialized) {
         submission.current = { payload: serialized, key: generateIdempotencyKey('start-' + startTemplateModal.code) };
+      }
+      if (expense) {
+        if (!customerName.trim() || !expenseDate || !finalAmount || !/^\d+(\.\d{1,2})?$/.test(amount)) {
+          pushToast('请填写客户、日期和有效报销金额', 'warning');
+          return;
+        }
+        const { data } = await createExpense({
+          date: expenseDate, customer: customerName, category: title.trim(), applicant: user?.name || '',
+          amount: finalAmount, remark: fullRemark, idempotencyKey: submission.current.key,
+        });
+        if (!data.workflowId) throw new Error('未确认审批结果，请核对报销单');
+        notifyWorkflowMutated();
+        openStartWorkflow(null);
+        pushToast(`报销单 ${data.docNo} · ${data.status}`, 'success');
+        return;
       }
       const created = await workflowApi.startInstance({
         ...payload,
@@ -340,6 +375,18 @@ export const StartWorkflowDrawer: React.FC = () => {
       setSubmitting(false);
     }
   };
+
+  if (businessPage) return null;
+  if (API_MODE === 'remote' && (startTemplateModal?.code === 'wf_purchase_contract' ||
+      (startTemplateModal?.code === 'wf_sales_contract' && !startWorkflowPreset))) {
+    return (
+      <ContractApprovalModal
+        purchase={startTemplateModal.code === 'wf_purchase_contract'}
+        onClose={() => openStartWorkflow(null)}
+        onSubmitted={() => { notifyWorkflowMutated(); openStartWorkflow(null); }}
+      />
+    );
+  }
 
   const isLowMargin = needsPricing && lines.length > 0 && pricingSummary.marginRate < 18;
 
@@ -413,7 +460,7 @@ export const StartWorkflowDrawer: React.FC = () => {
           <DrawerSection title="申请信息" icon={<FileText className="h-3.5 w-3.5" />} tone="brand">
             <div className="space-y-3.5">
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">审批标题 *</label>
+                <label className="mb-1.5 block font-medium text-slate-600">{expense ? '报销类别' : '审批标题'} *</label>
                 <input
                   required
                   value={title}
@@ -422,6 +469,18 @@ export const StartWorkflowDrawer: React.FC = () => {
                 />
               </div>
 
+              {expense && (
+                <div className="grid grid-cols-2 gap-3.5">
+                  <label className="space-y-1.5 font-medium text-slate-600">
+                    <span>客户 *</span>
+                    <input className="oa-input" required value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+                  </label>
+                  <label className="space-y-1.5 font-medium text-slate-600">
+                    <span>报销日期 *</span>
+                    <input className="oa-input" required type="date" value={expenseDate} onChange={(e) => setExpenseDate(e.target.value)} />
+                  </label>
+                </div>
+              )}
               {showCustomerBiz && (
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <div>
@@ -482,10 +541,12 @@ export const StartWorkflowDrawer: React.FC = () => {
                   </label>
                   <input
                     type="number"
-                    min={0}
+                    min={expense ? 0.01 : 0}
+                    step="0.01"
+                    required={expense}
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
-                    placeholder="选填"
+                    placeholder={expense ? '0.00' : '选填'}
                     className="oa-input tabular-nums"
                   />
                 </div>

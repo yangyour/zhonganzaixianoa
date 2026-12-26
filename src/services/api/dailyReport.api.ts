@@ -70,6 +70,7 @@ export interface DailyReportReadReceiptResult {
 }
 
 export interface WorkPlanRecord {
+  ownerId?: string;
   id: string;
   docNo: string;
   title: string;
@@ -149,6 +150,7 @@ function normalizeWorkPlan(raw: unknown): WorkPlanRecord {
     title: String(r.title ?? ''),
     content: typeof r.content === 'string' ? r.content : undefined,
     owner: String(r.owner ?? ''),
+    ownerId: typeof r.ownerId === 'string' ? r.ownerId : undefined,
     dept: String(r.dept ?? ''),
     progress,
     status,

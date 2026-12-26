@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/shared"
 )
@@ -222,11 +223,13 @@ func TestPostgresRoutes(t *testing.T) {
 	group := router.Group("/api/v1", func(c *gin.Context) { c.Set(shared.ContextUserKey, user) })
 	m.RegisterRoutes(group)
 	workflow.NewModule(deps).RegisterRoutes(group)
+	var replayKey string
 	call := func(method, path, body string, status int) json.RawMessage {
 		t.Helper()
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(method, "/api/v1/synergy/"+path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", replayKey)
 		router.ServeHTTP(w, req)
 		if w.Code != status {
 			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
@@ -486,6 +489,18 @@ func TestPostgresRoutes(t *testing.T) {
 	if got := record("GET", "dashboards/aftersales?owner=fangm", ""); got["mspTotal"] != 0.0 || got["active400"] != 0.0 {
 		t.Fatal(got)
 	}
+	run(`ALTER TABLE srv_tickets_400 ADD COLUMN assignee_id text;
+        UPDATE srv_tickets_400 SET assignee_id=CASE WHEN id='b' THEN 'wanghy' ELSE 'lijh' END;
+        ALTER TABLE srv_msp_synced_tickets ADD COLUMN engineer_name text DEFAULT '李嘉豪';`)
+	for _, filter := range []string{"lijh", "李嘉豪"} {
+		got := record("GET", "dashboards/aftersales?owner="+filter, "")
+		if got["active400"] != 1.0 || got["mspTotal"] != 1.0 || len(got["scopedCustomers"].([]any)) != 0 {
+			t.Fatal("assigned tickets within customer scope", got)
+		}
+	}
+	if got := record("GET", "dashboards/aftersales?owner=wanghy", ""); got["active400"] != 1.0 || got["mspTotal"] != 0.0 {
+		t.Fatal("other engineers included", got)
+	}
 	if got := record("GET", "portal/overview", ""); got["salesRate"] != 50.0 {
 		t.Fatal(got)
 	}
@@ -499,6 +514,16 @@ WHERE id='demo-XSHT-202612-0194';`)
 	}
 	if stats := record("GET", "dashboards/business", "")["bizStats"].(map[string]any); stats["selfOwnedTimelyRate"] != 100.0 || stats["selfOwnedAccuracyRate"] != 100.0 || stats["passThroughCount"] != 1.0 {
 		t.Fatal(stats)
+	}
+	run(`ALTER TABLE com_sales_contracts ADD COLUMN due_date date;
+    UPDATE com_sales_contracts SET due_date=current_date WHERE id='c1';
+    UPDATE com_sales_contracts SET id='old' WHERE date<current_date;
+    UPDATE com_sales_contracts SET id='peer' WHERE owner_id='fangm';
+    CREATE TABLE com_purchase_orders(id text,contract_id text,created_at timestamptz,total_amount numeric,paid_amount numeric,status text);
+    INSERT INTO com_purchase_orders VALUES ('a','c1',now(),20000,10000,'待入库'),('b','c1',now()-interval '1 year',10000,0,'待入库'),
+    ('c','old',now(),10000,0,'待入库'),('d','peer',now(),10000,0,'待入库');`)
+	if stats := record("GET", "dashboards/business?period=month", "")["bizStats"].(map[string]any); stats["purchaseTotal"] != 2.0 || stats["apDueSoonCnt"] != 0.0 || stats["apUndatedCnt"] != 2.0 {
+		t.Fatal("purchase scope, period or due date", stats)
 	}
 	run(`UPDATE tgt_sales_targets SET year=year-1`)
 	if got := record("GET", "portal/overview", ""); got["salesRate"] != 0.0 {
@@ -556,8 +581,32 @@ INSERT INTO del_pmp_orders VALUES('t','wanghy','POC_TEST','完成',now()),('d','
 	}
 	call("GET", "dashboards/invalid", "", 400)
 	call("GET", "daily-reports/matrix?month=bad", "", 400)
+	t.Run("expense retry and withdrawal", func(t *testing.T) {
+		user = owner
+		replayKey = "expense-retry"
+		defer func() { replayKey = "" }()
+		const body = `{"date":"2026-12-11","customer":"隔离客户","category":"交通费","amount":116.5,"remark":"往返"}`
+		var a, b Expense
+		if json.Unmarshal(call("POST", "expenses", body, 200), &a) != nil || json.Unmarshal(call("POST", "expenses", body, 200), &b) != nil || a.ID == "" || a.ID != b.ID || a.WorkflowID == "" || a.WorkflowID != b.WorkflowID {
+			t.Fatal("expense replay")
+		}
+		call("POST", "expenses", strings.Replace(body, "116.5", "118.5", 1), 409)
+		var n int64
+		if err := tx.Table("syn_expense_accounts").Where("customer='隔离客户'").Count(&n).Error; err != nil || n != 1 {
+			t.Fatal("duplicate expense", err, n)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/workflows/tasks/"+a.WorkflowID+"/action", strings.NewReader(`{"action":"withdraw"}`)))
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		if json.Unmarshal(call("POST", "expenses", body, 200), &b) != nil || b.Status != "已撤回" || b.WorkflowID != a.WorkflowID {
+			t.Fatal("withdrawal replay", b)
+		}
+	})
 	t.Run("plan and report scope", func(t *testing.T) {
-		run(`INSERT INTO sys_users(id,name,dept_id,manager_id) VALUES ('peerlead','同级主管','sales','admin');
+		run(`UPDATE sys_depts SET ancestors_path='/0/sales/' WHERE id='sales';
+            INSERT INTO sys_users(id,name,dept_id,manager_id) VALUES ('peerlead','同级主管','sales','admin');
             INSERT INTO syn_work_plans(id,owner_id,owner_name,dept_id,dept_name,title,date) VALUES
             ('peerplan','peerlead','同级主管','sales','销售','平级计划','2026-11-15'),
             ('teamplan','new','新员工','child','销售组','下级计划','2026-11-30');`)
@@ -602,6 +651,47 @@ INSERT INTO del_pmp_orders VALUES('t','wanghy','POC_TEST','完成',now()),('d','
 			}
 			sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
 			t.Logf("50x31 handler median=%v P99=%v", times[49], times[98])
+		}
+	})
+	t.Run("live role scope and menu restrictions", func(t *testing.T) {
+		seed, err := os.ReadFile("../../../migrations/002_edition_rbac.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		run(string(seed))
+		run(`CREATE VIEW sys_org_depts AS SELECT * FROM sys_depts;
+            UPDATE sys_users SET name='王海洋' WHERE id='fangm';
+            UPDATE sys_role_permissions SET denied_menu_keys='["workReportDashboard","salesPersonalPortal","lx_expense_account"]' WHERE role_id='role:presales';
+            ALTER TABLE sal_projects ADD COLUMN collaborators jsonb DEFAULT '[]';
+            UPDATE sal_projects SET pre_sales_owner_id='',collaborators='["lijh"]' WHERE id='p1';
+            UPDATE sal_projects SET pre_sales_owner_id='' WHERE id='p2';`)
+		if _, err := rbac.NewModule(deps); err != nil {
+			t.Fatal(err)
+		}
+		router = gin.New()
+		m.RegisterRoutes(router.Group("/api/v1", func(c *gin.Context) { c.Set(shared.ContextUserKey, user) }))
+		user = &shared.AuthUser{ID: "wanghy", RoleIDs: []string{"role:sales"}}
+		if got := matrix(""); len(got.Groups) != 1 || len(got.Groups[0].Members) != 1 || got.Groups[0].Members[0].ID != "wanghy" {
+			t.Fatal("peer with same name")
+		}
+		user = &shared.AuthUser{ID: "chenzy", DeptID: "sales", IsDeptLead: true, RoleIDs: []string{"role:director"}}
+		if got := matrix("&owner=fangm"); len(got.Groups) != 1 || len(got.Groups[0].Members) != 1 || got.Groups[0].Members[0].ID != "fangm" {
+			t.Fatal("direct report by ID")
+		}
+		if got := matrix("&owner=peerlead"); len(got.Groups) != 0 {
+			t.Fatal("peer manager")
+		}
+		user = &shared.AuthUser{ID: "lijh", RoleIDs: []string{"role:presales"}}
+		call("GET", "daily-reports/matrix?month=2026-12", "", 403)
+		call("GET", "expenses", "", 403)
+		call("POST", "expenses", "{}", 403)
+		call("GET", "dashboards/sales", "", 403)
+		if got := record("GET", "dashboards/presales", ""); got["projectCount"] != 1.0 {
+			t.Fatal("presales related projects", got)
+		}
+		run(`UPDATE sys_edition_config SET enabled_features=jsonb_set(enabled_features,'{sales.projects}','false')`)
+		if got := record("GET", "dashboards/presales", ""); got["projectCount"] != 0.0 {
+			t.Fatal("disabled project", got)
 		}
 	})
 }

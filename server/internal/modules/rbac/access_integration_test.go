@@ -99,6 +99,9 @@ func TestAccessPostgres(t *testing.T) {
 	}
 	call("PUT", "rbac/features", `{"key":"analysis.bi","enabled":false}`, 200)
 	call("PUT", "rbac/roles/sales/menus", `{"deniedMenus":["sales"]}`, 200)
+	if !MenuDenied(m, peer, "sales", "projectManage") || MenuDenied(m, peer, "synergy", "workReportDashboard") {
+		t.Fatal("role menu snapshot")
+	}
 	call("PUT", "rbac/roles/director/scope", `{"scope":"SELF_ONLY"}`, 200)
 	visible("chenzy", 3)
 	call("PUT", "rbac/user-overrides", `{"userId":"fangm","userName":"方明","permission":"data:download","effect":"ALLOW"}`, 200)

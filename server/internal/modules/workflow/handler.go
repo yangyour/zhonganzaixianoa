@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -86,6 +87,17 @@ func (m *Module) action(c *gin.Context) {
 	case "forceComplete":
 		r.Action = "force_complete"
 	}
+	page := "wf-todo"
+	switch r.Action {
+	case "withdraw", "urge":
+		page = "wf-mine"
+	case "read":
+		page = "wf-unread"
+	}
+	if rbac.MenuDenied(m.service.deps.Perm, shared.CurrentUser(c), "wf-core", page) {
+		finish(c, nil, errForbidden)
+		return
+	}
 	err := m.service.act(c.Request.Context(), shared.CurrentUser(c), []string{c.Param("id")}, r.ActionRequest, c.GetHeader("Idempotency-Key"))
 	finish(c, gin.H{"taskId": c.Param("id"), "action": r.Action}, err)
 }
@@ -114,9 +126,15 @@ func (m *Module) batch(defaultAction string) gin.HandlerFunc {
 			action = r.Action
 		}
 		u := shared.CurrentUser(c)
-		if defaultAction == "approve" && !u.IsAdmin && (m.service.deps.Perm == nil || !m.service.deps.Perm.HasAction(c.Request.Context(), u, "workflow", "batchApprove")) {
-			finish(c, nil, errForbidden)
-			return
+		if defaultAction == "approve" {
+			allowed := u.IsAdmin
+			if perm := m.service.deps.Perm; perm != nil {
+				allowed = perm.HasAction(c.Request.Context(), u, "workflow", "batchApprove")
+			}
+			if !allowed {
+				finish(c, nil, errForbidden)
+				return
+			}
 		}
 		if r.TargetID == "" {
 			r.TargetID = r.TargetUserID
@@ -140,6 +158,43 @@ func visible(q *gorm.DB, u *shared.AuthUser) *gorm.DB {
 	return q.Where(`(i.initiator_id IN ? OR EXISTS (SELECT 1 FROM wf_tasks t WHERE t.instance_id=i.id AND
  (`+ownerSQL+` IN ? OR (t.state='PENDING' AND `+canHandle+`)))
  OR EXISTS (SELECT 1 FROM wf_approval_logs l WHERE l.instance_id=i.id AND l.actor_id IN ?))`, aliases, aliases, aliases, aliases, aliases)
+}
+
+// 详情包含原始表单快照。列表与详情均按当前权限隐藏采购底价，不能改写历史记录。
+func (m *Module) canViewCost(c *gin.Context) bool {
+	perm := m.service.deps.Perm
+	u := shared.CurrentUser(c)
+	if perm == nil {
+		return u.IsAdmin
+	}
+	return perm.HasAction(c.Request.Context(), u, "field", "unmaskAmount")
+}
+
+func maskFormCosts(i *Instance) error {
+	if len(i.FormData) == 0 {
+		return nil
+	}
+	var form map[string]any
+	decoder := json.NewDecoder(strings.NewReader(string(i.FormData)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&form); err != nil {
+		return err
+	}
+	for _, key := range []string{"marginRate", "grossProfitAmount", "grossMarginRate", "purchaseTotalAmount", "purchaseLines", "costPrice"} {
+		delete(form, key)
+	}
+	lines, _ := form["items"].([]any)
+	for _, line := range lines {
+		row, _ := line.(map[string]any)
+		delete(row, "costPrice")
+		delete(row, "purchaseUnitPrice")
+		if i.TemplateCode == "wf_purchase_contract" {
+			delete(row, "unitPrice")
+		}
+	}
+	var err error
+	i.FormData, err = json.Marshal(form)
+	return err
 }
 
 func (m *Module) detail(c *gin.Context) {
@@ -187,24 +242,38 @@ func (m *Module) detail(c *gin.Context) {
 			i.Nodes[j].Assignees = assigned
 		}
 	}
-	finish(c, gin.H{"instance": i, "nodes": i.Nodes, "tasks": tasks, "logs": logs}, nil)
+	var instance any = i
+	if !m.canViewCost(c) {
+		if err := maskFormCosts(&i); err != nil {
+			finish(c, nil, err)
+			return
+		}
+		instance = i
+		if i.TemplateCode == "wf_purchase_contract" {
+			instance = struct {
+				Instance
+				Amount *json.Number `json:"amount"`
+			}{Instance: i}
+		}
+	}
+	finish(c, gin.H{"instance": instance, "nodes": i.Nodes, "tasks": tasks, "logs": logs}, nil)
 }
 
 type item struct {
 	Task
-	InstanceNo    string      `json:"instanceNo"`
-	TemplateCode  string      `json:"templateCode"`
-	TemplateName  string      `json:"templateName"`
-	Category      string      `json:"category"`
-	Title         string      `json:"title"`
-	InitiatorID   string      `json:"initiatorId"`
-	InitiatorName string      `json:"initiatorName"`
-	DeptName      string      `json:"deptName"`
-	Status        string      `json:"status"`
-	Amount        json.Number `json:"amount"`
-	SLADeadline   time.Time   `gorm:"column:sla_deadline" json:"slaDeadline"`
-	IsOverdue     bool        `json:"isOverdue"`
-	CustomerName  string      `json:"customerName,omitempty"`
+	InstanceNo    string       `json:"instanceNo"`
+	TemplateCode  string       `json:"templateCode"`
+	TemplateName  string       `json:"templateName"`
+	Category      string       `json:"category"`
+	Title         string       `json:"title"`
+	InitiatorID   string       `json:"initiatorId"`
+	InitiatorName string       `json:"initiatorName"`
+	DeptName      string       `json:"deptName"`
+	Status        string       `json:"status"`
+	Amount        *json.Number `json:"amount"`
+	SLADeadline   time.Time    `gorm:"column:sla_deadline" json:"slaDeadline"`
+	IsOverdue     bool         `json:"isOverdue"`
+	CustomerName  string       `json:"customerName,omitempty"`
 }
 
 const inboxJoin = "wf_tasks AS t JOIN wf_instances i ON i.id=t.instance_id"
@@ -219,6 +288,17 @@ func (m *Module) tasks(c *gin.Context) {
 	db, u := m.db(c), shared.CurrentUser(c)
 	aliases := userAliases(u)
 	mode := c.DefaultQuery("mode", "todo")
+	group, menuKey := "wf-core", "wf-"+mode
+	switch mode {
+	case "query-instance":
+		group, menuKey = "wf-manage", "wf-instance"
+	case "query-task":
+		group, menuKey = "wf-manage", "wf-task-query"
+	}
+	if rbac.MenuDenied(m.service.deps.Perm, u, group, menuKey) {
+		finish(c, nil, errForbidden)
+		return
+	}
 	q := db.Table(inboxJoin)
 	fields := "t.*"
 	order := "t.created_at DESC,t.id"
@@ -317,6 +397,13 @@ func (m *Module) tasks(c *gin.Context) {
 	}
 	if items == nil {
 		items = []item{}
+	}
+	if !m.canViewCost(c) {
+		for j := range items {
+			if items[j].TemplateCode == "wf_purchase_contract" {
+				items[j].Amount = nil
+			}
+		}
 	}
 	todo, unread, err := InboxCounts(db, u)
 	if err != nil {

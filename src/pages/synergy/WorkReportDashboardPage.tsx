@@ -374,17 +374,23 @@ const MatrixFloatingTooltip: React.FC<{ tip: MatrixHoverTip }> = ({ tip }) => {
   );
 };
 
+type ReportCell = { owner: string; ownerId?: string; day: number };
+
+const memberKey = (member: { id: string; name: string }) =>
+  API_MODE === 'remote' ? member.id : member.name;
+const reportKey = (row: { owner: string; ownerId?: string }) => row.ownerId || row.owner;
+
 interface RefinedReportMatrixProps {
   month: string;
   days: MatrixDay[];
   groups: MatrixDeptGroup[];
   reports: DailyReportRow[];
-  currentUserName?: string;
-  selectedCell: { owner: string; day: number } | null;
+  currentUserKey?: string;
+  selectedCell: ReportCell | null;
   selectedDay: number | null;
   spotlight: MatrixSpotlight;
   onSpotlightChange: (next: MatrixSpotlight) => void;
-  onSelectCell: (cell: { owner: string; day: number } | null) => void;
+  onSelectCell: (cell: ReportCell | null) => void;
   onSelectDay: (day: number | null) => void;
   onQuickFill: (day: number) => void;
 }
@@ -394,7 +400,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
   days,
   groups,
   reports,
-  currentUserName,
+  currentUserKey,
   selectedCell,
   selectedDay,
   spotlight,
@@ -423,7 +429,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
     let unreviewed = 0;
 
     for (const r of reports) {
-      const key = `${r.owner}::${r.day}`;
+      const key = `${reportKey(r)}::${r.day}`;
       const list = ownerDayMap.get(key);
       if (list) list.push(r);
       else ownerDayMap.set(key, [r]);
@@ -432,7 +438,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
       if (dList) dList.push(r);
       else dayMap.set(r.day, [r]);
 
-      const ms = memberMap.get(r.owner) || { total: 0, reviewed: 0, unreviewed: 0 };
+      const ms = memberMap.get(reportKey(r)) || { total: 0, reviewed: 0, unreviewed: 0 };
       ms.total += 1;
       if (r.reviewed) {
         ms.reviewed += 1;
@@ -441,7 +447,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
         ms.unreviewed += 1;
         unreviewed += 1;
       }
-      memberMap.set(r.owner, ms);
+      memberMap.set(reportKey(r), ms);
     }
 
     return {
@@ -993,10 +999,11 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                         transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                       >
                         {group.members.map((emp) => {
-                          const isRowHovered = hoveredRow === emp.name;
-                          const isRowSelected = selectedCell?.owner === emp.name;
-                          const isSelf = emp.name === currentUserName;
-                          const empStat = byMember.get(emp.name) || {
+                          const key = memberKey(emp);
+                          const isRowHovered = hoveredRow === key;
+                          const isRowSelected = !!selectedCell && reportKey(selectedCell) === key;
+                          const isSelf = key === currentUserKey;
+                          const empStat = byMember.get(key) || {
                             total: 0,
                             reviewed: 0,
                             unreviewed: 0,
@@ -1022,7 +1029,7 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                                   : 'bg-white'
                               }`}
                               style={{ gridTemplateColumns: gridTemplate }}
-                              onMouseEnter={() => setHoveredRow(emp.name)}
+                              onMouseEnter={() => setHoveredRow(key)}
                             >
                               {/* 加宽后的成员固定列 */}
                               <div
@@ -1058,9 +1065,9 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
 
                               {/* 成员每日热力格 */}
                               {visibleDays.map((d, idx) => {
-                                const meta = getCellInfo(emp.name, d);
+                                const meta = getCellInfo(key, d);
                                 const isSelected =
-                                  selectedCell?.owner === emp.name && selectedCell?.day === d.day;
+                                  isRowSelected && selectedCell?.day === d.day;
                                 const isColActive = selectedDay === d.day || hoveredDay === d.day;
                                 const isWeekStart = d.weekday === 1 && idx > 0;
                                 const isSpotlightMatch = spotlight === meta.state ||
@@ -1095,14 +1102,14 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                                         if (isSelected) {
                                           onSelectCell(null);
                                         } else {
-                                          onSelectCell({ owner: emp.name, day: d.day });
+                                          onSelectCell({ owner: emp.name, ownerId: key, day: d.day });
                                           if (meta.state === 'missing' && isSelf) {
                                             onQuickFill(d.day);
                                           }
                                         }
                                       }}
                                       onMouseEnter={(e) => {
-                                        setHoveredRow(emp.name);
+                                        setHoveredRow(key);
                                         setHoveredDay(d.day);
                                         setTip({
                                           kind: 'cell',
@@ -1287,7 +1294,7 @@ export const WorkReportDashboardPage: React.FC = () => {
   const inFlight = useRef(false);
   const [selectedDept, setSelectedDept] = useState('全部部门');
   const [selectedOwner, setSelectedOwner] = useState('全部成员');
-  const [selectedCell, setSelectedCell] = useState<{ owner: string; day: number } | null>(null);
+  const [selectedCell, setSelectedCell] = useState<ReportCell | null>(null);
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [spotlight, setSpotlight] = useState<MatrixSpotlight>('all');
 
@@ -1362,7 +1369,7 @@ export const WorkReportDashboardPage: React.FC = () => {
   const effectiveReports = remote ? remoteReports ?? [] : visibleDailyReports;
   const filteredPlans = workPlans.filter((item) =>
     (selectedDept === '全部部门' || item.dept === selectedDept) &&
-    (selectedOwner === '全部成员' || item.owner === selectedOwner)
+    (selectedOwner === '全部成员' || reportKey(item) === selectedOwner)
   );
 
   // 按所选月份、部门、成员过滤
@@ -1371,7 +1378,7 @@ export const WorkReportDashboardPage: React.FC = () => {
       effectiveReports.filter((r) => {
         if (!r.date.startsWith(selectedMonth)) return false;
         if (selectedDept !== '全部部门' && r.dept !== selectedDept) return false;
-        if (selectedOwner !== '全部成员' && r.owner !== selectedOwner) return false;
+        if (selectedOwner !== '全部成员' && reportKey(r) !== selectedOwner) return false;
         return true;
       }),
     [effectiveReports, selectedDept, selectedMonth, selectedOwner]
@@ -1401,14 +1408,14 @@ export const WorkReportDashboardPage: React.FC = () => {
   useEffect(() => {
     if (spotlight !== 'all') return;
     if (selectedCell) {
-      const stillVisible = visibleMemberPool.some((e) => e.name === selectedCell.owner);
+      const stillVisible = visibleMemberPool.some((e) => memberKey(e) === reportKey(selectedCell));
       if (stillVisible) return;
     }
     if (monthScopedReports.length > 0 && selectedDay === null) {
       const preferred =
         monthScopedReports.find((r) => !r.reviewed) || monthScopedReports[0];
       if (preferred) {
-        setSelectedCell({ owner: preferred.owner, day: preferred.day });
+        setSelectedCell({ owner: preferred.owner, ownerId: reportKey(preferred), day: preferred.day });
       }
     } else if (selectedCell) {
       setSelectedCell(null);
@@ -1438,8 +1445,8 @@ export const WorkReportDashboardPage: React.FC = () => {
     return [
       { value: '全部成员', label: '全部成员' },
       ...filtered.map((e) => ({
-        value: e.name,
-        label: `${e.name} · ${e.title}`,
+        value: memberKey(e),
+        label: `${e.name} · ${e.title || e.dept}`,
       })),
     ];
   }, [selectedDept, visibleMemberPool]);
@@ -1448,7 +1455,7 @@ export const WorkReportDashboardPage: React.FC = () => {
     const map = new Map<string, Array<{ id: string; name: string; title?: string; dept: string }>>();
     for (const emp of visibleMemberPool) {
       if (selectedDept !== '全部部门' && emp.dept !== selectedDept) continue;
-      if (selectedOwner !== '全部成员' && emp.name !== selectedOwner) continue;
+      if (selectedOwner !== '全部成员' && memberKey(emp) !== selectedOwner) continue;
       const group = map.get(emp.dept) || [];
       group.push(emp);
       map.set(emp.dept, group);
@@ -1474,7 +1481,7 @@ export const WorkReportDashboardPage: React.FC = () => {
   }, []);
 
   const handleSelectCell = useCallback(
-    (cell: { owner: string; day: number } | null) => {
+    (cell: ReportCell | null) => {
       setSelectedCell(cell);
       if (cell) scrollToDetail();
     },
@@ -1492,7 +1499,7 @@ export const WorkReportDashboardPage: React.FC = () => {
   // 仅上级主管或管理员可批复下属日报，禁止本人自批
   const canReviewRow = useCallback(
     (row: DailyReportRow) => {
-      if (!user || row.owner === user.name) return false;
+      if (!user || reportKey(row) === (remote ? user.id : user.name)) return false;
       if (remote) return user.isAdmin || user.dataScope === 'DEPT_AND_SUB';
       if (user.isAdmin || user.personaId === 'director' || user.dataScope === 'ALL') return true;
       if (user.dataScope === 'DEPT_AND_SUB') return true;
@@ -1505,7 +1512,7 @@ export const WorkReportDashboardPage: React.FC = () => {
   const activeDetailRows = useMemo(() => {
     if (selectedCell) {
       return monthScopedReports.filter(
-        (r) => r.owner === selectedCell.owner && r.day === selectedCell.day
+        (r) => reportKey(r) === reportKey(selectedCell) && r.day === selectedCell.day
       );
     }
     if (selectedDay !== null) {
@@ -1597,7 +1604,7 @@ export const WorkReportDashboardPage: React.FC = () => {
   };
 
   const handleConfirmRead = (row: DailyReportRow) => {
-    if (row.owner !== user?.name || !row.reviewed || row.readByOwner) return;
+    if (reportKey(row) !== (remote ? user?.id : user?.name) || !row.reviewed || row.readByOwner) return;
     void save(async () => {
       if (!remote) return markDailyReportRead(row.id);
       const res = await dailyReportApi.markReadReceipt(row.id);
@@ -1607,7 +1614,7 @@ export const WorkReportDashboardPage: React.FC = () => {
   };
 
   const canChangeStatus = (row: DailyReportRow) =>
-    !remote || user?.isAdmin || row.owner === user?.name;
+    !remote || user?.isAdmin || reportKey(row) === (remote ? user?.id : user?.name);
 
   const handleToggleStatus = (row: DailyReportRow) => {
     if (!canChangeStatus(row)) return;
@@ -1650,7 +1657,7 @@ export const WorkReportDashboardPage: React.FC = () => {
       setSelectedDept('全部部门');
       setSelectedOwner('全部成员');
       setSpotlight('all');
-      setSelectedCell({ owner: payload.owner, day: createDay });
+      setSelectedCell({ owner: payload.owner, ownerId: remote ? user?.id : undefined, day: createDay });
       setSelectedDay(null);
       setPlan('');
       setResult('');
@@ -1684,7 +1691,7 @@ export const WorkReportDashboardPage: React.FC = () => {
   };
 
   const activeFillDay = selectedCell?.day ?? selectedDay ?? Math.min(new Date().getDate(), monthDays.length);
-  const canFill = !selectedCell || selectedCell.owner === user?.name;
+  const canFill = !selectedCell || reportKey(selectedCell) === (remote ? user?.id : user?.name);
 
   if (remote && !remoteReports) {
     return (
@@ -1866,7 +1873,7 @@ export const WorkReportDashboardPage: React.FC = () => {
             days={monthDays}
             groups={deptGroups}
             reports={monthScopedReports}
-            currentUserName={user?.name}
+            currentUserKey={remote ? user?.id : user?.name}
             selectedCell={selectedCell}
             selectedDay={selectedDay}
             spotlight={spotlight}
@@ -1980,7 +1987,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                   ) : (
                     activeDetailRows.map((row) => {
                       const allowReview = canReviewRow(row);
-                      const isOwnRow = row.owner === user?.name;
+                      const isOwnRow = reportKey(row) === (remote ? user?.id : user?.name);
                       return (
                         <tr key={row.id} className="oa-row">
                           <td className="whitespace-nowrap pl-5 pr-3 py-3 font-mono text-[11px] text-[#1D46B8]">

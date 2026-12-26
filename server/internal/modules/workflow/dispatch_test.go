@@ -225,3 +225,75 @@ func TestFinalApprovalOutbox(t *testing.T) {
 		t.Fatal("ledger changed")
 	}
 }
+
+// 按销售合同真正的会签、复核、传阅、终审顺序走完，退回后旧的传阅不能替代新一轮。
+func TestBoundContractRework(t *testing.T) {
+	db := testDB(t)
+	script, err := os.ReadFile("../../../migrations/010_commerce_contracts_finance.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(string(script)).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	applicant := &shared.AuthUser{ID: "user:wanghy"}
+	service := NewModule(&shared.Deps{DB: db}).service
+	start := func(key string) *Instance {
+		t.Helper()
+		i, err := service.start(ctx, applicant, StartRequest{TemplateCode: "wf_sales_contract", Title: "合同复核", RelatedBizType: "salesContract", RelatedBizID: "sc10-1", Amount: "186000", IdempotencyKey: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return i
+	}
+	act := func(i *Instance, who, action, target string) {
+		t.Helper()
+		var task Task
+		actor := &shared.AuthUser{ID: "user:" + who}
+		if err := db.Take(&task, "instance_id=? AND state='PENDING' AND task_type='APPROVE' AND assignee_id=?", i.ID, actor.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := service.act(ctx, actor, []string{task.ID}, ActionRequest{Action: action, Version: task.Version, RejectNodeName: target}, task.ID); err != nil {
+				t.Fatal(action, err)
+			}
+		}
+	}
+	discarded := start("withdraw")
+	act(discarded, "admin", "approve", "")
+	for range 2 {
+		if err := service.act(ctx, applicant, []string{discarded.ID}, ActionRequest{Action: "withdraw"}, "withdraw-once"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertCount(t, db, "wf_instances", "id=? AND status='WITHDRAWN'", 1, discarded.ID)
+	assertCount(t, db, "wf_writeback_events", "instance_id=?", 0, discarded.ID)
+	assertCount(t, db, "wf_tasks", "instance_id=? AND state='PENDING'", 0, discarded.ID)
+	rejected := start("reject")
+	act(rejected, "wusq", "reject", rejected.Nodes[1].Label)
+	assertCount(t, db, "wf_instances", "id=? AND status='REJECTED'", 1, rejected.ID)
+	assertCount(t, db, "wf_writeback_events", "instance_id=?", 0, rejected.ID)
+	current := start("resubmit")
+	for round := 0; round < 2; round++ {
+		act(current, "admin", "approve", "")
+		act(current, "wusq", "approve", "")
+		act(current, "chenzy", "approve", "")
+		assertCount(t, db, "wf_tasks", "instance_id=? AND task_type='CC' AND state='PENDING'", 2, current.ID)
+		assertCount(t, db, "com_sales_contracts", "id='sc10-1' AND status='待审批'", 1)
+		if round == 0 {
+			act(current, "wusq", "reject", current.Nodes[2].Label)
+			assertCount(t, db, "wf_tasks", "instance_id=? AND task_type='CC' AND state='CANCELLED'", 2, current.ID)
+			assertCount(t, db, "wf_writeback_events", "instance_id=?", 0, current.ID)
+		}
+	}
+	act(current, "wusq", "approve", "")
+	assertCount(t, db, "com_sales_contracts", "id='sc10-1' AND status='履约中' AND fulfillment_node='待采购'", 1)
+	assertCount(t, db, "wf_writeback_events", `instance_id=? AND payload->'operations'='["commerce.salesContractApproved"]'::jsonb`, 1, current.ID)
+	assertCount(t, db, "wf_event_outbox", "instance_id=? AND payload->>'event'='workflow.approved'", 1, current.ID)
+	delivered, err := service.dispatchPending(ctx, current.ID, func(context.Context, workflowEvent) error { return nil })
+	if err != nil || delivered != 3 {
+		t.Fatal("expected approval and two new CCs", delivered, err)
+	}
+	assertCount(t, db, "wf_event_outbox", "instance_id=? AND discarded_at IS NOT NULL AND payload->>'event'='workflow.cc'", 2, current.ID)
+}
