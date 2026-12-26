@@ -216,6 +216,9 @@ func TestPostgres(t *testing.T) {
 	}
 	migrate("015_hr_ai_erp")
 	assert("NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='ai_knowledge_entries' AND column_name='embedding')")
+	// 在 public 可见前建立独立模型配置表，随后所有配置操作只针对回滚事务。
+	ensureAISchema(tx)
+	assert("to_regclass(current_schema() || '.ai_llm_configs') IS NOT NULL")
 	exec("SET LOCAL search_path TO " + schema + ",public")
 	migrate("015_hr_ai_erp")
 	migrate("015_hr_ai_erp")
@@ -306,6 +309,15 @@ func testRetrieval(t *testing.T, d *shared.Deps, call func(string, string, strin
 	t.Helper()
 	user := testAPI(t, d, &shared.AuthUser{ID: "user:wanghy"})
 	user("POST", "/ai/chat", `{"message":"全司工资排行"}`, 403)
+	call("POST", "/ai/llm-config", `{"includeCompanyArticles":false,"includeLiveBusinessData":false}`, 200)
+	call("POST", "/ai/llm-config", `{}`, 409)
+	if resp := call("PUT", "/ai/llm-config", `{"modelName":"local-test"}`, 200); !strings.Contains(resp, `"includeCompanyArticles":false`) {
+		t.Fatal("config flags lost")
+	}
+	call("DELETE", "/ai/llm-config", "", 200)
+	if resp := call("GET", "/ai/llm-config", "", 200); strings.Contains(resp, "local-test") {
+		t.Fatal("reset failed")
+	}
 	var n int64
 	if d.DB.Table("ai_call_ledgers").Where("mode='blocked' AND hit_count=0").Count(&n).Error != nil || n != 1 {
 		t.Fatal("blocked ledger")
@@ -378,6 +390,20 @@ func testFinance(t *testing.T, d *shared.Deps, call func(string, string, string,
 	call("POST", path, "", 404)
 	if calls.Load() != 2 {
 		t.Fatal("duplicate delivery")
+	}
+	call("POST", "/integrations/finance/webhook", `{"contractId":"sc10-2"}`, 400)
+	if body := call("GET", "/integrations/erp/outbox?status=sent", "", 200); !strings.Contains(body, id) || strings.Contains(body, "payloadJson") {
+		t.Fatal("outbox status filter or payload leak")
+	}
+	if e := d.DB.Exec("UPDATE com_sales_contracts SET status='已审批',erp_synced=false WHERE id='sc10-2'; UPDATE com_sales_contracts SET status='待审批' WHERE id='sc10-2'").Error; e != nil {
+		t.Fatal(e)
+	}
+	var withdrawn string
+	if e := d.DB.Raw("SELECT id FROM int_erp_sync_outbox WHERE biz_id='sc10-2'").Row().Scan(&withdrawn); e != nil {
+		t.Fatal(e)
+	}
+	if b := call("POST", "/integrations/erp/retry/"+withdrawn, "", 200); !strings.Contains(b, "failed") || calls.Load() != 2 {
+		t.Fatal("withdrawn order pushed")
 	}
 	call("GET", "/integrations/erp/outbox", "", 200)
 	if os.Getenv("HRAI_TEST_MQ") == "1" {

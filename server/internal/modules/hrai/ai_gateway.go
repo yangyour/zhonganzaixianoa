@@ -14,6 +14,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -1009,7 +1010,7 @@ func (m module) getLLMConfig(c *gin.Context) {
 	response.OK(c, llmConfigResponse{
 		Mode:                    row.Mode,
 		ProviderName:            redact(row.ProviderName),
-		EndpointURL:             redact(row.EndpointURL),
+		EndpointURL:             safeEndpoint(row.EndpointURL),
 		ModelName:               redact(normalizeLLMModelName(row.ModelName)),
 		APIKey:                  masked,
 		APIKeyMasked:            masked,
@@ -1020,123 +1021,124 @@ func (m module) getLLMConfig(c *gin.Context) {
 	})
 }
 
+func safeEndpoint(s string) string {
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	u.User = nil
+	u.Fragment = ""
+	q := u.Query()
+	for key := range q {
+		switch strings.ToLower(key) {
+		case "api-version", "version":
+			continue
+		default:
+			q.Del(key)
+		}
+	}
+	u.RawQuery = q.Encode()
+	return redact(u.String())
+}
+
+func (m module) resetLLMConfig(c *gin.Context) {
+	db := m.db(c)
+	ensureAISchema(db)
+	err := db.Exec("DELETE FROM ai_llm_configs WHERE id=?", "default").Error
+	result(c, defaultLLMConfigResponse(), err)
+}
+
 func (m module) saveLLMConfig(c *gin.Context) {
 	var in struct {
-		Mode                    string `json:"mode"`
-		ProviderName            string `json:"providerName"`
-		EndpointURL             string `json:"endpointUrl"`
-		ModelName               string `json:"modelName"`
-		APIKey                  string `json:"apiKey"`
-		ClearAPIKey             bool   `json:"clearApiKey"`
-		IncludeCompanyArticles  *bool  `json:"includeCompanyArticles"`
-		IncludeLiveBusinessData *bool  `json:"includeLiveBusinessData"`
+		Mode, ProviderName, EndpointURL, ModelName      *string
+		APIKey                                          string
+		ClearAPIKey                                     bool
+		IncludeCompanyArticles, IncludeLiveBusinessData *bool
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		response.BadRequest(c, "请检查模型配置格式")
 		return
 	}
-	mode := strings.TrimSpace(in.Mode)
-	if mode == "" {
-		mode = "local_rag"
+	fields := map[string]any{"id": "default", "updated_at": time.Now().Format(time.DateOnly)}
+	if in.Mode != nil {
+		mode := strings.TrimSpace(*in.Mode)
+		if mode != "custom_api" && mode != "local_rag" {
+			response.BadRequest(c, "不支持的推理模式")
+			return
+		}
+		fields["mode"] = mode
 	}
-	if mode != "local_rag" && mode != "custom_api" {
-		response.BadRequest(c, "不支持的推理模式")
-		return
+	key := strings.TrimSpace(in.APIKey)
+	clean := func(v string) string {
+		if key != "" && !isMaskedInput(key) {
+			v = strings.ReplaceAll(v, key, maskedKey)
+		}
+		return redact(strings.TrimSpace(v))
 	}
-
-	db := m.db(c)
-	ensureAISchema(db)
-
-	var existing llmConfigRow
-	existErr := db.Table("ai_llm_configs").Where("id=?", "default").Take(&existing).Error
-	apiKeyEnc := existing.APIKeyEnc
-
-	rawKey := strings.TrimSpace(in.APIKey)
+	if in.ProviderName != nil {
+		provider := clean(*in.ProviderName)
+		if provider == "" {
+			provider = defaultLLMConfigResponse().ProviderName
+		}
+		fields["provider_name"] = provider
+	}
+	if in.ModelName != nil {
+		fields["model_name"] = normalizeLLMModelName(clean(*in.ModelName))
+	}
+	if in.EndpointURL != nil {
+		endpoint := clean(*in.EndpointURL)
+		safe := safeEndpoint(endpoint)
+		if endpoint != "" && safe == "" {
+			response.BadRequest(c, "请检查模型接口地址")
+			return
+		}
+		fields["endpoint_url"] = safe
+	}
 	if in.ClearAPIKey {
-		apiKeyEnc = ""
-	} else if rawKey != "" && !isMaskedInput(rawKey) {
-		enc, err := m.sealSecret(rawKey)
+		fields["api_key_enc"] = ""
+	} else if key != "" && !isMaskedInput(key) {
+		enc, err := m.sealSecret(key)
 		if err != nil {
 			response.ServerError(c, "密钥保管服务未配置")
 			return
 		}
-		apiKeyEnc = enc
-	}
-
-	includeArticles := true
-	if existErr == nil {
-		includeArticles = existing.IncludeCompanyArticles
+		fields["api_key_enc"] = enc
 	}
 	if in.IncludeCompanyArticles != nil {
-		includeArticles = *in.IncludeCompanyArticles
-	}
-	includeLive := true
-	if existErr == nil {
-		includeLive = existing.IncludeLiveBusinessData
+		fields["include_company_articles"] = *in.IncludeCompanyArticles
 	}
 	if in.IncludeLiveBusinessData != nil {
-		includeLive = *in.IncludeLiveBusinessData
+		fields["include_live_business_data"] = *in.IncludeLiveBusinessData
 	}
-
-	providerName := strings.TrimSpace(in.ProviderName)
-	if providerName == "" {
-		if mode == "custom_api" {
-			providerName = "外部兼容大模型 API"
-		} else {
-			providerName = "企业内置知识库与实时数据引擎"
-		}
-	}
-	modelName := normalizeLLMModelName(in.ModelName)
-	endpointURL := strings.TrimSpace(in.EndpointURL)
-	if rawKey != "" && !isMaskedInput(rawKey) {
-		providerName = strings.ReplaceAll(providerName, rawKey, maskedKey)
-		endpointURL = strings.ReplaceAll(endpointURL, rawKey, maskedKey)
-		modelName = strings.ReplaceAll(modelName, rawKey, maskedKey)
-	}
-	today := time.Now().Format("2006-01-02")
-
-	fields := map[string]any{
-		"id":                         "default",
-		"mode":                       mode,
-		"provider_name":              redact(providerName),
-		"endpoint_url":               redact(endpointURL),
-		"model_name":                 redact(modelName),
-		"api_key_enc":                apiKeyEnc,
-		"include_company_articles":   includeArticles,
-		"include_live_business_data": includeLive,
-		"updated_at":                 today,
-	}
-	var err error
-	if errors.Is(existErr, gorm.ErrRecordNotFound) {
-		err = db.Table("ai_llm_configs").Create(&fields).Error
-	} else if existErr != nil {
-		err = existErr
+	db := m.db(c)
+	ensureAISchema(db)
+	// POST 只初始化一次。PUT 仅更新显式字段，避免并发保存时恢复刚清除的密钥。
+	onConflict := clause.OnConflict{Columns: []clause.Column{{Name: "id"}}}
+	if c.Request.Method == "POST" {
+		onConflict.DoNothing = true
 	} else {
-		delete(fields, "id")
-		err = db.Table("ai_llm_configs").Where("id=?", "default").Updates(fields).Error
+		cols := make([]string, 0, len(fields))
+		for name := range fields {
+			if name != "id" {
+				cols = append(cols, name)
+			}
+		}
+		sort.Strings(cols)
+		onConflict.DoUpdates = clause.AssignmentColumns(cols)
 	}
-	if err != nil {
-		result(c, nil, err)
+	res := db.Table("ai_llm_configs").Clauses(onConflict).Create(&fields)
+	if res.Error != nil {
+		result(c, nil, res.Error)
 		return
 	}
-
-	hasKey := apiKeyEnc != ""
-	masked := ""
-	if hasKey {
-		masked = maskedKey
+	if res.RowsAffected == 0 {
+		result(c, nil, errConflict)
+		return
 	}
-	response.OK(c, llmConfigResponse{
-		Mode:                    mode,
-		ProviderName:            redact(providerName),
-		EndpointURL:             redact(endpointURL),
-		ModelName:               redact(modelName),
-		APIKey:                  masked,
-		APIKeyMasked:            masked,
-		HasAPIKey:               hasKey,
-		IncludeCompanyArticles:  includeArticles,
-		IncludeLiveBusinessData: includeLive,
-		UpdatedAt:               today,
-	})
+	m.getLLMConfig(c)
 }
 
 var gatewayClient = &http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -1195,6 +1197,8 @@ func (m module) embedding(ctx context.Context, input string) string {
 }
 
 type entry struct {
+	SourceType string `json:"sourceType,omitempty"`
+	UpdatedAt  string `json:"updatedAt,omitempty"`
 	ID         string `json:"id"`
 	AgentID    string `json:"agentId"`
 	Title      string `json:"title"`
@@ -1692,7 +1696,7 @@ func restricted(u *shared.AuthUser, s string) bool {
 	return restrictedReason(nil, u, s) != ""
 }
 
-func (m module) search(c *gin.Context, u *shared.AuthUser, agentID, query string) ([]entry, string, error) {
+func (m module) search(c *gin.Context, u *shared.AuthUser, agentID, query string, includeArticles bool, limit int) ([]entry, string, error) {
 	db := m.db(c)
 	scope := func() *gorm.DB { return knowledgeScope(db, u, agentID) }
 	var matches []entry
@@ -1717,14 +1721,36 @@ func (m module) search(c *gin.Context, u *shared.AuthUser, agentID, query string
 	if err != nil {
 		return nil, mode, err
 	}
+	if includeArticles && db.Migrator().HasTable("syn_info_articles") {
+		articles := db.Table("syn_info_articles").Select("id,title,content,category,CAST(date AS text) AS updated_at").Where("date <= CURRENT_DATE").Where(matchExpr, query, query)
+		if !u.IsAdmin {
+			audience := []string{"全体员工", "全员"}
+			if u.Department != "" {
+				audience = append(audience, u.Department)
+			}
+			if u.DeptID != "" {
+				audience = append(audience, u.DeptID)
+			}
+			articles = articles.Where("target_audience IN ?", audience)
+		}
+		var rows []entry
+		if err := articles.Order("pinned DESC,date DESC,id").Limit(20).Find(&rows).Error; err != nil {
+			return nil, mode, err
+		}
+		for _, row := range rows {
+			row.Title, row.Content = redact(row.Title), redact(row.Content)
+			row.Answer, row.SourceType, row.Visibility = row.Content, "article", "internal"
+			items = append(items, row)
+		}
+	}
 	seen := map[string]bool{}
-	out := make([]entry, 0, 5)
+	out := make([]entry, 0, limit)
 	for _, v := range append(items, matches...) {
 		if !seen[v.ID] && restrictedReason(db, u, v.Title+" "+v.Content) == "" {
 			out = append(out, v)
 			seen[v.ID] = true
 		}
-		if len(out) == 5 {
+		if len(out) == limit {
 			break
 		}
 	}
@@ -1823,7 +1849,8 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 		StageEnteredAt time.Time
 	}
 	var projects []projectRow
-	if hasProjectsTable && (m.Features == nil || m.Features.IsEnabled(c.Request.Context(), "sales.projects")) {
+	canViewProjects := u.IsAdmin || (m.Perm != nil && m.Perm.HasAction(c.Request.Context(), u, "sales.projects", "view"))
+	if hasProjectsTable && canViewProjects && (m.Features == nil || m.Features.IsEnabled(c.Request.Context(), "sales.projects")) {
 		pq := db.Table("sal_projects").
 			Select("id,name,customer_name,owner_name,win_status,stage,expected_amount,risk_type,next_plan,is_key_project,stage_entered_at").
 			Where("stage_active = ? AND stage NOT IN ('lost','4-1')", true)
@@ -2063,8 +2090,25 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 	return payload, true, nil
 }
 
+func aiSources(db *gorm.DB, articles, live *bool) (bool, bool, error) {
+	a := articles == nil || *articles
+	l := live == nil || *live
+	if db.Migrator().HasTable("ai_llm_configs") {
+		var cfg llmConfigRow
+		err := db.Table("ai_llm_configs").Select("include_company_articles,include_live_business_data").Where("id=?", "default").Take(&cfg).Error
+		if err == nil {
+			return a && cfg.IncludeCompanyArticles, l && cfg.IncludeLiveBusinessData, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, false, err
+		}
+	}
+	return a, l, nil
+}
+
 func (m module) chat(c *gin.Context) {
 	var in struct {
+		IncludeCompanyArticles  *bool  `json:"includeCompanyArticles"`
 		AgentID                 string `json:"agentId"`
 		IncludeLiveBusinessData *bool  `json:"includeLiveBusinessData"`
 		Question                string `json:"question"`
@@ -2104,15 +2148,10 @@ func (m module) chat(c *gin.Context) {
 		return
 	}
 
-	live := in.IncludeLiveBusinessData == nil || *in.IncludeLiveBusinessData
-	if db := m.db(c); live && db.Migrator().HasTable("ai_llm_configs") {
-		var cfg llmConfigRow
-		if err := db.Table("ai_llm_configs").Select("include_live_business_data").Where("id=?", "default").Take(&cfg).Error; err == nil {
-			live = cfg.IncludeLiveBusinessData
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			result(c, nil, err)
-			return
-		}
+	articles, live, err := aiSources(m.db(c), in.IncludeCompanyArticles, in.IncludeLiveBusinessData)
+	if err != nil {
+		result(c, nil, err)
+		return
 	}
 	if live && isSalesDeliverySummaryQuery(question) {
 		if agg, ok, err := m.buildSalesDeliveryAggregate(c, u); err != nil {
@@ -2126,7 +2165,7 @@ func (m module) chat(c *gin.Context) {
 		}
 	}
 
-	hits, mode, err := m.search(c, u, in.AgentID, redact(question))
+	hits, mode, err := m.search(c, u, in.AgentID, redact(question), articles, 5)
 	if err != nil {
 		_ = ledger(in.AgentID, "error", 0)
 		result(c, nil, err)
@@ -2255,11 +2294,12 @@ func (m module) matchBuiltInKnowledge(db *gorm.DB, u *shared.AuthUser, agentID, 
 
 func (m module) ragSearch(c *gin.Context) {
 	var in struct {
-		AgentID  string `json:"agentId"`
-		Question string `json:"question"`
-		Query    string `json:"query"`
-		Message  string `json:"message"`
-		TopK     int    `json:"topK"`
+		IncludeArticles *bool  `json:"includeArticles"`
+		AgentID         string `json:"agentId"`
+		Question        string `json:"question"`
+		Query           string `json:"query"`
+		Message         string `json:"message"`
+		TopK            int    `json:"topK"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		response.BadRequest(c, "请填写检索内容")
@@ -2296,7 +2336,17 @@ func (m module) ragSearch(c *gin.Context) {
 		agentID = ""
 	}
 
-	hits, mode, err := m.search(c, u, agentID, redact(query))
+	articles, _, err := aiSources(m.db(c), in.IncludeArticles, nil)
+	if err != nil {
+		result(c, nil, err)
+		return
+	}
+	limit := in.TopK
+	if limit <= 0 || limit > 10 {
+		limit = 5
+	}
+	query = redact(query)
+	hits, mode, err := m.search(c, u, agentID, query, articles, limit)
 	if err != nil {
 		_ = ledger(agentID, "error", 0)
 		result(c, nil, err)
@@ -2310,6 +2360,10 @@ func (m module) ragSearch(c *gin.Context) {
 		if meta, ok := builtInAgentsCatalog[h.AgentID]; ok {
 			agentName = meta.Name
 		}
+		sourceType, category, updated := "knowledge", "知识库", today
+		if h.SourceType == "article" {
+			sourceType, category, agentName, updated = "article", h.Category, "企业公告", h.UpdatedAt
+		}
 		snippet := strings.ReplaceAll(h.Content, "\n", " ")
 		if runes := []rune(snippet); len(runes) > 120 {
 			snippet = string(runes[:120])
@@ -2322,13 +2376,13 @@ func (m module) ragSearch(c *gin.Context) {
 			"id":           h.ID,
 			"agentId":      h.AgentID,
 			"agentName":    agentName,
-			"category":     "知识库",
+			"category":     category,
 			"title":        h.Title,
 			"snippet":      snippet,
 			"score":        score,
-			"sourceType":   "knowledge",
+			"sourceType":   sourceType,
 			"matchedTerms": []string{query},
-			"updatedAt":    today,
+			"updatedAt":    updated,
 		})
 	}
 
@@ -2405,10 +2459,6 @@ func (m module) ragSearch(c *gin.Context) {
 		for i, item := range formatted {
 			hits[i] = byID[item["id"].(string)]
 		}
-	}
-	limit := in.TopK
-	if limit <= 0 || limit > 10 {
-		limit = 5
 	}
 	if len(formatted) > limit {
 		formatted = formatted[:limit]

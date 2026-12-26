@@ -59,7 +59,7 @@ func FinanceWebhook(deps *shared.Deps) gin.HandlerFunc {
 			Received   *float64 `json:"receivedAmount"`
 			Invoiced   *float64 `json:"invoicedAmount"`
 		}
-		if json.Unmarshal(body, &in) != nil || in.ContractID == "" || (in.Received != nil && *in.Received < 0) || (in.Invoiced != nil && *in.Invoiced < 0) {
+		if json.Unmarshal(body, &in) != nil || strings.TrimSpace(in.ContractID) == "" || (in.Received == nil && in.Invoiced == nil) || (in.Received != nil && *in.Received < 0) || (in.Invoiced != nil && *in.Invoiced < 0) {
 			response.BadRequest(c, "请检查合同与金额")
 			return
 		}
@@ -150,6 +150,20 @@ func (m module) deliver(ctx context.Context, id string) error {
 		}
 		if err != nil {
 			return err
+		}
+		// 订单入队后仍可能撤回，发送前重新检查业务状态，不能把已撤回的单据交给 ERP。
+		var eligible bool
+		switch row.BizType {
+		case "sales":
+			err = tx.Raw("SELECT status IN ('已审批','已生效','履约中','已完成') AND NOT erp_synced FROM com_sales_contracts WHERE id=? FOR UPDATE", row.BizID).Row().Scan(&eligible)
+		case "purchase":
+			err = tx.Raw("SELECT status IN ('已审批','已生效','待入库','待出库','已出库','已完成') FROM com_purchase_orders WHERE id=? FOR UPDATE", row.BizID).Row().Scan(&eligible)
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if !eligible {
+			return tx.Exec("UPDATE int_erp_sync_outbox SET status='failed',retry_count=retry_count+1,next_retry_at=now()+interval '1 hour',last_error='单据不存在或当前状态不可推送' WHERE id=?", row.ID).Error
 		}
 		if !push(ctx, row) {
 			delay := min(3600, 15<<min(row.RetryCount, 8))

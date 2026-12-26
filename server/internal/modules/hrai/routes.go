@@ -117,7 +117,9 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	}
 	ai := auth.Group("/ai", m.feature("synergy.portal"))
 	ai.GET("/llm-config", admin, m.getLLMConfig)
+	ai.POST("/llm-config", admin, m.saveLLMConfig)
 	ai.PUT("/llm-config", admin, m.saveLLMConfig)
+	ai.DELETE("/llm-config", admin, m.resetLLMConfig)
 	ai.GET("/agents", m.agents)
 	ai.POST("/agents", admin, m.saveAgent)
 	ai.PUT("/agents", admin, m.saveAgent)

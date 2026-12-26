@@ -10,7 +10,9 @@ import (
 
 type maskedScope struct{ adminAllOrSelfScope }
 
-func (maskedScope) HasAction(context.Context, *shared.AuthUser, string, string) bool { return false }
+func (maskedScope) HasAction(_ context.Context, _ *shared.AuthUser, _ string, action string) bool {
+	return action == "view"
+}
 
 func TestAIVisibilityAndMasking(t *testing.T) {
 	db := newSQLiteHRAIDB(t)
