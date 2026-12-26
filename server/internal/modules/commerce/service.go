@@ -148,8 +148,37 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 	if err != nil {
 		return nil, err
 	}
-	if !s.approved() {
-		return nil, badRequest("请先完成合同审批")
+	if err := checkSaleApproval(tx, s); err != nil {
+		return nil, err
+	}
+	// 在合同锁内核对原始请求，部分收付款重试也不能再次入账。
+	var request []byte
+	if in.IdempotencyKey != "" {
+		request, err = json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		var prior struct {
+			Same     bool
+			Response string
+		}
+		q := tx.Table("fin_booking_requests").Select("request_json=?::jsonb AS same,response_json::text AS response", string(request)).
+			Where("contract_id=? AND operator_id=? AND kind=? AND request_key=?", s.ID, u.ID, kind, in.IdempotencyKey).Limit(1).Find(&prior)
+		if q.Error != nil {
+			return nil, q.Error
+		}
+		if q.RowsAffected != 0 {
+			if !prior.Same {
+				return nil, errReplay
+			}
+			var data map[string]any
+			decoder := json.NewDecoder(strings.NewReader(prior.Response))
+			decoder.UseNumber()
+			if err := decoder.Decode(&data); err != nil {
+				return nil, err
+			}
+			return data, nil
+		}
 	}
 	total, used, direction := s.TotalAmount, s.ReceivedAmount, "收款"
 	table, col, key, next := "fin_receipt_verifications", "received_amount", "contract_id", "nextReceivedAmount"
@@ -239,6 +268,15 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 	if err = tx.Table(parent).Where("id=?", target).Update(col, used+in.Amount).Error; err != nil {
 		return nil, err
 	}
+	if request != nil {
+		response, err := json.Marshal(result)
+		if err != nil {
+			return nil, err
+		}
+		if err = tx.Table("fin_booking_requests").Create(map[string]any{"contract_id": s.ID, "operator_id": u.ID, "kind": kind, "request_key": in.IdempotencyKey, "request_json": string(request), "response_json": string(response)}).Error; err != nil {
+			return nil, err
+		}
+	}
 	return result, m.progress(tx, u, s.ID, f)
 }
 
@@ -313,8 +351,8 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 	if err != nil {
 		return nil, err
 	}
-	if !s.approved() {
-		return nil, badRequest("请先完成合同审批")
+	if err := checkSaleApproval(tx, s); err != nil {
+		return nil, err
 	}
 	if len(in.SNCodes) == 0 {
 		return nil, badRequest("请填写设备 SN 码")
@@ -390,28 +428,22 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 			return nil, err
 		}
 		result["serviceStart"], result["serviceEnd"] = date, end
-		ready, err := exists(tx, "crm_customer_assets")
-		if err != nil {
-			return nil, err
-		}
-		if ready {
-			for _, sn := range in.SNCodes {
-				res := tx.Exec(`INSERT INTO crm_customer_assets
- (id,customer_id,customer_name,contract_no,vendor_brand,product_model,sn_code,service_start,service_end,owner_id,dept_id)
- VALUES (?,?,?,?,?,?,?,?,?,?,?)
+		for _, sn := range in.SNCodes {
+			res := tx.Exec(`INSERT INTO crm_customer_assets
+ (id,customer_id,customer_name,contract_no,contract_name,vendor_brand,product_name,product_model,sn_code,service_start,service_end,owner_id,dept_id)
+ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT (sn_code) WHERE sn_code<>'' DO UPDATE SET
- contract_no=excluded.contract_no,vendor_brand=excluded.vendor_brand,product_model=excluded.product_model,
+ contract_no=excluded.contract_no,contract_name=excluded.contract_name,product_name=excluded.product_name, customer_name=excluded.customer_name,vendor_brand=excluded.vendor_brand,product_model=excluded.product_model,
  service_start=excluded.service_start,service_end=excluded.service_end,owner_id=excluded.owner_id,dept_id=excluded.dept_id
  WHERE crm_customer_assets.customer_id=excluded.customer_id`,
-					uuid.NewString(), s.CustomerID, s.CustomerName, s.ContractNo, po.Brand, in.ProductName, sn, date, end, s.OwnerID, s.DeptID)
-				if res.Error != nil {
-					return nil, res.Error
-				}
-				if res.RowsAffected != 1 {
-					return nil, badRequest("设备 SN 码已归属其他客户")
-				}
-				assets = append(assets, map[string]any{"snCode": sn, "brand": po.Brand, "productName": in.ProductName, "contractCode": s.ContractNo, "qty": 1, "status": "在使用", "customerName": s.CustomerName, "contractNo": s.ContractNo, "vendorBrand": po.Brand, "productModel": in.ProductName, "serviceStart": date, "serviceEnd": end})
+				uuid.NewString(), s.CustomerID, s.CustomerName, s.ContractNo, s.Title, po.Brand, in.ProductName, in.ProductName, sn, date, end, s.OwnerID, s.DeptID)
+			if res.Error != nil {
+				return nil, res.Error
 			}
+			if res.RowsAffected != 1 {
+				return nil, badRequest("设备 SN 码已归属其他客户")
+			}
+			assets = append(assets, map[string]any{"snCode": sn, "brand": po.Brand, "productName": in.ProductName, "contractName": s.Title, "contractCode": s.ContractNo, "qty": 1, "status": "在使用", "customerName": s.CustomerName, "contractNo": s.ContractNo, "vendorBrand": po.Brand, "productModel": in.ProductName, "serviceStart": date, "serviceEnd": end})
 		}
 	}
 	result["syncedAssets"] = assets

@@ -217,8 +217,8 @@ func (m module) addReturn(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		if !s.approved() {
-			return badRequest("请先完成合同审批")
+		if err := checkSaleApproval(tx, s); err != nil {
+			return err
 		}
 		total := s.TotalAmount
 		row := map[string]any{"id": id, "contract_id": s.ID, "amount": in.Amount, "kind": in.Kind, "remark": in.Remark, "operator_id": u.ID}

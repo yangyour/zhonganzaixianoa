@@ -244,6 +244,7 @@ type stockInput struct {
 }
 
 type financeInput struct {
+	IdempotencyKey                                                   string
 	Hub, ContractCode                                                string
 	TaxRate                                                          *float64
 	ContractID, ContractNo, PurchaseOrderID, CashFlowID, BankFlowNo  string

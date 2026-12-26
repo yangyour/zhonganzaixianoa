@@ -230,6 +230,13 @@ func (m module) book(kind string) gin.HandlerFunc {
 		if in.ContractNo == "" {
 			in.ContractNo = in.ContractCode
 		}
+		if key := c.GetHeader("Idempotency-Key"); key != "" {
+			in.IdempotencyKey = key
+		}
+		if len(in.IdempotencyKey) > 256 || (in.IdempotencyKey != "" && strings.TrimSpace(in.IdempotencyKey) == "") {
+			response.BadRequest(c, "请检查提交标识")
+			return
+		}
 		if kind == "开票" && (in.Hub == "purchaseContracts" || in.PurchaseOrderID != "") && (!m.flags(c.Request.Context()).purchase || !m.unmasked(c)) {
 			response.Forbidden(c, "无采购开票权限")
 			return
@@ -281,8 +288,8 @@ func (m module) addFlow(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		if !s.approved() {
-			return badRequest("请先完成合同审批")
+		if err := checkSaleApproval(tx, s); err != nil {
+			return err
 		}
 		return tx.Table("fin_cash_flows").Create(map[string]any{"id": id, "flow_no": in.FlowNo, "contract_id": s.ID, "direction": in.Direction, "account_name": in.AccountName, "counterparty": in.Counterparty, "amount": in.Amount, "trade_date": in.TradeDate, "summary": in.Summary, "operator_name": u.Name}).Error
 	})

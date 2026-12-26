@@ -211,6 +211,16 @@ func TestCommercePostgres(t *testing.T) {
 	}
 	exec(string(change))
 	exec(string(change))
+	applyMigration := func(name string) {
+		t.Helper()
+		raw, e := os.ReadFile("../../../migrations/" + name)
+		if e != nil {
+			t.Fatal(e)
+		}
+		exec(string(raw))
+		exec(string(raw))
+	}
+	applyMigration("036_commerce_finance_replay.sql")
 	wf, err := os.ReadFile("../../../migrations/004_workflow_engine.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -327,6 +337,8 @@ func TestCommercePostgres(t *testing.T) {
 	want(sales+"/sc10-2/seal", "{}", 400)
 	exec("UPDATE wf_instances SET status='APPROVED',amount=1 WHERE id='sale'")
 	want(sales+"/sc10-2/seal", "{}", 400)
+	want("/finance/receipt-verifications", `{"contractId":"sc10-2","amount":0.01}`, 400)
+	want("/finance/invoices", `{"contractId":"sc10-2","amount":0.01}`, 400)
 	exec("UPDATE wf_instances SET amount=96000 WHERE id='sale'")
 	want(sales+"/sc10-2/urge", `{"node":"下发采购"}`, 200)
 	realStorage := deps.MinIO != nil
@@ -408,6 +420,7 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(string(assetsMigration))
+	applyMigration("020_asset_details.sql")
 	exec(`INSERT INTO crm_customer_assets(id,customer_id,customer_name,vendor_brand,product_model,sn_code,service_start,service_end,owner_id,dept_id)
  VALUES ('other','other','其他客户','华为','防火墙','DEF',current_date,current_date+1,'user:fangm','dept:sales-1')`)
 	stock := `{"contractId":"sc10-2","snCodes":["ABC","DEF"],"warrantyYears":3}`
@@ -432,10 +445,27 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatalf("concurrent outbound: %d, %d", a, b)
 	}
 	check("SELECT count(*) FROM crm_customer_assets WHERE contract_no='ZA-XS-2026-102' AND service_end=service_start+interval '36 months'", "2")
+	check("SELECT count(*) FROM crm_customer_assets a JOIN com_sales_contracts c ON c.contract_no=a.contract_no WHERE c.id='sc10-2' AND a.contract_name=c.title AND a.product_name<>''", "2")
 	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-2'", "待核销")
 	want("/finance/cash-flows", `{"contractId":"sc10-2","flowNo":"B1","direction":"收款","accountName":"银行","counterparty":"客户","amount":0.10}`, 200)
 	want("/finance/receipt-verifications", `{"contractId":"sc10-2","amount":0.11,"bankFlowNo":"B1"}`, 400)
-	want("/finance/receipt-verifications", `{"contractId":"sc10-2","amount":0.10,"bankFlowNo":"B1"}`, 200)
+	partial := `{"contractId":"sc10-2","amount":0.10,"bankFlowNo":"B1","idempotencyKey":"retry-1"}`
+	replies := make(chan *httptest.ResponseRecorder, 4)
+	for n := 0; n < 4; n++ {
+		go func() { replies <- call("/finance/receipt-verifications", partial, false) }()
+	}
+	var doc string
+	for n := 0; n < 4; n++ {
+		w := <-replies
+		var got struct{ Data struct{ DocNo string } }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Data.DocNo == "" || doc != "" && got.Data.DocNo != doc {
+			t.Fatal("partial receipt replay", w.Code, w.Body)
+		}
+		doc = got.Data.DocNo
+	}
+	want("/finance/receipt-verifications", strings.Replace(partial, "0.10", "0.09", 1), 409)
+	check("SELECT count(*) FROM fin_receipt_verifications WHERE contract_id='sc10-2'", "1")
+	check("SELECT verified_amount FROM fin_cash_flows WHERE flow_no='B1'", "0.10")
 	want("/finance/cash-flows", "", 200)
 	want("/finance/receipt-verifications", `{"contractId":"sc10-2","amount":0.01,"bankFlowNo":"B1"}`, 400)
 	want("/finance/invoices", `{"contractId":"sc10-2","amount":96000.01}`, 400)
@@ -581,7 +611,11 @@ func TestCommercePostgres(t *testing.T) {
 	if call("/finance/cash-flows", `{"direction":"付款"}`, true).Code != 403 {
 		t.Fatal("payment permission")
 	}
-	exec("DROP TABLE crm_customer_assets")
+	exec("ALTER TABLE crm_customer_assets RENAME TO offline_assets")
+	want("/commerce/outbound", `{"contractId":"sc10-4","snCodes":["ZA26-SN-10904"],"warrantyMonths":24}`, 500)
+	check("SELECT status FROM com_purchase_orders WHERE contract_id='sc10-4'", "待出库")
+	check("SELECT count(*) FROM com_outbound_orders WHERE contract_id='sc10-4'", "0")
+	exec("ALTER TABLE offline_assets RENAME TO crm_customer_assets")
 	want("/commerce/outbound", `{"contractId":"sc10-4","snCodes":["ZA26-SN-10904"],"warrantyMonths":24}`, 200)
 	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-4'", "待核销")
 	f["commerce.purchase"], f["commerce.finance"] = false, false
