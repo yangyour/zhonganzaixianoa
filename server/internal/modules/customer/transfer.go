@@ -1,0 +1,281 @@
+package customer
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"zhonganoa-server/internal/modules/org"
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+type application struct {
+	ID             string `json:"id"`
+	CustomerID     string `json:"customerId"`
+	RequestType    string `json:"requestType"`
+	Reason         string `json:"reason"`
+	ApplicantID    string `json:"-"`
+	CurrentOwnerID string `json:"-"`
+	Status         string `json:"-"`
+}
+
+func (h handler) claim(c *gin.Context) {
+	var input struct {
+		application
+		ReasonType   string `json:"reasonType"`
+		RelationDesc string `json:"relationDesc"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		fail(c, invalid)
+		return
+	}
+	req := input.application
+	if req.Reason == "" {
+		req.Reason = strings.TrimSpace(input.ReasonType + " " + input.RelationDesc)
+	}
+	if req.RequestType == "" {
+		req.RequestType = "claim"
+	}
+	if req.CustomerID == "" || strings.TrimSpace(req.Reason) == "" ||
+		(req.RequestType != "claim" && req.RequestType != "transfer") {
+		response.BadRequest(c, "请填写客户、申请类型和原因")
+		return
+	}
+	req.ID, req.ApplicantID, req.Status = uuid.NewString(), shared.CurrentUser(c).ID, "pending"
+	err := h.db(c).Transaction(func(tx *gorm.DB) error {
+		// Directory access permits requesting a transfer, never reading the dossier.
+		var row struct{ OwnerID string }
+		if err := tx.Table("crm_customers").Select("owner_id").Where("id=?", req.CustomerID).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row).Error; err != nil {
+			return err
+		}
+		if row.OwnerID == req.ApplicantID {
+			return stale
+		}
+		req.CurrentOwnerID = row.OwnerID
+		return tx.Table("crm_customer_claim_requests").Create(&req).Error
+	})
+	if uniqueError(err) {
+		response.Fail(c, 409, 40901, "已提交申请，请等待审批")
+		return
+	}
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	h.audit(c, "claim", req.CustomerID, gin.H{"requestId": req.ID})
+	response.OK(c, gin.H{"id": req.ID, "status": req.Status})
+}
+
+func (h handler) canManage(c *gin.Context, action string) bool {
+	u := shared.CurrentUser(c)
+	return u.IsAdmin || (u.IsDeptLead && u.DataScope == shared.ScopeDeptAndSub) || h.allowed(c, "customer", action)
+}
+
+// All callers lock the customer first, then update its applications in the same order.
+func handover(tx *gorm.DB, row customer, to employee, operator, reason, batch string, requestID *string) error {
+	if row.OwnerID == to.ID {
+		return stale
+	}
+	changes := map[string]any{"owner_id": to.ID, "owner_name": to.Name, "dept_id": to.DeptID, "dept_name": to.DeptName, "updated_at": time.Now()}
+	if row.PreSalesOwnerID == to.ID || row.DeliveryOwnerID == to.ID {
+		changes["is_iron_triangle"] = false
+		if row.PreSalesOwnerID == to.ID {
+			changes["pre_sales_owner_id"] = ""
+		}
+		if row.DeliveryOwnerID == to.ID {
+			changes["delivery_owner_id"] = ""
+		}
+	}
+	result := tx.Table("crm_customers").Where("id=? AND owner_id=?", row.ID, row.OwnerID).Updates(changes)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return stale
+	}
+	if err := tx.Table("crm_customer_claim_requests").Where("customer_id=? AND status='pending'", row.ID).Update("status", "superseded").Error; err != nil {
+		return err
+	}
+	return tx.Table("crm_customer_transfer_logs").Create(map[string]any{
+		"customer_id": row.ID, "from_owner_id": row.OwnerID, "to_owner_id": to.ID, "operator_id": operator,
+		"reason": reason, "batch_id": batch, "request_id": requestID,
+	}).Error
+}
+
+func (h handler) review(c *gin.Context) {
+	if !h.canManage(c, "review") {
+		response.Forbidden(c, "无权审批客户申请")
+		return
+	}
+	var in struct {
+		Action        string `json:"action"`
+		Comment       string `json:"comment"`
+		Approved      *bool  `json:"approved"`
+		ReviewComment string `json:"reviewComment"`
+	}
+	if c.ShouldBindJSON(&in) != nil {
+		fail(c, invalid)
+		return
+	}
+	if in.Approved == nil && (in.Action == "approve" || in.Action == "reject") {
+		approved := in.Action == "approve"
+		in.Approved = &approved
+	}
+	if in.Approved == nil {
+		response.BadRequest(c, "请选择审批结果")
+		return
+	}
+	if in.ReviewComment == "" {
+		in.ReviewComment = in.Comment
+	}
+	status := "rejected"
+	if *in.Approved {
+		status = "approved"
+	}
+	u := shared.CurrentUser(c)
+	var req application
+	err := h.db(c).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Table("crm_customer_claim_requests").Where("id=?", c.Param("id")).Take(&req).Error; err != nil {
+			return err
+		}
+		if req.ApplicantID == u.ID {
+			return denied
+		}
+		row, err := h.locked(c, tx, req.CustomerID)
+		if err != nil {
+			return err
+		}
+		if req.Status != "pending" || row.OwnerID != req.CurrentOwnerID {
+			return stale
+		}
+		result := tx.Table("crm_customer_claim_requests").Where("id=? AND status='pending'", req.ID).Updates(map[string]any{
+			"status": status, "reviewer_id": u.ID, "review_comment": in.ReviewComment, "reviewed_at": time.Now(),
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return stale
+		}
+		if !*in.Approved {
+			return nil
+		}
+		to, err := activeEmployee(tx, req.ApplicantID, "")
+		if err != nil {
+			return err
+		}
+		return handover(tx, row, to, u.ID, req.Reason, req.ID, &req.ID)
+	})
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	h.audit(c, "review", req.CustomerID, gin.H{"requestId": req.ID, "status": status, "applicantId": req.ApplicantID})
+	response.OK(c, gin.H{"id": req.ID, "status": status})
+}
+
+// Record has no error return. Bind the OA writer to the business transaction
+// and verify the append before allowing the batch to commit.
+func (h handler) auditTransfer(c *gin.Context, tx *gorm.DB, batch string, detail map[string]any) error {
+	writer := h.Audit
+	if writer == nil {
+		return errors.New("customer transfer requires audit")
+	}
+	_, oa := writer.(*org.AuditService)
+	if oa {
+		writer = org.NewAuditService(tx)
+	}
+	u := shared.CurrentUser(c)
+	writer.Record(c.Request.Context(), u, "customer", "transfer", batch, detail, c.ClientIP())
+	if oa {
+		var recorded bool
+		if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM sys_audit_logs
+   WHERE seq_no=currval(pg_get_serial_sequence('sys_audit_logs','seq_no'))
+    AND user_id=? AND module='customer' AND action='transfer' AND target_id=?)`, u.ID, batch).Scan(&recorded).Error; err != nil {
+			return err
+		}
+		if !recorded {
+			return errors.New("customer transfer audit missing")
+		}
+	}
+	return nil
+}
+
+func (h handler) transfer(c *gin.Context) {
+	if !h.canManage(c, "transfer") {
+		response.Forbidden(c, "无权交接客户")
+		return
+	}
+	var in struct {
+		CustomerIDs []string `json:"customerIds"`
+		FromOwner   string   `json:"fromOwner"`
+		ToOwner     string   `json:"toOwner"`
+		ReasonType  string   `json:"reasonType"`
+		FromOwnerID string   `json:"fromOwnerId"`
+		ToOwnerID   string   `json:"toOwnerId"`
+		Reason      string   `json:"reason"`
+	}
+	if c.ShouldBindJSON(&in) != nil {
+		fail(c, invalid)
+		return
+	}
+	if in.Reason == "" {
+		in.Reason = in.ReasonType
+	}
+	if len(in.CustomerIDs) == 0 || (in.ToOwnerID == "" && in.ToOwner == "") || strings.TrimSpace(in.Reason) == "" {
+		response.BadRequest(c, "请选择客户、接收人并填写交接原因")
+		return
+	}
+	slices.Sort(in.CustomerIDs)
+	if in.CustomerIDs[0] == "" || len(slices.Compact(slices.Clone(in.CustomerIDs))) != len(in.CustomerIDs) {
+		response.BadRequest(c, "客户编号为空或重复")
+		return
+	}
+	u := shared.CurrentUser(c)
+	batch := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+	if batch == "" {
+		batch = uuid.NewString()
+	}
+	err := h.db(c).Transaction(func(tx *gorm.DB) error {
+		var rows []customer
+		err := h.scoped(tx, u).Where("id IN ?", in.CustomerIDs).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&rows).Error
+		if err != nil {
+			return err
+		}
+		if len(rows) != len(in.CustomerIDs) {
+			return denied
+		}
+		to, err := activeEmployee(tx, in.ToOwnerID, in.ToOwner)
+		if err != nil {
+			return err
+		}
+		in.ToOwner = to.Name
+		for _, row := range rows {
+			if in.FromOwner != "" && row.OwnerName != in.FromOwner {
+				return stale
+			}
+			if in.FromOwnerID != "" && row.OwnerID != in.FromOwnerID {
+				return stale
+			}
+			if err := handover(tx, row, to, u.ID, in.Reason, batch, nil); err != nil {
+				return err
+			}
+		}
+		return h.auditTransfer(c, tx, batch, gin.H{"customerIds": in.CustomerIDs, "toOwnerId": to.ID, "reason": in.Reason})
+	})
+	if uniqueError(err) {
+		err = stale
+	}
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, gin.H{"batchId": batch, "transferredCount": len(in.CustomerIDs), "customerIds": in.CustomerIDs, "toOwner": in.ToOwner, "transferredAt": time.Now()})
+}

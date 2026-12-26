@@ -1,0 +1,339 @@
+package customer
+
+import (
+	"errors"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"golang.org/x/text/unicode/norm"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+func normalize(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || strings.ContainsRune("()·・-—", r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, norm.NFKC.String(s))
+}
+
+type customerInput struct {
+	Name         string     `json:"name"`
+	CreditCode   *string    `json:"creditCode"`
+	Industry1    *string    `json:"industry1"`
+	Industry     *string    `json:"industry"`
+	Tier         *string    `json:"tier"`
+	AnnualTarget *jsonMoney `json:"annualTarget"`
+	OutputY1     *jsonMoney `json:"outputY1"`
+	OutputY2     *jsonMoney `json:"outputY2"`
+	OutputY3     *jsonMoney `json:"outputY3"`
+	FollowStatus *string    `json:"followStatus"`
+	LastFollowAt *time.Time `json:"lastFollowAt"`
+}
+
+type jsonMoney string
+
+var moneyPattern = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,15})(\.[0-9]{1,2})?$`)
+
+func (m *jsonMoney) UnmarshalJSON(raw []byte) error {
+	if !moneyPattern.Match(raw) {
+		return invalid
+	}
+	*m = jsonMoney(raw)
+	return nil
+}
+
+func (in customerInput) changes() (map[string]any, error) {
+	fields := map[string]any{"updated_at": time.Now()}
+	if in.Name != "" {
+		name := normalize(in.Name)
+		if name == "" {
+			return nil, invalid
+		}
+		fields["name"] = strings.TrimSpace(in.Name)
+		fields["normalized_name"] = name
+	}
+	if in.CreditCode != nil {
+		code := strings.ToUpper(normalize(*in.CreditCode))
+		if code == "" {
+			fields["credit_code"] = nil
+		} else {
+			fields["credit_code"] = code
+		}
+	}
+	if in.Industry == nil {
+		in.Industry = in.Industry1
+	}
+	if in.Tier != nil && !slices.Contains(tiers, *in.Tier) {
+		return nil, invalid
+	}
+	for col, v := range map[string]*string{"industry": in.Industry, "tier": in.Tier, "follow_status": in.FollowStatus} {
+		if v != nil {
+			fields[col] = strings.TrimSpace(*v)
+		}
+	}
+	if in.AnnualTarget != nil && strings.HasPrefix(string(*in.AnnualTarget), "-") {
+		return nil, invalid
+	}
+	for col, v := range map[string]*jsonMoney{"annual_target": in.AnnualTarget, "output_y1": in.OutputY1, "output_y2": in.OutputY2, "output_y3": in.OutputY3} {
+		if v != nil {
+			fields[col] = string(*v)
+		}
+	}
+	if in.LastFollowAt != nil {
+		fields["last_follow_at"] = *in.LastFollowAt
+	}
+	if len(fields) == 1 {
+		return nil, invalid
+	}
+	return fields, nil
+}
+
+func uniqueError(err error) bool {
+	var pg *pgconn.PgError
+	return errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &pg) && pg.Code == "23505")
+}
+
+// Read the owner only after the unique indexes have decided the conflict.
+func (h handler) conflict(c *gin.Context, id string, fields map[string]any) {
+	var row struct{ OwnerName string }
+	err := h.db(c).Table("crm_customers").Select("owner_name").Where("id <> ? AND (normalized_name = ? OR credit_code = ?)", id, fields["normalized_name"], fields["credit_code"]).Take(&row).Error
+	msg := "客户名称或信用代码已存在"
+	if err == nil && row.OwnerName != "" {
+		msg += "，当前负责人为" + row.OwnerName + "，请申请划转"
+	}
+	response.Fail(c, 409, 40901, msg)
+}
+
+func (h handler) save(c *gin.Context) {
+	var in customerInput
+	create := c.Request.Method == http.MethodPost
+	if c.ShouldBindJSON(&in) != nil || (create && in.Name == "") {
+		response.BadRequest(c, "请检查客户名称和金额")
+		return
+	}
+	fields, err := in.changes()
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	u := shared.CurrentUser(c)
+	id := c.Param("id")
+	action := "update"
+	if create {
+		action = "create"
+		id = uuid.NewString()
+		fields["id"], fields["code"] = id, "KH-"+strings.ToUpper(id)
+		fields["owner_id"], fields["owner_name"] = u.ID, u.Name
+		fields["dept_id"], fields["dept_name"] = u.DeptID, u.Department
+		result := h.db(c).Table("crm_customers").Clauses(clause.OnConflict{DoNothing: true}).Create(fields)
+		err = result.Error
+		if err == nil && result.RowsAffected == 0 {
+			err = gorm.ErrDuplicatedKey
+		}
+	} else {
+		err = h.db(c).Transaction(func(tx *gorm.DB) error {
+			row, err := h.locked(c, tx, id)
+			if err != nil {
+				return err
+			}
+			if !h.canEdit(c, row) {
+				return denied
+			}
+			return tx.Table("crm_customers").Where("id=?", id).Updates(fields).Error
+		})
+	}
+	if uniqueError(err) {
+		h.conflict(c, id, fields)
+		return
+	}
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	h.audit(c, action, id, nil)
+	response.OK(c, gin.H{"id": id})
+}
+
+type contact struct {
+	ID           string  `json:"id"`
+	CustomerID   string  `json:"customerId"`
+	ParentID     *string `json:"parentId"`
+	Name         string  `json:"name"`
+	Title        string  `json:"title"`
+	Phone        string  `json:"phone"`
+	DecisionRole string  `json:"decisionRole"`
+	Stance       string  `json:"stance"`
+	IsPrimary    bool    `json:"isPrimary"`
+}
+
+var hasChildren = errors.New("请先调整下级联系人")
+
+func (h handler) contact(c *gin.Context) {
+	var node contact
+	remove := c.Request.Method == http.MethodDelete
+	if remove {
+		node.ID = c.Param("cid")
+	} else if c.ShouldBindJSON(&node) != nil || strings.TrimSpace(node.Name) == "" {
+		response.BadRequest(c, "请填写联系人姓名")
+		return
+	}
+	node.CustomerID = c.Param("id")
+	if node.ParentID != nil && *node.ParentID == "" {
+		node.ParentID = nil
+	}
+	err := h.db(c).Transaction(func(tx *gorm.DB) error {
+		row, err := h.locked(c, tx, node.CustomerID)
+		if err != nil {
+			return err
+		}
+		if !h.canEdit(c, row) {
+			return denied
+		}
+		// The customer lock serializes changes to this tree, including reparenting.
+		var nodes []contact
+		if err := tx.Table("crm_customer_contacts").Where("customer_id=?", row.ID).Find(&nodes).Error; err != nil {
+			return err
+		}
+		parents := make(map[string]*string, len(nodes))
+		for _, old := range nodes {
+			parents[old.ID] = old.ParentID
+			if remove && old.ParentID != nil && *old.ParentID == node.ID {
+				return hasChildren
+			}
+			if old.ID == node.ID && strings.Contains(node.Phone, "*") {
+				node.Phone = old.Phone
+			}
+		}
+		_, exists := parents[node.ID]
+		if !exists && node.ID != "" && (remove || !strings.HasPrefix(node.ID, "ct-")) {
+			return gorm.ErrRecordNotFound
+		}
+		q := tx.Table("crm_customer_contacts").Where("customer_id=? AND id=?", row.ID, node.ID)
+		if remove {
+			return q.Delete(&contact{}).Error
+		}
+		for p := node.ParentID; p != nil; {
+			next, ok := parents[*p]
+			if !ok || *p == node.ID {
+				return invalid
+			}
+			p = next
+		}
+		if node.IsPrimary {
+			if err := tx.Table("crm_customer_contacts").Where("customer_id=? AND is_primary", row.ID).Update("is_primary", false).Error; err != nil {
+				return err
+			}
+		}
+		if !exists {
+			if node.ID == "" {
+				node.ID = uuid.NewString()
+			}
+			return tx.Table("crm_customer_contacts").Create(&node).Error
+		}
+		return q.Select("*").Omit("id", "customer_id").Updates(&node).Error
+	})
+	if uniqueError(err) {
+		response.Fail(c, 409, 40901, "联系人编号已存在")
+		return
+	}
+	if errors.Is(err, hasChildren) {
+		response.Fail(c, 409, 40901, err.Error())
+		return
+	}
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	h.audit(c, "contact", node.CustomerID, gin.H{"contactId": node.ID, "deleted": remove})
+	if remove {
+		response.OK(c, gin.H{"id": node.ID})
+		return
+	}
+	node.Phone = maskPhone(node.Phone, h.allowed(c, "field", "unmaskPhone"))
+	response.OK(c, node)
+}
+
+type employee struct {
+	ID, Name, DeptID, DeptName string
+}
+
+// The archive form may send a display name. Never guess between namesakes.
+func activeEmployee(tx *gorm.DB, id, name string) (employee, error) {
+	var rows []employee
+	q := tx.Table("sys_users").Select("id,name,dept_id,dept_name").Clauses(clause.Locking{Strength: "SHARE"}).Where("status='active'")
+	if id != "" {
+		q = q.Where("id=?", id)
+	} else if strings.TrimSpace(name) != "" {
+		q = q.Where("name=?", strings.TrimSpace(name))
+	} else {
+		return employee{}, invalid
+	}
+	if err := q.Limit(2).Find(&rows).Error; err != nil {
+		return employee{}, err
+	}
+	if len(rows) != 1 {
+		return employee{}, invalid
+	}
+	return rows[0], nil
+}
+
+func (h handler) team(c *gin.Context) {
+	if !h.enabled(c, "sales.ironTriangle") {
+		response.Forbidden(c, "未开通铁三角")
+		return
+	}
+	var in struct {
+		PreSalesOwner   string `json:"preSalesOwner"`
+		AfterSalesOwner string `json:"afterSalesOwner"`
+		PreSalesOwnerID string `json:"preSalesOwnerId"`
+		DeliveryOwnerID string `json:"deliveryOwnerId"`
+	}
+	if c.ShouldBindJSON(&in) != nil {
+		response.BadRequest(c, "请选择不同的售前和交付负责人")
+		return
+	}
+	id := c.Param("id")
+	err := h.db(c).Transaction(func(tx *gorm.DB) error {
+		row, err := h.locked(c, tx, id)
+		if err != nil {
+			return err
+		}
+		if !h.canEdit(c, row) {
+			return denied
+		}
+		pre, err := activeEmployee(tx, in.PreSalesOwnerID, in.PreSalesOwner)
+		if err != nil {
+			return err
+		}
+		delivery, err := activeEmployee(tx, in.DeliveryOwnerID, in.AfterSalesOwner)
+		if err != nil {
+			return err
+		}
+		if pre.ID == delivery.ID || pre.ID == row.OwnerID || delivery.ID == row.OwnerID || row.OwnerID == "" {
+			return invalid
+		}
+		in.PreSalesOwnerID, in.DeliveryOwnerID = pre.ID, delivery.ID
+		return tx.Table("crm_customers").Where("id=?", id).Updates(map[string]any{
+			"is_iron_triangle": true, "pre_sales_owner_id": in.PreSalesOwnerID, "delivery_owner_id": in.DeliveryOwnerID, "updated_at": time.Now(),
+		}).Error
+	})
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	h.audit(c, "iron-triangle", id, gin.H{"preSalesOwnerId": in.PreSalesOwnerID, "deliveryOwnerId": in.DeliveryOwnerID})
+	response.OK(c, gin.H{"id": id})
+}

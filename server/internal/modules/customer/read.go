@@ -1,0 +1,294 @@
+package customer
+
+import (
+	"encoding/json"
+	"errors"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+var tiers = []string{"明星客户", "金牛客户", "潜力客户", "常规客户"}
+
+// Deliberately separate from the private model, including the SELECT projection.
+type directoryEntry struct {
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Industry           string `json:"industry"`
+	Tier               string `json:"tier"`
+	OwnerID            string `json:"ownerId"`
+	OwnerName          string `json:"ownerName"`
+	DeptName           string `json:"deptName"`
+	FollowStatus       string `json:"followStatus"`
+	CanRequestTransfer bool   `json:"canRequestTransfer"`
+}
+
+type customer struct {
+	ID              string      `json:"id"`
+	Code            string      `json:"code"`
+	Name            string      `json:"name"`
+	CreditCode      *string     `json:"creditCode"`
+	Industry        string      `json:"industry"`
+	Tier            string      `json:"tier"`
+	OwnerID         string      `json:"ownerId"`
+	OwnerName       string      `json:"ownerName"`
+	DeptID          string      `json:"deptId"`
+	DeptName        string      `json:"deptName"`
+	PreSalesOwnerID string      `json:"preSalesOwnerId"`
+	DeliveryOwnerID string      `json:"deliveryOwnerId"`
+	IsIronTriangle  bool        `json:"isIronTriangle"`
+	AnnualTarget    json.Number `json:"annualTarget,omitempty"`
+	OutputY1        json.Number `json:"outputY1,omitempty"`
+	OutputY2        json.Number `json:"outputY2,omitempty"`
+	OutputY3        json.Number `json:"outputY3,omitempty"`
+	FollowStatus    string      `json:"followStatus"`
+	LastFollowAt    *time.Time  `json:"lastFollowAt"`
+	CreatedAt       time.Time   `json:"createdAt"`
+	UpdatedAt       time.Time   `json:"updatedAt"`
+}
+
+func (row *customer) hideAmounts() {
+	row.AnnualTarget, row.OutputY1, row.OutputY2, row.OutputY3 = "", "", "", ""
+}
+
+func search(q *gorm.DB, c *gin.Context) *gorm.DB {
+	for key, col := range map[string]string{"dept": "dept_name", "owner": "owner_name"} {
+		if v := strings.TrimSpace(c.Query(key)); v != "" {
+			q = q.Where(col+" = ?", v)
+		}
+	}
+	if k := strings.TrimSpace(c.Query("keyword")); k != "" {
+		q = q.Where("strpos(normalized_name, ?) > 0 OR strpos(lower(code),lower(?)) > 0", normalize(k), k)
+	}
+	return q
+}
+
+func (h handler) directory(c *gin.Context) {
+	u := shared.CurrentUser(c)
+	rows := []directoryEntry{}
+	q := search(h.db(c).Table("crm_customers"), c)
+	if code := strings.ToUpper(normalize(c.Query("creditCode"))); code != "" {
+		q = q.Where("credit_code=?", code)
+	}
+	switch c.Query("scope") {
+	case "mine":
+		q = q.Where("owner_id=?", u.ID)
+	case "others":
+		q = q.Where("owner_id<>?", u.ID)
+	case "pendingHandover":
+		q = q.Where("owner_id='' OR NOT EXISTS (SELECT 1 FROM sys_users WHERE id=crm_customers.owner_id AND status='active')")
+	}
+	q = q.Select(`id,name,industry,tier,owner_id,owner_name,dept_name,follow_status,
+  owner_id <> ? AND NOT EXISTS (SELECT 1 FROM crm_customer_claim_requests r
+   WHERE r.customer_id=crm_customers.id AND r.applicant_id=? AND r.status='pending') AS can_request_transfer`, u.ID, u.ID)
+	if err := q.Order("code").Find(&rows).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, rows)
+}
+
+type progress struct {
+	Tier           string  `json:"tier,omitempty"`
+	Count          int     `json:"count"`
+	Achieved       int     `json:"achieved"`
+	ProgressPct    float64 `json:"progressPct"`
+	target, output float64
+}
+
+func percent(n, d float64) float64 {
+	if d <= 0 {
+		return 0
+	}
+	return math.Round(10000*n/d) / 100
+}
+
+func (p *progress) add(row customer) {
+	p.Count++
+	target, _ := row.AnnualTarget.Float64()
+	output, _ := row.OutputY1.Float64()
+	p.target += target
+	p.output += output
+	if target > 0 && output >= target {
+		p.Achieved++
+	}
+	p.ProgressPct = percent(p.output, p.target)
+}
+
+type summary struct {
+	TierAchievement []progress `json:"tierAchievement"`
+	TargetProgress  progress   `json:"targetProgress"`
+	KACoverage      struct {
+		Count       int     `json:"count"`
+		Total       int     `json:"total"`
+		CoveragePct float64 `json:"coveragePct"`
+	} `json:"kaCoverage"`
+}
+
+func aggregate(rows []customer) summary {
+	var s summary
+	for _, tier := range tiers {
+		s.TierAchievement = append(s.TierAchievement, progress{Tier: tier})
+	}
+	for _, row := range rows {
+		if i := slices.Index(tiers, row.Tier); i >= 0 {
+			s.TierAchievement[i].add(row)
+		}
+		s.TargetProgress.add(row)
+		if row.IsIronTriangle {
+			s.KACoverage.Count++
+		}
+	}
+	s.KACoverage.Total = len(rows)
+	s.KACoverage.CoveragePct = percent(float64(s.KACoverage.Count), float64(len(rows)))
+	return s
+}
+
+func (h handler) list(c *gin.Context) {
+	q := search(h.scoped(h.db(c), shared.CurrentUser(c)), c)
+	for key, col := range map[string]string{"deptId": "dept_id", "ownerId": "owner_id", "tier": "tier"} {
+		if v := strings.TrimSpace(c.Query(key)); v != "" {
+			if key == "tier" && !slices.Contains(tiers, v) {
+				response.BadRequest(c, "客户分层无效")
+				return
+			}
+			q = q.Where(col+" = ?", v)
+		}
+	}
+	// Period selects last activity in Shanghai time. Output figures remain annual.
+	switch p := c.Query("period"); p {
+	case "", "all":
+	case "year", "quarter", "month":
+		q = q.Where("last_follow_at >= date_trunc(?::text, now(), 'Asia/Shanghai') AND last_follow_at <= now()", p)
+	default:
+		response.BadRequest(c, "周期请选择年、季或月")
+		return
+	}
+	rows := []customer{}
+	if err := q.Order("code").Find(&rows).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	data := gin.H{"items": rows, "total": len(rows), "period": c.DefaultQuery("period", "all")}
+	if h.enabled(c, "basics.customerOp") {
+		data["summary"] = aggregate(rows)
+	}
+	if !h.allowed(c, "field", "unmaskAmount") {
+		for i := range rows {
+			rows[i].hideAmounts()
+		}
+	}
+	response.OK(c, data)
+}
+
+func maskPhone(phone string, visible bool) string {
+	if visible || phone == "" {
+		return phone
+	}
+	digits := []rune(phone)
+	if len(digits) != 11 {
+		return "****"
+	}
+	return string(digits[:3]) + "****" + string(digits[7:])
+}
+
+type transferEvent struct {
+	FromOwnerID string    `json:"fromOwnerId"`
+	ToOwnerID   string    `json:"toOwnerId"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+func (h handler) profile(c *gin.Context) {
+	var row customer
+	contacts := []contact{}
+	history := []transferEvent{}
+	// Hold a shared lock so a handover cannot change access between reads.
+	err := h.db(c).Transaction(func(tx *gorm.DB) error {
+		err := h.scoped(tx, shared.CurrentUser(c)).Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", c.Param("id")).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return denied
+		}
+		if err != nil {
+			return err
+		}
+		if err := tx.Table("crm_customer_contacts").Where("customer_id = ?", row.ID).Order("parent_id NULLS FIRST, id").Find(&contacts).Error; err != nil {
+			return err
+		}
+		return tx.Table("crm_customer_transfer_logs").Select("from_owner_id,to_owner_id,created_at").Where("customer_id=?", row.ID).Order("created_at DESC, id DESC").Find(&history).Error
+	})
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	visible := h.allowed(c, "field", "unmaskPhone")
+	for i := range contacts {
+		contacts[i].Phone = maskPhone(contacts[i].Phone, visible)
+	}
+	if !h.allowed(c, "field", "unmaskAmount") {
+		row.hideAmounts()
+	}
+	response.OK(c, gin.H{"customer": row, "contacts": contacts, "transfers": history})
+}
+
+type businessInfo struct {
+	Name                string `json:"name"`
+	CreditCode          string `json:"creditCode,omitempty"`
+	Industry            string `json:"industry,omitempty"`
+	ShortName           string `json:"shortName,omitempty"`
+	LegalRepresentative string `json:"legalRepresentative,omitempty"`
+	RegisteredCapital   string `json:"registeredCapital,omitempty"`
+	EstablishedDate     string `json:"establishedDate,omitempty"`
+	RegStatus           string `json:"regStatus,omitempty"`
+	LegalPerson         string `json:"legalPerson,omitempty"`
+	Address             string `json:"address,omitempty"`
+}
+
+func (h handler) lookup(c *gin.Context) {
+	keyword := strings.TrimSpace(c.Query("keyword"))
+	if keyword == "" {
+		response.BadRequest(c, "请输入企业名称")
+		return
+	}
+	ctx := c.Request.Context()
+	key := "zhonganoa:qixin:" + keyword
+	if h.Cfg != nil && h.Cfg.RedisKeyPrefix == "zhonganoa:" {
+		key = h.RedisKey("qixin:" + keyword)
+	}
+	var info businessInfo
+	if h.Redis != nil {
+		if b, err := h.Redis.Get(ctx, key).Bytes(); err == nil && json.Unmarshal(b, &info) == nil && info.Name != "" {
+			response.OK(c, info)
+			return
+		}
+	}
+	var cache struct {
+		Payload   string
+		ExpiresAt time.Time
+	}
+	err := h.db(c).Table("crm_qixin_cache").Where("keyword=? AND expires_at>now()", keyword).Take(&cache).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.NotFound(c, "暂无该企业的工商信息")
+		return
+	}
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	info = businessInfo{}
+	if err := json.Unmarshal([]byte(cache.Payload), &info); err != nil || info.Name == "" {
+		response.ServerError(c, "工商信息暂不可用")
+		return
+	}
+	if ttl := time.Until(cache.ExpiresAt); h.Redis != nil && ttl > 0 {
+		h.Redis.Set(ctx, key, cache.Payload, min(ttl, 24*time.Hour))
+	}
+	response.OK(c, info)
+}

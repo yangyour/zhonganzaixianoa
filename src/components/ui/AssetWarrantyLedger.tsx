@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Building2,
@@ -12,6 +12,11 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { CategoryBar } from '@/components/ui/DataVizKit';
 import { CodeChip, TableFooter } from '@/components/ui/TableKit';
+import {
+  computeWarrantyTrack,
+  parseDateMs,
+  type AssetWarrantyStatus,
+} from '@/services/api/assetChannel.api';
 import { getTodayStr } from '@/utils/date';
 
 export interface AssetLedgerItem {
@@ -45,7 +50,10 @@ export interface AssetCompanyGroup {
   itemCount: number;
   totalQty: number;
   earliestEnd: string;
+  earliestRemainDays?: number | null;
   worstStatus: string;
+  expiringCount?: number;
+  expiredCount?: number;
 }
 
 interface AssetWarrantyLedgerProps {
@@ -54,47 +62,11 @@ interface AssetWarrantyLedgerProps {
   allAssets: AssetLedgerItem[];
   activeBrand?: string;
   onSelectBrand?: (brand: string) => void;
-}
-
-function parseDateMs(dateStr?: string): number | null {
-  if (!dateStr) return null;
-  const parts = dateStr.split('-').map(Number);
-  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
-  return new Date(parts[0], parts[1] - 1, parts[2]).getTime();
-}
-
-function computeWarrantyTrack(serviceStart: string | undefined, serviceEnd: string, status: string, todayMs: number) {
-  const endMs = parseDateMs(serviceEnd);
-  const startMs = parseDateMs(serviceStart) ?? (endMs ? endMs - 365 * 3 * 86400000 : null);
-
-  if (!endMs || !startMs) {
-    return { pct: 50, remainLabel: serviceEnd, tone: 'emerald' as const };
-  }
-
-  const remainDays = Math.ceil((endMs - todayMs) / 86400000);
-  const totalSpan = Math.max(86400000, endMs - startMs);
-  const elapsed = Math.max(0, Math.min(totalSpan, todayMs - startMs));
-  const pct = Math.max(4, Math.min(100, Math.round((elapsed / totalSpan) * 100)));
-
-  if (status === '已过保' || remainDays <= 0) {
-    return {
-      pct: 100,
-      remainLabel: remainDays < 0 ? `已过保 ${Math.abs(remainDays)}天` : '已到期',
-      tone: 'rose' as const,
-    };
-  }
-  if (status === '即将过保' || remainDays <= 90) {
-    return {
-      pct,
-      remainLabel: `剩 ${remainDays}天`,
-      tone: 'amber' as const,
-    };
-  }
-  return {
-    pct,
-    remainLabel: remainDays >= 365 ? `剩 ${(remainDays / 365).toFixed(1)}年` : `剩 ${remainDays}天`,
-    tone: 'emerald' as const,
-  };
+  activeStatus?: '全部' | AssetWarrantyStatus;
+  onSelectStatus?: (status: '全部' | AssetWarrantyStatus) => void;
+  highlightedAssetId?: string | null;
+  focusCustomerName?: string | null;
+  onClearFilters?: () => void;
 }
 
 const TRACK_STYLE = {
@@ -112,26 +84,70 @@ const TRACK_STYLE = {
   },
 };
 
+const STATUS_DISPLAY_LABEL: Record<AssetWarrantyStatus, string> = {
+  在使用: '在保',
+  即将过保: '90天临期',
+  已过保: '已过保',
+};
+
 export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
   groups,
   totalCount,
   allAssets,
   activeBrand = '全部',
   onSelectBrand,
+  activeStatus = '全部',
+  onSelectStatus,
+  highlightedAssetId = null,
+  focusCustomerName = null,
+  onClearFilters,
 }) => {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const todayMs = useMemo(() => parseDateMs(getTodayStr()) ?? Date.now(), []);
 
-  const healthSegments = useMemo(() => {
-    const active = allAssets.filter((a) => a.status === '在使用').length;
-    const soon = allAssets.filter((a) => a.status === '即将过保').length;
-    const expired = allAssets.filter((a) => a.status === '已过保').length;
-    return [
-      { label: '在保运行', value: active, color: '#0F8A5F' },
-      { label: '即将过保', value: soon, color: '#D97706' },
-      { label: '已过保', value: expired, color: '#DC2626' },
-    ];
-  }, [allAssets]);
+  // SN 反查定位时自动展开对应客户公司分组并平滑滚动至设备行
+  useEffect(() => {
+    if (focusCustomerName) {
+      setCollapsed((prev) => (prev[focusCustomerName] ? { ...prev, [focusCustomerName]: false } : prev));
+    }
+  }, [focusCustomerName]);
+
+  useEffect(() => {
+    if (!highlightedAssetId) return;
+    const timer = window.setTimeout(() => {
+      const node = rowRefs.current[highlightedAssetId];
+      node?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [highlightedAssetId, groups]);
+
+  const healthCounts = useMemo(() => {
+    let active = 0;
+    let soon = 0;
+    let expired = 0;
+    allAssets.forEach((a) => {
+      const track = computeWarrantyTrack(
+        a.serviceStart,
+        a.serviceEnd,
+        a.status as AssetWarrantyStatus,
+        todayMs
+      );
+      if (track.status === '已过保') expired += 1;
+      else if (track.status === '即将过保') soon += 1;
+      else active += 1;
+    });
+    return { active, soon, expired };
+  }, [allAssets, todayMs]);
+
+  const healthSegments = useMemo(
+    () => [
+      { label: '在保运行', value: healthCounts.active, color: '#0F8A5F' },
+      { label: '90天临期', value: healthCounts.soon, color: '#D97706' },
+      { label: '已过保', value: healthCounts.expired, color: '#DC2626' },
+    ],
+    [healthCounts]
+  );
 
   const allCollapsed = useMemo(
     () => groups.length > 0 && groups.every((g) => Boolean(collapsed[g.key])),
@@ -150,38 +166,83 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
     }
   };
 
+  const totalDevicesInView = useMemo(
+    () => groups.reduce((sum, g) => sum + g.totalQty, 0),
+    [groups]
+  );
+
   return (
     <div className="mx-4 mb-6 space-y-3.5 lg:mx-6">
-      {/* 顶部维保健康分布条 */}
+      {/* 维保健康分布条 */}
       {allAssets.length > 0 && (
         <div className="rounded-xl border border-[#E2E8F0] bg-white px-5 py-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-          <div className="mb-2 flex items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-slate-800">维保周期健康分布</span>
-            <span className="tabular-nums text-slate-400">共 {allAssets.length} 项在档设备</span>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-800">维保健康分布</span>
+            <div className="flex items-center gap-2 text-[11px] tabular-nums">
+              {onSelectStatus && (
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      { key: '在使用', label: '在保', count: healthCounts.active, cls: 'text-[#0F8A5F]' },
+                      { key: '即将过保', label: '90天临期', count: healthCounts.soon, cls: 'text-[#B45309]' },
+                      { key: '已过保', label: '已过保', count: healthCounts.expired, cls: 'text-[#DC2626]' },
+                    ] as const
+                  ).map((item) => {
+                    const selected = activeStatus === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => onSelectStatus(selected ? '全部' : item.key)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
+                          selected
+                            ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#93B4FD]'
+                            : 'text-slate-500 hover:bg-[#F3F6FA] hover:text-slate-800'
+                        }`}
+                      >
+                        <span className={selected ? 'text-[#1D46B8]' : item.cls}>{item.label}</span>
+                        <span className="font-semibold">{item.count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <span className="text-slate-400">共 {allAssets.length} 项</span>
+            </div>
           </div>
           <CategoryBar segments={healthSegments} height={8} unit=" 项" />
         </div>
       )}
 
-      {/* 按「公司 → 合同清单」归并展示，品牌后置并支持点选筛选 */}
+      {/* 一级折叠维度：客户公司 → 展开合同清单与原厂设备维保明细 */}
       <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        {/* 卡片顶栏 */}
-        <div className="flex items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-2.5">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/70">
               <HardDrive className="h-3.5 w-3.5" />
             </span>
-            <h2 className="text-[13px] font-semibold text-slate-900">客户合同设备清单</h2>
+            <h2 className="text-[13px] font-semibold text-slate-900">客户资产维保清单</h2>
             <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/70">
-              {groups.length} 家客户
+              {groups.length} 家客户 · {totalDevicesInView} 台
             </span>
             {activeBrand !== '全部' && onSelectBrand && (
               <button
                 type="button"
                 onClick={() => onSelectBrand('全部')}
-                className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200 transition hover:bg-amber-100"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#93B4FD] transition hover:bg-[#EEF3FF]"
               >
-                <span>品牌：{activeBrand}</span>
+                <VendorLogo brand={activeBrand} size="xs" />
+                <span>{activeBrand}</span>
+                <span className="text-slate-400">×</span>
+              </button>
+            )}
+            {activeStatus !== '全部' && onSelectStatus && (
+              <button
+                type="button"
+                onClick={() => onSelectStatus('全部')}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-inset ring-amber-200 transition hover:bg-amber-100"
+              >
+                <span>{STATUS_DISPLAY_LABEL[activeStatus]}</span>
                 <span className="text-amber-600">×</span>
               </button>
             )}
@@ -191,7 +252,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
             <button
               type="button"
               onClick={toggleAll}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2 text-[11px] font-medium text-slate-600 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-900"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2.5 text-[11px] font-medium text-slate-600 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-900"
             >
               {allCollapsed ? (
                 <>
@@ -208,26 +269,36 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
           )}
         </div>
 
-        {/* 列头（产品与规格在前，品牌后置，SN/数量/维保/状态依次排列） */}
         <div className="overflow-x-auto">
-          <div className="min-w-[820px]">
-            <div className="grid grid-cols-[minmax(190px,1.35fr)_96px_minmax(155px,1.05fr)_52px_minmax(195px,1.25fr)_80px] border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-[11px] font-semibold text-slate-500">
-              <div>产品与规格型号</div>
-              <div>品牌</div>
-              <div>SN 码 / 网关</div>
+          <div className="min-w-[860px]">
+            <div className="grid grid-cols-[minmax(195px,1.35fr)_110px_minmax(175px,1.1fr)_56px_minmax(215px,1.3fr)_88px] border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-[11px] font-semibold text-slate-500">
+              <div className="pl-5">产品型号与规格</div>
+              <div>原厂品牌</div>
+              <div>SN 码 / 网关 ID</div>
               <div className="text-right">数量</div>
-              <div className="pl-4">维保生命周期</div>
+              <div className="pl-4">维保周期与剩余天数</div>
               <div className="text-right">状态</div>
             </div>
 
             {groups.length === 0 ? (
-              <div className="py-14 text-center text-xs text-slate-400">未匹配到设备资产记录</div>
+              <div className="flex flex-col items-center justify-center gap-2 py-14 text-center text-xs text-slate-400">
+                <span>未匹配到客户资产记录</span>
+                {onClearFilters && (
+                  <button
+                    type="button"
+                    onClick={onClearFilters}
+                    className="oa-btn-subtle h-7 px-3 text-[11px]"
+                  >
+                    重置筛选条件
+                  </button>
+                )}
+              </div>
             ) : (
               groups.map((group) => {
                 const isCollapsed = Boolean(collapsed[group.key]);
                 return (
                   <div key={group.key} className="border-b border-[#E2E8F0] last:border-b-0">
-                    {/* 公司一级分组头：公司名居前，合同数/设备数紧随，所购多品牌放于公司之后 */}
+                    {/* 一级折叠行：客户公司 */}
                     <div
                       role="button"
                       tabIndex={0}
@@ -240,7 +311,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                           setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
                         }
                       }}
-                      className="flex w-full cursor-pointer items-center justify-between gap-3 border-b border-[#EDF2F7] bg-[#F3F6FA]/85 px-5 py-2.5 text-left transition-colors hover:bg-[#EDF2F8]"
+                      className="flex w-full cursor-pointer items-center justify-between gap-3 border-b border-[#EDF2F7] bg-[#F3F6FA]/85 px-5 py-2.5 text-left transition-colors hover:bg-[#EAF0F8]"
                     >
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <ChevronRight
@@ -269,11 +340,10 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                                 key={b}
                                 type="button"
                                 onClick={() => onSelectBrand?.(selected ? '全部' : b)}
-                                title={selected ? '点击显示全部品牌' : `仅查看 ${b} 品牌`}
                                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium transition ${
                                   selected
                                     ? 'bg-[#2356D8] text-white shadow-sm'
-                                    : 'bg-white text-slate-600 ring-1 ring-inset ring-[#DCE3EE] hover:border-[#2356D8] hover:text-[#1D46B8]'
+                                    : 'bg-white text-slate-700 ring-1 ring-inset ring-[#DCE3EE] hover:border-[#2356D8] hover:text-[#1D46B8]'
                                 }`}
                               >
                                 <VendorLogo brand={b} size="xs" />
@@ -285,14 +355,14 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2.5 text-[11px]">
-                        <span className="hidden tabular-nums text-slate-400 sm:inline">
-                          最早到期 {group.earliestEnd}
+                        <span className="hidden tabular-nums text-slate-500 sm:inline">
+                          最早到期 <strong className="font-semibold text-slate-700">{group.earliestEnd}</strong>
                         </span>
                         <StatusBadge value={group.worstStatus} />
                       </div>
                     </div>
 
-                    {/* 展开内容：按该公司名下「合同清单」逐份呈现全部品牌设备 */}
+                    {/* 展开内容：该客户名下全部合同与原厂设备维保清单 */}
                     <AnimatePresence initial={false}>
                       {!isCollapsed && (
                         <motion.div
@@ -306,9 +376,12 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                           transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                         >
                           {group.contracts.map((contract) => (
-                            <div key={`${group.key}-${contract.contractCode}`} className="border-b border-[#EDF2F7] last:border-b-0">
-                              {/* 合同维度子标题行 */}
-                              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAFBFD] px-5 py-1.5 pl-11 text-[11px] border-b border-[#F1F5F9]">
+                            <div
+                              key={`${group.key}-${contract.contractCode}`}
+                              className="border-b border-[#EDF2F7] last:border-b-0"
+                            >
+                              {/* 合同维度子行 */}
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] bg-[#FAFBFD] px-5 py-1.5 pl-11 text-[11px]">
                                 <div className="flex min-w-0 items-center gap-2">
                                   <FileText className="h-3 w-3 shrink-0 text-[#2356D8]" />
                                   <CodeChip value={contract.contractCode} copyable />
@@ -319,11 +392,11 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                                   )}
                                 </div>
                                 <span className="shrink-0 tabular-nums text-slate-400">
-                                  清单 {contract.items.length} 项 · {contract.totalQty} 台
+                                  {contract.items.length} 项 · {contract.totalQty} 台
                                 </span>
                               </div>
 
-                              {/* 合同下的设备明细行 */}
+                              {/* 原厂设备维保清单明细行 */}
                               {contract.items.map((row) => {
                                 const hasDistinctGateway = Boolean(
                                   row.gatewayId && row.gatewayId !== row.snCode
@@ -331,17 +404,25 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                                 const track = computeWarrantyTrack(
                                   row.serviceStart,
                                   row.serviceEnd,
-                                  row.status,
+                                  row.status as AssetWarrantyStatus,
                                   todayMs
                                 );
                                 const style = TRACK_STYLE[track.tone];
+                                const isHighlighted = highlightedAssetId === row.id;
 
                                 return (
                                   <div
                                     key={row.id}
-                                    className="grid grid-cols-[minmax(190px,1.35fr)_96px_minmax(155px,1.05fr)_52px_minmax(195px,1.25fr)_80px] items-center border-b border-[#F1F5F9] bg-white px-4 py-2.5 text-xs transition-colors last:border-b-0 hover:bg-[#F5F8FF] hover:shadow-[inset_3px_0_0_#2356D8]"
+                                    ref={(el) => {
+                                      rowRefs.current[row.id] = el;
+                                    }}
+                                    className={`grid grid-cols-[minmax(195px,1.35fr)_110px_minmax(175px,1.1fr)_56px_minmax(215px,1.3fr)_88px] items-center border-b border-[#F1F5F9] px-4 py-2.5 text-xs transition-colors last:border-b-0 ${
+                                      isHighlighted
+                                        ? 'bg-[#EEF3FF] shadow-[inset_3px_0_0_#2356D8]'
+                                        : 'bg-white hover:bg-[#F5F8FF] hover:shadow-[inset_3px_0_0_#2356D8]'
+                                    }`}
                                   >
-                                    <div className="min-w-0 pr-3 pl-5">
+                                    <div className="min-w-0 pl-5 pr-3">
                                       <div className="truncate font-semibold text-slate-900">
                                         {row.productName}
                                       </div>
@@ -355,10 +436,11 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                                     </div>
 
                                     <div className="min-w-0 pr-2">
-                                      <CodeChip value={row.snCode} />
-                                      {hasDistinctGateway && (
-                                        <div className="mt-1 truncate font-mono text-[10.5px] text-slate-400">
-                                          网关 {row.gatewayId}
+                                      <CodeChip value={row.snCode} copyable />
+                                      {hasDistinctGateway && row.gatewayId && (
+                                        <div className="mt-1 flex items-center gap-1 font-mono text-[10.5px] text-slate-400">
+                                          <span>网关</span>
+                                          <span className="truncate text-slate-600">{row.gatewayId}</span>
                                         </div>
                                       )}
                                     </div>
@@ -367,17 +449,17 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                                       {row.qty}
                                     </div>
 
-                                    {/* 可视化维保生命周期进度轨 */}
+                                    {/* 维保起止日期 + 精确剩余天数 + 进度轨 */}
                                     <div className="pl-4 pr-2">
                                       <div className="flex items-center justify-between gap-2 text-[10.5px] tabular-nums">
                                         <span className="text-slate-500">
-                                          {row.serviceStart ? `${row.serviceStart} ~ ` : '止 '}
+                                          {row.serviceStart ? `${row.serviceStart} ~ ` : ''}
                                           <strong className="font-semibold text-slate-700">
                                             {row.serviceEnd}
                                           </strong>
                                         </span>
                                         <span
-                                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ring-1 ring-inset ${style.pill}`}
+                                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums ring-1 ring-inset ${style.pill}`}
                                         >
                                           {track.remainLabel}
                                         </span>
@@ -391,7 +473,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                                     </div>
 
                                     <div className="text-right">
-                                      <StatusBadge value={row.status} />
+                                      <StatusBadge value={track.status} />
                                     </div>
                                   </div>
                                 );
@@ -407,7 +489,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
             )}
           </div>
         </div>
-        <TableFooter total={totalCount} />
+        <TableFooter total={allAssets.length} filteredTotal={totalCount} />
       </section>
     </div>
   );

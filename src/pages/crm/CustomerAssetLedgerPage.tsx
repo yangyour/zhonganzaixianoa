@@ -1,30 +1,48 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Select } from 'antd';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   Clock,
+  Crosshair,
   Download,
   HardDrive,
   MoreHorizontal,
   Plus,
   QrCode,
+  Search,
   ShieldCheck,
   Upload,
   UserCog,
+  X,
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
-import { VendorLogo } from '@/components/common/VendorLogo';
+import { VENDOR_REGISTRY, VendorLogo } from '@/components/common/VendorLogo';
+import { StatusBadge } from '@/components/common/StatusBadge';
 import { Modal } from '@/components/common/Modal';
 import { AssetWarrantyLedger } from '@/components/ui/AssetWarrantyLedger';
 import {
-  FilterPillGroup,
   FilterToolbar,
   MetricBand,
   MetricTile,
   PageShell,
-  SearchPillInput,
+  SegmentedTabs,
 } from '@/components/ui/StripeKit';
+import { CodeChip } from '@/components/ui/TableKit';
+import {
+  assetChannelApi,
+  canonicalBrandName,
+  computeWarrantyTrack,
+  groupCustomerAssets,
+  type AssetWarrantyStatus,
+  type CustomerAssetCompanyGroup,
+  type SnLookupResult,
+} from '@/services/api/assetChannel.api';
+import { getTodayStr } from '@/utils/date';
 import { exportSafeCsv } from '@/utils/exportCsv';
+
+const COMMON_BRANDS = Object.keys(VENDOR_REGISTRY).slice(0, 12);
 
 export const CustomerAssetLedgerPage: React.FC = () => {
   const {
@@ -35,15 +53,59 @@ export const CustomerAssetLedgerPage: React.FC = () => {
     hasPermission,
     pushToast,
   } = useOAStore();
+
   const [keyword, setKeyword] = useState('');
   const [brandFilter, setBrandFilter] = useState('全部');
+  const [statusFilter, setStatusFilter] = useState<'全部' | AssetWarrantyStatus>('全部');
+
+  // SN 快速反查状态
+  const [snLookupResult, setSnLookupResult] = useState<SnLookupResult | null>(null);
+  const [snPopoverOpen, setSnPopoverOpen] = useState(false);
+  const [snSearching, setSnSearching] = useState(false);
+  const [highlightedAssetId, setHighlightedAssetId] = useState<string | null>(null);
+  const [focusCustomerName, setFocusCustomerName] = useState<string | null>(null);
+  const snBoxRef = useRef<HTMLDivElement>(null);
+
+  // 远程模式分组数据覆盖（mock 模式下直接响应式复用 visibleAssets）
+  const [remoteGroups, setRemoteGroups] = useState<CustomerAssetCompanyGroup[] | null>(null);
+
+  // 弹窗与菜单状态
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [importRaw, setImportRaw] = useState('深信服,下一代防火墙,AF-2000-FH2130B,SF-IMP-9901,2028-12-31');
+  const [importRaw, setImportRaw] = useState(
+    '深信服,下一代防火墙,AF-2000-FH2130B,SF-IMP-9901,2028-12-31'
+  );
   const [qrOpen, setQrOpen] = useState(false);
   const [ownerModalOpen, setOwnerModalOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
+
+  const activeEmployees = useMemo(
+    () => ORG_EMPLOYEES.filter((e) => e.status !== '已离职'),
+    []
+  );
+
+  const [ownerCustomer, setOwnerCustomer] = useState(
+    visibleCustomers[0]?.name || '深圳市思乐数据技术有限公司'
+  );
+  const [nextOwner, setNextOwner] = useState('何志伟');
+
+  // 新增资产表单状态
+  const [cusName, setCusName] = useState(
+    visibleCustomers[0]?.name || '深圳市思乐数据技术有限公司'
+  );
+  const [contractCode, setContractCode] = useState('XSHT-202612-0612');
+  const [contractName, setContractName] = useState('');
+  const [brand, setBrand] = useState('深信服');
+  const [productName, setProductName] = useState('');
+  const [spec, setSpec] = useState('');
+  const [snCode, setSnCode] = useState('');
+  const [gatewayId, setGatewayId] = useState('');
+  const [qty, setQty] = useState(1);
+  const [serviceStart, setServiceStart] = useState(getTodayStr());
+  const [serviceEnd, setServiceEnd] = useState('2028-12-31');
+
+  const canExport = hasPermission('data:export');
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -62,168 +124,405 @@ export const CustomerAssetLedgerPage: React.FC = () => {
       document.removeEventListener('keydown', onKey);
     };
   }, [moreOpen]);
-  const [ownerCustomer, setOwnerCustomer] = useState(visibleCustomers[0]?.name || '深圳市思乐数据技术有限公司');
-  const [nextOwner, setNextOwner] = useState('何志伟');
 
-  const [cusName, setCusName] = useState(visibleCustomers[0]?.name || '深圳市思乐数据技术有限公司');
-  const [contractCode, setContractCode] = useState('XSHT-202612-0612');
-  const [contractName, setContractName] = useState('');
-  const [brand, setBrand] = useState('深信服');
-  const [productName, setProductName] = useState('');
-  const [spec, setSpec] = useState('');
-  const [snCode, setSnCode] = useState('');
-  const [qty, setQty] = useState(1);
-  const [serviceEnd, setServiceEnd] = useState('2028-12-31');
+  useEffect(() => {
+    if (!snPopoverOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (snBoxRef.current && !snBoxRef.current.contains(e.target as Node)) {
+        setSnPopoverOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSnPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [snPopoverOpen]);
 
-  const canExport = hasPermission('data:export');
+  // remote 模式下自动调用 GET /api/v1/assets/grouped-by-customer
+  useEffect(() => {
+    const controller = new AbortController();
+    void assetChannelApi
+      .listCustomerGroupedAssets(
+        { keyword, brand: brandFilter, status: statusFilter },
+        visibleAssets,
+        controller.signal
+      )
+      .then((res) => {
+        if (res.source === 'remote') {
+          setRemoteGroups(res.groups);
+        } else {
+          setRemoteGroups(null);
+        }
+      })
+      .catch(() => {
+        setRemoteGroups(null);
+      });
+    return () => controller.abort();
+  }, [keyword, brandFilter, statusFilter, visibleAssets]);
 
   const brands = useMemo(
-    () => ['全部', ...Array.from(new Set(visibleAssets.map((a) => a.brand)))],
+    () => [
+      '全部',
+      ...Array.from(new Set(visibleAssets.map((a) => canonicalBrandName(a.brand)))),
+    ],
     [visibleAssets]
   );
 
-  const filtered = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    return visibleAssets.filter((a) => {
-      if (brandFilter !== '全部' && a.brand !== brandFilter) return false;
-      if (
-        kw &&
-        !a.customerName.toLowerCase().includes(kw) &&
-        !a.snCode.toLowerCase().includes(kw) &&
-        !a.gatewayId.toLowerCase().includes(kw) &&
-        !a.productName.toLowerCase().includes(kw) &&
-        !a.spec.toLowerCase().includes(kw) &&
-        !(a.contractCode || '').toLowerCase().includes(kw) &&
-        !(a.contractName || '').toLowerCase().includes(kw)
-      ) {
-        return false;
+  // 全量资产按日期计算的实时状态分布（用于标签计数与指标带）
+  const baseGrouped = useMemo(() => groupCustomerAssets(visibleAssets, {}), [visibleAssets]);
+
+  // 当前筛选结果（一级折叠 = 客户公司 → 合同 → 原厂设备维保清单）
+  const localGrouped = useMemo(
+    () =>
+      groupCustomerAssets(visibleAssets, {
+        keyword,
+        brand: brandFilter,
+        status: statusFilter,
+      }),
+    [visibleAssets, keyword, brandFilter, statusFilter]
+  );
+
+  const groupedAssets = remoteGroups ?? localGrouped.groups;
+  const filteredItems = localGrouped.items;
+
+  const handleSnLookup = async () => {
+    const q = keyword.trim();
+    if (!q) {
+      pushToast('请输入 SN 码或网关 ID 进行反查', 'warning');
+      return;
+    }
+    setSnSearching(true);
+    try {
+      const result = await assetChannelApi.lookupAssetBySn(q, visibleAssets);
+      setSnLookupResult(result);
+      setSnPopoverOpen(true);
+      if (result.exactMatch) {
+        setHighlightedAssetId(result.exactMatch.id);
+        setFocusCustomerName(result.exactMatch.customerName);
+      } else if (result.matches.length > 0) {
+        setHighlightedAssetId(result.matches[0].id);
+        setFocusCustomerName(result.matches[0].customerName);
       }
-      return true;
-    });
-  }, [visibleAssets, brandFilter, keyword]);
+    } finally {
+      setSnSearching(false);
+    }
+  };
 
-  // 以每家公司为核心一级归并，下辖该公司每一份合同中的全量设备清单，品牌后置并按需筛选
-  const groupedAssets = useMemo(() => {
-    const companyMap = new Map<string, typeof filtered>();
-    filtered.forEach((item) => {
-      const arr = companyMap.get(item.customerName) || [];
-      arr.push(item);
-      companyMap.set(item.customerName, arr);
-    });
-    return Array.from(companyMap.entries()).map(([customerName, items]) => {
-      const contractMap = new Map<string, typeof filtered>();
-      items.forEach((it) => {
-        const cKey = it.contractCode || '未关联合同';
-        const arr = contractMap.get(cKey) || [];
-        arr.push(it);
-        contractMap.set(cKey, arr);
-      });
-      const contracts = Array.from(contractMap.entries()).map(([cCode, cItems]) => ({
-        contractCode: cCode,
-        contractName: cItems.find((x) => x.contractName)?.contractName,
-        items: cItems,
-        totalQty: cItems.reduce((s, i) => s + i.qty, 0),
-      }));
-      const brandList = Array.from(new Set(items.map((i) => i.brand)));
-      return {
-        key: customerName,
-        customerName,
-        brands: brandList,
-        contracts,
-        itemCount: items.length,
-        totalQty: items.reduce((s, i) => s + i.qty, 0),
-        earliestEnd: items.map((i) => i.serviceEnd).sort()[0] || '-',
-        worstStatus: items.some((i) => i.status === '已过保')
-          ? '已过保'
-          : items.some((i) => i.status === '即将过保')
-          ? '即将过保'
-          : '在使用',
-      };
-    });
-  }, [filtered]);
-
-  const expiringCount = visibleAssets.filter((a) => a.status === '即将过保' || a.status === '已过保').length;
-  const totalDevices = visibleAssets.reduce((s, a) => s + a.qty, 0);
+  const handleLocateAsset = (assetId: string, customerName: string, sn: string) => {
+    setBrandFilter('全部');
+    setStatusFilter('全部');
+    setKeyword(sn);
+    setFocusCustomerName(customerName);
+    setHighlightedAssetId(assetId);
+    setSnPopoverOpen(false);
+  };
 
   const handleExport = () => {
     if (!canExport) {
-      pushToast('权限拦截：您的个人级动作权限禁止导出/下载客户资产清单！', 'error');
+      pushToast('当前账号未授予导出权限', 'error');
       return;
     }
     exportSafeCsv(
-      '客户资产台账',
-      ['客户名称', '品牌系列', '产品名称', '规格型号', 'SN码', '网关ID', '数量', '维保截止', '使用状态'],
-      filtered.map((a) => [
-        a.customerName,
-        a.brand,
-        a.productName,
-        a.spec,
-        a.snCode,
-        a.gatewayId,
-        a.qty,
-        a.serviceEnd,
-        a.status,
-      ])
+      '客户资产维保台账',
+      [
+        '客户公司',
+        '关联合同',
+        '原厂品牌',
+        '产品名称',
+        '规格型号',
+        'SN码',
+        '网关ID',
+        '数量',
+        '维保开始',
+        '维保截止',
+        '剩余天数',
+        '维保状态',
+      ],
+      filteredItems.map((a) => {
+        const track = computeWarrantyTrack(a.serviceStart, a.serviceEnd, a.status);
+        return [
+          a.customerName,
+          a.contractCode,
+          a.brand,
+          a.productName,
+          a.spec,
+          a.snCode,
+          a.gatewayId,
+          a.qty,
+          a.serviceStart,
+          a.serviceEnd,
+          track.remainDays ?? '-',
+          track.status === '即将过保' ? '90天临期' : track.status,
+        ];
+      })
     );
-    pushToast(`已导出 ${filtered.length} 条客户资产记录`, 'success');
+    pushToast(`已导出 ${filteredItems.length} 条客户资产记录`, 'success');
   };
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
     if (!productName.trim() || !snCode.trim()) {
       pushToast('请填写产品名称与设备 SN 码', 'warning');
       return;
     }
-    addCustomerAsset({
+    const saved = await assetChannelApi.upsertCustomerAsset({
       customerName: cusName,
       brand,
       productName: productName.trim(),
       spec: spec.trim() || productName.trim(),
       snCode: snCode.trim(),
-      gatewayId: snCode.trim(),
+      gatewayId: gatewayId.trim() || snCode.trim(),
       qty: Math.max(1, Number(qty) || 1),
-      serviceStart: '2026-12-25',
+      serviceStart: serviceStart || getTodayStr(),
       serviceEnd,
       contractCode: contractCode.trim() || 'XSHT-202612-NEW',
       contractName: contractName.trim() || undefined,
-      status: '在使用',
+    });
+    addCustomerAsset({
+      customerName: saved.customerName,
+      brand: saved.brand,
+      productName: saved.productName,
+      spec: saved.spec,
+      snCode: saved.snCode,
+      gatewayId: saved.gatewayId,
+      qty: saved.qty,
+      serviceStart: saved.serviceStart,
+      serviceEnd: saved.serviceEnd,
+      contractCode: saved.contractCode,
+      contractName: saved.contractName,
+      status: saved.status,
     });
     setProductName('');
     setSpec('');
     setSnCode('');
+    setGatewayId('');
     setContractName('');
     setCreateOpen(false);
   };
 
+  const handleBatchImport = async () => {
+    const lines = importRaw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    let added = 0;
+    for (const line of lines) {
+      const [b, prod, sp, sn, end] = line.split(/[,，]/).map((s) => s.trim());
+      if (!sn) continue;
+      const saved = await assetChannelApi.upsertCustomerAsset({
+        customerName: cusName,
+        brand: b || '深信服',
+        productName: prod || '网络安全硬件设备',
+        spec: sp || '标准型号',
+        snCode: sn,
+        gatewayId: sn,
+        qty: 1,
+        serviceStart: getTodayStr(),
+        serviceEnd: end || '2028-12-31',
+        contractCode: 'XSHT-IMPORT',
+      });
+      addCustomerAsset({
+        customerName: saved.customerName,
+        brand: saved.brand,
+        productName: saved.productName,
+        spec: saved.spec,
+        snCode: saved.snCode,
+        gatewayId: saved.gatewayId,
+        qty: saved.qty,
+        serviceStart: saved.serviceStart,
+        serviceEnd: saved.serviceEnd,
+        contractCode: saved.contractCode,
+        status: saved.status,
+      });
+      added += 1;
+    }
+    if (added > 0) {
+      pushToast(`已导入 ${added} 条资产至「${cusName}」`, 'success');
+    }
+    setImportOpen(false);
+  };
+
+  const brandSelectOptions = useMemo(
+    () =>
+      brands.map((b) => ({
+        value: b,
+        searchText: b === '全部' ? '全部原厂品牌' : b,
+        label:
+          b === '全部' ? (
+            <span className="text-xs text-slate-700">全部原厂</span>
+          ) : (
+            <VendorLogo brand={b} size="xs" showName className="text-xs" />
+          ),
+      })),
+    [brands]
+  );
+
   return (
     <PageShell>
-      {/* 单行高质感筛选与动作工具条（先搜客户/合同，再按需筛选品牌） */}
+      {/* 单行筛选与动作工具条：SN 快速反查 + 维保状态筛选 + 原厂品牌二次筛选 + 新增资产 */}
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <SearchPillInput
-            value={keyword}
-            onChange={setKeyword}
-            placeholder="搜索客户 / 合同号 / SN / 型号"
-            widthClass="w-56"
+          {/* SN 快速反查输入与结果浮层 */}
+          <div ref={snBoxRef} className="relative">
+            <div className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400" />
+              <input
+                value={keyword}
+                onChange={(e) => {
+                  setKeyword(e.target.value);
+                  if (!e.target.value.trim()) {
+                    setSnPopoverOpen(false);
+                    setHighlightedAssetId(null);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleSnLookup();
+                  }
+                }}
+                placeholder="SN 快速反查 / 客户 / 合同号"
+                className="h-8 w-60 rounded-full border border-[#D8E0EB] bg-[#F8FAFC] pl-8 pr-16 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#BAC6D8] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
+              />
+              {keyword && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKeyword('');
+                    setSnPopoverOpen(false);
+                    setHighlightedAssetId(null);
+                  }}
+                  className="absolute right-11 text-slate-400 hover:text-slate-700"
+                  aria-label="清空"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleSnLookup()}
+                disabled={snSearching}
+                title="SN 反查定位"
+                className="absolute right-1 inline-flex h-6 items-center gap-1 rounded-full bg-[#EEF3FF] px-2 text-[11px] font-medium text-[#1D46B8] transition hover:bg-[#DCE7FF]"
+              >
+                <Crosshair className="h-3 w-3" />
+                <span>反查</span>
+              </button>
+            </div>
+
+            <AnimatePresence>
+              {snPopoverOpen && snLookupResult && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                  transition={{ duration: 0.14 }}
+                  className="absolute left-0 top-full z-40 mt-1.5 w-[390px] max-w-[90vw] overflow-hidden rounded-xl border border-[#DCE3EE] bg-white shadow-[0_14px_36px_rgba(15,23,42,0.14)]"
+                >
+                  <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#F8FAFC] px-3.5 py-2 text-xs">
+                    <span className="font-semibold text-slate-800">
+                      SN 反查结果
+                      <span className="ml-1.5 tabular-nums text-[#2356D8]">
+                        {snLookupResult.matches.length} 条
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSnPopoverOpen(false)}
+                      className="text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="max-h-72 divide-y divide-[#F1F5F9] overflow-y-auto">
+                    {snLookupResult.matches.length === 0 ? (
+                      <div className="px-4 py-6 text-center text-xs text-slate-400">
+                        未找到匹配「{snLookupResult.query}」的设备 SN 或网关 ID
+                      </div>
+                    ) : (
+                      snLookupResult.matches.slice(0, 6).map((item) => {
+                        const track = computeWarrantyTrack(
+                          item.serviceStart,
+                          item.serviceEnd,
+                          item.status
+                        );
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() =>
+                              handleLocateAsset(item.id, item.customerName, item.snCode)
+                            }
+                            className="flex w-full items-start justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-[#F5F8FF]"
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-1.5">
+                                <VendorLogo brand={item.brand} size="xs" />
+                                <span className="truncate text-xs font-semibold text-slate-900">
+                                  {item.customerName}
+                                </span>
+                              </div>
+                              <div className="truncate text-[11px] text-slate-600">
+                                {item.productName} · <span className="font-mono">{item.spec}</span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] tabular-nums text-slate-500">
+                                <CodeChip value={item.snCode} copyable={false} />
+                                <span>止 {item.serviceEnd}</span>
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 flex-col items-end gap-1">
+                              <StatusBadge value={track.status} />
+                              <span className="text-[10.5px] font-semibold tabular-nums text-slate-500">
+                                {track.remainLabel}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* 维保状态筛选 */}
+          <SegmentedTabs
+            layoutId="asset-warranty-status-tabs"
+            value={statusFilter}
+            onChange={(v) => setStatusFilter(v as '全部' | AssetWarrantyStatus)}
+            options={[
+              { value: '全部', label: '全部', count: baseGrouped.summary.totalItems },
+              { value: '在使用', label: '在保', count: baseGrouped.summary.activeCount },
+              { value: '即将过保', label: '90天临期', count: baseGrouped.summary.expiringCount },
+              { value: '已过保', label: '已过保', count: baseGrouped.summary.expiredCount },
+            ]}
           />
-          <FilterPillGroup
-            layoutId="asset-brand-pills"
-            options={brands.map((b) => ({
-              value: b,
-              label: b === '全部' ? '全部品牌' : b,
-              icon: b !== '全部' ? <VendorLogo brand={b} size="xs" /> : undefined,
-            }))}
+
+          {/* 原厂品牌二次筛选 */}
+          <Select
             value={brandFilter}
             onChange={setBrandFilter}
+            size="small"
+            className="w-[136px]"
+            style={{ height: 32 }}
+            options={brandSelectOptions}
+            popupMatchSelectWidth={168}
           />
         </div>
 
         <div className="flex items-center gap-2">
-
           <div ref={moreRef} className="relative">
             <button
               type="button"
               onClick={() => setMoreOpen((v) => !v)}
-              className={`oa-btn-ghost h-8 px-2.5 text-xs ${moreOpen ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]' : ''}`}
+              className={`oa-btn-ghost h-8 px-2.5 text-xs ${
+                moreOpen ? 'border-[#93B4FD] bg-[#EEF3FF] text-[#1D46B8]' : ''
+              }`}
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
               <span>更多操作</span>
@@ -268,7 +567,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-slate-900"
                   >
                     <UserCog className="h-3.5 w-3.5 text-slate-500" />
-                    修改拥有者
+                    移交负责人
                   </button>
                   <div className="my-1 h-px bg-[#EDF2F7]" />
                   <button
@@ -289,58 +588,86 @@ export const CustomerAssetLedgerPage: React.FC = () => {
             </AnimatePresence>
           </div>
 
-          <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-brand h-8 px-3 text-xs">
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="oa-btn-brand h-8 px-3 text-xs"
+          >
             <Plus className="h-3.5 w-3.5" />
             新增资产
           </button>
         </div>
       </FilterToolbar>
 
-      <MetricBand cols={3}>
+      {/* 核心指标带 */}
+      <MetricBand cols={4}>
         <MetricTile
           label={brandFilter !== '全部' ? `${brandFilter} 在档资产` : '在档资产'}
-          value={filtered.length}
-          unit={`共 ${filtered.reduce((s, a) => s + a.qty, 0)} 台/套${
-            brandFilter !== '全部' || keyword.trim() ? `（全库 ${totalDevices} 台）` : ''
-          }`}
+          value={localGrouped.summary.totalItems}
+          unit={`共 ${localGrouped.summary.totalDevices} 台`}
           icon={<HardDrive className="h-3.5 w-3.5" />}
           tone="brand"
+          onClick={() => setStatusFilter('全部')}
         />
         <MetricTile
           label="在保运行"
-          value={filtered.filter((a) => a.status === '在使用').length}
+          value={baseGrouped.summary.activeCount}
           unit="项"
           icon={<ShieldCheck className="h-3.5 w-3.5" />}
           tone="emerald"
+          highlight={statusFilter === '在使用'}
+          onClick={() => setStatusFilter((prev) => (prev === '在使用' ? '全部' : '在使用'))}
         />
         <MetricTile
-          label="临期与过保"
-          value={filtered.filter((a) => a.status === '即将过保' || a.status === '已过保').length}
+          label="90天临期"
+          value={baseGrouped.summary.expiringCount}
           unit="项待续费"
           icon={<Clock className="h-3.5 w-3.5" />}
           tone="amber"
-          highlight={expiringCount > 0}
+          highlight={statusFilter === '即将过保' || baseGrouped.summary.expiringCount > 0}
+          onClick={() => setStatusFilter((prev) => (prev === '即将过保' ? '全部' : '即将过保'))}
+        />
+        <MetricTile
+          label="已过保"
+          value={baseGrouped.summary.expiredCount}
+          unit="项"
+          icon={<AlertTriangle className="h-3.5 w-3.5" />}
+          tone="rose"
+          highlight={statusFilter === '已过保'}
+          onClick={() => setStatusFilter((prev) => (prev === '已过保' ? '全部' : '已过保'))}
         />
       </MetricBand>
 
       <AssetWarrantyLedger
         groups={groupedAssets}
-        totalCount={filtered.length}
+        totalCount={filteredItems.length}
         allAssets={visibleAssets}
         activeBrand={brandFilter}
         onSelectBrand={setBrandFilter}
+        activeStatus={statusFilter}
+        onSelectStatus={setStatusFilter}
+        highlightedAssetId={highlightedAssetId}
+        focusCustomerName={focusCustomerName}
+        onClearFilters={() => {
+          setKeyword('');
+          setBrandFilter('全部');
+          setStatusFilter('全部');
+          setHighlightedAssetId(null);
+        }}
       />
 
+      {/* 新增客户资产弹窗 */}
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="新增客户资产设备"
+        icon={<HardDrive className="h-4 w-4" />}
         footer={
           <>
             <button type="button" onClick={() => setCreateOpen(false)} className="oa-btn-ghost text-xs">
               取消
             </button>
-            <button type="button" onClick={handleCreate} className="oa-btn-brand text-xs">
+            <button type="button" onClick={() => void handleCreate()} className="oa-btn-brand text-xs">
               保存入库
             </button>
           </>
@@ -349,65 +676,128 @@ export const CustomerAssetLedgerPage: React.FC = () => {
         <div className="space-y-3 text-xs">
           <div>
             <label className="mb-1 block font-medium text-slate-600">所属客户</label>
-            <select value={cusName} onChange={(e) => setCusName(e.target.value)} className="oa-input">
-              {visibleCustomers.map((c) => (
-                <option key={c.id} value={c.name}>{c.name}</option>
-              ))}
-            </select>
+            <Select
+              showSearch
+              value={cusName}
+              onChange={setCusName}
+              className="w-full"
+              optionFilterProp="label"
+              options={visibleCustomers.map((c) => ({ value: c.name, label: c.name }))}
+            />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block font-medium text-slate-600">关联合同编号</label>
-              <input value={contractCode} onChange={(e) => setContractCode(e.target.value)} placeholder="如：XSHT-202612-0612" className="oa-input font-mono" />
+              <input
+                value={contractCode}
+                onChange={(e) => setContractCode(e.target.value)}
+                placeholder="XSHT-202612-0612"
+                className="oa-input font-mono"
+              />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">合同名称</label>
-              <input value={contractName} onChange={(e) => setContractName(e.target.value)} placeholder="选填合同摘要名称" className="oa-input" />
+              <input
+                value={contractName}
+                onChange={(e) => setContractName(e.target.value)}
+                placeholder="选填合同摘要"
+                className="oa-input"
+              />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block font-medium text-slate-600">品牌 / 系列</label>
-              <select value={brand} onChange={(e) => setBrand(e.target.value)} className="oa-input">
-                <option value="深信服">深信服</option>
-                <option value="华为">华为</option>
-                <option value="IP-guard">IP-guard</option>
-                <option value="长亭">长亭</option>
-                <option value="安恒">安恒</option>
-              </select>
+              <label className="mb-1 block font-medium text-slate-600">原厂品牌</label>
+              <Select
+                value={brand}
+                onChange={setBrand}
+                className="w-full"
+                options={COMMON_BRANDS.map((b) => ({
+                  value: b,
+                  label: <VendorLogo brand={b} size="xs" showName />,
+                }))}
+              />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">数量</label>
-              <input type="number" min={1} value={qty} onChange={(e) => setQty(Number(e.target.value))} className="oa-input" />
+              <input
+                type="number"
+                min={1}
+                value={qty}
+                onChange={(e) => setQty(Number(e.target.value))}
+                className="oa-input tabular-nums"
+              />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block font-medium text-slate-600">产品名称 *</label>
-              <input value={productName} onChange={(e) => setProductName(e.target.value)} placeholder="如：下一代应用防火墙" className="oa-input" />
+              <input
+                value={productName}
+                onChange={(e) => setProductName(e.target.value)}
+                placeholder="如：下一代应用防火墙"
+                className="oa-input"
+              />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">规格型号</label>
-              <input value={spec} onChange={(e) => setSpec(e.target.value)} placeholder="如：AF-2000-FH2130B" className="oa-input" />
+              <input
+                value={spec}
+                onChange={(e) => setSpec(e.target.value)}
+                placeholder="如：AF-2000-FH2130B"
+                className="oa-input font-mono"
+              />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block font-medium text-slate-600">设备 SN 码 / 网关 ID *</label>
-              <input value={snCode} onChange={(e) => setSnCode(e.target.value)} placeholder="支持 400 工单回车反查" className="oa-input" />
+              <label className="mb-1 block font-medium text-slate-600">设备 SN 码 *</label>
+              <input
+                value={snCode}
+                onChange={(e) => setSnCode(e.target.value)}
+                placeholder="输入设备序列号"
+                className="oa-input font-mono"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-slate-600">网关 ID</label>
+              <input
+                value={gatewayId}
+                onChange={(e) => setGatewayId(e.target.value)}
+                placeholder="留空默认同 SN 码"
+                className="oa-input font-mono"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block font-medium text-slate-600">维保开始日期</label>
+              <input
+                type="date"
+                value={serviceStart}
+                onChange={(e) => setServiceStart(e.target.value)}
+                className="oa-input tabular-nums"
+              />
             </div>
             <div>
               <label className="mb-1 block font-medium text-slate-600">维保截止日期</label>
-              <input type="date" value={serviceEnd} onChange={(e) => setServiceEnd(e.target.value)} className="oa-input" />
+              <input
+                type="date"
+                value={serviceEnd}
+                onChange={(e) => setServiceEnd(e.target.value)}
+                className="oa-input tabular-nums"
+              />
             </div>
           </div>
         </div>
       </Modal>
+
       {/* 批量导入客户资产弹窗 */}
       <Modal
         open={importOpen}
         onClose={() => setImportOpen(false)}
-        title="批量导入客户资产台账（CSV / 粘贴行）"
+        title="批量导入客户资产"
+        icon={<Upload className="h-4 w-4" />}
         footer={
           <>
             <button type="button" onClick={() => setImportOpen(false)} className="oa-btn-ghost text-xs">
@@ -415,38 +805,10 @@ export const CustomerAssetLedgerPage: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => {
-                const lines = importRaw
-                  .split(/\r?\n/)
-                  .map((l) => l.trim())
-                  .filter(Boolean);
-                let added = 0;
-                lines.forEach((line) => {
-                  const [b, prod, sp, sn, end] = line.split(/[,，]/).map((s) => s.trim());
-                  if (!sn) return;
-                  addCustomerAsset({
-                    customerName: cusName,
-                    brand: b || '深信服',
-                    productName: prod || '网络安全硬件设备',
-                    spec: sp || '标准型号',
-                    snCode: sn,
-                    gatewayId: sn,
-                    qty: 1,
-                    serviceStart: '2026-12-24',
-                    serviceEnd: end || '2028-12-31',
-                    contractCode: 'XSHT-IMPORT',
-                    status: '在使用',
-                  });
-                  added += 1;
-                });
-                if (added > 0) {
-                  pushToast(`已批量导入 ${added} 条资产记录至「${cusName}」`, 'success');
-                }
-                setImportOpen(false);
-              }}
+              onClick={() => void handleBatchImport()}
               className="oa-btn-brand text-xs"
             >
-              确认批量导入
+              确认导入
             </button>
           </>
         }
@@ -454,15 +816,18 @@ export const CustomerAssetLedgerPage: React.FC = () => {
         <div className="space-y-3 text-xs">
           <div>
             <label className="mb-1 block font-medium text-slate-600">目标客户</label>
-            <select value={cusName} onChange={(e) => setCusName(e.target.value)} className="oa-input">
-              {visibleCustomers.map((c) => (
-                <option key={c.id} value={c.name}>{c.name}</option>
-              ))}
-            </select>
+            <Select
+              showSearch
+              value={cusName}
+              onChange={setCusName}
+              className="w-full"
+              optionFilterProp="label"
+              options={visibleCustomers.map((c) => ({ value: c.name, label: c.name }))}
+            />
           </div>
           <div>
             <label className="mb-1 block font-medium text-slate-600">
-              每行一条：品牌,产品名称,规格型号,SN码,维保截止日
+              格式：品牌,产品名称,规格型号,SN码,维保截止日
             </label>
             <textarea
               rows={4}
@@ -478,7 +843,13 @@ export const CustomerAssetLedgerPage: React.FC = () => {
       <Modal
         open={qrOpen}
         onClose={() => setQrOpen(false)}
-        title={`资产机房巡检二维码标签（共 ${Math.min(6, filtered.length)} 张预览）`}
+        title="资产巡检二维码标签"
+        badge={
+          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1D46B8]">
+            {Math.min(6, filteredItems.length)} 张
+          </span>
+        }
+        icon={<QrCode className="h-4 w-4" />}
         maxWidthClass="max-w-2xl"
         footer={
           <>
@@ -489,40 +860,55 @@ export const CustomerAssetLedgerPage: React.FC = () => {
               type="button"
               onClick={() => {
                 window.print();
-                pushToast('已调起资产二维码标签打印预览', 'success');
+                pushToast('已调起标签打印预览', 'success');
               }}
               className="oa-btn-brand text-xs"
             >
-              打印二维码贴纸
+              打印贴纸
             </button>
           </>
         }
       >
         <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-          {filtered.slice(0, 6).map((a) => (
-            <div key={a.id} className="flex items-center gap-3 rounded-xl border border-[#CBD5E1] bg-[#FAFBFD] p-3">
+          {filteredItems.slice(0, 6).map((a) => (
+            <div
+              key={a.id}
+              className="flex items-center gap-3 rounded-xl border border-[#DCE3EE] bg-[#FAFBFD] p-3"
+            >
               <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#2356D8]">
                 <QrCode className="h-11 w-11" />
               </div>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="truncate font-bold text-slate-900">{a.customerName}</div>
-                <div className="truncate text-[11px] text-slate-600">[{a.brand}] {a.productName}</div>
-                <div className="mt-1 font-mono text-[10.5px] font-semibold text-[#1D46B8]">SN: {a.snCode}</div>
-                <div className="text-[10px] text-slate-400">扫码直报 400 维保 · 截止 {a.serviceEnd}</div>
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                  <VendorLogo brand={a.brand} size="xs" />
+                  <span className="truncate">{a.productName}</span>
+                </div>
+                <div className="font-mono text-[10.5px] font-semibold text-[#1D46B8]">
+                  SN: {a.snCode}
+                </div>
+                <div className="text-[10px] tabular-nums text-slate-400">
+                  维保截止 {a.serviceEnd}
+                </div>
               </div>
             </div>
           ))}
         </div>
       </Modal>
 
-      {/* 修改资产归属拥有者弹窗 */}
+      {/* 移交资产负责人弹窗 */}
       <Modal
         open={ownerModalOpen}
         onClose={() => setOwnerModalOpen(false)}
-        title="批量修改客户资产售后拥有者"
+        title="移交客户资产负责人"
+        icon={<UserCog className="h-4 w-4" />}
         footer={
           <>
-            <button type="button" onClick={() => setOwnerModalOpen(false)} className="oa-btn-ghost text-xs">
+            <button
+              type="button"
+              onClick={() => setOwnerModalOpen(false)}
+              className="oa-btn-ghost text-xs"
+            >
               取消
             </button>
             <button
@@ -536,7 +922,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
               }}
               className="oa-btn-brand text-xs"
             >
-              确认移交拥有者
+              确认移交
             </button>
           </>
         }
@@ -544,21 +930,28 @@ export const CustomerAssetLedgerPage: React.FC = () => {
         <div className="space-y-3 text-xs">
           <div>
             <label className="mb-1 block font-medium text-slate-600">选择客户</label>
-            <select value={ownerCustomer} onChange={(e) => setOwnerCustomer(e.target.value)} className="oa-input">
-              {visibleCustomers.map((c) => (
-                <option key={c.id} value={c.name}>{c.name}</option>
-              ))}
-            </select>
+            <Select
+              showSearch
+              value={ownerCustomer}
+              onChange={setOwnerCustomer}
+              className="w-full"
+              optionFilterProp="label"
+              options={visibleCustomers.map((c) => ({ value: c.name, label: c.name }))}
+            />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-600">移交至售后/交付拥有者</label>
-            <select value={nextOwner} onChange={(e) => setNextOwner(e.target.value)} className="oa-input">
-              {ORG_EMPLOYEES.map((emp) => (
-                <option key={emp.id} value={emp.name}>
-                  {emp.name}（{emp.dept}）
-                </option>
-              ))}
-            </select>
+            <label className="mb-1 block font-medium text-slate-600">接收负责人</label>
+            <Select
+              showSearch
+              value={nextOwner}
+              onChange={setNextOwner}
+              className="w-full"
+              optionFilterProp="label"
+              options={activeEmployees.map((emp) => ({
+                value: emp.name,
+                label: `${emp.name}（${emp.dept}）`,
+              }))}
+            />
           </div>
         </div>
       </Modal>

@@ -1,0 +1,332 @@
+package customer
+
+import (
+	"context"
+
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"zhonganoa-server/internal/config"
+	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/infra"
+	"zhonganoa-server/internal/modules/org"
+	"zhonganoa-server/internal/modules/rbac"
+	"zhonganoa-server/internal/shared"
+)
+
+func TestDirectoryProjection(t *testing.T) {
+	b, err := json.Marshal(directoryEntry{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(b, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"id", "name", "industry", "tier", "ownerId", "ownerName", "deptName", "followStatus", "canRequestTransfer"} {
+		if _, ok := fields[key]; !ok {
+			t.Errorf("missing %s", key)
+		}
+		delete(fields, key)
+	}
+	if len(fields) > 0 {
+		t.Fatalf("unexpected fields: %v", fields)
+	}
+}
+
+func TestPhonePermission(t *testing.T) {
+	for _, tc := range []struct {
+		phone   string
+		visible bool
+		want    string
+	}{
+		{"13000001234", false, "130****1234"}, {"13000001234", true, "13000001234"}, {"123", false, "****"}, {"", false, ""},
+	} {
+		if got := maskPhone(tc.phone, tc.visible); got != tc.want {
+			t.Errorf("maskPhone got %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestCollisionKeys(t *testing.T) {
+	if !uniqueError(&pgconn.PgError{Code: "23505"}) || uniqueError(&pgconn.PgError{Code: "23503"}) {
+		t.Fatal("wrong conflict classification")
+	}
+	code := " aB １２３ "
+	in := customerInput{Name: " ＡＢ（深圳） 有限公司 ", CreditCode: &code}
+	fields, err := in.changes()
+	if err != nil || fields["normalized_name"] != normalize("ab(深圳)有限公司") || fields["credit_code"] != "AB123" {
+		t.Fatalf("bad keys: %v %v", fields, err)
+	}
+	bad := "一般客户"
+	if _, err := (customerInput{Tier: &bad}).changes(); err == nil {
+		t.Fatal("accepted a fifth tier")
+	}
+}
+
+func TestSummary(t *testing.T) {
+	for _, rows := range [][]customer{nil, {{Tier: "常规客户", AnnualTarget: "0", OutputY1: "25"}}} {
+		s := aggregate(rows)
+		if _, err := json.Marshal(s); err != nil || len(s.TierAchievement) != 4 || s.TargetProgress.ProgressPct != 0 || s.KACoverage.CoveragePct != 0 {
+			t.Fatalf("unsafe summary: %+v, %v", s, err)
+		}
+	}
+	s := aggregate([]customer{{Tier: tiers[0], AnnualTarget: "200", OutputY1: "100", IsIronTriangle: true}, {Tier: tiers[1], AnnualTarget: "300", OutputY1: "300"}})
+	if s.TierAchievement[0].ProgressPct != 50 || s.TargetProgress.ProgressPct != 80 || s.TargetProgress.Achieved != 1 || s.KACoverage.CoveragePct != 50 {
+		t.Fatalf("wrong summary: %+v", s)
+	}
+}
+
+func TestUnauthenticated(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	RegisterRoutes(router.Group(""), &shared.Deps{})
+	for _, path := range []string{"/customers/directory", "/customers/other/360"} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 401 {
+			t.Errorf("got %d", w.Code)
+		}
+	}
+}
+
+func TestPeerProfileForbiddenAndDuplicateWrites(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Exec(`CREATE TABLE crm_customers (id TEXT PRIMARY KEY, code TEXT, name TEXT, normalized_name TEXT UNIQUE, credit_code TEXT UNIQUE,
+  owner_id TEXT, owner_name TEXT, dept_id TEXT, dept_name TEXT, updated_at DATETIME);
+ INSERT INTO crm_customers (id,owner_id,dept_id,owner_name,normalized_name,credit_code)
+ VALUES ('other','user:fangm','dept:sales-1','方明','测试企业','AB123');`).Error; err != nil {
+		t.Fatal(err)
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	RegisterRoutes(r.Group("", func(c *gin.Context) {
+		c.Set(shared.ContextUserKey, &shared.AuthUser{ID: "user:wanghy", DeptID: "dept:sales-1", DataScope: shared.ScopeSelfOnly})
+	}), &shared.Deps{DB: db})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", "/customers/other/360", nil))
+	if w.Code != 403 || !strings.Contains(w.Body.String(), `"code":40301`) {
+		t.Fatalf("expected 403, got %d %s", w.Code, w.Body.String())
+	}
+	for _, body := range []string{`{"name":"测试 企业"}`, `{"name":"另一家企业","creditCode":"ab123"}`} {
+		w = httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("POST", "/customers", strings.NewReader(body)))
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "方明") || !strings.Contains(w.Body.String(), "划转") {
+			t.Fatalf("expected owner guidance, got %d %s", w.Code, w.Body.String())
+		}
+	}
+}
+
+// Use an isolated, rollback-only schema on the OA development host.
+func TestCustomerPostgres(t *testing.T) {
+	if os.Getenv("M05_TEST_POSTGRES") != "1" {
+		t.Skip("set M05_TEST_POSTGRES=1 on the OA development host")
+	}
+	cfg := config.Load()
+	if cfg.PGDatabase != "zhonganoa" || cfg.PGUser != "zhonganoa_app" || cfg.RedisKeyPrefix != "zhonganoa:" || cfg.RedisDB != 6 {
+		t.Fatal("expected dedicated OA resources")
+	}
+	db, err := database.ConnectPostgres(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	tx := db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if err := tx.Exec(q, args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	schema := fmt.Sprintf("customer_test_%d", time.Now().UnixNano())
+	exec("CREATE SCHEMA " + schema)
+	exec("SET LOCAL search_path TO " + schema)
+	for _, name := range []string{"001_auth_sessions.sql", "002_edition_rbac.sql", "003_org_dict_audit.sql", "006_crm_customers_360.sql", "006_crm_customers_360.sql"} {
+		sql, err := os.ReadFile("../../../migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(sql))
+	}
+	audit := org.NewAuditService(tx)
+	// Do not share the live edition cache during the test.
+	policy, err := rbac.NewModule(&shared.Deps{DB: tx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := &shared.Deps{Cfg: cfg, DB: tx, Perm: policy, Features: policy, Audit: audit}
+	wang := &shared.AuthUser{ID: "user:wanghy", RoleIDs: []string{"role:sales"}, Name: "王海洋", DeptID: "dept:sales-1", DataScope: shared.ScopeSelfOnly}
+	lead := &shared.AuthUser{ID: "user:chenzy", RoleIDs: []string{"role:director"}, DeptID: wang.DeptID, DataScope: shared.ScopeDeptAndSub, IsDeptLead: true}
+	actor := wang
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	RegisterRoutes(r.Group("/api/v1", func(c *gin.Context) { c.Set(shared.ContextUserKey, actor) }), deps)
+	call := func(t *testing.T, method, path, body string, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/api/v1/customers"+path, strings.NewReader(body)))
+		if w.Code != want {
+			t.Fatalf("%s %s got %d want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	idOf := func(t *testing.T, raw string) string {
+		t.Helper()
+		var res struct{ Data struct{ ID string } }
+		if json.Unmarshal([]byte(raw), &res) != nil || res.Data.ID == "" {
+			t.Fatalf("missing id: %s", raw)
+		}
+		return res.Data.ID
+	}
+	t.Run("DirectoryAndPeer403", func(t *testing.T) {
+		raw := call(t, "GET", "/directory", "", 200)
+		if strings.Count(raw, "canRequestTransfer") != 10 || !strings.Contains(raw, "方明") {
+			t.Fatal("bad directory")
+		}
+		for _, key := range []string{"contacts", "phone", "annualTarget", "outputY1", "creditCode", "lastFollowAt", "1300000"} {
+			if strings.Contains(raw, key) {
+				t.Fatalf("directory exposed %s", key)
+			}
+		}
+		call(t, "GET", "/crm:002083/360", "", 403)
+		call(t, "PUT", "/crm:002083", `{"name":"越权修改"}`, 403)
+		call(t, "POST", "/crm:002083/contacts", `{"name":"越权修改"}`, 403)
+		raw = call(t, "GET", "/crm:002082/360", "", 200)
+		if !strings.Contains(raw, "130****2082") || strings.Contains(raw, "outputY1") {
+			t.Fatal("fields not masked")
+		}
+		raw = call(t, "GET", "?ownerId=user:fangm", "", 200)
+		if !strings.Contains(raw, `"items":[]`) || !strings.Contains(raw, `"total":0`) {
+			t.Fatal("list or summary leaked")
+		}
+		actor = lead
+		raw = call(t, "GET", "?deptId=dept:sales-1&ownerId=user:wanghy&tier=明星客户&period=year&keyword=思乐", "", 200)
+		if !strings.Contains(raw, `"progressPct":89.33`) || !strings.Contains(raw, `"coveragePct":100`) {
+			t.Fatal(raw)
+		}
+		raw = call(t, "GET", "/crm:002082/360", "", 200)
+		if !strings.Contains(raw, "13000002082") || !strings.Contains(raw, "2680000") {
+			t.Fatal("authorized fields missing")
+		}
+		actor = &shared.AuthUser{ID: "user:lijh", RoleIDs: []string{"role:presales"}, DataScope: shared.ScopeBusinessRelated}
+		call(t, "GET", "/crm:002082/360", "", 200)
+		call(t, "GET", "/crm:002083/360", "", 403)
+		actor = wang
+	})
+	t.Run("NameAndCreditConflicts", func(t *testing.T) {
+		id := idOf(t, call(t, "POST", "", `{"name":"甲（深圳）公司","creditCode":"AB123","annualTarget":123.45,"ownerId":"user:fangm"}`, 200))
+		for _, body := range []string{`{"name":"甲 (深圳) 公司"}`, `{"name":"乙公司","creditCode":"ab123"}`} {
+			if !strings.Contains(call(t, "POST", "", body, 409), "王海洋") {
+				t.Fatal("owner missing")
+			}
+		}
+		if !strings.Contains(call(t, "PUT", "/"+id, `{"name":"华润微电子有限公司"}`, 409), "方明") {
+			t.Fatal("update collision")
+		}
+		call(t, "PUT", "/"+id, `{"creditCode":"AB123","tier":"金牛客户"}`, 200)
+	})
+	t.Run("TreeAndTeam", func(t *testing.T) {
+		path := "/crm:002082/contacts"
+		call(t, "POST", path, `{"id":"crm:002082:director","name":"林总","parentId":"crm:002082:tech"}`, 400)
+		call(t, "POST", path, `{"name":"跨客户","parentId":"crm:002083:tech"}`, 400)
+		call(t, "DELETE", path+"/crm:002082:director", "", 409)
+		cid := idOf(t, call(t, "POST", path, `{"name":"张工","parentId":"crm:002082:tech"}`, 200))
+		call(t, "POST", path, fmt.Sprintf(`{"id":%q,"name":"张经理"}`, cid), 200)
+		call(t, "DELETE", path+"/"+cid, "", 200)
+		call(t, "POST", "/crm:002087/iron-triangle", `{"preSalesOwnerId":"user:lijh","deliveryOwnerId":"user:chenzy"}`, 200)
+	})
+	t.Run("ApprovalAndAtomicTransfer", func(t *testing.T) {
+		body := `{"customerId":"crm:002083","requestType":"transfer","reason":"区域调整"}`
+		id := idOf(t, call(t, "POST", "/claim-requests", body, 200))
+		call(t, "POST", "/claim-requests", body, 409)
+		path := "/claim-requests/" + id + "/review"
+		call(t, "POST", path, `{"approved":true}`, 403)
+		actor = lead
+		call(t, "POST", path, `{"approved":true}`, 200)
+		call(t, "POST", path, `{"approved":true}`, 409)
+		actor = wang
+		if !strings.Contains(call(t, "GET", "/crm:002083/360", "", 200), `"fromOwnerId":"user:fangm"`) {
+			t.Fatal("missing transfer event")
+		}
+		actor = lead
+		call(t, "POST", "/transfer", `{"customerIds":["crm:002082","crm:002084"],"toOwnerId":"user:fangm","reason":"调岗"}`, 409)
+		auditCount := func() int64 {
+			var n int64
+			if err := tx.Table("sys_audit_logs").Where("module='customer' AND action='transfer'").Count(&n).Error; err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		if auditCount() != 0 {
+			t.Fatal("rolled back batch audited")
+		}
+		t.Log("Injecting an audit constraint failure to check rollback")
+		exec("ALTER TABLE sys_audit_logs ADD CONSTRAINT fail_transfer CHECK (action <> 'transfer')")
+		call(t, "POST", "/transfer", `{"customerIds":["crm:002082"],"toOwnerId":"user:fangm","reason":"调岗"}`, 500)
+		exec("ALTER TABLE sys_audit_logs DROP CONSTRAINT fail_transfer")
+		call(t, "POST", "/transfer", `{"customerIds":["crm:002082","crm:002083"],"fromOwnerId":"user:wanghy","toOwnerId":"user:fangm","reason":"调岗"}`, 200)
+		var count int64
+		if err := tx.Table("crm_customer_transfer_logs").Count(&count).Error; err != nil || count != 3 || auditCount() != 1 {
+			t.Fatalf("logs=%d audits=%d err=%v", count, auditCount(), err)
+		}
+		actor = wang
+		call(t, "GET", "/crm:002083/360", "", 403)
+	})
+	t.Run("BasicEditionKeepsArchive", func(t *testing.T) {
+		exec(`UPDATE sys_edition_config SET enabled_features='{"basics.customer":true}'`)
+		defer exec(`UPDATE sys_edition_config SET enabled_features='{"basics.customer":true,"basics.customerOp":true,"sales.ironTriangle":true}'`)
+		if strings.Contains(call(t, "GET", "", "", 200), "summary") {
+			t.Fatal("operations enabled in basic edition")
+		}
+		call(t, "GET", "/crm:002086/360", "", 200)
+		call(t, "POST", "/crm:002086/iron-triangle", "{}", 403)
+	})
+	t.Run("QixinReadThrough", func(t *testing.T) {
+		rdb, err := infra.ConnectRedis(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deps.Redis = rdb
+		defer rdb.Close()
+		key := deps.RedisKey("qixin:" + schema)
+		defer func() {
+			if err := rdb.Del(context.Background(), key).Err(); err != nil {
+				t.Error(err)
+			}
+		}()
+		exec(`INSERT INTO crm_qixin_cache SELECT ?,payload,expires_at,updated_at FROM crm_qixin_cache WHERE keyword='思乐数据'`, schema)
+		path := "/qixin-lookup?keyword=" + schema
+		first := call(t, "GET", path, "", 200)
+		exec("DELETE FROM crm_qixin_cache WHERE keyword=?", schema)
+		if !strings.Contains(first, "思乐数据") || call(t, "GET", path, "", 200) != first {
+			t.Fatal("read through failed")
+		}
+	})
+}
