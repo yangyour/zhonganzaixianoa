@@ -97,8 +97,14 @@ def test_kpi_permission_after_switch(page, login, base_url):
         second.goto(base_url + EXECUTE)
         expect(text(second, "绩效考核台")).to_be_visible()
         switch_user(second, login, "wanghy")
-        request_data(page, TEMPLATES, button(page, "保存模板").click, "PUT", 403)
+        # 403 会触发当前页重新读取目录。先验这次响应，再单独验证重新加载后的结果。
+        with page.expect_response(lambda r: r.request.method == "GET" and
+                                  urlsplit(r.url).path == "/api/v1" + TEMPLATES) as refreshed:
+            request_data(page, TEMPLATES, button(page, "保存模板").click, "PUT", 403)
         expect(text(page, "无权保存考核模板")).to_be_visible()
+        assert refreshed.value.ok
+        assert all(t["name"] != name for t in refreshed.value.json()["data"])
+        expect(button(page, "保存模板")).to_be_disabled()
         templates = request_data(page, TEMPLATES, page.reload)
         assert all(t["name"] != name for t in templates)
         expect(button(page, "保存模板")).to_be_disabled()

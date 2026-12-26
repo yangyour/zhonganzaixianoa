@@ -362,10 +362,15 @@ def test_m04_approval_order(page, login, base_url):
 
 def test_m04_interrupted_catalog(page, login, base_url):
     login(page, "admin")
+    calls = []
+    page.on("request", lambda req: calls.append(req.method)
+            if urlsplit(req.url).path == "/api/v1" + TEMPLATES else None)
     failed_request(page, TEMPLATES, lambda: page.goto(base_url + "/workflow-center/start-workflow"))
+    expect(text(page, "流程加载失败")).to_be_visible()
     expect(text(page, "周报流程")).to_have_count(0)
     request_data(page, TEMPLATES, button(page, "重试").click)
     expect(text(page, "周报流程").first).to_be_visible()
+    assert calls == ["GET", "GET"]
 
 
 def delegation_form(page, name, start, end):

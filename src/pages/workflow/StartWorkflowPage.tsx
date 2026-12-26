@@ -89,7 +89,7 @@ function buildSearchIndex(tpl: WorkflowTemplate): string {
 }
 
 export const StartWorkflowPage: React.FC = () => {
-  const { openStartWorkflow, isFeatureEnabled } = useOAStore();
+  const { user, openStartWorkflow, isFeatureEnabled } = useOAStore();
   const [query, setQuery] = useState('');
   const [activeCat, setActiveCat] = useState('全部');
   const [failed, setFailed] = useState(false);
@@ -111,9 +111,11 @@ export const StartWorkflowPage: React.FC = () => {
   useEffect(() => {
     if (API_MODE !== 'remote') return;
     setFailed(false);
+    setRemoteTemplates(null);
     let active = true;
+    // 套餐在登录后异步返回。目录按账号读取一次，开关变化只重新筛选已经读取的模板。
     workflowApi
-      .listTemplates({ isFeatureEnabled })
+      .listTemplates()
       .then((list) => {
         if (active) setRemoteTemplates(list);
       })
@@ -123,7 +125,7 @@ export const StartWorkflowPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [isFeatureEnabled, retry]);
+  }, [user?.id, retry]);
 
   const officialTemplates = useMemo(() => {
     const source = API_MODE === 'remote' ? remoteTemplates ?? [] : WORKFLOW_TEMPLATES;
