@@ -136,4 +136,8 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	erp.POST("/retry/:id", m.feature(erpFeature), m.retry)
 	r.POST("/integrations/finance/webhook", FinanceWebhook(deps))
 	m.startERP()
+	// 仅服务主入口注册后启动。测试路由与隔离事务不会生成后台写任务。
+	if gin.Mode() != gin.TestMode && r.BasePath() == "/api/v1" && deps.Cfg != nil && deps.DB != nil && deps.DB.Dialector.Name() == "postgres" {
+		knowledgeBackfillOnce.Do(func() { go m.backfillLocalKnowledge() })
+	}
 }

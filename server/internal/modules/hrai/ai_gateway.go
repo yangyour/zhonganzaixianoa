@@ -1144,26 +1144,34 @@ func (m module) saveLLMConfig(c *gin.Context) {
 
 var gatewayClient = &http.Client{Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+const localEmbeddingURL = "http://127.0.0.1:11434/v1/embeddings"
+const localEmbeddingModel = "qwen3-embedding:0.6b"
+
 func (m module) embedding(ctx context.Context, input string) string {
-	url, model, key := os.Getenv("EMBEDDING_API_URL"), "qwen3-embedding:0.6b", os.Getenv("EMBEDDING_API_KEY")
+	endpoint, model := os.Getenv("EMBEDDING_API_URL"), localEmbeddingModel
 	if m.Cfg != nil {
-		if url == "" {
-			url = m.Cfg.EmbeddingBaseURL
+		if endpoint == "" {
+			endpoint = m.Cfg.EmbeddingBaseURL
 		}
 		if m.Cfg.EmbeddingModel != "" {
 			model = m.Cfg.EmbeddingModel
 		}
-		if key == "" && m.Cfg.EmbeddingAPIKeyRef != "" {
-			if secret, e := os.ReadFile(m.Cfg.EmbeddingAPIKeyRef); e == nil {
-				key = strings.TrimSpace(string(secret))
-			}
+	}
+	if endpoint == "" {
+		endpoint = localEmbeddingURL
+	}
+	return m.requestEmbedding(ctx, input, endpoint, model, gatewayClient)
+}
+
+func (m module) requestEmbedding(ctx context.Context, input, endpoint, model string, client *http.Client) string {
+	key := os.Getenv("EMBEDDING_API_KEY")
+	if key == "" && m.Cfg != nil && m.Cfg.EmbeddingAPIKeyRef != "" {
+		if secret, e := os.ReadFile(m.Cfg.EmbeddingAPIKeyRef); e == nil {
+			key = strings.TrimSpace(string(secret))
 		}
 	}
-	if url == "" {
-		url = "http://127.0.0.1:11434/v1/embeddings"
-	}
 	data, _ := json.Marshal(gin.H{"input": redact(input), "model": model})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
 	if err != nil {
 		return ""
 	}
@@ -1171,7 +1179,7 @@ func (m module) embedding(ctx context.Context, input string) string {
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	res, err := gatewayClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return ""
 	}
