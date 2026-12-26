@@ -230,7 +230,12 @@ func (m *Module) readArticle(c *gin.Context) {
 
 func (m *Module) ledger(c *gin.Context, table string) *gorm.DB {
 	q := m.db(c.Request.Context()).Table(table)
-	q = m.owned(q, shared.CurrentUser(c), "owner_id", "dept_id")
+	u := shared.CurrentUser(c)
+	if table == "syn_work_plans" && !u.IsAdmin {
+		q = q.Where("owner_id IN (?)", m.roster(c.Request.Context(), u, "").Select("emp.id"))
+	} else {
+		q = m.owned(q, u, "owner_id", "dept_id")
+	}
 	if id := c.Param("id"); id != "" {
 		return q.Where("id=?", id)
 	}
@@ -312,7 +317,12 @@ func (m *Module) plans(c *gin.Context) {
 		var rows []WorkPlan
 		q := m.ledger(c, table)
 		if month := c.Query("month"); month != "" {
-			q = q.Where("to_char(date,'YYYY-MM')=?", month)
+			start, err := time.ParseInLocation("2006-01", month, china)
+			if err != nil {
+				finish(c, nil, errInvalid)
+				return
+			}
+			q = q.Where("date>=? AND date<?", start.Format(time.DateOnly), start.AddDate(0, 1, 0).Format(time.DateOnly))
 		}
 		if dept := c.Query("dept"); dept != "" && dept != "全部部门" {
 			q = q.Where("(dept_id=? OR dept_name=?)", dept, dept)

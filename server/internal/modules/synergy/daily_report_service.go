@@ -3,13 +3,14 @@ package synergy
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+
 	"errors"
-	"github.com/gin-gonic/gin"
+
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"zhonganoa-server/internal/shared"
@@ -43,8 +44,8 @@ func (m *Module) roster(ctx context.Context, u *shared.AuthUser, month string) *
 			return q.Where("emp.id = ?", u.ID)
 		}
 		// 即使另有全公司数据权限，主管也不能查阅其他团队或自己的上级。
-		q = q.Where("emp.id <> ?", u.ManagerID).Where(`(emp.id=? OR emp.manager_id=? OR emp.dept_id=? OR emp.dept_id IN
-   (SELECT id FROM sys_depts WHERE ? = ANY(string_to_array(ancestors_path,'/'))))`, u.ID, u.ID, u.DeptID, u.DeptID)
+		q = q.Where("emp.id <> ?", u.ManagerID).Where(`(emp.id=? OR emp.manager_id=? OR emp.dept_id IN
+   (SELECT id FROM sys_depts WHERE ? = ANY(string_to_array(ancestors_path,'/'))))`, u.ID, u.ID, u.DeptID)
 	}
 	return q
 }
@@ -53,7 +54,7 @@ type dayRow struct {
 	Owner
 	Title, ParentID                 string
 	Day, Total, Reviewed, Following int
-	Details                         string
+	Details                         []DailyReport
 }
 
 func (m *Module) matrix(ctx context.Context, u *shared.AuthUser, month, dept, owner string, now time.Time) (Matrix, error) {
@@ -68,22 +69,45 @@ func (m *Module) matrix(ctx context.Context, u *shared.AuthUser, month, dept, ow
 	if owner != "" && owner != "全部成员" {
 		q = q.Where("(emp.id=? OR emp.name=?)", owner, owner)
 	}
-	var rows []dayRow
-	// 按人、日汇总。左连接保留整月未填的成员，明细和计数取自同一快照。
-	err = q.Joins("LEFT JOIN syn_daily_reports r ON r.owner_id=emp.id AND r.report_month=?", month).
-		Select(`emp.id owner_id,emp.name owner_name,emp.title,emp.dept_id,COALESCE(d.name,emp.dept_name) dept_name,d.parent_id,
- COALESCE(EXTRACT(day FROM r.report_date),0)::int AS day,
- count(r.id) total,count(*) FILTER(WHERE r.review_status='已批复') reviewed,
- count(*) FILTER(WHERE r.review_status='未批复' AND r.status='跟进中') following,
- COALESCE(json_agg(json_build_object(
- 'id',r.id,'date',r.report_date,'workType',r.work_type,'workMode',COALESCE(NULLIF(r.reported_mode,''),r.work_mode),'customerShort',r.customer_short,
- 'plan',r.plan_content,'result',r.result_content,'status',r.status,'reviewStatus',r.review_status,
- 'reviewComment',r.review_comment,'reviewer',r.reviewer_name,'reviewerId',r.reviewer_id,'reviewedAt',r.reviewed_at,
- 'readByOwner',r.read_by_owner,'readAt',r.read_at,'sourceProjectId',r.source_project_id
- ) ORDER BY r.created_at,r.id) FILTER (WHERE r.id IS NOT NULL),'[]')::text AS details`).
-		Group("emp.id,emp.name,emp.title,emp.dept_id,emp.dept_name,d.name,d.parent_id,d.ancestors_path,r.report_date").
-		Order("d.ancestors_path,emp.dept_id,emp.id,r.report_date").Scan(&rows).Error
+	// 一次读取可见成员及其日报，按人、日连续归组。未填报成员保留一行。
+	result, err := q.Joins("LEFT JOIN syn_daily_reports r ON r.owner_id=emp.id AND r.report_month=?", month).
+		Select(`emp.id,emp.name,COALESCE(emp.title,''),emp.dept_id,COALESCE(d.name,emp.dept_name,''),COALESCE(d.parent_id,''),
+            COALESCE(EXTRACT(day FROM r.report_date),0)::int,COALESCE(r.id,''),COALESCE(r.report_date::text,''),
+            COALESCE(r.work_type,''),COALESCE(NULLIF(r.reported_mode,''),r.work_mode,''),COALESCE(r.customer_short,''),
+            COALESCE(r.plan_content,''),COALESCE(r.result_content,''),COALESCE(r.status,''),COALESCE(r.review_status,''),
+            COALESCE(r.review_comment,''),COALESCE(r.reviewer_name,''),COALESCE(r.reviewer_id,''),r.reviewed_at,
+            COALESCE(r.read_by_owner,false),r.read_at,COALESCE(r.source_project_id,'')`).
+		Order("d.ancestors_path,emp.dept_id,emp.id,r.report_date,r.created_at,r.id").Rows()
 	if err != nil {
+		return Matrix{}, err
+	}
+	defer result.Close()
+	var rows []dayRow
+	for result.Next() {
+		var day dayRow
+		var r DailyReport
+		if err := result.Scan(&day.OwnerID, &day.OwnerName, &day.Title, &day.DeptID, &day.DeptName, &day.ParentID,
+			&day.Day, &r.ID, &r.Date, &r.WorkType, &r.WorkMode, &r.CustomerShort, &r.Plan, &r.Result, &r.Status, &r.ReviewStatus,
+			&r.ReviewComment, &r.Reviewer, &r.ReviewerID, &r.ReviewedAt, &r.ReadByOwner, &r.ReadAt, &r.SourceProjectID); err != nil {
+			return Matrix{}, err
+		}
+		n := len(rows)
+		if n == 0 || rows[n-1].OwnerID != day.OwnerID || rows[n-1].Day != day.Day {
+			rows = append(rows, day)
+		}
+		if day.Day == 0 {
+			continue
+		}
+		row := &rows[len(rows)-1]
+		row.Total++
+		if r.ReviewStatus == "已批复" {
+			row.Reviewed++
+		} else if r.Status == "跟进中" {
+			row.Following++
+		}
+		row.Details = append(row.Details, r)
+	}
+	if err := result.Err(); err != nil {
 		return Matrix{}, err
 	}
 	out, err := assemble(start, now, rows)
@@ -92,7 +116,7 @@ func (m *Module) matrix(ctx context.Context, u *shared.AuthUser, month, dept, ow
 }
 
 func assemble(start, now time.Time, rows []dayRow) (Matrix, error) {
-	out := Matrix{Month: start.Format("2006-01"), Groups: []Group{}, Reports: []DailyReport{}}
+	out := Matrix{Month: start.Format("2006-01"), Groups: []Group{}, Reports: make([]DailyReport, 0, len(rows))}
 	today := now.In(china).Format(time.DateOnly)
 	blank := []Cell{}
 	for t := start; t.Month() == start.Month(); t = t.AddDate(0, 0, 1) {
@@ -132,15 +156,11 @@ func assemble(start, now time.Time, rows []dayRow) (Matrix, error) {
 		member.add(counts)
 		group.add(counts)
 		out.add(counts)
-		var details []DailyReport
-		if err := json.Unmarshal([]byte(r.Details), &details); err != nil {
-			return Matrix{}, err
-		}
-		for _, v := range details {
+		for _, v := range r.Details {
 			v.Owner = r.Owner
 			v.Day = r.Day
 			v.Reviewed = v.ReviewStatus == "已批复"
-			if v.WorkMode == "现场上门" || v.WorkMode == "驻场实施" {
+			if v.Status == "已闭环" && (v.WorkMode == "现场上门" || v.WorkMode == "驻场实施") {
 				out.Summary.Onsite++
 			}
 			v.forPage()
@@ -167,6 +187,9 @@ func (v *DailyReport) forPage() {
 }
 
 func statusValue(s string) string {
+	if s == "已完成" {
+		return "已闭环"
+	}
 	if s == "存在未闭环" {
 		return "跟进中"
 	}
@@ -239,13 +262,13 @@ func (m *Module) UpsertFromProjectPlan(ctx context.Context, u *shared.AuthUser, 
 	return m.saveReport(ctx, u, in, projectID)
 }
 
-// CountOnsiteDays 按自然日去重，供考勤与 KPI 取数。
+// CountOnsiteDays 只统计已闭环的上门记录，按自然日去重，供考勤与 KPI 取数。
 func (m *Module) CountOnsiteDays(userID, month string) (int64, error) {
 	if _, err := time.Parse("2006-01", month); err != nil || userID == "" {
 		return 0, errInvalid
 	}
 	var n int64
-	err := m.deps.DB.Table("syn_daily_reports").Where("owner_id=? AND report_month=? AND work_mode='现场上门'", userID, month).Distinct("report_date").Count(&n).Error
+	err := m.deps.DB.Table("syn_daily_reports").Where("owner_id=? AND report_month=? AND work_mode='现场上门' AND status='已闭环'", userID, month).Distinct("report_date").Count(&n).Error
 	return n, err
 }
 

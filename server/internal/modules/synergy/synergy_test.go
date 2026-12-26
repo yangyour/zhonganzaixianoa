@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http/httptest"
 	"os"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -52,9 +53,9 @@ func TestMatrixFiveStates(t *testing.T) {
 	a := Owner{OwnerID: "1", DeptID: "a"}
 	b := Owner{OwnerID: "2", DeptID: "a"}
 	rows := []dayRow{
-		{Owner: a, Day: 1, Total: 2, Reviewed: 2, Details: `[{"id":"one","reviewStatus":"已批复"},{"id":"two","reviewStatus":"已批复"}]`},
-		{Owner: a, Day: 2, Total: 3, Reviewed: 1, Following: 1, Details: `[{},{},{}]`},
-		{Owner: a, Day: 3, Total: 1, Following: 1, Details: `[{}]`},
+		{Owner: a, Day: 1, Total: 2, Reviewed: 2, Details: []DailyReport{{ID: "one", ReviewStatus: "已批复"}, {ID: "two", ReviewStatus: "已批复"}}},
+		{Owner: a, Day: 2, Total: 3, Reviewed: 1, Following: 1, Details: []DailyReport{{}, {}, {}}},
+		{Owner: a, Day: 3, Total: 1, Following: 1, Details: []DailyReport{{}}},
 		{Owner: b},
 	}
 	out, err := assemble(december, december.AddDate(0, 1, 0), rows)
@@ -301,6 +302,10 @@ func TestPostgresRoutes(t *testing.T) {
 	if id, err := m.UpsertFromProjectPlan(context.Background(), owner, "project", in); err != nil || id != first {
 		t.Fatal(id, err)
 	}
+	if days, err := m.CountOnsiteDays(owner.ID, "2026-11"); days != 0 || err != nil {
+		t.Fatal("open visit counted", days, err)
+	}
+	call("PATCH", "daily-reports/"+first+"/status", `{"status":"已完成"}`, 200)
 	if days, err := m.CountOnsiteDays(owner.ID, "2026-11"); days != 1 || err != nil {
 		t.Fatal(days, err)
 	}
@@ -319,7 +324,7 @@ func TestPostgresRoutes(t *testing.T) {
 		}
 		return result
 	}
-	report := record("POST", "daily-reports", `{"date":"2026-11-02","workType":"项目交付","workMode":"驻场实施","plan":"现场"}`)
+	report := record("POST", "daily-reports", `{"date":"2026-11-02","workType":"项目交付","workMode":"驻场实施","plan":"现场","status":"已闭环"}`)
 	reportPath := "daily-reports/" + report["id"].(string)
 	if get := record("GET", reportPath, ""); get["workMode"] != "驻场实施" || get["day"] != 2.0 {
 		t.Fatal(get)
@@ -551,6 +556,54 @@ INSERT INTO del_pmp_orders VALUES('t','wanghy','POC_TEST','完成',now()),('d','
 	}
 	call("GET", "dashboards/invalid", "", 400)
 	call("GET", "daily-reports/matrix?month=bad", "", 400)
+	t.Run("plan and report scope", func(t *testing.T) {
+		run(`INSERT INTO sys_users(id,name,dept_id,manager_id) VALUES ('peerlead','同级主管','sales','admin');
+            INSERT INTO syn_work_plans(id,owner_id,owner_name,dept_id,dept_name,title,date) VALUES
+            ('peerplan','peerlead','同级主管','sales','销售','平级计划','2026-11-15'),
+            ('teamplan','new','新员工','child','销售组','下级计划','2026-11-30');`)
+		user = lead
+		if len(matrix("&owner=peerlead").Groups) != 0 {
+			t.Fatal("unrelated leader visible")
+		}
+		call("GET", "work-plans/peerplan", "", 404)
+		call("GET", "work-plans/teamplan", "", 200)
+		call("GET", "work-plans?month=invalid", "", 400)
+		user = owner
+		call("GET", "work-plans/teamplan", "", 404)
+		if rows := string(call("GET", "work-plans?month=2026-11", "", 200)); strings.Contains(rows, "teamplan") || strings.Contains(rows, "peerplan") {
+			t.Fatal("plan list leaked")
+		}
+		run(`INSERT INTO syn_daily_reports(id,owner_id,owner_name,dept_id,dept_name,report_date,report_month,work_type,work_mode,status,plan_content)
+            SELECT 'visit'||d,'wanghy','王海洋','sales','销售',date '2027-01-01','2027-01','拜访','现场上门','已闭环','走访' FROM generate_series(1,2) d;`)
+		if days, err := m.CountOnsiteDays(owner.ID, "2027-01"); days != 1 || err != nil {
+			t.Fatal("day dedup", days, err)
+		}
+	})
+	t.Run("50 members x 31 days", func(t *testing.T) {
+		user = lead
+		run(`INSERT INTO sys_depts VALUES('bench','矩阵组','sales','/sales/');
+        INSERT INTO sys_users(id,name,dept_id,manager_id) SELECT 'member'||n,'成员'||n,'bench','chenzy' FROM generate_series(1,50) n;
+        INSERT INTO syn_daily_reports(id,owner_id,owner_name,dept_id,dept_name,report_date,report_month,work_type,work_mode,status,plan_content)
+        SELECT u.id||'-'||d,u.id,u.name,'bench','矩阵组',date '2026-12-01'+d,'2026-12','客户拜访','现场上门','已闭环','本日走访' FROM sys_users u CROSS JOIN generate_series(0,30) d WHERE u.dept_id='bench';`)
+		if got := matrix("&dept=bench"); len(got.Groups) != 1 || len(got.Groups[0].Members) != 50 || got.Total != 1550 || len(got.Reports) != 1550 {
+			t.Fatal("matrix shape", got.Total)
+		}
+		if os.Getenv("SYNERGY_MATRIX_TIMING") == "1" {
+			times := make([]time.Duration, 100)
+			for i := range times {
+				req := httptest.NewRequest("GET", "/api/v1/synergy/daily-reports/matrix?month=2026-12&dept=bench", nil)
+				w := httptest.NewRecorder()
+				start := time.Now()
+				router.ServeHTTP(w, req)
+				times[i] = time.Since(start)
+				if w.Code != 200 {
+					t.Fatal("handler", w.Code)
+				}
+			}
+			sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
+			t.Logf("50x31 handler median=%v P99=%v", times[49], times[98])
+		}
+	})
 }
 
 type portalFeatures struct {
