@@ -38,6 +38,8 @@ SET description = '销售发货与项目领料出库放行审批'
 WHERE code = 'wf_stock_out' AND description LIKE '%借测%';
 
 -- 清理已关闭借测模块的演示待办，确保流程中心零「借测」文案残留
+DELETE FROM wf_approval_logs
+WHERE instance_id IN (SELECT id FROM wf_instances WHERE template_code = 'wf_sales_loan');
 DELETE FROM wf_tasks
 WHERE instance_id IN (SELECT id FROM wf_instances WHERE template_code = 'wf_sales_loan');
 DELETE FROM wf_instances
