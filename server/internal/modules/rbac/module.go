@@ -1,0 +1,102 @@
+package rbac
+
+import (
+	"context"
+	"sync"
+
+	"github.com/casbin/casbin/v2"
+	gormadapter "github.com/casbin/gorm-adapter/v3"
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+var _ shared.FeatureChecker = (*Module)(nil)
+var _ shared.PermissionEnforcer = (*Module)(nil)
+
+type Module struct {
+	deps      *shared.Deps
+	editionMu sync.RWMutex
+	policyMu  sync.RWMutex
+	engine    *casbin.Enforcer
+	scopes    map[string]shared.DataScopeMode
+}
+
+// NewModule 在 SQL 迁移完成后调用。仅在初始策略加载成功后发布共享接口。
+func NewModule(deps *shared.Deps) (*Module, error) {
+	if _, err := gormadapter.NewAdapterByDB(deps.DB); err != nil {
+		return nil, err
+	}
+	m := &Module{deps: deps}
+	if err := m.refresh(context.Background(), nil); err != nil {
+		return nil, err
+	}
+	deps.Features, deps.Perm = m, m
+	return m, nil
+}
+
+func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
+	group := authed.Group("/admin/rbac", func(c *gin.Context) {
+		user := shared.CurrentUser(c)
+		if user == nil || user.ID == "" {
+			response.Unauthorized(c, "请先登录")
+			c.Abort()
+			return
+		}
+		c.Next()
+	})
+	group.GET("/edition", m.getEdition)
+	group.Use(func(c *gin.Context) {
+		if !shared.CurrentUser(c).IsAdmin {
+			response.Forbidden(c, "仅管理员可操作")
+			c.Abort()
+			return
+		}
+		c.Next()
+	})
+	group.PUT("/edition", m.putEdition)
+	group.PUT("/features", m.putFeature)
+	group.GET("/matrix", m.matrix)
+	group.PUT("/roles/:roleId/menus", m.putMenus)
+	group.PUT("/roles/:roleId/scope", m.putScope)
+	group.POST("/user-overrides", m.putOverride)
+	group.DELETE("/user-overrides/:id", m.deleteOverride)
+
+	// 兼容现有前端 edition.api.ts 使用的保存路径。
+	group.PUT("/roles/:roleId/data-scope", m.putScope)
+	group.PUT("/user-overrides", m.putOverride)
+}
+
+// 配置、持久化策略和新引擎在同一事务内准备，提交失败时继续使用旧策略。
+func (m *Module) refresh(ctx context.Context, write func(*gorm.DB) error) error {
+	m.policyMu.Lock()
+	defer m.policyMu.Unlock()
+	var next *casbin.Enforcer
+	scopes := make(map[string]shared.DataScopeMode)
+	err := m.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if write != nil {
+			if err := write(tx); err != nil {
+				return err
+			}
+		}
+		roles, err := listRoles(tx)
+		var overrides []UserActionOverride
+		if err != nil {
+			return err
+		}
+		if err := tx.Find(&overrides).Error; err != nil {
+			return err
+		}
+		for _, role := range roles {
+			scopes[roleSubject(role.RoleID)] = role.DataScope
+		}
+		next, err = loadEngine(tx, roles, overrides)
+		return err
+	})
+	if err == nil {
+		m.engine, m.scopes = next, scopes
+	}
+	return err
+}
