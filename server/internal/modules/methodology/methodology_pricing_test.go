@@ -414,6 +414,10 @@ func TestPostgresRoutes(t *testing.T) {
 		call("POST", "workflows/tasks/"+task.ID+"/action", `{"action":"approve"}`, 200)
 		u.ID = "owner"
 		if i < 3 {
+			var status string
+			if err := tx.Table("sal_price_approvals").Select("status").Where("id=?", a.ID).Row().Scan(&status); err != nil || status != "pending" {
+				t.Fatalf("approval step %d: expected pending, got %q (%v)", i+1, status, err)
+			}
 			call("POST", base+"advance-stage", "", 400)
 		}
 	}

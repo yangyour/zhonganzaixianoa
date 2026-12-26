@@ -63,7 +63,8 @@ func bindDocument(tx *gorm.DB, u *shared.AuthUser, r *StartRequest) error {
 }
 
 func (s *Service) finishDocument(tx *gorm.DB, i *Instance) error {
-	if i.RelatedBizID == "" || i.RelatedBizType == "project" {
+	// Advancing to the next approval node leaves the business document pending.
+	if i.Status == "RUNNING" || i.RelatedBizID == "" || i.RelatedBizType == "project" {
 		return nil
 	}
 	approved := i.Status == "APPROVED"
@@ -81,7 +82,7 @@ func (s *Service) finishDocument(tx *gorm.DB, i *Instance) error {
 		if approved && !enabled("synergy.expense") {
 			return errForbidden
 		}
-		status := map[string]string{"APPROVED": "已审批", "REJECTED": "已驳回", "WITHDRAWN": "已撤回"}[i.Status]
+		status := map[string]string{"APPROVED": "已审批", "REJECTED": "已驳回", "WITHDRAWN": "已撤回", "CANCELLED": "已撤回"}[i.Status]
 		result = tx.Table("syn_expense_accounts").Where("id=? AND owner_id IN ? AND amount=? AND status='审批中'", i.RelatedBizID, idAliases(i.InitiatorID), i.Amount).Update("status", status)
 	case i.TemplateCode == "wf_sales_contract" && i.RelatedBizType == "salesContract":
 		if approved && !enabled("commerce.salesContract") {
@@ -132,7 +133,7 @@ func finishPricing(tx *gorm.DB, i *Instance) error {
 		Where("id=(SELECT project_id FROM sal_price_approvals WHERE id=? AND workflow_id=?)", i.RelatedBizID, i.ID).Take(&project).Error; err != nil {
 		return err
 	}
-	status := map[string]string{"APPROVED": "approved", "REJECTED": "rejected", "WITHDRAWN": "cancelled"}[i.Status]
+	status := map[string]string{"APPROVED": "approved", "REJECTED": "rejected", "WITHDRAWN": "cancelled", "CANCELLED": "cancelled"}[i.Status]
 	res := tx.Table("sal_price_approvals").Where("id=? AND workflow_id=? AND status='pending' AND sales_total=?", i.RelatedBizID, i.ID, i.Amount).Update("status", status)
 	if res.Error != nil {
 		return res.Error
