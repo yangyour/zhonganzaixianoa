@@ -2323,11 +2323,6 @@ const KPI_FE_TO_GO_CODE: Record<string, string> = Object.fromEntries(
   Object.entries(KPI_GO_TO_FE_CODE).map(([goCode, feCode]) => [feCode, goCode])
 );
 
-const KPI_FE_TO_GO_EXTRA_CANDIDATES: Record<string, string[]> = {
-  // 售前模板的 KPI_PRESALES_WIN_AMT 在后端指标表中无独立外键，无冲突映射为有效签约/立项指标码
-  KPI_PRESALES_WIN_AMT: ['KPI_CONTRACT_SIGNED', 'KPI_STRATEGIC_SIGNED', 'KPI_NEW_PROJECTS'],
-};
-
 const KNOWN_KPI_BACKEND_USER_IDS: Record<string, string> = {
   向望俊: 'user:admin',
   陈志远: 'user:chenzy',
@@ -2389,38 +2384,12 @@ export function resolveKpiPeriodRange(
   };
 }
 
-function mapTemplateItemsToBackend(items: KpiTemplateItem[]): KpiTemplateItem[] {
-  const used = new Set<string>();
-  const firstPass = items.map((it) => {
-    const rawCode = String(it.metricCode || '').trim();
-    if (KPI_FE_TO_GO_EXTRA_CANDIDATES[rawCode]) {
-      return { it, rawCode, pendingExtra: true };
-    }
-    const mapped = KPI_FE_TO_GO_CODE[rawCode] || rawCode;
-    used.add(mapped);
-    return { it, rawCode: mapped, pendingExtra: false };
-  });
-
-  const resolved: KpiTemplateItem[] = [];
-  const seen = new Set<string>();
-  for (const entry of firstPass) {
-    let code = entry.rawCode;
-    if (entry.pendingExtra) {
-      const candidates = KPI_FE_TO_GO_EXTRA_CANDIDATES[entry.rawCode] || [];
-      code = candidates.find((c) => !used.has(c)) || candidates[0] || entry.rawCode;
-      used.add(code);
-    }
-    if (!code || seen.has(code)) continue;
-    seen.add(code);
-    resolved.push({
-      metricCode: code,
-      weight: Math.max(1, Math.round(safeNumber(entry.it.weight, 10))),
-      baseline: Math.max(0, safeNumber(entry.it.baseline, 0)),
-      target: Math.max(1, safeNumber(entry.it.target, 100)),
-      capped: Boolean(entry.it.capped),
-    });
-  }
-  return resolved;
+// 签约原始单据以元存储，目标和其余万元指标均使用各自的业务单位。
+function displayedActual(code: string, value: number): number {
+  const amount = code === 'KPI_CONTRACT_SIGNED' || code === 'KPI_STRATEGIC_SIGNED'
+    ? value / 10000
+    : value;
+  return safeRound(amount, 4);
 }
 
 const EVIDENCE_SOURCE_LABELS: Record<string, string> = {
@@ -2480,17 +2449,10 @@ function enrichRemoteKpiMetric(
     KPI_METRIC_LIBRARY.find((x) => x.code === code || x.code === feCode) ||
     customMetrics.find((x) => x.code === code || x.code === feCode);
   const unit = String(m.unit || base?.unit || '项');
-  const isGrossMarginMetric = code === 'KPI_NET_MARGIN' || feCode === 'KPI_GROSS_PROFIT';
-  const displayUnit = isGrossMarginMetric
-    ? '%'
-    : code === 'KPI_RECEIPT_VERIFIED'
-    ? '万'
-    : unit === '元' && base?.unit === '万'
+  const displayUnit = code === 'KPI_CONTRACT_SIGNED' || code === 'KPI_STRATEGIC_SIGNED'
     ? '万'
     : unit;
-  const rawName = String(m.name || base?.name || code);
-  const displayName =
-    isGrossMarginMetric && rawName === '净毛利额' ? '平均毛利率' : rawName;
+  const displayName = String(m.name || base?.name || code);
   return {
     code,
     name: displayName,
@@ -2567,7 +2529,8 @@ export async function listKpiMetrics(
       `${ANALYTICS_KPI_ENDPOINTS.kpi.metrics}${qs}`,
       { method: 'GET', signal }
     );
-    if (Array.isArray(res.data) && res.data.length > 0) {
+    if (!Array.isArray(res.data)) throw new Error('指标库加载失败');
+    if (res.data.length > 0) {
       const adapted = res.data
         .map((raw) => enrichRemoteKpiMetric(raw, customMetrics))
         .filter((x): x is KpiMetricDefinition => Boolean(x));
@@ -2577,10 +2540,10 @@ export async function listKpiMetrics(
           : adapted;
       return { data: filtered, source: 'remote' };
     }
-    return { data: local, source: 'remote' };
+    return { data: [], source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: [], source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
@@ -2634,18 +2597,12 @@ export async function createKpiMetric(
     const res = await request<Record<string, unknown>>(ANALYTICS_KPI_ENDPOINTS.kpi.metrics, {
       method: 'POST',
       body: JSON.stringify({
-        code: created.code,
-        name: created.name,
-        unit: created.unit,
+        ...created,
         builtin: false,
       }),
     });
-    const merged: KpiMetricDefinition = {
-      ...created,
-      code: String(res.data?.code || created.code),
-      name: String(res.data?.name || created.name),
-      unit: String(res.data?.unit || created.unit),
-    };
+    const merged = enrichRemoteKpiMetric(res.data, [created]);
+    if (!merged || merged.code !== created.code) throw new Error('指标保存结果不匹配');
     return { data: merged, source: 'remote' };
   } catch (err) {
     return { data: created, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -2668,21 +2625,23 @@ export async function listKpiTemplates(
       method: 'GET',
       signal,
     });
-    if (Array.isArray(res.data) && res.data.length > 0) {
-      const adapted: KpiTemplateConfig[] = res.data.map((raw, idx) => {
+    if (!Array.isArray(res.data)) throw new Error('考核模板加载失败');
+    if (res.data.length > 0) {
+      const adapted: KpiTemplateConfig[] = res.data.map((raw) => {
         const t = (raw || {}) as Record<string, unknown>;
-        const rawItems = Array.isArray(t.items) ? t.items : [];
+        if (!t.id || !Array.isArray(t.items)) throw new Error('考核模板不完整');
+        const rawItems = t.items;
         const items: KpiTemplateItem[] = rawItems.map((ri) => {
           const it = (ri || {}) as Record<string, unknown>;
           const metricCode = String(it.metricCode || '');
-          const target = Math.max(1, safeNumber(it.target, 100));
+          const target = safeNumber(it.target);
           const baseline =
             it.baseline !== undefined
               ? Math.max(0, safeNumber(it.baseline))
               : Math.round(target * 0.7);
           return {
             metricCode,
-            weight: Math.max(1, Math.round(safeNumber(it.weight, 10))),
+            weight: safeNumber(it.weight),
             baseline,
             target,
             capped: typeof it.capped === 'boolean' ? it.capped : true,
@@ -2692,7 +2651,7 @@ export async function listKpiTemplates(
         const cycle: KpiTemplateConfig['cycle'] =
           rawCycle === '月度' || rawCycle === '年度' ? rawCycle : '季度';
         return {
-          id: String(t.id || `remote-tpl-${idx}`),
+          id: String(t.id),
           name: String(t.name || '岗位考核模板'),
           targetRole: String(t.targetRole || '通用岗位'),
           cycle,
@@ -2706,15 +2665,15 @@ export async function listKpiTemplates(
         persistedIds: adapted.map((t) => t.id),
       };
     }
-    return { data: fallbackTemplates, source: 'remote', persistedIds: [] };
+    return { data: [], source: 'remote', persistedIds: [] };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: fallbackTemplates, source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: [], source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
 /**
- * 保存 KPI 组装模板（强校验总权重严格等于 100%，并兼容售前模板指标码映射）
+ * 保存 KPI 组装模板，每个指标使用独立编码，权重之和必须为 100%。
  * PUT /api/v1/kpi/templates
  */
 export async function saveKpiTemplate(
@@ -2734,10 +2693,13 @@ export async function saveKpiTemplate(
   if (API_MODE !== 'remote') {
     return { data: normalized, source: 'mock' };
   }
-  const backendItems = mapTemplateItemsToBackend(normalized.items);
-  const backendCheck = validateKpiTemplateWeights(backendItems);
-  if (!backendCheck.ok) {
-    throw new Error(backendCheck.message || '模板存在重复或无效指标，请调整后重试');
+  const backendItems = normalized.items.map((item) => ({
+    ...item,
+    metricCode: KPI_FE_TO_GO_CODE[item.metricCode] || item.metricCode,
+  }));
+  if (backendItems.some((item) => !Number.isInteger(item.weight) || !Number.isFinite(item.target) || item.target <= 0) ||
+      new Set(backendItems.map((item) => item.metricCode)).size !== backendItems.length) {
+    throw new Error('权重须为正整数，目标须大于零，指标不能重复');
   }
   try {
     const res = await request<Record<string, unknown>>(ANALYTICS_KPI_ENDPOINTS.kpi.templates, {
@@ -2747,46 +2709,18 @@ export async function saveKpiTemplate(
         name: normalized.name,
         targetRole: normalized.targetRole,
         cycle: normalized.cycle,
-        items: backendItems.map((it) => ({
-          metricCode: it.metricCode,
-          weight: it.weight,
-          target: it.target,
-          capped: it.capped,
-        })),
+        items: backendItems,
       }),
     });
-    const raw = (res.data || {}) as Record<string, unknown>;
-    const rawItems = Array.isArray(raw.items) ? raw.items : [];
-    const items: KpiTemplateItem[] =
-      rawItems.length > 0
-        ? rawItems.map((ri, idx) => {
-            const it = (ri || {}) as Record<string, unknown>;
-            const metricCode = String(it.metricCode || backendItems[idx]?.metricCode || '');
-            const draftMatch =
-              normalized.items.find((d) => isSameKpiMetricCode(d.metricCode, metricCode)) ||
-              backendItems[idx];
-            const target = Math.max(1, safeNumber(it.target, draftMatch?.target ?? 100));
-            return {
-              metricCode,
-              weight: Math.max(1, Math.round(safeNumber(it.weight, draftMatch?.weight ?? 10))),
-              baseline: draftMatch?.baseline ?? Math.round(target * 0.7),
-              target,
-              capped: typeof it.capped === 'boolean' ? it.capped : (draftMatch?.capped ?? true),
-            };
-          })
-        : backendItems;
-    const rawCycle = String(raw.cycle || normalized.cycle);
-    const cycle: KpiTemplateConfig['cycle'] =
-      rawCycle === '月度' || rawCycle === '年度' ? rawCycle : '季度';
+    const saved = res.data;
+    if (!saved?.id || !Array.isArray(saved.items) || saved.items.length !== backendItems.length ||
+        saved.id !== normalized.id || saved.items.some((item, i) => {
+          const draft = backendItems[i];
+          return item.metricCode !== draft.metricCode || item.weight !== draft.weight ||
+            item.baseline !== draft.baseline || item.target !== draft.target || item.capped !== draft.capped;
+        })) throw new Error('模板保存结果不匹配');
     return {
-      data: {
-        id: String(raw.id || normalized.id),
-        name: String(raw.name || normalized.name),
-        targetRole: String(raw.targetRole || normalized.targetRole),
-        cycle,
-        items,
-        updatedAt: getTodayStr(),
-      },
+      data: { ...normalized, items: backendItems },
       source: 'remote',
     };
   } catch (err) {
@@ -2920,20 +2854,20 @@ export async function dispatchKpiTemplate(
       }
     });
 
-    const dispatches: KpiDispatchRecord[] =
-      firstEvalByUser.size > 0
-        ? Array.from(firstEvalByUser.entries()).map(([uid, ev], idx) => ({
-            id: ev.id,
-            empName: ev.userName || payload.empNames[idx] || uid,
-            templateId: ev.templateId,
-            templateName: payload.templateName,
-            cycle: payload.cycle,
-            period: periodLabel,
-            status: '考核中',
-            autoScore: 0,
-            dispatchedAt: today,
-          }))
-        : localDispatches;
+    if (firstEvalByUser.size !== userIds.length || userIds.some((id) => !firstEvalByUser.has(id))) {
+      throw new Error('派发人数不一致，请刷新后核对');
+    }
+    const dispatches: KpiDispatchRecord[] = Array.from(firstEvalByUser.entries()).map(([uid, ev]) => ({
+      id: ev.id,
+      empName: ev.userName || payload.empNames[userIds.indexOf(uid)] || uid,
+      templateId: ev.templateId,
+      templateName: payload.templateName,
+      cycle: payload.cycle,
+      period: periodLabel,
+      status: '考核中',
+      autoScore: 0,
+      dispatchedAt: today,
+    }));
 
     return {
       data: {
@@ -2964,31 +2898,26 @@ export async function listRemoteKpiEvaluationsRaw(
   signal?: AbortSignal
 ): Promise<RemoteKpiEvaluationRow[]> {
   if (API_MODE !== 'remote') return [];
-  try {
-    const qs = buildQueryString(params);
-    const res = await request<unknown[]>(
-      `${ANALYTICS_KPI_ENDPOINTS.kpi.evaluations}${qs}`,
-      { method: 'GET', signal }
-    );
-    if (!Array.isArray(res.data)) return [];
-    return res.data
-      .map((item) => {
-        const ev = (item || {}) as Record<string, unknown>;
-        return {
-          id: String(ev.id || ''),
-          userId: String(ev.userId || ''),
-          userName: typeof ev.userName === 'string' ? ev.userName : undefined,
-          templateId: String(ev.templateId || ''),
-          metricCode: String(ev.metricCode || ''),
-          periodStart: String(ev.periodStart || ''),
-          periodEnd: String(ev.periodEnd || ''),
-        };
-      })
-      .filter((ev) => Boolean(ev.id));
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return [];
-  }
+  const qs = buildQueryString(params);
+  const res = await request<unknown[]>(
+    `${ANALYTICS_KPI_ENDPOINTS.kpi.evaluations}${qs}`,
+    { method: 'GET', signal }
+  );
+  if (!Array.isArray(res.data)) throw new Error('考核记录加载失败');
+  return res.data
+    .map((item) => {
+      const ev = (item || {}) as Record<string, unknown>;
+      return {
+        id: String(ev.id || ''),
+        userId: String(ev.userId || ''),
+        userName: typeof ev.userName === 'string' ? ev.userName : undefined,
+        templateId: String(ev.templateId || ''),
+        metricCode: String(ev.metricCode || ''),
+        periodStart: String(ev.periodStart || ''),
+        periodEnd: String(ev.periodEnd || ''),
+      };
+    })
+    .filter((ev) => Boolean(ev.id));
 }
 
 /**
@@ -3336,7 +3265,7 @@ export async function listKpiEvaluations(
   signal?: AbortSignal
 ): Promise<AnalyticsApiResult<KpiEvaluationSnapshot>> {
   const period = params.period || '2026 Q4';
-  const rows: KpiEvalMetricRow[] = params.template
+  const rows: KpiEvalMetricRow[] = API_MODE !== 'remote' && params.template
     ? params.template.items
         .map((item) => {
           const def = resolveKpiMetricDefinition(item.metricCode, params.allMetrics);
@@ -3360,12 +3289,12 @@ export async function listKpiEvaluations(
       ? safeRound(rows.reduce((s, r) => s + r.rawRate * r.item.weight, 0) / totalWeight, 1)
       : 0;
 
-  const dispatchRecord =
+  const dispatchRecord = API_MODE === 'remote' ? null :
     params.dispatches.find(
       (d) => d.empName === params.empName && d.templateId === params.template?.id
     ) || null;
 
-  const calibrationLogs = readKpiCalibrationAudits().filter(
+  const calibrationLogs = API_MODE === 'remote' ? [] : readKpiCalibrationAudits().filter(
     (log) =>
       log.empName === params.empName &&
       (!params.template || log.templateId === params.template.id)
@@ -3386,131 +3315,56 @@ export async function listKpiEvaluations(
     return { data: local, source: 'mock' };
   }
   try {
-    const qs = buildQueryString({
-      userId: params.userId,
-      empName: params.userId ? undefined : params.empName,
-      templateId: params.template?.id,
-    });
-    const res = await request<unknown>(
-      `${ANALYTICS_KPI_ENDPOINTS.kpi.evaluations}${qs}`,
+    const { template } = params;
+    if (!params.userId || !template) throw new Error('请选择员工和模板');
+    const { periodStart, periodEnd } = resolveKpiPeriodRange(template.cycle, period);
+    const qs = buildQueryString({ userId: params.userId, templateId: template.id, periodStart, periodEnd });
+    const res = await request<Record<string, unknown>[]>(
+      ANALYTICS_KPI_ENDPOINTS.kpi.evaluations + qs,
       { method: 'GET', signal }
     );
-    if (Array.isArray(res.data) && res.data.length > 0) {
-      const rawEntries = res.data
-        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
-      const firstPeriodStart = String(rawEntries[0]?.periodStart || '');
-      const firstPeriodEnd = String(rawEntries[0]?.periodEnd || '');
-      const latestEntries =
-        firstPeriodStart && firstPeriodEnd
-          ? rawEntries.filter(
-              (ev) =>
-                String(ev.periodStart || '') === firstPeriodStart &&
-                String(ev.periodEnd || '') === firstPeriodEnd
-            )
-          : rawEntries;
-
-      const remoteRows: KpiEvalMetricRow[] = [];
-      latestEntries.forEach((ev) => {
-        const rawCode = String(ev.metricCode || '');
-        const def = resolveKpiMetricDefinition(rawCode, params.allMetrics);
-        if (!def) return;
-        const tplItem = params.template?.items.find(
-          (it) =>
-            it.metricCode === rawCode ||
-            it.metricCode === def.code ||
-            KPI_FE_TO_GO_CODE[it.metricCode] === rawCode
-        );
-        const weight = safeNumber(ev.weight, tplItem?.weight ?? def.defaultWeight);
-        const rawTarget = safeNumber(ev.target, tplItem?.target ?? def.defaultTarget);
-        const rawActual = safeNumber(ev.actualValue, safeNumber(ev.systemActualValue));
-        const isWanMetric = def.unit === '万';
-        const target = isWanMetric && rawTarget >= 10000 ? safeRound(rawTarget / 10000, 1) : rawTarget;
-        const actual = isWanMetric && rawActual >= 10000 ? safeRound(rawActual / 10000, 1) : safeRound(rawActual, 2);
-        const capped = typeof ev.capped === 'boolean' ? ev.capped : (tplItem?.capped ?? def.defaultCapped);
-        const baseline = tplItem?.baseline ?? Math.round(target * 0.7);
-        const { rawRate, effectiveRate, score } = computeKpiItemScore({
-          actual,
-          target,
-          weight,
-          capped,
-        });
-        const calibratedScore =
-          typeof ev.calibratedScore === 'number' && Number.isFinite(ev.calibratedScore)
-            ? safeRound(ev.calibratedScore, 1)
-            : null;
-        const calibrationReason =
-          typeof ev.calibrationReason === 'string' && ev.calibrationReason.trim()
-            ? ev.calibrationReason.trim()
-            : null;
-        remoteRows.push({
-          evaluationId: String(ev.id || ''),
-          userId: String(ev.userId || params.userId || ''),
-          periodStart: String(ev.periodStart || ''),
-          periodEnd: String(ev.periodEnd || ''),
-          calibratedScore,
-          calibrationReason,
-          item: { metricCode: def.code, weight, baseline, target, capped },
-          def,
-          actual,
-          evidences: [],
-          rawRate,
-          effectiveRate,
-          score,
-        });
-      });
-      if (remoteRows.length > 0) {
-        const wSum = remoteRows.reduce((s, r) => s + r.item.weight, 0);
-        const rAuto = safeRound(remoteRows.reduce((s, r) => s + r.score, 0), 1);
-        const rAvg =
-          wSum > 0
-            ? safeRound(remoteRows.reduce((s, r) => s + r.rawRate * r.item.weight, 0) / wSum, 1)
-            : 0;
-        const remoteCalibLogs: KpiCalibrationAuditLog[] = remoteRows
-          .filter((r) => r.evaluationId && r.calibratedScore !== null && r.calibrationReason)
-          .map((r) => {
-            const cScore = r.calibratedScore as number;
-            return {
-              id: `remote-cal-${r.evaluationId}`,
-              evaluationId: r.evaluationId as string,
-              empName: params.empName,
-              templateId: params.template?.id || '',
-              templateName: params.template?.name || '岗位考核模板',
-              period:
-                r.periodStart && r.periodEnd ? `${r.periodStart} ~ ${r.periodEnd}` : period,
-              autoScore: rAuto,
-              calibratedScore: cScore,
-              delta: safeRound(cScore - rAuto, 1),
-              note: r.calibrationReason as string,
-              calibratorName: '主管复核',
-              calibratedAt: r.periodEnd || getTodayStr(),
-            };
-          });
-        const mergedLogs: KpiCalibrationAuditLog[] = [...calibrationLogs];
-        remoteCalibLogs.forEach((rLog) => {
-          const exists = mergedLogs.some(
-            (l) =>
-              l.evaluationId === rLog.evaluationId &&
-              l.calibratedScore === rLog.calibratedScore &&
-              l.note === rLog.note
-          );
-          if (!exists) {
-            mergedLogs.unshift(rLog);
-          }
-        });
-        return {
-          data: {
-            ...local,
-            rows: remoteRows,
-            primaryEvaluationId: remoteRows.find((r) => Boolean(r.evaluationId))?.evaluationId,
-            autoScore: rAuto,
-            avgAchieveRate: rAvg,
-            calibrationLogs: mergedLogs,
-          },
-          source: 'remote',
-        };
+    if (!Array.isArray(res.data)) throw new Error('考核记录加载失败');
+    const remoteRows = res.data.map((ev): KpiEvalMetricRow => {
+      const code = String(ev.metricCode);
+      const def = resolveKpiMetricDefinition(code, params.allMetrics);
+      const item = template.items.find((it) => isSameKpiMetricCode(it.metricCode, code));
+      if (!def || !item || !ev.id || ev.userId !== params.userId || ev.templateId !== template.id ||
+          ev.periodStart !== periodStart || ev.periodEnd !== periodEnd ||
+          !Number.isFinite(ev.actualValue) || !Number.isFinite(ev.score) ||
+          ev.weight !== item.weight || ev.target !== item.target || ev.capped !== item.capped) {
+        throw new Error('考核记录与当前模板不匹配，请刷新后查看');
       }
-    }
-    return { data: local, source: 'remote' };
+      const actual = displayedActual(code, Number(ev.actualValue));
+      const rawRate = safeRound(Math.max(0, actual) / item.target * 100, 1);
+      return {
+        evaluationId: String(ev.id), userId: params.userId, periodStart, periodEnd,
+        calibratedScore: typeof ev.calibratedScore === 'number' ? ev.calibratedScore : null,
+        calibrationReason: typeof ev.calibrationReason === 'string' ? ev.calibrationReason : null,
+        item, def, actual, evidences: [], rawRate, effectiveRate: item.capped ? Math.min(100, rawRate) : rawRate,
+        score: Number(ev.score),
+      };
+    });
+    const sum = remoteRows.reduce((value, row) => value + row.item.weight, 0);
+    const total = safeRound(remoteRows.reduce((value, row) => value + row.score, 0), 1);
+    const weighted = remoteRows.reduce((value, row) => value + row.rawRate * row.item.weight, 0);
+    const logs = remoteRows.flatMap((row): KpiCalibrationAuditLog[] => {
+      if (!row.evaluationId || row.calibratedScore == null || !row.calibrationReason) return [];
+      return [{
+        id: row.evaluationId, evaluationId: row.evaluationId, empName: params.empName,
+        templateId: template.id, templateName: template.name, period,
+        autoScore: total, calibratedScore: row.calibratedScore,
+        delta: safeRound(row.calibratedScore - total, 1), note: row.calibrationReason,
+        calibratorName: '', calibratedAt: '',
+      }];
+    });
+    return {
+      data: {
+        ...local, rows: remoteRows, primaryEvaluationId: remoteRows[0]?.evaluationId,
+        autoScore: total, avgAchieveRate: sum > 0 ? safeRound(weighted / sum, 1) : 0,
+        calibrationLogs: logs,
+      },
+      source: 'remote',
+    };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -3531,23 +3385,22 @@ export async function getKpiEvidenceRecords(
   evidenceCtx: KpiEvidenceContext,
   signal?: AbortSignal
 ): Promise<AnalyticsApiResult<{ actual: number; evidences: KpiEvidenceRecord[] }>> {
-  const local = computeKpiEvidence(params.empName, params.metric, evidenceCtx);
+  const local = API_MODE === 'remote'
+    ? { actual: 0, evidences: [] }
+    : computeKpiEvidence(params.empName, params.metric, evidenceCtx);
   if (API_MODE !== 'remote') {
     return { data: local, source: 'mock' };
   }
   try {
-    const evalId = params.evaluationId || 'live';
-    const qs = buildQueryString({
-      empName: params.empName,
-      metricCode: params.metric.code,
-      period: params.period,
-    });
+    const evalId = params.evaluationId;
+    if (!evalId) throw new Error('没有可核验的考核记录');
+    const qs = buildQueryString({ metricCode: params.metric.code });
     const res = await request<Record<string, unknown>>(
       `${ANALYTICS_KPI_ENDPOINTS.kpi.evidence(evalId)}${qs}`,
       { method: 'GET', signal }
     );
     const d = res.data;
-    if (d && typeof d === 'object') {
+    if (d?.id === evalId && d.metricCode === params.metric.code && Number.isFinite(d.actualValue)) {
       const isWanMetric = params.metric.unit === '万';
       const rawList = Array.isArray(d.evidenceRecords)
         ? d.evidenceRecords
@@ -3558,12 +3411,12 @@ export async function getKpiEvidenceRecords(
         const ev = (entry || {}) as Record<string, unknown>;
         const rawSrc = String(ev.source || '');
         const source = EVIDENCE_SOURCE_LABELS[rawSrc] || rawSrc || '业务单据';
-        const valNum = safeNumber(ev.value);
+        const valNum = displayedActual(params.metric.code, safeNumber(ev.value));
         const formattedVal =
           typeof ev.metricValue === 'string' && ev.metricValue
             ? ev.metricValue
             : isWanMetric
-            ? `¥${(valNum >= 1000 ? valNum / 10000 : valNum).toFixed(1)}万`
+            ? `¥${valNum.toLocaleString('zh-CN', { maximumFractionDigits: 4 })}万`
             : `${safeRound(valNum, 1)}${params.metric.unit}`;
         return {
           id: String(ev.id || `ev-${idx}`),
@@ -3574,17 +3427,10 @@ export async function getKpiEvidenceRecords(
           metricValue: formattedVal,
         };
       });
-      const rawActual = safeNumber(d.actualValue, safeNumber(d.actual, local.actual));
-      const actual =
-        isWanMetric && rawActual >= 1000
-          ? safeRound(rawActual / 10000, 1)
-          : safeRound(rawActual, 2);
-      if (evidences.length > 0 || params.evaluationId) {
-        return { data: { actual, evidences }, source: 'remote' };
-      }
-      return { data: local, source: 'remote' };
+      const actual = displayedActual(params.metric.code, Number(d.actualValue));
+      return { data: { actual, evidences }, source: 'remote' };
     }
-    return { data: local, source: 'remote' };
+    throw new Error('实绩明细与考核记录不匹配');
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -3653,6 +3499,10 @@ export async function calibrateKpiScore(
       {
         method: 'POST',
         body: JSON.stringify({
+          empName: payload.empName,
+          templateId: payload.templateId,
+          period: payload.period,
+          autoScore: autoVal,
           calibrated_score: scoreVal,
           calibration_reason: cleanNote,
           calibratedScore: scoreVal,
@@ -3660,25 +3510,14 @@ export async function calibrateKpiScore(
         }),
       }
     );
-    const remoteRaw = res.data && typeof res.data === 'object' ? res.data : null;
-    const confirmedScore = safeRound(
-      safeNumber(remoteRaw?.calibrated_score ?? remoteRaw?.calibratedScore, scoreVal),
-      1
-    );
-    const confirmedNote =
-      typeof remoteRaw?.calibration_reason === 'string' && remoteRaw.calibration_reason.trim()
-        ? remoteRaw.calibration_reason.trim()
-        : typeof remoteRaw?.note === 'string' && remoteRaw.note.trim()
-        ? remoteRaw.note.trim()
-        : cleanNote;
+    if (res.data?.evaluationId !== cleanEvalId || res.data.calibratedScore !== scoreVal ||
+        res.data.note !== cleanNote) throw new Error('校准结果不匹配，请刷新后核对');
     const confirmedLog: KpiCalibrationAuditLog = {
       ...log,
-      evaluationId: cleanEvalId,
-      calibratedScore: confirmedScore,
-      delta: safeRound(confirmedScore - autoVal, 1),
-      note: confirmedNote,
+      id: String(res.data.id),
+      calibratorName: String(res.data.calibratorName),
+      calibratedAt: String(res.data.calibratedAt),
     };
-    appendKpiCalibrationAudit(confirmedLog);
     return { data: confirmedLog, source: 'remote' };
   } catch (err) {
     return { data: log, source: 'fallback', fallbackReason: getErrMessage(err) };
