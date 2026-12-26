@@ -262,14 +262,21 @@ func (m *Module) UpsertFromProjectPlan(ctx context.Context, u *shared.AuthUser, 
 	return m.saveReport(ctx, u, in, projectID)
 }
 
-// CountOnsiteDays 只统计已闭环的上门记录，按自然日去重，供考勤与 KPI 取数。
+// OnsiteDaysByMonth 由调用方限定可见的员工和月份，按自然日去重。
+func OnsiteDaysByMonth(db *gorm.DB) *gorm.DB {
+	return db.Table("syn_daily_reports").
+		Select("owner_id,report_month,count(DISTINCT report_date) AS onsite_days").
+		Where("work_mode='现场上门' AND status='已闭环'").
+		Group("owner_id,report_month")
+}
+
 func (m *Module) CountOnsiteDays(userID, month string) (int64, error) {
 	if _, err := time.Parse("2006-01", month); err != nil || userID == "" {
 		return 0, errInvalid
 	}
-	var n int64
-	err := m.deps.DB.Table("syn_daily_reports").Where("owner_id=? AND report_month=? AND work_mode='现场上门' AND status='已闭环'", userID, month).Distinct("report_date").Count(&n).Error
-	return n, err
+	var row struct{ OnsiteDays int64 }
+	err := OnsiteDaysByMonth(m.deps.DB).Where("owner_id=? AND report_month=?", userID, month).Scan(&row).Error
+	return row.OnsiteDays, err
 }
 
 func canReview(u *shared.AuthUser, owner string) bool {

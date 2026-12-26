@@ -1,8 +1,6 @@
 package hrai
 
 import (
-	"time"
-
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"zhonganoa-server/internal/modules/synergy"
@@ -24,23 +22,14 @@ func (m module) hrRecords(c *gin.Context, table string, q *gorm.DB) ([]gin.H, er
 			OwnerCol: owner, SalesCol: owner, PreSalesCol: owner, AfterSalesCol: owner, CollabArrayCol: owner,
 		})
 	}
-	rows, err := records(q)
-	if err != nil || len(rows) == 0 || !m.Features.IsEnabled(c.Request.Context(), "synergy.dailyReport") {
-		return rows, err
+	if !m.Features.IsEnabled(c.Request.Context(), "synergy.dailyReport") {
+		return records(q)
 	}
-	reports := synergy.NewModule(&shared.Deps{DB: m.db(c)})
-	for _, row := range rows {
-		id, _ := row["employeeId"].(string)
-		date, _ := row["month"].(string)
-		month, err := time.Parse(time.DateOnly, date)
-		if err != nil {
-			return nil, err
-		}
-		days, err := reports.CountOnsiteDays(id, month.Format("2006-01"))
-		if err != nil {
-			return nil, err
-		}
-		row["onsiteDays"] = days
-	}
-	return rows, nil
+	// 保留精确的员工和月份组合。先限制日报的汇总范围，再左连接保留零外勤的考勤行。
+	const month = "substr(CAST(t.month AS text),1,7)"
+	visible := q.Session(&gorm.Session{}).Select("t.employee_id," + month)
+	visits := synergy.OnsiteDaysByMonth(m.db(c)).Where("(owner_id,report_month) IN (?)", visible)
+	joined := q.Joins("LEFT JOIN (?) AS v ON v.owner_id=t.employee_id AND v.report_month="+month, visits).
+		Select("t.*,COALESCE(v.onsite_days,0) AS onsite_days")
+	return records(m.db(c).Table("(?) AS t", joined))
 }

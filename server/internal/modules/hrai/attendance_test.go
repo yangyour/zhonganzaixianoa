@@ -129,4 +129,50 @@ func TestAttendancePostgres(t *testing.T) {
 	if err := tx.Table("hr_attendance_monthly").Where("employee_id='onsite-a' AND days=19.5").Count(&n).Error; err != nil || n != 1 {
 		t.Fatal("manual attendance changed")
 	}
+	// 额外员工只在三月有考勤。二月和三月的日报不能跨人或跨月混入。
+	run(`INSERT INTO hr_attendance_monthly
+        SELECT 'extra-'||n,'extra-'||n,date '2028-03-01',20 FROM generate_series(1,100) n;
+        INSERT INTO syn_daily_reports(id,owner_id,owner_name,dept_id,dept_name,report_date,report_month,work_type,work_mode,status,plan_content)
+        SELECT 'extra-'||n||'-'||m,'extra-'||n,'员工','sales','销售',make_date(2028,m,m),'2028-0'||m,'拜访','现场上门','已闭环','走访'
+        FROM generate_series(1,100) n CROSS JOIN generate_series(2,3) m;`)
+	var queries int
+	countQuery := func(q *gorm.DB) {
+		if !q.DryRun {
+			queries++
+		}
+	}
+	if err := tx.Callback().Query().After("gorm:query").Register("test:attendance_query", countQuery); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Callback().Row().After("gorm:row").Register("test:attendance_row", countQuery); err != nil {
+		t.Fatal(err)
+	}
+	admin := testAPI(t, d, &shared.AuthUser{ID: "admin", IsAdmin: true})
+	for _, tc := range []struct {
+		path string
+		size int
+	}{{"/hr/attendance?employeeId=onsite-a", 1}, {"/hr/attendance?month=2028-03", 100}, {"/hr/attendance", 102}} {
+		queries = 0
+		if err := json.Unmarshal([]byte(admin("GET", tc.path, "", 200)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if queries != 1 || len(got.Data) != tc.size {
+			t.Fatalf("rows=%d want=%d queries=%d", len(got.Data), tc.size, queries)
+		}
+		for _, row := range got.Data {
+			want := 1.0
+			if row["employeeId"] == "onsite-a" {
+				want = 3
+			}
+			if row["onsiteDays"] != want {
+				t.Fatal("cross-employee or cross-month count")
+			}
+		}
+		t.Logf("attendance rows=%d SQL=%d", tc.size, queries)
+	}
+	queries = 0
+	if err := json.Unmarshal([]byte(call("GET", "/hr/attendance", "", 200)), &got); err != nil || queries != 1 || len(got.Data) != 1 || got.Data[0]["employeeId"] != "onsite-a" {
+		t.Fatal("batch widened scope", queries, err)
+	}
+
 }
