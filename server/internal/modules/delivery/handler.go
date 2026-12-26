@@ -484,20 +484,32 @@ func (h handler) risks(c *gin.Context) {
 	if strings.TrimSpace(in.Description) == "" {
 		in.Description = in.Title
 	}
+	if in.RiskLevel != "" && in.RiskLevel != "高风险" && in.RiskLevel != "阻塞风险" && in.RiskLevel != "中风险" {
+		response.BadRequest(c, "请选择有效的风险等级")
+		return
+	}
 	var r risk
 	err := h.change(c, "risk", func(tx *gorm.DB, o *order) error {
+		previous := ""
 		if in.RiskID != "" {
-			if in.MitigationPlan == nil && in.Resolved == nil {
+			if in.MitigationPlan == nil && in.Resolved == nil && in.RiskLevel == "" {
 				return inputError("请填写应对措施或更新风险状态")
 			}
 			if err := tx.Where("order_id = ? AND id = ?", o.ID, in.RiskID).Take(&r).Error; err != nil {
 				return err
 			}
+			previous = r.RiskLevel
+			if in.RiskLevel != "" && in.RiskLevel != previous {
+				if previous == "阻塞风险" || in.RiskLevel == "中风险" {
+					return inputError("请填写应对措施或解除风险")
+				}
+				r.RiskLevel = in.RiskLevel
+			}
 			if in.Resolved != nil {
 				r.Resolved = *in.Resolved
 			}
 		} else {
-			if in.RiskLevel != "高风险" && in.RiskLevel != "阻塞风险" && in.RiskLevel != "中风险" {
+			if in.RiskLevel == "" {
 				return inputError("请选择有效的风险等级")
 			}
 			if strings.TrimSpace(in.Description) == "" {
@@ -509,9 +521,16 @@ func (h handler) risks(c *gin.Context) {
 			r.MitigationPlan = strings.TrimSpace(*in.MitigationPlan)
 		}
 		if in.RiskID == "" {
-			return tx.Create(&r).Error
+			if err := tx.Create(&r).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Model(&r).Select("RiskLevel", "Resolved", "MitigationPlan").Updates(&r).Error; err != nil {
+			return err
 		}
-		return tx.Model(&r).Select("Resolved", "MitigationPlan").Updates(&r).Error
+		if !r.Resolved && previous != r.RiskLevel && (r.RiskLevel == "阻塞风险" || r.RiskLevel == "高风险") {
+			return h.riskNotice(tx, o, r, shared.CurrentUser(c))
+		}
+		return nil
 	})
 	if err != nil {
 		fail(c, err)
