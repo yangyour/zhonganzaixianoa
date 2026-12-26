@@ -291,7 +291,7 @@ func (s service) advance(c *gin.Context) {
 
 func (s service) bind(c *gin.Context) {
 	u := shared.CurrentUser(c)
-	if !s.deps.Perm.HasAction(c.Request.Context(), u, "channel", "manage") {
+	if !s.deps.Perm.HasAction(c.Request.Context(), u, "integration.wecomTicket", "bind") {
 		response.Forbidden(c, "无权管理群绑定")
 		return
 	}

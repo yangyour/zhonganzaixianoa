@@ -36,7 +36,7 @@ func (permissions) ApplyDataScope(db *gorm.DB, u *shared.AuthUser, _ shared.Scop
 	return db.Where("owner_id = ?", u.ID)
 }
 func (permissions) HasAction(_ context.Context, _ *shared.AuthUser, r, a string) bool {
-	return r == "channel" && a == "manage"
+	return r == "integration.wecomTicket" && a == "bind"
 }
 
 type features struct {
