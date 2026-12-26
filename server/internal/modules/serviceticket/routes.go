@@ -1,0 +1,97 @@
+package serviceticket
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+// RegisterRoutes 接入带用户上下文的路由组。外部网关回调还必须单独验签。
+func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
+	s := service{deps}
+	g := r.Group("/service-tickets", func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 12<<20)
+	}, s.feature("consign.ticket400", "400 工单"))
+	wecom := s.feature("integration.wecomTicket", "企微工单")
+	msp := s.feature("integration.msp", "MSP 服务")
+	g.POST("/wecom/webhook", wecom, signed("WECOM_WEBHOOK_SECRET"), s.webhook)
+	g.POST("/msp/webhook", msp, signed("MSP_WEBHOOK_SECRET"), s.mspWebhook)
+	g.Use(func(c *gin.Context) {
+		if u := shared.CurrentUser(c); u == nil || u.ID == "" {
+			response.Unauthorized(c, "请先登录")
+			c.Abort()
+		} else if deps.Perm == nil {
+			response.Forbidden(c, "无法核对客户权限")
+			c.Abort()
+		}
+	})
+	g.GET("/400", list[Ticket](s, "created_at DESC, id"))
+	g.POST("/400", s.create)
+	g.PUT("/400", s.advance)
+	g.PUT("/400/:id", s.advance)
+	g.POST("/400/:id/reply-wecom", wecom, s.replyWecom)
+	g.POST("/wecom/parse-screenshot", wecom, s.preview)
+	g.GET("/wecom/bindings", wecom, list[binding](s, "group_name, id"))
+	g.POST("/wecom/bindings", wecom, s.bind)
+	g.GET("/inspections", list[inspection](s, "scheduled_date DESC, id"))
+	g.POST("/inspections", s.saveInspection)
+	g.PUT("/inspections/:id", s.saveInspection)
+	g.DELETE("/inspections/:id", s.deleteInspection)
+	g.GET("/msp", msp, list[mspTicket](s, "synced_at DESC, id"))
+	g.POST("/msp/dispatch", msp, s.dispatch)
+}
+
+func (s service) feature(key, label string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if s.deps.Features == nil || !s.deps.Features.IsEnabled(c.Request.Context(), key) {
+			response.Forbidden(c, label+"未启用")
+			c.Abort()
+		}
+	}
+}
+
+// 对接网关转发的 JSON。X-Signature = hex(HMAC-SHA256(secret, X-Timestamp+"."+原始请求体))。
+func signed(secretName string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		key := os.Getenv(secretName)
+		if key == "" {
+			response.Fail(c, 503, 50301, "回调尚未配置")
+			c.Abort()
+			return
+		}
+		ts := c.GetHeader("X-Timestamp")
+		sec, err := strconv.ParseInt(ts, 10, 64)
+		now := time.Now().Unix()
+		if err != nil || sec < now-300 || sec > now+300 {
+			response.Unauthorized(c, "回调时间无效")
+			c.Abort()
+			return
+		}
+		raw, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			response.BadRequest(c, "无法读取回调")
+			c.Abort()
+			return
+		}
+		mac := hmac.New(sha256.New, []byte(key))
+		mac.Write([]byte(ts + "."))
+		mac.Write(raw)
+		sig, err := hex.DecodeString(c.GetHeader("X-Signature"))
+		if err != nil || !hmac.Equal(sig, mac.Sum(nil)) {
+			response.Unauthorized(c, "回调签名无效")
+			c.Abort()
+			return
+		}
+		c.Request.Body = io.NopCloser(bytes.NewReader(raw))
+	}
+}

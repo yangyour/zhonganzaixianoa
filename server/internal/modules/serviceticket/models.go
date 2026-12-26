@@ -1,0 +1,133 @@
+package serviceticket
+
+import (
+	"fmt"
+	"time"
+)
+
+// PostgreSQL DATE 按日历日返回，不转换时区。
+type date string
+
+func (d *date) Scan(value any) error {
+	switch v := value.(type) {
+	case time.Time:
+		*d = date(v.Format(time.DateOnly))
+	case string:
+		*d = date(v)
+	case nil:
+		*d = ""
+	default:
+		return fmt.Errorf("invalid date: %T", value)
+	}
+	return nil
+}
+
+type Customer struct {
+	CustomerID   string `json:"customerId"`
+	CustomerName string `json:"customerName"`
+}
+
+type TicketInput struct {
+	Customer
+	ChannelName  string `json:"channelName"`
+	VendorBrand  string `json:"vendorBrand"`
+	SNCode       string `json:"snCode" gorm:"column:sn_code"`
+	Source       string `json:"source"`
+	Severity     string `json:"severity"`
+	Title        string `json:"title"`
+	Description  string `json:"description"`
+	AssigneeID   string `json:"assigneeId"`
+	AssigneeName string `json:"assigneeName"`
+}
+
+type extraction struct {
+	Source    string `json:"source,omitempty"`
+	SNCode    string `json:"snCode,omitempty"`
+	Model     string `json:"model,omitempty"`
+	ErrorCode string `json:"errorCode,omitempty"`
+	Fault     string `json:"fault,omitempty"`
+}
+
+type Ticket struct {
+	ID       string `json:"id" gorm:"primaryKey"`
+	TicketNo string `json:"ticketNo" gorm:"uniqueIndex"`
+	TicketInput
+	WarrantyStatus   string     `json:"warrantyStatus"`
+	ServiceEnd       *date      `json:"serviceEnd" gorm:"type:date"`
+	WarrantyExpired  bool       `json:"warrantyExpired" gorm:"-"`
+	SuggestRenewal   bool       `json:"suggestRenewal" gorm:"-"`
+	WecomChatID      string     `json:"wecomChatId"`
+	WecomMsgID       string     `json:"wecomMsgId"`
+	ScreenshotKey    string     `json:"screenshotKey"`
+	OCRExtractedJSON extraction `json:"ocrExtractedJson" gorm:"column:ocr_extracted_json;serializer:json;type:jsonb"`
+	Status           string     `json:"status"`
+	WorkHours        float64    `json:"workHours"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	ClosedAt         *time.Time `json:"closedAt"`
+}
+
+func (Ticket) TableName() string { return "srv_tickets_400" }
+
+type screenshot struct {
+	TicketInput
+	ChatID        string `json:"chatId"`
+	MsgID         string `json:"msgId"`
+	Text          string `json:"text"`
+	OCRText       string `json:"ocrText"`
+	Image         []byte `json:"imageBase64"`
+	ScreenshotKey string `json:"screenshotKey"`
+}
+
+type binding struct {
+	ID        string `json:"id"`
+	ChatID    string `json:"chatId" gorm:"uniqueIndex"`
+	GroupName string `json:"groupName"`
+	Customer
+	ChannelName       string `json:"channelName"`
+	DefaultAssigneeID string `json:"defaultAssigneeId"`
+	Active            bool   `json:"active"`
+}
+
+func (binding) TableName() string { return "srv_wecom_group_bindings" }
+
+type reply struct {
+	ID         string    `json:"id"`
+	TicketID   string    `json:"ticketId"`
+	ChatID     string    `json:"chatId"`
+	SenderID   string    `json:"senderId"`
+	Sender     string    `json:"sender"`
+	Content    string    `json:"text"`
+	PushStatus string    `json:"pushStatus"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+func (reply) TableName() string { return "srv_ticket_wecom_replies" }
+
+type inspection struct {
+	ID string `json:"id"`
+	Customer
+	Title         string    `json:"title"`
+	ScheduledDate date      `json:"scheduledDate" gorm:"type:date"`
+	EngineerName  string    `json:"engineerName"`
+	Status        string    `json:"status"`
+	Report        string    `json:"report"`
+	CreatedAt     time.Time `json:"createdAt"`
+}
+
+func (inspection) TableName() string { return "srv_inspections" }
+
+type mspTicket struct {
+	ID               string `json:"id"`
+	ExternalTicketID string `json:"externalTicketId" gorm:"uniqueIndex"`
+	Customer
+	Title        string    `json:"title"`
+	EventType    string    `json:"eventType"`
+	Severity     string    `json:"severity"`
+	Status       string    `json:"status"`
+	EngineerName string    `json:"engineerName"`
+	WorkHours    float64   `json:"workHours"`
+	Direction    string    `json:"direction"`
+	SyncedAt     time.Time `json:"syncedAt"`
+}
+
+func (mspTicket) TableName() string { return "srv_msp_synced_tickets" }

@@ -1,0 +1,349 @@
+package serviceticket
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+func (s service) db(c *gin.Context) *gorm.DB      { return s.deps.DB.WithContext(c.Request.Context()) }
+func (s service) visible(c *gin.Context) *gorm.DB { return s.scoped(s.db(c), shared.CurrentUser(c)) }
+
+func read(c *gin.Context, v any) bool {
+	if c.ShouldBindJSON(v) != nil {
+		response.BadRequest(c, "请核对请求内容")
+		return false
+	}
+	return true
+}
+
+func fail(c *gin.Context, err error) {
+	var bad inputError
+	switch {
+	case errors.As(err, &bad):
+		response.BadRequest(c, bad.Error())
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		response.NotFound(c, "记录不存在或无权访问")
+	case errors.Is(err, errIntegration):
+		response.Fail(c, 503, 50301, "外部服务未配置或暂不可用")
+	default:
+		response.ServerError(c, "处理失败，请稍后重试")
+	}
+}
+
+func (s service) done(c *gin.Context, id string, data any, err error) {
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if s.deps.Audit != nil {
+		s.deps.Audit.Record(c.Request.Context(), shared.CurrentUser(c), "serviceticket", c.Request.Method+" "+c.FullPath(), id, nil, c.ClientIP())
+	}
+	response.OK(c, data)
+}
+
+func list[T any](s service, order string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		q := s.visible(c)
+		if id := c.Query("customerId"); id != "" {
+			q = q.Where("customer_id = ?", id)
+		}
+		if id := c.Query("id"); id != "" {
+			q = q.Where("id = ?", id)
+		}
+		var rows []T
+		if err := q.Order(order).Find(&rows).Error; err != nil {
+			fail(c, err)
+			return
+		}
+		for i := range rows {
+			if t, ok := any(&rows[i]).(*Ticket); ok {
+				t.reminders()
+			}
+		}
+		response.OK(c, rows)
+	}
+}
+
+func readScreenshot(c *gin.Context) (screenshot, bool) {
+	var req struct {
+		screenshot
+		Msg         string `json:"msg_id"`
+		Chat        string `json:"chat_id"`
+		SN          string `json:"sn_code"`
+		WecomChatID string `json:"wecomChatId"`
+		WecomMsgID  string `json:"wecomMsgId"`
+	}
+	if !read(c, &req) {
+		return screenshot{}, false
+	}
+	if req.MsgID == "" {
+		req.MsgID = req.Msg
+	}
+	if req.ChatID == "" {
+		req.ChatID = req.Chat
+	}
+	if req.ChatID == "" {
+		req.ChatID = req.WecomChatID
+	}
+	if req.MsgID == "" {
+		req.MsgID = req.WecomMsgID
+	}
+	if req.SNCode == "" {
+		req.SNCode = req.SN
+	}
+	return req.screenshot, true
+}
+
+func (s service) preview(c *gin.Context) {
+	in, ok := readScreenshot(c)
+	if !ok {
+		return
+	}
+	t, err := s.draft(s.db(c), shared.CurrentUser(c), in)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, t)
+}
+
+func (s service) webhook(c *gin.Context) {
+	in, ok := readScreenshot(c)
+	if !ok {
+		return
+	}
+	t, err := s.receive(s.db(c), nil, in)
+	s.done(c, t.ID, t, err)
+}
+
+func (s service) create(c *gin.Context) {
+	in, ok := readScreenshot(c)
+	if !ok {
+		return
+	}
+	db, u := s.db(c), shared.CurrentUser(c)
+	var t Ticket
+	var err error
+	if in.Source == "企微群截图" {
+		if !s.deps.Features.IsEnabled(c.Request.Context(), "integration.wecomTicket") {
+			response.Forbidden(c, "企微工单未启用")
+			return
+		}
+		if in.MsgID != "" {
+			t, err = s.receive(db, u, in)
+			s.done(c, t.ID, t, err)
+			return
+		}
+		t, err = s.draft(db, u, in)
+	} else {
+		if in.Source == "" {
+			in.Source = "人工建单"
+			if in.SNCode != "" {
+				in.Source = "SN反查"
+			}
+		}
+		if in.Source != "人工建单" && in.Source != "400热线" && in.Source != "SN反查" {
+			response.BadRequest(c, "工单来源无效")
+			return
+		}
+		if in.Source == "SN反查" && strings.TrimSpace(in.SNCode) == "" {
+			response.BadRequest(c, "请输入设备序列号")
+			return
+		}
+		t.TicketInput = in.TicketInput
+		t.Title = strings.TrimSpace(t.Title)
+		if t.Title == "" {
+			response.BadRequest(c, "请填写工单标题")
+			return
+		}
+		err = s.enrich(db, u, &t)
+	}
+	if err == nil {
+		err = insertTicket(db, &t, uuid.NewString())
+	}
+	s.done(c, t.ID, t, err)
+}
+
+func (s service) advance(c *gin.Context) {
+	var in struct {
+		ID           string   `json:"id"`
+		Status       string   `json:"status"`
+		WorkHours    *float64 `json:"workHours"`
+		AssigneeID   string   `json:"assigneeId"`
+		AssigneeName string   `json:"assigneeName"`
+	}
+	if !read(c, &in) {
+		return
+	}
+	if id := c.Param("id"); id != "" {
+		in.ID = id
+	}
+	if in.ID == "" || in.WorkHours != nil && (*in.WorkHours < 0 || *in.WorkHours > 999999.99) {
+		response.BadRequest(c, "请核对工单编号和工时")
+		return
+	}
+	var t Ticket
+	err := s.db(c).Transaction(func(tx *gorm.DB) error {
+		if err := s.scoped(tx, shared.CurrentUser(c)).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", in.ID).Take(&t).Error; err != nil {
+			return err
+		}
+		next := map[string]string{"待受理": "处理中", "处理中": "待客户确认", "待客户确认": "已关闭"}[t.Status]
+		if next == "" || in.Status != next {
+			return inputError("请按顺序推进工单")
+		}
+		t.Status = next
+		if in.WorkHours != nil {
+			t.WorkHours = *in.WorkHours
+		}
+		if in.AssigneeID != "" {
+			t.AssigneeID, t.AssigneeName = in.AssigneeID, in.AssigneeName
+		}
+		if next == "已关闭" {
+			now := time.Now()
+			t.ClosedAt = &now
+		}
+		return tx.Model(&t).Select("status", "work_hours", "assignee_id", "assignee_name", "closed_at").Updates(&t).Error
+	})
+	t.reminders()
+	s.done(c, t.ID, t, err)
+}
+
+func (s service) bind(c *gin.Context) {
+	u := shared.CurrentUser(c)
+	if !s.deps.Perm.HasAction(c.Request.Context(), u, "channel", "manage") {
+		response.Forbidden(c, "无权管理群绑定")
+		return
+	}
+	b := binding{Active: true}
+	if !read(c, &b) {
+		return
+	}
+	b.ID = uuid.NewString()
+	b.ChatID = strings.TrimSpace(b.ChatID)
+	if b.ChatID == "" || strings.TrimSpace(b.GroupName) == "" {
+		response.BadRequest(c, "请填写群标识和群名称")
+		return
+	}
+	db := s.db(c)
+	if err := s.customer(db, u, &b.Customer); err != nil {
+		fail(c, err)
+		return
+	}
+	// 绑定迁移时，原客户和新客户都必须在当前用户的数据范围内。
+	r := db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "chat_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"group_name", "customer_id", "customer_name", "channel_name", "default_assignee_id", "active"}),
+		Where:     clause.Where{Exprs: []clause.Expression{gorm.Expr("srv_wecom_group_bindings.customer_id IN (?)", s.customers(db, u).Select("id"))}},
+	}, clause.Returning{}).Create(&b)
+	if r.Error == nil && r.RowsAffected == 0 {
+		response.Forbidden(c, "无权变更原客户绑定")
+		return
+	}
+	s.done(c, b.ID, b, r.Error)
+}
+
+func (s service) replyWecom(c *gin.Context) {
+	var in struct {
+		Text    string `json:"text"`
+		Content string `json:"content"`
+	}
+	if !read(c, &in) {
+		return
+	}
+	if in.Text == "" {
+		in.Text = in.Content
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		response.BadRequest(c, "请填写回复内容")
+		return
+	}
+	var t Ticket
+	if err := s.visible(c).Where("id = ?", c.Param("id")).Take(&t).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	if t.WecomChatID == "" {
+		response.BadRequest(c, "该工单未关联企微群")
+		return
+	}
+	var b binding
+	if err := s.db(c).Where("chat_id = ? AND customer_id = ? AND active = ?", t.WecomChatID, t.CustomerID, true).Take(&b).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	u := shared.CurrentUser(c)
+	r := reply{ID: uuid.NewString(), TicketID: t.ID, ChatID: b.ChatID, SenderID: u.ID, Sender: u.Name, Content: in.Text, PushStatus: "待投递"}
+	if err := s.db(c).Create(&r).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	r.PushStatus = "已入队"
+	if s.enqueue(c.Request.Context(), "zhonganoa.wecom.ticket.reply", r) != nil {
+		r.PushStatus = "投递失败"
+	}
+	// 不覆盖消费者已经写回的最终投递状态。
+	err := s.db(c).Model(&r).Where("push_status = ?", "待投递").Update("push_status", r.PushStatus).Error
+	s.done(c, r.ID, r, err)
+}
+
+func (s service) saveInspection(c *gin.Context) {
+	var row inspection
+	if !read(c, &row) {
+		return
+	}
+	if id := c.Param("id"); id != "" {
+		row.ID = id
+	}
+	if row.Status == "" {
+		row.Status = "待巡检"
+	}
+	_, err := time.Parse(time.DateOnly, string(row.ScheduledDate))
+	if err != nil || strings.TrimSpace(row.Title) == "" || (row.Status != "待巡检" && row.Status != "巡检中" && row.Status != "已完成") {
+		response.BadRequest(c, "请核对巡检标题、日期和状态")
+		return
+	}
+	if err = s.customer(s.db(c), shared.CurrentUser(c), &row.Customer); err != nil {
+		fail(c, err)
+		return
+	}
+	if row.ID == "" {
+		row.ID, row.CreatedAt = uuid.NewString(), time.Now()
+		err = s.db(c).Create(&row).Error
+	} else {
+		r := s.visible(c).Model(&row).Clauses(clause.Returning{}).Select("customer_id", "customer_name", "title", "scheduled_date", "engineer_name", "status", "report").Updates(&row)
+		err = r.Error
+		if err == nil && r.RowsAffected == 0 {
+			err = gorm.ErrRecordNotFound
+		}
+	}
+	s.done(c, row.ID, row, err)
+}
+
+func (s service) deleteInspection(c *gin.Context) {
+	id := c.Param("id")
+	r := s.visible(c).Where("id = ?", id).Delete(&inspection{})
+	if r.Error == nil && r.RowsAffected == 0 {
+		fail(c, gorm.ErrRecordNotFound)
+		return
+	}
+	s.done(c, id, gin.H{"id": id}, r.Error)
+}
+
+func (s service) dispatch(c *gin.Context)   { s.msp(c, shared.CurrentUser(c)) }
+func (s service) mspWebhook(c *gin.Context) { s.msp(c, nil) }
+func (s service) msp(c *gin.Context, u *shared.AuthUser) {
+	var t mspTicket
+	if !read(c, &t) {
+		return
+	}
+	err := s.syncMSP(s.db(c), u, &t)
+	s.done(c, t.ID, t, err)
+}
