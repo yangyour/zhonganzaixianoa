@@ -1,0 +1,317 @@
+package org
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+	"zhonganoa-server/internal/config"
+	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/infra"
+	"zhonganoa-server/internal/shared"
+)
+
+func TestDeptTree(t *testing.T) {
+	root, a := "root", "a"
+	tree := buildDeptTree([]Dept{{ID: "b", ParentID: &a, MemberCount: 2}, {ID: root, MemberCount: 1}, {ID: a, ParentID: &root}, {ID: "c", ParentID: &root, MemberCount: 3}})
+	if len(tree) != 1 || tree[0].MemberCount != 6 || len(tree[0].Children) != 2 {
+		t.Fatal(tree)
+	}
+	first := tree[0].Children[0]
+	if first.ID != "a" || first.MemberCount != 2 || len(first.Children) != 1 || first.Children[0].Children == nil {
+		t.Fatal(first)
+	}
+}
+
+func TestMovePath(t *testing.T) {
+	path, err := deptPath("1", "/0/11/")
+	if err != nil || path != "/0/11/1/" {
+		t.Fatal(path, err)
+	}
+	child, err := deptPath("sub", path)
+	if err != nil || child != "/0/11/1/sub/" {
+		t.Fatal(child, err)
+	}
+	for _, parent := range []string{path, child} {
+		if _, err = deptPath("1", parent); err == nil {
+			t.Fatal("cycle accepted")
+		}
+	}
+}
+
+func TestAuditChain(t *testing.T) {
+	first := AuditLog{ID: "a", SeqNo: 1, UserID: "u", UserName: "用户", Module: "org", Action: "update", Detail: json.RawMessage(`{"x":1}`), CreatedAt: time.Now().UTC()}
+	first.CurrHash, _ = first.hash()
+	next := first
+	next.ID, next.SeqNo, next.PrevHash = "b", 3, first.CurrHash
+	next.CurrHash, _ = next.hash()
+	if !first.validHash() || !next.validHash() || len(first.CurrHash) != 64 {
+		t.Fatal("valid chain rejected")
+	}
+	next.CreatedAt = next.CreatedAt.In(time.FixedZone("local", 8*3600))
+	if !next.validHash() {
+		t.Fatal("timezone changed hash")
+	}
+	next.PrevHash = ""
+	if next.validHash() {
+		t.Fatal("missing link accepted")
+	}
+	next.PrevHash = first.CurrHash
+	next.Detail = json.RawMessage(`{"x":2}`)
+	if next.validHash() {
+		t.Fatal("tampered detail accepted")
+	}
+	first.UserID = "other"
+	if first.validHash() {
+		t.Fatal("tampered actor accepted")
+	}
+}
+
+const testLegacyDir = "../../../../docs/legacy-raw-data"
+
+func TestLegacyArchive(t *testing.T) {
+	var a archive
+	if err := readArchive(testLegacyDir, orgFile, &a); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := a.depts()
+	if err != nil || len(ds) != 15 || len(a.Roles) != 20 || len(buildDeptTree(ds)) != 1 {
+		t.Fatal(err)
+	}
+	dicts, err := legacyDictionaries(testLegacyDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, d := range dicts {
+		n += len(d.Items)
+	}
+	if len(dicts) != 103 || n != 498 || dicts[0].Items[3].Code != "targetType_5" {
+		t.Fatal(len(dicts), n)
+	}
+}
+
+func TestClientMask(t *testing.T) {
+	out, err := json.Marshal(OAuthClient{ClientID: "demo", ClientSecretEnc: "private"})
+	if err != nil || strings.Contains(string(out), "private") || !strings.Contains(string(out), `"clientSecret":"****"`) {
+		t.Fatal("client secret not masked")
+	}
+}
+
+// Opt in only on the OA development host. All DDL and test data roll back together.
+func TestOrgPostgres(t *testing.T) {
+	if os.Getenv("ORG_TEST_POSTGRES") != "1" {
+		t.Skip("set ORG_TEST_POSTGRES=1 on the development host")
+	}
+	cfg := config.Load()
+	if cfg.PGDatabase != "zhonganoa" || cfg.PGUser != "zhonganoa_app" {
+		t.Fatal("unexpected database")
+	}
+	db, err := database.ConnectPostgres(cfg)
+	if err != nil {
+		t.Fatal("database connection failed")
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx := db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Begin()
+	defer tx.Rollback()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(tx.Error)
+	schema := fmt.Sprintf("org_test_%d", time.Now().UnixNano())
+	check(tx.Exec("CREATE SCHEMA " + schema).Error)
+	check(tx.Exec("CREATE SCHEMA " + schema + "_empty").Error)
+	check(tx.Exec("SET LOCAL search_path TO " + schema + "_empty").Error)
+	migration, err := os.ReadFile("../../../migrations/003_org_dict_audit.sql")
+	check(err)
+	check(tx.Exec(string(migration)).Error)
+	check(SeedFromLegacyJSON(tx, testLegacyDir))
+	check(SeedFromLegacyJSON(tx, "missing"))
+	var accounts int64
+	check(tx.Model(&User{}).Where("status='active' AND dept_id<>'' AND jsonb_array_length(role_ids)>0").Count(&accounts).Error)
+	if accounts != 6 {
+		t.Fatalf("expected six demo accounts, got %d", accounts)
+	}
+	check(tx.Exec("SET LOCAL search_path TO " + schema).Error)
+	for _, file := range []string{"001_auth_sessions.sql", "002_edition_rbac.sql", "003_org_dict_audit.sql", "003_org_dict_audit.sql"} {
+		raw, err := os.ReadFile(filepath.Join("../../../migrations", file))
+		check(err)
+		check(tx.Exec(string(raw)).Error)
+	}
+	t.Setenv("OA_LEGACY_DIR", testLegacyDir)
+	t.Setenv("OA_OAUTH_KEY", uuid.NewString())
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	actor := &shared.AuthUser{ID: "user:admin", Name: "向望俊", IsAdmin: true}
+	router.Use(func(c *gin.Context) { c.Set(shared.ContextUserKey, actor) })
+	deps := &shared.Deps{DB: tx, Cfg: cfg}
+	m := NewModule(deps)
+	check(m.RegisterRoutes(router.Group("/api/v1")))
+	check(SeedFromLegacyJSON(tx, "missing"))
+	for table, want := range map[string]int64{"sys_org_depts": 15, "sys_roles": 20, "sys_dictionaries": 103, "sys_dictionary_items": 498, "sys_users": 7} {
+		var n int64
+		check(tx.Table(table).Count(&n).Error)
+		if n != want {
+			t.Fatalf("%s got %d want %d", table, n, want)
+		}
+	}
+	var missing int64
+	check(tx.Raw(`SELECT count(*) FROM sys_users u CROSS JOIN LATERAL jsonb_array_elements_text(u.role_ids) r(id)
+ LEFT JOIN sys_depts d ON d.id=u.dept_id LEFT JOIN sys_roles sr ON sr.id=r.id WHERE d.id IS NULL OR sr.id IS NULL`).Scan(&missing).Error)
+	if missing != 0 {
+		t.Fatal("unmapped auth users", missing)
+	}
+	call := func(method, path, body string, status int) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(method, "/api/v1/admin/"+path, strings.NewReader(body)))
+		if w.Code != status {
+			t.Fatalf("%s %s got %d want %d", method, path, w.Code, status)
+		}
+		if strings.Contains(w.Body.String(), "password_hash") || strings.Contains(w.Body.String(), "$2a$") {
+			t.Fatal("password leaked")
+		}
+		var result struct{ Data any }
+		check(json.Unmarshal(w.Body.Bytes(), &result))
+		v, _ := result.Data.(map[string]any)
+		return v
+	}
+	actor.IsAdmin = false
+	call("GET", "org/users", "", 403)
+	actor.IsAdmin = true
+	call("GET", "org/depts", "", 200)
+	if os.Getenv("ORG_TEST_RUNTIME") == "1" {
+		if cfg.MinioBucket != "zhonganoa-files" || cfg.RabbitMQVHost != "/zhonganoa" || cfg.RedisKeyPrefix != "zhonganoa:" {
+			t.Fatal("unexpected middleware configuration")
+		}
+		deps.Redis, err = infra.ConnectRedis(cfg)
+		check(err)
+		defer deps.Redis.Close()
+		deps.MinIO, err = infra.ConnectMinIO(cfg)
+		check(err)
+		deps.RabbitMQ, err = infra.ConnectRabbitMQ(cfg)
+		if err != nil {
+			t.Fatal("RabbitMQ connection failed")
+		}
+		defer deps.RabbitMQ.Close()
+		status := call("GET", "system/runtime", "", 200)
+		for _, k := range []string{"postgres", "redis", "minio", "rabbitmq", "embedding"} {
+			t.Log(k, status[k])
+			if status[k] != true {
+				t.Errorf("unhealthy: %s", k)
+			}
+		}
+	}
+	call("GET", "system/dictionaries", "", 200)
+	parent := call("POST", "org/depts", `{"name":"测试部门","code":"temp"}`, 200)["id"].(string)
+	child := call("POST", "org/depts", fmt.Sprintf(`{"name":"下级部门","code":"child","parentId":%q}`, parent), 200)["id"].(string)
+	call("PUT", "org/depts", fmt.Sprintf(`{"id":%q,"parentId":"dept:office"}`, parent), 200)
+	var d Dept
+	check(tx.First(&d, "id=?", child).Error)
+	if d.AncestorsPath != "/0/dept:office/"+parent+"/"+child+"/" {
+		t.Fatal(d.AncestorsPath)
+	}
+	call("PUT", "org/depts/"+parent, fmt.Sprintf(`{"parentId":%q}`, child), 400)
+	call("DELETE", "org/depts/"+parent, "", 400)
+	call("DELETE", "org/depts/"+child, "", 200)
+	call("DELETE", "org/depts/"+parent, "", 200)
+
+	password := uuid.NewString()
+	user := call("POST", "org/users", fmt.Sprintf(`{"username":"orgtest","name":"成员","deptId":"dept:office","password":%q,"roleIds":["role:sales"]}`, password), 200)["id"].(string)
+	call("PUT", "org/users/"+user, `{"title":"主管","password":"ignored"}`, 200)
+	var u User
+	check(tx.First(&u, "id=?", user).Error)
+	check(bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)))
+	newPassword := uuid.NewString()
+	call("POST", "org/users/"+user+"/reset-password", fmt.Sprintf(`{"newPassword":%q}`, newPassword), 200)
+	check(tx.First(&u, "id=?", user).Error)
+	check(bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(newPassword)))
+	call("POST", "org/users/"+user+"/handover", `{"targetUserId":"user:fangm"}`, 200)
+	role := call("POST", "org/roles", `{"name":"测试角色","code":"role-test"}`, 200)["id"].(string)
+	call("PUT", "org/roles/"+role, `{"remark":"备注"}`, 200)
+	call("PUT", "org/roles/"+role+"/members", fmt.Sprintf(`{"userIds":[%q]}`, user), 200)
+	check(tx.First(&u, "id=?", user).Error)
+	if len(u.RoleIDs) != 2 || u.RoleIDs[1] != role {
+		t.Fatal(u.RoleIDs)
+	}
+	call("PUT", "org/roles/"+role+"/members", `{"memberIds":[]}`, 200)
+	call("GET", "org/roles", "", 200)
+	call("GET", "org/users?includeSub=true&deptId=dept:office&status=active_group&roleId=role:sales", "", 200)
+
+	call("POST", "system/dictionaries", `{"name":"示例","code":"test"}`, 200)
+	items := "system/dictionaries/test/items"
+	item := call("POST", items, `{"code":"a","label":"一"}`, 200)["id"].(string)
+	updated := call("PUT", items+"/"+item, `{"label":"二","enabled":false,"sort":9}`, 200)
+	if updated["status"] != "停用" || updated["sortOrder"] != float64(9) {
+		t.Fatal("item fields")
+	}
+	call("DELETE", items+"/"+item, "", 200)
+	call("PUT", "system/settings", `{"security":{"watermarkEnabled":true}}`, 200)
+	if call("GET", "system/settings", "", 200)["watermarkEnabled"] != true {
+		t.Fatal("settings")
+	}
+	admin := call("POST", "system/admins", fmt.Sprintf(`{"userId":%q}`, user), 200)["id"].(string)
+	call("PUT", "system/admins/"+admin, `{"modules":["sales"]}`, 200)
+	call("GET", "system/admins", "", 200)
+	call("DELETE", "system/admins/"+admin, "", 200)
+	secret := uuid.NewString()
+	client := call("POST", "system/oauth-clients", fmt.Sprintf(`{"clientId":"test","clientSecret":%q,"redirectUri":"https://example.org/cb","scopes":["read"]}`, secret), 200)
+	if client["clientSecret"] != "****" {
+		t.Fatal("secret leaked")
+	}
+	path := "system/oauth-clients/" + client["id"].(string)
+	var before, after OAuthClient
+	check(tx.First(&before, "client_id=?", "test").Error)
+	if before.ClientSecretEnc == "" || before.ClientSecretEnc == secret {
+		t.Fatal("plaintext OAuth secret")
+	}
+	call("PUT", path, `{"clientSecret":"****","status":"disabled"}`, 200)
+	check(tx.First(&after, "client_id=?", "test").Error)
+	if before.ClientSecretEnc != after.ClientSecretEnc {
+		t.Fatal("mask overwrote secret")
+	}
+	if call("GET", path, "", 200)["clientSecret"] != "****" {
+		t.Fatal("unmasked client")
+	}
+	call("DELETE", path, "", 200)
+	deps.Audit.Record(context.Background(), actor, "test", "event", "1", map[string]any{"aa": 1e-8, "z": "中文", "nested": map[string]string{"clientSecret": secret}}, "::1")
+	result := call("GET", "system/audit-logs?pageSize=1", "", 200)
+	logs := result["logs"].([]any)
+	encoded, err := json.Marshal(result)
+	check(err)
+	if strings.Contains(string(encoded), secret) {
+		t.Fatal("audit secret leak")
+	}
+	if result["verifyChain"] != true || len(logs) != 1 || logs[0].(map[string]any)["module"] != "test" {
+		t.Fatal("audit verification failed")
+	}
+	for _, q := range []string{"UPDATE sys_audit_logs SET action='x'", "DELETE FROM sys_audit_logs", "TRUNCATE sys_audit_logs"} {
+		err := tx.Transaction(func(n *gorm.DB) error { return n.Exec(q).Error })
+		if err == nil || !strings.Contains(err.Error(), "append-only") {
+			t.Fatal(q, err)
+		}
+	}
+	check(tx.Exec("ALTER TABLE sys_audit_logs DISABLE TRIGGER sys_audit_append_only").Error)
+	check(tx.Exec("UPDATE sys_audit_logs SET detail='{}' WHERE action='handover'").Error)
+	if call("GET", "system/audit-logs?pageSize=1", "", 200)["verifyChain"] != false {
+		t.Fatal("tampering outside page undetected")
+	}
+}
