@@ -245,7 +245,7 @@ export const SalesLeadsPage: React.FC = () => {
   // Remote 模式拉取真实 DB 线索（mock 模式直接响应 OAStoreContext 实时状态）
   const [remoteLeads, setRemoteLeads] = useState<NormalizedLeadItem[] | null>(null);
   const leads: NormalizedLeadItem[] = useMemo(
-    () => (API_MODE === 'remote' && remoteLeads ? remoteLeads : (visibleLeads as NormalizedLeadItem[])),
+    () => (API_MODE === 'remote' ? remoteLeads ?? [] : (visibleLeads as NormalizedLeadItem[])),
     [remoteLeads, visibleLeads]
   );
 
@@ -407,20 +407,17 @@ export const SalesLeadsPage: React.FC = () => {
         return;
       }
 
-      if (res.ok) {
-        if (API_MODE === 'remote' && res.source === 'remote' && res.data) {
-          setRemoteLeads((prev) =>
-            prev ? prev.map((l) => (l.id === item.id ? { ...l, ...res.data, isMine: true } : l)) : prev
-          );
-          pushToast(res.message, 'success');
-        } else {
-          claimLeadInStore(item.id);
-          if (API_MODE === 'remote' && res.data) {
-            setRemoteLeads((prev) =>
-              prev ? prev.map((l) => (l.id === item.id ? { ...l, ...res.data, isMine: true } : l)) : prev
-            );
-          }
-        }
+      if (!res.ok || res.source === 'fallback') {
+        pushToast(res.message, 'warning');
+        return;
+      }
+      if (res.source === 'remote') {
+        setRemoteLeads((prev) =>
+          prev?.map((l) => l.id === item.id ? { ...l, ...res.data, isMine: true } : l) ?? null
+        );
+        pushToast(res.message, 'success');
+      } else {
+        claimLeadInStore(item.id);
       }
     } finally {
       claimingRef.current.delete(item.id);
@@ -438,6 +435,10 @@ export const SalesLeadsPage: React.FC = () => {
     setCreatingLead(true);
     try {
       const wanVal = Number(newEstimatedWan);
+      if (!Number.isFinite(wanVal) || wanVal < 0 || !Number.isSafeInteger(Math.round(wanVal * 1000000))) {
+        pushToast('请核对预估金额', 'warning');
+        return;
+      }
       const estimatedYuan = Number.isFinite(wanVal) && wanVal > 0 ? Math.round(wanVal * 10000) : 0;
       const res = await createLeadApi({
         customer: cus,
@@ -447,14 +448,15 @@ export const SalesLeadsPage: React.FC = () => {
         estimatedAmount: estimatedYuan,
         note: newNote,
       });
-      if (API_MODE === 'remote' && res.source === 'remote' && res.data) {
+      if (res.source === 'fallback') {
+        pushToast('线索未保存，请核对后重试', 'warning');
+        return;
+      }
+      if (res.source === 'remote') {
         setRemoteLeads((prev) => (prev ? [res.data, ...prev] : [res.data]));
         pushToast(`已新增线索 ${res.data.code}`, 'success');
       } else {
         addLeadInStore(cus, newSource, newNote);
-        if (API_MODE === 'remote' && res.data) {
-          setRemoteLeads((prev) => (prev ? [res.data, ...prev] : prev));
-        }
       }
       setNewCustomer('');
       setNewTitle('');
@@ -477,7 +479,11 @@ export const SalesLeadsPage: React.FC = () => {
     setSubmittingComment(true);
     try {
       const res = await addLeadCommentApi(commentTarget.id, text, { operator: currentUser });
-      if (API_MODE !== 'remote' || res.source !== 'remote') {
+      if (res.source === 'fallback') {
+        pushToast('跟进记录未保存，请重试', 'warning');
+        return;
+      }
+      if (res.source === 'mock') {
         commentLeadInStore(commentTarget.id, text);
       }
       if (API_MODE === 'remote' && res.data) {
@@ -569,7 +575,11 @@ export const SalesLeadsPage: React.FC = () => {
         operator: currentUser,
       });
 
-      if (API_MODE === 'remote' && res.source === 'remote' && res.data) {
+      if (res.source === 'fallback') {
+        pushToast('立项失败，请核对客户归属和线索状态', 'warning');
+        return;
+      }
+      if (res.source === 'remote') {
         setRemoteLeads((prev) =>
           prev
             ? prev.map((l) =>
@@ -586,17 +596,6 @@ export const SalesLeadsPage: React.FC = () => {
           brand: projBrand,
           expectedAmount: convertEstimatedAmount,
         });
-        if (API_MODE === 'remote' && res.data) {
-          setRemoteLeads((prev) =>
-            prev
-              ? prev.map((l) =>
-                  l.id === convertTarget.id
-                    ? { ...l, status: '已转项目', linkedProjectCode: res.data.projectCode }
-                    : l
-                )
-              : prev
-          );
-        }
       }
 
       setConvertTarget(null);
@@ -962,7 +961,7 @@ export const SalesLeadsPage: React.FC = () => {
               />
             </div>
           </div>
-          <div>
+          {API_MODE !== 'remote' && <div>
             <label className="mb-1.5 block font-medium text-slate-600">初步需求说明</label>
             <textarea
               rows={3}
@@ -971,7 +970,7 @@ export const SalesLeadsPage: React.FC = () => {
               placeholder="记录产品意向、预算量级或关键联系人"
               className="oa-input"
             />
-          </div>
+          </div>}
         </div>
       </Modal>
 
