@@ -51,7 +51,10 @@ func (s service) done(c *gin.Context, id string, data any, err error) {
 
 func list[T any](s service, order string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		q := s.visible(c)
+		q := filterList[T](s.visible(c), c)
+		if id := c.Param("id"); id != "" {
+			q = q.Where("id = ?", id)
+		}
 		if id := c.Query("customerId"); id != "" {
 			q = q.Where("customer_id = ?", id)
 		}
@@ -74,7 +77,10 @@ func list[T any](s service, order string) gin.HandlerFunc {
 				}
 			}
 			var replies []reply
-			if err := s.db(c).Where("ticket_id IN ?", ids).Order("created_at ASC, id ASC").Find(&replies).Error; err == nil {
+			if err := s.db(c).Where("ticket_id IN ?", ids).Order("created_at ASC, id ASC").Find(&replies).Error; err != nil {
+				fail(c, err)
+				return
+			} else {
 				byTicket := make(map[string][]reply, len(ids))
 				for _, rep := range replies {
 					byTicket[rep.TicketID] = append(byTicket[rep.TicketID], rep)
@@ -91,20 +97,31 @@ func list[T any](s service, order string) gin.HandlerFunc {
 					chatIDs = append(chatIDs, cid)
 				}
 				var bindings []binding
-				if err := s.db(c).Where("chat_id IN ?", chatIDs).Find(&bindings).Error; err == nil {
+				if err := s.visible(c).Where("chat_id IN ?", chatIDs).Find(&bindings).Error; err != nil {
+					fail(c, err)
+					return
+				} else {
 					groupByChat := make(map[string]string, len(bindings))
 					for _, b := range bindings {
 						if b.GroupName != "" {
-							groupByChat[b.ChatID] = b.GroupName
+							groupByChat[b.ChatID+"\x00"+b.CustomerID] = b.GroupName
 						}
 					}
 					for i := range tickets {
-						if gn := groupByChat[tickets[i].WecomChatID]; gn != "" {
+						if gn := groupByChat[tickets[i].WecomChatID+"\x00"+tickets[i].CustomerID]; gn != "" {
 							tickets[i].WecomGroupName = gn
 						}
 					}
 				}
 			}
+		}
+		if c.Param("id") != "" {
+			if len(rows) == 0 {
+				fail(c, gorm.ErrRecordNotFound)
+				return
+			}
+			response.OK(c, rows[0])
+			return
 		}
 		response.OK(c, rows)
 	}
@@ -175,6 +192,9 @@ func (s service) create(c *gin.Context) {
 			response.Forbidden(c, "企微工单未启用")
 			return
 		}
+		if strings.TrimSpace(in.MsgID) == "" {
+			in.MsgID = strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+		}
 		if in.MsgID != "" {
 			t, err = s.receive(db, u, in)
 			s.done(c, t.ID, t, err)
@@ -234,17 +254,32 @@ func (s service) advance(c *gin.Context) {
 			return err
 		}
 		next := map[string]string{"待受理": "处理中", "处理中": "待客户确认", "待客户确认": "已关闭"}[t.Status]
-		if next == "" || in.Status != next {
-			return inputError("请按顺序推进工单")
+		if next == "" {
+			return inputError("工单已关闭")
 		}
-		t.Status = next
+		in.AssigneeID, in.AssigneeName = strings.TrimSpace(in.AssigneeID), strings.TrimSpace(in.AssigneeName)
+		if in.Status != "" && in.Status != t.Status {
+			if in.Status != next {
+				return inputError("请按顺序推进工单")
+			}
+			t.Status = next
+		} else if in.WorkHours == nil && in.AssigneeID == "" && in.AssigneeName == "" {
+			return inputError("请指定负责人、工时或下一阶段")
+		}
 		if in.WorkHours != nil {
 			t.WorkHours = *in.WorkHours
 		}
 		if in.AssigneeID != "" {
+			var employee struct{ Name string }
+			if err := tx.Table("sys_users").Select("name").Where("id=? AND status='active'", in.AssigneeID).Take(&employee).Error; err != nil {
+				return err
+			}
+			in.AssigneeName = employee.Name
+		}
+		if in.AssigneeID != "" || in.AssigneeName != "" {
 			t.AssigneeID, t.AssigneeName = in.AssigneeID, in.AssigneeName
 		}
-		if next == "已关闭" {
+		if t.Status == "已关闭" {
 			now := time.Now()
 			t.ClosedAt = &now
 		}
@@ -333,35 +368,64 @@ func (s service) replyWecom(c *gin.Context) {
 }
 
 func (s service) saveInspection(c *gin.Context) {
-	var row inspection
-	if !read(c, &row) {
-		return
-	}
-	if id := c.Param("id"); id != "" {
-		row.ID = id
-	}
-	if row.Status == "" {
-		row.Status = "待巡检"
-	}
-	_, err := time.Parse(time.DateOnly, string(row.ScheduledDate))
-	if err != nil || strings.TrimSpace(row.Title) == "" || (row.Status != "待巡检" && row.Status != "巡检中" && row.Status != "已完成") {
-		response.BadRequest(c, "请核对巡检标题、日期和状态")
-		return
-	}
-	if err = s.customer(s.db(c), shared.CurrentUser(c), &row.Customer); err != nil {
-		fail(c, err)
-		return
-	}
-	if row.ID == "" {
-		row.ID, row.CreatedAt = uuid.NewString(), time.Now()
-		err = s.db(c).Create(&row).Error
-	} else {
-		r := s.visible(c).Model(&row).Clauses(clause.Returning{}).Select("customer_id", "customer_name", "title", "scheduled_date", "engineer_name", "status", "report").Updates(&row)
-		err = r.Error
-		if err == nil && r.RowsAffected == 0 {
-			err = gorm.ErrRecordNotFound
+	u := shared.CurrentUser(c)
+	id := c.Param("id")
+	row := inspection{Status: "待巡检"}
+	err := s.db(c).Transaction(func(tx *gorm.DB) error {
+		if id != "" {
+			if err := s.scoped(tx, u).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", id).Take(&row).Error; err != nil {
+				return err
+			}
 		}
-	}
+		var patch struct {
+			CustomerID, CustomerName, Title, EngineerName, Status, Report, Brand, SNCode *string
+			ScheduledDate                                                                *date
+		}
+		if c.ShouldBindJSON(&patch) != nil {
+			return inputError("请检查巡检内容")
+		}
+		if patch.CustomerID != nil {
+			row.CustomerID = *patch.CustomerID
+		}
+		if patch.CustomerName != nil && strings.TrimSpace(*patch.CustomerName) != "" {
+			row.CustomerName = strings.TrimSpace(*patch.CustomerName)
+			if patch.CustomerID == nil {
+				row.CustomerID = ""
+			}
+		}
+		if patch.Title != nil {
+			row.Title = strings.TrimSpace(*patch.Title)
+		}
+		if patch.ScheduledDate != nil {
+			row.ScheduledDate = *patch.ScheduledDate
+		}
+		if patch.EngineerName != nil {
+			row.EngineerName = *patch.EngineerName
+		}
+		if patch.Status != nil {
+			row.Status = *patch.Status
+		}
+		if patch.Report != nil {
+			row.Report = *patch.Report
+		}
+		if patch.Brand != nil {
+			row.Brand = *patch.Brand
+		}
+		if patch.SNCode != nil {
+			row.SNCode = strings.TrimSpace(*patch.SNCode)
+		}
+		if _, err := time.Parse(time.DateOnly, string(row.ScheduledDate)); err != nil || row.Title == "" || (row.Status != "待巡检" && row.Status != "巡检中" && row.Status != "已完成") {
+			return inputError("请核对巡检标题、日期和状态")
+		}
+		if err := s.customer(tx, u, &row.Customer); err != nil {
+			return err
+		}
+		if id == "" {
+			row.ID = uuid.NewString()
+			return tx.Create(&row).Error
+		}
+		return tx.Model(&row).Select("customer_id", "customer_name", "title", "scheduled_date", "engineer_name", "status", "report", "brand", "sn_code").Updates(&row).Error
+	})
 	s.done(c, row.ID, row, err)
 }
 
@@ -382,6 +446,6 @@ func (s service) msp(c *gin.Context, u *shared.AuthUser) {
 	if !read(c, &t) {
 		return
 	}
-	err := s.syncMSP(s.db(c), u, &t)
+	err := s.syncMSP(s.db(c), u, &t, strings.TrimSpace(c.GetHeader("Idempotency-Key")))
 	s.done(c, t.ID, t, err)
 }

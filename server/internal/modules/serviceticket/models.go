@@ -106,7 +106,9 @@ type reply struct {
 func (reply) TableName() string { return "srv_ticket_wecom_replies" }
 
 type inspection struct {
-	ID string `json:"id"`
+	ID     string `json:"id"`
+	Brand  string `json:"brand"`
+	SNCode string `json:"snCode" gorm:"column:sn_code"`
 	Customer
 	Title         string    `json:"title"`
 	ScheduledDate date      `json:"scheduledDate" gorm:"type:date"`

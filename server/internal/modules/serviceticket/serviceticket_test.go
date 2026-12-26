@@ -101,6 +101,8 @@ func fixture(t *testing.T) *shared.Deps {
 	} else {
 		pool.SetMaxOpenConns(1)
 	}
+	exec("CREATE TABLE sys_users(id text PRIMARY KEY,name text,status text)")
+	exec("INSERT INTO sys_users VALUES ('eng','实施人员','active'),('former','已离职','disabled')")
 	exec("CREATE TABLE crm_customers(id text PRIMARY KEY,name text,owner_id text)")
 	exec("INSERT INTO crm_customers VALUES ('crm:002082','思乐数据','u'),('other','其他客户','v')")
 	exec("CREATE TABLE crm_customer_assets(sn_code text PRIMARY KEY,customer_id text,vendor_brand text,service_end date)")
@@ -109,6 +111,10 @@ func fixture(t *testing.T) *shared.Deps {
 		must(t, err)
 		exec(string(raw))
 		exec(string(raw))
+		change, e := os.ReadFile("../../../migrations/025_serviceticket_records.sql")
+		must(t, e)
+		exec(string(change))
+		exec(string(change))
 		var count int64
 		must(t, db.Model(&Ticket{}).Count(&count).Error)
 		if count != 1 {
@@ -212,6 +218,11 @@ func TestWecomWebhookIdempotency(t *testing.T) {
 	}
 	if d.Redis != nil {
 		k := d.RedisKey("wecom_msg:" + msg)
+		t.Cleanup(func() {
+			if err := d.Redis.Del(context.Background(), k).Err(); err != nil {
+				t.Error(err)
+			}
+		})
 		if d.Redis.TTL(context.Background(), k).Val() <= 0 {
 			t.Fatal("未设置 Redis 短期锁")
 		}
@@ -237,6 +248,13 @@ func TestWecomWebhookIdempotency(t *testing.T) {
 	if manual.ID == "" || manual.CustomerID != "crm:002082" || manual.WecomChatID != "" {
 		t.Fatalf("人工企微截图建单异常: %+v", manual)
 	}
+	if got := result[[]Ticket](t, request(r, "GET", "/400?keyword=服务群&ticketSource=企业微信群截图", "", "")); len(got) != 1 || got[0].ID != first.ID {
+		t.Fatal("群名查询错误")
+	}
+	must(t, d.DB.Model(&binding{}).Where("chat_id=?", "chat").Updates(map[string]any{"customer_id": "other", "group_name": "迁移后群名"}).Error)
+	if got := result[Ticket](t, request(r, "GET", "/400/"+first.ID, "", "")); got.WecomGroupName != "" {
+		t.Fatal("跨客户群名泄漏")
+	}
 	if d.Cfg != nil && os.Getenv("BE12_MIDDLEWARE") == "1" {
 		t.Run("MinIOAndRabbitMQ", func(t *testing.T) { checkMiddleware(t, d, rep) })
 	}
@@ -259,6 +277,18 @@ func TestWarrantyAndProgress(t *testing.T) {
 		if days != -1 {
 			continue
 		}
+		path := "/400/" + row.ID
+		if request(r, "PUT", path, `{"assigneeId":"former"}`, "").Code != 404 {
+			t.Fatal("inactive assignee")
+		}
+		assigned := result[Ticket](t, request(r, "PUT", path, `{"assigneeId":"eng","assigneeName":"伪造"}`, ""))
+		if assigned.Status != "待受理" || assigned.AssigneeName != "实施人员" {
+			t.Fatal(assigned)
+		}
+		tracked := result[Ticket](t, request(r, "PUT", path, `{"workHours":1.25}`, ""))
+		if tracked.Status != "待受理" || tracked.WorkHours != 1.25 || tracked.AssigneeID != "eng" {
+			t.Fatal(tracked)
+		}
 		if request(r, "PUT", "/400/"+row.ID, `{"status":"已关闭"}`, "").Code != 400 {
 			t.Fatal("允许跳步")
 		}
@@ -270,6 +300,17 @@ func TestWarrantyAndProgress(t *testing.T) {
 		}
 		if row.ClosedAt == nil {
 			t.Fatal("缺少关闭时间")
+		}
+		if request(r, "PUT", path, `{"workHours":0}`, "").Code != 400 {
+			t.Fatal("closed ticket changed")
+		}
+		got := result[Ticket](t, request(r, "GET", path, "", ""))
+		if got.AssigneeName != "实施人员" || got.ClosedAt == nil {
+			t.Fatal(got)
+		}
+		filtered := result[[]Ticket](t, request(r, "GET", "/400?keyword=hw--1&ticketSource=400热线&status=完成&brand=华为", "", ""))
+		if len(filtered) != 1 || filtered[0].ID != row.ID {
+			t.Fatal(filtered)
 		}
 	}
 	if request(r, "POST", "/400", `{"customerId":"other","title":"越权建单"}`, "").Code != 404 {
@@ -298,6 +339,7 @@ func TestBindingPreviewAndInspections(t *testing.T) {
 	}))
 	defer ocr.Close()
 	t.Setenv("WECOM_OCR_URL", ocr.URL)
+	t.Setenv("WECOM_OCR_TOKEN", "")
 	obj := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != "PUT" || !strings.HasPrefix(req.URL.Path, "/zhonganoa-files/wecom/") {
 			t.Errorf("错误的上传目标 %s %s", req.Method, req.URL.Path)
@@ -320,6 +362,16 @@ func TestBindingPreviewAndInspections(t *testing.T) {
 		t.Fatal(ticket)
 	}
 	row := result[inspection](t, request(r, "POST", "/inspections", `{"customerId":"crm:002082","title":"巡检","scheduledDate":"2026-12-26"}`, ""))
+	row = result[inspection](t, request(r, "PUT", "/inspections/"+row.ID, `{"status":"巡检中","snCode":"ABC_123","brand":"华为","report":"例行检查"}`, ""))
+	if row.Title != "巡检" || row.ScheduledDate != "2026-12-26" || row.CustomerID != "crm:002082" {
+		t.Fatal(row)
+	}
+	if request(r, "PUT", "/inspections/"+row.ID, `{"customerId":"other"}`, "").Code != 404 {
+		t.Fatal("cross-customer update")
+	}
+	if rows := result[[]inspection](t, request(r, "GET", "/inspections?keyword=ABC_&status=进行中", "", "")); len(rows) != 1 || rows[0].Brand != "华为" || rows[0].SNCode != "ABC_123" {
+		t.Fatal(rows)
+	}
 	row.Status = "已完成"
 	data, err := json.Marshal(row)
 	must(t, err)
@@ -362,7 +414,7 @@ func TestMSP(t *testing.T) {
 	}))
 	defer api.Close()
 	t.Setenv("MSP_DISPATCH_URL", api.URL)
-	out := result[mspTicket](t, request(r, "POST", "/msp/dispatch", `{"customerId":"crm:002082","eventType":"威胁处置"}`, ""))
+	out := result[mspTicket](t, request(r, "POST", "/msp/dispatch", `{"customerId":"crm:002082","eventType":"威胁处置","title":"服务器异常","engineerName":"工程师","severity":"紧急"}`, ""))
 	if out.ExternalTicketID != "msp-1" || out.Direction != "outbound" {
 		t.Fatal(out)
 	}
@@ -377,7 +429,30 @@ func TestMSP(t *testing.T) {
 		t.Fatal("允许跨客户覆盖")
 	}
 	rows := result[[]mspTicket](t, request(r, "GET", "/msp?customerId=crm:002082", "", ""))
-	if len(rows) != 1 || rows[0].WorkHours != 4.25 || rows[0].Status != "已闭环" {
+	if len(rows) != 1 || rows[0].WorkHours != 4.25 || rows[0].Status != "已闭环" || rows[0].Title != "服务器异常" || rows[0].EngineerName != "工程师" || rows[0].Severity != "紧急" {
+		t.Fatal(rows)
+	}
+}
+
+func TestPendingMSP(t *testing.T) {
+	d := fixture(t)
+	r := router(d)
+	t.Setenv("MSP_API_TOKEN", "")
+	t.Setenv("MSP_DISPATCH_URL", "")
+	key := uuid.NewString()
+	create := func() mspTicket {
+		req := httptest.NewRequest("POST", "/service-tickets/msp/dispatch", strings.NewReader(`{"customerId":"crm:002082","eventType":"漏洞修复","title":"核查补丁"}`))
+		req.Header.Set("Idempotency-Key", key)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return result[mspTicket](t, w)
+	}
+	first := create()
+	if first.ID == "" || first.ExternalTicketID != "" || first.Status != "待派发" || first.ID != create().ID {
+		t.Fatal(first)
+	}
+	rows := result[[]mspTicket](t, request(r, "GET", "/msp?keyword=核查&customerName=思乐数据", "", ""))
+	if len(rows) != 1 || rows[0].ID != first.ID {
 		t.Fatal(rows)
 	}
 }

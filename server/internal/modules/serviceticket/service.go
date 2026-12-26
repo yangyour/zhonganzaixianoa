@@ -215,7 +215,7 @@ func (s service) draft(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket, 
 		return t, err
 	}
 	prefixKey := b.ChatID + "\x00" + b.CustomerID
-	if !hasBinding {
+	if !hasBinding || t.WecomChatID == "" {
 		prefixKey = "manual\x00" + t.CustomerID
 	}
 	prefix := fmt.Sprintf("wecom/%x/", sha256.Sum256([]byte(prefixKey)))
@@ -291,7 +291,7 @@ func (s service) receive(db *gorm.DB, u *shared.AuthUser, in screenshot) (Ticket
 
 // 只有收到 RabbitMQ publisher confirm 后才标记已入队，群回推结果由消费者更新。
 func (s service) enqueue(ctx context.Context, queue string, r reply) error {
-	if s.deps.RabbitMQ == nil {
+	if s.deps.RabbitMQ == nil || s.deps.RabbitMQ.Config.Vhost != "/zhonganoa" || !strings.HasPrefix(queue, "zhonganoa.") {
 		return errIntegration
 	}
 	ch, err := s.deps.RabbitMQ.Channel()
@@ -323,12 +323,28 @@ func (s service) enqueue(ctx context.Context, queue string, r reply) error {
 	return nil
 }
 
-func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket) error {
+func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket, key string) error {
 	if strings.TrimSpace(t.EventType) == "" || t.WorkHours < 0 || t.WorkHours > 999999.99 {
 		return inputError("请核对事件类型和工时")
 	}
 	if err := s.customer(db, u, &t.Customer); err != nil {
 		return err
+	}
+	columns := []string{"customer_name", "event_type", "direction", "synced_at"}
+	if t.Title != "" {
+		columns = append(columns, "title")
+	}
+	if t.EngineerName != "" {
+		columns = append(columns, "engineer_name")
+	}
+	if t.Severity != "" {
+		columns = append(columns, "severity")
+	}
+	if t.Status != "" {
+		columns = append(columns, "status")
+	}
+	if t.WorkHours != 0 {
+		columns = append(columns, "work_hours")
 	}
 	if t.Severity == "" {
 		t.Severity = "常规"
@@ -340,10 +356,31 @@ func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket) error {
 	if u != nil {
 		t.Direction = "outbound"
 		t.ExternalTicketID = ""
-		token := os.Getenv("MSP_API_TOKEN")
-		if token == "" {
-			return errIntegration
+		if key != "" {
+			t.ID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("msp:"+u.ID+"\x00"+key)).String()
 		}
+		// Save the local request before dispatch. An empty external number means there is no platform acknowledgement.
+		t.Status = "待派发"
+		pending := db.Omit("ExternalTicketID").Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).Create(t)
+		if pending.Error != nil {
+			return pending.Error
+		}
+		if pending.RowsAffected == 0 {
+			var previous mspTicket
+			if err := s.scoped(db, u).Where("id=? AND customer_id=?", t.ID, t.CustomerID).Take(&previous).Error; err != nil {
+				return err
+			}
+			if previous.EventType != t.EventType || previous.Title != t.Title {
+				return inputError("派单编号已使用，请刷新")
+			}
+			*t = previous
+			return nil
+		}
+		token := os.Getenv("MSP_API_TOKEN")
+		if token == "" || os.Getenv("MSP_DISPATCH_URL") == "" {
+			return nil
+		}
+		t.Status = "待响应"
 		data, err := json.Marshal(t)
 		if err != nil {
 			return err
@@ -354,10 +391,11 @@ func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket) error {
 		if err = post(db.Statement.Context, os.Getenv("MSP_DISPATCH_URL"), token, "application/json", data, &result); err != nil {
 			return err
 		}
-		t.ExternalTicketID = result.ExternalTicketID
-		if strings.TrimSpace(t.ExternalTicketID) == "" {
+		t.ExternalTicketID = strings.TrimSpace(result.ExternalTicketID)
+		if t.ExternalTicketID == "" {
 			return errIntegration
 		}
+		return db.Model(t).Select("external_ticket_id", "status").Updates(t).Error
 	}
 	t.ExternalTicketID = strings.TrimSpace(t.ExternalTicketID)
 	if t.ExternalTicketID == "" {
@@ -366,7 +404,7 @@ func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket) error {
 	// 同一外部编号只能更新原客户，不能借回调把工单转到其他客户。
 	r := db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "external_ticket_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"customer_name", "title", "event_type", "severity", "status", "engineer_name", "work_hours", "direction", "synced_at"}),
+		DoUpdates: clause.AssignmentColumns(columns),
 		Where:     clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "srv_msp_synced_tickets.customer_id = excluded.customer_id"}}},
 	}, clause.Returning{}).Create(t)
 	if r.Error != nil {
