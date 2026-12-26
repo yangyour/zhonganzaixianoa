@@ -37,12 +37,22 @@ UPDATE wf_templates
 SET description = '销售发货与项目领料出库放行审批'
 WHERE code = 'wf_stock_out' AND description LIKE '%借测%';
 
--- 将已关闭借测模块的演示待办转为标准 POC 测试审批，保留不可变审批轨迹且消除「借测」残留
+-- 将已关闭借测模块的演示待办转为标准 POC 项目测试流程，保留不可变审批轨迹且消除「借测」残留
 UPDATE wf_instances
-SET template_code = 'wf_project_test',
-    template_name = '项目测试',
-    title = replace(title, '销售借测申请', 'POC 测试审批')
+SET template_code = 'wf_test',
+    template_name = 'POC 项目测试流程',
+    title = replace(title, '销售借测申请', 'POC 测试审批'),
+    nodes_json = replace(nodes_json::text, '借测风险评估', '测试方案评审')::jsonb
 WHERE template_code = 'wf_sales_loan';
+
+UPDATE wf_tasks
+SET node_name = '测试方案评审'
+WHERE node_name LIKE '%借测%';
+
+-- 统一组织与角色分组品牌名为「龙讯智算」
+UPDATE sys_roles
+SET role_group = replace(role_group, '龙讯智数', '龙讯智算')
+WHERE role_group LIKE '%龙讯智数%';
 
 -- 统一历史 wf_instances / wf_tasks 用户 ID 前缀（admin -> user:admin）
 UPDATE wf_instances
