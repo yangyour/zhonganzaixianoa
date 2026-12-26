@@ -75,3 +75,74 @@ func TestAIVisibilityAndMasking(t *testing.T) {
 	}
 	admin("GET", "/integrations/erp/outbox", "", 403)
 }
+
+func TestKnowledgeOverrideScope(t *testing.T) {
+	db := newSQLiteHRAIDB(t)
+	deps := &shared.Deps{DB: db, Features: featureFlags{"synergy.portal": true}}
+	editor := testAPI(t, deps, &shared.AuthUser{ID: "user:admin", IsAdmin: true, DeptID: "east"})
+	other := testAPI(t, deps, &shared.AuthUser{ID: "user:other", IsAdmin: true, DeptID: "west"})
+	member := testAPI(t, deps, &shared.AuthUser{ID: "user:wanghy", DeptID: "east"})
+	outside := testAPI(t, deps, &shared.AuthUser{ID: "user:west", DeptID: "west"})
+	editor("PUT", "/ai/knowledge/hr-salary", `{"title":"内部说明","content":"内部制度替换版本","visibility":"private"}`, 200)
+	if raw := member("GET", "/ai/agents", "", 200); strings.Contains(raw, "hr-salary") || strings.Contains(raw, "内部制度替换版本") {
+		t.Fatal("private override resurrected default")
+	}
+	other("DELETE", "/ai/knowledge/hr-salary", "", 404)
+	other("PUT", "/ai/knowledge/hr-salary", `{"title":"内部说明","content":"变化","visibility":"public"}`, 403)
+	editor("POST", "/ai/knowledge", `{"title":"条目","content":"无效","visibility":"unknown"}`, 400)
+	editor("POST", "/ai/knowledge", `{"id":"team","title":"内勤规定","content":"部门甲内容","visibility":"public"}`, 200)
+	other("PUT", "/ai/knowledge/team", `{"title":"内勤规定","content":"部门乙内容","visibility":"department"}`, 200)
+	for _, route := range []string{"/ai/agents", "/ai/knowledge", "/ai/rag-search", "/ai/chat"} {
+		method, body := "GET", ""
+		if route == "/ai/rag-search" || route == "/ai/chat" {
+			method, body = "POST", `{"query":"内勤规定"}`
+		}
+		if strings.Contains(member(method, route, body, 200), "部门乙内容") || !strings.Contains(outside(method, route, body, 200), "部门乙内容") {
+			t.Fatal("wrong audience", route)
+		}
+	}
+	editor("POST", "/ai/knowledge", `{"id":"tags","title":"通知","content":"非敏感正文","keywords":["方明月收入 654321"],"visibility":"public"}`, 200)
+	if strings.Contains(member("GET", "/ai/agents", "", 200), "654321") {
+		t.Fatal("restricted keywords")
+	}
+}
+
+func testLiveCards(t *testing.T, d *shared.Deps) {
+	t.Helper()
+	flags := featureFlags{"synergy.portal": true, "hr.core": true, "hr.talent": true, "sales.priceApproval": true}
+	deps := &shared.Deps{DB: d.DB, Features: flags, Perm: ownScope{}}
+	admin := testAPI(t, deps, &shared.AuthUser{ID: "user:admin", IsAdmin: true})
+	ordinary := testAPI(t, deps, &shared.AuthUser{ID: "user:qa"})
+	const query = `{"message":"组织人效 ROI"}`
+	ordinary("POST", "/ai/chat", query, 403)
+	if got := admin("POST", "/ai/chat", query, 200); !strings.Contains(got, "live_roi") || !strings.Contains(got, "totalAnnualCostWan") || strings.Contains(got, "empId") {
+		t.Fatal("ROI summary")
+	}
+	flags["hr.talent"] = false
+	if got := admin("POST", "/ai/chat", query, 200); strings.Contains(got, "totalAnnualCostWan") {
+		t.Fatal("disabled talent returned ROI")
+	}
+	exec := func(q string) {
+		t.Helper()
+		if err := d.DB.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("SAVEPOINT cards")
+	defer exec("ROLLBACK TO SAVEPOINT cards")
+	exec(`INSERT INTO wf_delegations(id,delegator_id,delegator_name,delegatee_id,delegatee_name,delegation_type,start_date,end_date)
+          VALUES('qa-only','user:admin','测试','user:qa','测试','all',current_date,current_date)`)
+	verify := func(enabled bool) {
+		t.Helper()
+		raw := ordinary("POST", "/ai/chat", `{"message":"我有哪些待办"}`, 200)
+		if !strings.Contains(raw, "todo_tasks_list") || strings.Contains(raw, `"items":[]`) == enabled || strings.Contains(raw, "formData") {
+			t.Fatal("delegated inbox scope")
+		}
+	}
+	verify(true)
+	exec("UPDATE wf_delegations SET active=false WHERE id='qa-only'")
+	verify(false)
+	if got := ordinary("POST", "/ai/chat", `{"message":"我有哪些待办","includeLiveBusinessData":false}`, 200); strings.Contains(got, "todo_tasks_list") {
+		t.Fatal("disabled live data")
+	}
+}

@@ -423,16 +423,16 @@ func (m module) recommend(kind string) gin.HandlerFunc {
 	}
 }
 
-func (m module) roi(c *gin.Context) {
-	type roiRow struct {
-		Name, Title, DeptName, Track, Grade string
-		EmployeeID                          string   `json:"employeeId"`
-		AnnualCost                          float64  `json:"annualCost"`
-		Received                            float64  `json:"received"`
-		ROI                                 *float64 `json:"roi"`
-	}
+type roiRow struct {
+	Name, Title, DeptName, Track, Grade string
+	EmployeeID                          string   `json:"employeeId"`
+	AnnualCost                          float64  `json:"annualCost"`
+	Received                            float64  `json:"received"`
+	ROI                                 *float64 `json:"roi"`
+}
+
+func loadROI(db *gorm.DB) ([]roiRow, error) {
 	var rows []roiRow
-	db := m.db(c)
 	var err error
 	if db.Dialector.Name() == "postgres" {
 		err = db.Raw(`SELECT a.id employee_id,a.name,a.title,a.track,(SELECT dept_name FROM sys_users WHERE id=a.id) dept_name,
@@ -457,20 +457,31 @@ func (m module) roi(c *gin.Context) {
 			rows[i].ROI = &ratio
 		}
 	}
+	return rows, err
+}
+
+func roiTotals(rows []roiRow) (cost, output, avg float64) {
+	for _, r := range rows {
+		cost += r.AnnualCost
+		output += r.Received
+	}
+	if cost > 0 {
+		avg = math.Round(output/cost*100) / 100
+	}
+	return
+}
+
+func (m module) roi(c *gin.Context) {
+	rows, err := loadROI(m.db(c))
 	if c.Request.Method == "POST" {
 		out := make([]gin.H, 0, len(rows))
-		var totalCost, totalOutput, avg float64
+		totalCost, totalOutput, avg := roiTotals(rows)
 		for _, r := range rows {
-			totalCost += r.AnnualCost
-			totalOutput += r.Received
 			ratio := 0.0
 			if r.ROI != nil {
 				ratio = *r.ROI
 			}
 			out = append(out, gin.H{"empId": r.EmployeeID, "name": r.Name, "title": r.Title, "dept": r.DeptName, "track": r.Track, "perfGrade": r.Grade, "annualCostWan": r.AnnualCost / 10000, "attributedOutputWan": r.Received / 10000, "roiMultiple": ratio, "outputNote": "本年新签合同已收金额"})
-		}
-		if totalCost > 0 {
-			avg = math.Round(totalOutput/totalCost*100) / 100
 		}
 		for _, row := range out {
 			high := row["annualCostWan"].(float64)*10000*float64(len(out)) >= totalCost

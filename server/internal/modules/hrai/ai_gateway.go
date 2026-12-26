@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -554,7 +555,7 @@ func parseStringSlice(raw string) []string {
 	return out
 }
 
-func buildAgentResponse(row agentDBRow, dbKBs []knowledgeItem, isAdmin bool) agentResponse {
+func buildAgentResponse(row agentDBRow, dbKBs []knowledgeItem, isAdmin bool, defaults map[string]bool) agentResponse {
 	meta, isBuiltIn := builtInAgentsCatalog[row.ID]
 
 	kind := strings.TrimSpace(row.Kind)
@@ -625,20 +626,11 @@ func buildAgentResponse(row agentDBRow, dbKBs []knowledgeItem, isAdmin bool) age
 		quickPrompts = []string{"本部门日常审批流程怎么走？", "有哪些常见业务规范需要注意？"}
 	}
 
-	deletedSet := map[string]bool{}
-	for _, id := range parseStringSlice(row.DeletedDefaultKBsJSON) {
-		deletedSet[id] = true
-	}
-
 	items := make([]knowledgeItem, 0, len(dbKBs)+len(meta.KnowledgeItems))
-	seen := map[string]bool{}
-	for _, kb := range dbKBs {
-		seen[kb.ID] = true
-		items = append(items, kb)
-	}
+	items = append(items, dbKBs...)
 	if isBuiltIn {
 		for _, defKB := range meta.KnowledgeItems {
-			if seen[defKB.ID] || deletedSet[defKB.ID] {
+			if !defaults[defKB.ID] {
 				continue
 			}
 			cp := defKB
@@ -703,13 +695,16 @@ func (m module) loadKnowledgeByAgent(db *gorm.DB, u *shared.AuthUser, agentID st
 		if !u.IsAdmin && restrictedReason(db, u, title+" "+content) != "" {
 			continue
 		}
-		cat := strings.TrimSpace(r.Category)
+		cat := redact(strings.TrimSpace(r.Category))
 		if cat == "" {
 			cat = "制度问答"
 		}
 		kws := parseStringSlice(r.KeywordsJSON)
 		for i := range kws {
 			kws[i] = redact(kws[i])
+		}
+		if !u.IsAdmin && restrictedReason(db, u, cat+" "+strings.Join(kws, " ")) != "" {
+			continue
 		}
 		upd := strings.TrimSpace(r.UpdatedAt)
 		if upd == "" {
@@ -747,9 +742,10 @@ func (m module) agents(c *gin.Context) {
 		return
 	}
 
+	defaults := defaultsForRows(db, rows)
 	out := make([]agentResponse, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, buildAgentResponse(row, kbByAgent[row.ID], u.IsAdmin))
+		out = append(out, buildAgentResponse(row, kbByAgent[row.ID], u.IsAdmin, defaults))
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		mi, oki := builtInAgentsCatalog[out[i].ID]
@@ -904,7 +900,7 @@ func (m module) saveAgent(c *gin.Context) {
 		kbByAgent, _ := m.loadKnowledgeByAgent(db, u, in.ID)
 		for _, r := range rows {
 			if r.ID == in.ID {
-				resp := buildAgentResponse(r, kbByAgent[in.ID], u.IsAdmin)
+				resp := buildAgentResponse(r, kbByAgent[in.ID], u.IsAdmin, defaultsForRows(db, []agentDBRow{r}))
 				if hasPlainKey || resp.APIKey != "" {
 					resp.APIKey = maskedKey
 				}
@@ -1164,6 +1160,11 @@ func (m module) embedding(ctx context.Context, input string) string {
 }
 
 func (m module) requestEmbedding(ctx context.Context, input, endpoint, model string, client *http.Client) string {
+	// 只向本机向量服务提交问题和知识正文，地址不合规时退回关键词检索。
+	target, e := url.Parse(endpoint)
+	if e != nil || target.Scheme != "http" || target.User != nil || !net.ParseIP(target.Hostname()).IsLoopback() {
+		return ""
+	}
 	key := os.Getenv("EMBEDDING_API_KEY")
 	if key == "" && m.Cfg != nil && m.Cfg.EmbeddingAPIKeyRef != "" {
 		if secret, e := os.ReadFile(m.Cfg.EmbeddingAPIKeyRef); e == nil {
@@ -1278,6 +1279,10 @@ func (m module) addKnowledge(c *gin.Context) {
 		in.AgentID = "agent-personal"
 	}
 	u := shared.CurrentUser(c)
+	if !slices.Contains([]string{"public", "private", "department"}, in.Visibility) {
+		result(c, nil, errInvalid)
+		return
+	}
 	if (in.Visibility != "private" && !u.IsAdmin) || (in.Visibility == "department" && u.DeptID == "") {
 		response.Forbidden(c, "无权发布共享知识")
 		return
@@ -1403,8 +1408,8 @@ func (m module) updateKnowledge(c *gin.Context) {
 		updatedAt = time.Now().Format("2006-01-02")
 	}
 	vis := strings.TrimSpace(in.Visibility)
-	var saved struct{ AgentID, Visibility string }
-	err := db.Table("ai_knowledge_entries").Select("agent_id,visibility").Where("id=?", id).Take(&saved).Error
+	var saved struct{ AgentID, Visibility, OwnerID, DeptID string }
+	err := db.Table("ai_knowledge_entries").Select("agent_id,visibility,owner_id,dept_id").Where("id=?", id).Take(&saved).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		result(c, nil, err)
 		return
@@ -1415,6 +1420,18 @@ func (m module) updateKnowledge(c *gin.Context) {
 			vis = "public"
 		}
 	}
+	if !slices.Contains([]string{"public", "private", "department"}, vis) {
+		result(c, nil, errInvalid)
+		return
+	}
+	if vis == "department" && saved.Visibility != "department" && u.DeptID == "" {
+		response.Forbidden(c, "请选择所属部门")
+		return
+	}
+	if err == nil && saved.Visibility != "public" && saved.OwnerID != u.ID && !(saved.Visibility == "department" && saved.DeptID != "" && saved.DeptID == u.DeptID) {
+		response.Forbidden(c, "无权修改该知识")
+		return
+	}
 	if err == nil {
 		if strings.TrimSpace(in.AgentID) == "" {
 			in.AgentID = saved.AgentID
@@ -1424,8 +1441,17 @@ func (m module) updateKnowledge(c *gin.Context) {
 			"content":    body,
 			"visibility": vis,
 		}
-		if strings.TrimSpace(in.AgentID) != "" {
-			fields["agent_id"] = strings.TrimSpace(in.AgentID)
+		if vis != saved.Visibility && vis != "public" {
+			fields["dept_id"] = u.DeptID
+			fields["owner_id"] = u.ID
+		}
+		if agent := strings.TrimSpace(in.AgentID); agent != saved.AgentID {
+			var n int64
+			if e := agentScope(db, u).Where("id=? AND enabled=?", agent, true).Count(&n).Error; e != nil || n != 1 {
+				response.Forbidden(c, "智能体不可用")
+				return
+			}
+			fields["agent_id"] = agent
 		}
 		if db.Migrator().HasColumn("ai_knowledge_entries", "category") {
 			fields["category"] = redact(category)
@@ -1438,7 +1464,7 @@ func (m module) updateKnowledge(c *gin.Context) {
 				fields["embedding"] = gorm.Expr("?::vector", v)
 			}
 		}
-		err := changed(db.Table("ai_knowledge_entries").Where("id=?", id).Updates(fields))
+		err := changed(db.Table("ai_knowledge_entries").Where("id=? AND visibility=? AND owner_id=? AND dept_id=?", id, saved.Visibility, saved.OwnerID, saved.DeptID).Updates(fields))
 		result(c, knowledgeItem{
 			ID:         id,
 			AgentID:    in.AgentID,
@@ -1507,6 +1533,14 @@ func (m module) deleteKnowledge(c *gin.Context) {
 	ensureAISchema(db)
 
 	err := db.Transaction(func(tx *gorm.DB) error {
+		var hidden int64
+		u := shared.CurrentUser(c)
+		if e := tx.Table("ai_knowledge_entries").Where("id=? AND id NOT IN (?)", id, knowledgeScope(tx, u, "").Select("id")).Count(&hidden).Error; e != nil {
+			return e
+		}
+		if hidden != 0 {
+			return gorm.ErrRecordNotFound
+		}
 		agentID := defaultAgent(id)
 		if agentID != "" {
 			var agent agentDBRow
@@ -1521,7 +1555,7 @@ func (m module) deleteKnowledge(c *gin.Context) {
 				}
 			}
 		}
-		res := tx.Table("ai_knowledge_entries").Where("id=?", id).Delete(&map[string]any{})
+		res := knowledgeScope(tx, u, "").Where("id=?", id).Delete(&map[string]any{})
 		if agentID != "" {
 			return res.Error
 		}
@@ -1543,11 +1577,15 @@ func defaultAgent(id string) string {
 
 // 默认知识与数据库检索使用相同的智能体可见范围。已覆盖、删除的默认条目不再退回旧答案。
 func (m module) visibleDefaults(db *gorm.DB, u *shared.AuthUser) map[string]bool {
-	visible := map[string]bool{}
 	rows, err := m.loadAgentRows(db, u)
 	if err != nil {
-		return visible
+		return nil
 	}
+	return defaultsForRows(db, rows)
+}
+
+func defaultsForRows(db *gorm.DB, rows []agentDBRow) map[string]bool {
+	visible := map[string]bool{}
 	var ids []string
 	for _, row := range rows {
 		if !row.Enabled {
@@ -1863,7 +1901,8 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 	}
 	var projects []projectRow
 	canViewProjects := u.IsAdmin || (m.Perm != nil && m.Perm.HasAction(c.Request.Context(), u, "sales.projects", "view"))
-	if hasProjectsTable && canViewProjects && (m.Features == nil || m.Features.IsEnabled(c.Request.Context(), "sales.projects")) {
+	showProjects := hasProjectsTable && canViewProjects && (m.Features == nil || m.Features.IsEnabled(c.Request.Context(), "sales.projects"))
+	if showProjects {
 		pq := db.Table("sal_projects").
 			Select("id,name,customer_name,owner_name,win_status,stage,expected_amount,risk_type,next_plan,is_key_project,stage_entered_at").
 			Where("stage_active = ? AND stage NOT IN ('lost','4-1')", true)
@@ -1901,7 +1940,9 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 	}
 	var risks []riskRow
 
-	if hasDeliveryTable && (m.Features == nil || m.Features.IsEnabled(c.Request.Context(), "consign.pmpDelivery")) {
+	canViewDelivery := u.IsAdmin || (m.Perm != nil && m.Perm.HasAction(c.Request.Context(), u, "consign.pmpDelivery", "view"))
+	showDelivery := hasDeliveryTable && canViewDelivery && (m.Features == nil || m.Features.IsEnabled(c.Request.Context(), "consign.pmpDelivery"))
+	if showDelivery {
 		dq := db.Table("del_pmp_orders").
 			Select("id,order_no,customer_name,pmp_stage,grade_level,tech_lead_name,contract_amount,kcp_gates_json").
 			Where("pmp_stage <> '完成'")
@@ -2075,9 +2116,12 @@ func (m module) buildSalesDeliveryAggregate(c *gin.Context, u *shared.AuthUser) 
 		{"label": "必签/可控冲刺", "value": fmt.Sprintf("%d 个", keyOrMustCnt)},
 		{"label": "交付风险/在途单", "value": fmt.Sprintf("%d 项风险 · %d 个在途", riskCount, len(deliveries))},
 	}
-	actions := []gin.H{
-		{"label": "查看项目管理看板", "type": "navigate", "target": "/application/sales/projectManage"},
-		{"label": "查看交付与风险台账", "type": "navigate", "target": "/application/consign/projectDeliveryOverview"},
+	actions := []gin.H{}
+	if showProjects {
+		actions = append(actions, gin.H{"label": "查看项目", "type": "navigate", "target": "/application/sales/projectManage"})
+	}
+	if showDelivery {
+		actions = append(actions, gin.H{"label": "查看交付", "type": "navigate", "target": "/application/consign/projectDeliveryOverview"})
 	}
 
 	payload := gin.H{
@@ -2118,6 +2162,8 @@ func aiSources(db *gorm.DB, articles, live *bool) (bool, bool, error) {
 	}
 	return a, l, nil
 }
+
+var roiQuestion = regexp.MustCompile(`(?i)人效|\broi\b|投入产出|人力成本`)
 
 func (m module) chat(c *gin.Context) {
 	var in struct {
@@ -2164,6 +2210,31 @@ func (m module) chat(c *gin.Context) {
 	articles, live, err := aiSources(m.db(c), in.IncludeCompanyArticles, in.IncludeLiveBusinessData)
 	if err != nil {
 		result(c, nil, err)
+		return
+	}
+	if live && roiQuestion.MatchString(question) && isHR(u) && m.Features.IsEnabled(c.Request.Context(), "hr.core") && m.Features.IsEnabled(c.Request.Context(), "hr.talent") {
+		rows, e := loadROI(m.db(c))
+		if e != nil {
+			result(c, nil, e)
+			return
+		}
+		cost, output, avg := roiTotals(rows)
+		answer := fmt.Sprintf("在职员工中有 %d 人计入人效统计，年化成本 %.2f 万元，本年新签合同实收 %.2f 万元。", len(rows), cost/10000, output/10000)
+		if cost > 0 {
+			answer += fmt.Sprintf("投入产出比为 %.2f 倍。", avg)
+		}
+		result(c, gin.H{"answer": answer, "content": answer, "mode": "live_roi", "sourceTag": "组织人效", "hitCount": len(rows),
+			"actions": []gin.H{{"label": "查看组织人效", "type": "navigate", "target": "/application/hr/compensation"}},
+			"card":    gin.H{"totalAnnualCostWan": cost / 10000, "totalAttributedWan": output / 10000, "avgRoiMultiple": avg}}, ledger(in.AgentID, "live_roi", len(rows)))
+		return
+	}
+	if live && in.AgentID == "agent-personal" && (strings.Contains(question, "待办") || strings.Contains(strings.ToLower(question), "todo")) &&
+		m.Features.IsEnabled(c.Request.Context(), "sales.priceApproval") && m.Perm != nil && m.Perm.HasAction(c.Request.Context(), u, "workflow.todo", "view") {
+		reply, e := m.todoReply(c, u)
+		if e == nil {
+			e = ledger(in.AgentID, "live_todo", reply["hitCount"].(int))
+		}
+		result(c, reply, e)
 		return
 	}
 	if live && isSalesDeliverySummaryQuery(question) {

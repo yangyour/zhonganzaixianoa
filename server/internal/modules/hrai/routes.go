@@ -33,9 +33,13 @@ func (m module) feature(key string) gin.HandlerFunc {
 	}
 }
 
-// RegisterRoutes accepts a group carrying the authenticated user. The signed
-// callback can also be mounted separately on a public group via FinanceWebhook.
+// RegisterRoutes retains the single-group entry point for existing callers.
 func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
+	RegisterRoutesWithWebhook(r, r, deps)
+}
+
+// RegisterRoutesWithWebhook mounts only the HMAC-authenticated callback outside OA login.
+func RegisterRoutesWithWebhook(r, public *gin.RouterGroup, deps *shared.Deps) {
 	m := module{deps}
 	auth := r.Group("", guard(nil))
 	core := auth.Group("/hr", m.feature("hr.core"))
@@ -134,8 +138,10 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	erp := auth.Group("/integrations/erp", guard(func(u *shared.AuthUser) bool { return u.IsAdmin || hasRole(u, "finance") }))
 	erp.GET("/outbox", m.feature(erpFeature), m.outbox)
 	erp.POST("/retry/:id", m.feature(erpFeature), m.retry)
-	r.POST("/integrations/finance/webhook", FinanceWebhook(deps))
-	m.startERP()
+	public.POST("/integrations/finance/webhook", FinanceWebhook(deps))
+	if gin.Mode() != gin.TestMode {
+		m.startERP()
+	}
 	// 仅服务主入口注册后启动。测试路由与隔离事务不会生成后台写任务。
 	if gin.Mode() != gin.TestMode && r.BasePath() == "/api/v1" && deps.Cfg != nil && deps.DB != nil && deps.DB.Dialector.Name() == "postgres" {
 		knowledgeBackfillOnce.Do(func() { go m.backfillLocalKnowledge() })

@@ -129,6 +129,13 @@ func TestMaskAndEmbedding(t *testing.T) {
 		t.Error("expected vector")
 	}
 	server.Close()
+	blocked := &http.Client{Transport: embeddingTransport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("non-local embedding attempted")
+		return nil, nil
+	})}
+	if m.requestEmbedding(context.Background(), "test", "http://example.invalid/embeddings", localEmbeddingModel, blocked) != "" {
+		t.Fatal("non-local embedding accepted")
+	}
 	if m.embedding(context.Background(), "x") != "" {
 		t.Fatal("expected fallback")
 	}
@@ -211,7 +218,7 @@ func TestPostgres(t *testing.T) {
 		check(e)
 		exec(string(raw))
 	}
-	for _, name := range []string{"001_auth_sessions", "003_org_dict_audit", "006_crm_customers_360", "008_sales_leads_projects", "010_commerce_contracts_finance", "011_consign_pmp_delivery"} {
+	for _, name := range []string{"001_auth_sessions", "003_org_dict_audit", "004_workflow_engine", "006_crm_customers_360", "008_sales_leads_projects", "010_commerce_contracts_finance", "011_consign_pmp_delivery"} {
 		migrate(name)
 	}
 	migrate("015_hr_ai_erp")
@@ -224,6 +231,9 @@ func TestPostgres(t *testing.T) {
 	migrate("015_hr_ai_erp")
 	migrate("023_hr_lifecycle_talent")
 	migrate("023_hr_lifecycle_talent")
+	migrate("025_commerce_fulfillment")
+	migrate("037_hrai_purchase_finance")
+	migrate("037_hrai_purchase_finance")
 	assert("(SELECT count(*)=6 FROM ai_agent_profiles) AND (SELECT count(*)=4 FROM hr_role_portrait_molds)")
 	flags := featureFlags{"hr.core": true, "hr.talent": true, "synergy.portal": true, "basics.customer": true, "sales.projects": true, "consign.pmpDelivery": true, erpFeature: true}
 	d := &shared.Deps{DB: tx, Cfg: cfg, Features: flags, Perm: ownScope{}}
@@ -308,6 +318,9 @@ func TestPostgres(t *testing.T) {
 	assert("(SELECT count(*)=1 FROM sys_audit_logs WHERE target_id=?)", id)
 	testPersonnel(t, d, call)
 	testRetrieval(t, d, call)
+	testLiveCards(t, d)
+	testOrderApproval(t, d)
+	testSignedCallbacks(t, d)
 	testFinance(t, d, call)
 }
 
@@ -348,6 +361,9 @@ func testRetrieval(t *testing.T, d *shared.Deps, call func(string, string, strin
 			t.Fatal("knowledge scope")
 		}
 	}
+	call("POST", "/ai/knowledge", `{"id":"temporary-qa","title":"测试知识","content":"仅供测试","visibility":"private"}`, 200)
+	call("DELETE", "/ai/knowledge/temporary-qa", "", 200)
+	call("DELETE", "/ai/knowledge/temporary-qa", "", 404)
 	k := make([]byte, 32)
 	rand.Read(k)
 	t.Setenv("AI_KEY_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(k))
@@ -439,7 +455,7 @@ func testFinance(t *testing.T, d *shared.Deps, call func(string, string, string,
 		if calls.Load() != 3 {
 			t.Fatal("broker delivery")
 		}
-		if err := d.DB.Raw("SELECT status='sent' FROM int_erp_sync_outbox WHERE id=?", id).Row().Scan(&ok); err != nil || !ok {
+		if err := d.DB.Raw("SELECT status='sent' AND (SELECT erp_synced FROM com_purchase_orders WHERE id='po10-3') FROM int_erp_sync_outbox WHERE id=?", id).Row().Scan(&ok); err != nil || !ok {
 			t.Fatal("purchase not delivered")
 		}
 	}

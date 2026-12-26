@@ -12,12 +12,14 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
@@ -40,6 +42,13 @@ func signature(secret string, body []byte) []byte {
 	mac.Write(body)
 	return mac.Sum(nil)
 }
+
+// Keep amounts as decimal strings up to the NUMERIC(18,2) update.
+var financeAmount = regexp.MustCompile(`^[0-9]{1,16}(\.[0-9]{1,2})?$`)
+
+const salesReady = "status IN ('已审批','已生效','履约中','已完成')"
+const purchaseReady = "status IN ('已审批','已生效','待入库','待出库','已出库','已完成')"
+
 func FinanceWebhook(deps *shared.Deps) gin.HandlerFunc {
 	m := module{deps}
 	return func(c *gin.Context) {
@@ -55,40 +64,57 @@ func FinanceWebhook(deps *shared.Deps) gin.HandlerFunc {
 			return
 		}
 		var in struct {
-			ContractID string   `json:"contractId"`
-			Received   *float64 `json:"receivedAmount"`
-			Invoiced   *float64 `json:"invoicedAmount"`
+			ContractID string       `json:"contractId"`
+			PurchaseID string       `json:"purchaseOrderId"`
+			Received   *json.Number `json:"receivedAmount"`
+			Paid       *json.Number `json:"paidAmount"`
+			Invoiced   *json.Number `json:"invoicedAmount"`
 		}
-		if json.Unmarshal(body, &in) != nil || strings.TrimSpace(in.ContractID) == "" || (in.Received == nil && in.Invoiced == nil) || (in.Received != nil && *in.Received < 0) || (in.Invoiced != nil && *in.Invoiced < 0) {
-			response.BadRequest(c, "请检查合同与金额")
+		if json.Unmarshal(body, &in) != nil {
+			response.BadRequest(c, "请检查单据与金额")
 			return
 		}
-		// Receipts are cumulative snapshots. Replays and stale deliveries can never
-		// increment amounts twice or move them backwards.
-		err = m.db(c).Transaction(func(tx *gorm.DB) error {
-			var contract struct {
-				FinanceSynced                  bool
-				ReceivedAmount, InvoicedAmount float64
+		table, ready, col, id, amount := "com_sales_contracts", salesReady, "received_amount", strings.TrimSpace(in.ContractID), in.Received
+		data := gin.H{"contractId": id, "financeSynced": true}
+		if po := strings.TrimSpace(in.PurchaseID); po != "" {
+			table, ready, col, id, amount = "com_purchase_orders", purchaseReady, "paid_amount", po, in.Paid
+			data["purchaseOrderId"] = id
+		}
+		if id == "" || (amount == nil && in.Invoiced == nil) || (table == "com_sales_contracts" && in.Paid != nil) || (table == "com_purchase_orders" && in.Received != nil) {
+			response.BadRequest(c, "请检查单据与金额")
+			return
+		}
+		changes := map[string]any{"finance_synced": true}
+		for name, value := range map[string]*json.Number{col: amount, "invoiced_amount": in.Invoiced} {
+			if value == nil {
+				continue
 			}
-			if e := tx.Raw("SELECT finance_synced,received_amount,invoiced_amount FROM com_sales_contracts WHERE id=? FOR UPDATE", in.ContractID).Take(&contract).Error; e != nil {
+			if !financeAmount.MatchString(value.String()) {
+				response.BadRequest(c, "金额最多保留两位小数")
+				return
+			}
+			changes[name] = gorm.Expr("greatest("+name+",?::numeric)", value.String())
+		}
+		// 累计快照分别取最大值。锁定同一业务单据，过期或重复回执不产生更新。
+		err = m.db(c).Transaction(func(tx *gorm.DB) error {
+			q := tx.Table(table).Where("id=?", id)
+			if table == "com_purchase_orders" && data["contractId"] != "" {
+				q = q.Where("contract_id=?", data["contractId"])
+			}
+			var state struct{ Ready, Synced, Advanced bool }
+			if e := q.Select(ready+" AS ready,finance_synced AS synced,coalesce(?::numeric>"+col+",false) OR coalesce(?::numeric>invoiced_amount,false) AS advanced", amount, in.Invoiced).
+				Clauses(clause.Locking{Strength: "UPDATE"}).Take(&state).Error; e != nil {
 				return e
 			}
-			changes := map[string]any{}
-			if !contract.FinanceSynced {
-				changes["finance_synced"] = true
+			if !state.Ready {
+				return errConflict
 			}
-			if in.Received != nil && *in.Received > contract.ReceivedAmount {
-				changes["received_amount"] = *in.Received
-			}
-			if in.Invoiced != nil && *in.Invoiced > contract.InvoicedAmount {
-				changes["invoiced_amount"] = *in.Invoiced
-			}
-			if len(changes) == 0 {
+			if state.Synced && !state.Advanced {
 				return nil
 			}
-			return changed(tx.Table("com_sales_contracts").Where("id=?", in.ContractID).Updates(changes))
+			return changed(tx.Table(table).Where("id=?", id).Updates(changes))
 		})
-		result(c, gin.H{"contractId": in.ContractID, "financeSynced": true}, err)
+		result(c, data, err)
 	}
 }
 
@@ -152,12 +178,13 @@ func (m module) deliver(ctx context.Context, id string) error {
 			return err
 		}
 		// 订单入队后仍可能撤回，发送前重新检查业务状态，不能把已撤回的单据交给 ERP。
+		table, ready := "com_sales_contracts", salesReady
+		if row.BizType == "purchase" {
+			table, ready = "com_purchase_orders", purchaseReady
+		}
 		var eligible bool
-		switch row.BizType {
-		case "sales":
-			err = tx.Raw("SELECT status IN ('已审批','已生效','履约中','已完成') AND NOT erp_synced FROM com_sales_contracts WHERE id=? FOR UPDATE", row.BizID).Row().Scan(&eligible)
-		case "purchase":
-			err = tx.Raw("SELECT status IN ('已审批','已生效','待入库','待出库','已出库','已完成') FROM com_purchase_orders WHERE id=? FOR UPDATE", row.BizID).Row().Scan(&eligible)
+		if row.BizType == "sales" || row.BizType == "purchase" {
+			err = tx.Raw("SELECT "+ready+" AND NOT erp_synced FROM "+table+" WHERE id=? FOR UPDATE", row.BizID).Row().Scan(&eligible)
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -170,10 +197,8 @@ func (m module) deliver(ctx context.Context, id string) error {
 			return tx.Exec(`UPDATE int_erp_sync_outbox SET status='failed',retry_count=retry_count+1,
  next_retry_at=now()+make_interval(secs=>?),last_error='推送失败' WHERE id=?`, delay, id).Error
 		}
-		if row.BizType == "sales" {
-			if err := changed(tx.Exec("UPDATE com_sales_contracts SET erp_synced=true WHERE id=?", row.BizID)); err != nil {
-				return err
-			}
+		if err := changed(tx.Table(table).Where("id=?", row.BizID).Update("erp_synced", true)); err != nil {
+			return err
 		}
 		return tx.Exec("UPDATE int_erp_sync_outbox SET status='sent',last_error='' WHERE id=?", row.ID).Error
 	})
