@@ -132,3 +132,125 @@ def test_m02_read_receipt(page, login, base_url):
     assert not saved["unread"] and saved["views"] == 1
     expect(row).to_contain_text("已读")
     capture(page, "m02-receipts")
+
+
+REPORT = "/synergy/daily-reports"
+MATRIX = REPORT + "/matrix"
+PLANS = "/synergy/work-plans"
+
+
+def switch_user(page, login, user):
+    page.locator("header button").last.click()
+    text(page, "退出登录").click()
+    page.wait_for_url("**/login")
+    login(page, user)
+
+
+def daily(page):
+    return request_data(page, MATRIX, text(page, "工作日报总览").first.click)
+
+
+def failed_request(page, path, action):
+    pattern = "**/api/v1" + path
+    page.route(pattern, lambda route: route.abort("internetdisconnected"))
+    with page.expect_event("requestfailed", predicate=lambda req: urlsplit(req.url).path.endswith(path.rstrip("*"))):
+        action()
+    page.unroute(pattern)
+
+
+def fill_report(page, title):
+    button(page, "新增日报").click()
+    page.get_by_placeholder("填写当日拜访或推进目标").fill(title)
+    page.get_by_placeholder("填写客户反馈、进展结论及下一步安排").fill("现场完成")
+
+
+def test_m03_create_and_cancel(page, login):
+    login(page, "wanghy")
+    title = "日报" + uuid4().hex[:10]
+    data = daily(page)
+    assert sum(len(g["members"]) for g in data["groups"]) == 1
+    fill_report(page, title)
+    button(page, "取消").click()
+    expect(button(page, "提交日报")).to_be_hidden()
+    assert all(r["plan"] != title for r in request_data(page, MATRIX, page.reload)["reports"])
+    fill_report(page, title)
+    failed_request(page, REPORT, button(page, "提交日报").click)
+    expect(text(page, "日报提交失败，请重试")).to_be_visible()
+    expect(page.get_by_placeholder("填写当日拜访或推进目标")).to_have_value(title)
+    row = request_data(page, REPORT, button(page, "提交日报").dblclick, "POST")
+    assert row["plan"] == title and not row["reviewed"]
+    reports = request_data(page, MATRIX, page.reload)["reports"]
+    assert sum(r["plan"] == title for r in reports) == 1
+    text(page, "工作计划").first.click()
+    button(page, "新建计划").click()
+    plan_title = "计划" + uuid4().hex[:10]
+    page.get_by_placeholder("如：大客户年底续费与回款攻坚").fill(plan_title)
+    failed_request(page, PLANS, button(page, "保存计划").click)
+    expect(text(page, "计划保存失败，请重试")).to_be_visible()
+    plan = request_data(page, PLANS, button(page, "保存计划").dblclick, "POST")
+    plans = request_data(page, PLANS, page.reload)
+    assert [p["id"] for p in plans if p["title"] == plan_title] == [plan["id"]]
+    text(page, "工作计划").first.click()
+    expect(text(page, plan_title)).to_be_visible()
+    capture(page, "m03-plan")
+
+
+def test_m03_status_review_receipt(page, login):
+    login(page, "wanghy")
+    title = "批复" + uuid4().hex[:10]
+    daily(page)
+    fill_report(page, title)
+    report = request_data(page, REPORT, button(page, "提交日报").click, "POST")
+    path = REPORT + "/" + report["id"]
+    row = page.locator("tr").filter(has_text=title)
+    expect(row).to_have_count(1)
+    expect(button(row, "一键批复")).to_have_count(0)
+    toggle = row.get_by_title("切换完成状态")
+    failed_request(page, path + "/status", toggle.click)
+    expect(row).to_contain_text("已完成")
+    request_data(page, path + "/status", toggle.click, "PATCH")
+    expect(row).to_contain_text("跟进中")
+    switch_user(page, login, "chenzy")
+    data = daily(page)
+    assert sum(len(g["members"]) for g in data["groups"]) > 1
+    assert next(r for r in data["reports"] if r["id"] == report["id"])["status"] == "存在未闭环"
+    page.get_by_role("button", name=re.compile(r"^待批复\s*\d+$")).click()
+    expect(row).to_have_count(1)
+    expect(row.get_by_title("切换完成状态")).to_have_count(0)
+    button(row, "写评语").click()
+    comment = "请按时回访" + uuid4().hex[:6]
+    page.get_by_placeholder("输入具体指导意见").fill(comment)
+    failed_request(page, path + "/review", button(page, "提交批复").click)
+    expect(page.get_by_placeholder("输入具体指导意见")).to_have_value(comment)
+    review = request_data(page, path + "/review", button(page, "提交批复").dblclick, "POST")
+    assert review["reviewed"] and review["reviewComment"] == comment
+    reviewed = page.get_by_role("button", name=re.compile(r"^已批复\s*\d+$"))
+    expect(reviewed).to_contain_text(str(data["summary"]["reviewedCount"] + 1))
+    reviewed.click()
+    expect(row).to_contain_text(comment)
+    expect(button(row, "追加批复")).to_have_count(0)
+    capture(page, "m03-review")
+    switch_user(page, login, "wanghy")
+    daily(page)
+    page.get_by_role("button", name=re.compile(r"^已批复\s*\d+$")).click()
+    expect(row).to_contain_text(comment)
+    failed_request(page, path + "/read-receipt", button(row, "确认已阅").click)
+    expect(row).to_contain_text("待本人查阅")
+    receipt = request_data(page, path + "/read-receipt", button(row, "确认已阅").click, "POST")
+    assert receipt["readByOwner"]
+    expect(row).to_contain_text("已阅回执")
+    capture(page, "m03-owner")
+    reports = request_data(page, MATRIX, page.reload)["reports"]
+    assert next(r for r in reports if r["id"] == report["id"])["readByOwner"]
+
+
+def test_m03_matrix_interruption(page, login):
+    login(page, "wanghy")
+    failed_request(page, MATRIX + "*", text(page, "工作日报总览").first.click)
+    expect(text(page, "日报加载失败")).to_be_visible()
+    expect(page.locator("[data-cell-state]")).to_have_count(0)
+    data = request_data(page, MATRIX, button(page, "重试").click)
+    expect(page.locator("[data-cell-state]")).to_have_count(len(data["days"]))
+    previous = request_data(page, MATRIX, button(page, "上一月").click)
+    assert previous["month"] != data["month"]
+    expect(page.locator("[data-cell-state]")).to_have_count(len(previous["days"]))

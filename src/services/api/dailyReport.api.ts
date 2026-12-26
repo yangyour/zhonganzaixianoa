@@ -200,7 +200,7 @@ export async function getMonthlyMatrix(
   fallbackReports?: DailyReportRow[],
   signal?: AbortSignal
 ): Promise<ApiCallResult<MonthlyMatrixPayload>> {
-  const localPayload = buildLocalMatrix(month, dept, owner, fallbackReports);
+  const localPayload = buildLocalMatrix(month, dept, owner, API_MODE === 'remote' ? [] : fallbackReports);
 
   if (API_MODE !== 'remote') {
     return { data: localPayload, source: 'mock', ok: true };
@@ -212,6 +212,7 @@ export async function getMonthlyMatrix(
       `${DAILY_REPORT_API_ENDPOINTS.matrix}${qs}`,
       { method: 'GET', signal }
     );
+    if (res.data?.month !== month) throw new RemoteApiError('日报月份不匹配');
     const remoteReports = Array.isArray(res.data?.reports) ? res.data.reports : [];
     return {
       data: {
@@ -280,7 +281,7 @@ export async function createDailyReport(
     }),
   });
   if (!res.data || !res.data.id) {
-    throw new RemoteApiError('日报提交成功但未返回记录编号');
+    throw new RemoteApiError('未收到日报编号');
   }
   return { data: res.data, source: 'remote', ok: true };
 }
@@ -313,7 +314,10 @@ export async function reviewDailyReport(
         body: JSON.stringify({ comment: finalComment }),
       }
     );
-    return { data: res.data || localResult, source: 'remote', ok: true };
+    if (res.data?.id !== id || !res.data.reviewed) {
+      throw new RemoteApiError('未收到日报更新结果');
+    }
+    return { data: res.data, source: 'remote', ok: true };
   } catch (err) {
     const message = getErrMessage(err);
     return {
@@ -349,7 +353,10 @@ export async function markReadReceipt(
       DAILY_REPORT_API_ENDPOINTS.readReceipt(encodeURIComponent(id)),
       { method: 'POST' }
     );
-    return { data: res.data || localResult, source: 'remote', ok: true };
+    if (res.data?.id !== id || !res.data.readByOwner) {
+      throw new RemoteApiError('未收到日报更新结果');
+    }
+    return { data: res.data, source: 'remote', ok: true };
   } catch (err) {
     const message = getErrMessage(err);
     return {
@@ -383,7 +390,10 @@ export async function toggleReportStatus(
         body: JSON.stringify({ status }),
       }
     );
-    return { data: res.data || localResult, source: 'remote', ok: true };
+    if (res.data?.id !== id || res.data.status !== status) {
+      throw new RemoteApiError('未收到日报更新结果');
+    }
+    return { data: res.data, source: 'remote', ok: true };
   } catch (err) {
     const message = getErrMessage(err);
     return {
