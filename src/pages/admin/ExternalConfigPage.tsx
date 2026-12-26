@@ -1,62 +1,592 @@
-import React from 'react';
-import { Cable } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Popconfirm, Select, Switch, Table, Tooltip, type TableColumnsType } from 'antd';
+import { Copy, Eye, EyeOff, KeyRound, Plus, RefreshCw, RotateCcw, Save, ShieldCheck } from 'lucide-react';
+import {
+  listExternalIntegrations,
+  resetExternalIntegrationSecret,
+  saveExternalIntegration,
+  testExternalIntegration,
+  type ExternalIntegrationItem,
+  type ExternalServiceType,
+} from '@/services/api/adminSystem.api';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { ActionPill, PageShell, SurfaceCard } from '@/components/ui/StripeKit';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { Modal } from '@/components/common/Modal';
+import {
+  ActionPill,
+  DataTableCard,
+  FilterPillGroup,
+  FilterToolbar,
+  PageShell,
+  SearchPillInput,
+} from '@/components/ui/StripeKit';
+import { CodeChip } from '@/components/ui/TableKit';
 import { useOAStore } from '@/store/OAStoreContext';
+
+const SERVICE_TYPE_OPTIONS: ExternalServiceType[] = [
+  '地图定位',
+  '工商查验',
+  '全文检索',
+  '电子签章',
+  '财税同步',
+];
+
+const AUTH_TYPE_OPTIONS: ExternalIntegrationItem['authType'][] = [
+  'API Key',
+  'OAuth2',
+  'HMAC-SHA256',
+  '内网令牌',
+];
 
 export const ExternalConfigPage: React.FC = () => {
   const { pushToast } = useOAStore();
 
-  const integrations = [
-    {
-      code: 'amap_map',
-      name: '高德地图服务',
-      desc: '客户地址联想与外勤定位',
-      status: '生效中',
-      endpoint: 'https://restapi.amap.com/v3/geocode/geo',
+  const [items, setItems] = useState<ExternalIntegrationItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<string>('全部');
+  const [keyword, setKeyword] = useState('');
+  const [testingId, setTestingId] = useState<string | null>(null);
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<ExternalIntegrationItem | null>(null);
+  const [formCode, setFormCode] = useState('');
+  const [formName, setFormName] = useState('');
+  const [formProvider, setFormProvider] = useState('');
+  const [formServiceType, setFormServiceType] = useState<ExternalServiceType>('地图定位');
+  const [formAuthType, setFormAuthType] = useState<ExternalIntegrationItem['authType']>('API Key');
+  const [formEndpoint, setFormEndpoint] = useState('');
+  const [formApiKeyPlain, setFormApiKeyPlain] = useState('');
+  const [formApiSecretPlain, setFormApiSecretPlain] = useState('');
+  const [showSecretInput, setShowSecretInput] = useState(false);
+  const [formEnabled, setFormEnabled] = useState(true);
+  const [formRemark, setFormRemark] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const [oneTimeSecretModal, setOneTimeSecretModal] = useState<{
+    name: string;
+    code: string;
+    secret: string;
+  } | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await listExternalIntegrations();
+      setItems(data);
+    } catch (e) {
+      pushToast(e instanceof Error ? e.message : '加载外部对接配置失败', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const visibleItems = useMemo(() => {
+    return items.filter((item) => {
+      if (typeFilter !== '全部' && item.serviceType !== typeFilter) return false;
+      if (keyword.trim()) {
+        const kw = keyword.trim().toLowerCase();
+        return (
+          item.code.toLowerCase().includes(kw) ||
+          item.name.toLowerCase().includes(kw) ||
+          item.provider.toLowerCase().includes(kw) ||
+          item.endpoint.toLowerCase().includes(kw)
+        );
+      }
+      return true;
+    });
+  }, [items, typeFilter, keyword]);
+
+  const openEditor = useCallback((item: ExternalIntegrationItem | null) => {
+    setEditingItem(item);
+    setFormCode(item?.code || '');
+    setFormName(item?.name || '');
+    setFormProvider(item?.provider || '');
+    setFormServiceType(item?.serviceType || '地图定位');
+    setFormAuthType(item?.authType || 'API Key');
+    setFormEndpoint(item?.endpoint || 'https://');
+    setFormApiKeyPlain('');
+    setFormApiSecretPlain('');
+    setShowSecretInput(false);
+    setFormEnabled(item ? item.enabled : true);
+    setFormRemark(item?.remark || '');
+    setDrawerOpen(true);
+  }, []);
+
+  const handleToggleEnabled = useCallback(
+    async (record: ExternalIntegrationItem, enabled: boolean) => {
+      try {
+        const saved = await saveExternalIntegration({
+          id: record.id,
+          code: record.code,
+          name: record.name,
+          provider: record.provider,
+          serviceType: record.serviceType,
+          authType: record.authType,
+          endpoint: record.endpoint,
+          enabled,
+          remark: record.remark,
+        });
+        setItems((prev) => prev.map((i) => (i.id === saved.id ? saved : i)));
+        pushToast(`${record.name}已${enabled ? '启用' : '停用'}`, 'success');
+      } catch (e) {
+        pushToast(e instanceof Error ? e.message : '状态切换失败', 'error');
+      }
     },
-    {
-      code: 'BasicInfo',
-      name: '启信工商查验',
-      desc: '客户建档工商资料一键补全',
-      status: '生效中',
-      endpoint: 'https://api.qixin.com/APIService/enterprise/getBasicInfo',
+    [pushToast]
+  );
+
+  const handleTest = useCallback(
+    async (record: ExternalIntegrationItem) => {
+      setTestingId(record.id);
+      try {
+        const res = await testExternalIntegration(record.id);
+        setItems((prev) => prev.map((i) => (i.id === res.item.id ? res.item : i)));
+        pushToast(`${record.name}连接正常（${res.latencyMs} ms）`, 'success');
+      } catch (e) {
+        pushToast(e instanceof Error ? e.message : '连接探测失败', 'error');
+      } finally {
+        setTestingId(null);
+      }
     },
-    {
-      code: 'advSearch',
-      name: '全局检索引擎',
-      desc: '跨客户、项目、合同与附件快速检索',
-      status: '生效中',
-      endpoint: '/api/v1/system/search/index',
-    },
-  ];
+    [pushToast]
+  );
+
+  const handleSave = async () => {
+    if (!formCode.trim() || !formName.trim() || !formEndpoint.trim()) {
+      pushToast('请填写编码、服务名称与接口地址', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await saveExternalIntegration({
+        id: editingItem?.id,
+        code: formCode.trim(),
+        name: formName.trim(),
+        provider: formProvider.trim() || '自定义服务商',
+        serviceType: formServiceType,
+        authType: formAuthType,
+        endpoint: formEndpoint.trim(),
+        ...(formApiKeyPlain.trim() ? { apiKeyPlain: formApiKeyPlain.trim() } : {}),
+        ...(formApiSecretPlain.trim() ? { apiSecretPlain: formApiSecretPlain.trim() } : {}),
+        enabled: formEnabled,
+        remark: formRemark.trim(),
+      });
+      setItems((prev) =>
+        editingItem ? prev.map((i) => (i.id === saved.id ? saved : i)) : [saved, ...prev]
+      );
+      setDrawerOpen(false);
+      pushToast('对接配置已保存', 'success');
+    } catch (e) {
+      pushToast(e instanceof Error ? e.message : '保存失败', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetSecret = async (record: ExternalIntegrationItem) => {
+    try {
+      const res = await resetExternalIntegrationSecret(record.id);
+      setItems((prev) => prev.map((i) => (i.id === res.item.id ? res.item : i)));
+      if (editingItem?.id === res.item.id) {
+        setEditingItem(res.item);
+      }
+      setOneTimeSecretModal({
+        name: res.item.name,
+        code: res.item.code,
+        secret: res.oneTimeSecret,
+      });
+      pushToast('密钥已重置', 'success');
+    } catch (e) {
+      pushToast(e instanceof Error ? e.message : '重置失败', 'error');
+    }
+  };
+
+  const columns: TableColumnsType<ExternalIntegrationItem> = useMemo(
+    () => [
+      {
+        title: '服务名称 / 编码',
+        key: 'name',
+        width: 220,
+        render: (_, rec) => (
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-900">{rec.name}</span>
+              <span className="text-[11px] text-slate-400">{rec.provider}</span>
+            </div>
+            <div className="mt-1">
+              <CodeChip value={rec.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+            </div>
+          </div>
+        ),
+      },
+      {
+        title: '类别',
+        dataIndex: 'serviceType',
+        key: 'serviceType',
+        width: 96,
+        render: (val: string) => (
+          <span className="rounded-md bg-[#F3F6FA] px-2 py-0.5 text-xs font-medium text-slate-600">
+            {val}
+          </span>
+        ),
+      },
+      {
+        title: '鉴权方式',
+        dataIndex: 'authType',
+        key: 'authType',
+        width: 112,
+        render: (val: string) => (
+          <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#1D46B8]">
+            {val}
+          </span>
+        ),
+      },
+      {
+        title: '接口地址',
+        dataIndex: 'endpoint',
+        key: 'endpoint',
+        ellipsis: true,
+        render: (val: string) => (
+          <Tooltip title={val}>
+            <span className="font-mono text-xs text-slate-500">{val}</span>
+          </Tooltip>
+        ),
+      },
+      {
+        title: '密钥指纹',
+        key: 'cred',
+        width: 150,
+        render: (_, rec) => (
+          <div className="font-mono text-[11px] text-slate-500">
+            <div>Key: {rec.apiKeyMasked}</div>
+            <div className="text-slate-400">Sec: {rec.apiSecretMasked}</div>
+          </div>
+        ),
+      },
+      {
+        title: '连通状态',
+        key: 'status',
+        width: 130,
+        render: (_, rec) => (
+          <div className="flex items-center gap-1.5">
+            <StatusBadge value={rec.enabled ? '生效中' : '已停用'} />
+            {rec.enabled && rec.latencyMs > 0 && (
+              <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                {rec.latencyMs}ms
+              </span>
+            )}
+          </div>
+        ),
+      },
+      {
+        title: '启用',
+        dataIndex: 'enabled',
+        key: 'enabled',
+        width: 72,
+        render: (val: boolean, rec) => (
+          <Switch
+            size="small"
+            checked={val}
+            onChange={(checked) => void handleToggleEnabled(rec, checked)}
+          />
+        ),
+      },
+      {
+        title: '操作',
+        key: 'action',
+        width: 148,
+        align: 'right',
+        render: (_, rec) => (
+          <div className="inline-flex items-center gap-1.5">
+            <ActionPill variant="neutral" onClick={() => void handleTest(rec)}>
+              <RefreshCw className={`h-3 w-3 ${testingId === rec.id ? 'animate-spin' : ''}`} />
+              测试
+            </ActionPill>
+            <ActionPill onClick={() => openEditor(rec)}>配置</ActionPill>
+          </div>
+        ),
+      },
+    ],
+    [handleTest, handleToggleEnabled, openEditor, pushToast, testingId]
+  );
 
   return (
     <PageShell>
-      <div className="p-6">
-        <SurfaceCard title="已接入服务列表" icon={<Cable className="h-3.5 w-3.5" />} tone="brand" noPadding>
-          <div className="divide-y divide-[#EDF2F7]">
-            {integrations.map((item) => (
-              <div key={item.code} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition hover:bg-[#F5F8FF]/85">
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-sm font-semibold text-slate-900">{item.name}</span>
-                    <span className="rounded-md bg-[#F1F5F9] px-2 py-0.5 font-mono text-[11px] text-slate-500 ring-1 ring-[#E2E8F0]">
-                      {item.code}
-                    </span>
-                    <StatusBadge value={item.status} />
-                  </div>
-                  <div className="mt-1 text-xs text-slate-500">{item.desc}</div>
-                  <div className="mt-1 font-mono text-[11px] text-slate-400">{item.endpoint}</div>
-                </div>
-                <ActionPill onClick={() => pushToast(`${item.name}连接正常`, 'success')}>
-                  测试连接
-                </ActionPill>
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
+        <FilterPillGroup
+          layoutId="ext-cfg-type"
+          value={typeFilter}
+          onChange={setTypeFilter}
+          options={[
+            { value: '全部', label: '全部', count: items.length },
+            ...SERVICE_TYPE_OPTIONS.map((t) => ({
+              value: t,
+              label: t,
+              count: items.filter((i) => i.serviceType === t).length,
+            })),
+          ]}
+        />
+        <div className="flex items-center gap-2">
+          <SearchPillInput
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="编码 / 服务名称 / 地址"
+            widthClass="w-52"
+          />
+          <button
+            type="button"
+            onClick={() => openEditor(null)}
+            className="oa-btn-brand h-8 px-3.5 text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            新增对接
+          </button>
+        </div>
+      </FilterToolbar>
+
+      <DataTableCard>
+        <Table<ExternalIntegrationItem>
+          rowKey="id"
+          size="small"
+          loading={loading}
+          columns={columns}
+          dataSource={visibleItems}
+          scroll={{ x: 'max-content' }}
+          pagination={{
+            pageSize: 10,
+            showSizeChanger: false,
+            showTotal: (t) => `共 ${t} 项`,
+          }}
+        />
+      </DataTableCard>
+
+      <Drawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        title={editingItem ? `${editingItem.name} (${editingItem.code})` : '新增外部服务对接'}
+        subtitle={editingItem ? `最近测试 ${editingItem.lastTestedAt}` : undefined}
+        badge={
+          editingItem ? <StatusBadge value={editingItem.enabled ? '生效中' : '已停用'} /> : undefined
+        }
+        tone="brand"
+        widthClass="max-w-lg"
+        footer={
+          <>
+            {editingItem ? (
+              <button
+                type="button"
+                onClick={() => void handleTest(editingItem)}
+                className="oa-btn-ghost text-xs"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${testingId === editingItem.id ? 'animate-spin' : ''}`} />
+                测试连接
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => setDrawerOpen(false)} className="oa-btn-ghost text-xs">
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave()}
+                className="oa-btn-brand text-xs"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {saving ? '保存中...' : '保存配置'}
+              </button>
+            </div>
+          </>
+        }
+      >
+        <div className="space-y-4 text-xs">
+          <DrawerSection title="基础接入信息" tone="brand">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block font-medium text-slate-600">配置编码 *</label>
+                <input
+                  value={formCode}
+                  disabled={Boolean(editingItem)}
+                  onChange={(e) => setFormCode(e.target.value)}
+                  placeholder="例如 amap_map"
+                  className="oa-input font-mono disabled:bg-[#F8FAFC] disabled:text-slate-500"
+                />
               </div>
-            ))}
+              <div>
+                <label className="mb-1 block font-medium text-slate-600">服务名称 *</label>
+                <input
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  placeholder="例如 高德地图服务"
+                  className="oa-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-slate-600">服务商</label>
+                <input
+                  value={formProvider}
+                  onChange={(e) => setFormProvider(e.target.value)}
+                  placeholder="例如 高德开放平台"
+                  className="oa-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-slate-600">服务类别</label>
+                <Select
+                  className="w-full"
+                  value={formServiceType}
+                  onChange={setFormServiceType}
+                  options={SERVICE_TYPE_OPTIONS.map((t) => ({ value: t, label: t }))}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-slate-600">鉴权方式</label>
+                <Select
+                  className="w-full"
+                  value={formAuthType}
+                  onChange={setFormAuthType}
+                  options={AUTH_TYPE_OPTIONS.map((a) => ({ value: a, label: a }))}
+                />
+              </div>
+              <div className="flex items-end justify-between rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-2">
+                <span className="font-medium text-slate-700">启用状态</span>
+                <Switch checked={formEnabled} onChange={setFormEnabled} />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block font-medium text-slate-600">接口地址 *</label>
+                <input
+                  value={formEndpoint}
+                  onChange={(e) => setFormEndpoint(e.target.value)}
+                  placeholder="https://"
+                  className="oa-input font-mono"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block font-medium text-slate-600">用途说明</label>
+                <input
+                  value={formRemark}
+                  onChange={(e) => setFormRemark(e.target.value)}
+                  placeholder="简述该接口服务的业务用途"
+                  className="oa-input"
+                />
+              </div>
+            </div>
+          </DrawerSection>
+
+          <DrawerSection
+            title="安全凭证（密文托管）"
+            icon={<KeyRound className="h-3.5 w-3.5" />}
+            tone="indigo"
+            extra={
+              editingItem ? (
+                <Popconfirm
+                  title="重新签发签名密钥？"
+                  description="旧密钥将立即失效。"
+                  okText="重置"
+                  cancelText="取消"
+                  onConfirm={() => void handleResetSecret(editingItem)}
+                >
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2356D8] hover:underline"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    重置密钥
+                  </button>
+                </Popconfirm>
+              ) : undefined
+            }
+          >
+            <div className="space-y-3.5">
+              <div>
+                <label className="mb-1 flex items-center justify-between font-medium text-slate-600">
+                  <span>API Key{editingItem ? `（${editingItem.apiKeyMasked}）` : ''}</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSecretInput((v) => !v)}
+                    className="text-slate-400 hover:text-slate-800"
+                  >
+                    {showSecretInput ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </label>
+                <input
+                  type={showSecretInput ? 'text' : 'password'}
+                  value={formApiKeyPlain}
+                  onChange={(e) => setFormApiKeyPlain(e.target.value)}
+                  placeholder="留空保持当前 Key"
+                  autoComplete="new-password"
+                  className="oa-input font-mono"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-slate-600">
+                  API Secret{editingItem ? `（${editingItem.apiSecretMasked}）` : ''}
+                </label>
+                <input
+                  type={showSecretInput ? 'text' : 'password'}
+                  value={formApiSecretPlain}
+                  onChange={(e) => setFormApiSecretPlain(e.target.value)}
+                  placeholder="留空保持当前 Secret"
+                  autoComplete="new-password"
+                  className="oa-input font-mono"
+                />
+              </div>
+            </div>
+          </DrawerSection>
+        </div>
+      </Drawer>
+
+      <Modal
+        open={Boolean(oneTimeSecretModal)}
+        onClose={() => setOneTimeSecretModal(null)}
+        title="新密钥已生成"
+        icon={<ShieldCheck className="h-4 w-4" />}
+        tone="emerald"
+        footer={
+          <button
+            type="button"
+            onClick={() => setOneTimeSecretModal(null)}
+            className="oa-btn-brand text-xs"
+          >
+            我已保存
+          </button>
+        }
+      >
+        {oneTimeSecretModal && (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-amber-900">
+              新密钥仅展示这一次，关闭后仅保留脱敏指纹。
+            </div>
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>
+                  {oneTimeSecretModal.name} ({oneTimeSecretModal.code})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(oneTimeSecretModal.secret).catch(() => {});
+                    pushToast('已复制新密钥', 'info');
+                  }}
+                  className="inline-flex items-center gap-1 font-medium text-[#2356D8] hover:underline"
+                >
+                  <Copy className="h-3 w-3" />
+                  复制
+                </button>
+              </div>
+              <div className="mt-1.5 break-all rounded-md border border-[#C7D8FE] bg-white px-2.5 py-2 font-mono text-xs font-semibold text-[#1D46B8]">
+                {oneTimeSecretModal.secret}
+              </div>
+            </div>
           </div>
-        </SurfaceCard>
-      </div>
+        )}
+      </Modal>
     </PageShell>
   );
 };
