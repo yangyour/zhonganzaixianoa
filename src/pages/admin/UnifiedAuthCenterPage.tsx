@@ -40,7 +40,7 @@ import { CodeChip } from '@/components/ui/TableKit';
 import { authApi, type OnlineSessionRecord } from '@/services/api/auth.api';
 import { editionApi } from '@/services/api/edition.api';
 import { useOAStore } from '@/store/OAStoreContext';
-import type { DataScopeMode, PermissionCode, RolePersonaId } from '@/types/oa';
+import type { DataScopeMode, PermissionCode } from '@/types/oa';
 
 function formatDeviceUA(ua?: string): string {
   const raw = (ua || '').trim();
@@ -254,15 +254,6 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     }
   };
 
-  const handleSetRoleDataScope = async (personaId: RolePersonaId, scope: DataScopeMode) => {
-    setRoleDataScope(personaId, scope);
-    try {
-      await editionApi.saveRoleDataScope(personaId, scope);
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : '数据范围同步失败', 'warning');
-    }
-  };
-
   const handleSetUserActionOverride = async (
     userId: string,
     userName: string,
@@ -284,23 +275,14 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     }
   };
 
-  const handleSaveRoleMenus = async (roleId: string, nextDeniedMenus: string[]) => {
-    const currentDenied = roleDeniedMenus[roleId] || [];
-    const curSet = new Set(currentDenied);
-    const nextSet = new Set(nextDeniedMenus);
-    const diffKeys: string[] = [];
-    for (const key of new Set([...curSet, ...nextSet])) {
-      if (curSet.has(key) !== nextSet.has(key)) {
-        diffKeys.push(key);
-      }
-    }
-    for (const key of diffKeys) {
-      toggleRoleMenuAccess(roleId, key);
-    }
-    try {
-      await editionApi.saveRoleMenus(roleId, nextDeniedMenus);
-    } catch {
-      // 主保存由 PermissionMatrixStudio 调用 saveRoleMenuGrants 完成
+  // menu-grants 已在同一事务中保存菜单与数据范围。这里仅更新当前页面的本地状态。
+  const handleRoleGrantsSaved = (roleId: string, denied: string[], scope?: DataScopeMode) => {
+    const key = roleId.replace(/^role:/, '');
+    if (scope) setRoleDataScope(key, scope);
+    const current = new Set(roleDeniedMenus[key] || []);
+    const next = new Set(denied);
+    for (const menu of new Set([...current, ...next])) {
+      if (current.has(menu) !== next.has(menu)) toggleRoleMenuAccess(key, menu);
     }
   };
 
@@ -475,12 +457,10 @@ export const UnifiedAuthCenterPage: React.FC = () => {
             roleDataScopes={roleDataScopes}
             userActionOverrides={userActionOverrides}
             roleDeniedMenus={roleDeniedMenus}
-            onSetRoleDataScope={(pid, scope) => void handleSetRoleDataScope(pid, scope)}
+            onRoleGrantsSaved={handleRoleGrantsSaved}
             onSetUserActionOverride={(uid, name, perm, effect, reason) =>
               void handleSetUserActionOverride(uid, name, perm, effect, reason)
             }
-            onSaveRoleMenus={(rid, denied) => void handleSaveRoleMenus(rid, denied)}
-            onToggleRoleMenuAccess={toggleRoleMenuAccess}
             onRolesLoaded={setRoleCount}
             onNotify={pushToast}
           />

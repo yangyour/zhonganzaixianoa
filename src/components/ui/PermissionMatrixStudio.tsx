@@ -51,10 +51,10 @@ import {
   assignOrgRoleMembers,
   listOrgRoles,
   listOrgUsers,
-  updateOrgRole,
   type OrgRoleItem,
   type OrgUserItem,
 } from '@/services/api/org.api';
+import { API_MODE } from '@/services/http';
 import type {
   DataScopeMode,
   PermissionCode,
@@ -63,7 +63,7 @@ import type {
 } from '@/types/oa';
 
 /* ============================================================================
- * 公开 Props（保持 100% 向后兼容）
+ * 公开 Props
  * ========================================================================== */
 
 type OverridePolicy = 'CLEAR' | 'ALLOW' | 'DENY';
@@ -74,7 +74,7 @@ export interface PermissionMatrixStudioProps {
   roleDataScopes: Record<string, DataScopeMode>;
   userActionOverrides: UserActionOverride[];
   roleDeniedMenus: Record<string, string[]>;
-  onSetRoleDataScope: (personaId: RolePersonaId, scope: DataScopeMode) => void;
+  onRoleGrantsSaved: (roleId: string, denied: string[], scope?: DataScopeMode) => void;
   onSetUserActionOverride: (
     userId: string,
     userName: string,
@@ -83,8 +83,6 @@ export interface PermissionMatrixStudioProps {
     reason?: string
   ) => void;
   onSwitchPersona?: (personaId: RolePersonaId) => void;
-  onSaveRoleMenus?: (roleId: string, deniedMenus: string[]) => void;
-  onToggleRoleMenuAccess?: (roleId: string, menuKey: string) => void;
   onRolesLoaded?: (count: number) => void;
   onNotify?: (text: string, tone?: 'success' | 'warning' | 'error' | 'info') => void;
 }
@@ -94,7 +92,7 @@ export interface PermissionMatrixStudioProps {
  * ========================================================================== */
 
 interface ActionPermItem {
-  key: string; // `${pageMenuKey}::${permCode}`
+  key: string; // 远程按钮按节点 ID 区分，同一权限码可对应多个按钮。
   menuId?: string; // 真实数据库 sys_menus.id（仅 F 节点）
   permCode: string;
   label: string;
@@ -239,19 +237,11 @@ const DATA_SCOPE_CARD_MAP = new Map(DATA_SCOPE_CARDS.map((item) => [item.value, 
  * ========================================================================== */
 
 function isSuperAdminRole(role: OrgRoleItem | null | undefined): boolean {
-  if (!role) return false;
-  const code = (role.code || '').toUpperCase();
-  return (
-    code === 'SYS_ADMIN' ||
-    code === 'SUPER_ADMIN' ||
-    code === 'ROLE_SUPER_ADMIN' ||
-    role.id === 'r1' ||
-    role.id === 'admin' ||
-    role.name.includes('超级管理员')
-  );
+  return role?.id === 'role:admin' || role?.id === 'admin' || (API_MODE === 'mock' && role?.id === 'r1');
 }
 
 function resolveMappedPersonaId(role: OrgRoleItem): RolePersonaId | null {
+  if (API_MODE === 'remote') return null;
   const code = (role.code || '').toUpperCase();
   if (isSuperAdminRole(role)) return 'admin';
   if (code === 'ROLE_SALES_DIR' || code === 'ROLE_SALES_MGR') return 'director';
@@ -534,25 +524,21 @@ function buildMenuTreeFromRemote(nodes: SysMenuNode[]): MenuModuleNode[] {
 
   const convertPage = (
     pageNode: SysMenuNode,
-    moduleKey: string,
     inheritedFeatureKey?: string
   ): MenuPageRow => {
     const fChildren = (pageNode.children || []).filter(
       (c) => c.menuType === 'F' && c.status !== 'disabled'
     );
-    const actions: ActionPermItem[] =
-      fChildren.length > 0
-        ? fChildren.map((f) => {
-            const permCode = (f.perms || f.menuKey || f.id).trim();
-            return {
-              key: `${pageNode.menuKey}::${permCode}`,
-              menuId: f.id,
-              permCode,
-              label: f.title,
-              sensitive: isSensitiveActionLabel(f.title, permCode),
-            };
-          })
-        : buildDefaultActionsForPage(pageNode.menuKey, pageNode.title, moduleKey);
+    const actions: ActionPermItem[] = fChildren.map((f) => {
+      const permCode = (f.perms || f.menuKey || f.id).trim();
+      return {
+        key: f.id,
+        menuId: f.id,
+        permCode,
+        label: f.title,
+        sensitive: isSensitiveActionLabel(f.title, permCode),
+      };
+    });
 
     return {
       id: pageNode.id,
@@ -567,16 +553,15 @@ function buildMenuTreeFromRemote(nodes: SysMenuNode[]): MenuModuleNode[] {
 
   const collectPagesFromDir = (
     dirNode: SysMenuNode,
-    moduleKey: string,
     inheritedFeatureKey?: string
   ): MenuPageRow[] => {
     const out: MenuPageRow[] = [];
     for (const child of dirNode.children || []) {
       if (child.status === 'disabled') continue;
       if (child.menuType === 'C') {
-        out.push(convertPage(child, moduleKey, dirNode.featureKey || inheritedFeatureKey));
+        out.push(convertPage(child, dirNode.featureKey || inheritedFeatureKey));
       } else if (child.menuType === 'M') {
-        out.push(...collectPagesFromDir(child, moduleKey, dirNode.featureKey || inheritedFeatureKey));
+        out.push(...collectPagesFromDir(child, dirNode.featureKey || inheritedFeatureKey));
       }
     }
     return out;
@@ -593,7 +578,7 @@ function buildMenuTreeFromRemote(nodes: SysMenuNode[]): MenuModuleNode[] {
       for (const child of root.children || []) {
         if (child.status === 'disabled') continue;
         if (child.menuType === 'M') {
-          const pages = collectPagesFromDir(child, root.menuKey, root.featureKey);
+          const pages = collectPagesFromDir(child, root.featureKey);
           if (pages.length > 0) {
             groups.push({
               id: child.id,
@@ -606,7 +591,7 @@ function buildMenuTreeFromRemote(nodes: SysMenuNode[]): MenuModuleNode[] {
             });
           }
         } else if (child.menuType === 'C') {
-          directPages.push(convertPage(child, root.menuKey, root.featureKey));
+          directPages.push(convertPage(child, root.featureKey));
         }
       }
 
@@ -623,7 +608,7 @@ function buildMenuTreeFromRemote(nodes: SysMenuNode[]): MenuModuleNode[] {
         });
       }
     } else if (root.menuType === 'C') {
-      orphanPages.push(convertPage(root, 'general', root.featureKey));
+      orphanPages.push(convertPage(root, root.featureKey));
     }
   }
 
@@ -770,38 +755,23 @@ function hydrateDraftFromSnapshot(
   snapshot: RoleMenuGrantSnapshot,
   role: OrgRoleItem,
   modules: MenuModuleNode[]
-): RoleGrantDraft | null {
-  const menuIds = Array.isArray(snapshot.menuIds) ? snapshot.menuIds : [];
-  const deniedMenuKeys = Array.isArray(snapshot.deniedMenuKeys) ? snapshot.deniedMenuKeys : [];
-  const actionPerms = Array.isArray(snapshot.actionPerms) ? snapshot.actionPerms : [];
-
-  if (menuIds.length === 0 && deniedMenuKeys.length === 0 && actionPerms.length === 0) {
-    return null;
-  }
-
+): RoleGrantDraft {
+  // 空数组也是明确的授权结果。只有旧接口缺少 ID 或本地演示菜单时才按权限码还原。
+  const hasMenuIds = Array.isArray(snapshot.menuIds);
+  const menuIds = hasMenuIds ? snapshot.menuIds : [];
+  const deniedMenuKeys = snapshot.deniedMenuKeys || [];
+  const actionPerms = snapshot.actionPerms || [];
   const idSet = new Set(menuIds);
   const deniedSet = new Set(deniedMenuKeys);
   const permSet = new Set(actionPerms);
   const checkedPageKeys = new Set<string>();
   const checkedActionKeys = new Set<string>();
 
-  const allPages = getAllPages(modules);
-  const hasRealPageNodes = allPages.some((p) => p.isRealNode);
-  const hasAnyRealFIdInMenuIds = allPages.some((p) =>
-    p.actions.some((a) => a.menuId && idSet.has(a.menuId))
-  );
-  const manager = isManagerRole(role);
-  const code = (role.code || '').toUpperCase();
-  const isFinanceOrCommerce =
-    code.startsWith('ROLE_FINANCE') ||
-    code === 'ROLE_CASHIER' ||
-    code.startsWith('ROLE_COMMERCE');
-
   for (const mod of modules) {
     const checkPage = (page: MenuPageRow, groupKey?: string) => {
       const pageChecked =
-        hasRealPageNodes && menuIds.length > 0 && page.isRealNode
-          ? idSet.has(page.id)
+        hasMenuIds && page.isRealNode
+          ? idSet.has(page.id) || page.actions.some((a) => a.menuId && idSet.has(a.menuId))
           : !deniedSet.has(mod.menuKey) &&
             !(groupKey && deniedSet.has(groupKey)) &&
             !deniedSet.has(page.menuKey);
@@ -810,17 +780,10 @@ function hydrateDraftFromSnapshot(
       checkedPageKeys.add(page.menuKey);
 
       for (const action of page.actions) {
-        if (action.menuId && hasAnyRealFIdInMenuIds) {
-          if (idSet.has(action.menuId) || permSet.has(action.permCode)) {
-            checkedActionKeys.add(action.key);
-          }
-        } else if (actionPerms.length > 0) {
-          if (permSet.has(action.permCode)) {
-            checkedActionKeys.add(action.key);
-          }
-        } else if (shouldDefaultCheckAction(action, manager, isFinanceOrCommerce)) {
-          checkedActionKeys.add(action.key);
-        }
+        const checked = hasMenuIds && action.menuId
+          ? idSet.has(action.menuId)
+          : permSet.has(action.permCode);
+        if (checked) checkedActionKeys.add(action.key);
       }
     };
 
@@ -837,7 +800,11 @@ function hydrateDraftFromSnapshot(
   };
 }
 
-function serializeDraftForSave(draft: RoleGrantDraft, modules: MenuModuleNode[]) {
+function serializeDraftForSave(
+  draft: RoleGrantDraft,
+  modules: MenuModuleNode[],
+  snapshot: RoleMenuGrantSnapshot | null
+) {
   const menuIdSet = new Set<string>();
   const deniedMenuKeys: string[] = [];
   const actionPermSet = new Set<string>();
@@ -890,11 +857,30 @@ function serializeDraftForSave(draft: RoleGrantDraft, modules: MenuModuleNode[])
     }
   }
 
+  // 只增删本次变更的动作。保留隐藏授权，避免单改范围时把默认查看节点提升为新策略。
+  const originalIds = new Set(snapshot?.menuIds);
+  const actions = new Set(snapshot?.actionPerms);
+  let pagesChanged = false;
+  for (const page of getAllPages(modules)) {
+    if (originalIds.has(page.id) !== menuIdSet.has(page.id)) pagesChanged = true;
+    for (const action of page.actions) {
+      const before = action.menuId && Array.isArray(snapshot?.menuIds)
+        ? originalIds.has(action.menuId)
+        : snapshot?.actionPerms?.includes(action.permCode);
+      if (!before && actionPermSet.has(action.permCode) && draft.checkedActionKeys.has(action.key)) {
+        actions.add(action.permCode);
+      } else if (before && !actionPermSet.has(action.permCode)) {
+        actions.delete(action.permCode);
+      }
+    }
+  }
   return {
     dataScope: draft.dataScope,
     menuIds: Array.from(menuIdSet),
-    deniedMenuKeys: Array.from(new Set(deniedMenuKeys)),
-    actionPerms: Array.from(actionPermSet),
+    deniedMenuKeys: snapshot && !pagesChanged && Array.isArray(snapshot.menuIds) && API_MODE === 'remote'
+      ? snapshot.deniedMenuKeys
+      : Array.from(new Set(deniedMenuKeys)),
+    actionPerms: Array.from(actions),
   };
 }
 
@@ -978,9 +964,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
   roleDataScopes,
   userActionOverrides,
   roleDeniedMenus,
-  onSetRoleDataScope,
+  onRoleGrantsSaved,
   onSetUserActionOverride,
-  onSaveRoleMenus,
   onRolesLoaded,
   onNotify,
 }) => {
@@ -1033,8 +1018,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
   const [overrideEffect, setOverrideEffect] = useState<'ALLOW' | 'DENY'>('DENY');
   const [overrideReason, setOverrideReason] = useState('');
 
-  // 缓存与并发请求序列保护
-  const grantCacheRef = useRef<Map<string, RoleGrantDraft>>(new Map());
+  // 保存时使用当前角色的原始快照，防止切换角色期间串用授权。
+  const [grantSnapshot, setGrantSnapshot] = useState<RoleMenuGrantSnapshot | null>(null);
   const grantReqSeqRef = useRef(0);
 
   const notify = useCallback(
@@ -1052,7 +1037,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
     [onNotify]
   );
 
-  // 1. 首屏并行加载：真实 20 角色 + 真实在职成员 + 真实菜单/按钮树（失败平滑降级）
+  // 远程模式只允许使用服务端返回的角色和菜单。
   useEffect(() => {
     let active = true;
     setBootLoading(true);
@@ -1061,7 +1046,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
       const [rolesRes, usersRes, menusRes] = await Promise.allSettled([
         listOrgRoles(),
         listOrgUsers({ status: 'active_group', pageSize: 500 }),
-        listAdminMenus({ status: 'active' }),
+        API_MODE === 'remote' ? listAdminMenus({ status: 'active' }) : null,
       ]);
 
       if (!active) return;
@@ -1069,19 +1054,18 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
       const resolvedRoles =
         rolesRes.status === 'fulfilled' && rolesRes.value.length > 0
           ? rolesRes.value
-          : buildFallbackRoles();
+          : API_MODE === 'mock' ? buildFallbackRoles() : [];
 
       const resolvedUsers =
         usersRes.status === 'fulfilled' && usersRes.value.items.length > 0
           ? usersRes.value.items
           : buildFallbackUsers();
 
-      let resolvedModules = buildFallbackMenuTree();
-      if (menusRes.status === 'fulfilled' && menusRes.value.tree.length > 0) {
-        const mapped = buildMenuTreeFromRemote(menusRes.value.tree);
-        if (mapped.length > 0) {
-          resolvedModules = mapped;
-        }
+      const resolvedModules = API_MODE === 'mock'
+        ? buildFallbackMenuTree()
+        : menusRes.status === 'fulfilled' && menusRes.value ? buildMenuTreeFromRemote(menusRes.value.tree) : [];
+      if (API_MODE === 'remote' && (!resolvedRoles.length || !resolvedModules.length)) {
+        notify('角色或菜单加载失败，请刷新重试', 'error');
       }
 
       setRoles(resolvedRoles);
@@ -1130,46 +1114,31 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
       return;
     }
 
-    // 优先立即展示内存缓存，避免闪烁
-    const cached = grantCacheRef.current.get(roleId);
-    if (cached) {
-      setDraft(cloneDraft(cached));
-      setBaseline(cloneDraft(cached));
-    }
-
-    setGrantLoading(!cached);
-
+    setGrantSnapshot(null);
+    setGrantLoading(true);
     const fetchGrant = async () => {
       try {
-        const snap = await getRoleMenuGrants(roleId);
+        const snap = API_MODE === 'remote'
+          ? await getRoleMenuGrants(roleId)
+          : readLocalGrantCache(roleId);
         if (reqSeq !== grantReqSeqRef.current) return;
-
-        const hydrated = hydrateDraftFromSnapshot(snap, selectedRole, menuModules);
-        const resolved =
-          hydrated ||
-          (() => {
-            const localSnap = readLocalGrantCache(roleId);
-            return localSnap ? hydrateDraftFromSnapshot(localSnap, selectedRole, menuModules) : null;
-          })() ||
-          buildDefaultDraftForRole(selectedRole, menuModules, roleDeniedMenus, roleDataScopes);
-
-        grantCacheRef.current.set(roleId, cloneDraft(resolved));
+        if (API_MODE === 'remote' && snap?.roleId !== roleId) throw new Error('角色授权加载失败');
+        const resolved = snap
+          ? hydrateDraftFromSnapshot(snap, selectedRole, menuModules)
+          : buildDefaultDraftForRole(selectedRole, menuModules, roleDeniedMenus, roleDataScopes);
+        setGrantSnapshot(snap);
         setDraft(cloneDraft(resolved));
         setBaseline(cloneDraft(resolved));
       } catch {
         if (reqSeq !== grantReqSeqRef.current) return;
-        const localSnap = readLocalGrantCache(roleId);
-        const hydratedLocal = localSnap
-          ? hydrateDraftFromSnapshot(localSnap, selectedRole, menuModules)
-          : null;
-        const resolved =
-          hydratedLocal ||
-          cached ||
-          buildDefaultDraftForRole(selectedRole, menuModules, roleDeniedMenus, roleDataScopes);
-
-        grantCacheRef.current.set(roleId, cloneDraft(resolved));
-        setDraft(cloneDraft(resolved));
-        setBaseline(cloneDraft(resolved));
+        const empty = {
+          dataScope: selectedRole.dataScope,
+          checkedPageKeys: new Set<string>(),
+          checkedActionKeys: new Set<string>(),
+        };
+        setDraft(empty);
+        setBaseline(cloneDraft(empty));
+        notify('角色授权加载失败，请重新选择角色', 'error');
       } finally {
         if (reqSeq === grantReqSeqRef.current) {
           setGrantLoading(false);
@@ -1517,64 +1486,42 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
     }
   };
 
-  // 保存角色权限配置（真实持久化至 PostgreSQL + 平滑兼容同步）
+  const canSaveGrants = menuModules.length > 0 && !selectedIsSuperAdmin && !saving && !bootLoading && !grantLoading &&
+    (API_MODE === 'mock' || (grantSnapshot !== null && grantSnapshot.roleId === selectedRole?.id));
+
   const handleSaveGrants = async () => {
-    if (!selectedRole || selectedIsSuperAdmin || saving) return;
+    if (!selectedRole || !canSaveGrants) return;
+    const reqSeq = grantReqSeqRef.current;
+    const roleId = selectedRole.id;
+    const payload = serializeDraftForSave(draft, menuModules, grantSnapshot);
     setSaving(true);
-    const payload = serializeDraftForSave(draft, menuModules);
-    const scopeChanged = draft.dataScope !== baseline.dataScope;
-
     try {
-      const savedSnap = await saveRoleMenuGrants(selectedRole.id, payload);
-      writeLocalGrantCache(selectedRole.id, savedSnap);
-    } catch {
-      // 后端尚未就绪时写入本地缓存兜底，保证零阻塞体验
-      writeLocalGrantCache(selectedRole.id, {
-        roleId: selectedRole.id,
-        roleCode: selectedRole.code,
-        roleName: selectedRole.name,
-        dataScope: payload.dataScope,
-        menuIds: payload.menuIds,
-        deniedMenuKeys: payload.deniedMenuKeys,
-        actionPerms: payload.actionPerms,
-        updatedAt: new Date().toISOString(),
-      });
-    }
+      const saved = API_MODE === 'remote'
+        ? await saveRoleMenuGrants(roleId, payload)
+        : { ...payload, roleId, roleCode: selectedRole.code, roleName: selectedRole.name };
+      if (saved?.roleId !== roleId) throw new Error('角色授权保存失败');
+      if (API_MODE === 'mock') writeLocalGrantCache(roleId, saved);
 
-    if (scopeChanged) {
-      try {
-        await updateOrgRole(selectedRole.id, { dataScope: draft.dataScope });
-      } catch {
-        // 忽略次要同步错误
+      const scopeChanged = saved.dataScope !== baseline.dataScope;
+      if (scopeChanged) {
+        setRoles((prev) => prev.map((r) => r.id === roleId
+          ? { ...r, dataScope: saved.dataScope, scopeLabel: DATA_SCOPE_CARD_MAP.get(saved.dataScope)?.label || r.scopeLabel }
+          : r
+        ));
       }
-      setRoles((prev) =>
-        prev.map((r) =>
-          r.id === selectedRole.id
-            ? {
-                ...r,
-                dataScope: draft.dataScope,
-                scopeLabel: DATA_SCOPE_CARD_MAP.get(draft.dataScope)?.label || r.scopeLabel,
-              }
-            : r
-        )
-      );
+      if (reqSeq === grantReqSeqRef.current) {
+        const committed = hydrateDraftFromSnapshot(saved, selectedRole, menuModules);
+        setGrantSnapshot(saved);
+        setBaseline(cloneDraft(committed));
+        setDraft((current) => current === draft ? committed : current);
+      }
+      onRoleGrantsSaved(roleId, saved.deniedMenuKeys, scopeChanged ? saved.dataScope : undefined);
+      notify(`已保存「${selectedRole.name}」权限配置`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '角色授权保存失败', 'error');
+    } finally {
+      setSaving(false);
     }
-
-    // 同步至父级 OA Store（兼容当前角色实时生效）
-    const mappedPersona = resolveMappedPersonaId(selectedRole);
-    if (mappedPersona && scopeChanged) {
-      onSetRoleDataScope(mappedPersona, draft.dataScope);
-    }
-    if (onSaveRoleMenus) {
-      onSaveRoleMenus(mappedPersona || selectedRole.id, payload.deniedMenuKeys);
-    }
-
-    const committed = cloneDraft(draft);
-    grantCacheRef.current.set(selectedRole.id, committed);
-    setBaseline(cloneDraft(committed));
-    setSaving(false);
-
-    notify(`已保存「${selectedRole.name}」权限配置`, 'success');
   };
 
   // 管理成员弹窗操作
@@ -1948,7 +1895,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={selectedIsSuperAdmin || saving}
+                  disabled={!canSaveGrants}
                   onClick={() => void handleSaveGrants()}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2356D8] px-3.5 text-xs font-semibold text-white shadow-[0_1px_2px_rgba(35,86,216,0.22)] transition hover:bg-[#1B44B0] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
                 >
