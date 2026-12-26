@@ -30,7 +30,6 @@ import {
   IronTriangleBadge,
   KeyProjectBadge,
   MspBadge,
-  StarRatingChip,
 } from '@/components/common/VisualBadges';
 import { maskAmount, maskPhone } from '@/components/common/PermissionGuard';
 import {
@@ -47,9 +46,10 @@ import {
   maskCreditCode,
   safeNumber,
   safePercent,
+  businessMonth, periodKey, customerPeriod, listCustomerStaff, setCustomerFollow,
+  type RemoteCustomerRecord, type CustomerStaff, type CustomerOpPeriod,
   type Customer360Payload,
 } from '@/services/api/customer.api';
-import { API_MODE } from '@/services/http';
 import {
   create400Ticket as submit400Ticket,
   dispatchMspTicket as submitMspTicket,
@@ -117,7 +117,12 @@ const MSP_SEVERITY_OPTIONS: { value: MspSyncedTicket['severity']; label: string 
   { value: '常规', label: '常规' },
 ];
 
-export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
+export const Customer360Drawer: React.FC<Customer360DrawerProps> = props => {
+  const { user } = useOAStore();
+  return <CustomerDetail key={`${user?.id}/${props.customerId}`} {...props} />;
+};
+
+const CustomerDetail: React.FC<Customer360DrawerProps> = ({
   customerId,
   initialCustomer = null,
   onClose,
@@ -127,12 +132,6 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   const navigate = useNavigate();
   const {
     customers,
-    projects,
-    hubData,
-    mspTickets,
-    customerAssets,
-    dailyReports,
-    genericData,
     methodologyConfig,
     updateCustomer,
     addCustomerContact,
@@ -150,7 +149,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   // 默认收起经营概览，确保 1440×900 首屏完整呈现主体内容与决策链关系图
   const [showMetrics, setShowMetrics] = useState(false);
   const [remote360, setRemote360] = useState<Customer360Payload | null>(null);
-  const [periodFilter, setPeriodFilter] = useState<'2026-Q4' | '2026-ALL' | '2025-ALL'>('2026-Q4');
+  const [periodFilter, setPeriodFilter] = useState<CustomerOpPeriod>('year');
   const [mainTab, setMainTab] = useState<MainTabKey>('main');
   const [mainSubTab, setMainSubTab] = useState<MainSubTabKey>('info');
   const [projectTrack, setProjectTrack] = useState<'sales' | 'renewal'>('sales');
@@ -163,8 +162,8 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   // 快捷新增联系人条
   const [addContactOpen, setAddContactOpen] = useState(false);
   const [ctName, setCtName] = useState('');
-  const [ctDept, setCtDept] = useState('信息安全部');
-  const [ctTitle, setCtTitle] = useState('部门经理');
+  const [ctDept, setCtDept] = useState('');
+  const [ctTitle, setCtTitle] = useState('');
   const [ctRole, setCtRole] = useState<NonNullable<CustomerContactItem['decisionRole']>>('选型决策');
   const [ctStance, setCtStance] = useState<NonNullable<CustomerContactItem['stance']>>('支持者');
   const [ctPhone, setCtPhone] = useState('');
@@ -180,10 +179,10 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   const [mspSeverity, setMspSeverity] = useState<MspSyncedTicket['severity']>('高危');
 
   const [targetEditOpen, setTargetEditOpen] = useState(false);
-  const [targetDraft, setTargetDraft] = useState<number | null>(300);
+  const [targetDraft, setTargetDraft] = useState<number | null>(null);
   const [ironModalOpen, setIronModalOpen] = useState(false);
-  const [ironPreSalesDraft, setIronPreSalesDraft] = useState('李嘉豪');
-  const [ironAfterSalesDraft, setIronAfterSalesDraft] = useState('何志伟');
+  const [ironPreSalesDraft, setIronPreSalesDraft] = useState('');
+  const [ironAfterSalesDraft, setIronAfterSalesDraft] = useState('');
   const [ironNoteDraft, setIronNoteDraft] = useState(ADMISSION_OPTIONS[0].value);
 
   const storeCustomer: CustomerRecord | null = useMemo(
@@ -191,19 +190,13 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     [customers, customerId]
   );
 
-  const customer: CustomerRecord | null = useMemo(() => {
-    const remote = remote360?.customer ?? null;
-    if (remote && (!customerId || remote.id === customerId)) {
-      const base = initialCustomer || storeCustomer;
-      return {
-        ...(base || {}),
-        ...remote,
-        contacts: remote.contacts ?? base?.contacts ?? [],
-      };
-    }
-    if (isRemoteApiMode()) return null;
-    return initialCustomer ?? storeCustomer;
-  }, [remote360, customerId, initialCustomer, storeCustomer]);
+  const remoteService = isRemoteApiMode();
+  const customer: RemoteCustomerRecord | null = remoteService
+    ? remote360?.customer ?? null
+    : initialCustomer ?? storeCustomer;
+  const month = customer?.performance?.month ?? businessMonth();
+  const year = Number(month.slice(0, 4));
+  const [following, setFollowing] = useState(false);
 
   const handleOpenProject = (projectId: string) => {
     if (onOpenProject) {
@@ -215,14 +208,13 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   };
 
   const canUnmaskPhone = hasPermission('field:unmaskPhone');
-  const canUnmaskAmount = hasPermission('field:unmaskAmount');
+  const canUnmaskAmount = hasPermission('field:unmaskAmount') && (!remoteService || !!customer?.performance);
 
-  const salesProjectsEnabled = isFeatureEnabled('sales.projects');
-  const renewalEnabled = isFeatureEnabled('operation.renewal');
+  const salesProjectsEnabled = isFeatureEnabled('sales.projects') && (!remoteService || !!remote360?.projects);
+  const renewalEnabled = isFeatureEnabled('operation.renewal') && (!remoteService || !!remote360?.renewals);
   const contractsEnabled = isFeatureEnabled('commerce.salesContract');
   const deliveryEnabled = isFeatureEnabled('consign.pmpDelivery');
   const ticket400Enabled = isFeatureEnabled('consign.ticket400');
-  const remoteService = API_MODE === 'remote';
   const mspEnabled = isFeatureEnabled('integration.msp') && (!remoteService || ticket400Enabled);
   const serviceCustomerId = ticket400Enabled && customerId && remote360?.customer?.id === customerId
     ? customerId : null;
@@ -265,7 +257,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   const targetEnabled = isFeatureEnabled('target.management');
   const expenseEnabled = isFeatureEnabled('synergy.expense');
   const ironTriangleEnabled = isFeatureEnabled('sales.ironTriangle');
-  const erpEnabled = !isRemoteApiMode() && isFeatureEnabled('integration.erpFinance');
+  const erpEnabled = isFeatureEnabled('integration.erpFinance');
 
   // 切换客户时拉取远端真实 360 档案（GET /api/v1/customers/:id/360）并重置局部态
   useEffect(() => {
@@ -288,7 +280,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     const controller = new AbortController();
     void customerApi
       .getCustomer360(customerId, {
-        fallback: { customer: initialCustomer ?? customers.find((c) => c.id === customerId) ?? null },
+        fallback: remoteService ? undefined : { customer: initialCustomer ?? storeCustomer },
         signal: controller.signal,
       })
       .then((res) => {
@@ -300,119 +292,45 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
           onClose();
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          pushToast('客户档案加载失败', 'warning');
+          onClose();
+        }
+      });
     return () => controller.abort();
   }, [customerId]);
 
-  const relatedProjects = useMemo(() => {
-    if (!customer) return [];
-    return projects.filter((p) => p.customerName === customer.name);
-  }, [projects, customer]);
-
-  const relatedRenewals = useMemo(() => {
-    if (!customer) return [];
-    return (hubData.renewProject || []).filter(
-      (r) => r.customer === customer.name || customer.name.includes(r.customer.slice(0, 4))
-    );
-  }, [hubData.renewProject, customer]);
-
-  const relatedContracts = useMemo(() => {
-    if (!customer) return [];
-    return (hubData.salesContracts || []).filter((c) => c.customer === customer.name);
-  }, [hubData.salesContracts, customer]);
-
-  const relatedDeliveries = useMemo(() => {
-    if (!customer) return [];
-    return (hubData.projectDelivery || []).filter((d) => d.customer === customer.name);
-  }, [hubData.projectDelivery, customer]);
-
-  const relatedTests = useMemo(() => {
-    if (!customer) return [];
-    return (hubData.projectTest || []).filter((t) => t.customer === customer.name);
-  }, [hubData.projectTest, customer]);
-
-  const relatedExpenses = useMemo(() => {
-    if (!customer) return [];
-    const shortKey = customer.shortName || customer.name.slice(0, 4);
-    return (genericData.lx_expense_account || []).filter(
-      (ex) =>
-        String(ex.customer || '').includes(shortKey) ||
-        String(ex.title || '').includes(shortKey) ||
-        String(ex.owner || '') === customer.salesOwner
-    );
-  }, [customer, genericData.lx_expense_account]);
-
-  const related400 = useMemo(() => {
-    if (remoteService) return service?.tickets ?? [];
-    if (!customer) return [];
-    return (hubData.serviceManage || []).filter((s) => s.customer === customer.name);
-  }, [hubData.serviceManage, customer, remoteService, service]);
-
-  const relatedMsp = useMemo(() => {
-    if (remoteService) return service?.msp ?? [];
-    if (!customer) return [];
-    return mspTickets.filter(
-      (t) => t.customerName === customer.name || (customer.code && t.customerCode === customer.code)
-    );
-  }, [mspTickets, customer, remoteService, service]);
-
-  const relatedAssets = useMemo(() => {
-    if (!customer) return [];
-    return customerAssets.filter((a) => a.customerName === customer.name);
-  }, [customerAssets, customer]);
-
-  const relatedReports = useMemo(() => {
-    if (!customer) return [];
-    const key = customer.shortName || customer.name.slice(0, 4);
-    return dailyReports.filter(
-      (r) => customer.name.includes(r.customerShort) || r.customerShort.includes(key)
-    );
-  }, [dailyReports, customer]);
-
-  const summary = useMemo(() => {
-    const scale = periodFilter === '2026-Q4' ? 1 : periodFilter === '2026-ALL' ? 1.45 : 0.92;
-    const rawContractTotal =
-      relatedContracts.reduce((s, c) => s + safeNumber(c.amount, 0), 0) ||
-      safeNumber(customer?.totalAmount, 0) * 0.4;
-    const contractAmtWan = Number(((rawContractTotal * scale) / 10000).toFixed(1));
-    const activePrj = relatedProjects.filter((p) => p.projectStatus === '跟单中');
-    const activePrjWan = Number(
-      (activePrj.reduce((s, p) => s + safeNumber(p.expectedAmount, 0), 0) / 10000).toFixed(1)
-    );
-    const receivedAmtWan = Number(
-      (
-        relatedContracts.reduce((s, c) => s + safeNumber(c.receivedAmount, 0), 0) / 10000
-      ).toFixed(1)
-    );
-    const serviceCount =
-      (ticket400Enabled ? related400.length : 0) + (mspEnabled ? relatedMsp.length : 0);
-    const serviceHours = Number(
-      (
-        (mspEnabled ? relatedMsp.reduce((s, t) => s + safeNumber(t.workHours, 0), 0) : 0) +
-        (remoteService ? service?.ticketHours ?? 0 : ticket400Enabled ? related400.length * 4 : 0)
-      ).toFixed(1)
-    );
-    return {
-      contractAmtWan,
-      contractCount: relatedContracts.length || customer?.coopCount || 0,
-      activePrjWan,
-      activePrjCount: activePrj.length,
-      serviceCount,
-      serviceHours,
-      receivedAmtWan,
-    };
-  }, [
-    customer,
-    periodFilter,
-    related400,
-    remoteService,
-    service,
-    relatedContracts,
-    relatedMsp,
-    relatedProjects,
-    ticket400Enabled,
-    mspEnabled,
-  ]);
+  const relatedProjects = remote360?.projects ?? [];
+  const relatedRenewals = remote360?.renewals ?? [];
+  const relatedContracts = remote360?.contracts ?? [];
+  const relatedDeliveries = remote360?.deliveries ?? [];
+  const relatedTests = remote360?.tests ?? [];
+  const relatedExpenses = remote360?.expenses ?? [];
+  const related400 = service?.tickets ?? [];
+  const relatedMsp = service?.msp ?? [];
+  const relatedAssets = remote360?.assets ?? [];
+  const relatedReports = remote360?.reports ?? [];
+  const key = periodKey(month, periodFilter);
+  const inPeriod = (date?: string) => !!date && /^\d{4}-\d{2}/.test(date) &&
+    periodKey(date.slice(0, 7), periodFilter) === key;
+  const signed = relatedContracts.filter(c => c.signed && inPeriod(c.date));
+  const active = relatedProjects.filter(p =>
+    p.projectStatus === '跟单中' && p.stageSwitchOpen !== false && inPeriod(p.expectedSignDate)
+  );
+  const tickets = related400.filter(t => inPeriod(t.date));
+  const msp = relatedMsp.filter(t => inPeriod(t.createdAt));
+  const wan = (yuan: number) => Number((yuan / 10000).toFixed(4));
+  const summary = {
+    contractCount: signed.length,
+    contractAmtWan: wan(signed.reduce((sum, c) => sum + safeNumber(c.amount), 0)),
+    activePrjCount: active.length,
+    activePrjWan: wan(active.reduce((sum, p) => sum + safeNumber(p.expectedAmount), 0)),
+    receivedAmtWan: wan((remote360?.receipts ?? []).filter(r => inPeriod(r.date)).reduce((sum, r) => sum + r.amount, 0)),
+    expenseWan: wan(relatedExpenses.filter(e => inPeriod(e.date)).reduce((sum, e) => sum + safeNumber(e.amount), 0)),
+    serviceCount: tickets.length + msp.length,
+    serviceHours: Number([...tickets, ...msp].reduce((sum, t) => sum + safeNumber(t.workHours), 0).toFixed(2)),
+  };
 
   // 9 大关联子页签严格按 isFeatureEnabled(...) 动态裁剪（basic 版自动隐藏合同/测试/交付/400/资产，零死链）
   const availableTabs = useMemo(() => {
@@ -537,6 +455,14 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
         operator: tr.toOwnerName || tr.toOwnerId,
       })
     );
+    related400.forEach(t => events.push({
+      id: t.id, time: t.date, tag: t.ticketSource || t.subGroup || '服务工单',
+      text: `${t.code} · ${t.title}`, operator: t.owner,
+    }));
+    relatedAssets.filter(a => a.serviceStart && a.serviceStart <= new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })).forEach(a => events.push({
+      id: a.id, time: a.serviceStart, tag: '维保开始',
+      text: `${a.productName} · ${a.snCode || a.gatewayId || a.contractCode}`, operator: '',
+    }));
     if (mspEnabled) {
       relatedMsp.forEach((m) =>
         events.push({
@@ -587,7 +513,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     }
     return events.sort((a, b) => b.time.localeCompare(a.time)).slice(0, 12);
   }, [
-    remote360?.transfers,
+    related400, relatedAssets, remote360?.transfers,
     mspEnabled,
     contractsEnabled,
     salesProjectsEnabled,
@@ -599,31 +525,18 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     relatedReports,
   ]);
 
-  const preSalesOptions = useMemo(() => {
-    const names = Array.from(
-      new Set([
-        ...ORG_EMPLOYEES.filter((e) => e.status === '在职' && e.dept.includes('售前')).map(
-          (e) => e.name
-        ),
-        ironPreSalesDraft,
-      ])
-    ).filter(Boolean);
-    return names.map((name) => ({ value: name, label: name }));
-  }, [ironPreSalesDraft]);
-
-  const afterSalesOptions = useMemo(() => {
-    const names = Array.from(
-      new Set([
-        ...ORG_EMPLOYEES.filter((e) => e.status === '在职' && e.dept.includes('交付')).map(
-          (e) => e.name
-        ),
-        '孙立峰',
-        '陈小龙',
-        ironAfterSalesDraft,
-      ])
-    ).filter(Boolean);
-    return names.map((name) => ({ value: name, label: name }));
-  }, [ironAfterSalesDraft]);
+  const [staff, setStaff] = useState<CustomerStaff[]>([]);
+  useEffect(() => {
+    if (!remoteService || !ironModalOpen) return;
+    const controller = new AbortController();
+    listCustomerStaff(controller.signal).then(setStaff).catch(() => {
+      if (!controller.signal.aborted) pushToast('人员名单加载失败', 'warning');
+    });
+    return () => controller.abort();
+  }, [ironModalOpen, remoteService]);
+  const preSalesOptions = (remoteService ? staff : ORG_EMPLOYEES)
+    .map(e => ({ value: e.name, label: e.name + ' · ' + e.dept }));
+  const afterSalesOptions = preSalesOptions;
 
   if (!customer) return null;
 
@@ -691,11 +604,12 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   );
 
   const filteredRenewals = relatedRenewals.filter((r) => {
-    const days = r.daysToExpiry ?? 45;
+    const days = r.daysToExpiry ?? Infinity;
     if (renewPhase === '历史续约' && (r.progress || 0) < 100) return false;
     if (renewPhase === '当前商机' && ((r.progress || 0) >= 100 || days > 90)) return false;
-    if (renewPhase === '未来商机' && days <= 60) return false;
+    if (renewPhase === '未来商机' && (days <= 90 || (r.progress || 0) >= 100)) return false;
     if (renewWindow === '全部') return true;
+    if (days < 0) return false;
     if (renewWindow === '30天') return days <= 30;
     if (renewWindow === '60天') return days <= 60;
     return days <= 90;
@@ -738,8 +652,8 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     const nextPayload: Omit<CustomerContactItem, 'id'> = {
       name: payload.name.trim(),
       gender: '男',
-      dept: payload.dept?.trim() || '信息中心',
-      title: payload.title?.trim() || '负责人',
+      dept: payload.dept?.trim() || '',
+      title: payload.title?.trim() || '',
       tendency: stanceVal,
       authority: roleVal,
       decisionRole: roleVal,
@@ -751,7 +665,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     };
 
     const res = await customerApi.upsertContactNode(customer.id, nextPayload);
-    if (!saved(res)) return;
+    if (!saved(res)) return false;
     const savedContact = res.data;
     setRemote360((prev) =>
       prev?.customer
@@ -764,8 +678,9 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
           }
         : prev
     );
-    addCustomerContact(customer.id, nextPayload);
+    if (!remoteService) addCustomerContact(customer.id, nextPayload);
     onUpdated?.();
+    return true;
   };
 
   const handleUpdateDecisionNode = async (id: string, patch: Partial<DecisionContactNode>) => {
@@ -800,12 +715,13 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
       parentId: patch.parentId !== undefined ? patch.parentId || undefined : existing.parentId,
     };
 
-    if (!saved(await customerApi.upsertContactNode(customer.id, updatedItem))) return;
-    const nextContacts = allContacts.map((c) => (c.id === id ? updatedItem : c));
+    const result = await customerApi.upsertContactNode(customer.id, updatedItem);
+    if (!saved(result)) return;
+    const nextContacts = allContacts.map((c) => (c.id === id ? result.data : c));
     setRemote360((prev) =>
       prev?.customer ? { ...prev, customer: { ...prev.customer, contacts: nextContacts } } : prev
     );
-    updateCustomer(customer.id, { contacts: nextContacts });
+    if (!remoteService) updateCustomer(customer.id, { contacts: nextContacts });
     onUpdated?.();
   };
 
@@ -829,11 +745,13 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     setRemote360((prev) =>
       prev?.customer ? { ...prev, customer: { ...prev.customer, contacts: nextContacts } } : prev
     );
-    updateCustomer(customer.id, { contacts: nextContacts });
+    if (!remoteService) updateCustomer(customer.id, { contacts: nextContacts });
     onUpdated?.();
   };
 
-  const revenueChartOption: EChartsOption | null = customer.revenueHistory
+  const outputs = [year - 2, year - 1, year].map(y => customerPeriod(customer, String(y)).actual);
+  const yoy = outputs[1] > 0 ? Number(((outputs[2] / outputs[1] - 1) * 100).toFixed(1)) : null;
+  const revenueChartOption: EChartsOption | null = canUnmaskAmount && customer.performance
     ? {
         grid: { left: 42, right: 16, top: 24, bottom: 26 },
         tooltip: createRichAxisTooltip({
@@ -842,7 +760,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
         }),
         xAxis: {
           type: 'category',
-          data: ['2024年', '2025年', '2026年'],
+          data: [year - 2, year - 1, year].map(y => y + '年'),
         },
         yAxis: {
           type: 'value',
@@ -856,11 +774,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
             name: '年度产值',
             type: 'bar',
             barMaxWidth: 38,
-            data: [
-              safeNumber(customer.revenueHistory.y2024, 0),
-              safeNumber(customer.revenueHistory.y2025, 0),
-              safeNumber(customer.revenueHistory.y2026, 0),
-            ].map((val, idx) => ({
+            data: outputs.map((val, idx) => ({
               value: val,
               itemStyle: {
                 borderRadius: [6, 6, 0, 0],
@@ -921,7 +835,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
       valueCls: 'text-[#0E7490]',
     });
   }
-  if (contractsEnabled) {
+  if (contractsEnabled && isFeatureEnabled('commerce.finance')) {
     metricItems.push({
       label: '已回款额（万元）',
       value: canUnmaskAmount ? summary.receivedAmtWan : '***',
@@ -930,26 +844,18 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   }
   if (targetEnabled) {
     metricItems.push({
-      label: 'KA 年度产值目标',
-      value: customer.annualTargetWan
-        ? canUnmaskAmount
-          ? `¥${customer.annualTargetWan}万`
-          : '***'
-        : '未设定',
+      label: '周期目标（万元）',
+      value: !canUnmaskAmount ? '***' : Number(customerPeriod(customer, key).target.toFixed(4)) || '未定标',
       valueCls: 'text-[#D97706]',
     });
   }
-  metricItems.push({
-    label: '综合满意度',
-    value: <StarRatingChip score={safeNumber(customer.satisfaction, 5.0)} />,
-    valueCls: 'text-[#D97706]',
+  if (expenseEnabled) metricItems.push({
+    label: '报销申请（万元）',
+    value: canUnmaskAmount ? summary.expenseWan : '***',
   });
 
-  const y2026ActualWan = safeNumber(
-    customer.revenueHistory?.y2026,
-    summary.contractAmtWan
-  );
-  const targetAchievePct = safePercent(y2026ActualWan, safeNumber(customer.annualTargetWan, 0));
+  const annualOutput = Number(outputs[2].toFixed(6));
+  const targetAchievePct = safePercent(annualOutput, safeNumber(customer.annualTargetWan, 0));
 
   const industrySubtitle =
     !customer.industry2 || customer.industry2.trim() === (customer.industry1 || '').trim()
@@ -976,12 +882,10 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
             {erpEnabled && (
               <button
                 type="button"
-                onClick={() =>
-                  pushToast(`已核对同步「${customer.name}」ERP 往来与开票档案`, 'success')
-                }
+                disabled title="ERP 客户核对未接通"
                 className="oa-btn-ghost h-7 px-2.5 text-[11px]"
               >
-                核对 ERP
+                ERP 未接通
               </button>
             )}
             {canDispatchService && (
@@ -1004,8 +908,8 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setIronPreSalesDraft(customer.preSalesOwner || '李嘉豪');
-                  setIronAfterSalesDraft(customer.afterSalesOwner || '何志伟');
+                  setIronPreSalesDraft(customer.preSalesOwner || '');
+                  setIronAfterSalesDraft(customer.afterSalesOwner || '');
                   setIronNoteDraft(
                     customer.ironTriangleAdmissionNote || ADMISSION_OPTIONS[0].value
                   );
@@ -1018,7 +922,22 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
             )}
             <button
               type="button"
-              onClick={() => toggleCustomerFollow(customer.id)}
+              disabled={following}
+              onClick={async () => {
+                if (!remoteService) return toggleCustomerFollow(customer.id);
+                setFollowing(true);
+                try {
+                  await setCustomerFollow(customer.id, !isFollowed);
+                  setRemote360(prev => prev?.customer
+                    ? { ...prev, customer: { ...prev.customer, followed: !isFollowed } }
+                    : prev);
+                  onUpdated?.();
+                } catch {
+                  pushToast('关注状态保存失败', 'warning');
+                } finally {
+                  setFollowing(false);
+                }
+              }}
               className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
                 isFollowed
                   ? 'border-amber-300 bg-amber-50 text-[#B45309]'
@@ -1048,7 +967,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
               )}
               {(!isRemoteApiMode() || remote360?.customer?.listingKnown) && (
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
-                  {customer.isListed === '是' ? '上市企业' : '非上市'}
+                  {customer.listingKnown ? customer.isListed === '是' ? '上市企业' : '非上市' : '上市情况未知'}
                 </span>
               )}
               <span
@@ -1059,14 +978,14 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                 }`}
               >
                 <Clock className="h-3 w-3" />
-                未跟进 {customer.unfollowedDays ?? 3} 天
+                {!customer.lastVisitAt || customer.lastVisitAt === '待跟进' ? '待跟进' : `未跟进 ${customer.unfollowedDays} 天`}
               </span>
             </div>
 
             <div className="flex items-center gap-2.5">
               <span className="text-[11px] text-slate-400">资料完整度</span>
               <ProgressBar
-                value={customer.profileCompleteness ?? 82}
+                value={customer.profileCompleteness ?? 0}
                 tone="emerald"
                 widthClass="w-24"
               />
@@ -1122,9 +1041,9 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                     onChange={(v) => setPeriodFilter(v)}
                     className="w-28"
                     options={[
-                      { value: '2026-Q4', label: '2026 Q4' },
-                      { value: '2026-ALL', label: '2026 全年' },
-                      { value: '2025-ALL', label: '2025 全年' },
+                      { value: 'year', label: `${year} 全年` },
+                      { value: 'quarter', label: periodKey(month, 'quarter') },
+                      { value: 'month', label: month },
                     ]}
                   />
                 )}
@@ -1227,31 +1146,31 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                         <div>
                           <span className="text-slate-400">客户来源：</span>
                           <span className="font-medium text-slate-800">
-                            {customer.source || '自主拓展'}
+                            {customer.source || '—'}
                           </span>
                         </div>
                         <div>
                           <span className="text-slate-400">采购偏好：</span>
                           <span className="font-medium text-slate-800">
-                            {customer.purchasePreference?.join(' / ') || '技术决策型'}
+                            {customer.purchasePreference?.join(' / ') || '—'}
                           </span>
                         </div>
                         <div>
                           <span className="text-slate-400">客情关系：</span>
                           <span className="font-medium text-[#1D46B8]">
-                            {customer.relationshipLevel || '有教练有合作'}
+                            {customer.relationshipLevel || '—'}
                           </span>
                         </div>
                         <div>
                           <span className="text-slate-400">活跃周期：</span>
                           <span className="font-medium text-slate-800">
-                            {customer.lifecycleStatus || '成熟'}
+                            {customer.lifecycleStatus || '—'}
                           </span>
                         </div>
                         <div>
                           <span className="text-slate-400">回款习惯：</span>
                           <span className="font-medium text-[#0F8A5F]">
-                            {customer.paymentHabit || '准时兑付'}
+                            {customer.paymentHabit || '—'}
                           </span>
                         </div>
                         <div>
@@ -1269,7 +1188,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                         <div>
                           <span className="text-slate-400">售前 / 售后：</span>
                           <span className="font-semibold text-slate-900">
-                            {customer.preSalesOwner} / {customer.afterSalesOwner}
+                            {customer.preSalesOwner || '—'} / {customer.afterSalesOwner || '—'}
                           </span>
                         </div>
                         <div className="col-span-2 sm:col-span-3">
@@ -1291,7 +1210,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-semibold text-slate-900">铁三角协同</span>
                             <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10.5px] font-medium text-[#3730A3]">
-                              {customer.ironTriangleAdmissionNote || '重点客户'}
+                              {customer.ironTriangleAdmissionNote || '—'}
                             </span>
                           </div>
                           <div className="mt-3 grid grid-cols-2 divide-y divide-[#EDF2F7] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
@@ -1360,7 +1279,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                         </div>
                       )}
 
-                      {customer.revenueHistory && revenueChartOption && (
+                      {revenueChartOption && (
                         <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
                           <div className="mb-2 flex items-center justify-between">
                             <span className="font-semibold text-slate-900">
@@ -1368,13 +1287,12 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                             </span>
                             <span
                               className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ring-1 ring-inset ${
-                                safeNumber(customer.revenueHistory.yoyRate, 0) >= 0
+                                yoy !== null && yoy >= 0
                                   ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
                                   : 'bg-rose-50 text-[#DC2626] ring-rose-200/80'
                               }`}
                             >
-                              同比 {safeNumber(customer.revenueHistory.yoyRate, 0) >= 0 ? '+' : ''}
-                              {safeNumber(customer.revenueHistory.yoyRate, 0)}%
+                              {yoy === null ? '暂无同比' : `同比 ${yoy >= 0 ? '+' : ''}${yoy}%`}
                             </span>
                           </div>
                           <EChart option={revenueChartOption} height={156} />
@@ -1390,7 +1308,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                         <DecisionTreeOrgChart
                           contacts={decisionTreeContacts}
                           canUnmaskPhone={canUnmaskPhone}
-                          onAddNode={handleAddDecisionNode}
+                          onAddNode={async payload => { await handleAddDecisionNode(payload); }}
                           onUpdateNode={handleUpdateDecisionNode}
                           onDeleteNode={handleDeleteDecisionNode}
                         />
@@ -1487,10 +1405,10 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                                 pushToast('请输入联系人姓名', 'warning');
                                 return;
                               }
-                              await handleAddDecisionNode({
+                              const added = await handleAddDecisionNode({
                                 name: ctName.trim(),
-                                dept: ctDept.trim() || '信息中心',
-                                title: ctTitle.trim() || '负责人',
+                                dept: ctDept.trim(),
+                                title: ctTitle.trim(),
                                 decisionRole: ctRole,
                                 authority: ctRole,
                                 stance: ctStance,
@@ -1499,6 +1417,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                                 status: '在职',
                                 parentId: ctParentId || undefined,
                               });
+                              if (!added) return;
                               setCtName('');
                               setCtPhone('');
                               setCtParentId('');
@@ -1596,12 +1515,12 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2 font-semibold text-slate-900">
                           <Target className="h-4 w-4 text-[#2356D8]" />
-                          <span>2026 年度产值目标</span>
+                          <span>{year} 年度产值目标</span>
                         </div>
                         <button
                           type="button"
                           onClick={() => {
-                            setTargetDraft(customer.annualTargetWan || 300);
+                            setTargetDraft(customer.annualTargetWan || null);
                             setTargetEditOpen(true);
                           }}
                           className="oa-btn-brand h-7 px-2.5 text-[11px]"
@@ -1619,13 +1538,13 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                         <div className="rounded-lg bg-[#F8FAFC] p-3">
                           <div className="text-[11px] text-slate-400">当年已签约产值</div>
                           <div className="mt-1 text-lg font-bold tabular-nums text-[#2356D8]">
-                            {canUnmaskAmount ? `¥${y2026ActualWan} 万` : '***'}
+                            {canUnmaskAmount ? `¥${annualOutput} 万` : '***'}
                           </div>
                         </div>
                         <div className="rounded-lg bg-[#F8FAFC] p-3">
                           <div className="text-[11px] text-slate-400">目标完成率</div>
                           <div className="mt-1 text-lg font-bold tabular-nums text-[#0F8A5F]">
-                            {customer.annualTargetWan ? `${targetAchievePct}%` : '未定标'}
+                            {!canUnmaskAmount ? '***' : customer.annualTargetWan ? `${targetAchievePct}%` : '未定标'}
                           </div>
                         </div>
                       </div>
@@ -1664,7 +1583,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                                   {String(ex.code || ex.id)}
                                 </td>
                                 <td className="px-3 py-2.5 font-medium text-slate-800">
-                                  {String(ex.title || ex.type || '差旅及商务招待')}
+                                  {String(ex.title || ex.type || '—')}
                                 </td>
                                 <td className="px-3 py-2.5 text-slate-600">
                                   {String(ex.owner || customer.salesOwner)}
@@ -1673,7 +1592,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                                   {maskAmount(safeNumber(ex.amount, 0), canUnmaskAmount)}
                                 </td>
                                 <td className="px-4 py-2.5 text-right">
-                                  <StatusBadge value={String(ex.status || '审批完成')} />
+                                  <StatusBadge value={String(ex.status || '—')} />
                                 </td>
                               </tr>
                             ))
@@ -1916,11 +1835,11 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                               </td>
                               <td className="px-3 py-2.5">
                                 <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
-                                  {p.forecastBucket || '本月冲刺'}
+                                  {p.forecastBucket || p.winStatus || '—'}
                                 </span>
                               </td>
                               <td className="px-3 py-2.5 tabular-nums text-slate-600">
-                                {p.forecastMonth || p.expectedSignDate.slice(0, 7)}
+                                {p.forecastMonth || p.expectedSignDate?.slice(0, 7) || '—'}
                               </td>
                               <td className="px-3 py-2.5">
                                 <StatusBadge value={p.stage} />
@@ -1979,7 +1898,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                               )}
                             </td>
                             <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-[#2356D8]">
-                              {safeNumber(c.progress, 0)}%
+                              {canUnmaskAmount ? safePercent(safeNumber(c.receivedAmount), safeNumber(c.amount)) + '%' : '***'}
                             </td>
                           </tr>
                         ))
@@ -2310,7 +2229,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                                         <VendorLogo brand={a.brand} size="xs" showName />
                                       </td>
                                       <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700">
-                                        {a.snCode}
+                                        {[a.snCode, a.gatewayId].filter(Boolean).join(' / ') || '—'}
                                       </td>
                                       <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
                                         {a.qty}
@@ -2521,7 +2440,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                       ? { ...prev, customer: { ...prev.customer, isIronTriangle: false } }
                       : prev
                   );
-                  updateCustomer(customer.id, { isIronTriangle: false });
+                  if (!remoteService) updateCustomer(customer.id, { isIronTriangle: false });
                   onUpdated?.();
                   setIronModalOpen(false);
                 }}
@@ -2540,9 +2459,13 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
             <button
               type="button"
               onClick={async () => {
+                if (!ironPreSalesDraft || !ironAfterSalesDraft || ironPreSalesDraft === ironAfterSalesDraft) {
+                  pushToast('请选择不同的售前与交付负责人', 'warning');
+                  return;
+                }
                 const payload = {
-                  preSalesOwner: ironPreSalesDraft.trim() || '李嘉豪',
-                  afterSalesOwner: ironAfterSalesDraft.trim() || '何志伟',
+                  preSalesOwner: ironPreSalesDraft.trim() || '',
+                  afterSalesOwner: ironAfterSalesDraft.trim() || '',
                   admissionNote: ironNoteDraft,
                 };
                 if (!saved(await customerApi.promoteToIronTriangle(customer.id, payload))) return;
@@ -2560,7 +2483,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                       }
                     : prev
                 );
-                promoteCustomersToIronTriangle([customer.id], payload);
+                if (!remoteService) promoteCustomersToIronTriangle([customer.id], payload);
                 onUpdated?.();
                 setIronModalOpen(false);
               }}
@@ -2633,7 +2556,12 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                     ? { ...prev, customer: { ...prev.customer, annualTargetWan: val } }
                     : prev
                 );
-                updateKaClientTarget(customer.id, val);
+                if (!remoteService) updateKaClientTarget(customer.id, val);
+                else {
+                  const refreshed = await customerApi.getCustomer360(customer.id);
+                  if (refreshed.source === 'remote') setRemote360(refreshed.data);
+                  else pushToast('目标已保存，请重新打开档案核对', 'warning');
+                }
                 onUpdated?.();
                 setTargetEditOpen(false);
               }}

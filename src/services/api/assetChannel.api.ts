@@ -525,7 +525,7 @@ function mapApiWarrantyStatus(raw: unknown): AssetWarrantyStatus | undefined {
 export function normalizeRemoteAssetItem(
   raw: unknown,
   fallbackCustomerName?: string
-): CustomerAssetItem & { remark?: string } {
+): CustomerAssetItem & { customerId?: string; remark?: string } {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const serviceStart = toDateOnly(r.serviceStart) || '';
   const serviceEnd = toDateOnly(r.serviceEnd ?? r.expireDate) || '';
@@ -539,6 +539,7 @@ export function normalizeRemoteAssetItem(
 
   return {
     id: String(r.id ?? `ast-${Math.random().toString(36).slice(2, 8)}`),
+    customerId: typeof r.customerId === 'string' ? r.customerId : undefined,
     customerName: String(r.customerName ?? fallbackCustomerName ?? '未命名客户').trim() || '未命名客户',
     brand: canonicalBrandName(String(r.vendorBrand ?? r.brand ?? '其他')),
     remark: typeof r.remark === 'string' ? r.remark.trim() : undefined,
@@ -774,14 +775,15 @@ export function groupCustomerAssets(
 
   const companyMap = new Map<string, CustomerAssetItem[]>();
   filtered.forEach((item) => {
-    const arr = companyMap.get(item.customerName) || [];
+    const key = (item as CustomerAssetItem & { customerId?: string }).customerId || item.customerName;
+    const arr = companyMap.get(key) || [];
     arr.push(item);
-    companyMap.set(item.customerName, arr);
+    companyMap.set(key, arr);
   });
 
   let totalContracts = 0;
   const groups: CustomerAssetCompanyGroup[] = Array.from(companyMap.entries()).map(
-    ([customerName, items]) => {
+    ([key, items]) => {
       const contractMap = new Map<string, CustomerAssetItem[]>();
       items.forEach((it) => {
         const cKey = it.contractCode?.trim() || '未关联合同';
@@ -814,8 +816,8 @@ export function groupCustomerAssets(
         expiredCount > 0 ? '已过保' : expiringCount > 0 ? '即将过保' : '在使用';
 
       return {
-        key: customerName,
-        customerName,
+        key,
+        customerName: items[0].customerName,
         brands,
         contracts,
         itemCount: items.length,

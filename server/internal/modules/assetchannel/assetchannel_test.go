@@ -260,6 +260,14 @@ func TestPostgres(t *testing.T) {
 		request(t, r, "POST", "/assets", `{"id":"ast-004","serviceEnd":"2030-01-01"}`, 404)
 		request(t, r, "PUT", "/assets/"+result.Data.ID, `{"customerId":"crm:002085"}`, 400)
 	})
+	t.Run("CustomerRename", func(t *testing.T) {
+		exec("SAVEPOINT rename_customer")
+		defer exec("ROLLBACK TO SAVEPOINT rename_customer")
+		exec("UPDATE crm_customers SET name='更名后的客户' WHERE id='crm:002082'")
+		check(get("/assets/grouped-by-customer?keyword=更名后的客户"), "FORM-1", "SF-AF-26016", "更名后的客户", "crm:002082")
+		check(get("/assets/sn-lookup?q=FORM-1"), "更名后的客户")
+		check(get("/assets/grouped-by-customer?keyword=维保合同"), "FORM-1")
+	})
 	t.Run("ScopedAssetCSV", func(t *testing.T) {
 		body := get("/assets/export?brand=H3C&keyword=FORM-1")
 		check(body, "FORM-1", "维保合同", "华三")

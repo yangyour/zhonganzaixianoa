@@ -51,6 +51,11 @@ const remote = API_MODE === 'remote';
 const COMMON_BRANDS = Object.keys(VENDOR_REGISTRY).slice(0, 12);
 
 export const CustomerAssetLedgerPage: React.FC = () => {
+  const { user } = useOAStore();
+  return <AssetLedger key={user?.id} />;
+};
+
+const AssetLedger: React.FC = () => {
   const {
     user,
     visibleAssets,
@@ -96,23 +101,22 @@ export const CustomerAssetLedgerPage: React.FC = () => {
     []
   );
 
-  const [ownerCustomer, setOwnerCustomer] = useState(
-    visibleCustomers[0]?.name || '深圳市思乐数据技术有限公司'
-  );
-  const [nextOwner, setNextOwner] = useState('何志伟');
+  const [ownerCustomer, setOwnerCustomer] = useState(remote ? '' : visibleCustomers[0]?.name || '');
+  const [nextOwner, setNextOwner] = useState('');
 
   // 新增资产表单状态
   const [cusName, setCusName] = useState(remote ? '' : visibleCustomers[0]?.name || '');
   const [remark, setRemark] = useState('');
   const [saving, setSaving] = useState(false);
-  const [scopedNames, setScopedNames] = useState<string[]>([]);
+  const [scopedCustomers, setScopedCustomers] = useState<{ id: string; name: string }[]>([]);
+  const customerId = scopedCustomers.find(c => c.name === cusName)?.id;
   useEffect(() => {
     if (!remote || (!createOpen && !importOpen)) return;
     const controller = new AbortController();
-    setScopedNames([]);
+    setScopedCustomers([]);
     void listScopedCustomers({}, { signal: controller.signal }).then((res) => {
       if (controller.signal.aborted) return;
-      if (res.source === 'remote') setScopedNames(res.data.items.map((c) => c.name));
+      if (res.source === 'remote') setScopedCustomers(res.data.items);
       else pushToast('客户列表加载失败', 'warning');
     }).catch(() => {});
     return () => controller.abort();
@@ -126,7 +130,11 @@ export const CustomerAssetLedgerPage: React.FC = () => {
   const [gatewayId, setGatewayId] = useState('');
   const [qty, setQty] = useState(1);
   const [serviceStart, setServiceStart] = useState(getTodayStr());
-  const [serviceEnd, setServiceEnd] = useState('2028-12-31');
+  const [serviceEnd, setServiceEnd] = useState(() => {
+    const end = new Date();
+    end.setFullYear(end.getFullYear() + 1);
+    return end.toLocaleDateString('sv-SE');
+  });
 
   const canExport = hasPermission('data:export');
 
@@ -172,6 +180,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
     void assetChannelApi
       .listCustomerGroupedAssets({}, visibleAssets, controller.signal)
       .then((res) => {
+        if (controller.signal.aborted) return;
         if (res.source === 'remote') {
           setRemoteAllResult(res);
         } else {
@@ -179,6 +188,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
         }
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setRemoteAllResult(null);
       });
     return () => controller.abort();
@@ -194,6 +204,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
         controller.signal
       )
       .then((res) => {
+        if (controller.signal.aborted) return;
         if (res.source === 'remote') {
           setRemoteFilteredResult(res);
         } else {
@@ -201,6 +212,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
         }
       })
       .catch(() => {
+        if (controller.signal.aborted) return;
         setRemoteFilteredResult(null);
       });
     return () => controller.abort();
@@ -209,7 +221,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
   const effectiveBaseAssets = remoteAllResult?.items ?? (remote ? [] : visibleAssets);
 
   const customerNameOptions = useMemo(() => {
-    if (remote) return scopedNames.map((name) => ({ value: name, label: name }));
+    if (remote) return scopedCustomers.map(({ name }) => ({ value: name, label: name }));
     const names = Array.from(
       new Set([
         ...effectiveBaseAssets.map((a) => a.customerName),
@@ -217,7 +229,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
       ])
     ).filter(Boolean);
     return names.map((name) => ({ value: name, label: name }));
-  }, [effectiveBaseAssets, visibleCustomers, scopedNames]);
+  }, [effectiveBaseAssets, visibleCustomers, scopedCustomers]);
 
   const brands = useMemo(
     () => [
@@ -353,7 +365,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
 
   const saveAssets = async (save: () => Promise<void>) => {
     if (saving) return;
-    if (!cusName || (remote && !scopedNames.includes(cusName))) {
+    if (!cusName || (remote && !customerId)) {
       pushToast('请选择所属客户', 'warning');
       return;
     }
@@ -378,6 +390,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
       return;
     }
     const saved = await assetChannelApi.upsertCustomerAsset({
+      customerId,
       customerName: cusName,
       brand,
       productName: productName.trim(),
@@ -421,6 +434,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
           return;
         }
         const saved = await assetChannelApi.upsertCustomerAsset({
+          customerId,
           customerName: cusName,
           brand: b,
           productName: prod,
@@ -430,7 +444,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
           qty: 1,
           serviceStart: getTodayStr(),
           serviceEnd: end,
-          contractCode: 'XSHT-IMPORT',
+          contractCode: '',
         });
         if (!remote) addCustomerAsset(saved);
         added += 1;
@@ -763,7 +777,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
         activeStatus={statusFilter}
         onSelectStatus={setStatusFilter}
         highlightedAssetId={highlightedAssetId}
-        focusCustomerName={focusCustomerName}
+        focusCustomerName={groupedAssets.find(g => g.customerName === focusCustomerName)?.key ?? null}
         onClearFilters={() => {
           setKeyword('');
           setBrandFilter('全部');

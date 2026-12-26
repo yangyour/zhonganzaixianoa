@@ -49,6 +49,7 @@ type customerInput struct {
 	Industry1         *string    `json:"industry1"`
 	Industry          *string    `json:"industry"`
 	Tier              *string    `json:"tier"`
+	IsIronTriangle    *bool      `json:"isIronTriangle"`
 	AnnualTarget      *jsonMoney `json:"annualTarget"`
 	OutputY1          *jsonMoney `json:"outputY1"`
 	OutputY2          *jsonMoney `json:"outputY2"`
@@ -123,6 +124,13 @@ func (in customerInput) changes() (map[string]any, error) {
 	}
 	if in.LastFollowAt != nil {
 		fields["last_follow_at"] = *in.LastFollowAt
+	}
+	if in.IsIronTriangle != nil {
+		if *in.IsIronTriangle {
+			return nil, invalid
+		}
+		fields["is_iron_triangle"] = false
+		fields["iron_triangle_admission_note"] = ""
 	}
 	if len(fields) == 1 {
 		return nil, invalid
@@ -389,4 +397,47 @@ func (h handler) team(c *gin.Context) {
 	}
 	h.audit(c, "iron-triangle", id, gin.H{"preSalesOwnerId": in.PreSalesOwnerID, "deliveryOwnerId": in.DeliveryOwnerID})
 	response.OK(c, gin.H{"id": id, "customerId": id, "promotedAt": time.Now()})
+}
+
+// Only public fields used to select the recipient and team members.
+func (h handler) staff(c *gin.Context) {
+	var rows []struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Dept  string `json:"dept"`
+		Title string `json:"title"`
+		Sales bool   `json:"sales"`
+	}
+	if err := h.db(c).Table("sys_users").Select(`id,name,dept_name AS dept,title,
+ role_ids @> '["role:sales"]' OR role_ids @> '["role:director"]' OR dept_name LIKE '%销售%' AS sales`).Where("status='active'").Order("name,id").Find(&rows).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, rows)
+}
+
+func (h handler) follow(c *gin.Context) {
+	var input struct {
+		Followed *bool `json:"followed"`
+	}
+	if c.ShouldBindJSON(&input) != nil || input.Followed == nil {
+		fail(c, invalid)
+		return
+	}
+	id := c.Param("id")
+	user := shared.CurrentUser(c)
+	err := h.db(c).Transaction(func(tx *gorm.DB) error {
+		if _, err := h.locked(c, tx, id); err != nil {
+			return err
+		}
+		if *input.Followed {
+			return tx.Exec("INSERT INTO crm_customer_follows(user_id,customer_id) VALUES (?,?) ON CONFLICT DO NOTHING", user.ID, id).Error
+		}
+		return tx.Exec("DELETE FROM crm_customer_follows WHERE user_id=? AND customer_id=?", user.ID, id).Error
+	})
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, gin.H{"id": id, "followed": *input.Followed})
 }

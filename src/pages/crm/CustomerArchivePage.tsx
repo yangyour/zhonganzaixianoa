@@ -21,7 +21,7 @@ import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
-import { INITIAL_HR_EMPLOYEES } from '@/mock/hrSeedData';
+import { listCustomerStaff, type CustomerStaff } from '@/services/api/customer.api';
 import { recommendCustomerHandoverSuccessor } from '@/utils/hrAiEngine';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
@@ -88,7 +88,7 @@ const CustomerArchiveContent: React.FC = () => {
     projects,
     methodologyConfig,
     customerClaimRequests,
-    customerTransfers,
+    customerTransfers: localTransfers,
     canViewRecord,
     requestCustomerClaim,
     handleCustomerClaim,
@@ -98,7 +98,7 @@ const CustomerArchiveContent: React.FC = () => {
   } = useOAStore();
   const { employees: hrEmployees } = useHRStore();
 
-  const meName = user?.name || '向望俊';
+  const meName = user?.name || '';
   const canApproveOrHandoverAll = Boolean(
     user?.isAdmin ||
       user?.personaId === 'director' ||
@@ -149,6 +149,30 @@ const CustomerArchiveContent: React.FC = () => {
   const [reviewComments, setReviewComments] = useState<Record<string, string>>({});
   const [reviewingClaimId, setReviewingClaimId] = useState<string | null>(null);
   const remote = isRemoteApiMode();
+  const [staff, setStaff] = useState<CustomerStaff[]>([]);
+  const [history, setHistory] = useState<typeof localTransfers>([]);
+  const customerTransfers = remote ? history : localTransfers;
+  useEffect(() => {
+    if (!remote || !user?.id) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    listCustomerStaff(signal).then(setStaff).catch(() => {
+      if (!signal.aborted) {
+        setStaff([]);
+        pushToast('人员名单加载失败', 'warning');
+      }
+    });
+    request<typeof localTransfers>('/customers/transfers', { signal })
+      .then(({ data }) => { if (!signal.aborted) setHistory(data); })
+      .catch(() => {
+        if (!signal.aborted) {
+          setHistory([]);
+          pushToast('交接记录加载失败', 'warning');
+        }
+      });
+    return () => controller.abort();
+  }, [remote, user?.id, reloadSeq, recordsDrawerOpen]);
+
   const [remoteClaimRequests, setRemoteClaimRequests] = useState<ArchiveClaim[]>([]);
   const session = useRef<AbortController | null>(null);
 
@@ -161,6 +185,11 @@ const CustomerArchiveContent: React.FC = () => {
       if (getAuthToken() === token) return;
       controller.abort();
       setRemoteClaimRequests([]);
+      setRemoteDirectoryBase(null);
+      setRemoteFilteredRows(null);
+      setRemoteScopedIds(null);
+      setHistory([]);
+      setActiveCustomerId(null);
       setReviewComments({});
       setRecordsDrawerOpen(false);
     };
@@ -231,6 +260,7 @@ const CustomerArchiveContent: React.FC = () => {
       ),
     ])
       .then(([dirRes, scopedRes]) => {
+        if (controller.signal.aborted) return;
         if (dirRes.source === 'remote') {
           const scopedMap = new Map<string, RemoteCustomerRecord>();
           if (scopedRes.source === 'remote') {
@@ -253,6 +283,7 @@ const CustomerArchiveContent: React.FC = () => {
             scopedRes.source === 'remote' ? new Set(scopedMap.keys()) : null
           );
         } else {
+          if (remote) pushToast('客户目录加载失败', 'warning');
           setRemoteDirectoryBase(null);
           setRemoteScopedIds(null);
         }
@@ -280,6 +311,7 @@ const CustomerArchiveContent: React.FC = () => {
         }
       )
       .then((res) => {
+        if (controller.signal.aborted) return;
         if (res.source === 'remote') {
           const baseMap = new Map<string, RemoteCustomerRecord>();
           (remoteDirectoryBase || []).forEach((item) => baseMap.set(item.id, item));
@@ -310,16 +342,18 @@ const CustomerArchiveContent: React.FC = () => {
 
   const empMap = useMemo(() => {
     const map = new Map<string, (typeof ORG_EMPLOYEES)[number]>();
-    ORG_EMPLOYEES.forEach((e) => map.set(e.name, e));
+    if (!remote) ORG_EMPLOYEES.forEach((e) => map.set(e.name, e));
     return map;
   }, []);
 
   const getCustomerDept = (c: RemoteCustomerRecord) =>
-    c.salesDept || empMap.get(c.salesOwner)?.dept || '销售一部（政企与制造）';
+    c.salesDept || empMap.get(c.salesOwner)?.dept || '—';
 
   const isResignedOwner = (ownerName: string) =>
-    !ownerName || ownerName === '未分配' || empMap.get(ownerName)?.status === '已离职';
-  const isDormant = (c: RemoteCustomerRecord) =>
+    !ownerName || ownerName === '未分配' || (remote
+      ? archiveCustomers.some(c => c.salesOwner === ownerName && c.ownerResigned)
+      : empMap.get(ownerName)?.status === '已离职');
+  const isDormant = (c: RemoteCustomerRecord) => remote ? c.ownerResigned === true :
     (c.unfollowedDays ?? 0) >= 30 ||
     c.followStatus === '低活跃' ||
     c.followStatus === '待跟进' ||
@@ -371,17 +405,18 @@ const CustomerArchiveContent: React.FC = () => {
 
   const activeSalesEmployees = useMemo(
     () =>
-      ORG_EMPLOYEES.filter(
+      remote ? staff.filter(e => e.sales) : ORG_EMPLOYEES.filter(
         (e) =>
           e.status === '在职' &&
           (e.dept.includes('销售') || e.dept.includes('总经办') || e.role.includes('销售'))
       ),
-    []
+    [staff, remote]
   );
 
+  const owned = (c: RemoteCustomerRecord) => remote ? c.ownerId === user?.id : c.salesOwner === meName;
   const stats = useMemo(() => {
-    const mine = archiveCustomers.filter((c) => c.salesOwner === meName).length;
-    const others = archiveCustomers.filter((c) => c.salesOwner !== meName).length;
+    const mine = archiveCustomers.filter((c) => owned(c)).length;
+    const others = archiveCustomers.filter((c) => !owned(c)).length;
     const needHandover = archiveCustomers.filter((c) => isDormant(c)).length;
     const pendingClaims = effectiveClaimRequests.filter((r) => r.status === '待审批').length;
     return { total: archiveCustomers.length, mine, others, needHandover, pendingClaims };
@@ -390,8 +425,8 @@ const CustomerArchiveContent: React.FC = () => {
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     const localFiltered = archiveCustomers.filter((c) => {
-      if (scopeTab === 'mine' && c.salesOwner !== meName) return false;
-      if (scopeTab === 'others' && c.salesOwner === meName) return false;
+      if (scopeTab === 'mine' && !owned(c)) return false;
+      if (scopeTab === 'others' && owned(c)) return false;
       if (scopeTab === 'pendingHandover' && !isDormant(c)) return false;
 
       if (deptFilter !== '全部部门' && getCustomerDept(c) !== deptFilter) return false;
@@ -438,10 +473,8 @@ const CustomerArchiveContent: React.FC = () => {
   // 可交接的客户集合：管理员/主管可交接全部（含离职员工名下）；普通销售严格限定本人名下客户
   const handoverEligibleCustomers = useMemo(
     () =>
-      canApproveOrHandoverAll
-        ? archiveCustomers
-        : archiveCustomers.filter((c) => c.salesOwner === meName),
-    [archiveCustomers, meName, canApproveOrHandoverAll]
+      archiveCustomers.filter(c => (canApproveOrHandoverAll || owned(c)) && (!remote || canViewArchiveCustomer(c))),
+    [archiveCustomers, meName, canApproveOrHandoverAll, remoteScopedIds]
   );
 
   const openClaimModal = (c: CustomerRecord) => {
@@ -452,7 +485,7 @@ const CustomerArchiveContent: React.FC = () => {
 
   const openHandoverForSingle = (c: CustomerRecord) => {
     // 越权防线：非管理员不可直接交接他人名下客户，引导走划转申请
-    if (!canApproveOrHandoverAll && c.salesOwner !== meName) {
+    if (!canApproveOrHandoverAll && !owned(c)) {
       openClaimModal(c);
       return;
     }
@@ -466,7 +499,7 @@ const CustomerArchiveContent: React.FC = () => {
     );
     const defaultReceiver =
       activeSalesEmployees.find((e) => e.name !== fromOwner)?.name || '';
-    setHandoverToOwner(defaultReceiver);
+    setHandoverToOwner(remote ? '' : defaultReceiver);
     setHandoverRemark('');
     setHandoverOpen(true);
   };
@@ -483,7 +516,7 @@ const CustomerArchiveContent: React.FC = () => {
       setHandoverFromOwner(fromOwner);
       const defaultReceiver =
         activeSalesEmployees.find((e) => e.name !== fromOwner)?.name || '';
-      setHandoverToOwner(defaultReceiver);
+      setHandoverToOwner(remote ? '' : defaultReceiver);
       setHandoverReason(
         canApproveOrHandoverAll && isResignedOwner(fromOwner) ? '员工离职交接' : '调岗交接'
       );
@@ -499,7 +532,7 @@ const CustomerArchiveContent: React.FC = () => {
       );
       const defaultReceiver =
         activeSalesEmployees.find((e) => e.name !== fromOwner)?.name || '';
-      setHandoverToOwner(defaultReceiver);
+      setHandoverToOwner(remote ? '' : defaultReceiver);
       setHandoverReason(
         canApproveOrHandoverAll && isResignedOwner(fromOwner) ? '员工离职交接' : '调岗交接'
       );
@@ -525,55 +558,20 @@ const CustomerArchiveContent: React.FC = () => {
   ]);
 
   const handoverAffectedProjectsCount = useMemo(() => {
+    if (remote) return handoverTargetCustomers.reduce((n, c) => n + (c.transferableCount || 0), 0);
     const names = new Set(handoverTargetCustomers.map((c) => c.name));
     return projects.filter((p) => names.has(p.customerName) && p.projectStatus === '跟单中').length;
   }, [handoverTargetCustomers, projects]);
 
   const handoverRecs = useMemo(() => {
     const effectiveFrom = canApproveOrHandoverAll ? handoverFromOwner : meName;
-    const hrSalesPeers = hrEmployees.filter(
-      (e) => e.status !== '已离职' && e.track === '销售序列' && e.name !== effectiveFrom
-    );
-    const PUBLIC_SALES_ROSTER: { id: string; name: string; username: string; dept: string; title: string; vendors: string[] }[] = [
-      { id: 'user:chenzy', name: '陈志远', username: 'chenzy', dept: '销售一部', title: '销售总监', vendors: ['长亭'] },
-      { id: 'user:admin', name: '向望俊', username: 'admin', dept: '总经办', title: '总经理', vendors: ['华为'] },
-      { id: 'user:fangm', name: '方明', username: 'fangm', dept: '销售一部', title: '大客户经理', vendors: ['华为'] },
-      { id: 'user:wanghy', name: '王海洋', username: 'wanghy', dept: '销售一部', title: '高级客户经理', vendors: ['IP-guard'] },
-    ];
-    const candidateEmployees =
-      hrSalesPeers.length > 0
-        ? hrEmployees
-        : PUBLIC_SALES_ROSTER.filter((emp) => emp.name !== effectiveFrom).map((emp) => {
-            const baseTemplate = INITIAL_HR_EMPLOYEES[0];
-            const certTemplate = baseTemplate.certificates[0];
-            return {
-              ...baseTemplate,
-              id: emp.id,
-              empCode: emp.id,
-              name: emp.name,
-              username: emp.username,
-              dept: emp.dept,
-              title: emp.title,
-              track: '销售序列' as const,
-              currentPerfScore: 90,
-              competencyScores: { d1: 85, d2: 85, d3: 90, d4: 85, d5: 85 },
-              certificates: emp.vendors.map((vendor, i) => ({
-                ...certTemplate,
-                id: `pub-cert-${emp.id}-${i}`,
-                name: `${vendor} 认证`,
-                vendor,
-              })),
-              contributions: [],
-              salaryHonorLogs: [],
-            };
-          });
-
+    if (remote) return [];
     return recommendCustomerHandoverSuccessor({
       fromOwner: effectiveFrom,
       targetCustomers: handoverTargetCustomers,
       allCustomers: archiveCustomers,
       projects,
-      employees: candidateEmployees,
+      employees: hrEmployees,
     });
   }, [
     canApproveOrHandoverAll,
@@ -603,8 +601,8 @@ const CustomerArchiveContent: React.FC = () => {
         value: name,
         label: name,
         count: cnt,
-        dept: (emp?.dept || '销售一部').replace(/（.*?）/, ''),
-        resigned: emp?.status === '已离职',
+        dept: (emp?.dept || archiveCustomers.find(c => c.salesOwner === name)?.salesDept || '').replace(/（.*?）/, ''),
+        resigned: isResignedOwner(name),
       };
     });
   }, [handoverEligibleCustomers, canApproveOrHandoverAll, meName, empMap]);
@@ -688,7 +686,7 @@ const CustomerArchiveContent: React.FC = () => {
       return;
     }
     const effectiveFrom = canApproveOrHandoverAll ? handoverFromOwner : meName;
-    if (!canApproveOrHandoverAll && handoverTargetCustomers.some((c) => c.salesOwner !== meName)) {
+    if (!canApproveOrHandoverAll && handoverTargetCustomers.some((c) => !owned(c))) {
       pushToast('仅可交接本人名下客户', 'warning');
       return;
     }
@@ -699,7 +697,8 @@ const CustomerArchiveContent: React.FC = () => {
     try {
       const payload = {
         customerIds: targetIds,
-        fromOwner: effectiveFrom,
+        fromOwner: handoverMode === 'selected' && canApproveOrHandoverAll ? '' : effectiveFrom,
+        toOwnerId: remote && staff.filter(e => e.name === handoverToOwner).length === 1 ? staff.find(e => e.name === handoverToOwner)?.id : undefined,
         toOwner: handoverToOwner,
         reasonType: handoverReason,
         syncActiveProjects: handoverSyncProjects,
@@ -801,7 +800,7 @@ const CustomerArchiveContent: React.FC = () => {
           onClick={() => setScopeTab('mine')}
         />
         <MetricTile
-          label="待交接 / 沉默"
+          label="待交接"
           value={stats.needHandover}
           unit="家"
           icon={<UserMinus className="h-3.5 w-3.5" />}
@@ -968,13 +967,13 @@ const CustomerArchiveContent: React.FC = () => {
               ) : (
                 filtered.map((c) => {
                   const emp = empMap.get(c.salesOwner);
-                  const resigned = isResignedOwner(c.salesOwner);
+                  const resigned = remote ? c.ownerResigned === true : isResignedOwner(c.salesOwner);
                   const unfollowed = c.unfollowedDays ?? 0;
-                  const isMine = c.salesOwner === meName;
+                  const isMine = owned(c);
                   const canViewDetail = canViewArchiveCustomer(c);
                   const creditCode = getCustomerCreditCode(c);
                   const deptDisplay = getCustomerDept(c);
-                  const activeProjCount = projects.filter(
+                  const activeProjCount = remote ? c.projectCount ?? 0 : projects.filter(
                     (p) => p.customerName === c.name && p.projectStatus === '跟单中'
                   ).length;
                   const pendingReq = pendingClaimMap.get(c.id);
@@ -1098,11 +1097,11 @@ const CustomerArchiveContent: React.FC = () => {
                         {canViewDetail ? (
                           <>
                             <div>{c.lastVisitAt}</div>
-                            <div className="text-[10.5px] text-slate-400">{unfollowed}天前</div>
+                            {c.lastVisitAt !== '待跟进' && <div className="text-[10.5px] text-slate-400">{unfollowed}天前</div>}
                           </>
                         ) : (
                           <div className="text-[11px] text-slate-400">
-                            {resigned
+                            {remote ? c.followStatus : resigned
                               ? '原归属离职'
                               : unfollowed >= 30
                               ? '超 30 天未跟进'
@@ -1145,7 +1144,7 @@ const CustomerArchiveContent: React.FC = () => {
                             </ActionPill>
                           ) : null}
 
-                          {(isMine || canApproveOrHandoverAll) && (
+                          {canViewDetail && (isMine || canApproveOrHandoverAll) && (
                             <button
                               type="button"
                               onClick={() => openHandoverForSingle(c)}
@@ -1168,7 +1167,7 @@ const CustomerArchiveContent: React.FC = () => {
           filteredTotal={filtered.length}
           summaryMetrics={[
             { label: '我负责', value: `${stats.mine} 家`, tone: 'brand' },
-            { label: '待交接/沉默', value: `${stats.needHandover} 家`, tone: 'rose' },
+            { label: '待交接', value: `${stats.needHandover} 家`, tone: 'rose' },
           ]}
         />
       </DataTableCard>
@@ -1207,7 +1206,7 @@ const CustomerArchiveContent: React.FC = () => {
                 <div className="text-[11px] text-slate-400">当前负责人</div>
                 <div className="mt-0.5 font-semibold text-slate-900">
                   {claimTarget.salesOwner}（
-                  {(empMap.get(claimTarget.salesOwner)?.dept || '销售一部').replace(/（.*?）/, '')}）
+                  {(getCustomerDept(claimTarget)).replace(/（.*?）/, '')}）
                 </div>
               </div>
               <div>
@@ -1215,9 +1214,9 @@ const CustomerArchiveContent: React.FC = () => {
                 <div className="mt-0.5 font-semibold text-[#1D46B8]">
                   {(() => {
                     const m = empMap.get(claimTarget.salesOwner)?.manager;
-                    return m && m !== '-' ? m : '陈志远';
+                    return m && m !== '-' ? m : '有审批权限的主管';
                   })()}
-                  <span className="ml-1 font-normal text-slate-400">· 部门主管</span>
+
                 </div>
               </div>
               <div>
@@ -1345,7 +1344,7 @@ const CustomerArchiveContent: React.FC = () => {
                     if (handoverToOwner === name) {
                       const fallbackTo =
                         activeSalesEmployees.find((e) => e.name !== name)?.name || '';
-                      setHandoverToOwner(fallbackTo);
+                      setHandoverToOwner(remote ? '' : fallbackTo);
                     }
                   }}
                   options={handoverFromOptions}

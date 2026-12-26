@@ -53,20 +53,30 @@ func (s service) grouped(c *gin.Context) {
 	}
 	response.OK(c, groups)
 }
+
+// Keep legacy equipment records linked to the current customer even after a rename.
+func (s service) assetLedger(c *gin.Context) *gorm.DB {
+	return s.assets(s.db(c), shared.CurrentUser(c)).
+		Joins("JOIN crm_customers AS customer ON customer.id=crm_customer_assets.customer_id").
+		Select(`crm_customer_assets.id,customer_id,customer.name AS customer_name,
+ customer.owner_id,customer.dept_id,crm_customer_assets.created_at,product_name,contract_name,contract_no,
+ vendor_brand,product_model,sn_code,gateway_id,quantity,service_start,service_end,remark`)
+}
+
 func (s service) assetGroups(c *gin.Context) ([]customerGroup, error) {
 	status := c.Query("warrantyStatus")
 	if status != "" && status != "active" && status != "expiring90" && status != "expired" {
 		return nil, inputError("维保状态有误")
 	}
-	q := s.assets(s.db(c), shared.CurrentUser(c))
+	q := s.assetLedger(c)
 	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
-		q = q.Where("strpos(lower(concat_ws(' ', customer_name,customer_id,sn_code,gateway_id,product_model,contract_no)),lower(?)) > 0", keyword)
+		q = q.Where("strpos(lower(concat_ws(' ',customer.name,customer_id,sn_code,gateway_id,product_name,product_model,contract_no,contract_name,vendor_brand)),lower(?)) > 0", keyword)
 	}
 	if name := c.Query("customerName"); name != "" {
-		q = q.Where("customer_name = ?", name)
+		q = q.Where("customer.name = ?", name)
 	}
 	var assets []Asset
-	if err := q.Order("customer_name, customer_id, service_end, id").Find(&assets).Error; err != nil {
+	if err := q.Order("customer.name, customer_id, service_end, crm_customer_assets.id").Find(&assets).Error; err != nil {
 		return nil, err
 	}
 	return groupAssets(assets, businessDay(time.Now()), c.DefaultQuery("vendorBrand", c.Query("brand")), status), nil
@@ -79,7 +89,7 @@ func (s service) lookup(c *gin.Context) {
 		return
 	}
 	var rows []Asset
-	err := s.assets(s.db(c), shared.CurrentUser(c)).Where("(sn_code = ? OR gateway_id = ?)", key, key).Limit(2).Find(&rows).Error
+	err := s.assetLedger(c).Where("(sn_code = ? OR gateway_id = ?)", key, key).Limit(2).Find(&rows).Error
 	if err != nil {
 		fail(c, err)
 		return

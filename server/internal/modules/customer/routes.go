@@ -30,6 +30,9 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 		}
 	})
 	g.GET("/directory", h.directory)
+	g.GET("/staff", h.staff)
+	g.GET("/transfers", h.transfers)
+	g.PUT("/:id/follow", h.follow)
 	g.GET("", h.list)
 	g.GET("/:id/360", h.profile)
 	g.POST("", h.save)

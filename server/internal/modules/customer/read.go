@@ -37,6 +37,18 @@ type directoryEntry struct {
 }
 
 type customer struct {
+	CoopCount         int `json:"coopCount" gorm:"-"`
+	ProjectCount      int `json:"projectCount" gorm:"-"`
+	TransferableCount int `json:"transferableCount" gorm:"-"`
+	WonCount          int `json:"wonCount" gorm:"-"`
+	LostCount         int `json:"lostCount" gorm:"-"`
+	RenewalCount      int `json:"renewalCount" gorm:"-"`
+
+	PreSalesOwner   string       `json:"preSalesOwner" gorm:"->"`
+	AfterSalesOwner string       `json:"afterSalesOwner" gorm:"->"`
+	Followed        bool         `json:"followed" gorm:"->"`
+	Performance     *performance `json:"performance,omitempty" gorm:"-"`
+
 	ShortName                 string      `json:"shortName" gorm:"column:short_name"`
 	Industry2                 string      `json:"industry2" gorm:"column:industry2"`
 	Address                   string      `json:"address" gorm:"column:address"`
@@ -71,6 +83,7 @@ type customer struct {
 }
 
 func (row *customer) hideAmounts() {
+	row.Performance = nil
 	row.AnnualTarget, row.OutputY1, row.OutputY2, row.OutputY3 = "", "", "", ""
 }
 
@@ -175,6 +188,13 @@ func aggregate(rows []customer) summary {
 	return s
 }
 
+func privateFields(q *gorm.DB, u *shared.AuthUser) *gorm.DB {
+	return q.Select(`crm_customers.*,
+ (SELECT name FROM sys_users WHERE id=crm_customers.pre_sales_owner_id) AS pre_sales_owner,
+ (SELECT name FROM sys_users WHERE id=crm_customers.delivery_owner_id) AS after_sales_owner,
+ EXISTS (SELECT 1 FROM crm_customer_follows f WHERE f.customer_id=crm_customers.id AND f.user_id=?) AS followed`, u.ID)
+}
+
 func (h handler) list(c *gin.Context) {
 	q := search(h.scoped(h.db(c), shared.CurrentUser(c)), c, "")
 	for key, col := range map[string]string{"deptId": "dept_id", "ownerId": "owner_id", "tier": "tier"} {
@@ -186,28 +206,30 @@ func (h handler) list(c *gin.Context) {
 			q = q.Where(col+" = ?", v)
 		}
 	}
-	// Period selects last activity in Shanghai time. Output figures remain annual.
-	switch p := c.Query("period"); p {
-	case "", "all":
-	case "year", "quarter", "month":
-		q = q.Where("last_follow_at >= date_trunc(?::text, now(), 'Asia/Shanghai') AND last_follow_at <= now()", p)
+	// Period changes the summary, never the set of customers.
+	switch c.Query("period") {
+	case "", "all", "year", "quarter", "month":
 	default:
 		response.BadRequest(c, "周期请选择年、季或月")
 		return
 	}
 	rows := []customer{}
-	if err := q.Order("code").Find(&rows).Error; err != nil {
+	if err := privateFields(q, shared.CurrentUser(c)).Order("code").Find(&rows).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	if err := h.performance(c, h.db(c), rows); err != nil {
 		fail(c, err)
 		return
 	}
 	data := gin.H{"items": rows, "total": len(rows), "period": c.DefaultQuery("period", "all")}
-	if h.enabled(c, "basics.customerOp") {
-		data["summary"] = aggregate(rows)
-	}
 	if !h.allowed(c, "field", "unmaskAmount") {
 		for i := range rows {
 			rows[i].hideAmounts()
 		}
+	}
+	if h.enabled(c, "basics.customerOp") {
+		data["summary"] = periodSummary(rows, c.Query("period"))
 	}
 	response.OK(c, data)
 }
@@ -224,9 +246,11 @@ func maskPhone(phone string, visible bool) string {
 }
 
 type transferEvent struct {
-	FromOwnerID string    `json:"fromOwnerId"`
-	ToOwnerID   string    `json:"toOwnerId"`
-	CreatedAt   time.Time `json:"createdAt"`
+	FromOwnerName string    `json:"fromOwnerName"`
+	ToOwnerName   string    `json:"toOwnerName"`
+	FromOwnerID   string    `json:"fromOwnerId"`
+	ToOwnerID     string    `json:"toOwnerId"`
+	CreatedAt     time.Time `json:"createdAt"`
 }
 
 func (h handler) profile(c *gin.Context) {
@@ -238,11 +262,9 @@ func (h handler) profile(c *gin.Context) {
 	err := h.db(c).Transaction(func(tx *gorm.DB) error {
 		reqID := strings.TrimSpace(c.Param("id"))
 		q := h.scoped(tx, shared.CurrentUser(c)).Clauses(clause.Locking{Strength: "SHARE"})
-		if strings.HasPrefix(reqID, "cus-") {
-			altID := "crm:" + strings.TrimPrefix(reqID, "cus-")
-			q = q.Where("id = ? OR id = ?", reqID, altID)
-		} else {
-			q = q.Where("id = ?", reqID)
+		q = q.Where("id = ?", reqID)
+		if h.Perm != nil {
+			q = privateFields(q, shared.CurrentUser(c))
 		}
 		err := q.Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -254,10 +276,15 @@ func (h handler) profile(c *gin.Context) {
 		if err := tx.Table("crm_customer_contacts").Where("customer_id = ?", row.ID).Order("parent_id NULLS FIRST, id").Find(&contacts).Error; err != nil {
 			return err
 		}
+		rows := []customer{row}
+		if err := h.performance(c, tx, rows); err != nil {
+			return err
+		}
+		row = rows[0]
 		if err := h.related(c, tx, row, data); err != nil {
 			return err
 		}
-		return tx.Table("crm_customer_transfer_logs").Select("from_owner_id,to_owner_id,created_at").Where("customer_id=?", row.ID).Order("created_at DESC, id DESC").Find(&history).Error
+		return tx.Table("crm_customer_transfer_logs").Select("from_owner_id,to_owner_id,created_at,(SELECT name FROM sys_users WHERE id=from_owner_id) AS from_owner_name,(SELECT name FROM sys_users WHERE id=to_owner_id) AS to_owner_name").Where("customer_id=?", row.ID).Order("created_at DESC, id DESC").Find(&history).Error
 	})
 	if err != nil {
 		fail(c, err)

@@ -21,8 +21,10 @@ import (
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/infra"
+	"zhonganoa-server/internal/modules/assetchannel"
 	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/modules/rbac"
+	"zhonganoa-server/internal/modules/serviceticket"
 	"zhonganoa-server/internal/shared"
 )
 
@@ -169,7 +171,7 @@ func TestCustomerPostgres(t *testing.T) {
 	schema := fmt.Sprintf("customer_test_%d", time.Now().UnixNano())
 	exec("CREATE SCHEMA " + schema)
 	exec("SET LOCAL search_path TO " + schema)
-	for _, name := range []string{"001_auth_sessions.sql", "002_edition_rbac.sql", "003_org_dict_audit.sql", "006_crm_customers_360.sql", "006_crm_customers_360.sql", "007_assets_channels_master.sql", "008_sales_leads_projects.sql", "010_commerce_contracts_finance.sql", "020_asset_details.sql", "024_customer_profile.sql", "024_customer_profile.sql"} {
+	for _, name := range []string{"001_auth_sessions.sql", "002_edition_rbac.sql", "003_org_dict_audit.sql", "006_crm_customers_360.sql", "006_crm_customers_360.sql", "007_assets_channels_master.sql", "008_sales_leads_projects.sql", "010_commerce_contracts_finance.sql", "005_synergy_portal_reports.sql", "011_consign_pmp_delivery.sql", "012_consign_tickets_wecom_msp.sql", "029_serviceticket_records.sql", "013_operation_renewal_brands.sql", "014_targets_analytics_kpi.sql", "021_operation_analytics.sql", "041_customer_follows.sql", "041_customer_follows.sql", "020_asset_details.sql", "024_customer_profile.sql", "024_customer_profile.sql"} {
 		sql, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -229,17 +231,127 @@ func TestCustomerPostgres(t *testing.T) {
 		}
 		actor = lead
 		raw = call(t, "GET", "?deptId=dept:sales-1&ownerId=user:wanghy&tier=明星客户&period=year&keyword=思乐", "", 200)
-		if !strings.Contains(raw, `"progressPct":89.33`) || !strings.Contains(raw, `"coveragePct":100`) {
+		if !strings.Contains(raw, `"targetProgress":{"count":1,"achieved":0,"progressPct":0}`) || !strings.Contains(raw, `"coveragePct":100`) {
 			t.Fatal(raw)
 		}
 		raw = call(t, "GET", "/crm:002082/360", "", 200)
-		if !strings.Contains(raw, "13000002082") || !strings.Contains(raw, "2680000") {
+		if !strings.Contains(raw, "13000002082") || !strings.Contains(raw, `"outputY1":0.00`) || strings.Contains(raw, "2680000") {
 			t.Fatal("authorized fields missing")
 		}
 		actor = &shared.AuthUser{ID: "user:lijh", RoleIDs: []string{"role:presales"}, DataScope: shared.ScopeBusinessRelated}
 		call(t, "GET", "/crm:002082/360", "", 200)
 		call(t, "GET", "/crm:002083/360", "", 403)
 		actor = wang
+	})
+	t.Run("ProfileLedgerAndTicketParity", func(t *testing.T) {
+		defer func() { actor = wang }()
+		api := r.Group("/api/v1", func(c *gin.Context) { c.Set(shared.ContextUserKey, actor) })
+		assetchannel.RegisterRoutes(api, deps)
+		serviceticket.RegisterRoutes(api, deps)
+		read := func(path string) string {
+			t.Helper()
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/"+path, nil))
+			if w.Code != 200 {
+				t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+			}
+			return w.Body.String()
+		}
+		type asset struct{ ID, SNCode, ContractCode, CustomerID string }
+		for _, u := range []*shared.AuthUser{wang, lead, {ID: "user:admin", IsAdmin: true, DataScope: shared.ScopeAll}, {ID: "user:lijh", RoleIDs: []string{"role:presales"}, DataScope: shared.ScopeBusinessRelated}} {
+			actor = u
+			var profile struct{ Data struct{ Assets []asset } }
+			var ledger struct {
+				Data []struct {
+					CustomerID string
+					Items      []struct{ ID, SNCode, ContractNo string }
+				}
+			}
+			if json.Unmarshal([]byte(read("customers/crm:002082/360")), &profile) != nil || json.Unmarshal([]byte(read("assets/grouped-by-customer")), &ledger) != nil {
+				t.Fatal("invalid customer payload")
+			}
+			if len(profile.Data.Assets) != 3 {
+				t.Fatalf("expected 3 scoped assets for %s", u.ID)
+			}
+			count := 0
+			for _, group := range ledger.Data {
+				if group.CustomerID != "crm:002082" {
+					continue
+				}
+				for _, item := range group.Items {
+					for _, a := range profile.Data.Assets {
+						if a.ID == item.ID && a.CustomerID == group.CustomerID && a.SNCode == item.SNCode && a.ContractCode == item.ContractNo {
+							count++
+						}
+					}
+				}
+			}
+			if count != 3 {
+				t.Fatalf("ledger mismatch: %s", u.ID)
+			}
+			ticket := read("service-tickets/400?customerId=crm:002082")
+			for _, want := range []string{"400-SL-001", "400热线", "crm:002082"} {
+				if !strings.Contains(ticket, want) {
+					t.Fatalf("ticket mismatch: %s", u.ID)
+				}
+			}
+			if !strings.Contains(read("service-tickets/inspections?customerId=crm:002082"), "inspection:sl-001") {
+				t.Fatal("inspection mismatch")
+			}
+			if !strings.Contains(read("service-tickets/msp?customerId=crm:002082"), `"data":[]`) {
+				t.Fatal("empty MSP mismatch")
+			}
+		}
+		actor = &shared.AuthUser{ID: "user:fangm", RoleIDs: []string{"role:sales"}, DataScope: shared.ScopeSelfOnly}
+		call(t, "GET", "/crm:002082/360", "", 403)
+		if strings.Contains(read("assets/grouped-by-customer"), "SF-AF-26016") || strings.Contains(read("service-tickets/400?customerId=crm:002082"), "400-SL-001") {
+			t.Fatal("cross-owner leak")
+		}
+	})
+	t.Run("DatedBusinessAndVisibility", func(t *testing.T) {
+		exec("SAVEPOINT dated")
+		defer func() { actor = wang; exec("ROLLBACK TO SAVEPOINT dated") }()
+		actor = wang
+		call(t, "PUT", "/crm:002083/follow", `{"followed":true}`, 403)
+		call(t, "PUT", "/crm:002082/follow", `{"followed":true}`, 200)
+		if !strings.Contains(call(t, "GET", "/crm:002082/360", "", 200), `"followed":true`) {
+			t.Fatal("follow lost")
+		}
+		if !strings.Contains(call(t, "GET", "/staff", "", 200), "王海洋") {
+			t.Fatal("missing staff")
+		}
+		actor = lead
+		exec(`UPDATE com_sales_contracts SET customer_id='crm:002082',status='履约中',total_amount=10000,
+ sealed_at=(date_trunc('year',now() AT TIME ZONE 'Asia/Shanghai')+ (case id
+ when 'sc10-1' then interval '-1 second' when 'sc10-2' then interval '0 seconds'
+ when 'sc10-3' then interval '1 month' else interval '3 months' end)) AT TIME ZONE 'Asia/Shanghai'
+ WHERE id in ('sc10-1','sc10-2','sc10-3','sc10-4')`)
+		exec(`INSERT INTO sal_projects(id,project_no,name,customer_id,customer_name,owner_id,owner_name,dept_id,dept_name,expected_amount,risk_type,stage,expected_sign_date,pre_sales_owner_id)
+ SELECT x,x,x,case when x='unlinked' then '' else 'crm:002082' end,'深圳市思乐数据技术有限公司','user:wanghy','销售','dept:sales-1','部门',123,'无风险',case when x='closed' then '4-1' else '1-1' end,date_trunc('year',now() AT TIME ZONE 'Asia/Shanghai')::date,case when x='pre-visible' then 'user:lijh' else '' end
+ FROM unnest(array['unlinked','pre-visible','closed']) x`)
+		exec(`INSERT INTO tgt_quarter_ratios VALUES (extract(year FROM now() AT TIME ZONE 'Asia/Shanghai'),10,20,30,40) ON CONFLICT(year) DO UPDATE SET q1=10,q2=20,q3=30,q4=40`)
+		raw := call(t, "GET", "/crm:002082/360", "", 200)
+		var res struct{ Data struct{ Customer customer } }
+		if err := json.Unmarshal([]byte(raw), &res); err != nil {
+			t.Fatal(err)
+		}
+		row := res.Data.Customer
+		if row.Followed || row.Performance == nil || strings.Contains(raw, "unlinked") {
+			t.Fatal("customer scope or per-user follow mismatch")
+		}
+		p := row.Performance
+		y := p.Month[:4]
+		if p.at(y).Output != 30000 || p.at(y+"-Q1").Output != 20000 || p.at(y+"-02").Output != 10000 || p.at(y+"-04").Output != 10000 || p.at(y+"-01").Pipeline != 123 || p.at(y+"-Q1").Target != 300000 || p.at(y+"-01").Target != 100000 || row.OutputY2 != "10000.00" {
+			t.Fatalf("wrong periods %s", raw)
+		}
+		if !strings.Contains(call(t, "GET", "?ownerId=user:wanghy&keyword=思乐&period=year", "", 200), `"targetProgress":{"count":1,"achieved":0,"progressPct":1}`) {
+			t.Fatal("summary mismatch")
+		}
+		actor = &shared.AuthUser{ID: "user:lijh", RoleIDs: []string{"role:presales"}, DataScope: shared.ScopeBusinessRelated}
+		raw = call(t, "GET", "/crm:002082/360", "", 200)
+		if !strings.Contains(raw, "pre-visible") || strings.Contains(raw, "closed") || strings.Contains(raw, "performance") || strings.Contains(raw, "expectedAmount") {
+			t.Fatal("presales visibility mismatch")
+		}
 	})
 	t.Run("NameAndCreditConflicts", func(t *testing.T) {
 		id := idOf(t, call(t, "POST", "", `{"name":"甲（深圳）公司","creditCode":"AB123","annualTarget":123.45,"ownerId":"user:fangm"}`, 200))
@@ -416,6 +528,14 @@ func TestCustomerPostgres(t *testing.T) {
 		if err := tx.Table("sal_projects").Where("customer_id=? AND owner_id='user:fangm' AND id IN ('mine-prj','signed-prj')", id).Count(&count).Error; err != nil || count != 1 {
 			t.Fatal(count, err)
 		}
+		if !strings.Contains(call(t, "GET", "/transfers", "", 200), `"syncedProjectCount":1`) {
+			t.Fatal("missing transfer receipt")
+		}
+		actor = &shared.AuthUser{ID: "user:outside", RoleIDs: []string{"role:sales"}, DataScope: shared.ScopeSelfOnly}
+		if strings.Contains(call(t, "GET", "/transfers", "", 200), id) {
+			t.Fatal("unrelated transfer receipt exposed")
+		}
+		actor = wang
 	})
 	t.Run("BasicEditionKeepsArchive", func(t *testing.T) {
 		exec(`UPDATE sys_edition_config SET enabled_features='{"basics.customer":true}'`)
