@@ -172,15 +172,27 @@ def test_group4_finance(page, login, base_url, purchase, invoice):
         expect(button(drawer, action)).to_be_enabled()
         expect(amount).to_have_value("0.03")
         flow.clear()
-    drawer.get_by_placeholder(re.compile("^(核销备注|付款摘要|发票号码|税率)")).fill(marker)
+    if invoice and purchase:
+        drawer.get_by_label("进项税率（%）").fill("6")
+    drawer.get_by_placeholder(re.compile("^(核销备注|付款摘要|发票号码|进项专票号码)")).fill(marker)
     with page.expect_response(lambda r: r.url.endswith(api)) as booked:
         button(drawer, action).dblclick()
-    assert data(booked.value)["amount"] == 0.03
+    result = data(booked.value)
+    assert result["amount"] == 0.03
+    if invoice:
+        assert result["record"]["code"] == marker
+        if purchase:
+            assert result["taxRate"] == 6
+    else:
+        assert result["docNo"]
     expect(amount).to_have_value("")
     evidence(page, "m10-" + field + ("-po" if purchase else "-sale"))
     rows = visit(page, base_url, route, endpoint)["items"]
     actual = next(r for r in rows if r["id"] == doc["id"])
     assert round(actual[field] - doc[field], 2) == 0.03
+    button(page.locator("tbody tr").filter(has_text=doc["title"]), "履约").click()
+    drawer.get_by_role("button", name=re.compile("^" + tab)).click()
+    expect(drawer.get_by_text(marker if invoice else result["docNo"], exact=True)).to_be_visible()
 
 
 @pytest.mark.parametrize("delivery", [True, False])

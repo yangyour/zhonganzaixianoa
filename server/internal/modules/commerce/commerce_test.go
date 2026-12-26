@@ -295,6 +295,30 @@ func TestCommercePostgres(t *testing.T) {
 	if got := want(sales, "", 200); !strings.Contains(got, `"total":7`) || !strings.Contains(got, "7天临期") || !strings.Contains(got, "超期") {
 		t.Fatal(got)
 	}
+	var summary struct {
+		Data struct {
+			Items   []struct{ PurchaseAmount *money }
+			Metrics struct{ TotalPurchase money }
+		}
+	}
+	if err := json.Unmarshal([]byte(want(sales, "", 200)), &summary); err != nil {
+		t.Fatal(err)
+	}
+	var linked int
+	var cost money
+	for _, row := range summary.Data.Items {
+		if row.PurchaseAmount != nil {
+			linked++
+			cost += *row.PurchaseAmount
+		}
+	}
+	if linked != 5 || cost != 66427200 || summary.Data.Metrics.TotalPurchase != cost {
+		t.Fatalf("incorrect purchase costs: %d orders, %s", linked, cost)
+	}
+	t.Logf("关联采购 %d/%d，合计 %s 元", linked, len(summary.Data.Items), cost)
+	if got := want(sales+"?keyword=ZA-CG-2026-103", "", 200); !strings.Contains(got, "sc10-3") || !strings.Contains(got, `"total":1`) {
+		t.Fatal("purchase lookup did not return parent contract")
+	}
 	if w := call(sales+"?contractMode=自产", "", true); w.Code != 200 || !strings.Contains(w.Body.String(), `"total":3`) || strings.Contains(w.Body.String(), "purchaseAmount") {
 		t.Fatal(w.Body)
 	}
@@ -340,6 +364,9 @@ func TestCommercePostgres(t *testing.T) {
 	want("/finance/receipt-verifications", `{"contractId":"sc10-2","amount":0.01}`, 400)
 	want("/finance/invoices", `{"contractId":"sc10-2","amount":0.01}`, 400)
 	exec("UPDATE wf_instances SET amount=96000 WHERE id='sale'")
+	if got := want(sales+"/sc10-2/fulfillment", "", 200); strings.Contains(got, `"purchaseAmount"`) {
+		t.Fatal("pending order counted as purchase cost")
+	}
 	want(sales+"/sc10-2/urge", `{"node":"下发采购"}`, 200)
 	realStorage := deps.MinIO != nil
 	if !realStorage {
@@ -404,6 +431,9 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatal("purchase replay")
 	}
 	want("/commerce/purchase-orders", strings.Replace(poRequest, "555.55", "600", 1), 409)
+	if got := want(sales+"/sc10-2/fulfillment", "", 200); strings.Contains(got, `"purchaseAmount"`) {
+		t.Fatal("pending order counted as purchase cost")
+	}
 	want(sales+"/sc10-2/urge", `{"node":"下发采购"}`, 400)
 	want("/commerce/inbound", `{"contractId":"sc10-2","snCodes":["ABC","DEF"]}`, 400)
 	var poID string
@@ -415,6 +445,11 @@ func TestCommercePostgres(t *testing.T) {
 	want("/commerce/inbound", `{"contractId":"sc10-2","snCodes":["ABC","DEF"]}`, 400)
 	decide(poReply.Data.WorkflowID, "approve")
 	want("/commerce/inbound", `{"contractId":"sc10-2","snCodes":["ABC","DEF"]}`, 200)
+	want("/commerce/inbound", `{"contractId":"sc10-3","snCodes":[" ABC "]}`, 400)
+	if got := want(sales+"/sc10-2/fulfillment", "", 200); !strings.Contains(got, `"purchaseAmount":555.55`) {
+		t.Fatal("approved order cost missing")
+	}
+	want("/finance/payment-verifications", `{"contractId":"sc10-2","purchaseOrderId":"po10-3","amount":1}`, 400)
 	assetsMigration, err := os.ReadFile("../../../migrations/007_assets_channels_master.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -499,7 +534,32 @@ func TestCommercePostgres(t *testing.T) {
 		t.Logf("%s: %d 成功，%d 超额拦截", tc.table, ok, bad)
 	}
 	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-2'", "已完成")
+	if got := want(sales+"/sc10-3/fulfillment", "", 200); !strings.Contains(got, `"paymentVerifications":[{`) || !strings.Contains(got, `"operator"`) {
+		t.Fatal("payment trace missing")
+	}
 	check("SELECT received_amount+invoiced_amount FROM com_sales_contracts WHERE id='sc10-2'", "192000.00")
+	want("/finance/cash-flows", `{"contractId":"sc10-4","direction":"付款","accountName":"开户行","counterparty":"供应商","amount":10,"flowNo":" B2 "}`, 200)
+	want("/finance/cash-flows", `{"contractId":"sc10-4","direction":"付款","accountName":"开户行","counterparty":"供应商","amount":10,"flowNo":"B2"}`, 400)
+	for _, tc := range []struct{ route, body, table string }{
+		{"payment-verifications", `{"purchaseOrderId":"po10-4","amount":1.23,"bankFlowNo":"B2","remark":"付款复核","idempotencyKey":"partial-payment"}`, "fin_payment_verifications"},
+		{"invoices", `{"contractId":"po10-4","hub":"purchaseContracts","amount":1.23,"idempotencyKey":"partial-input"}`, "fin_invoices"},
+	} {
+		for range 2 {
+			want("/finance/"+tc.route, tc.body, 200)
+		}
+		want("/finance/"+tc.route, strings.Replace(tc.body, "1.23", "2.34", 1), 409)
+		check("SELECT count(*) FROM "+tc.table+" WHERE purchase_order_id='po10-4'", "1")
+	}
+	check("SELECT verified_amount FROM fin_cash_flows WHERE flow_no='B2'", "1.23")
+	if got := want(sales+"/sc10-4/fulfillment", "", 200); !strings.Contains(got, "付款复核") || !strings.Contains(got, "B2") {
+		t.Fatal("missing payment detail")
+	}
+	f["commerce.purchase"] = false
+	if got := want("/finance/cash-flows", "", 200); strings.Contains(got, "B2") {
+		t.Fatal("payment visible without purchase feature")
+	}
+	want("/finance/cash-flows", `{"direction":"付款"}`, 403)
+	f["commerce.purchase"] = true
 	check("SELECT paid_amount FROM com_purchase_orders WHERE id='po10-3'", "97776.00")
 	f["consign.pmpDelivery"] = true
 	exec("UPDATE com_sales_contracts SET received_amount=total_amount WHERE id='sc10-5'")
@@ -564,6 +624,17 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatal("missing purchase binding")
 	}
 	check("SELECT count(*) FROM com_purchase_orders p JOIN wf_instances w ON w.related_biz_id=p.id WHERE p.contract_id='"+instance.RelatedBizID+"' AND w.template_code='wf_purchase_contract' AND w.amount=p.total_amount", "1")
+	var submittedPO struct{ Data workflow.Instance }
+	if err := json.Unmarshal([]byte(boundPO), &submittedPO); err != nil {
+		t.Fatal(err)
+	}
+	decide(submittedPO.Data.ID, "reject")
+	if got := want(sales+"/"+instance.RelatedBizID+"/fulfillment", "", 200); !strings.Contains(got, `"contractStageNode":"待采购"`) || strings.Contains(got, submittedPO.Data.RelatedBizID) {
+		t.Fatal("rejected purchase blocked fulfillment")
+	}
+	if got := want("/commerce/purchase-orders?status=已驳回", "", 200); !strings.Contains(got, submittedPO.Data.RelatedBizID) || !strings.Contains(got, `"status":"已驳回"`) {
+		t.Fatal("missing rejected purchase history")
+	}
 	// A missing template must roll back both the document and the items.
 	exec("ALTER TABLE wf_templates RENAME TO wf_templates_saved")
 	exec("CREATE TABLE wf_templates AS SELECT * FROM wf_templates_saved WHERE false")
@@ -598,6 +669,9 @@ func TestCommercePostgres(t *testing.T) {
 	want("/commerce/sales-contracts/sc10-2/returns", `{"amount":101}`, 200)
 	want("/finance/invoices", `{"contractId":"po10-3","hub":"purchaseContracts","amount":9.99,"taxRate":6}`, 200)
 	check("SELECT invoiced_amount FROM com_purchase_orders WHERE id='po10-3'", "9.99")
+	want("/finance/invoices", `{"contractId":"po10-3","hub":"purchaseContracts","contractCode":"wrong","amount":1}`, 400)
+	want("/finance/invoices", `{"contractId":"sc10-5","amount":0.11,"invoiceNo":" FP-A "}`, 200)
+	want("/finance/invoices", `{"contractId":"sc10-5","amount":0.11,"invoiceNo":"FP-A"}`, 400)
 	check("SELECT invoiced_amount FROM com_sales_contracts WHERE id='sc10-3'", "0.00")
 	if !strings.Contains(want(sales+"/sc10-3/fulfillment", "", 200), `"purchaseInvoiceRecords":[{`) {
 		t.Fatal("missing purchase invoice")
@@ -679,8 +753,8 @@ func TestDateAndPurchaseJSONSerialization(t *testing.T) {
 		wantInStatus string
 		wantInPct    int
 	}{
-		{"草稿", 0, "", "王海燕", "待到货", 0},
-		{"待审批", 0, "未知", "王海燕", "待到货", 0},
+		{"草稿", 0, "", "未分配", "待到货", 0},
+		{"待审批", 0, "未知", "未分配", "待到货", 0},
 		{"审批中", 0, "林晓慧", "林晓慧", "待到货", 0},
 		{"待入库", 0, "王海洋", "王海洋", "待到货", 0},
 		{"部分入库", 1, "方明", "方明", "部分入库", 60},

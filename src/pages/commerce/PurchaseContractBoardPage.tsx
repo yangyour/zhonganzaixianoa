@@ -1,5 +1,6 @@
+import { VerificationHistory } from '@/components/commerce/VerificationHistory';
 import { ContractApprovalModal } from '@/components/commerce/ContractApprovalModal';
-import { generateIdempotencyKey, registerReturn } from '@/services/api/commerce.api';
+import { purchaseApproved, type SalesContractFulfillmentAggregate, generateIdempotencyKey, registerReturn } from '@/services/api/commerce.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -70,7 +71,7 @@ const WARRANTY_YEAR_OPTIONS = [1, 2, 3, 5] as const;
 function safePurchaseOwner(name?: string): string {
   const trimmed = (name || '').trim();
   if (trimmed && trimmed !== '未知' && trimmed !== '未分配') return trimmed;
-  return '王海燕';
+  return '未分配';
 }
 
 function mergePurchaseExecRecords(
@@ -145,6 +146,8 @@ function getStageIndex(row: HubRow): number {
   switch (status) {
     case '草稿':
       return 0;
+    case '已驳回':
+    case '已撤回':
     case '待审批':
     case '审批中':
       return 1;
@@ -212,7 +215,7 @@ export const PurchaseContractBoardPage: React.FC<{
   const [approval, setApproval] = useState<{ purchase: boolean; sale?: HubRow } | null>(null);
   const [saving, setSaving] = useState(false);
   const [reloadSeq, setReloadSeq] = useState(0);
-  const [remoteDrawerExecs, setRemoteDrawerExecs] = useState<ContractExecRecord[]>([]);
+  const [fulfillment, setFulfillment] = useState<SalesContractFulfillmentAggregate | null>(null);
   const purchases = API_MODE === 'remote' ? remotePurchases ?? [] : storePurchases;
 
   // 使用 ref 持有非原始类型降级数据，避免 useEffect 触发重复请求
@@ -226,7 +229,7 @@ export const PurchaseContractBoardPage: React.FC<{
     const controller = new AbortController();
     void (async () => {
       try {
-        const res = await listPurchaseOrders({}, storePurchasesRef.current, controller.signal);
+        const res = await listPurchaseOrders({ pageSize: 200, allPages: true }, storePurchasesRef.current, controller.signal);
         if (!controller.signal.aborted && res.source === 'remote') {
           setRemotePurchases(res.data.items);
         }
@@ -241,7 +244,8 @@ export const PurchaseContractBoardPage: React.FC<{
     return () => controller.abort();
   }, [currentUserId, reloadSeq]);
 
-  const canUnmaskAmount = hasPermission('field:unmaskAmount');
+  const canUnmaskAmount = hasPermission('field:unmaskAmount') &&
+    (API_MODE !== 'remote' || purchases.every(row => row.amount != null && row.receivedAmount != null && row.invoiceAmount != null));
   const financeEnabled = isFeatureEnabled('commerce.finance');
   const erpEnabled = isFeatureEnabled('integration.erpFinance');
 
@@ -266,6 +270,7 @@ export const PurchaseContractBoardPage: React.FC<{
   // 进项开票表单
   const [invAmount, setInvAmount] = useState('');
   const [invCode, setInvCode] = useState('');
+  const [invTaxRate, setInvTaxRate] = useState('13');
   const [invRemark, setInvRemark] = useState('');
 
   // 入库单表单
@@ -308,6 +313,8 @@ export const PurchaseContractBoardPage: React.FC<{
       '已出库',
       '进行中',
       '已完成',
+      '已驳回',
+      '已撤回',
       '已作废',
     ];
     const present = new Set(purchases.map((p) => p.status).filter(Boolean));
@@ -347,15 +354,16 @@ export const PurchaseContractBoardPage: React.FC<{
   }, [purchases, statusFilter, brandFilter, keyword, sortState]);
 
   const metrics = useMemo(() => {
-    const totalAmt = filtered.reduce((s, r) => s + (r.amount || 0), 0);
-    const paidAmt = filtered.reduce((s, r) => s + (r.receivedAmount ?? 0), 0);
-    const invAmt = filtered.reduce((s, r) => s + (r.invoiceAmount || 0), 0);
+    const booked = API_MODE === 'remote' ? filtered.filter(purchaseApproved) : filtered;
+    const totalAmt = booked.reduce((s, r) => s + (r.amount || 0), 0);
+    const paidAmt = booked.reduce((s, r) => s + (r.receivedAmount ?? 0), 0);
+    const invAmt = booked.reduce((s, r) => s + (r.invoiceAmount || 0), 0);
     const synced = filtered.filter((r) => r.erpSynced).length;
     const inboundDoneCount = filtered.filter((r) => getInboundSummary(r).done).length;
     const payRate = totalAmt > 0 ? Math.round((paidAmt / totalAmt) * 100) : 0;
     const invRate = totalAmt > 0 ? Math.round((invAmt / totalAmt) * 100) : 0;
     const inboundRate = filtered.length > 0 ? Math.round((inboundDoneCount / filtered.length) * 100) : 0;
-    return { totalAmt, paidAmt, invAmt, synced, inboundDoneCount, payRate, invRate, inboundRate };
+    return { bookedCount: booked.length, totalAmt, paidAmt, invAmt, synced, inboundDoneCount, payRate, invRate, inboundRate };
   }, [filtered]);
 
   const activeRow = useMemo(
@@ -367,7 +375,7 @@ export const PurchaseContractBoardPage: React.FC<{
 
   useEffect(() => {
     if (API_MODE !== 'remote' || !activeId || !activeRowContractId) {
-      setRemoteDrawerExecs([]);
+      setFulfillment(null);
       return;
     }
     const controller = new AbortController();
@@ -375,16 +383,11 @@ export const PurchaseContractBoardPage: React.FC<{
       try {
         const res = await getSalesContractFulfillment(activeRowContractId, {}, controller.signal);
         if (!controller.signal.aborted && res.source === 'remote') {
-          setRemoteDrawerExecs([
-            ...res.data.inboundRecords,
-            ...res.data.outboundRecords,
-            ...(res.data.purchaseInvoiceRecords ?? []),
-            ...res.data.returnRecords,
-          ].filter(r => 'purchaseOrderId' in r && r.purchaseOrderId === activeId));
+          setFulfillment(res.data);
         }
       } catch {
         if (!controller.signal.aborted) {
-          setRemoteDrawerExecs([]);
+          setFulfillment(null);
           pushToast('采购明细加载失败', 'error');
         }
       }
@@ -402,19 +405,24 @@ export const PurchaseContractBoardPage: React.FC<{
     [activeRow, salesContracts]
   );
 
-  const approved = API_MODE !== 'remote' || ['待入库', '部分入库', '已入库', '待出库', '已出库', '已完成'].includes(activeRow?.status || '');
+  const approved = API_MODE !== 'remote' || Boolean(activeRow && purchaseApproved(activeRow));
   const activePaid = activeRow ? activeRow.receivedAmount ?? 0 : 0;
   const activeUnpaid = activeRow ? Math.max(0, Number(((activeRow.amount || 0) - activePaid).toFixed(2))) : 0;
   const activeInvoiced = activeRow?.invoiceAmount || 0;
   const activeRemainInv = activeRow ? Math.max(0, Number(((activeRow.amount || 0) - activeInvoiced).toFixed(2))) : 0;
-  const activeRecords = useMemo(
-    () => mergePurchaseExecRecords(activeRow?.contractExecRecords || [], remoteDrawerExecs),
-    [activeRow?.contractExecRecords, remoteDrawerExecs]
-  );
+  const activeRecords = useMemo(() => {
+    const records = fulfillment ? [
+      ...fulfillment.inboundRecords,
+      ...fulfillment.outboundRecords,
+      ...(fulfillment.purchaseInvoiceRecords ?? []),
+      ...fulfillment.returnRecords,
+    ].filter(r => 'purchaseOrderId' in r && r.purchaseOrderId === activeId) : [];
+    return mergePurchaseExecRecords(activeRow?.contractExecRecords || [], records);
+  }, [activeRow?.contractExecRecords, fulfillment, activeId]);
 
   // 付款核销超额实时校验
   const verificationKey = useMemo(() => generateIdempotencyKey('verify'), [activeId, payAmount, payBankNo, payRemark]);
-  const invoiceKey = useMemo(() => generateIdempotencyKey('invoice'), [activeId, invAmount, invCode, invRemark]);
+  const invoiceKey = useMemo(() => generateIdempotencyKey('invoice'), [activeId, invAmount, invCode, invTaxRate, invRemark]);
   const payValidation = useMemo(() => {
     if (!activeRow || payAmount.trim() === '') return null;
     return validatePaymentAmount(Number(payAmount), activeRow.amount || 0, activePaid);
@@ -433,13 +441,14 @@ export const PurchaseContractBoardPage: React.FC<{
   };
 
   const openPurchaseDrawer = (row: HubRow) => {
-    setRemoteDrawerExecs([]);
+    setFulfillment(null);
     setActiveId(row.id);
     setDetailTab(financeTab || 'main');
     setPayAmount('');
     setPayBankNo('');
     setPayRemark('');
     setInvAmount('');
+    setInvTaxRate('13');
     setInvCode('');
     setInvRemark('');
     setSnInput('');
@@ -517,7 +526,8 @@ export const PurchaseContractBoardPage: React.FC<{
         currentInvoicedAmount: activeInvoiced,
         amount: amt,
         invoiceNo: invCode.trim(),
-        invoiceType: '进项专票 13%',
+        invoiceType: '进项专票 ' + invTaxRate + '%',
+        taxRate: Number(invTaxRate),
         remark: invRemark.trim(),
         operator: user?.name,
       });
@@ -645,24 +655,24 @@ export const PurchaseContractBoardPage: React.FC<{
       {/* 顶部 4 栏上游采购核心指标 */}
       <MetricBand cols={4}>
         <MetricTile
-          label="上游采购总额"
+          label="已审批采购总额"
           value={canUnmaskAmount ? `¥${(metrics.totalAmt / 10000).toFixed(1)}` : '¥ **.*'}
-          unit={canUnmaskAmount ? `万 · ${filtered.length} 单` : `万 · 底价已脱敏`}
+          unit={canUnmaskAmount ? `万 · ${metrics.bookedCount} 单` : `万 · 底价已脱敏`}
           icon={canUnmaskAmount ? <ShoppingCart className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
           tone="brand"
           highlight={canUnmaskAmount}
         />
         <MetricTile
           label="付款核销进度"
-          value={canUnmaskAmount ? `¥${(metrics.paidAmt / 10000).toFixed(1)}` : `${metrics.payRate}%`}
+          value={canUnmaskAmount ? `¥${(metrics.paidAmt / 10000).toFixed(1)}` : '—'}
           unit={
             canUnmaskAmount
               ? `万 · 待付 ¥${(Math.max(0, metrics.totalAmt - metrics.paidAmt) / 10000).toFixed(1)}万`
-              : '已核销占比'
+              : '已隐藏'
           }
           icon={<Wallet className="h-3.5 w-3.5" />}
           tone="emerald"
-          progress={metrics.payRate}
+          progress={canUnmaskAmount ? metrics.payRate : undefined}
         />
         <MetricTile
           label="到货入库进度"
@@ -675,7 +685,7 @@ export const PurchaseContractBoardPage: React.FC<{
         {erpEnabled ? (
           <MetricTile
             label="进项收票 / ERP 同步"
-            value={`${metrics.invRate}%`}
+            value={canUnmaskAmount ? `${metrics.invRate}%` : '—'}
             unit={
               canUnmaskAmount
                 ? `已收票 ¥${(metrics.invAmt / 10000).toFixed(1)}万 · ERP ${metrics.synced}/${filtered.length}`
@@ -683,16 +693,16 @@ export const PurchaseContractBoardPage: React.FC<{
             }
             icon={<FileSpreadsheet className="h-3.5 w-3.5" />}
             tone="amber"
-            progress={metrics.invRate}
+            progress={canUnmaskAmount ? metrics.invRate : undefined}
           />
         ) : (
           <MetricTile
             label="进项专票收票进度"
-            value={`${metrics.invRate}%`}
+            value={canUnmaskAmount ? `${metrics.invRate}%` : '—'}
             unit={canUnmaskAmount ? `已收 ¥${(metrics.invAmt / 10000).toFixed(1)}万` : '进项收票率'}
             icon={<FileSpreadsheet className="h-3.5 w-3.5" />}
             tone="amber"
-            progress={metrics.invRate}
+            progress={canUnmaskAmount ? metrics.invRate : undefined}
           />
         )}
       </MetricBand>
@@ -746,6 +756,7 @@ export const PurchaseContractBoardPage: React.FC<{
           ) : (
             <button
               type="button"
+              disabled={!canUnmaskAmount}
               onClick={launchPurchaseWorkflow}
               className="oa-btn-brand h-8 px-3.5 text-xs"
             >
@@ -892,18 +903,18 @@ export const PurchaseContractBoardPage: React.FC<{
                       <td className="whitespace-nowrap px-2.5 py-2.5">
                         <div className="font-semibold tabular-nums text-slate-800">
                           {maskMoneyText(paid, canUnmaskAmount, 'wan')}
-                          <span className="ml-1 text-[10.5px] font-normal text-slate-400">
+                          {canUnmaskAmount && <span className="ml-1 text-[10.5px] font-normal text-slate-400">
                             {payPct}%
-                          </span>
+                          </span>}
                         </div>
-                        <div className="mt-1">
+                        {canUnmaskAmount && <div className="mt-1">
                           <ProgressBar
                             value={payPct}
                             showLabel={false}
                             widthClass="w-16"
                             tone={payPct >= 100 ? 'emerald' : 'brand'}
                           />
-                        </div>
+                        </div>}
                       </td>
 
                       <td
@@ -953,7 +964,7 @@ export const PurchaseContractBoardPage: React.FC<{
               value: maskMoneyText(metrics.totalAmt, canUnmaskAmount, 'wan'),
               tone: 'brand',
             },
-            { label: '付款率', value: `${metrics.payRate}%`, tone: 'emerald' },
+            { label: '付款率', value: canUnmaskAmount ? `${metrics.payRate}%` : '—', tone: 'emerald' },
           ]}
         />
       </DataTableCard>
@@ -989,7 +1000,7 @@ export const PurchaseContractBoardPage: React.FC<{
         footer={
           activeRow ? (() => {
             const stageIdx = getStageIndex(activeRow);
-            const isCancelled = activeRow.status === '已作废' || activeRow.status === '已取消';
+            const isCancelled = ['已作废', '已取消', '已驳回', '已撤回'].includes(activeRow.status);
             return (
               <div className="flex w-full flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-slate-500">
@@ -1078,13 +1089,13 @@ export const PurchaseContractBoardPage: React.FC<{
               <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
                 <div className="flex flex-col gap-4 px-5 py-4 sm:flex-row sm:items-center">
                   <div className="flex shrink-0 items-center gap-3.5 sm:pr-5">
-                    <RingGauge
+                    {canUnmaskAmount && <RingGauge
                       value={payPct}
                       size={64}
                       strokeWidth={6}
                       color={payPct >= 100 ? '#0F8A5F' : '#2356D8'}
                       subLabel="已付款"
-                    />
+                    />}
                     <div>
                       <div className="text-[11px] font-medium text-slate-400">采购含税总额</div>
                       <div className="mt-0.5 text-base font-bold tabular-nums text-slate-900">
@@ -1151,7 +1162,7 @@ export const PurchaseContractBoardPage: React.FC<{
                   steps={PURCHASE_STAGES.map((s) => ({ key: s, label: s }))}
                   currentIndex={getStageIndex(activeRow)}
                   completedAll={activeRow.status === '已完成'}
-                  locked={activeRow.status === '已作废' || activeRow.status === '已取消'}
+                  locked={['已作废', '已取消', '已驳回', '已撤回'].includes(activeRow.status)}
                   className="!rounded-none !border-0 !border-t !border-[#EDF2F7] !bg-[#F8FAFD]/85 !shadow-none"
                 />
               </div>
@@ -1253,9 +1264,6 @@ export const PurchaseContractBoardPage: React.FC<{
                               <Lock className="h-4 w-4" />
                             </span>
                             <div className="font-semibold text-slate-700">供应商付款底价已脱敏</div>
-                            <div className="text-[11.5px] text-slate-400 tabular-nums">
-                              当前累计付款比例 {payPct}%
-                            </div>
                           </div>
                         ) : (
                           <div className="space-y-3.5">
@@ -1358,6 +1366,10 @@ export const PurchaseContractBoardPage: React.FC<{
                                 本采购单货款已 100% 付清。
                               </div>
                             )}
+                            <VerificationHistory
+                              records={fulfillment?.paymentVerifications?.filter(record => record.purchaseOrderId === activeId)}
+                              flows={fulfillment?.cashFlows ?? []}
+                            />
                           </div>
                         ))}
 
@@ -1368,9 +1380,6 @@ export const PurchaseContractBoardPage: React.FC<{
                               <Lock className="h-4 w-4" />
                             </span>
                             <div className="font-semibold text-slate-700">进项发票金额已脱敏</div>
-                            <div className="text-[11.5px] text-slate-400">
-                              已登记进项票 {invoiceRecs.length} 张
-                            </div>
                           </div>
                         ) : (
                           <div className="space-y-3.5">
@@ -1410,15 +1419,18 @@ export const PurchaseContractBoardPage: React.FC<{
                                     className="oa-input h-8 py-1 font-mono sm:col-span-3"
                                   />
                                   <input
-                                    value={invRemark}
-                                    onChange={(e) => setInvRemark(e.target.value)}
-                                    placeholder="税率 / 备注"
+                                    type="number" min={0} max={100} step="0.01"
+                                    aria-label="进项税率（%）"
+                                    value={invTaxRate}
+                                    onChange={e => setInvTaxRate(e.target.value)}
+                                    placeholder="税率（%）"
                                     className="oa-input h-8 py-1 sm:col-span-3"
                                   />
                                   <button
                                     type="button"
                                     disabled={
-                                      !approved || saving || !invAmount.trim() ||
+                                      !approved || saving || !invAmount.trim() || !invTaxRate.trim() ||
+                                      Number(invTaxRate) < 0 || Number(invTaxRate) > 100 ||
                                       Boolean(invValidation && !invValidation.ok)
                                     }
                                     onClick={handleSubmitInputInvoice}
@@ -1426,6 +1438,12 @@ export const PurchaseContractBoardPage: React.FC<{
                                   >
                                     登记进项票
                                   </button>
+                                  <input
+                                    value={invRemark}
+                                    onChange={e => setInvRemark(e.target.value)}
+                                    placeholder="进项票备注"
+                                    className="oa-input h-8 py-1 sm:col-span-12"
+                                  />
                                 </div>
 
                                 {invValidation && !invValidation.ok && (

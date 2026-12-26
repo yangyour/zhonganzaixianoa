@@ -85,6 +85,11 @@ func verifyPrice(tx *gorm.DB, s contract, f features) error {
 var ErrDeliveryApproval = errors.New("请先完成合同审批")
 var ErrDeliveryStock = errors.New("请先完成采购出库")
 
+// 旧采购单在驳回或撤回后仍可能保留待审批状态，按最近一次审批结果识别失效单据。
+const purchaseReview = "(SELECT w.status FROM wf_instances w WHERE w.template_code='wf_purchase_contract' AND w.related_biz_type='purchaseContract' AND w.related_biz_id=p.id ORDER BY w.created_at DESC,w.id DESC LIMIT 1)"
+const activeOrder = "p.status NOT IN ('已驳回','已撤回','已作废') AND COALESCE(" + purchaseReview + ",'') NOT IN ('REJECTED','CANCELLED','WITHDRAWN')"
+const reviewedStatus = "CASE " + purchaseReview + " WHEN 'REJECTED' THEN '已驳回' WHEN 'WITHDRAWN' THEN '已撤回' WHEN 'CANCELLED' THEN '已撤回' ELSE p.status END"
+
 // CompleteDelivery is called inside the scoped PMP transaction. Use the same lock and stage calculation as stock and finance.
 func CompleteDelivery(tx *gorm.DB, deps *shared.Deps, id, customer string) error {
 	var s contract
@@ -104,7 +109,16 @@ func CompleteDelivery(tx *gorm.DB, deps *shared.Deps, id, customer string) error
 			Code    string
 			Pending int64
 		}
-		if err := tx.Table("com_purchase_orders").Select("min(order_no) AS code,count(*) FILTER(WHERE status NOT IN ('已出库','已完成')) AS pending").Where("contract_id=?", id).Scan(&counts).Error; err != nil {
+		orders := tx.Table("com_purchase_orders AS p")
+		// 兼容未接入审批模块的交付库，此时只能依据采购单本身的状态核验。
+		hasWorkflow, err := exists(tx, "wf_instances")
+		if err != nil {
+			return err
+		}
+		if hasWorkflow {
+			orders = orders.Where(activeOrder)
+		}
+		if err := orders.Select("min(order_no) AS code,count(*) FILTER(WHERE status NOT IN ('已出库','已完成')) AS pending").Where("contract_id=?", id).Scan(&counts).Error; err != nil {
 			return err
 		}
 		if counts.Code == "" || counts.Pending > 0 {

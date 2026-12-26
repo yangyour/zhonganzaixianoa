@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -40,13 +41,13 @@ func (m module) contracts(db *gorm.DB, u *shared.AuthUser, f features) *gorm.DB 
 	amount := ""
 	if m.deps.Perm.HasAction(db.Statement.Context, u, "field", "unmaskAmount") {
 		cols += ", p.purchase_amount"
-		amount = ", sum(total_amount) AS purchase_amount"
+		amount = ", sum(total_amount) FILTER (WHERE status IN ('待入库','部分入库','已入库','待出库','已出库','已完成')) AS purchase_amount"
 	}
 	return q.Select(cols).Joins(`LEFT JOIN LATERAL (
  SELECT min(order_no) AS linked_purchase_code,
  count(*) FILTER (WHERE status NOT IN ('已入库','待出库','已出库','已完成')) AS pending_inbound,
  count(*) FILTER (WHERE status NOT IN ('已出库','已完成')) AS pending_outbound` + amount + `
- FROM com_purchase_orders WHERE contract_id=c.id
+ FROM com_purchase_orders p WHERE contract_id=c.id AND ` + activeOrder + `
  ) p ON true`)
 }
 
@@ -142,6 +143,9 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 		if err := tx.Table("com_purchase_orders").Select("contract_id").Where("id=?", in.PurchaseOrderID).Take(&po).Error; err != nil {
 			return nil, err
 		}
+		if in.ContractID != "" && in.ContractID != po.ContractID && !(in.Hub == "purchaseContracts" && in.ContractID == in.PurchaseOrderID) {
+			return nil, badRequest("采购单与销售合同不符")
+		}
 		in.ContractID = po.ContractID
 	}
 	s, err := m.lock(tx, u, in.ContractID, in.ContractNo)
@@ -150,6 +154,9 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 	}
 	if err := checkSaleApproval(tx, s); err != nil {
 		return nil, err
+	}
+	if (!purchaseInvoice || in.Hub != "purchaseContracts") && in.ContractNo != "" && in.ContractNo != s.ContractNo {
+		return nil, badRequest("销售合同编号不符")
 	}
 	// 在合同锁内核对原始请求，部分收付款重试也不能再次入账。
 	var request []byte
@@ -186,6 +193,9 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 	if kind == "付款核销" || purchaseInvoice {
 		if err = tx.Table("com_purchase_orders").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND contract_id=?", in.PurchaseOrderID, s.ID).Take(&po).Error; err != nil {
 			return nil, err
+		}
+		if purchaseInvoice && in.Hub == "purchaseContracts" && in.ContractNo != "" && in.ContractNo != po.OrderNo {
+			return nil, badRequest("采购单编号不符")
 		}
 		if !po.approved() {
 			return nil, badRequest("请先完成采购审批")
@@ -399,9 +409,24 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 	date := time.Now().In(beijing).Format(time.DateOnly)
 	row := map[string]any{"id": id, "contract_id": s.ID, "purchase_order_id": po.ID, "sn_codes_json": string(encoded), "warranty_months": in.WarrantyMonths, "product_name": in.ProductName, "operator_name": u.Name, "remark": in.Remark}
 	assets := []map[string]any{}
-	result := map[string]any{"warrantyYears": float64(in.WarrantyMonths) / 12, "record": map[string]any{"id": id, "code": id, "date": date, "kind": kind, "snCodes": in.SNCodes, "operator": u.Name, "remark": in.Remark}}
+	result := map[string]any{"warrantyYears": float64(in.WarrantyMonths) / 12, "record": map[string]any{"id": id, "code": id, "date": date, "kind": kind, "purchaseOrderId": po.ID, "snCodes": in.SNCodes, "operator": u.Name, "remark": in.Remark}}
 	status = "待出库"
 	if !out {
+		// 不同销售合同的行锁互不相斥。按固定顺序锁定 SN，随后重新读取入库记录。
+		codes := append([]string(nil), in.SNCodes...)
+		sort.Strings(codes)
+		for _, sn := range codes {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "zhonganoa:stock:"+sn).Error; err != nil {
+				return nil, err
+			}
+		}
+		var duplicate bool
+		if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM com_inbound_orders WHERE jsonb_exists_any(sn_codes_json, ARRAY(SELECT jsonb_array_elements_text(?::jsonb))))", string(encoded)).Scan(&duplicate).Error; err != nil {
+			return nil, err
+		}
+		if duplicate {
+			return nil, badRequest("设备 SN 码已登记入库")
+		}
 		if in.Warehouse == "" {
 			in.Warehouse = "中心仓"
 		}

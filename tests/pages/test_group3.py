@@ -440,6 +440,11 @@ def test_m09_quote(page, login, base_url):
     button(page, "发起审批").click()
     picker = page.locator("select").filter(has=page.locator(f'option[value="{project_id}"]'))
     picker.select_option(value=project_id)
+    cost = page.get_by_label("含税采购单价").first
+    expect(cost).to_have_value("")
+    button(page, "提交价格审批").click()
+    expect(page.get_by_text("请填写各项采购单价")).to_be_visible()
+    cost.fill("82000.25")
     reason = "隔离询价" + uuid4().hex[:8]
     title = "报价" + reason
     terms = {"title": title, "businessType": "过单", "serviceType": "原厂服务",
@@ -462,6 +467,9 @@ def test_m09_quote(page, login, base_url):
         assert saved.value.request.post_data_json[key] == value
         assert quote[key] == value
     assert float(quote["salesTotal"]) == 123000
+    assert float(quote["purchaseCost"]) == 82037.70
+    assert float(quote["netMargin"]) == 40962.30
+    assert not quote.get("payments")
     assert round(float(quote["purchaseCost"]) - float(quote["items"][0]["purchaseUnitPrice"]), 2) == 37.45
     # Unload the writing document first. Its automatic refetch may otherwise win the response race.
     target_url = page.url
@@ -480,6 +488,8 @@ def test_m09_quote(page, login, base_url):
     expect(page.get_by_text(reason, exact=True)).to_be_visible()
     expect(page.get_by_text("¥37.45", exact=True).first).to_be_visible()
     expect(page.get_by_text("赠品 1 项 · 成本 ¥37.45")).to_be_visible()
+    expect(page.get_by_text("暂无采购付款明细")).to_be_visible()
+    expect(page.get_by_text("货到 15 天电汇")).to_have_count(0)
     capture(page, "M09-price")
 
 
