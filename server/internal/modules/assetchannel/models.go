@@ -125,6 +125,7 @@ type product struct {
 	Name           string      `json:"name"`
 	VendorBrand    string      `json:"vendorBrand"`
 	Model          string      `json:"model"`
+	InvoiceName    string      `json:"invoiceName"`
 	Category       string      `json:"category"`
 	Spec           string      `json:"spec"`
 	Unit           string      `json:"unit"`
@@ -135,3 +136,12 @@ type product struct {
 }
 
 func (product) TableName() string { return "bas_products" }
+
+// The product form uses brand. Keep vendorBrand for existing clients.
+func (p product) MarshalJSON() ([]byte, error) {
+	type fields product
+	return json.Marshal(struct {
+		fields
+		Brand string `json:"brand"`
+	}{fields(p), p.VendorBrand})
+}

@@ -46,10 +46,17 @@ func fail(c *gin.Context, err error) {
 }
 
 func (s service) grouped(c *gin.Context) {
+	groups, err := s.assetGroups(c)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, groups)
+}
+func (s service) assetGroups(c *gin.Context) ([]customerGroup, error) {
 	status := c.Query("warrantyStatus")
 	if status != "" && status != "active" && status != "expiring90" && status != "expired" {
-		response.BadRequest(c, "维保状态有误")
-		return
+		return nil, inputError("维保状态有误")
 	}
 	q := s.assets(s.db(c), shared.CurrentUser(c))
 	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
@@ -60,10 +67,9 @@ func (s service) grouped(c *gin.Context) {
 	}
 	var assets []Asset
 	if err := q.Order("customer_name, customer_id, service_end, id").Find(&assets).Error; err != nil {
-		fail(c, err)
-		return
+		return nil, err
 	}
-	response.OK(c, groupAssets(assets, businessDay(time.Now()), c.DefaultQuery("vendorBrand", c.Query("brand")), status))
+	return groupAssets(assets, businessDay(time.Now()), c.DefaultQuery("vendorBrand", c.Query("brand")), status), nil
 }
 
 func (s service) lookup(c *gin.Context) {
@@ -91,6 +97,7 @@ func (s service) lookup(c *gin.Context) {
 
 // The form sends POST for both new rows (temporary ast-<millis>-<random>)
 // and edits (the persisted asset ID). Never treat an inaccessible ID as new.
+var temporaryMasterID = regexp.MustCompile("^(sup|prd)-[0-9]{13}$")
 var temporaryAssetID = regexp.MustCompile("^ast-[0-9]{13}-[0-9]{1,3}$")
 
 // PUT 从已锁定的可见记录合并字段，禁止通过普通编辑变更归属或覆盖脱敏手机号。
@@ -111,6 +118,26 @@ func (s service) save(c *gin.Context, kind string, row interface{ prepare() erro
 	update := c.Request.Method == http.MethodPut
 	if kind == "asset" && !update && id != "" && !temporaryAssetID.MatchString(id) {
 		update = true
+	}
+	if kind == "supplier" || kind == "product" {
+		if id != "" && !temporaryMasterID.MatchString(id) {
+			update = true
+		}
+		// 表单回传的创建日期只有年月日。归属与创建时间以数据库为准。
+		var input map[string]json.RawMessage
+		if json.Unmarshal(raw, &input) != nil || input == nil {
+			response.BadRequest(c, "请检查档案内容")
+			return false
+		}
+		delete(input, "createdAt")
+		if kind == "product" && input["brand"] != nil && input["vendorBrand"] == nil {
+			input["vendorBrand"] = input["brand"]
+		}
+		raw, err = json.Marshal(input)
+		if err != nil {
+			fail(c, err)
+			return false
+		}
 	}
 	if update && (id == "" || key.ID != "" && key.ID != id) {
 		response.BadRequest(c, "请核对记录编号")
@@ -304,6 +331,43 @@ func (s service) transfer(c *gin.Context) {
 	response.OK(c, gin.H{"updatedIds": t.ChannelIDs, "toOwnerId": t.ToOwnerID})
 }
 
+func safeCSV(fields []string) {
+	for i, v := range fields {
+		if trimmed := strings.TrimSpace(v); trimmed != "" && strings.ContainsAny(trimmed[:1], "=+-@") {
+			fields[i] = "'" + v
+		}
+	}
+
+}
+func (s service) exportAssets(c *gin.Context) {
+	groups, err := s.assetGroups(c)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	var buf bytes.Buffer
+	buf.WriteString("\uFEFF")
+	w := csv.NewWriter(&buf)
+	w.Write([]string{"客户", "合同编号", "合同名称", "品牌", "产品", "型号", "SN 码", "网关 ID", "数量", "维保开始", "维保截止", "剩余天数"})
+	count := 0
+	for _, g := range groups {
+		for _, a := range g.Items {
+			fields := []string{a.CustomerName, a.ContractNo, a.ContractName, a.VendorBrand, a.ProductName, a.ProductModel, a.SNCode, a.GatewayID, strconv.Itoa(a.Quantity), string(a.ServiceStart), string(a.ServiceEnd), strconv.Itoa(a.RemainingDays)}
+			safeCSV(fields[:8])
+			w.Write(fields)
+			count++
+		}
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		fail(c, err)
+		return
+	}
+	s.audit(c, "asset.export", "", gin.H{"count": count})
+	c.Header("Content-Disposition", `attachment; filename="assets.csv"`)
+	c.Data(http.StatusOK, "text/csv; charset=utf-8", buf.Bytes())
+}
+
 func (s service) export(c *gin.Context) {
 	rows, err := s.channels(c)
 	if err != nil {
@@ -316,11 +380,7 @@ func (s service) export(c *gin.Context) {
 	w.Write([]string{"编码", "渠道名称", "级别", "大区", "联系人", "联系电话", "授信额度（元）", "年产出（元）", "品牌", "状态"})
 	for _, p := range rows {
 		fields := []string{p.Code, p.Name, p.Level, p.Region, p.ContactName, p.ContactPhone, p.CreditLimit.String(), p.AnnualOutput.String(), strings.Join(p.Brands, "、"), p.Status}
-		for i, v := range fields {
-			if trimmed := strings.TrimSpace(v); trimmed != "" && strings.ContainsAny(trimmed[:1], "=+-@") {
-				fields[i] = "'" + v
-			}
-		}
+		safeCSV(fields)
 		w.Write(fields)
 	}
 	w.Flush()
@@ -333,15 +393,32 @@ func (s service) export(c *gin.Context) {
 	c.Data(http.StatusOK, "text/csv; charset=utf-8", buf.Bytes())
 }
 
+func (s service) deleteMaster(row any, kind string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		result := s.query(c).Where("id=?", id).Delete(row)
+		if result.Error != nil {
+			fail(c, result.Error)
+			return
+		}
+		if result.RowsAffected != 1 {
+			fail(c, gorm.ErrRecordNotFound)
+			return
+		}
+		s.audit(c, kind+".delete", id, nil)
+		response.OK(c, gin.H{"id": id})
+	}
+}
+
 func (s service) suppliers(c *gin.Context) {
 	q := s.query(c)
 	if v := c.Query("keyword"); v != "" {
 		q = q.Where("strpos(lower(concat_ws(' ',code,name,brand_lines)),lower(?)) > 0", v)
 	}
-	if v := c.Query("tier"); v != "" {
+	if v := c.Query("tier"); v != "" && v != "全部" {
 		q = q.Where("tier = ?", v)
 	}
-	if v := c.Query("status"); v != "" {
+	if v := c.Query("status"); v != "" && v != "全部" {
 		q = q.Where("status = ?", v)
 	}
 	var rows []supplier
@@ -368,10 +445,10 @@ func (s service) products(c *gin.Context) {
 	if v := c.Query("keyword"); v != "" {
 		q = q.Where("strpos(lower(concat_ws(' ',code,name,vendor_brand,model,category)),lower(?)) > 0", v)
 	}
-	if v := normalizeBrand(c.DefaultQuery("vendorBrand", c.Query("brand"))); v != "" {
+	if v := normalizeBrand(c.DefaultQuery("vendorBrand", c.Query("brand"))); v != "" && v != "全部" {
 		q = q.Where("vendor_brand = ?", v)
 	}
-	if v := c.Query("status"); v != "" {
+	if v := c.Query("status"); v != "" && v != "全部" {
 		q = q.Where("status = ?", v)
 	}
 	var rows []product
@@ -383,7 +460,7 @@ func (s service) products(c *gin.Context) {
 }
 
 func (s service) saveProduct(c *gin.Context) {
-	v := product{Status: "在售", Unit: "台", WarrantyMonths: 12, ListPrice: "0"}
+	v := product{Category: "未分类", Status: "在售", Unit: "台", WarrantyMonths: 12, ListPrice: "0"}
 	if s.save(c, "product", &v, &v.Record) {
 		response.OK(c, v)
 	}

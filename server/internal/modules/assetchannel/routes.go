@@ -33,6 +33,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	}
 	assets := group("/assets", "basics.asset")
 	assets.GET("/grouped-by-customer", s.grouped)
+	assets.GET("/export", require("data", "export"), s.exportAssets)
 	assets.GET("/sn-lookup", s.lookup)
 	assets.POST("", s.saveAsset)
 	assets.PUT("/:id", s.saveAsset)
@@ -50,11 +51,15 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 
 	suppliers := group("/master/suppliers", "commerce.purchase")
 	suppliers.GET("", s.suppliers)
+	suppliers.DELETE("/:id", require("commerce.supplier", "delete"), s.deleteMaster(&supplier{}, "supplier"))
+	suppliers.Use(require("commerce.supplier", "edit"))
 	suppliers.POST("", s.saveSupplier)
 	suppliers.PUT("/:id", s.saveSupplier)
 	suppliers.PUT("", s.saveSupplier)
 	products := group("/master/products", "basics.customer")
 	products.GET("", s.products)
+	products.DELETE("/:id", require("commerce.product", "delete"), s.deleteMaster(&product{}, "product"))
+	products.Use(require("commerce.product", "edit"))
 	products.POST("", s.saveProduct)
 	products.PUT("/:id", s.saveProduct)
 	products.PUT("", s.saveProduct)

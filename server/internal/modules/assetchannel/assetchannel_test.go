@@ -158,6 +158,7 @@ func (enabledFeatures) IsEnabled(context.Context, string) bool { return true }
 func TestExportDeniedBeforeQuery(t *testing.T) {
 	r := router(&shared.Deps{Perm: denied{}, Features: enabledFeatures{}}, &shared.AuthUser{ID: "sales", Permissions: []string{"data:export"}})
 	request(t, r, "GET", "/channels/export", "", 403)
+	request(t, r, "GET", "/assets/export", "", 403)
 }
 
 type auditLog []string
@@ -195,7 +196,7 @@ func TestPostgres(t *testing.T) {
 	schema := fmt.Sprintf("be7_test_%d", time.Now().UnixNano())
 	exec("CREATE SCHEMA " + schema)
 	exec("SET LOCAL search_path TO " + schema)
-	for _, name := range []string{"001_auth_sessions", "002_edition_rbac", "003_org_dict_audit", "006_crm_customers_360", "007_assets_channels_master", "007_assets_channels_master", "020_asset_details", "020_asset_details"} {
+	for _, name := range []string{"001_auth_sessions", "002_edition_rbac", "003_org_dict_audit", "006_crm_customers_360", "007_assets_channels_master", "007_assets_channels_master", "020_asset_details", "020_asset_details", "035_product_invoice_name", "035_product_invoice_name"} {
 		raw, err := os.ReadFile("../../../migrations/" + name + ".sql")
 		if err != nil {
 			t.Fatal(err)
@@ -246,6 +247,15 @@ func TestPostgres(t *testing.T) {
 		request(t, r, "POST", "/assets", `{"id":"ast-004","serviceEnd":"2030-01-01"}`, 404)
 		request(t, r, "PUT", "/assets/"+result.Data.ID, `{"customerId":"crm:002085"}`, 400)
 	})
+	t.Run("ScopedAssetCSV", func(t *testing.T) {
+		body := get("/assets/export?brand=H3C&keyword=FORM-1")
+		check(body, "FORM-1", "维保合同", "华三")
+		if strings.Contains(body, "SF-AF-26016") || strings.Contains(get("/assets/export"), "GW-HQ-01") {
+			t.Fatal("asset scope or filter ignored")
+		}
+		request(t, r, "GET", "/assets/export?warrantyStatus=unknown", "", 400)
+		request(t, r, "DELETE", "/master/products/prd-001", "", 403)
+	})
 	start := time.Now()
 	check(get("/assets/sn-lookup?q=GW-SL-01"), "SF-AF-26016", `"remainingDays":90`, `"inWarranty":true`)
 	t.Logf("网关 ID 反查含权限检查 %s", time.Since(start))
@@ -261,6 +271,7 @@ func TestPostgres(t *testing.T) {
 	request(t, r, "GET", "/assets/sn-lookup?q=GW-SL-01", "", 404)
 	request(t, r, "POST", "/assets", `{"customerId":"crm:002082","snCode":"denied"}`, 404)
 	u.ID = "user:fangm"
+	request(t, r, "GET", "/assets/export", "", 403)
 	check(get("/assets/sn-lookup?q=GW-SL-01"), "SF-AF-26016")
 	request(t, r, "GET", "/channels/export", "", 403)
 	u.ID = "user:lijh"
@@ -283,6 +294,29 @@ func TestPostgres(t *testing.T) {
 	}
 
 	u.IsAdmin = true
+	t.Run("MasterFormRoundTrip", func(t *testing.T) {
+		for _, tc := range []struct{ path, create, expected string }{
+			{"/master/products", `{"id":"prd-1798112345678","brand":"H3C","name":"测试设备","code":"M06-P","model":"S2","spec":"测试规格","invoiceName":"设备费","listPrice":123,"createdAt":"2026-12-26"}`, `"invoiceName":"设备费"`},
+			{"/master/suppliers", `{"id":"sup-1798112345678","code":"M06-S","name":"测试公司","brandLines":["H3C"],"createdAt":"2026-12-26"}`, `"brandLines":["华三"]`},
+		} {
+			var result struct{ Data Record }
+			raw := request(t, r, "POST", tc.path, tc.create, 200)
+			if json.Unmarshal([]byte(raw), &result) != nil || result.Data.ID == "" {
+				t.Fatal(raw)
+			}
+			id := result.Data.ID
+			if tc.path == "/master/products" {
+				check(raw, `"brand":"华三"`, `"vendorBrand":"华三"`)
+			}
+			edit := fmt.Sprintf(`{"id":%q,"name":"修改后","createdAt":"2026-12-26"}`, id)
+			other := router(deps, &shared.AuthUser{ID: "user:fangm", RoleIDs: []string{"role:sales"}})
+			request(t, other, "POST", tc.path, edit, 403)
+			check(request(t, r, "POST", tc.path, edit, 200), id, tc.expected)
+			check(get(tc.path+"?status=全部&keyword=修改后"), id, tc.expected)
+			request(t, r, "DELETE", tc.path+"/"+id, "", 200)
+			request(t, r, "DELETE", tc.path+"/"+id, "", 404)
+		}
+	})
 	for _, tc := range []struct{ path, create, update, want string }{
 		{"/assets", `{"customerId":"crm:002082","customerName":"甲","productModel":"AF","vendorBrand":"IPG","snCode":"S1","serviceStart":"2026-01-01","serviceEnd":"2027-10-01"}`, `{"quantity":3}`, `"quantity":3`},
 		{"/channels", `{"code":"NEW","name":"新渠道","region":"华南大区","level":"认证伙伴","brands":["H3C"]}`, `{"creditLimit":123.45}`, `"creditLimit":123.45`},
