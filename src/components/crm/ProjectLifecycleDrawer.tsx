@@ -1608,19 +1608,23 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
 
                 {/* 贯通式 7 步横向阶梯进度轨（对齐图 4，无多层套盒，完整可读不截断） */}
                 <div className="no-scrollbar overflow-x-auto pb-1">
-                  <div className="grid min-w-[940px] grid-cols-7 divide-x divide-[#F1F5F9]">
+                  <div className="grid min-w-[920px] grid-cols-[minmax(122px,1fr)_minmax(122px,1fr)_minmax(122px,1fr)_minmax(144px,1.16fr)_minmax(132px,1.06fr)_minmax(122px,1fr)_minmax(112px,0.92fr)] divide-x divide-[#F1F5F9]">
                     {methodologyConfig.stages.map((st, idx) => {
                       const isPassed = !isClosed && idx < currentStageIdx;
                       const isCurrent = !isClosed && idx === currentStageIdx;
                       const isViewing = activeStageKey === st.stageKey;
                       const stageDays = isCurrent ? stageStay : isPassed ? Math.max(2, (idx + 1) * 3) : 0;
+                      const railTitle =
+                        st.title === '引导采购方式及标准' ? '引导采购标准' : st.title;
+                      const fullStageLabel = st.locked ? st.title : `${st.code} ${st.title}`;
+                      const compactStageLabel = st.locked ? railTitle : `${st.code} ${railTitle}`;
 
                       return (
                         <button
                           key={st.stageKey}
                           type="button"
                           onClick={() => setInspectStage(st.stageKey)}
-                          className={`group relative flex flex-col px-2.5 py-2.5 text-left transition-colors ${
+                          className={`group relative flex flex-col px-2 py-2.5 text-left transition-colors ${
                             isViewing
                               ? 'bg-[#EEF3FF]/65'
                               : 'bg-white hover:bg-[#FAFBFD]'
@@ -1680,14 +1684,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             </div>
                           </div>
 
-                          {/* 阶段标题与赢率（自动两行完整展示，不再难看截断） */}
-                          <div className="mt-2 flex items-start justify-between gap-1">
+                          {/* 阶段标题与赢率（严格单行基线对齐，完整悬停提示） */}
+                          <div className="mt-2 flex items-baseline justify-between gap-1">
                             <span
-                              className={`text-[11.5px] font-bold leading-snug ${
+                              title={fullStageLabel}
+                              className={`truncate whitespace-nowrap text-[11px] font-bold leading-snug tracking-[-0.01em] ${
                                 isViewing || isCurrent ? 'text-[#1D46B8]' : 'text-slate-800'
                               }`}
                             >
-                              {st.locked ? st.title : `${st.code} ${st.title}`}
+                              {compactStageLabel}
                             </span>
                             <span className="shrink-0 font-mono text-[10px] font-semibold text-slate-400">
                               {st.winRate}%

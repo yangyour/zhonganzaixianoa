@@ -140,8 +140,11 @@ func TestAuthIntegration(t *testing.T) {
 	if !strings.Contains(list, sid) || !strings.Contains(list, `"isCurrent":true`) || !strings.Contains(list, `"name":"王海洋"`) {
 		t.Fatal("missing session fields")
 	}
-	if !strings.Contains(request("GET", "login-logs", admin, "", 200), `"status":"failed"`) {
-		t.Fatal("missing failed login")
+	loginLogsBody := request("GET", "login-logs", admin, "", 200)
+	if !strings.Contains(loginLogsBody, `"status":"failed"`) ||
+		!strings.Contains(loginLogsBody, `"name":"向望俊"`) ||
+		!strings.Contains(loginLogsBody, `"userName":"王海洋"`) {
+		t.Fatal("missing failed login or resolved display name")
 	}
 	request("PUT", "password", user, `{"oldPassword":"wrong","newPassword":"changed"}`, 400)
 	request("PUT", "password", user, `{"oldPassword":"123","newPassword":"changed"}`, 200)

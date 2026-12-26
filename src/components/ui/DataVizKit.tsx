@@ -484,7 +484,7 @@ export const PipelineFunnel: React.FC<PipelineFunnelProps> = ({
             }`}
           >
             {/* 阶段序号与名称 */}
-            <div className="flex w-[86px] shrink-0 items-center gap-1.5">
+            <div className="flex w-[84px] shrink-0 items-center gap-1.5">
               <span
                 className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold text-white shadow-sm"
                 style={{
@@ -506,42 +506,34 @@ export const PipelineFunnel: React.FC<PipelineFunnelProps> = ({
               </span>
             </div>
 
-            {/* 渐进转化条（0 值仅保留空轨道，非零按真实金额比例严格绘制） */}
-            <div className="relative h-7 min-w-0 flex-1 overflow-hidden rounded-lg bg-[#F1F5F9]">
-              {isEmpty ? (
-                <div className="flex h-full items-center justify-between px-2.5 text-[11px] tabular-nums text-slate-400">
-                  <span>0 个</span>
-                  <span className="text-[10.5px]">¥0万</span>
-                </div>
-              ) : (
-                <>
-                  <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${barPct}%` }}
-                    transition={{ duration: 0.52, delay: idx * 0.045, ease: [0.22, 1, 0.36, 1] }}
-                    className="flex h-full items-center justify-between rounded-lg px-2.5 text-[11px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
-                    style={{ background: `linear-gradient(90deg, ${from} 0%, ${to} 100%)` }}
-                  >
-                    {barPct >= 22 && (
-                      <span className="whitespace-nowrap tabular-nums">{safeCount} 个</span>
-                    )}
-                    {barPct >= 44 && (
-                      <span className="whitespace-nowrap text-[10.5px] font-medium tabular-nums text-white/90">
-                        ¥{amtText}万
-                      </span>
-                    )}
-                  </motion.div>
-                  {barPct < 44 && (
-                    <span
-                      className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-[11px] font-semibold tabular-nums text-slate-700"
-                      style={{ left: `calc(${barPct}% + 8px)` }}
-                    >
-                      {barPct < 22 ? `${safeCount} 个 · ¥${amtText}万` : `¥${amtText}万`}
-                    </span>
-                  )}
-                </>
+            {/* 渐进转化条（纯视觉比例条，配合右侧对齐指标列实现全阶统一排布） */}
+            <div className="relative h-5 min-w-0 flex-1 overflow-hidden rounded-md bg-[#F1F5F9]">
+              {!isEmpty && (
+                <motion.div
+                  initial={{ width: 0 }}
+                  animate={{ width: `${barPct}%` }}
+                  transition={{ duration: 0.52, delay: idx * 0.045, ease: [0.22, 1, 0.36, 1] }}
+                  className="h-full rounded-md shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
+                  style={{ background: `linear-gradient(90deg, ${from} 0%, ${to} 100%)` }}
+                />
               )}
             </div>
+
+            {/* 统一右对齐等宽指标列（数量 + 金额） */}
+            <span
+              className={`w-[36px] shrink-0 whitespace-nowrap text-right text-[11px] font-semibold tabular-nums ${
+                isEmpty ? 'text-slate-400' : 'text-slate-700'
+              }`}
+            >
+              {safeCount} 个
+            </span>
+            <span
+              className={`w-[62px] shrink-0 whitespace-nowrap text-right text-[11.5px] font-bold tabular-nums ${
+                isEmpty ? 'text-slate-400 font-medium' : 'text-slate-900'
+              }`}
+            >
+              ¥{amtText}万
+            </span>
 
             {/* 右侧赢率权重徽标 */}
             <span
@@ -775,7 +767,7 @@ export const ScoreRadar: React.FC<{
       <div className="flex items-center justify-center gap-4 text-[11px] text-slate-500">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-full bg-[#2356D8]" />
-          众安技服团队
+          技服团队实绩
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-0.5 w-3 border-t-2 border-dashed border-slate-400" />

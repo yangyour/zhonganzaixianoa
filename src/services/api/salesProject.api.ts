@@ -588,9 +588,17 @@ export function normalizeLeadDto(
       (owner !== '-' && ctx?.currentUser && owner === ctx.currentUser)
   );
 
+  const isInternalProjectId = (val: string) =>
+    /^sal-p-/i.test(val) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+  const rawLinkedCode = String(obj.linkedProjectCode ?? obj.convertedProjectCode ?? '').trim();
+  const rawConvertedId = String(obj.convertedProjectId ?? '').trim();
   const linkedProjectCode =
-    String(obj.linkedProjectCode ?? obj.convertedProjectCode ?? obj.convertedProjectId ?? '').trim() ||
-    undefined;
+    rawLinkedCode && !isInternalProjectId(rawLinkedCode)
+      ? rawLinkedCode
+      : rawConvertedId && !isInternalProjectId(rawConvertedId)
+      ? rawConvertedId
+      : undefined;
 
   return {
     id: String(obj.id ?? `ld-${Date.now()}`),

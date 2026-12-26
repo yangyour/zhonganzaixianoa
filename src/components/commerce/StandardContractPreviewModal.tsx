@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   CheckCircle2,
@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   Stamp,
   Undo2,
+  Wrench,
 } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { VendorLogo } from '@/components/common/VendorLogo';
@@ -162,6 +163,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
   const [sealSnapshot, setSealSnapshot] = useState<ContractSealSnapshot | null>(null);
   const [signing, setSigning] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const sealSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open || !contract) return;
@@ -196,6 +198,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
       ? linkedProject.items.map((it, idx) => ({
           no: idx + 1,
           brand: it.brand,
+          isService: false,
           name: `${it.productName}（${it.model}）`,
           spec: it.spec,
           qty: it.qty,
@@ -208,6 +211,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           {
             no: 1,
             brand: contract.brand || '深信服',
+            isService: false,
             name: `${contract.title.replace(/合同$/, '')} 主设备及软件授权`,
             spec: '原厂标准硬件及 3 年核心安全特征库升级服务',
             qty: 2,
@@ -218,7 +222,8 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           },
           {
             no: 2,
-            brand: '众安在线',
+            brand: '技术服务',
+            isService: true,
             name: '现场安装部署、系统联调及 7×24 原厂级维保支持',
             spec: '含项目交付验收文档及首年安全巡检服务',
             qty: 1,
@@ -273,6 +278,9 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         includePerforation ? '已加盖电子合同专用章及骑缝章' : '已加盖电子合同专用章',
         'success'
       );
+      window.requestAnimationFrame(() => {
+        sealSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '电子用印失败，请重试', 'error');
     } finally {
@@ -530,7 +538,13 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
                   </td>
                   <td className="border border-[#CBD5E1] px-2.5 py-2">
                     <div className="flex items-center gap-1.5 font-semibold text-slate-900">
-                      <VendorLogo brand={it.brand} size="xs" />
+                      {it.isService || it.brand === '众安在线' || it.brand === '技术服务' ? (
+                        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]">
+                          <Wrench className="h-2.5 w-2.5" />
+                        </span>
+                      ) : (
+                        <VendorLogo brand={it.brand} size="xs" />
+                      )}
                       <span>{it.name}</span>
                     </div>
                     <div className="mt-0.5 text-[10.5px] text-slate-500">{it.spec}</div>
@@ -586,7 +600,10 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         </div>
 
         {/* 落款与电子签章区 */}
-        <div className="relative mt-7 grid grid-cols-1 gap-6 border-t border-[#CBD5E1] pt-6 sm:grid-cols-2">
+        <div
+          ref={sealSectionRef}
+          className="relative mt-7 grid grid-cols-1 gap-6 border-t border-[#CBD5E1] pt-6 sm:grid-cols-2"
+        >
           <div className="space-y-2.5">
             <div className="text-[12.5px] font-bold text-slate-900">
               甲方（盖章）：{contract.customer}

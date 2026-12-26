@@ -85,13 +85,13 @@ export const Modal: React.FC<ModalProps> = ({
             transition={{ type: 'spring', stiffness: 460, damping: 36 }}
             className={`relative z-10 flex max-h-[88vh] w-full flex-col overflow-hidden rounded-2xl border border-[#DCE3EE] bg-white shadow-[0_24px_64px_rgba(15,23,42,0.18)] ${maxWidthClass}`}
           >
-            {/* 精工语义顶栏（与 Drawer 一致的 3.5px 左侧语义指示条 + 图标芯片） */}
+            {/* 精工语义顶栏（标题行左侧 3px 语义指示条 + 图标芯片，避免外圆角裁切） */}
             <div className="relative flex shrink-0 items-center justify-between gap-3 border-b border-[#E2E8F0] bg-white px-6 py-4">
-              <span
-                aria-hidden="true"
-                className={`absolute bottom-4 left-0 top-4 w-[3.5px] rounded-r-full ${MODAL_ACCENT_BAR[tone]}`}
-              />
-              <div className="flex min-w-0 items-center gap-3 pl-0.5">
+              <div className="flex min-w-0 items-center gap-3">
+                <span
+                  aria-hidden="true"
+                  className={`h-5 w-[3px] shrink-0 rounded-full ${MODAL_ACCENT_BAR[tone]}`}
+                />
                 {icon && (
                   <span
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${MODAL_ICON_CHIP[tone]}`}

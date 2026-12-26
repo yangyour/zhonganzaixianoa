@@ -77,6 +77,28 @@ const VIEW_TITLE: Record<WorkflowViewMode, string> = {
   'query-task': '任务查询',
 };
 
+const KPI_COUNT_LABEL: Record<WorkflowViewMode, string> = {
+  todo: '当前我的待办',
+  unread: '当前我的待阅',
+  finished: '当前我的已办',
+  read: '当前我的已阅',
+  mine: '当前我的流程',
+  delegation: '生效委托规则',
+  'query-instance': '流程实例总数',
+  'query-task': '任务记录总数',
+};
+
+const EMPTY_LIST_TITLE: Record<WorkflowViewMode, string> = {
+  todo: '暂无待办流程',
+  unread: '暂无待阅流程',
+  finished: '暂无已办流程',
+  read: '暂无已阅流程',
+  mine: '暂无发起的流程',
+  delegation: '暂无委托规则',
+  'query-instance': '暂无流程实例',
+  'query-task': '暂无任务记录',
+};
+
 const ACTIVE_EMPLOYEES = ORG_EMPLOYEES.filter((emp) => emp.status === '在职');
 
 function shortDept(dept: string): string {
@@ -367,12 +389,13 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   const summary = useMemo(() => {
     const overdueCount = filteredTasks.filter((t) => t.isOverdue).length;
     const totalAmount = filteredTasks.reduce((sum, t) => sum + (t.summaryAmount || 0), 0);
+    const baseTotalAmount = baseTasks.reduce((sum, t) => sum + (t.summaryAmount || 0), 0);
     const doneCount = filteredTasks.filter((t) => t.workflowStatus === '已完成' || t.result === '同意').length;
     const selectedAmount = filteredTasks
       .filter((t) => selectedIds.includes(t.id))
       .reduce((sum, t) => sum + (t.summaryAmount || 0), 0);
-    return { overdueCount, totalAmount, doneCount, selectedAmount };
-  }, [filteredTasks, selectedIds]);
+    return { overdueCount, totalAmount, baseTotalAmount, doneCount, selectedAmount };
+  }, [baseTasks, filteredTasks, selectedIds]);
 
   const activeAdvancedCount = (filterTemplate ? 1 : 0) + (filterInitiator ? 1 : 0);
 
@@ -932,22 +955,30 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   const overdueRatio = filteredTasks.length
     ? Math.round((summary.overdueCount / filteredTasks.length) * 100)
     : 0;
+  const showAmountMetric = summary.baseTotalAmount > 0 || summary.totalAmount > 0;
+  const formattedTotalWan = (summary.totalAmount / 10000).toLocaleString('zh-CN', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  const hasActiveFilters = Boolean(
+    subFilter !== '全部' || keyword.trim() || filterTemplate || filterInitiator
+  );
 
   return (
     <PageShell>
       {/* 流程概览指标带 */}
       <MetricBand cols={3}>
         <MetricTile
-          label={`当前${VIEW_TITLE[mode]}`}
+          label={KPI_COUNT_LABEL[mode]}
           value={filteredTasks.length}
           unit={`共 ${baseTasks.length} 条`}
           icon={<GitPullRequestArrow className="h-3.5 w-3.5" />}
           tone="brand"
         />
         <MetricTile
-          label={summary.totalAmount > 0 ? '涉及审批金额' : '已办结 / 通过'}
-          value={summary.totalAmount > 0 ? `¥${(summary.totalAmount / 10000).toFixed(1)}` : summary.doneCount}
-          unit={summary.totalAmount > 0 ? '万元' : '条'}
+          label={showAmountMetric ? '涉及审批金额' : '已办结 / 通过'}
+          value={showAmountMetric ? `¥${formattedTotalWan}` : summary.doneCount}
+          unit={showAmountMetric ? '万元' : '条'}
           icon={<Wallet className="h-3.5 w-3.5" />}
           tone="emerald"
           highlight
@@ -961,7 +992,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
           }
           unit={mode === 'todo' ? '项需优先处理' : undefined}
           icon={mode === 'todo' ? <AlertTriangle className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
-          tone={mode === 'todo' && summary.overdueCount > 0 ? 'rose' : 'amber'}
+          tone={mode === 'todo' ? (summary.overdueCount > 0 ? 'rose' : 'emerald') : 'brand'}
           progress={
             mode === 'todo'
               ? overdueRatio
@@ -1223,9 +1254,9 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               {pagedTasks.length === 0 ? (
                 <TableEmptyState
                   colSpan={showSelectionCol ? 8 : 7}
-                  title="暂无匹配流程"
+                  title={hasActiveFilters ? '暂无匹配流程' : EMPTY_LIST_TITLE[mode]}
                   onReset={
-                    subFilter !== '全部' || keyword || filterTemplate || filterInitiator
+                    hasActiveFilters
                       ? () => {
                           setSubFilter('全部');
                           setKeyword('');

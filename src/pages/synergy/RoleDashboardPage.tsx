@@ -511,6 +511,16 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
     return [...raw].sort((a, b) => (rankOrder[a.status] ?? 9) - (rankOrder[b.status] ?? 9));
   }, [isRemoteActive, remoteDashboard?.presalesTrackerItems, scopedProjects]);
 
+  // 头部“5天内响应”与下方达标方块统一森绿 #0F8A5F 语义色（<3天与3-5天均属5天内达标）
+  const presalesSlaTrackerItems = useMemo(
+    () =>
+      presalesTrackerItems.map((it) => ({
+        ...it,
+        status: it.status === 'brand' ? ('emerald' as const) : it.status,
+      })),
+    [presalesTrackerItems]
+  );
+
   const preSalesStats = useMemo(() => {
     const trackerTotal = presalesTrackerItems.length;
     const lt3Cnt = presalesTrackerItems.filter((it) => it.status === 'emerald').length;
@@ -769,14 +779,14 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         valueFormatter: (v, name) => (name.includes('笔数') ? `${v} 笔` : `¥${v} 万`),
       }),
       legend: {
-        top: 0,
-        right: 8,
-        itemGap: 16,
+        top: 2,
+        left: 'center',
+        itemGap: 20,
         itemWidth: 10,
         itemHeight: 10,
         textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted },
       },
-      grid: { left: 12, right: 16, top: 44, bottom: 20, containLabel: true },
+      grid: { left: 12, right: 16, top: 48, bottom: 20, containLabel: true },
       xAxis: {
         type: 'category',
         data: ['应收账款\n7天将到期', '应收账款\n已超期', '应付货款\n7天将到期', '应付货款\n已超期'],
@@ -796,7 +806,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         {
           type: 'value',
           name: '笔数',
-          max: Math.max(5, Math.ceil(maxCnt * 2.2)),
+          max: Math.max(4, Math.ceil(maxCnt * 1.6)),
           minInterval: 1,
           nameTextStyle: { fontSize: 10.5, color: '#94A3B8', padding: [0, 0, 6, 0] },
           axisLabel: { formatter: '{value}笔', fontSize: 11, color: OA_CHART_COLORS.muted },
@@ -808,8 +818,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           name: '涉及金额(万)',
           type: 'bar',
           barMaxWidth: 26,
-          barGap: '24%',
-          barCategoryGap: '36%',
+          barGap: '42%',
+          barCategoryGap: '30%',
           emphasis: {
             focus: 'series',
             itemStyle: { shadowBlur: 12, shadowColor: 'rgba(35,86,216,0.22)' },
@@ -847,17 +857,19 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           name: '单据笔数',
           type: 'bar',
           yAxisIndex: 1,
-          barMaxWidth: 16,
+          barMaxWidth: 24,
           emphasis: { focus: 'series' },
           blur: { itemStyle: { opacity: 0.25 } },
           label: {
             show: true,
-            position: 'top',
-            distance: 5,
-            formatter: '{c}笔',
+            position: 'inside',
+            formatter: (params: unknown) => {
+              const v = Number((params as { value?: unknown })?.value ?? 0);
+              return v > 0 ? `${v}笔` : '';
+            },
             fontSize: 10,
-            fontWeight: 600,
-            color: '#64748B',
+            fontWeight: 700,
+            color: '#FFFFFF',
           },
           data: [
             bizStats.arDueSoonCnt,
@@ -865,7 +877,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             bizStats.apDueSoonCnt,
             bizStats.apOverdueCnt,
           ],
-          itemStyle: { color: '#94A3B8', borderRadius: [5, 5, 0, 0] },
+          itemStyle: { color: '#64748B', borderRadius: [5, 5, 0, 0] },
         },
       ],
     };
@@ -1325,7 +1337,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 />
                 <KpiCard
                   label="商机总金额"
-                  value={salesStats.newProjWan.toLocaleString('zh-CN')}
+                  value={`¥${salesStats.newProjWan.toLocaleString('zh-CN')}`}
                   unit="万"
                   subLabel="在途商机总额"
                   accent="amber"
@@ -1351,7 +1363,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             />
             <KpiCard
               label="参与项目赢单额"
-              value={preSalesStats.signedAmtWan}
+              value={`¥${preSalesStats.signedAmtWan.toLocaleString('zh-CN')}`}
               unit="万"
               trend={`赢单率 ${formatSafePercent(preSalesStats.winAmtRate, 1)}`}
               accent="emerald"
@@ -1419,7 +1431,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                       {formatSafePercent(preSalesStats.slaPassRate, 1)} 5天内响应
                     </span>
                   </div>
-                  <TrackerStrip items={presalesTrackerItems} height={20} className="mb-3.5" />
+                  <TrackerStrip items={presalesSlaTrackerItems} height={20} className="mb-3.5" />
                   <div className="mb-1.5 flex items-center justify-between text-xs">
                     <span className="font-semibold text-slate-700">单项目耗时分布</span>
                     <span className="tabular-nums text-[11px] text-slate-400">

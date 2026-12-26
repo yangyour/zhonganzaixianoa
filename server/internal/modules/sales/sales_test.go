@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm/logger"
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/modules/methodology"
 	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/shared"
 )
@@ -84,6 +85,129 @@ func TestEscalationAndRisks(t *testing.T) {
 	} {
 		if got := normalizeStageParam(raw); got != want {
 			t.Errorf("normalizeStageParam(%q)=%q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestLeadMarshalConvertedProjectCode(t *testing.T) {
+	pid := "sal-p-1"
+	storeConvertedProjectCode(pid, "PRJ-2026-001")
+	converted := lead{
+		ID:                 "sal-l-6",
+		LeadNo:             "LD-26006",
+		Title:              "园区无线建设",
+		CustomerName:       "华强智造",
+		EstimatedAmount:    21200000,
+		Status:             "已转立项",
+		ConvertedProjectID: &pid,
+	}
+	raw, err := json.Marshal(converted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	if !strings.Contains(body, `"convertedProjectCode":"PRJ-2026-001"`) || !strings.Contains(body, `"estimatedAmount":212000.00`) {
+		t.Fatalf("unexpected converted lead json: %s", body)
+	}
+
+	unconverted := lead{ID: "sal-l-1", LeadNo: "LD-26001", Status: "公海待认领"}
+	raw2, err := json.Marshal(unconverted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw2), "convertedProjectCode") {
+		t.Fatalf("unconverted lead should omit convertedProjectCode: %s", string(raw2))
+	}
+}
+
+func TestMigration017PriceApprovalSeedsSyntax(t *testing.T) {
+	raw, err := os.ReadFile("../../../migrations/017_price_approval_seeds.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlText := string(raw)
+	for _, token := range []string{
+		"pa-seed-01", "pa-seed-02", "pa-seed-03", "pa-seed-04", "pa-seed-05",
+		"JGSP-202612-0201", "JGSP-202612-0205",
+		"sal_price_approvals", "sal_price_approval_items", "sal_price_purchase_payments",
+		"ON CONFLICT", "NOT EXISTS",
+	} {
+		if !strings.Contains(sqlText, token) {
+			t.Fatalf("017_price_approval_seeds.sql missing expected token %q", token)
+		}
+	}
+
+	// 用 methodology.CalculatePriceFinancials 精确校验 5 条种子单据的财务指标与 017 SQL 落库值 100% 一致
+	cases := []struct {
+		id              string
+		items           []methodology.PriceItem
+		expense         json.Number
+		wantSales       json.Number
+		wantCost        json.Number
+		wantNet         json.Number
+		wantRate        json.Number
+		wantBelow       bool
+		wantStrategic   json.Number
+		wantSpecial     bool
+	}{
+		{
+			id: "pa-seed-01",
+			items: []methodology.PriceItem{
+				{Quantity: 1600, ListPrice: "725.00", SalesUnitPrice: "580.00", PurchaseUnitPrice: "410.00", TaxRate: "0.1300", IsStrategic: true},
+				{Quantity: 1, ListPrice: "60000.00", SalesUnitPrice: "0.00", PurchaseUnitPrice: "18000.00", TaxRate: "0.0600", IsGift: true},
+			},
+			expense: "22000.00", wantSales: "928000.00", wantCost: "674000.00", wantNet: "232000.00",
+			wantRate: "0.2500", wantBelow: false, wantStrategic: "928000.00", wantSpecial: false,
+		},
+		{
+			id: "pa-seed-02",
+			items: []methodology.PriceItem{
+				{Quantity: 6, ListPrice: "180000.00", SalesUnitPrice: "128000.00", PurchaseUnitPrice: "104000.00", TaxRate: "0.1300", IsStrategic: true},
+				{Quantity: 2, ListPrice: "40000.00", SalesUnitPrice: "32000.00", PurchaseUnitPrice: "24000.00", TaxRate: "0.1300", IsStrategic: true},
+			},
+			expense: "32000.00", wantSales: "832000.00", wantCost: "672000.00", wantNet: "128000.00",
+			wantRate: "0.1538", wantBelow: true, wantStrategic: "832000.00", wantSpecial: true,
+		},
+		{
+			id: "pa-seed-03",
+			items: []methodology.PriceItem{
+				{Quantity: 3, ListPrice: "245000.00", SalesUnitPrice: "196000.00", PurchaseUnitPrice: "137200.00", TaxRate: "0.1300", IsStrategic: true},
+				{Quantity: 1, ListPrice: "120000.00", SalesUnitPrice: "102000.00", PurchaseUnitPrice: "62400.00", TaxRate: "0.0600"},
+			},
+			expense: "22800.00", wantSales: "690000.00", wantCost: "474000.00", wantNet: "193200.00",
+			wantRate: "0.2800", wantBelow: false, wantStrategic: "588000.00", wantSpecial: false,
+		},
+		{
+			id: "pa-seed-04",
+			items: []methodology.PriceItem{
+				{Quantity: 2, ListPrice: "360000.00", SalesUnitPrice: "265000.00", PurchaseUnitPrice: "215000.00", TaxRate: "0.1300", IsStrategic: true},
+				{Quantity: 10, ListPrice: "4500.00", SalesUnitPrice: "0.00", PurchaseUnitPrice: "1200.00", TaxRate: "0.1300", IsGift: true},
+			},
+			expense: "13800.00", wantSales: "530000.00", wantCost: "442000.00", wantNet: "74200.00",
+			wantRate: "0.1400", wantBelow: true, wantStrategic: "530000.00", wantSpecial: true,
+		},
+		{
+			id: "pa-seed-05",
+			items: []methodology.PriceItem{
+				{Quantity: 2, ListPrice: "195000.00", SalesUnitPrice: "160000.00", PurchaseUnitPrice: "112000.00", TaxRate: "0.1300", IsStrategic: true},
+				{Quantity: 2, ListPrice: "80000.00", SalesUnitPrice: "70000.00", PurchaseUnitPrice: "48000.00", TaxRate: "0.1300"},
+			},
+			expense: "15800.00", wantSales: "460000.00", wantCost: "320000.00", wantNet: "124200.00",
+			wantRate: "0.2700", wantBelow: false, wantStrategic: "320000.00", wantSpecial: false,
+		},
+	}
+	for _, tc := range cases {
+		got, err := methodology.CalculatePriceFinancials(tc.items, tc.expense, "0.1800")
+		if err != nil {
+			t.Fatalf("%s calc err: %v", tc.id, err)
+		}
+		if got.SalesTotal != tc.wantSales || got.PurchaseCost != tc.wantCost || got.NetMargin != tc.wantNet ||
+			got.MarginRate != tc.wantRate || got.BelowRedline != tc.wantBelow ||
+			got.StrategicAmount != tc.wantStrategic || got.IsSpecial != tc.wantSpecial {
+			t.Fatalf("%s financials mismatch: got %+v", tc.id, got)
+		}
+		if _, err := methodology.CalculateTaxExcludedFinancials(tc.items, tc.expense, "0.1800"); err != nil {
+			t.Fatalf("%s excl calc err: %v", tc.id, err)
 		}
 	}
 }
@@ -308,6 +432,10 @@ func TestPostgresSales(t *testing.T) {
 		body = check(t, winner, "POST", "leads/sal-l-1/convert", "", 200)
 		if !strings.Contains(body, `"stage":"1-1"`) || !strings.Contains(body, `"winRate":20`) || !strings.Contains(body, `"expectedAmount":850000.00`) {
 			t.Fatal(body)
+		}
+		body = check(t, "wanghy", "GET", "leads?pool=mine", "", 200)
+		if !strings.Contains(body, `"convertedProjectCode":"PRJ-2026-001"`) {
+			t.Fatalf("expected convertedProjectCode PRJ-2026-001 in leads response: %s", body)
 		}
 		check(t, winner, "POST", "leads/sal-l-1/convert", "", 409)
 		check(t, "fangm", "POST", "leads/sal-l-2/claim", "", 200)

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -48,8 +48,10 @@ export const LoginPage: React.FC = () => {
   });
   const [password, setPassword] = useState('123');
   const [phone, setPhone] = useState('13800138000');
-  const [smsCode, setSmsCode] = useState('882610');
+  const [smsCode, setSmsCode] = useState('');
   const [smsCooldown, setSmsCooldown] = useState(0);
+  const [issuedSms, setIssuedSms] = useState<{ phone: string; code: string } | null>(null);
+  const issuedSmsRef = useRef<{ phone: string; code: string } | null>(null);
   const [selectedPersona, setSelectedPersona] = useState<RolePersonaId>(() => {
     try {
       const saved = localStorage.getItem(REMEMBER_ACCOUNT_KEY);
@@ -130,23 +132,49 @@ export const LoginPage: React.FC = () => {
     if (submitting) return;
     setErrorMsg('');
     const trimmedPhone = phone.trim();
-    if (!/^1\d{10}$/.test(trimmedPhone) || smsCode.trim().length < 4) {
-      setErrorMsg('请输入有效的 11 位手机号与验证码');
+    const trimmedCode = smsCode.trim();
+    if (!/^1\d{10}$/.test(trimmedPhone)) {
+      setErrorMsg('请输入有效的 11 位手机号');
       return;
     }
 
     const phoneMatched = BRAND_CONFIG.demoPersonas.find((p) => p.phone === trimmedPhone);
-    const targetPersona = phoneMatched || activePersona;
+    if (!phoneMatched) {
+      const msg = '该手机号未绑定企业账号';
+      setErrorMsg(msg);
+      pushToast(msg, 'error');
+      return;
+    }
+
+    const activeChallenge = issuedSmsRef.current || issuedSms;
+    if (!trimmedCode) {
+      setErrorMsg(
+        activeChallenge && activeChallenge.phone === trimmedPhone
+          ? '请输入短信验证码'
+          : '请先点击获取验证码'
+      );
+      return;
+    }
+    if (
+      !activeChallenge ||
+      activeChallenge.phone !== trimmedPhone ||
+      trimmedCode !== activeChallenge.code
+    ) {
+      setErrorMsg('验证码错误，请重新输入');
+      return;
+    }
 
     setSubmitting(true);
     try {
-      const res = await authApi.login(targetPersona.username, '123');
+      const res = await authApi.login(phoneMatched.username, '123');
       try {
-        if (remember) localStorage.setItem(REMEMBER_ACCOUNT_KEY, targetPersona.username);
+        if (remember) localStorage.setItem(REMEMBER_ACCOUNT_KEY, phoneMatched.username);
       } catch {
         // ignore storage error
       }
-      loginWithSSO('手机验证码', res.data.user.personaId || targetPersona.id);
+      issuedSmsRef.current = null;
+      setIssuedSms(null);
+      loginWithSSO('手机验证码', res.data.user.personaId || phoneMatched.id);
       navigate('/application/synergy/enterprisePortal');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '验证码登录失败，请稍后重试';
@@ -159,14 +187,25 @@ export const LoginPage: React.FC = () => {
 
   const handleSendSms = () => {
     if (smsCooldown > 0) return;
-    if (!/^1\d{10}$/.test(phone.trim())) {
+    const trimmedPhone = phone.trim();
+    if (!/^1\d{10}$/.test(trimmedPhone)) {
       setErrorMsg('请先输入有效的 11 位手机号');
       return;
     }
+    const phoneMatched = BRAND_CONFIG.demoPersonas.find((p) => p.phone === trimmedPhone);
+    if (!phoneMatched) {
+      const msg = '该手机号未绑定企业账号';
+      setErrorMsg(msg);
+      pushToast(msg, 'error');
+      return;
+    }
+    const generatedCode = String(Math.floor(100000 + Math.random() * 900000));
+    const nextChallenge = { phone: trimmedPhone, code: generatedCode };
+    issuedSmsRef.current = nextChallenge;
+    setIssuedSms(nextChallenge);
     setErrorMsg('');
-    setSmsCode('882610');
     setSmsCooldown(60);
-    pushToast('验证码 882610 已发送至绑定手机', 'info');
+    pushToast(`验证码 ${generatedCode} 已发送至绑定手机`, 'info');
   };
 
   const handleSsoClick = async (method: '企业微信 SSO' | '钉钉统一认证' | 'LDAP 域控') => {
@@ -200,6 +239,10 @@ export const LoginPage: React.FC = () => {
     setUsername(p.username);
     setPassword('123');
     setPhone(p.phone);
+    setSmsCode('');
+    setSmsCooldown(0);
+    issuedSmsRef.current = null;
+    setIssuedSms(null);
     setErrorMsg('');
   };
 
@@ -335,7 +378,7 @@ export const LoginPage: React.FC = () => {
                 <div className="mt-1 text-[15px] font-bold tabular-nums text-slate-900">111.7%</div>
               </div>
               <div className="px-5">
-                <div className="text-[11px] text-slate-400">渠道直签总额</div>
+                <div className="text-[11px] text-slate-400">年度直签总额</div>
                 <div className="mt-1 text-[15px] font-bold tabular-nums text-[#2356D8]">¥13,175万</div>
               </div>
               <div className="px-5">
@@ -396,9 +439,9 @@ export const LoginPage: React.FC = () => {
         </div>
       </div>
 
-      {/* 右侧：纯净聚焦的企业登录表单区 */}
-      <div className="flex flex-1 flex-col justify-between px-6 py-8 sm:px-12 sm:py-10">
-        <div className="flex items-center justify-between lg:justify-end">
+      {/* 右侧：纯净聚焦的企业登录表单区（顶部固定锚定，切换认证方式 0px 垂直跳动） */}
+      <div className="flex flex-1 flex-col px-6 py-8 sm:px-12 sm:py-10">
+        <div className="flex shrink-0 items-center justify-between lg:justify-end">
           <div className="flex items-center gap-2 lg:hidden">
             <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#2356D8] text-xs font-semibold text-white">
               智
@@ -411,11 +454,12 @@ export const LoginPage: React.FC = () => {
           </div>
         </div>
 
+        <div className="flex-1 pt-12 sm:pt-16 lg:pt-20">
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3 }}
-          className="mx-auto w-full max-w-[384px]"
+          className="mx-auto min-h-[340px] w-full max-w-[384px]"
         >
           <h1 className="text-[24px] font-bold tracking-tight text-slate-900">统一门户登录</h1>
 
@@ -566,6 +610,8 @@ export const LoginPage: React.FC = () => {
                   value={phone}
                   onChange={(e) => {
                     setPhone(e.target.value);
+                    issuedSmsRef.current = null;
+                    setIssuedSms(null);
                     setErrorMsg('');
                   }}
                   placeholder="请输入 11 位手机号"
@@ -687,8 +733,9 @@ export const LoginPage: React.FC = () => {
             </div>
           </div>
         </motion.div>
+        </div>
 
-        <div className="text-center text-[11px] text-slate-400 lg:text-right">
+        <div className="mt-auto pt-6 text-center text-[11px] text-slate-400 lg:text-right">
           {platformDisplayName}
         </div>
       </div>

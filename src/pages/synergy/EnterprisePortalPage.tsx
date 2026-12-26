@@ -425,7 +425,7 @@ export const EnterprisePortalPage: React.FC = () => {
       grid: {
         left: 8,
         right: 72,
-        top: 38,
+        top: 40,
         bottom: 14,
         containLabel: true,
       },
@@ -505,8 +505,8 @@ export const EnterprisePortalPage: React.FC = () => {
                 xAxis: rankingMean,
                 label: {
                   show: true,
-                  position: 'end',
-                  distance: [0, 8],
+                  position: 'start',
+                  distance: [0, 6],
                   formatter: meanLabelText,
                   backgroundColor: '#ECFDF5',
                   borderColor: '#A7F3D0',

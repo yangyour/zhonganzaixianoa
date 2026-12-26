@@ -83,7 +83,7 @@ const ROLE_OPTIONS: { value: NonNullable<CustomerContactItem['decisionRole']>; l
 const STANCE_OPTIONS: { value: NonNullable<CustomerContactItem['stance']>; label: string }[] = [
   { value: '教练', label: '教练' },
   { value: '支持者', label: '支持者' },
-  { value: '中立者', label: '中立者' },
+  { value: '中立者', label: '中立' },
   { value: '反对者', label: '反对者' },
 ];
 
@@ -463,7 +463,14 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   }, [renewalEnabled, projectTrack]);
 
   const dynamicFeed = useMemo(() => {
-    const events: { id: string; time: string; tag: string; text: string; operator: string }[] = [];
+    const events: {
+      id: string;
+      time: string;
+      tag: string;
+      text: string;
+      amountSuffix?: string;
+      operator: string;
+    }[] = [];
     (remote360?.transfers || []).forEach((tr, idx) =>
       events.push({
         id: `tr-${idx}-${tr.createdAt}`,
@@ -493,7 +500,8 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
           id: c.id,
           time: c.date,
           tag: '销售合同',
-          text: `新增合同 ${c.code}${amtText}`,
+          text: `新增合同 ${c.code}`,
+          amountSuffix: amtText,
           operator: c.owner,
         });
       });
@@ -583,6 +591,18 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
 
   const isFollowed = Boolean(customer.followed);
   const allContacts = customer.contacts || [];
+  const decisionTreeContacts = allContacts.map((ct) => {
+    const rawStance = (ct.stance || ct.tendency || '').trim();
+    const displayStance =
+      !rawStance || rawStance === '中立者' || rawStance === '倾向中立' || rawStance === '中立'
+        ? '中立'
+        : rawStance;
+    return {
+      ...ct,
+      stance: displayStance,
+      tendency: displayStance,
+    };
+  });
   const filteredContacts = allContacts.filter((ct) =>
     contactStatusFilter === '全部' ? true : (ct.status || '在职') === contactStatusFilter
   );
@@ -592,7 +612,8 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     const roleVal = (payload.decisionRole || payload.authority || '选型决策') as NonNullable<
       CustomerContactItem['decisionRole']
     >;
-    const stanceVal = (payload.stance || payload.tendency || '支持者') as NonNullable<
+    const rawStance = (payload.stance || payload.tendency || '支持者').trim();
+    const stanceVal = (rawStance === '中立' ? '中立者' : rawStance) as NonNullable<
       CustomerContactItem['stance']
     >;
     const statusVal = (payload.status === '离职' ? '离职' : '在职') as '在职' | '离职';
@@ -647,8 +668,16 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
       decisionRole:
         (patch.decisionRole as CustomerContactItem['decisionRole']) ?? existing.decisionRole,
       authority: patch.decisionRole || patch.authority || existing.authority,
-      stance: (patch.stance as CustomerContactItem['stance']) ?? existing.stance,
-      tendency: patch.stance || patch.tendency || existing.tendency,
+      stance:
+        patch.stance !== undefined
+          ? ((patch.stance === '中立' ? '中立者' : patch.stance) as CustomerContactItem['stance'])
+          : existing.stance,
+      tendency:
+        patch.stance !== undefined
+          ? patch.stance === '中立'
+            ? '中立者'
+            : patch.stance
+          : patch.tendency || existing.tendency,
       parentId: patch.parentId !== undefined ? patch.parentId || undefined : existing.parentId,
     };
 
@@ -803,13 +832,18 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   );
   const targetAchievePct = safePercent(y2026ActualWan, safeNumber(customer.annualTargetWan, 0));
 
+  const industrySubtitle =
+    !customer.industry2 || customer.industry2.trim() === (customer.industry1 || '').trim()
+      ? customer.industry1
+      : `${customer.industry1} · ${customer.industry2}`;
+
   return (
     <>
       <Drawer
         open={Boolean(customer)}
         onClose={onClose}
         title={`${customer.name} (${customer.code || customer.id.toUpperCase()})`}
-        subtitle={`${customer.industry1} · ${customer.industry2} · 销售：${customer.salesOwner}`}
+        subtitle={`${industrySubtitle ? `${industrySubtitle} · ` : ''}销售：${customer.salesOwner}`}
         badge={
           <span title={tierLabel}>
             <StatusBadge value={customer.tier} />
@@ -1190,12 +1224,12 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                                         key={p.id}
                                         type="button"
                                         onClick={() => handleOpenProject(p.id)}
-                                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] px-2.5 py-1 text-[11px] font-medium text-slate-800 transition hover:border-[#2356D8] hover:bg-white hover:text-[#2356D8]"
+                                        className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] px-2.5 py-1 text-[11px] font-medium text-slate-800 transition hover:border-[#2356D8] hover:bg-white hover:text-[#2356D8]"
                                       >
-                                        <span className="font-mono text-[10px] font-bold text-[#3730A3]">
+                                        <span className="shrink-0 font-mono text-[10px] font-bold text-[#3730A3]">
                                           {p.ironTriangleCode || p.code}
                                         </span>
-                                        <span className="max-w-[180px] truncate">{p.name}</span>
+                                        <span className="max-w-[380px] truncate sm:max-w-[460px]">{p.name}</span>
                                         <StatusBadge value={p.stage} />
                                       </button>
                                     ))}
@@ -1231,13 +1265,15 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                   {mainSubTab === 'contacts' && (
                     <div className="space-y-3">
                       {/* 决策链关系图置顶：确保 1440×900 首屏内根节点、子节点与连线完整可见 */}
-                      <DecisionTreeOrgChart
-                        contacts={allContacts}
-                        canUnmaskPhone={canUnmaskPhone}
-                        onAddNode={handleAddDecisionNode}
-                        onUpdateNode={handleUpdateDecisionNode}
-                        onDeleteNode={handleDeleteDecisionNode}
-                      />
+                      <div className="[&_div:not(.ring-2):has(>span.bg-slate-400)]:border-[#DCE3EE]">
+                        <DecisionTreeOrgChart
+                          contacts={decisionTreeContacts}
+                          canUnmaskPhone={canUnmaskPhone}
+                          onAddNode={handleAddDecisionNode}
+                          onUpdateNode={handleUpdateDecisionNode}
+                          onDeleteNode={handleDeleteDecisionNode}
+                        />
+                      </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                         <div className="flex items-center gap-1">
@@ -1397,7 +1433,9 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                                           : 'bg-slate-100 text-slate-600 ring-slate-200'
                                       }`}
                                     >
-                                      {ct.stance || ct.tendency}
+                                      {!ct.stance || ct.stance === '中立者'
+                                        ? '中立'
+                                        : ct.stance || ct.tendency}
                                     </span>
                                   </td>
                                   <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600">
@@ -2214,7 +2252,10 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                         <span className="tabular-nums text-slate-400">{ev.time}</span>
                       </div>
                       <div className="mt-0.5 text-[11.5px] leading-snug text-slate-700">
-                        {ev.text}
+                        <span>{ev.text}</span>
+                        {ev.amountSuffix && (
+                          <span className="whitespace-nowrap tabular-nums">{ev.amountSuffix}</span>
+                        )}
                       </div>
                       <div className="mt-0.5 text-[10.5px] text-slate-400">{ev.operator}</div>
                     </div>

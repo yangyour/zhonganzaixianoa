@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -153,6 +154,18 @@ func (m *Module) sessions(c *gin.Context) {
 	response.OK(c, online)
 }
 
+type loginLogView struct {
+	ID        int64     `json:"id"`
+	Username  string    `json:"username"`
+	UserName  string    `json:"userName"`
+	Name      string    `json:"name"`
+	IP        string    `json:"ip"`
+	UserAgent string    `json:"userAgent"`
+	Status    string    `json:"status"`
+	Message   string    `json:"message"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 func (m *Module) loginLogs(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
@@ -160,14 +173,21 @@ func (m *Module) loginLogs(c *gin.Context) {
 		response.BadRequest(c, "分页参数无效")
 		return
 	}
-	db := m.deps.DB.WithContext(c.Request.Context()).Model(&loginLog{})
+	db := m.deps.DB.WithContext(c.Request.Context())
 	var total int64
-	var rows []loginLog
-	if err := db.Count(&total).Error; err != nil {
+	if err := db.Model(&loginLog{}).Count(&total).Error; err != nil {
 		unavailable(c)
 		return
 	}
-	if err := db.Order("created_at DESC, id DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
+	rows := make([]loginLogView, 0)
+	err := db.Table("sys_login_logs l").
+		Select("l.id, l.username, COALESCE(NULLIF(u.name, ''), l.username) AS user_name, COALESCE(NULLIF(u.name, ''), l.username) AS name, l.ip, l.user_agent, l.status, l.message, l.created_at").
+		Joins("LEFT JOIN LATERAL (SELECT name FROM sys_users WHERE username = l.username OR id = l.username ORDER BY (username = l.username) DESC LIMIT 1) u ON TRUE").
+		Order("l.created_at DESC, l.id DESC").
+		Offset((page - 1) * size).
+		Limit(size).
+		Scan(&rows).Error
+	if err != nil {
 		unavailable(c)
 		return
 	}

@@ -154,12 +154,13 @@ var sources = map[string]string{
 	"tgt_quarter_ratios":     "year q1 q2 q3 q4",
 	"chn_partners":           "year actual_amount annual_output brands_json",
 	"sal_projects":           "code project_no name customer_id customer_name brand vendor_brands_json stage win_rate project_status stage_active price_approved expected_sign_date expected_amount risk_type strategy_plan next_plan win_status follow_mode operation_mode is_key_project is_iron_triangle stagnant_days stage_stay_days stage_entered_at updated_at tech_approved has_proposal_file proposal_file_name",
-	"com_sales_contracts":    "sign_date sealed_at amount total_amount received_amount invoiced_amount progress progress_pct fulfillment_node brand business_type contract_mode erp_synced due_date accurate timely",
+	"com_sales_contracts":    "sign_date sealed_at amount total_amount received_amount invoiced_amount progress progress_pct fulfillment_node brand business_type contract_mode erp_synced finance_synced sealed delivered_at due_date accurate timely",
 	"com_purchase_orders":    "order_date contract_id amount total_amount paid_amount progress due_date",
 	"com_loan_contracts":     "",
 	"crm_customers":          "code name tier last_visit_at last_follow_at is_msp_client is_iron_triangle satisfaction industry industry1 msp_tenant_code project_count total_amount output_y1 annual_target follow_status unfollowed_days",
-	"srv_tickets_400":        "progress customer_id severity",
-	"srv_msp_synced_tickets": "customer_id severity synced_at",
+	"srv_tickets_400":        "progress customer_id severity work_hours closed_at",
+	"srv_msp_synced_tickets": "customer_id severity work_hours synced_at",
+	"srv_inspections":        "customer_id scheduled_date engineer_name",
 	"del_pmp_orders":         "customer_id pmp_stage pmp_review_scores",
 	"del_customer_reviews":   "order_id timeliness recommendation problem_solving expertise attitude avg_score",
 	"syn_daily_reports":      "report_date work_mode",
@@ -176,7 +177,7 @@ func sourceList(role string) []string {
 	case "presales":
 		return []string{"sal_projects", "syn_business_trainings"}
 	case "aftersales":
-		return []string{"crm_customers", "del_pmp_orders", "del_customer_reviews", "srv_tickets_400", "srv_msp_synced_tickets", "syn_daily_reports"}
+		return []string{"crm_customers", "del_pmp_orders", "del_customer_reviews", "srv_tickets_400", "srv_msp_synced_tickets", "srv_inspections", "syn_daily_reports"}
 	case "business":
 		return []string{"com_sales_contracts", "com_purchase_orders", "com_loan_contracts"}
 	}
@@ -330,7 +331,7 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 					} else if !u.IsAdmin {
 						return nil, false
 					}
-				} else if table == "srv_tickets_400" || table == "srv_msp_synced_tickets" {
+				} else if table == "srv_tickets_400" || table == "srv_msp_synced_tickets" || table == "srv_inspections" {
 					if !u.IsAdmin && cols["customer_id"] && len(data["crm_customers"]) > 0 {
 						ids := make([]string, 0, len(data["crm_customers"]))
 						for _, cust := range data["crm_customers"] {
@@ -971,7 +972,7 @@ func (m *Module) overview(c *gin.Context) {
 			_ = m.db(c.Request.Context()).Raw(`SELECT
  COALESCE(count(*) FILTER (WHERE state = 'PENDING' AND task_type = 'APPROVE'), 0) AS todo_count,
  COALESCE(count(*) FILTER (WHERE state = 'PENDING' AND task_type = 'CC' AND NOT is_read), 0) AS unread_count
- FROM wf_tasks WHERE assignee_id IN (?, ?) OR assignee_name = ?`, u.ID, u.Username, u.Name).Scan(&counts).Error
+ FROM wf_tasks WHERE assignee_id IN (?, ?, ?) OR assignee_name = ?`, u.ID, u.Username, "user:"+strings.TrimPrefix(u.Username, "user:"), u.Name).Scan(&counts).Error
 			out["todoCount"] = counts.TodoCount
 			out["unreadCount"] = counts.UnreadCount
 		}
@@ -1245,16 +1246,49 @@ func aftersales(data dataSet) gin.H {
 	totalDel := len(data["del_pmp_orders"])
 	doneDel := totalDel - activeDel
 	active400 := active(data["srv_tickets_400"])
+	mspTotal := len(data["srv_msp_synced_tickets"])
 	activeMsp := active(data["srv_msp_synced_tickets"])
-	totalTickets := len(data["srv_tickets_400"]) + len(data["srv_msp_synced_tickets"])
+	if mspTotal == 0 {
+		mspCustIDs := map[string]bool{}
+		for _, c := range data["crm_customers"] {
+			if c.flag("isMspClient") {
+				if cid := c.text("id"); cid != "" {
+					mspCustIDs[cid] = true
+				}
+			}
+		}
+		if len(mspCustIDs) > 0 {
+			for _, rows := range [][]fact{data["srv_tickets_400"], data["srv_inspections"]} {
+				for _, r := range rows {
+					if mspCustIDs[r.text("customerId")] {
+						mspTotal++
+						if !r.done() {
+							activeMsp++
+						}
+					}
+				}
+			}
+		}
+	}
+	today := nowCN().Format(time.DateOnly)
+	totalTickets := len(data["srv_tickets_400"]) + len(data["srv_msp_synced_tickets"]) + len(data["srv_inspections"])
 	slaOk := 0
 	for _, t := range data["srv_tickets_400"] {
-		if t.done() || t.num("progress") >= 50 || t.text("status") == "处理中" || t.text("status") == "待客户确认" {
+		st := t.text("status")
+		sev := t.text("severity")
+		if t.done() || t.num("progress") >= 50 || st == "处理中" || st == "待客户确认" ||
+			(t["progress"] == nil && st == "待受理" && sev != "紧急" && sev != "严重" && sev != "P1") {
 			slaOk++
 		}
 	}
 	for _, t := range data["srv_msp_synced_tickets"] {
 		if t.text("status") != "待响应" {
+			slaOk++
+		}
+	}
+	for _, t := range data["srv_inspections"] {
+		due := t.text("scheduledDate")
+		if t.done() || t.text("status") == "巡检中" || (len(due) >= 10 && due[:10] >= today) {
 			slaOk++
 		}
 	}
@@ -1273,7 +1307,7 @@ func aftersales(data dataSet) gin.H {
 		"deliveryDonePct":    math.Round(pct(doneDel, totalDel)),
 		"active400":          active400,
 		"activeMsp":          activeMsp,
-		"mspTotal":           len(data["srv_msp_synced_tickets"]),
+		"mspTotal":           mspTotal,
 		"slaRate":            pct(slaOk, totalTickets),
 		"onsiteLoadCount":    onsiteLoad,
 		"scopedCustomers":    data["crm_customers"],
@@ -1303,13 +1337,23 @@ func business(data dataSet, now time.Time) gin.H {
 		count, accurate, timely, checked, timed int
 		amount                                  float64
 	}
+	poContracts := map[string]bool{}
+	for _, po := range pc {
+		if cid := po.text("contractId"); cid != "" {
+			poContracts[cid] = true
+		}
+	}
 	var total float64
-	var synced int
+	var explicitSynced, fulfillmentSynced int
 	for _, r := range sc {
 		amt := r.amount()
 		total += amt
-		if r.flag("erpSynced") {
-			synced++
+		if r.flag("erpSynced") || r.flag("financeSynced") {
+			explicitSynced++
+		}
+		if r.done() || r.num("invoicedAmount") > 0 || r.num("receivedAmount") > 0 ||
+			r.text("deliveredAt") != "" || r.flag("sealed") || r.progress() >= 50 || poContracts[r.text("id")] {
+			fulfillmentSynced++
 		}
 		node := r.text("fulfillmentNode")
 		p := r.progress()
@@ -1379,6 +1423,10 @@ func business(data dataSet, now time.Time) gin.H {
 		if stages[i] > 0 {
 			salesDonut = append(salesDonut, gin.H{"name": []string{"已完成", "待收款核销", "待开票归档", "待出库交付", "待采购处理", "待审批启动"}[i], "value": stages[i]})
 		}
+	}
+	synced := explicitSynced
+	if synced == 0 {
+		synced = fulfillmentSynced
 	}
 	stats["totalSalesAmtWan"] = round1(total / 10000)
 	stats["erpSyncPct"] = pct(synced, len(sc))

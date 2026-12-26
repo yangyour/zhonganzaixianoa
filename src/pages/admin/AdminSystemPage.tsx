@@ -462,6 +462,11 @@ export const AdminSystemPage: React.FC = () => {
     });
   }, [dicts, dictDomain, dictCategory, dictKw]);
 
+  const systemAdminCount = useMemo(
+    () => admins.filter((a) => a.isSystem).length,
+    [admins]
+  );
+
   const visibleAdmins = useMemo(() => {
     return admins.filter((a) => {
       if (adminTab === 'sys' ? !a.isSystem : a.isSystem) return false;
@@ -802,15 +807,23 @@ export const AdminSystemPage: React.FC = () => {
     }
   };
 
-  const handleRemoveAdmin = async (id: string) => {
-    try {
-      await deleteAdmin(id);
-      setAdmins((prev) => prev.filter((a) => a.id !== id));
-      pushToast('已移除管理员', 'success');
-    } catch (e) {
-      pushToast(e instanceof Error ? e.message : '移除失败', 'error');
-    }
-  };
+  const handleRemoveAdmin = useCallback(
+    async (id: string) => {
+      const target = admins.find((a) => a.id === id);
+      if (target?.isSystem && admins.filter((a) => a.isSystem).length <= 1) {
+        pushToast('系统至少保留一名系统管理员', 'warning');
+        return;
+      }
+      try {
+        await deleteAdmin(id);
+        setAdmins((prev) => prev.filter((a) => a.id !== id));
+        pushToast('已移除管理员', 'success');
+      } catch (e) {
+        pushToast(e instanceof Error ? e.message : '移除失败', 'error');
+      }
+    },
+    [admins, pushToast]
+  );
 
   const handleCreateClient = async () => {
     if (!ncId.trim()) {
@@ -1028,7 +1041,7 @@ export const AdminSystemPage: React.FC = () => {
         title: '账号',
         dataIndex: 'username',
         key: 'username',
-        width: 150,
+        width: adminTab === 'sys' ? 176 : 150,
         render: (val: string) => (
           <CodeChip value={val} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
         ),
@@ -1037,17 +1050,31 @@ export const AdminSystemPage: React.FC = () => {
         title: '姓名',
         dataIndex: 'name',
         key: 'name',
-        width: 130,
+        width: adminTab === 'sys' ? 156 : 136,
         render: (val: string) => <AvatarChip name={val} showName />,
       },
       {
         title: '所属部门',
         dataIndex: 'org',
         key: 'org',
+        width: adminTab === 'sys' ? 200 : 156,
         render: (val: string) => <span className="text-xs text-slate-600">{val}</span>,
       },
     ];
-    if (adminTab === 'sub') {
+    if (adminTab === 'sys') {
+      cols.push({
+        title: '权限范围',
+        key: 'scope',
+        render: (_, rec) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/75">
+              全模块权限
+            </span>
+            <span className="text-xs text-slate-500">{rec.orgScope || '全公司'}</span>
+          </div>
+        ),
+      });
+    } else {
       cols.push(
         {
           title: '授权模块',
@@ -1080,29 +1107,48 @@ export const AdminSystemPage: React.FC = () => {
         title: '授权日期',
         dataIndex: 'grantedAt',
         key: 'grantedAt',
-        width: 108,
+        width: adminTab === 'sys' ? 132 : 112,
         render: (val: string) => <span className="text-xs tabular-nums text-slate-400">{val}</span>,
       },
       {
         title: '操作',
         key: 'action',
-        width: 86,
+        width: 96,
         align: 'right',
-        render: (_, rec) => (
-          <Popconfirm
-            title={`确认移除管理员「${rec.name}」？`}
-            okText="移除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => void handleRemoveAdmin(rec.id)}
-          >
-            <ActionPill variant="danger">移除</ActionPill>
-          </Popconfirm>
-        ),
+        render: (_, rec) => {
+          const isLastSystemAdmin = rec.isSystem && systemAdminCount <= 1;
+          if (isLastSystemAdmin) {
+            return (
+              <Tooltip title="系统至少保留一名系统管理员">
+                <span className="inline-flex">
+                  <button
+                    type="button"
+                    disabled
+                    title="系统至少保留一名系统管理员"
+                    className="inline-flex cursor-not-allowed items-center gap-1 whitespace-nowrap rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-400 ring-1 ring-inset ring-slate-200/90"
+                  >
+                    移除
+                  </button>
+                </span>
+              </Tooltip>
+            );
+          }
+          return (
+            <Popconfirm
+              title={`确认移除管理员「${rec.name}」？`}
+              okText="移除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => void handleRemoveAdmin(rec.id)}
+            >
+              <ActionPill variant="danger">移除</ActionPill>
+            </Popconfirm>
+          );
+        },
       }
     );
     return cols;
-  }, [adminTab, pushToast]);
+  }, [adminTab, handleRemoveAdmin, pushToast, systemAdminCount]);
 
   const oauthColumns: TableColumnsType<OAuthClientItem> = useMemo(
     () => [
@@ -1520,25 +1566,28 @@ export const AdminSystemPage: React.FC = () => {
         {/* 1. 常规设置 */}
         {sub === 'common-setting' && settings && (
           <div>
-            <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-3">
-                <StatusBadge value="生效中" />
-                <span className="text-xs tabular-nums text-slate-400">
-                  最近同步 {settings.orgSync.lastSyncAt}
-                </span>
+            <FilterToolbar>
+              <div className="flex w-full max-w-5xl flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-3">
+                  <StatusBadge value="生效中" />
+                  <span className="text-xs tabular-nums text-slate-400">
+                    最近同步 {settings.orgSync.lastSyncAt}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={settingsSaving}
+                  onClick={() => void handleSaveCommonSettings()}
+                  className="oa-btn-brand h-8 px-4 text-xs"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {settingsSaving ? '保存中...' : '保存设置'}
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={settingsSaving}
-                onClick={() => void handleSaveCommonSettings()}
-                className="oa-btn-brand h-8 px-4 text-xs"
-              >
-                <Save className="h-3.5 w-3.5" />
-                {settingsSaving ? '保存中...' : '保存设置'}
-              </button>
             </FilterToolbar>
 
-            <div className="max-w-3xl space-y-5 p-6 text-xs">
+            <div className="px-4 py-5 lg:px-6">
+              <div className="max-w-5xl space-y-5 text-xs">
               <SurfaceCard title="企业与组织同步">
                 <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                   <div>
@@ -1714,6 +1763,7 @@ export const AdminSystemPage: React.FC = () => {
                   </div>
                 </div>
               </SurfaceCard>
+              </div>
             </div>
           </div>
         )}
@@ -1756,7 +1806,7 @@ export const AdminSystemPage: React.FC = () => {
                 loading={adminsLoading}
                 columns={adminColumns}
                 dataSource={visibleAdmins}
-                scroll={{ x: 'max-content' }}
+                scroll={{ x: 820 }}
                 pagination={{
                   pageSize: 10,
                   showSizeChanger: false,
@@ -2313,8 +2363,8 @@ export const AdminSystemPage: React.FC = () => {
                 <SearchPillInput
                   value={logKw}
                   onChange={setLogKw}
-                  placeholder="操作人 / 对象 / IP"
-                  widthClass="w-44"
+                  placeholder={logTab === 'login' ? '搜索姓名、账号或登录 IP' : '操作人 / 对象 / IP'}
+                  widthClass={logTab === 'login' ? 'w-52' : 'w-44'}
                 />
 
                 {logTab === 'audit' && auditSummary && (

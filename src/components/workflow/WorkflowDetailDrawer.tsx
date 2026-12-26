@@ -459,6 +459,29 @@ export const WorkflowDetailDrawer: React.FC = () => {
   })();
 
   const isBusy = submittingAction !== null || approvingOverlay;
+  const resolvedFooterResult = (() => {
+    if (!task) return '';
+    const statusText = String(task.workflowStatus || '');
+    const isTerminal =
+      statusText === '已完成' ||
+      statusText === '已归档' ||
+      statusText === '已作废' ||
+      statusText === '已驳回' ||
+      statusText === '已撤回';
+    if (isTerminal) {
+      if (task.result && task.result !== '待处理') {
+        return task.result === '同意' ? '已通过' : task.result;
+      }
+      if (task.isRead) return '已阅';
+      if (statusText === '已作废') return '已作废';
+      if (statusText === '已驳回') return '已驳回';
+      if (statusText === '已撤回') return '已撤回';
+      return '已归档';
+    }
+    if (task.isRead && (!task.result || task.result === '待处理')) return '已阅';
+    if (task.isUnread && (!task.result || task.result === '待处理')) return '待查阅';
+    return task.result || '处理中';
+  })();
 
   return (
     <Drawer
@@ -761,7 +784,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
             <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
               <div className="flex items-center gap-3">
                 <StatusBadge value={task.workflowStatus} />
-                <span>结果：{task.result}</span>
+                <span>结果：{resolvedFooterResult}</span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {task.isUnread && (

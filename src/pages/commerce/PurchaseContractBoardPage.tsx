@@ -689,8 +689,8 @@ export const PurchaseContractBoardPage: React.FC = () => {
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="采购单号、供应商、关联销单"
-            widthClass="w-52"
+            placeholder="搜采购单 / 供应商 / 销单"
+            widthClass="w-60"
           />
           <button
             type="button"
@@ -933,37 +933,77 @@ export const PurchaseContractBoardPage: React.FC = () => {
           ) : null
         }
         footer={
-          activeRow ? (
-            <div className="flex w-full flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-slate-500">
-                关联销售合同：
-                {linkedSales
-                  ? `${linkedSales.code} · ${linkedSales.customer}`
-                  : activeRow.linkedContractCode || '未关联'}
-              </span>
-              {activeRow.status !== '已完成' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    updateHubRow('purchaseContracts', activeRow.id, {
-                      status: '已完成',
-                      progress: 100,
-                    });
-                    pushToast(`${activeRow.code} 已标记完成`, 'success');
-                  }}
-                  className="oa-btn-brand text-xs"
-                >
-                  标记履约完成
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F8A5F]">
-                  <CheckCircle2 className="h-4 w-4" />
-                  采购已完结
+          activeRow ? (() => {
+            const stageIdx = getStageIndex(activeRow);
+            const isCancelled = activeRow.status === '已作废' || activeRow.status === '已取消';
+            return (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-slate-500">
+                  关联销售合同：
+                  {linkedSales
+                    ? `${linkedSales.code} · ${linkedSales.customer}`
+                    : activeRow.linkedContractCode || '未关联'}
                 </span>
-              )}
-            </div>
-          ) : null
+                {activeRow.status === '已完成' ? (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F8A5F]">
+                    <CheckCircle2 className="h-4 w-4" />
+                    采购已完结
+                  </span>
+                ) : isCancelled ? (
+                  <span className="text-xs font-medium text-slate-400">{activeRow.status}</span>
+                ) : stageIdx <= 1 ? (
+                  <span className="text-xs font-medium text-[#B45309]">
+                    当前处于「{activeRow.status || '审批中'}」，审批通过后可登记入库
+                  </span>
+                ) : stageIdx === 2 ? (
+                  detailTab === 'inbound' ? (
+                    <span className="text-xs font-medium text-[#1D46B8]">
+                      请在上方完成采购入库登记
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setDetailTab('inbound')}
+                      className="oa-btn-brand text-xs"
+                    >
+                      去登记入库
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  )
+                ) : stageIdx === 3 ? (
+                  detailTab === 'outbound' ? (
+                    <span className="text-xs font-medium text-[#1D46B8]">
+                      请在上方完成发货出库登记
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setDetailTab('outbound')}
+                      className="oa-btn-brand text-xs"
+                    >
+                      去登记出库
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateHubRow('purchaseContracts', activeRow.id, {
+                        status: '已完成',
+                        progress: 100,
+                      });
+                      pushToast(`${activeRow.code} 已标记完成`, 'success');
+                    }}
+                    className="oa-btn-brand text-xs"
+                  >
+                    标记履约完成
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })() : null
         }
       >
         {activeRow && (() => {

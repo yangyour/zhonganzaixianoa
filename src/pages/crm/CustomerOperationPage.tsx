@@ -913,7 +913,7 @@ export const CustomerOperationPage: React.FC = () => {
             value={keyword}
             onChange={setKeyword}
             placeholder="搜客户 / 负责人"
-            widthClass="w-32"
+            widthClass="w-44"
           />
           {isFeatureEnabled('integration.erpFinance') && (
             <button
@@ -1193,7 +1193,9 @@ export const CustomerOperationPage: React.FC = () => {
                           {c.isMspClient && <MspBadge compact />}
                         </div>
                         <div className="mt-0.5 truncate text-[10.5px] text-slate-400">
-                          {c.industry1} · {c.industry2}
+                          {!c.industry2 || c.industry2.trim() === (c.industry1 || '').trim()
+                            ? c.industry1
+                            : `${c.industry1} · ${c.industry2}`}
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-2.5 py-3">

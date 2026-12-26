@@ -1992,14 +1992,6 @@ export const WorkReportDashboardPage: React.FC = () => {
                                   <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
                                     已阅回执
                                   </span>
-                                ) : isOwnRow ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleConfirmRead(row)}
-                                    className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE] hover:bg-[#DCE7FF]"
-                                  >
-                                    确认已阅
-                                  </button>
                                 ) : (
                                   <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-[#B45309]">
                                     待本人查阅

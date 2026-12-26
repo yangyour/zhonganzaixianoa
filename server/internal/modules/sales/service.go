@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,6 +26,75 @@ var errClaimed = errors.New("这条线索已被认领，请刷新公海")
 var errConverted = errors.New("该线索已转立项或已关闭")
 var stages = []string{"1-1", "2-1", "2-2", "3-1", "3-2", "3-3", "4-1"}
 var businessZone = time.FixedZone("CST", 8*3600)
+
+var (
+	convertedProjectCodeMu    sync.RWMutex
+	convertedProjectCodeCache = map[string]string{}
+)
+
+func storeConvertedProjectCode(projectID, projectNo string) {
+	pid := strings.TrimSpace(projectID)
+	code := strings.TrimSpace(projectNo)
+	if pid == "" || code == "" {
+		return
+	}
+	convertedProjectCodeMu.Lock()
+	if len(convertedProjectCodeCache) >= 4096 {
+		clear(convertedProjectCodeCache)
+	}
+	convertedProjectCodeCache[pid] = code
+	convertedProjectCodeMu.Unlock()
+}
+
+func lookupConvertedProjectCode(projectID string) (string, bool) {
+	pid := strings.TrimSpace(projectID)
+	if pid == "" {
+		return "", false
+	}
+	convertedProjectCodeMu.RLock()
+	code, ok := convertedProjectCodeCache[pid]
+	convertedProjectCodeMu.RUnlock()
+	return code, ok
+}
+
+// AfterFind 在查询线索列表时通过 LEFT JOIN sal_projects 补齐真实项目业务编号（如 PRJ-2026-001），避免前端暴露内部主键。
+func (l *lead) AfterFind(tx *gorm.DB) error {
+	if l == nil || tx == nil || l.ConvertedProjectID == nil {
+		return nil
+	}
+	pid := strings.TrimSpace(*l.ConvertedProjectID)
+	if pid == "" {
+		return nil
+	}
+	var code string
+	err := tx.Session(&gorm.Session{NewDB: true}).
+		Table("sal_leads AS l").
+		Joins("LEFT JOIN sal_projects AS p ON p.id = l.converted_project_id").
+		Where("l.id = ?", l.ID).
+		Select("COALESCE(p.project_no, '')").
+		Scan(&code).Error
+	if err == nil {
+		storeConvertedProjectCode(pid, code)
+	}
+	return nil
+}
+
+// MarshalJSON 为已转立项的线索附带 convertedProjectCode（真实业务编号 PRJ-xxxx）。
+func (l lead) MarshalJSON() ([]byte, error) {
+	type leadAlias lead
+	out := struct {
+		leadAlias
+		ConvertedProjectCode string `json:"convertedProjectCode,omitempty"`
+	}{
+		leadAlias: leadAlias(l),
+	}
+	if l.ConvertedProjectID != nil {
+		if code, ok := lookupConvertedProjectCode(*l.ConvertedProjectID); ok {
+			out.ConvertedProjectCode = code
+		}
+	}
+	return json.Marshal(out)
+}
 
 func first(values ...string) string {
 	for _, v := range values {
@@ -181,6 +251,9 @@ func createProject(db *gorm.DB, u *shared.AuthUser, in projectInput, leadID stri
 			"expectedAmount": p.ExpectedAmount, "riskType": p.RiskType, "winStatus": p.WinStatus,
 		})
 	})
+	if err == nil && leadID != "" {
+		storeConvertedProjectCode(p.ID, p.ProjectNo)
+	}
 	return p, err
 }
 

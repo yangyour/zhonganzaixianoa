@@ -283,11 +283,11 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
         <div className="overflow-x-auto">
           <div className="min-w-[860px]">
             {groups.length > 0 && !allCollapsed && (
-              <div className="grid grid-cols-[minmax(195px,1.35fr)_110px_minmax(175px,1.1fr)_56px_minmax(215px,1.3fr)_88px] border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-[11px] font-semibold text-slate-500">
+              <div className="grid grid-cols-[minmax(195px,1.35fr)_110px_minmax(175px,1.1fr)_64px_minmax(215px,1.3fr)_88px] border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-[11px] font-semibold text-slate-500">
                 <div className="pl-5">产品型号与规格</div>
                 <div>原厂品牌</div>
                 <div>SN 码 / 网关 ID</div>
-                <div className="pr-3 text-right">数量</div>
+                <div className="pr-4 text-right">数量</div>
                 <div className="pl-4">维保周期与剩余天数</div>
                 <div className="text-right">状态</div>
               </div>
@@ -397,7 +397,11 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] bg-[#FAFBFD] px-5 py-1.5 pl-11 text-[11px]">
                                 <div className="flex min-w-0 items-center gap-2">
                                   <FileText className="h-3 w-3 shrink-0 text-[#2356D8]" />
-                                  <CodeChip value={contract.contractCode} copyable />
+                                  <CodeChip
+                                    value={contract.contractCode}
+                                    copyable
+                                    className="inline-flex w-fit"
+                                  />
                                   {contract.contractName && (
                                     <span className="truncate font-medium text-slate-700">
                                       {contract.contractName}
@@ -429,7 +433,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                                     ref={(el) => {
                                       rowRefs.current[row.id] = el;
                                     }}
-                                    className={`grid grid-cols-[minmax(195px,1.35fr)_110px_minmax(175px,1.1fr)_56px_minmax(215px,1.3fr)_88px] items-center border-b border-[#F1F5F9] px-4 py-2.5 text-xs transition-colors last:border-b-0 ${
+                                    className={`grid grid-cols-[minmax(195px,1.35fr)_110px_minmax(175px,1.1fr)_64px_minmax(215px,1.3fr)_88px] items-center border-b border-[#F1F5F9] px-4 py-2.5 text-xs transition-colors last:border-b-0 ${
                                       isHighlighted
                                         ? 'bg-[#EEF3FF] shadow-[inset_3px_0_0_#2356D8]'
                                         : 'bg-white hover:bg-[#F5F8FF] hover:shadow-[inset_3px_0_0_#2356D8]'
@@ -439,17 +443,23 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                                       <div className="truncate font-semibold text-slate-900">
                                         {row.productName}
                                       </div>
-                                      <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
-                                        {row.spec}
-                                      </div>
+                                      {row.spec && row.spec.trim() !== row.productName.trim() && (
+                                        <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
+                                          {row.spec}
+                                        </div>
+                                      )}
                                     </div>
 
                                     <div className="min-w-0 pr-2">
                                       <VendorLogo brand={row.brand} size="xs" showName />
                                     </div>
 
-                                    <div className="min-w-0 pr-2">
-                                      <CodeChip value={row.snCode} copyable />
+                                    <div className="flex min-w-0 flex-col items-start pr-2">
+                                      <CodeChip
+                                        value={row.snCode}
+                                        copyable
+                                        className="inline-flex w-fit"
+                                      />
                                       {hasDistinctGateway && row.gatewayId && (
                                         <div className="mt-1 flex items-center gap-1 font-mono text-[10.5px] text-slate-400">
                                           <span>网关</span>
@@ -458,7 +468,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                                       )}
                                     </div>
 
-                                    <div className="text-right font-semibold tabular-nums text-slate-900">
+                                    <div className="pr-4 text-right font-semibold tabular-nums text-slate-900">
                                       {row.qty}
                                     </div>
 

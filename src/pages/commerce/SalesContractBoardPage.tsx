@@ -1422,11 +1422,12 @@ export const SalesContractBoardPage: React.FC = () => {
           activeContract ? (() => {
             const nextStage = getNextStageNode(activeContract);
             const curNode = activeContract.contractStageNode || '待审批';
+            const isCompleted = curNode === '已完成' || activeContract.status === '已完成';
             const urgeKey = `${activeContract.id}:${curNode}`;
             return (
               <div className="flex w-full flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  {purchaseEnabled && (
+                  {purchaseEnabled && !isCompleted && (
                     <button
                       type="button"
                       onClick={() => launchContractWorkflow('wf_purchase_contract', activeContract)}
@@ -2050,16 +2051,18 @@ export const SalesContractBoardPage: React.FC = () => {
                         ) : (
                           <div className="flex flex-col items-center justify-center gap-2.5 py-7 text-center text-slate-500">
                             <div>尚未关联上游采购订单</div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                launchContractWorkflow('wf_purchase_contract', activeContract)
-                              }
-                              className="oa-btn-subtle text-xs"
-                            >
-                              <ShoppingCart className="h-3.5 w-3.5" />
-                              下发采购订单
-                            </button>
+                            {!(activeContract.contractStageNode === '已完成' || activeContract.status === '已完成') && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  launchContractWorkflow('wf_purchase_contract', activeContract)
+                                }
+                                className="oa-btn-subtle text-xs"
+                              >
+                                <ShoppingCart className="h-3.5 w-3.5" />
+                                下发采购订单
+                              </button>
+                            )}
                           </div>
                         ))}
 

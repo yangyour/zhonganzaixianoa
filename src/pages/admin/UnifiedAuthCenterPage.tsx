@@ -329,6 +329,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
   };
 
   const handleKickSession = async (session: OnlineSessionRecord) => {
+    if (session.isCurrent) return;
     try {
       await authApi.kickSession(session.id);
       setSessions((prev) => prev.filter((item) => item.id !== session.id));
@@ -340,16 +341,18 @@ export const UnifiedAuthCenterPage: React.FC = () => {
 
   const filteredSessions = useMemo(() => {
     const kw = sessionKeyword.trim().toLowerCase();
-    if (!kw) return sessions;
-    return sessions.filter(
-      (s) =>
-        s.user.toLowerCase().includes(kw) ||
-        (s.username?.toLowerCase().includes(kw) ?? false) ||
-        s.role.toLowerCase().includes(kw) ||
-        s.ip.toLowerCase().includes(kw) ||
-        s.method.toLowerCase().includes(kw) ||
-        formatDeviceUA(s.device).toLowerCase().includes(kw)
-    );
+    const list = !kw
+      ? [...sessions]
+      : sessions.filter(
+          (s) =>
+            s.user.toLowerCase().includes(kw) ||
+            (s.username?.toLowerCase().includes(kw) ?? false) ||
+            s.role.toLowerCase().includes(kw) ||
+            s.ip.toLowerCase().includes(kw) ||
+            s.method.toLowerCase().includes(kw) ||
+            formatDeviceUA(s.device).toLowerCase().includes(kw)
+        );
+    return list.sort((a, b) => Number(Boolean(b.isCurrent)) - Number(Boolean(a.isCurrent)));
   }, [sessions, sessionKeyword]);
 
   const sessionColumns: TableProps<OnlineSessionRecord>['columns'] = [
@@ -426,26 +429,32 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     {
       title: '会话控制',
       key: 'action',
-      width: 112,
+      width: 116,
       align: 'right',
-      render: (_, s) => (
-        <Popconfirm
-          title={`确认强制下线 ${s.user} 的登录会话？`}
-          okText="确认下线"
-          cancelText="取消"
-          okButtonProps={{ danger: true }}
-          onConfirm={() => handleKickSession(s)}
-        >
-          <Button
-            size="small"
-            danger
-            icon={<LogOut className="h-3 w-3" />}
-            className="inline-flex items-center text-[11.5px]"
+      render: (_, s) =>
+        s.isCurrent ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11.5px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />
+            当前会话
+          </span>
+        ) : (
+          <Popconfirm
+            title={`确认强制下线 ${s.user} 的登录会话？`}
+            okText="确认下线"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => handleKickSession(s)}
           >
-            强制下线
-          </Button>
-        </Popconfirm>
-      ),
+            <Button
+              size="small"
+              danger
+              icon={<LogOut className="h-3 w-3" />}
+              className="inline-flex items-center text-[11.5px]"
+            >
+              强制下线
+            </Button>
+          </Popconfirm>
+        ),
     },
   ];
 
@@ -867,6 +876,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                 loading={sessionsLoading}
                 columns={sessionColumns}
                 dataSource={filteredSessions}
+                rowClassName={(record) => (record.isCurrent ? 'bg-[#F5F8FF]/65' : '')}
                 pagination={filteredSessions.length > 10 ? { pageSize: 10, size: 'small' } : false}
                 scroll={{ x: 820 }}
                 locale={{

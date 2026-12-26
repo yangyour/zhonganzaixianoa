@@ -722,7 +722,7 @@ export const CustomerArchivePage: React.FC = () => {
             value={keyword}
             onChange={setKeyword}
             placeholder="搜企业名 / 归属人"
-            widthClass="w-36"
+            widthClass="w-48 min-w-[180px]"
           />
           <button
             type="button"
@@ -1260,8 +1260,8 @@ export const CustomerArchivePage: React.FC = () => {
           )}
 
           {isFeatureEnabled('hr.core') && handoverRecs.length > 0 && (
-            <div className="rounded-xl border border-[#DCE3EE] bg-[#FAFBFD] p-3">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+            <div>
+              <div className="mb-1.5 flex items-center gap-1.5 font-medium text-slate-600">
                 <Sparkles className="h-3.5 w-3.5 text-[#2356D8]" />
                 <span>推荐接棒人选</span>
               </div>
@@ -1279,7 +1279,7 @@ export const CustomerArchivePage: React.FC = () => {
                       className={`inline-flex flex-wrap items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] ring-1 ring-inset transition ${
                         active
                           ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-[#2356D8]'
-                          : 'bg-white text-slate-600 ring-[#E2E8F0] hover:text-[#2356D8]'
+                          : 'bg-[#FAFBFD] text-slate-600 ring-[#E2E8F0] hover:bg-white hover:text-[#2356D8]'
                       }`}
                     >
                       <span className="font-semibold text-slate-900">{rec.name}</span>

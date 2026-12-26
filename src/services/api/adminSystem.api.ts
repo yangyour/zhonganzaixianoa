@@ -1861,41 +1861,417 @@ export function verifyAuditLogsChain(records: AuditLogRecord[]): {
   };
 }
 
+const KNOWN_ACCOUNT_DISPLAY_NAMES: Record<string, string> = {
+  admin: '向望俊',
+  xiangwangjun: '向望俊',
+  chenzy: '陈志远',
+  wanghy: '王海洋',
+  fangm: '方明',
+  lijh: '李嘉豪',
+  lijiahao: '李嘉豪',
+  wusq: '吴思琪',
+  wusiqi: '吴思琪',
+  sunxm: '孙晓梅',
+  zhaojianguo: '赵建国',
+};
+
+const KNOWN_DEPT_DISPLAY_NAMES: Record<string, string> = {
+  'dept:office': '龙讯智算',
+  'dept:sales-1': '销售一部',
+  'dept:presales': '售前部',
+  'dept:finance': '财务部',
+};
+
+const KNOWN_ROLE_DISPLAY_NAMES: Record<string, string> = {
+  'role:admin': '总经理',
+  'role:director': '销售总监',
+  'role:sales': '销售职员',
+  'role:presales': '售前职员',
+  'role:delivery': '售后职员',
+  'role:finance': '财务职员',
+  'role:business-finance': '商务职员',
+};
+
+function resolveAccountDisplayName(value: string): string {
+  const key = value.trim().toLowerCase().replace(/^user:/, '');
+  return KNOWN_ACCOUNT_DISPLAY_NAMES[key] || '';
+}
+
 const AUDIT_MODULE_LABELS: Record<string, string> = {
   depts: '组织架构',
   users: '组织架构',
+  org: '组织架构',
   roles: '组织角色',
   dictionaries: '数据字典',
   'dictionary-items': '数据字典',
   settings: '系统设置',
+  system: '系统设置',
   admins: '管理员授权',
+  auth: '统一认证',
   'oauth-clients': '开放接口',
   customer: '客户渠道',
+  customers: '客户渠道',
   assetchannel: '渠道资产',
+  channel: '渠道资产',
   sales: '销售管理',
   commerce: '商务管理',
+  contract: '商务管理',
   delivery: '交付管理',
+  project: '交付管理',
   serviceticket: '工单服务',
+  ticket: '工单服务',
   operation: '续费经营',
+  renewal: '续费经营',
   kpi: '经营分析',
+  analytics: '经营分析',
   synergy: '协同办公',
+  workflow: '流程审批',
+  methodology: '销售方法论',
+  ai: 'AI 助理',
+  integration: '外部对接',
 };
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
   create: '新增记录',
   update: '更新配置',
   delete: '删除记录',
-  handover: '工作交接',
+  remove: '删除记录',
+  seal: '电子签章',
+  urge: '合同催办',
+  'daily-report.review': '日报批复',
+  'daily_report.review': '日报批复',
+  'daily-report.create': '提交日报',
+  'daily_report.create': '提交日报',
+  'daily-report.update': '更新日报',
+  'daily_report.update': '更新日报',
+  approve: '审批通过',
+  reject: '审批驳回',
+  return: '审批退回',
+  submit: '提交审批',
+  cancel: '撤回申请',
+  resign: '离职交接',
+  handover: '资产交接',
   'reset-password': '重置密码',
+  'reset_password': '重置密码',
   members: '分配角色成员',
   'rotate-secret': '重置客户端密钥',
+  'rotate_secret': '重置客户端密钥',
+  'settings.update': '保存系统设置',
+  'methodology.update': '更新销售方法论',
+  calibrate: '校准经营指标',
+  claim: '认领公海客户',
+  review: '审批复核',
+  contact: '维护客户联系人',
+  'iron-triangle': '调整铁三角成员',
+  'iron_triangle': '调整铁三角成员',
+  advance: '推进项目阶段',
+  'renewals.generate': '生成续费机会',
+  'renewals.confirm_win': '确认续费赢单',
+  'renewals.confirm-win': '确认续费赢单',
+  'renewals.update': '更新续费记录',
+  'brand.convert': '品牌线索转化',
+  'customer.create': '新建客户商机',
+  'customer.stage': '推进客户阶段',
+  'channel.follow': '记录渠道跟进',
+  'channel.handover': '渠道资产交接',
+  'channel.export': '导出渠道数据',
+  export: '导出数据',
+  import: '导入数据',
+  login: '账号登录',
+  logout: '退出登录',
+  kick: '强制下线',
+  enable: '启用配置',
+  disable: '停用配置',
+  sync: '数据同步',
+  publish: '发布配置',
+  assign: '指派负责人',
+  transfer: '移交记录',
+  close: '关闭单据',
+  reopen: '重新开启',
+  comment: '添加批注',
+  upload: '上传附件',
+  download: '下载文件',
 };
+
+const AUDIT_ACTION_NOUNS: Record<string, string> = {
+  'daily-report': '日报',
+  'daily_report': '日报',
+  report: '报表',
+  settings: '系统设置',
+  setting: '系统设置',
+  contract: '合同',
+  seal: '签章',
+  order: '单据',
+  ticket: '工单',
+  'service-ticket': '工单',
+  project: '项目',
+  customer: '客户',
+  channel: '渠道',
+  user: '成员',
+  role: '角色',
+  dept: '部门',
+  dict: '数据字典',
+  dictionary: '数据字典',
+  renewal: '续费',
+  renewals: '续费',
+  opportunity: '商机',
+  workflow: '流程',
+  invoice: '开票',
+  payment: '回款',
+  methodology: '方法论',
+};
+
+const AUDIT_ACTION_VERBS: Record<string, string> = {
+  create: '新增',
+  add: '新增',
+  update: '更新',
+  edit: '编辑',
+  save: '保存',
+  delete: '删除',
+  remove: '删除',
+  review: '批复',
+  approve: '审批通过',
+  reject: '审批驳回',
+  seal: '电子签章',
+  urge: '催办',
+  handover: '资产交接',
+  resign: '离职交接',
+  export: '导出',
+  import: '导入',
+  sync: '同步',
+  assign: '指派',
+  close: '关闭',
+  cancel: '撤回',
+  submit: '提交',
+  advance: '推进',
+  convert: '转化',
+  calibrate: '校准',
+  follow: '跟进',
+};
+
+function hasChinese(text: string): boolean {
+  return /[\u4e00-\u9fa5]/.test(text);
+}
+
+function formatAuditModule(rawModule: string): string {
+  const trimmed = rawModule.trim();
+  if (!trimmed) return '系统治理';
+  const lower = trimmed.toLowerCase();
+  if (AUDIT_MODULE_LABELS[lower]) return AUDIT_MODULE_LABELS[lower];
+  if (hasChinese(trimmed)) return trimmed;
+  return '系统治理';
+}
+
+function formatAuditAction(rawAction: string, rawModule: string, moduleLabel: string): string {
+  const trimmed = rawAction.trim();
+  if (!trimmed) return '业务操作';
+  if (hasChinese(trimmed)) return trimmed;
+
+  const lower = trimmed.toLowerCase();
+  const hyphenated = lower.replace(/_/g, '-');
+  const modLower = rawModule.trim().toLowerCase();
+
+  // 1. 模块限定精确匹配（如 settings + update -> 保存系统设置）
+  const scopedKey = `${modLower}.${lower}`;
+  const scopedHyphenKey = `${modLower}.${hyphenated}`;
+  if (AUDIT_ACTION_LABELS[scopedKey]) return AUDIT_ACTION_LABELS[scopedKey];
+  if (AUDIT_ACTION_LABELS[scopedHyphenKey]) return AUDIT_ACTION_LABELS[scopedHyphenKey];
+
+  // 2. 动作直接匹配
+  if (AUDIT_ACTION_LABELS[lower]) return AUDIT_ACTION_LABELS[lower];
+  if (AUDIT_ACTION_LABELS[hyphenated]) return AUDIT_ACTION_LABELS[hyphenated];
+
+  // 3. HTTP 方法 + 路径格式兜底（如 POST /api/v1/service-tickets/:id/close）
+  const httpMatch = /^(GET|POST|PUT|PATCH|DELETE)\s+(\S+)$/i.exec(trimmed);
+  if (httpMatch) {
+    const method = httpMatch[1].toUpperCase();
+    const path = httpMatch[2].toLowerCase();
+    if (path.includes('seal')) return '电子签章';
+    if (path.includes('review')) return '审批批复';
+    if (path.includes('approve')) return '审批通过';
+    if (path.includes('reject')) return '审批驳回';
+    if (path.includes('close')) return '关闭单据';
+    if (path.includes('assign')) return '指派处理人';
+    if (path.includes('handover')) return '资产交接';
+    if (path.includes('comment') || path.includes('reply')) return '工单回复';
+    if (method === 'POST') return `新增${moduleLabel}记录`;
+    if (method === 'PUT' || method === 'PATCH') return `更新${moduleLabel}记录`;
+    if (method === 'DELETE') return `删除${moduleLabel}记录`;
+  }
+
+  // 4. 点分/下划线复合动作拆解兜底
+  const dotParts = lower.split('.').filter(Boolean);
+  if (dotParts.length >= 2) {
+    const nounRaw = dotParts[0];
+    const verbRaw = dotParts[dotParts.length - 1];
+    const noun = AUDIT_ACTION_NOUNS[nounRaw] || AUDIT_ACTION_NOUNS[nounRaw.replace(/_/g, '-')];
+    const verb = AUDIT_ACTION_VERBS[verbRaw] || AUDIT_ACTION_VERBS[verbRaw.replace(/_/g, '-')];
+    if (noun && verb) return `${verb}${noun}`;
+    if (verb) return `${verb}${moduleLabel}`;
+  }
+
+  const tokens = hyphenated.split('-').filter(Boolean);
+  for (let i = tokens.length - 1; i >= 0; i -= 1) {
+    const verb = AUDIT_ACTION_VERBS[tokens[i]];
+    if (verb) {
+      const nounToken = tokens.slice(0, i).join('-');
+      const noun = AUDIT_ACTION_NOUNS[nounToken];
+      return noun ? `${verb}${noun}` : `${verb}${moduleLabel}`;
+    }
+  }
+
+  return `${moduleLabel}操作`;
+}
+
+function pickReadableString(obj: Record<string, unknown> | null, keys: string[]): string {
+  if (!obj) return '';
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim();
+    }
+  }
+  return '';
+}
+
+function isOpaqueInternalId(val: string): boolean {
+  const s = val.trim();
+  if (!s || s === '-') return true;
+  if (/^\d+$/.test(s)) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return true;
+  if (/^[a-z]{1,5}\d*[-_][a-z0-9_-]{1,12}$/i.test(s)) return true;
+  return false;
+}
+
+function formatAuditTarget(
+  rawTarget: string,
+  rawModule: string,
+  rawAction: string,
+  moduleLabel: string,
+  actionLabel: string,
+  detailStr: string,
+  beforeData: Record<string, unknown> | null,
+  afterData: Record<string, unknown> | null
+): string {
+  const trimmed = rawTarget.trim();
+  if (trimmed && hasChinese(trimmed)) return trimmed;
+
+  const lower = trimmed.toLowerCase();
+  const actionLower = rawAction.trim().toLowerCase();
+  const modLower = rawModule.trim().toLowerCase();
+
+  // 1. 系统预置对象标识友好转换
+  if (lower === 'sys_settings:1' || lower === 'settings:1' || (modLower === 'settings' && lower === '1')) {
+    return '企业基础与安全策略配置';
+  }
+  if (lower === 'org:baseline') return '组织架构与 20 项标准角色基线';
+  if (lower === 'dict:catalog') return '全量标准业务数据字典目录';
+  if (lower === 'admin:super') return '系统超级管理员授权';
+
+  if (lower.startsWith('user:')) {
+    const disp = resolveAccountDisplayName(lower);
+    const uname = trimmed.slice(5);
+    return disp ? `员工档案 · ${disp}` : `员工档案 (${uname})`;
+  }
+  if (lower.startsWith('dept:')) {
+    const dName = KNOWN_DEPT_DISPLAY_NAMES[lower] || pickReadableString(afterData, ['name']) || pickReadableString(beforeData, ['name']);
+    return dName ? `组织部门 · ${dName}` : '组织部门节点';
+  }
+  if (lower.startsWith('role:')) {
+    const rName = KNOWN_ROLE_DISPLAY_NAMES[lower] || pickReadableString(afterData, ['name']) || pickReadableString(beforeData, ['name']);
+    return rName ? `组织角色 · ${rName}` : '组织角色配置';
+  }
+
+  // 2. 从变更上下文提取业务可读标题/单号/归属人
+  const titleFromData =
+    pickReadableString(afterData, [
+      'contractName',
+      'projectName',
+      'customerName',
+      'title',
+      'name',
+      'label',
+      'companyName',
+      'clientName',
+      'summary',
+    ]) ||
+    pickReadableString(beforeData, [
+      'contractName',
+      'projectName',
+      'customerName',
+      'title',
+      'name',
+      'label',
+      'companyName',
+      'clientName',
+      'summary',
+    ]);
+  const codeFromData =
+    pickReadableString(afterData, ['contractNo', 'orderNo', 'ticketNo', 'code', 'clientId']) ||
+    pickReadableString(beforeData, ['contractNo', 'orderNo', 'ticketNo', 'code', 'clientId']);
+  const ownerId =
+    pickReadableString(afterData, ['ownerName', 'ownerId', 'userName', 'username']) ||
+    pickReadableString(beforeData, ['ownerName', 'ownerId', 'userName', 'username']);
+  const ownerDisplay = ownerId
+    ? hasChinese(ownerId)
+      ? ownerId
+      : resolveAccountDisplayName(ownerId)
+    : '';
+
+  if (actionLower.includes('daily-report') || actionLower.includes('daily_report') || /^dr[-_]/i.test(trimmed)) {
+    if (titleFromData && hasChinese(titleFromData)) return titleFromData;
+    return ownerDisplay ? `工作日报 · ${ownerDisplay}` : '员工工作日报审阅单';
+  }
+
+  if (actionLower === 'seal' || /^sc\d*[-_]/i.test(trimmed)) {
+    if (titleFromData && codeFromData) return `${codeFromData} · ${titleFromData}`;
+    if (titleFromData) return `销售合同签章 · ${titleFromData}`;
+    if (codeFromData) return `销售合同签章单 · ${codeFromData}`;
+    return '销售合同电子签章单';
+  }
+
+  if (actionLower === 'methodology.update') {
+    const ver = afterData?.version;
+    return ver !== undefined ? `销售方法论配置 (v${String(ver)})` : '销售方法论配置';
+  }
+
+  if (titleFromData && codeFromData && titleFromData !== codeFromData) {
+    return `${titleFromData} (${codeFromData})`;
+  }
+  if (titleFromData && hasChinese(titleFromData)) {
+    return titleFromData;
+  }
+
+  // 3. 常见内部短 ID 前缀语义映射
+  if (/^(po|prj|dlv)[-_]/i.test(trimmed)) return '交付项目实施单';
+  if (/^(tk|wo|st)[-_]/i.test(trimmed)) return '运维服务工单';
+  if (/^(opp|lead)[-_]/i.test(trimmed)) return '销售商机记录';
+  if (/^(cust|cus)[-_]/i.test(trimmed)) return '客户主数据档案';
+  if (/^(wf|proc)[-_]/i.test(trimmed)) return '业务审批流程单';
+  if (/^(rn|ren)[-_]/i.test(trimmed)) return '维保续费机会单';
+  if (/^(ch|partner)[-_]/i.test(trimmed)) return '渠道伙伴档案';
+
+  // 4. 若 detail 有精炼中文摘要且原 target 是无语义内部短 ID，则优先采用摘要
+  if (detailStr && hasChinese(detailStr) && !detailStr.startsWith('{') && isOpaqueInternalId(trimmed)) {
+    return detailStr.length > 36 ? `${detailStr.slice(0, 36)}…` : detailStr;
+  }
+
+  if (codeFromData) {
+    return `${moduleLabel} · ${codeFromData}`;
+  }
+
+  if (isOpaqueInternalId(trimmed)) {
+    return ownerDisplay ? `${actionLabel} · ${ownerDisplay}` : `${moduleLabel}业务单据`;
+  }
+
+  return trimmed;
+}
 
 function normalizeAuditLogRecord(raw: Record<string, unknown>): AuditLogRecord {
   const rawModule = String(raw.module || '');
   const rawAction = String(raw.action || '');
-  const moduleName = AUDIT_MODULE_LABELS[rawModule] || rawModule || '系统治理';
-  const actionName = AUDIT_ACTION_LABELS[rawAction] || rawAction || '操作变更';
+  const moduleName = formatAuditModule(rawModule);
+  const actionName = formatAuditAction(rawAction, rawModule, moduleName);
   const beforeData =
     raw.beforeData && typeof raw.beforeData === 'object' && !Array.isArray(raw.beforeData)
       ? (raw.beforeData as Record<string, unknown>)
@@ -1904,19 +2280,21 @@ function normalizeAuditLogRecord(raw: Record<string, unknown>): AuditLogRecord {
     raw.afterData && typeof raw.afterData === 'object' && !Array.isArray(raw.afterData)
       ? (raw.afterData as Record<string, unknown>)
       : null;
-  let detailStr = typeof raw.detail === 'string' ? raw.detail : '';
+  let detailStr = typeof raw.detail === 'string' ? raw.detail.trim() : '';
   let resolvedBefore = beforeData;
   let resolvedAfter = afterData;
-  if (!resolvedBefore && !resolvedAfter && detailStr.startsWith('{')) {
+  if (detailStr.startsWith('{')) {
     try {
       const parsed = JSON.parse(detailStr) as Record<string, unknown>;
-      if (typeof parsed.summary === 'string' && parsed.summary) {
-        detailStr = parsed.summary;
+      if (typeof parsed.summary === 'string' && parsed.summary.trim()) {
+        detailStr = parsed.summary.trim();
+      } else {
+        detailStr = '';
       }
-      if (parsed.beforeData && typeof parsed.beforeData === 'object') {
+      if (!resolvedBefore && parsed.beforeData && typeof parsed.beforeData === 'object') {
         resolvedBefore = parsed.beforeData as Record<string, unknown>;
       }
-      if (parsed.afterData && typeof parsed.afterData === 'object') {
+      if (!resolvedAfter && parsed.afterData && typeof parsed.afterData === 'object') {
         resolvedAfter = parsed.afterData as Record<string, unknown>;
       }
       if (!resolvedBefore && !resolvedAfter && Object.keys(parsed).length > 0) {
@@ -1926,14 +2304,33 @@ function normalizeAuditLogRecord(raw: Record<string, unknown>): AuditLogRecord {
       // keep raw detail string
     }
   }
+  const rawOperator = String(raw.operator || raw.userName || '').trim();
+  const username = String(raw.username || raw.userId || 'system').trim();
+  const resolvedOperator =
+    (rawOperator && hasChinese(rawOperator) ? rawOperator : '') ||
+    resolveAccountDisplayName(rawOperator || username) ||
+    rawOperator ||
+    '系统';
+  const rawTarget = String(raw.target || raw.targetId || '');
+  const friendlyTarget = formatAuditTarget(
+    rawTarget,
+    rawModule,
+    rawAction,
+    moduleName,
+    actionName,
+    detailStr,
+    resolvedBefore,
+    resolvedAfter
+  );
+
   return {
     id: String(raw.id || ''),
     seqNo: typeof raw.seqNo === 'number' ? raw.seqNo : Number(raw.seqNo || 0),
-    operator: String(raw.operator || raw.userName || '系统'),
-    username: String(raw.username || raw.userId || 'system'),
+    operator: resolvedOperator,
+    username: username || 'system',
     module: moduleName,
     action: actionName,
-    target: String(raw.target || raw.targetId || '-'),
+    target: friendlyTarget,
     time: formatSafeDateTime(raw.time ?? raw.createdAt, true) || getNowDateTimeStr(),
     ip: String(raw.ip || '127.0.0.1'),
     detail: detailStr === '{}' ? '' : detailStr,
@@ -1967,7 +2364,16 @@ function normalizeLoginLogRecord(raw: Record<string, unknown>): LoginLogRecord {
   const ua = String(raw.browser || raw.userAgent || '');
   const ip = String(raw.ip || '127.0.0.1');
   const rawStatus = String(raw.status || '');
-  const username = String(raw.username || '');
+  const username = String(raw.username || '').trim();
+  const candidateNames = [raw.userName, raw.name, raw.displayName, raw.realName]
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .filter(Boolean);
+  const preferredChinese = candidateNames.find((n) => hasChinese(n));
+  const mappedFallback = resolveAccountDisplayName(username);
+  const nonIdenticalCandidate = candidateNames.find(
+    (n) => n.toLowerCase() !== username.toLowerCase()
+  );
+  const resolvedName = preferredChinese || mappedFallback || nonIdenticalCandidate || username || '系统用户';
   const source: LoginLogRecord['source'] =
     raw.source === 'PC门户' || raw.source === '移动端' || raw.source === '管理后台'
       ? raw.source
@@ -1984,7 +2390,7 @@ function normalizeLoginLogRecord(raw: Record<string, unknown>): LoginLogRecord {
     /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
   return {
     id: String(raw.id || ''),
-    name: String(raw.name || raw.displayName || username || '系统用户'),
+    name: resolvedName,
     username: username || '-',
     source,
     status: rawStatus === 'success' || rawStatus === '成功' ? '成功' : '失败',
@@ -2004,15 +2410,29 @@ export async function listAuditLogs(query?: AuditLogsQuery): Promise<{
     if (query?.startDate) qs.set('startDate', query.startDate);
     if (query?.endDate) qs.set('endDate', query.endDate);
     if (query?.operator) qs.set('operator', query.operator);
-    if (query?.keyword) qs.set('keyword', query.keyword);
+    if (query?.keyword || (query?.module && query.module !== '全部')) {
+      qs.set('pageSize', '200');
+    }
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     const res = await request<
       Record<string, unknown>[] | { items: Record<string, unknown>[]; summary?: AuditChainSummary }
     >(`/admin/system/audit-logs${suffix}`);
     const rawItems = Array.isArray(res.data) ? res.data : res.data?.items || [];
     const normalized = rawItems.map(normalizeAuditLogRecord);
+    const kw = query?.keyword?.trim().toLowerCase() || '';
     const filtered = normalized.filter((rec) => {
       if (query?.module && query.module !== '全部' && rec.module !== query.module) return false;
+      if (kw) {
+        return (
+          rec.operator.toLowerCase().includes(kw) ||
+          rec.username.toLowerCase().includes(kw) ||
+          rec.module.toLowerCase().includes(kw) ||
+          rec.action.toLowerCase().includes(kw) ||
+          rec.target.toLowerCase().includes(kw) ||
+          rec.ip.toLowerCase().includes(kw) ||
+          rec.detail.toLowerCase().includes(kw)
+        );
+      }
       return true;
     });
     const remoteSummary = !Array.isArray(res.data) ? res.data?.summary : undefined;
@@ -2055,6 +2475,7 @@ export async function listAuditLogs(query?: AuditLogsQuery): Promise<{
 export async function listLoginLogs(query?: LoginLogsQuery): Promise<LoginLogRecord[]> {
   if (API_MODE === 'remote') {
     const qs = new URLSearchParams();
+    qs.set('pageSize', '50');
     if (query?.startDate) qs.set('startDate', query.startDate);
     if (query?.endDate) qs.set('endDate', query.endDate);
     if (query?.source) qs.set('source', query.source);

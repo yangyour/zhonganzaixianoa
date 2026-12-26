@@ -838,22 +838,35 @@ export const SalesLeadsPage: React.FC = () => {
                             </button>
                           ) : item.status === '跟进中' ? (
                             <ActionPill onClick={() => openConvertModal(item)}>转立项</ActionPill>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                navigate(
-                                  `/application/sales/projectManage?q=${encodeURIComponent(
-                                    item.linkedProjectCode || item.customer.slice(0, 6)
-                                  )}`
-                                )
-                              }
-                              className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200 transition hover:bg-emerald-100"
-                            >
-                              <span>{item.linkedProjectCode || '查看项目'}</span>
-                              <ArrowUpRight className="h-3 w-3" />
-                            </button>
-                          )}
+                          ) : (() => {
+                            const rawCode = (item.linkedProjectCode || '').trim();
+                            const displayCode =
+                              rawCode &&
+                              !/^sal-p-/i.test(rawCode) &&
+                              !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                                rawCode
+                              )
+                                ? rawCode
+                                : '';
+                            return (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigate(
+                                    `/application/sales/projectManage?q=${encodeURIComponent(
+                                      displayCode || item.customer.slice(0, 6)
+                                    )}`
+                                  )
+                                }
+                                className={`inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200 transition hover:bg-emerald-100 ${
+                                  displayCode ? 'font-mono' : ''
+                                }`}
+                              >
+                                <span>{displayCode || '查看项目'}</span>
+                                <ArrowUpRight className="h-3 w-3" />
+                              </button>
+                            );
+                          })()}
                         </div>
                       </td>
                     </tr>

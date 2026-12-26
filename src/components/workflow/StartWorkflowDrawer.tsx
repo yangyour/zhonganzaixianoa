@@ -347,7 +347,7 @@ export const StartWorkflowDrawer: React.FC = () => {
         ) : undefined
       }
       tone={isLowMargin ? 'rose' : 'brand'}
-      widthClass={needsPricing ? 'max-w-3xl' : 'max-w-xl'}
+      widthClass={needsPricing ? 'max-w-4xl' : 'max-w-xl'}
       footer={
         <div className="flex w-full items-center justify-between gap-3">
           {needsPricing && lines.length > 0 ? (
@@ -497,15 +497,23 @@ export const StartWorkflowDrawer: React.FC = () => {
               }
             >
               <div className="overflow-x-auto border-y border-[#EDF2F7]">
-                <table className="w-full min-w-[600px] text-left text-[11.5px]">
+                <table className="w-full min-w-[722px] table-fixed text-left text-[11.5px]">
+                  <colgroup>
+                    <col className="min-w-[260px]" />
+                    <col className="w-[82px]" />
+                    <col className="w-[116px]" />
+                    <col className="w-[116px]" />
+                    <col className="w-[104px]" />
+                    <col className="w-[44px]" />
+                  </colgroup>
                   <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-slate-500">
                     <tr>
-                      <th className="px-2 py-2">标准产品 / 型号</th>
-                      <th className="w-16 px-2 py-2 text-right">数量</th>
-                      <th className="w-24 px-2 py-2 text-right">采购成本价</th>
-                      <th className="w-24 px-2 py-2 text-right">含税报价</th>
-                      <th className="w-24 px-2 py-2 text-right">行小计</th>
-                      <th className="w-10 px-2 py-2 text-center">删</th>
+                      <th className="whitespace-nowrap px-2 py-2">标准产品 / 型号</th>
+                      <th className="w-[82px] whitespace-nowrap px-2 py-2 text-right">数量</th>
+                      <th className="w-[116px] whitespace-nowrap px-2 py-2 text-right">采购成本价</th>
+                      <th className="w-[116px] whitespace-nowrap px-2 py-2 text-right">含税报价</th>
+                      <th className="w-[104px] whitespace-nowrap px-2 py-2 text-right">行小计</th>
+                      <th className="w-[44px] whitespace-nowrap px-1.5 py-2 text-center">操作</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EDF2F7]">
@@ -515,6 +523,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                           <Select
                             size="small"
                             showSearch
+                            popupMatchSelectWidth={false}
                             className="w-full"
                             value={line.catalogId}
                             onChange={(val) => changeLineCatalog(line.id, val)}
@@ -530,7 +539,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                             onChange={(e) =>
                               updateLine(line.id, { qty: Math.max(1, Number(e.target.value) || 1) })
                             }
-                            className="w-full rounded border border-[#D8E0EB] px-1.5 py-1 text-right tabular-nums outline-none focus:border-[#2356D8]"
+                            className="w-full min-w-0 rounded border border-[#D8E0EB] px-2 py-1 text-right tabular-nums outline-none focus:border-[#2356D8]"
                           />
                         </td>
                         <td className="px-2 py-2">
@@ -541,7 +550,7 @@ export const StartWorkflowDrawer: React.FC = () => {
                             onChange={(e) =>
                               updateLine(line.id, { costPrice: Math.max(0, Number(e.target.value) || 0) })
                             }
-                            className="w-full rounded border border-[#D8E0EB] px-1.5 py-1 text-right tabular-nums text-slate-500 outline-none focus:border-[#2356D8]"
+                            className="w-full min-w-0 rounded border border-[#D8E0EB] px-2 py-1 text-right tabular-nums text-slate-500 outline-none focus:border-[#2356D8]"
                           />
                         </td>
                         <td className="px-2 py-2">
@@ -552,13 +561,13 @@ export const StartWorkflowDrawer: React.FC = () => {
                             onChange={(e) =>
                               updateLine(line.id, { unitPrice: Math.max(0, Number(e.target.value) || 0) })
                             }
-                            className="w-full rounded border border-[#D8E0EB] px-1.5 py-1 text-right font-semibold tabular-nums text-slate-900 outline-none focus:border-[#2356D8]"
+                            className="w-full min-w-0 rounded border border-[#D8E0EB] px-2 py-1 text-right font-semibold tabular-nums text-slate-900 outline-none focus:border-[#2356D8]"
                           />
                         </td>
                         <td className="whitespace-nowrap px-2 py-2 text-right font-semibold tabular-nums text-[#2356D8]">
                           ¥{(line.qty * line.unitPrice).toLocaleString('zh-CN')}
                         </td>
-                        <td className="px-2 py-2 text-center">
+                        <td className="px-1.5 py-2 text-center">
                           <button
                             type="button"
                             disabled={lines.length <= 1}

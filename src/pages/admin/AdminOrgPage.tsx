@@ -112,6 +112,10 @@ const DATA_SCOPE_TAG_CLASS: Record<DataScopeMode, string> = {
 
 const DEFAULT_ROLE_GROUPS: OrgRoleGroup[] = ['企业核心角色', '系统角色'];
 
+function normalizeBrandLabel(label?: string | null): string {
+  return (label || '').replace(/龙讯智数/g, '龙讯智算').trim();
+}
+
 function getUserStatusLabel(status: OrgUserStatus): string {
   if (status === 'active') return '在职';
   if (status === 'disabled') return '已停用';
@@ -153,13 +157,21 @@ const OrgMemberTransfer: React.FC<{
   const dataSource: TransferUserRecord[] = useMemo(() => {
     return users
       .filter((u) => {
+        if (onlyActive && u.status === 'resigned') {
+          if (mode === 'role') return false;
+          if (!targetSet.has(u.id)) return false;
+        }
         if (targetSet.has(u.id)) return true;
-        if (onlyActive && u.status === 'resigned') return false;
         if (scopedDeptIds && !scopedDeptIds.has(u.deptId)) return false;
         return true;
       })
       .map((u) => ({ key: u.id, user: u }));
-  }, [users, targetSet, onlyActive, scopedDeptIds]);
+  }, [users, targetSet, onlyActive, mode, scopedDeptIds]);
+
+  const visibleTargetKeys = useMemo(() => {
+    const validKeySet = new Set(dataSource.map((item) => item.key));
+    return targetKeys.filter((key) => validKeySet.has(key));
+  }, [dataSource, targetKeys]);
 
   const sourceCandidateCount = useMemo(
     () => dataSource.filter((item) => !targetSet.has(item.key)).length,
@@ -178,7 +190,7 @@ const OrgMemberTransfer: React.FC<{
       <div
         className={
           flat
-            ? 'flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-2.5'
+            ? 'flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E2E8F0] bg-[#FAFBFD] px-4 py-2.5'
             : 'flex flex-wrap items-center justify-between gap-2.5'
         }
       >
@@ -209,16 +221,20 @@ const OrgMemberTransfer: React.FC<{
             待选 {sourceCandidateCount}
           </span>
           <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2.5 py-0.5 font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
-            已选 {targetKeys.length}
+            已选 {visibleTargetKeys.length}
           </span>
         </div>
       </div>
 
-      <div className={flat ? 'p-4' : ''}>
+      <div>
         <Transfer<TransferUserRecord>
-          className="w-full [&_.ant-transfer-list-content-item]:!py-2 [&_.ant-transfer-list-content]:!pb-3"
+          className={
+            flat
+              ? 'w-full [&_.ant-transfer-list]:!rounded-none [&_.ant-transfer-list]:!border-0 [&_.ant-transfer-list:first-child]:!border-r [&_.ant-transfer-list:first-child]:!border-[#E2E8F0] [&_.ant-transfer-list:last-child]:!border-l [&_.ant-transfer-list:last-child]:!border-[#E2E8F0] [&_.ant-transfer-list-header]:!rounded-none [&_.ant-transfer-list-header]:!border-b [&_.ant-transfer-list-header]:!border-[#E2E8F0] [&_.ant-transfer-list-header]:!bg-[#FAFBFD] [&_.ant-transfer-list-content-item]:!py-2 [&_.ant-transfer-list-content]:!pb-3 [&_.ant-transfer-operation]:!mx-0 [&_.ant-transfer-operation]:!flex [&_.ant-transfer-operation]:!flex-col [&_.ant-transfer-operation]:!justify-center [&_.ant-transfer-operation]:!bg-[#FAFBFD] [&_.ant-transfer-operation]:!px-3'
+              : 'w-full [&_.ant-transfer-list-content-item]:!py-2 [&_.ant-transfer-list-content]:!pb-3'
+          }
           dataSource={dataSource}
-          targetKeys={targetKeys}
+          targetKeys={visibleTargetKeys}
           onChange={handleTransferChange}
           titles={[
             <span key="left" className="text-xs font-semibold text-slate-700">
@@ -293,19 +309,20 @@ const OrgMemberTransfer: React.FC<{
               flex: 1,
               minWidth: 236,
               height,
-              borderRadius: 8,
-              borderColor: flat ? '#EDF2F7' : '#E2E8F0',
+              borderRadius: flat ? 0 : 8,
+              border: flat ? 'none' : '1px solid #E2E8F0',
               backgroundColor: '#FFFFFF',
             },
             header: {
               backgroundColor: '#FAFBFD',
-              borderBottomColor: '#EDF2F7',
+              borderBottomColor: '#E2E8F0',
+              borderRadius: flat ? 0 : undefined,
             },
             list: {
               paddingBottom: 12,
             },
             actions: {
-              marginInline: 12,
+              marginInline: flat ? 0 : 12,
             },
           }}
         />
@@ -449,14 +466,29 @@ export const AdminOrgPage: React.FC = () => {
     [roles, selectedRoleId]
   );
 
-  // 切换角色时同步穿梭框右侧已分配成员
+  const resignedUserIdSet = useMemo(
+    () => new Set(allUsers.filter((u) => u.status === 'resigned').map((u) => u.id)),
+    [allUsers]
+  );
+
+  const getActiveRoleMemberIds = useCallback(
+    (role: OrgRoleItem | null): string[] => {
+      if (!role) return [];
+      if (allUsers.length === 0) return role.memberIds;
+      return role.memberIds.filter((id) => !resignedUserIdSet.has(id));
+    },
+    [allUsers.length, resignedUserIdSet]
+  );
+
+  const activeSavedRoleMemberIds = useMemo(
+    () => getActiveRoleMemberIds(activeRole),
+    [activeRole, getActiveRoleMemberIds]
+  );
+
+  // 切换角色时同步穿梭框右侧已分配成员（默认过滤已离职成员）
   useEffect(() => {
-    if (activeRole) {
-      setDraftRoleMemberIds(activeRole.memberIds);
-    } else {
-      setDraftRoleMemberIds([]);
-    }
-  }, [activeRole?.id, activeRole?.memberIds]);
+    setDraftRoleMemberIds(activeSavedRoleMemberIds);
+  }, [activeRole?.id, activeSavedRoleMemberIds]);
 
   const flatDepts = useMemo(() => flattenDeptTree(depts), [depts]);
   const selectedDept = useMemo(
@@ -481,7 +513,7 @@ export const AdminOrgPage: React.FC = () => {
   const availableRoleGroups = useMemo(() => {
     const set = new Set<string>();
     roles.forEach((r) => {
-      const g = (r.group || '').trim();
+      const g = normalizeBrandLabel(r.group);
       if (g) set.add(g);
     });
     DEFAULT_ROLE_GROUPS.forEach((g) => set.add(g));
@@ -819,7 +851,7 @@ export const AdminOrgPage: React.FC = () => {
     if (role) {
       setRName(role.name);
       setRCode(role.code);
-      setRGroup(role.group);
+      setRGroup(normalizeBrandLabel(role.group) || availableRoleGroups[0] || '龙讯智算');
       setRScope(role.dataScope);
     } else {
       setRName('');
@@ -837,11 +869,12 @@ export const AdminOrgPage: React.FC = () => {
     }
     setSavingRole(true);
     try {
+      const normalizedGroup = normalizeBrandLabel(rGroup) || rGroup;
       if (editingRole) {
         await updateOrgRole(editingRole.id, {
           name: rName.trim(),
           code: rCode.trim() || undefined,
-          group: rGroup,
+          group: normalizedGroup,
           dataScope: rScope,
         });
         pushToast('角色已更新', 'success');
@@ -849,7 +882,7 @@ export const AdminOrgPage: React.FC = () => {
         const created = await createOrgRole({
           name: rName.trim(),
           code: rCode.trim() || undefined,
-          group: rGroup,
+          group: normalizedGroup,
           dataScope: rScope,
         });
         setSelectedRoleId(created.id);
@@ -889,7 +922,7 @@ export const AdminOrgPage: React.FC = () => {
 
   const roleMembersDiff = useMemo(() => {
     if (!activeRole) return { dirty: false, added: 0, removed: 0 };
-    const savedSet = new Set(activeRole.memberIds);
+    const savedSet = new Set(activeSavedRoleMemberIds);
     const draftSet = new Set(draftRoleMemberIds);
     let added = 0;
     let removed = 0;
@@ -900,7 +933,7 @@ export const AdminOrgPage: React.FC = () => {
       if (!draftSet.has(id)) removed += 1;
     });
     return { dirty: added > 0 || removed > 0, added, removed };
-  }, [activeRole, draftRoleMemberIds]);
+  }, [activeRole, activeSavedRoleMemberIds, draftRoleMemberIds]);
 
   const handleSaveRoleMembers = async () => {
     if (!activeRole) return;
@@ -916,13 +949,13 @@ export const AdminOrgPage: React.FC = () => {
     }
   };
 
-  // 左侧动态分组角色过滤（保留后端返回的全部角色分组）
+  // 左侧动态分组角色过滤（保留后端返回的全部角色分组并兜底规范品牌名称）
   const groupedRoles = useMemo(() => {
     const q = roleKeyword.trim();
     const groupOrder: string[] = [];
     const byGroup = new Map<string, OrgRoleItem[]>();
     for (const role of roles) {
-      const groupName = (role.group || '').trim() || '默认分组';
+      const groupName = normalizeBrandLabel(role.group) || '默认分组';
       if (!byGroup.has(groupName)) {
         groupOrder.push(groupName);
         byGroup.set(groupName, []);
@@ -936,24 +969,24 @@ export const AdminOrgPage: React.FC = () => {
       .filter((section) => section.items.length > 0);
   }, [roles, roleKeyword]);
 
-  // 成员表列定义（基于 antd Table，支持排序与右侧固定操作列）
+  // 成员表列定义（收紧列宽与单元格内边距，确保 1440×900 视口零水平滚动条）
   const userColumns: TableColumnsType<OrgUserItem> = useMemo(
     () => [
       {
         title: '成员',
         dataIndex: 'name',
         key: 'name',
-        width: 180,
+        width: 154,
         fixed: 'left',
         sorter: (a, b) => a.name.localeCompare(b.name, 'zh-CN'),
         render: (_, record) => (
-          <div className="flex items-center gap-2.5">
-            <AvatarChip name={record.name} size="md" />
+          <div className="flex items-center gap-2">
+            <AvatarChip name={record.name} size="sm" />
             <div className="min-w-0">
-              <div className="truncate text-[13px] font-semibold text-slate-900">
+              <div className="truncate text-[12.5px] font-semibold text-slate-900" title={record.name}>
                 <HighlightMatchText text={record.name} query={empKeyword} />
               </div>
-              <div className="mt-0.5">
+              <div className="mt-0.5 max-w-full overflow-hidden">
                 <CodeChip
                   value={record.username}
                   onCopied={(v) => pushToast(`已复制账号 ${v}`, 'info')}
@@ -967,7 +1000,7 @@ export const AdminOrgPage: React.FC = () => {
         title: '部门与岗位',
         dataIndex: 'deptName',
         key: 'deptName',
-        width: 164,
+        width: 128,
         sorter: (a, b) => a.deptName.localeCompare(b.deptName, 'zh-CN'),
         render: (_, record) => (
           <div className="min-w-0">
@@ -977,12 +1010,15 @@ export const AdminOrgPage: React.FC = () => {
                 setSelectedDeptId(record.deptId);
                 setTablePage(1);
               }}
-              className="block max-w-full truncate text-left text-[12.5px] font-medium text-slate-800 transition hover:text-[#2356D8]"
+              className="block max-w-full truncate text-left text-[12px] font-medium text-slate-800 transition hover:text-[#2356D8]"
               title={record.deptName}
             >
               {record.deptName}
             </button>
-            <div className="mt-0.5 truncate text-[11.5px] text-slate-400">
+            <div
+              className="mt-0.5 truncate text-[11px] text-slate-400"
+              title={record.title || record.primaryRole || '-'}
+            >
               {record.title || record.primaryRole || '-'}
             </div>
           </div>
@@ -992,7 +1028,7 @@ export const AdminOrgPage: React.FC = () => {
         title: '直属上级',
         dataIndex: 'managerName',
         key: 'managerName',
-        width: 118,
+        width: 92,
         sorter: (a, b) => (a.managerName || '').localeCompare(b.managerName || '', 'zh-CN'),
         render: (managerName: string) =>
           managerName ? (
@@ -1005,27 +1041,25 @@ export const AdminOrgPage: React.FC = () => {
         title: '组织角色',
         dataIndex: 'roleNames',
         key: 'roleNames',
-        width: 148,
+        width: 108,
         sorter: (a, b) => a.primaryRole.localeCompare(b.primaryRole, 'zh-CN'),
         render: (roleNames: string[]) => {
           if (!roleNames || roleNames.length === 0) {
             return <span className="text-xs text-slate-300">未分配</span>;
           }
-          const shown = roleNames.slice(0, 2);
-          const rest = roleNames.slice(2);
+          const primary = roleNames[0];
+          const rest = roleNames.slice(1);
           return (
-            <div className="flex flex-wrap items-center gap-1">
-              {shown.map((name) => (
-                <span
-                  key={name}
-                  className="inline-flex items-center rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-inset ring-slate-200/80"
-                >
-                  {name}
-                </span>
-              ))}
+            <div className="flex items-center gap-1">
+              <span
+                className="inline-flex max-w-[76px] items-center truncate rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-inset ring-slate-200/80"
+                title={primary}
+              >
+                {primary}
+              </span>
               {rest.length > 0 && (
                 <Tooltip title={rest.join('、')}>
-                  <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
+                  <span className="inline-flex shrink-0 items-center rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
                     +{rest.length}
                   </span>
                 </Tooltip>
@@ -1038,16 +1072,18 @@ export const AdminOrgPage: React.FC = () => {
         title: '手机',
         dataIndex: 'phone',
         key: 'phone',
-        width: 124,
+        width: 104,
         render: (phone: string) => (
-          <span className="font-mono text-xs tabular-nums text-slate-600">{phone || '-'}</span>
+          <span className="whitespace-nowrap font-mono text-[11.5px] tabular-nums text-slate-600">
+            {phone || '-'}
+          </span>
         ),
       },
       {
         title: '状态',
         dataIndex: 'status',
         key: 'status',
-        width: 118,
+        width: 108,
         sorter: (a, b) => a.status.localeCompare(b.status),
         render: (status: OrgUserStatus, record) => {
           if (status === 'resigned') {
@@ -1063,7 +1099,7 @@ export const AdminOrgPage: React.FC = () => {
             );
           }
           return (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <Switch
                 size="small"
                 checked={status === 'active'}
@@ -1079,16 +1115,23 @@ export const AdminOrgPage: React.FC = () => {
         title: '操作',
         key: 'actions',
         fixed: 'right',
-        width: 204,
+        width: 164,
         align: 'right',
         render: (_, record) => {
           if (record.status === 'resigned') {
             return (
-              <div className="inline-flex items-center justify-end gap-1.5 pr-1">
-                <ActionPill onClick={() => void handleChangeEmploymentStatus(record, 'active')}>
+              <div className="inline-flex items-center justify-end gap-1">
+                <ActionPill
+                  className="!px-2 !py-0.5 !text-[11.5px]"
+                  onClick={() => void handleChangeEmploymentStatus(record, 'active')}
+                >
                   恢复在职
                 </ActionPill>
-                <ActionPill variant="neutral" onClick={() => openHandoverModal(record)}>
+                <ActionPill
+                  variant="neutral"
+                  className="!px-2 !py-0.5 !text-[11.5px]"
+                  onClick={() => openHandoverModal(record)}
+                >
                   交接
                 </ActionPill>
               </div>
@@ -1127,9 +1170,18 @@ export const AdminOrgPage: React.FC = () => {
           };
 
           return (
-            <div className="inline-flex items-center justify-end gap-1.5 pr-1">
-              <ActionPill onClick={() => openUserDrawer(record)}>调岗/编辑</ActionPill>
-              <ActionPill variant="neutral" onClick={() => openHandoverModal(record)}>
+            <div className="inline-flex items-center justify-end gap-1">
+              <ActionPill
+                className="!px-2 !py-0.5 !text-[11.5px]"
+                onClick={() => openUserDrawer(record)}
+              >
+                调岗/编辑
+              </ActionPill>
+              <ActionPill
+                variant="neutral"
+                className="!px-2 !py-0.5 !text-[11.5px]"
+                onClick={() => openHandoverModal(record)}
+              >
                 交接
               </ActionPill>
               <Dropdown menu={moreMenu} trigger={['click']} placement="bottomRight">
@@ -1167,8 +1219,8 @@ export const AdminOrgPage: React.FC = () => {
       {/* ===================== 视图 1：部门与成员 (orguser) ===================== */}
       {activeSub === 'orguser' && (
         <div className="flex min-w-0 flex-1 gap-4 overflow-hidden p-4">
-          {/* 左侧 268px 独立白卡：企业部门树 */}
-          <div className="hidden w-[268px] shrink-0 flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] lg:flex">
+          {/* 左侧 248px 独立白卡：企业部门树 */}
+          <div className="hidden w-[248px] shrink-0 flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] lg:flex">
             <DeptTreePanel
               depts={depts}
               selectedDeptId={selectedDeptId}
@@ -1280,14 +1332,14 @@ export const AdminOrgPage: React.FC = () => {
             </FilterToolbar>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-              <div className="flex-1 overflow-y-auto [&_.ant-table-thead_th::before]:!hidden [&_.ant-table-cell-fix-right]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-right]:!bg-[#FAFAFA] [&_.ant-table-row:hover>td.ant-table-cell-fix-right]:!bg-[#F5F8FF] [&_.ant-table-cell-fix-right-first::after]:!shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
+              <div className="flex-1 overflow-y-auto [&_.ant-table-cell]:!px-2 [&_.ant-table-tbody>tr>td]:!py-2.5 [&_.ant-table-thead_th::before]:!hidden [&_.ant-table-cell-fix-right]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-right]:!bg-[#FAFAFA] [&_.ant-table-row:hover>td.ant-table-cell-fix-right]:!bg-[#F5F8FF] [&_.ant-table-cell-fix-right-first::after]:!shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                 <Table<OrgUserItem>
                   rowKey="id"
-                  size="middle"
+                  size="small"
                   loading={loadingOrg}
                   columns={userColumns}
                   dataSource={filteredUsers}
-                  scroll={{ x: 1056 }}
+                  scroll={{ x: 858 }}
                   locale={{
                     emptyText: (
                       <div className="py-10">
@@ -1366,77 +1418,88 @@ export const AdminOrgPage: React.FC = () => {
               </Tooltip>
             </div>
 
-            <div className="sidebar-scroll flex-1 overflow-y-auto px-2.5 py-2.5">
-              {groupedRoles.length === 0 ? (
-                <div className="py-10">
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={<span className="text-xs text-slate-400">无匹配角色</span>}
-                  />
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {groupedRoles.map((section) => (
-                    <div key={section.group}>
-                      <div className="mb-1 flex items-center justify-between px-2 text-[11px] font-semibold text-slate-400">
-                        <span>{section.group}</span>
-                        <span className="tabular-nums">{section.items.length}</span>
-                      </div>
-                      <div className="space-y-0.5">
-                        {section.items.map((role) => {
-                          const isActive = activeRole?.id === role.id;
-                          return (
-                            <div
-                              key={role.id}
-                              onClick={() => setSelectedRoleId(role.id)}
-                              className={`group/role relative flex cursor-pointer items-center justify-between gap-1.5 rounded-lg py-1.5 pl-2.5 pr-2 text-xs transition ${
-                                isActive
-                                  ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
-                                  : 'font-medium text-slate-700 hover:bg-[#F8FAFC] hover:text-slate-900'
-                              }`}
-                            >
-                              {isActive && (
-                                <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#2356D8]" />
-                              )}
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate text-[12.5px]">
-                                  <HighlightMatchText text={role.name} query={roleKeyword} />
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              <div className="sidebar-scroll flex-1 overflow-y-auto scroll-pb-4 px-2.5 pb-6 pt-2.5">
+                {groupedRoles.length === 0 ? (
+                  <div className="py-10">
+                    <Empty
+                      image={Empty.PRESENTED_IMAGE_SIMPLE}
+                      description={<span className="text-xs text-slate-400">无匹配角色</span>}
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {groupedRoles.map((section) => (
+                      <div key={section.group}>
+                        <div className="mb-1 flex items-center justify-between px-2 text-[11px] font-semibold text-slate-400">
+                          <span>{section.group}</span>
+                          <span className="tabular-nums">{section.items.length}</span>
+                        </div>
+                        <div className="space-y-0.5">
+                          {section.items.map((role) => {
+                            const isActive = activeRole?.id === role.id;
+                            const roleActiveMemberCount = getActiveRoleMemberIds(role).length;
+                            return (
+                              <div
+                                key={role.id}
+                                onClick={() => setSelectedRoleId(role.id)}
+                                className={`group/role relative flex cursor-pointer items-center justify-between gap-1.5 rounded-lg py-1.5 pl-2.5 pr-2 text-xs leading-snug transition ${
+                                  isActive
+                                    ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
+                                    : 'font-medium text-slate-700 hover:bg-[#F8FAFC] hover:text-slate-900'
+                                }`}
+                              >
+                                {isActive && (
+                                  <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#2356D8]" />
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-[12.5px]">
+                                    <HighlightMatchText text={role.name} query={roleKeyword} />
+                                  </div>
+                                  <div className="mt-0.5 truncate text-[10.5px] font-normal text-slate-400">
+                                    {DATA_SCOPE_META[role.dataScope].label}
+                                  </div>
                                 </div>
-                                <div className="mt-0.5 truncate text-[10.5px] font-normal text-slate-400">
-                                  {DATA_SCOPE_META[role.dataScope].label}
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openRoleModal(role);
+                                    }}
+                                    className="hidden h-5 w-5 items-center justify-center rounded text-slate-400 transition hover:bg-white hover:text-[#2356D8] group-hover/role:flex"
+                                    title="编辑角色"
+                                    aria-label={`编辑${role.name}`}
+                                  >
+                                    <EditOutlined className="text-[11px]" />
+                                  </button>
+                                  <span
+                                    className={`inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10.5px] tabular-nums ${
+                                      isActive
+                                        ? 'bg-white font-semibold text-[#1D46B8]'
+                                        : 'bg-[#F1F5F9] text-slate-500'
+                                    }`}
+                                  >
+                                    {roleActiveMemberCount}
+                                  </span>
                                 </div>
                               </div>
-                              <div className="flex shrink-0 items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openRoleModal(role);
-                                  }}
-                                  className="hidden h-5 w-5 items-center justify-center rounded text-slate-400 transition hover:bg-white hover:text-[#2356D8] group-hover/role:flex"
-                                  title="编辑角色"
-                                  aria-label={`编辑${role.name}`}
-                                >
-                                  <EditOutlined className="text-[11px]" />
-                                </button>
-                                <span
-                                  className={`inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10.5px] tabular-nums ${
-                                    isActive
-                                      ? 'bg-white font-semibold text-[#1D46B8]'
-                                      : 'bg-[#F1F5F9] text-slate-500'
-                                  }`}
-                                >
-                                  {role.memberCount}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-white via-white/85 to-transparent"
+              />
+            </div>
+            <div className="flex shrink-0 items-center justify-between border-t border-[#EDF2F7] bg-[#FAFBFD] px-3 py-1.5 text-[11px] tabular-nums text-slate-400">
+              <span>共 {roles.length} 项角色</span>
+              <span>{groupedRoles.length} 个分组</span>
             </div>
           </div>
 
@@ -1457,7 +1520,7 @@ export const AdminOrgPage: React.FC = () => {
                       }}
                       className="inline-flex items-center rounded-full bg-[#F3F6FA] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-[#E2E8F0] transition hover:bg-[#EEF3FF] hover:text-[#1D46B8] hover:ring-[#C7D8FE]"
                     >
-                      {activeRole.group}
+                      {normalizeBrandLabel(activeRole.group) || '默认分组'}
                     </button>
                   </Tooltip>
                   <span
@@ -1469,7 +1532,7 @@ export const AdminOrgPage: React.FC = () => {
                     {DATA_SCOPE_META[activeRole.dataScope].label}
                   </span>
                   <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-600">
-                    {activeRole.memberCount} 人
+                    {activeSavedRoleMemberIds.length} 人
                   </span>
                 </div>
 
@@ -1550,7 +1613,7 @@ export const AdminOrgPage: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setDraftRoleMemberIds(activeRole.memberIds)}
+                        onClick={() => setDraftRoleMemberIds(activeSavedRoleMemberIds)}
                         className="oa-btn-ghost h-7 px-2.5 text-xs"
                       >
                         <RollbackOutlined className="text-[11px]" />

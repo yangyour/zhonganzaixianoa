@@ -51,6 +51,19 @@ function nextHrUid(prefix: string): string {
   return `${prefix}-${Date.now()}-${hrUidSeq}`;
 }
 
+function hasValidRemoteAuthToken(): boolean {
+  const token = getAuthToken()?.trim();
+  if (!token || token === 'null' || token === 'undefined') return false;
+  if (token.startsWith('local-session-')) return false;
+  return true;
+}
+
+function isLoginRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const pathname = window.location.pathname || '';
+  return pathname === '/login' || pathname.startsWith('/login/');
+}
+
 interface HrPersistedState {
   employees: HrEmployeeArchive[];
   candidates: HrCandidateRecord[];
@@ -253,7 +266,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const refreshHrView = useCallback(
     (view: HrViewKey) => {
-      if (!isRemoteApiMode() || !user || !getAuthToken()) return;
+      if (!isRemoteApiMode() || !user?.id || !hasValidRemoteAuthToken() || isLoginRoute()) return;
       const syncKey = `${user.id}:${user.username}:${view}`;
       const now = Date.now();
       if (lastSyncRef.current.key === syncKey && now - lastSyncRef.current.ts < 180) {
@@ -299,7 +312,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     setServerCanManageCompensation(null);
     setCurrentUserRole(user?.role || null);
-    if (!isRemoteApiMode() || !user || !getAuthToken()) {
+    if (!isRemoteApiMode() || !user?.id || !hasValidRemoteAuthToken() || isLoginRoute()) {
       return;
     }
     const controller = new AbortController();
@@ -330,7 +343,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         // 忽略中断或远端未就绪时的静默降级
       });
     return () => controller.abort();
-  }, [user?.id, user?.username, user?.personaId]);
+  }, [user, user?.id, user?.username, user?.personaId]);
 
   useEffect(() => {
     return () => {

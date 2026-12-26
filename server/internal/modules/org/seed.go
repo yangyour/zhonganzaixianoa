@@ -20,6 +20,10 @@ const (
 	dictFile = "03_data_dictionaries_all_103.json"
 )
 
+func normalizeBrandName(s string) string {
+	return strings.ReplaceAll(s, "龙讯智数", "龙讯智算")
+}
+
 type archive struct {
 	DepartmentTreeOrder []string
 	Departments         []struct{ DepartmentName string }
@@ -225,11 +229,20 @@ func SeedFromLegacyJSON(db *gorm.DB, legacyDir string) error {
 				if id == "" {
 					id = v.RoleID
 				}
-				roles = append(roles, Role{ID: id, Code: v.RoleID, Name: v.RoleName, GroupName: v.GroupName, DataScope: scope, SortOrder: i + 1})
+				roles = append(roles, Role{ID: id, Code: v.RoleID, Name: v.RoleName, GroupName: normalizeBrandName(v.GroupName), DataScope: scope, SortOrder: i + 1})
 			}
 			if err := tx.Create(&roles).Error; err != nil {
 				return err
 			}
+		}
+		if err := tx.Exec(`UPDATE sys_roles SET group_name = replace(group_name, '龙讯智数', '龙讯智算') WHERE group_name LIKE '%龙讯智数%'`).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`UPDATE sys_depts SET name = replace(name, '龙讯智数', '龙讯智算') WHERE name LIKE '%龙讯智数%'`).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`UPDATE sys_users SET dept_name = replace(dept_name, '龙讯智数', '龙讯智算') WHERE dept_name LIKE '%龙讯智数%'`).Error; err != nil {
+			return err
 		}
 		var count int64
 		if err := tx.Model(&Dictionary{}).Count(&count).Error; err != nil {

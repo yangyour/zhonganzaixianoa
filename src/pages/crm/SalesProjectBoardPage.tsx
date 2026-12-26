@@ -121,6 +121,8 @@ export const SalesProjectBoardPage: React.FC = () => {
     pushToast,
   } = useOAStore();
 
+  const loanEnabled = isFeatureEnabled('commerce.loan');
+
   const [methodOpen, setMethodOpen] = useState(false);
   const [keyword, setKeyword] = useState(searchParams.get('q') || '');
   const [statusTab, setStatusTab] = useState<ProjectStatusTab>('跟单中');
@@ -313,7 +315,7 @@ export const SalesProjectBoardPage: React.FC = () => {
       projectType: projectTypeFilter,
       driver: driverFilter,
       source: sourceFilter,
-      loanStatus: loanStatusFilter,
+      loanStatus: loanEnabled ? loanStatusFilter : '全部',
       rhythmBucket,
       dateStart,
       dateEnd,
@@ -336,6 +338,7 @@ export const SalesProjectBoardPage: React.FC = () => {
       projectTypeFilter,
       driverFilter,
       sourceFilter,
+      loanEnabled,
       loanStatusFilter,
       rhythmBucket,
       dateStart,
@@ -411,7 +414,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     projectTypeFilter !== '全部',
     driverFilter !== '全部',
     sourceFilter !== '全部',
-    loanStatusFilter !== '全部',
+    loanEnabled && loanStatusFilter !== '全部',
     rhythmBucket !== 'all',
     Boolean(dateStart),
     Boolean(dateEnd),
@@ -893,12 +896,13 @@ export const SalesProjectBoardPage: React.FC = () => {
   return (
     <PageShell>
       {/* 单行筛选与操作工具条（严禁页面大号标题横幅与副标题） */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-1.5 xl:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 xl:flex-nowrap">
           <SegmentedTabs
             layoutId="sales-prj-status"
             value={statusTab}
             onChange={(v) => setStatusTab(v as ProjectStatusTab)}
+            className="!flex-nowrap [&>button]:!px-2"
             options={[
               {
                 value: '跟单中',
@@ -965,7 +969,7 @@ export const SalesProjectBoardPage: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 xl:flex-nowrap">
           <div className="relative">
             <select
               aria-label="按负责人快捷筛选"
@@ -985,7 +989,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             value={keyword}
             onChange={setKeyword}
             placeholder="搜项目 / 客户 / 编号"
-            widthClass="w-40"
+            widthClass="w-48"
           />
           <button
             type="button"
@@ -1115,12 +1119,14 @@ export const SalesProjectBoardPage: React.FC = () => {
                     </option>
                   ))}
                 </select>
-                <select value={loanStatusFilter} onChange={(e) => setLoanStatusFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
-                  <option value="全部">借测：全部</option>
-                  <option value="无借测">无借测</option>
-                  <option value="借测中">借测中</option>
-                  <option value="已退库">已退库</option>
-                </select>
+                {loanEnabled && (
+                  <select value={loanStatusFilter} onChange={(e) => setLoanStatusFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
+                    <option value="全部">借测：全部</option>
+                    <option value="无借测">无借测</option>
+                    <option value="借测中">借测中</option>
+                    <option value="已退库">已退库</option>
+                  </select>
+                )}
                 <div className="flex items-center gap-1">
                   {[
                     { label: '本月', start: rhythmDates.thisMonthStart, end: rhythmDates.thisMonthEnd },

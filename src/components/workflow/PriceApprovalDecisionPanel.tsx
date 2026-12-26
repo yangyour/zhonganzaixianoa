@@ -534,23 +534,23 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
           </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="oa-table min-w-[820px] text-xs">
+          <table className="oa-table w-full text-[11.5px]">
             <thead>
               <tr>
-                <th className="whitespace-nowrap py-2 pl-4 pr-2 text-center">序号</th>
-                <th className="whitespace-nowrap px-2.5 py-2">品牌 / 产品型号</th>
-                <th className="whitespace-nowrap px-2.5 py-2 text-right">数量</th>
-                <th className="whitespace-nowrap px-2.5 py-2 text-right">目录单价</th>
+                <th className="w-[34px] whitespace-nowrap py-2 pl-2.5 pr-1 text-center">序号</th>
+                <th className="min-w-[168px] whitespace-nowrap px-1.5 py-2">品牌 / 产品型号</th>
+                <th className="whitespace-nowrap px-1.5 py-2 text-right">数量</th>
+                <th className="whitespace-nowrap px-1.5 py-2 text-right">目录单价</th>
                 {!props.masked && (
-                  <th className="whitespace-nowrap px-2.5 py-2 text-right">采购成本</th>
+                  <th className="whitespace-nowrap px-1.5 py-2 text-right">采购成本</th>
                 )}
-                <th className="whitespace-nowrap px-2.5 py-2 text-right">
+                <th className="whitespace-nowrap px-1.5 py-2 text-right">
                   {taxMode === 'incl' ? '含税单价' : '未税单价'}
                 </th>
-                <th className="whitespace-nowrap px-2.5 py-2 text-right">折扣</th>
-                <th className="whitespace-nowrap px-2.5 py-2 text-right">销售小计</th>
+                <th className="whitespace-nowrap px-1.5 py-2 text-right">折扣</th>
+                <th className="whitespace-nowrap px-1.5 py-2 text-right">销售小计</th>
                 {!props.masked && (
-                  <th className="whitespace-nowrap py-2 pl-2.5 pr-4 text-right">单品毛利</th>
+                  <th className="whitespace-nowrap py-2 pl-1.5 pr-2.5 text-right">单品毛利</th>
                 )}
               </tr>
             </thead>
@@ -562,14 +562,14 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                     key={line.id}
                     className={`oa-row ${line.isGift ? 'bg-amber-50/25' : ''}`}
                   >
-                    <td className="whitespace-nowrap py-2.5 pl-4 pr-2 text-center font-mono text-[11px] text-slate-400">
+                    <td className="whitespace-nowrap py-2 pl-2.5 pr-1 text-center font-mono text-[11px] text-slate-400">
                       {idx + 1}
                     </td>
-                    <td className="px-2.5 py-2.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                    <td className="px-1.5 py-2">
+                      <div className="flex flex-wrap items-center gap-1">
                         <VendorLogo brand={it.brand} size="xs" showName />
                         <span className="font-semibold text-slate-900">{it.productName}</span>
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                        <span className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-500">
                           {line.taxRate}%
                         </span>
                         {line.isStrategic && !line.isGift && (
@@ -584,36 +584,36 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 text-[11px] text-slate-400">
+                      <div className="mt-0.5 text-[10.5px] leading-snug text-slate-400">
                         {it.model} · {it.spec}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-slate-700">
+                    <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-700">
                       {line.qty} {it.unit}
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-slate-400">
+                    <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-400">
                       {formatCurrency(line.listUnitPrice)}
                     </td>
                     {!props.masked && (
-                      <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-slate-600">
+                      <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-600">
                         {formatCurrency(line.costUnitPrice)}
                       </td>
                     )}
-                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-slate-800">
+                    <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-800">
                       {line.isGift ? (
                         <span className="font-medium text-[#B45309]">¥0</span>
                       ) : (
                         formatCurrency(line.salesUnitPrice)
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold tabular-nums text-[#1D46B8]">
+                    <td className="whitespace-nowrap px-1.5 py-2 text-right font-semibold tabular-nums text-[#1D46B8]">
                       {line.isGift ? '—' : `${line.lineSalesDiscountRate.toFixed(1)}%`}
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold tabular-nums text-slate-900">
+                    <td className="whitespace-nowrap px-1.5 py-2 text-right font-semibold tabular-nums text-slate-900">
                       {formatCurrency(line.lineSalesTotal)}
                     </td>
                     {!props.masked && (
-                      <td className="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right font-bold tabular-nums">
+                      <td className="whitespace-nowrap py-2 pl-1.5 pr-2.5 text-right font-bold tabular-nums">
                         {line.isGift ? (
                           <span className="text-[#DC2626]">
                             {formatCurrency(line.lineGrossProfit)}
@@ -651,15 +651,15 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="oa-table min-w-[680px] text-xs">
+            <table className="oa-table w-full text-[11.5px]">
               <thead>
                 <tr>
-                  <th className="whitespace-nowrap py-2 pl-4 pr-2.5">供应商名称</th>
-                  <th className="whitespace-nowrap px-2.5 py-2">品牌线 / 联系人</th>
-                  <th className="whitespace-nowrap px-2.5 py-2">采购账期</th>
-                  <th className="whitespace-nowrap px-2.5 py-2 text-right">采购折扣</th>
-                  <th className="whitespace-nowrap px-2.5 py-2 text-right">采购金额</th>
-                  <th className="whitespace-nowrap py-2 pl-2.5 pr-4 text-right">原厂批复</th>
+                  <th className="whitespace-nowrap py-2 pl-3 pr-2">供应商名称</th>
+                  <th className="whitespace-nowrap px-2 py-2">品牌线 / 联系人</th>
+                  <th className="whitespace-nowrap px-2 py-2">采购账期</th>
+                  <th className="whitespace-nowrap px-2 py-2 text-right">采购折扣</th>
+                  <th className="whitespace-nowrap px-2 py-2 text-right">采购金额</th>
+                  <th className="whitespace-nowrap py-2 pl-2 pr-3 text-right">原厂批复</th>
                 </tr>
               </thead>
               <tbody>

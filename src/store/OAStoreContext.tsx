@@ -57,6 +57,8 @@ import {
   INITIAL_WORKFLOW_TASKS,
   WORKFLOW_TEMPLATES,
 } from '@/mock/workflows';
+import { API_MODE, getAuthToken, setAuthToken } from '@/services/http';
+import { WORKFLOW_MUTATED_EVENT, workflowApi } from '@/services/api/workflow.api';
 import { getNowDateTimeStr, getNowMinuteStr, getTodayStr } from '@/utils/date';
 import type {
   ChannelPartnerRecord,
@@ -1102,6 +1104,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [activeTaskModal, setActiveTaskModal] = useState<WorkflowTaskItem | null>(null);
   const [startTemplateModal, setStartTemplateModal] = useState<WorkflowTemplate | null>(null);
   const [startWorkflowPreset, setStartWorkflowPreset] = useState<StartWorkflowPreset | null>(null);
+  const [remoteBadgeCounts, setRemoteBadgeCounts] = useState<{ todo: number; unread: number } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
 
@@ -1126,11 +1129,53 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   useEffect(() => {
     const onExpired = () => {
+      setRemoteBadgeCounts(null);
       setState((prev) => ({ ...prev, user: null }));
     };
     window.addEventListener('oa:auth-expired', onExpired);
     return () => window.removeEventListener('oa:auth-expired', onExpired);
   }, []);
+
+  // 远程模式下同步侧栏/顶栏真实待办与待阅角标，并监听流程变更事件实时刷新
+  useEffect(() => {
+    if (API_MODE !== 'remote') return;
+    const token = getAuthToken()?.trim();
+    const hasValidToken = Boolean(
+      token && token !== 'null' && token !== 'undefined' && !token.startsWith('local-session-')
+    );
+    const onLoginPage =
+      typeof window !== 'undefined' &&
+      (window.location.pathname === '/login' || window.location.pathname.startsWith('/login/'));
+    if (!state.user?.id || !hasValidToken || onLoginPage) {
+      setRemoteBadgeCounts(null);
+      return;
+    }
+
+    let cancelled = false;
+    const syncRemoteBadges = () => {
+      void Promise.all([
+        workflowApi.listTasks('todo', { page: 1, pageSize: 1 }),
+        workflowApi.listTasks('unread', { page: 1, pageSize: 1 }),
+      ])
+        .then(([todoRes, unreadRes]) => {
+          if (cancelled) return;
+          setRemoteBadgeCounts({
+            todo: todoRes.meta.total,
+            unread: unreadRes.meta.total,
+          });
+        })
+        .catch(() => {
+          // 远端不可达时保持现有值，不回退到 mock 假数字
+        });
+    };
+
+    syncRemoteBadges();
+    window.addEventListener(WORKFLOW_MUTATED_EVENT, syncRemoteBadges);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(WORKFLOW_MUTATED_EVENT, syncRemoteBadges);
+    };
+  }, [state.user, state.user?.id, state.user?.username, state.user?.personaId]);
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -1475,6 +1520,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const logout = useCallback(() => {
+    setAuthToken(null);
+    setRemoteBadgeCounts(null);
     setState((prev) => ({ ...prev, user: null }));
     pushToast('已安全退出系统', 'info');
   }, [pushToast]);
@@ -4188,7 +4235,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : r
         ),
       }));
-      pushToast('日报批复已提交，矩阵状态已同步更新', 'success');
+      pushToast('批复已提交', 'success');
     },
     [pushToast, state.user]
   );
@@ -4864,15 +4911,15 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [pushToast]
   );
 
-  const todoCount = useMemo(
-    () => state.tasks.filter((t) => !t.isUnread && !t.isRead && t.result === '待处理').length,
-    [state.tasks]
-  );
+  const todoCount = useMemo(() => {
+    if (API_MODE === 'remote') return remoteBadgeCounts?.todo ?? 0;
+    return state.tasks.filter((t) => !t.isUnread && !t.isRead && t.result === '待处理').length;
+  }, [remoteBadgeCounts, state.tasks]);
 
-  const unreadCount = useMemo(
-    () => state.tasks.filter((t) => t.isUnread).length,
-    [state.tasks]
-  );
+  const unreadCount = useMemo(() => {
+    if (API_MODE === 'remote') return remoteBadgeCounts?.unread ?? 0;
+    return state.tasks.filter((t) => t.isUnread).length;
+  }, [remoteBadgeCounts, state.tasks]);
 
   const value: OAStoreValue = useMemo(
     () => ({
