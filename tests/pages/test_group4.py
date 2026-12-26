@@ -82,6 +82,8 @@ def test_group4_sales_contract(page, login, base_url):
     preview = page.get_by_role("dialog", name=re.compile("制式电子合同"))
     expect(button(preview, "加盖电子合同章")).to_be_disabled()
     expect(button(preview, "下载 PDF")).to_be_disabled()
+    expect(preview.locator("tbody tr").filter(has_text=title)).to_have_count(1)
+    expect(preview.get_by_text("壹拾元零壹分")).to_be_visible()
     evidence(page, "m10-pending")
     page.keyboard.press("Escape")
     button(row, "履约").click()
@@ -452,3 +454,30 @@ def test_group4_ocr_unavailable(page, login, base_url):
     button(page, "截图建单").click()
     expect(dialog.get_by_label("来源企微群")).to_have_value("")
     expect(dialog.get_by_text("isolated.png")).to_have_count(0)
+
+
+def test_group4_stock_order(page, login, base_url):
+    login(page, "admin")
+    route, api = "commerce/purchaseContracts", "commerce/purchase-orders"
+    rows = visit(page, base_url, route, api)["items"]
+    for stage in ["待入库", "待出库"]:
+        doc = next(r for r in rows if r["status"] == stage)
+        button(page.locator("tbody tr").filter(has_text=doc["title"]), "履约").click()
+        drawer = page.get_by_role("dialog", name=doc["title"])
+        button(drawer, "入库单").click()
+        expect(button(drawer, "登记入库")).to_be_disabled()
+        button(drawer, "出库单").click()
+        sn = "UNKNOWN-" + uuid4().hex[:10]
+        field = drawer.get_by_placeholder(re.compile("^出库设备 SN"))
+        field.fill(sn)
+        if stage == "待入库":
+            expect(button(drawer, "登记出库")).to_be_disabled()
+        else:
+            with page.expect_response(lambda r: r.url.endswith("/outbound-orders")) as rejected:
+                button(drawer, "登记出库").click()
+            assert rejected.value.status == 400
+            expect(button(drawer, "登记出库")).to_be_enabled()
+            expect(field).to_have_value(sn)
+            evidence(page, "m10-stock-rejected")
+        rows = visit(page, base_url, route, api)["items"]
+        assert next(r for r in rows if r["id"] == doc["id"])["status"] == stage
