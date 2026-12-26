@@ -153,6 +153,7 @@ type evidence struct {
 	Date        string  `json:"date"`
 	Value       float64 `json:"value"`
 	Denominator float64 `json:"denominator,omitempty"`
+	MetricValue string  `json:"metricValue,omitempty"`
 }
 
 type evaluation struct {
@@ -168,6 +169,7 @@ type evaluation struct {
 	CalibratedScore   *float64   `json:"calibratedScore"`
 	CalibrationReason *string    `json:"calibrationReason"`
 	Target            float64    `json:"target" gorm:"->"`
+	Baseline          *float64   `json:"baseline,omitempty" gorm:"->"`
 	Weight            int        `json:"weight" gorm:"->"`
 	Capped            bool       `json:"capped" gorm:"->"`
 	ActualValue       float64    `json:"actualValue" gorm:"-"`

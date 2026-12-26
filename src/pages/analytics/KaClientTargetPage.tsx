@@ -39,6 +39,7 @@ import { useOAStore } from '@/store/OAStoreContext';
 export const KaClientTargetPage: React.FC = () => {
   const {
     user,
+    hasPermission,
     pushToast,
     visibleCustomers,
     visibleProjects,
@@ -47,6 +48,7 @@ export const KaClientTargetPage: React.FC = () => {
     updateKaClientTarget,
   } = useOAStore();
 
+  const canManage = API_MODE !== 'remote' || hasPermission('kpi:manage');
   const visibleDeliveries = useMemo(() => getVisibleHubRows('projectDelivery'), [getVisibleHubRows]);
   const visibleSalesContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
   const ironEnabled = isFeatureEnabled('sales.ironTriangle');
@@ -63,6 +65,11 @@ export const KaClientTargetPage: React.FC = () => {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [activeCustomerId, setActiveCustomerId] = useState<string | null>(null);
   const [remoteData, setRemoteData] = useState<KaClientTargetsData | null>(null);
+
+  useEffect(() => {
+    setEditingId(null);
+    setActiveCustomerId(null);
+  }, [user?.id]);
 
   const localData = useMemo(
     () =>
@@ -138,10 +145,19 @@ export const KaClientTargetPage: React.FC = () => {
   const validDraft = [annualDraft, quarterDraft].every(value =>
     /^\d+(?:\.\d)?$/.test(value.trim()) && Number(value) < 1e10
   );
-  const { rows, summary } = data;
+  const today = new Date();
+  const year = today.getFullYear();
+  const start = Date.UTC(year, 0, 1);
+  const elapsedPct = 100 * (Date.UTC(year, today.getMonth(), today.getDate()) - start) /
+    (Date.UTC(year + 1, 0, 1) - start);
+  const rows = data.rows.map(row => ({
+    ...row,
+    isLagging: row.annualTargetWan > 0 && row.achievePct < elapsedPct,
+  }));
+  const summary = { ...data.summary, lagCount: rows.filter(row => row.isLagging).length };
 
   const commitInlineEdit = async (customerId: string) => {
-    if (savingId || !validDraft) return;
+    if (!canManage || savingId || !validDraft) return;
     const ann = Number(annualDraft);
     const qtr = Number(quarterDraft);
     setSavingId(customerId);
@@ -175,7 +191,7 @@ export const KaClientTargetPage: React.FC = () => {
           label="KA 年度总目标"
           value={`¥${summary.totalTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}`}
           unit={`万 · ${rows.length} 家`}
-          subLabel={`Q4 目标合计 ¥${summary.totalQuarterTargetWan.toFixed(0)}万`}
+          subLabel={`Q4 目标合计 ¥${summary.totalQuarterTargetWan.toFixed(1)}万`}
           icon={<Target className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
@@ -424,7 +440,7 @@ export const KaClientTargetPage: React.FC = () => {
                         className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {isEditing ? (
+                        {!canManage ? null : isEditing ? (
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"

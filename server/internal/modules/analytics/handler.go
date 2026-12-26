@@ -88,6 +88,8 @@ func fail(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.NotFound(c, "记录不存在或无权访问")
+	case errors.Is(err, errMarginDenied):
+		response.Forbidden(c, "无权查看毛利明细")
 	case errors.Is(err, errInvalid):
 		response.BadRequest(c, "请检查指标、权重和考核人员")
 	case errors.As(err, &pg) && pg.Code == "23505":
@@ -128,6 +130,7 @@ func (m module) quarters(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	m.invalidateReports(c)
 	response.OK(c, r)
 }
 
@@ -274,28 +277,30 @@ func (m module) kaClients(c *gin.Context) {
 		output = `SELECT customer_id,sum(total_amount) output_amount FROM com_sales_contracts,cfg
  WHERE owner_id IN (SELECT id FROM people) AND ` + signed + ` AND extract(year FROM coalesce(sealed_at,created_at) AT TIME ZONE 'Asia/Shanghai')=yr GROUP BY customer_id`
 	}
-	projects := `SELECT ''::text customer_id,0 pipeline_wan,0 must_win_wan,0 iron_count WHERE false`
+	projects := `SELECT ''::text customer_id,0 pipeline_yuan,0 must_win_yuan,0 iron_count WHERE false`
 	deliveries := `SELECT ''::text customer_id,0 delivery_count WHERE false`
 	if m.enabled(c.Request.Context(), "sales.projects") {
-		projects = `SELECT customer_id,sum(expected_amount)/10000 pipeline_wan,
-            sum(expected_amount) FILTER(WHERE win_status='必签')/10000 must_win_wan,
-            count(*) FILTER(WHERE is_iron_triangle) iron_count FROM sal_projects
-            WHERE owner_id IN (SELECT id FROM people) AND stage_active AND stage NOT IN ('4-1','lost') GROUP BY customer_id`
+		projects = `SELECT customer_id,expected_amount pipeline_yuan,
+            CASE WHEN win_status='必签' THEN expected_amount ELSE 0 END must_win_yuan,
+            is_iron_triangle::int iron_count FROM sal_projects
+            WHERE owner_id IN (SELECT id FROM people) AND stage_active AND stage NOT IN ('4-1','lost')
+            AND expected_sign_date>=make_date((SELECT yr FROM cfg),1,1)
+            AND expected_sign_date<make_date((SELECT yr FROM cfg)+1,1,1)`
 	}
 	if m.enabled(c.Request.Context(), "consign.pmpDelivery") {
-		deliveries = `SELECT customer_id,count(*) AS delivery_count FROM del_pmp_orders
-            WHERE owner_id IN (SELECT id FROM people) AND order_type='DELIVERY' AND pmp_stage<>'完成' GROUP BY customer_id`
+		deliveries = `SELECT customer_id,1 AS delivery_count FROM del_pmp_orders
+            WHERE owner_id IN (SELECT id FROM people) AND order_type='DELIVERY' AND pmp_stage<>'完成'`
 	}
-	sql := `WITH people AS (?),cfg AS (SELECT ?::int yr,?::int current_year),o AS MATERIALIZED (` + output + `),
-    projects AS MATERIALIZED (` + projects + `), deliveries AS MATERIALIZED (` + deliveries + `),
+	sql := `WITH people AS (?),cfg AS (SELECT ?::int yr,?::int current_year),o AS (` + output + `),
+    projects AS (` + projects + `), deliveries AS (` + deliveries + `),
  facts AS (
-    SELECT customer_id,sum(output_amount) output_amount,sum(pipeline_wan) pipeline_wan,
-      sum(must_win_wan) must_win_wan,sum(iron_count) iron_count,sum(delivery_count) delivery_count
+    SELECT customer_id COLLATE "C" customer_id,sum(output_amount) output_amount,sum(pipeline_yuan)/10000 pipeline_wan,
+      sum(must_win_yuan)/10000 must_win_wan,sum(iron_count) iron_count,sum(delivery_count) delivery_count
     FROM (
-        SELECT customer_id, output_amount,0 AS pipeline_wan,0 AS must_win_wan,0 AS iron_count,0 AS delivery_count FROM o
-        UNION ALL SELECT customer_id,0,pipeline_wan,must_win_wan,iron_count,0 FROM projects
+        SELECT customer_id, output_amount,0 AS pipeline_yuan,0 AS must_win_yuan,0 AS iron_count,0 AS delivery_count FROM o
+        UNION ALL SELECT customer_id,0,pipeline_yuan,must_win_yuan,iron_count,0 FROM projects
         UNION ALL SELECT customer_id,0,0,0,0,delivery_count FROM deliveries
-    ) facts_by_source GROUP BY customer_id
+    ) facts_by_source GROUP BY 1
  ),
  clients AS (SELECT c.id customer_id,c.name customer_name,c.owner_id,
  coalesce(nullif(c.owner_name,''),u.name) owner_name,coalesce(c.industry,'') industry,
@@ -309,16 +314,36 @@ func (m module) kaClients(c *gin.Context) {
  LEFT JOIN sys_users ps ON ps.id=c.pre_sales_owner_id LEFT JOIN sys_users ds ON ds.id=c.delivery_owner_id
  LEFT JOIN tgt_ka_client_targets t ON t.customer_id=c.id AND t.year=yr
  LEFT JOIN facts o ON o.customer_id=c.id WHERE t.customer_id IS NOT NULL OR (yr=current_year AND c.annual_target>0))
- SELECT *,coalesce(round(100*output_amount/nullif(annual_target,0),2),0) achieve_pct FROM clients
+ SELECT customer_id,customer_name,owner_id,owner_name,industry,tier,is_iron_triangle,year,
+ annual_target::float8,quarter_target_wan::float8,output_amount::float8,pipeline_wan::float8,must_win_wan::float8,
+ iron_project_count,active_delivery_count,pre_sales_owner,after_sales_owner,
+ coalesce(round(100*output_amount/nullif(annual_target,0),2),0)::float8 FROM clients
  WHERE (?='' OR tier=?) AND (NOT ? OR is_iron_triangle)
- AND concat_ws(' ',customer_name,industry,owner_name) ILIKE ? ORDER BY customer_id`
+ AND (?='%%' OR concat_ws(' ',customer_name,industry,owner_name) ILIKE ?) ORDER BY customer_id COLLATE "C"`
 	tier := strings.TrimSpace(c.Query("tier"))
 	if tier == "全部" {
 		tier = ""
 	}
 	kw := "%" + strings.TrimSpace(c.Query("keyword")) + "%"
+	// 大客户列表一次返回全量，直接扫描固定列，避免逐行反射映射。
+	result, err := db.Raw(sql, m.people(db, shared.CurrentUser(c)), p.Year, defaultYear(0), tier, tier, c.Query("onlyIron") == "true", kw, kw).Rows()
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	defer result.Close()
 	rows := []kaClient{}
-	if err := db.Raw(sql, m.people(db, shared.CurrentUser(c)), p.Year, defaultYear(0), tier, tier, c.Query("onlyIron") == "true", kw).Scan(&rows).Error; err != nil {
+	for result.Next() {
+		var row kaClient
+		if err := result.Scan(&row.CustomerID, &row.CustomerName, &row.OwnerID, &row.OwnerName, &row.Industry, &row.Tier, &row.IsIronTriangle, &row.Year,
+			&row.AnnualTarget, &row.QuarterTargetWan, &row.OutputAmount, &row.PipelineWan, &row.MustWinWan,
+			&row.IronProjectCount, &row.ActiveDeliveryCount, &row.PreSalesOwner, &row.AfterSalesOwner, &row.AchievePct); err != nil {
+			fail(c, err)
+			return
+		}
+		rows = append(rows, row)
+	}
+	if err := result.Err(); err != nil {
 		fail(c, err)
 		return
 	}
@@ -378,6 +403,41 @@ func (m module) putKA(c *gin.Context) {
 	response.OK(c, in)
 }
 
+// 返回与远端采集器一致的口径，避免客户端沿用演示指标的单位和计算规则。
+func describeMetric(def *metric) {
+	if !def.Builtin {
+		return
+	}
+	switch def.Code {
+	case "KPI_STRATEGIC_SIGNED":
+		def.Description = "按负责人当年标记的战略品牌汇总已签约合同金额"
+	case "KPI_RECEIPT_VERIFIED":
+		def.BehaviorSourceLabel = "收款核销"
+		def.Description = "本人负责合同在考核期内的核销金额"
+	case "KPI_NET_MARGIN":
+		def.BehaviorSourceLabel = "签约项目与价格审批"
+		def.Description = "按首次签约前最近一次获批的项目毛利计入，低于基线不得分"
+	case "KPI_ONSITE_VISITS":
+		def.Description = "按已闭环的现场上门日报统计，同日计一次"
+	case "KPI_REPORT_ONTIME":
+		def.Description = "截至今日按时提交日报的天数占应填工作日的比例，按周一至周五计算"
+	case "KPI_NEW_PROJECTS":
+		def.Description = "本期新建且已进入方案评估或后续阶段的项目数"
+	case "KPI_PROPOSAL_ARCHIVED":
+		def.Description = "本人归档方案或配置清单的项目数，每个项目计一次"
+		def.Unit = "个"
+	case "KPI_PRESALES_WIN_AMT":
+		def.BehaviorSourceLabel = "售前项目签约合同"
+		def.Description = "本人担任售前的项目在考核期内的签约金额"
+	case "KPI_PMP_ONTIME":
+		def.Description = "本期计划交付中按期完成的比例，含逾期未完成项目"
+	case "KPI_RENEWAL_RATE":
+		def.Description = "本期到期维保中已续签金额占应续金额的比例"
+	case "KPI_KA_ATTAINMENT":
+		def.Description = "本人负责的铁三角客户本期签约金额占年度目标的比例"
+	}
+}
+
 func (m module) metrics(c *gin.Context) {
 	q := m.db(c).Table("kpi_metric_definitions")
 	code := strings.TrimSpace(c.Param("code"))
@@ -389,6 +449,7 @@ func (m module) metrics(c *gin.Context) {
 				fail(c, err)
 				return
 			}
+			describeMetric(&def)
 			response.OK(c, def)
 			return
 		}
@@ -415,6 +476,9 @@ func (m module) metrics(c *gin.Context) {
 		if err := q.Order("code").Find(&list).Error; err != nil {
 			fail(c, err)
 			return
+		}
+		for i := range list {
+			describeMetric(&list[i])
 		}
 		response.OK(c, list)
 		return
@@ -588,6 +652,8 @@ func (m module) templates(c *gin.Context) {
 	response.OK(c, t)
 }
 
+var errMarginDenied = errors.New("margin access denied")
+
 var errInvalid = errors.New("invalid assignment")
 
 // 只接受有明确年份的派发周期，避免无效标签落入当年全年。
@@ -603,7 +669,7 @@ func labeledPeriod(label string) (string, string, error) {
 	if err != nil || year < 1900 || year > 9999 || len(fields[0]) != 4 {
 		return "", "", errInvalid
 	}
-	if len(fields) == 2 && fields[1] != "Q1" && fields[1] != "Q2" && fields[1] != "Q3" && fields[1] != "Q4" {
+	if len(fields) == 2 && fields[1] != "全年" && fields[1] != "Q1" && fields[1] != "Q2" && fields[1] != "Q3" && fields[1] != "Q4" {
 		return "", "", errInvalid
 	}
 	start, end := resolveEvidencePeriod("", "", label)
@@ -632,6 +698,28 @@ func (m module) namedUsers(tx *gorm.DB, u *shared.AuthUser, names []string) (map
 		}
 	}
 	return byName, nil
+}
+
+// 首次派发也要能选择尚无考核记录的下属，仅返回当前组织范围内的在职人员。
+func (m module) assignees(c *gin.Context) {
+	type assignee struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		Role string `json:"role"`
+	}
+	rows := []assignee{}
+	err := m.people(m.db(c), shared.CurrentUser(c)).Where("u.status='active'").
+		Select("u.id,u.name,coalesce(nullif(u.role_name,''),u.dept_name) role").Order("u.name,u.id").Scan(&rows).Error
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	response.OK(c, rows)
+}
+
+func (m module) canViewMargin(c *gin.Context) bool {
+	u := shared.CurrentUser(c)
+	return u.IsAdmin || (m.deps.Perm != nil && m.deps.Perm.HasAction(c.Request.Context(), u, "field", "unmaskAmount"))
 }
 
 func (m module) dispatch(c *gin.Context) {
@@ -685,8 +773,14 @@ func (m module) dispatch(c *gin.Context) {
 		if !validItems(items) {
 			return errInvalid
 		}
+		// 派发响应含实绩和得分，管理权限不能替代毛利查看权限。
+		for _, it := range items {
+			if it.MetricCode == "KPI_NET_MARGIN" && !m.canViewMargin(c) {
+				return errMarginDenied
+			}
+		}
 		var users []string
-		if err := m.people(tx, shared.CurrentUser(c)).Where("u.id IN ?", in.UserIDs).Select("u.id").Pluck("u.id", &users).Error; err != nil {
+		if err := m.people(tx, shared.CurrentUser(c)).Where("u.status='active' AND u.id IN ?", in.UserIDs).Select("u.id").Pluck("u.id", &users).Error; err != nil {
 			return err
 		}
 		if len(users) != len(in.UserIDs) {
@@ -695,7 +789,7 @@ func (m module) dispatch(c *gin.Context) {
 		for _, user := range users {
 			for _, it := range items {
 				rows = append(rows, evaluation{ID: uuid.NewString(), UserID: user, TemplateID: it.TemplateID, MetricCode: it.MetricCode,
-					PeriodStart: in.Start, PeriodEnd: in.End, Weight: it.Weight, Target: it.Target, Capped: it.Capped})
+					PeriodStart: in.Start, PeriodEnd: in.End, Weight: it.Weight, Target: it.Target, Baseline: it.Baseline, Capped: it.Capped})
 			}
 		}
 		if err := m.collect(tx, rows, true); err != nil {
@@ -744,14 +838,27 @@ func (m module) scopedEvaluations(c *gin.Context) *gorm.DB {
 func (m module) evaluations(c *gin.Context) {
 	idParam := strings.TrimSpace(c.Param("id"))
 	isEvidenceRoute := idParam != "" || strings.HasSuffix(c.FullPath(), "/evaluations/evidence")
+	snapshotValue := "system_actual_value"
+	// 400 与 MSP 共用一项指标，停用其中之一时，派发快照也只能统计仍可见的原单。
+	ticket400 := m.enabled(c.Request.Context(), "consign.ticket400")
+	msp := m.enabled(c.Request.Context(), "integration.msp")
+	if ticket400 != msp {
+		visible := "srv_tickets_400"
+		if msp {
+			visible = "srv_msp_synced_tickets"
+		}
+		snapshotValue = `CASE WHEN kpi_evaluations.metric_code IN (SELECT code FROM kpi_metric_definitions
+ WHERE code='KPI_TICKET_CLOSED' OR behavior_source_table='serviceManage')
+ THEN (SELECT count(*) FROM jsonb_array_elements(evidence_records) doc WHERE doc->>'source'='` + visible + `')
+ ELSE system_actual_value END AS system_actual_value`
+	}
 	fields := `kpi_evaluations.id,user_id,u.name user_name,kpi_evaluations.template_id,kpi_evaluations.metric_code,
- period_start::text period_start,period_end::text period_end,system_actual_value,
- calibrated_score,calibration_reason,i.target,i.weight,i.capped`
+ period_start::text period_start,period_end::text period_end,` + snapshotValue + `,
+ calibrated_score,calibration_reason,i.target,i.baseline,i.weight,i.capped`
 	q := m.scopedEvaluations(c).
 		Joins("JOIN sys_users u ON u.id=kpi_evaluations.user_id").
 		Joins("JOIN kpi_template_items i USING(template_id,metric_code)")
-	user := shared.CurrentUser(c)
-	if !user.IsAdmin && (m.deps.Perm == nil || !m.deps.Perm.HasAction(c.Request.Context(), user, "field", "unmaskAmount")) {
+	if !m.canViewMargin(c) {
 		if canonicalMetricCode(c.Query("metricCode")) == "KPI_NET_MARGIN" {
 			response.Forbidden(c, "无权查看毛利明细")
 			return
@@ -870,6 +977,10 @@ func (m module) evaluations(c *gin.Context) {
 			Target:      100,
 			Capped:      false,
 		}
+		if definition.DefaultTarget != nil {
+			liveRow.Target = *definition.DefaultTarget
+		}
+		liveRow.Baseline = definition.DefaultBaseline
 		liveRows := []evaluation{liveRow}
 		if err := m.collect(db, liveRows, true); err != nil {
 			fail(c, err)
@@ -937,6 +1048,9 @@ func (m module) calibrate(c *gin.Context) {
 	u := shared.CurrentUser(c)
 	changes := map[string]any{"calibrated_score": *score, "calibration_reason": reason}
 	q := m.scopedEvaluations(c).Where("user_id<>?", u.ID)
+	if !m.canViewMargin(c) {
+		q = q.Where("metric_code<>?", "KPI_NET_MARGIN")
+	}
 	auditTarget := id
 	// 前端历史派发记录使用本地 kd-/eval- 编号。仅用已校验的员工、模板、周期精确定位。
 	if strings.HasPrefix(id, "kd-") || strings.HasPrefix(id, "eval-") {

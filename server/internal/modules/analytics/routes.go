@@ -73,6 +73,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	kpi.PUT("/templates/:id", manage, m.templates)
 	kpi.DELETE("/templates/:id", manage, m.deleteTemplate)
 	kpi.POST("/templates/:id/dispatch", manage, m.dispatch)
+	kpi.GET("/assignees", manage, m.assignees)
 	kpi.GET("/evaluations", m.evaluations)
 	kpi.GET("/evaluations/evidence", m.evaluations)
 	kpi.GET("/evaluations/:id/evidence", m.evaluations)

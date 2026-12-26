@@ -61,7 +61,6 @@ import {
   type KpiEvidenceContext,
   type KpiEvidenceRecord,
 } from '@/services/api/analyticsKpi.api';
-import { listOrgUsers } from '@/services/api/org.api';
 import { getTodayStr } from '@/utils/date';
 import { API_MODE, GO_API_ENDPOINTS, request } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
@@ -94,6 +93,16 @@ const CORE_USER_PRIORITY = [
   'user:lijh',
   'user:wusq',
   'user:sunxm',
+];
+
+const customMetricSources = [
+  { table: 'dailyReports', label: '工作日报条数', unit: '次' },
+  { table: 'projects', label: '新增有效立项数', unit: '个' },
+  { table: 'salesContracts', label: '签约合同金额', unit: '元' },
+  { table: 'serviceManage', label: '400 与 MSP 闭环工单数', unit: '单' },
+  { table: 'projectDelivery', label: 'PMP 按期交付率', unit: '%' },
+  { table: 'renewProject', label: '到期续签金额占比', unit: '%' },
+  { table: 'genericData', label: '主讲培训场次', unit: '场' },
 ];
 
 export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'execute' }) => {
@@ -141,29 +150,18 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     const loadEmployees = async (): Promise<EvalEmployeeOption[]> => {
       const { data: profile } = await request<UserProfile>(GO_API_ENDPOINTS.auth.me, { signal: ac.signal });
       if (ac.signal.aborted || !profile?.id) throw new Error('无法读取考核权限');
-      const manage = !!profile.permissions?.includes('kpi:manage');
+      const manage = !!profile.isAdmin || !!profile.permissions?.includes('kpi:manage');
       setViewer({ id: profile.id, canManage: manage });
       const self = { id: profile.id, name: profile.name, role: profile.role };
       if (!manage) return [self];
-      if (!profile.isAdmin) {
-        // 主管仅从服务端已授权的考核记录获取可复核人员。
-        const records = await listRemoteKpiEvaluationsRaw({}, ac.signal);
-        const staff = new Map<string, EvalEmployeeOption>([[profile.id, self]]);
-        for (const row of records) {
-          if (row.userId && row.userName && !staff.has(row.userId)) {
-            staff.set(row.userId, { id: row.userId, name: row.userName, role: '' });
-          }
-        }
-        return Array.from(staff.values());
-      }
-      const { items } = await listOrgUsers({ status: 'active', pageSize: 200 });
-      return items.filter((u) => u.status === 'active' && u.id && u.id !== profile.id)
-        .map((u) => ({ id: u.id, name: u.name, role: u.title || u.primaryRole || u.deptName || '' }))
+      const { data } = await request<EvalEmployeeOption[]>('/kpi/assignees', { signal: ac.signal });
+      const staff = data.filter(u => u.id && u.id !== profile.id)
         .sort((a, b) => {
-          const ia = CORE_USER_PRIORITY.indexOf(a.id);
-          const ib = CORE_USER_PRIORITY.indexOf(b.id);
+          const ia = CORE_USER_PRIORITY.indexOf(a.id ?? '');
+          const ib = CORE_USER_PRIORITY.indexOf(b.id ?? '');
           return (ia < 0 ? Infinity : ia) - (ib < 0 ? Infinity : ib) || a.name.localeCompare(b.name, 'zh-CN');
         });
+      return profile.isAdmin ? staff : [self, ...staff];
     };
     Promise.all([listKpiMetrics({}, [], ac.signal), listKpiTemplates([], ac.signal), loadEmployees()])
       .then(([metrics, templates, employees]) => {
@@ -210,6 +208,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   const [addMetricOpen, setAddMetricOpen] = useState(false);
   const [newMetricName, setNewMetricName] = useState('');
   const [newMetricCat, setNewMetricCat] = useState<KpiCategory>('过程行为类');
+  const [metricSource, setMetricSource] = useState(customMetricSources[0]);
   const [newMetricUnit, setNewMetricUnit] = useState('次');
   const [newMetricTarget, setNewMetricTarget] = useState(10);
   const [newMetricDesc, setNewMetricDesc] = useState('');
@@ -680,7 +679,9 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       const res = await createKpiMetric({
         name: newMetricName,
         category: newMetricCat,
-        unit: newMetricUnit,
+        unit: remote ? metricSource.unit : newMetricUnit,
+        behaviorSourceLabel: remote ? metricSource.label : undefined,
+        behaviorSourceTable: remote ? metricSource.table : undefined,
         defaultTarget: newMetricTarget,
         desc: newMetricDesc,
       });
@@ -693,6 +694,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         setRemoteMetrics((prev) => [...(prev ?? []), res.data]);
         pushToast('指标已新增', 'success');
       }
+      setMetricSource(customMetricSources[0]);
       setNewMetricName('');
       setNewMetricDesc('');
       setAddMetricOpen(false);
@@ -1618,7 +1620,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 <div className="divide-y divide-[#EDF2F7]">
                   {drillMetric.evidences.map((ev) => (
                     <div
-                      key={ev.id}
+                      key={ev.source + '/' + ev.id}
                       className="flex items-center justify-between gap-3 px-4 py-3 transition hover:bg-[#FAFBFD]"
                     >
                       <div className="min-w-0 flex-1">
@@ -1693,6 +1695,15 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               className="oa-input"
             />
           </div>
+          {remote && (
+            <label className="block">
+              <span className="mb-1 block font-medium text-slate-600">取数来源</span>
+              <select className="oa-input" value={metricSource.table}
+                onChange={(e) => setMetricSource(customMetricSources[e.target.selectedIndex])}>
+                {customMetricSources.map(s => <option key={s.table} value={s.table}>{s.label}</option>)}
+              </select>
+            </label>
+          )}
           <div className="grid grid-cols-3 gap-2.5">
             <div>
               <label className="mb-1 block font-medium text-slate-600">分类</label>
@@ -1711,7 +1722,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             <div>
               <label className="mb-1 block font-medium text-slate-600">单位</label>
               <input
-                value={newMetricUnit}
+                readOnly={remote}
+                value={remote ? metricSource.unit : newMetricUnit}
                 onChange={(e) => setNewMetricUnit(e.target.value)}
                 className="oa-input"
               />
