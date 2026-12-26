@@ -7,6 +7,7 @@ import { API_MODE } from '@/services/http';
 import { sanitizeOfficialTemplates, workflowApi } from '@/services/api/workflow.api';
 import type { WorkflowTemplate } from '@/types/oa';
 import {
+  EmptyState,
   FilterPillGroup,
   FilterToolbar,
   PageShell,
@@ -91,6 +92,8 @@ export const StartWorkflowPage: React.FC = () => {
   const { openStartWorkflow, isFeatureEnabled } = useOAStore();
   const [query, setQuery] = useState('');
   const [activeCat, setActiveCat] = useState('全部');
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [remoteTemplates, setRemoteTemplates] = useState<WorkflowTemplate[] | null>(null);
 
   useEffect(() => {
@@ -107,6 +110,7 @@ export const StartWorkflowPage: React.FC = () => {
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
+    setFailed(false);
     let active = true;
     workflowApi
       .listTemplates({ isFeatureEnabled })
@@ -114,15 +118,15 @@ export const StartWorkflowPage: React.FC = () => {
         if (active) setRemoteTemplates(list);
       })
       .catch(() => {
-        // 远端异常时平滑回退本地正式目录
+        if (active) setFailed(true);
       });
     return () => {
       active = false;
     };
-  }, [isFeatureEnabled]);
+  }, [isFeatureEnabled, retry]);
 
   const officialTemplates = useMemo(() => {
-    const source = API_MODE === 'remote' && remoteTemplates ? remoteTemplates : WORKFLOW_TEMPLATES;
+    const source = API_MODE === 'remote' ? remoteTemplates ?? [] : WORKFLOW_TEMPLATES;
     return sanitizeOfficialTemplates(source, isFeatureEnabled);
   }, [remoteTemplates, isFeatureEnabled]);
 
@@ -185,6 +189,21 @@ export const StartWorkflowPage: React.FC = () => {
     () => officialTemplates.filter((t) => t.frequent),
     [officialTemplates]
   );
+
+  if (API_MODE === 'remote' && !remoteTemplates) {
+    return (
+      <PageShell>
+        <EmptyState
+          title={failed ? '流程加载失败' : '加载中…'}
+          action={failed && (
+            <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
+              重试
+            </button>
+          )}
+        />
+      </PageShell>
+    );
+  }
 
   return (
     <PageShell>

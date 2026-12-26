@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Select } from 'antd';
 import { AlertTriangle, Calculator, CheckCircle2, FileText, Loader2, Plus, Trash2 } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
@@ -126,8 +126,8 @@ export const StartWorkflowDrawer: React.FC = () => {
     startWorkflowPreset,
     openStartWorkflow,
     startNewWorkflow,
-    customers,
-    projects,
+    visibleCustomers: customers,
+    visibleProjects: projects,
     pushToast,
     user,
   } = useOAStore();
@@ -139,6 +139,7 @@ export const StartWorkflowDrawer: React.FC = () => {
   const [urgency, setUrgency] = useState('常规');
   const [remark, setRemark] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
+  const submission = useRef<{ payload: string; key: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const needsPricing = Boolean(
@@ -148,11 +149,12 @@ export const StartWorkflowDrawer: React.FC = () => {
   const showAmountInput = needsAmountField(startTemplateModal);
 
   useEffect(() => {
+    submission.current = null;
     if (!startTemplateModal) return;
     const customerBiz = isCustomerBizTemplate(startTemplateModal);
     setTitle(startWorkflowPreset?.title || `${user?.name || '向望俊'}-${startTemplateModal.name}`);
     setCustomerName(
-      startWorkflowPreset?.customerName || (customerBiz ? customers[0]?.name || '' : '')
+      startWorkflowPreset?.customerName || (customerBiz && API_MODE !== 'remote' ? customers[0]?.name || '' : '')
     );
     setLinkedProjectId(customerBiz ? startWorkflowPreset?.linkedProjectId || '' : '');
     setAmount(startWorkflowPreset?.amount ? String(startWorkflowPreset.amount) : '');
@@ -160,11 +162,11 @@ export const StartWorkflowDrawer: React.FC = () => {
     setRemark(startWorkflowPreset?.remark || '');
     setSubmitting(false);
     if (PRICING_TEMPLATE_CODES.has(startTemplateModal.code)) {
-      setLines([makeDraftLine(0), makeDraftLine(2)]);
+      setLines(API_MODE === 'remote' ? [] : [makeDraftLine(0), makeDraftLine(2)]);
     } else {
       setLines([]);
     }
-  }, [startTemplateModal, startWorkflowPreset, user, customers]);
+  }, [startTemplateModal, startWorkflowPreset, user?.id]);
 
   const projectOptions = useMemo(
     () =>
@@ -283,13 +285,17 @@ export const StartWorkflowDrawer: React.FC = () => {
         ? Number(amount)
         : undefined;
 
+    if (finalAmount !== undefined && (!Number.isFinite(finalAmount) || finalAmount < 0)) {
+      pushToast('请填写有效金额', 'warning');
+      return;
+    }
     const effectiveCustomer = showCustomerBiz ? customerName || undefined : undefined;
     const effectiveProject = showCustomerBiz ? linkedProjectId || undefined : undefined;
     const fullRemark = urgency === '常规' ? remark : `[${urgency}] ${remark}`;
 
     setSubmitting(true);
     try {
-      const created = await workflowApi.startInstance({
+      const payload = {
         templateId: startTemplateModal.id,
         templateCode: startTemplateModal.code,
         templateName: startTemplateModal.name,
@@ -301,7 +307,15 @@ export const StartWorkflowDrawer: React.FC = () => {
         items: equipmentItems,
         urgency,
         remark: fullRemark,
-        idempotencyKey: generateIdempotencyKey(`start-${startTemplateModal.code}`),
+      };
+      // 响应丢失时原样重试复用同一请求号，修改申请或重新打开抽屉才换号。
+      const serialized = JSON.stringify(payload);
+      if (submission.current?.payload !== serialized) {
+        submission.current = { payload: serialized, key: generateIdempotencyKey('start-' + startTemplateModal.code) };
+      }
+      const created = await workflowApi.startInstance({
+        ...payload,
+        idempotencyKey: submission.current.key,
       });
 
       if (API_MODE === 'remote') {
@@ -332,7 +346,7 @@ export const StartWorkflowDrawer: React.FC = () => {
   return (
     <Drawer
       open={Boolean(startTemplateModal)}
-      onClose={() => openStartWorkflow(null)}
+      onClose={() => !submitting && openStartWorkflow(null)}
       title={startTemplateModal ? `发起 · ${startTemplateModal.name}` : ''}
       subtitle={
         startTemplateModal

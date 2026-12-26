@@ -29,6 +29,7 @@ import {
   resolveCanonicalUserId,
   workflowApi,
 } from '@/services/api/workflow.api';
+import { getPriceApprovalDetail, type PriceApprovalRecordMeta } from '@/services/api/pricing.api';
 import type { WorkflowTaskItem } from '@/types/oa';
 import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
@@ -84,6 +85,9 @@ export const WorkflowDetailDrawer: React.FC = () => {
   const [approvingOverlay, setApprovingOverlay] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<{ name: string; size: string } | null>(null);
   const [hydratedTask, setHydratedTask] = useState<WorkflowTaskItem | null>(null);
+  const [pricing, setPricing] = useState<PriceApprovalRecordMeta | null>(null);
+  const [detailFailed, setDetailFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const approveTimerRef = useRef<number | null>(null);
 
@@ -102,10 +106,17 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
   // 切换单据时重置交互状态，并在 remote 模式下补全完整节点与审批记录
   useEffect(() => {
+    setDetailFailed(false);
+    setPricing(null);
     if (!activeTaskModal) {
       setHydratedTask(null);
       setDetailLoading(false);
       return;
+    }
+    if (API_MODE === 'remote') {
+      setTransferTo('');
+      setAddSigner('');
+      setForwardUser('');
     }
     setMainTab('form');
     setSubTab('purchase');
@@ -129,22 +140,25 @@ export const WorkflowDetailDrawer: React.FC = () => {
     setDetailLoading(true);
     const targetId = activeTaskModal.instanceId || activeTaskModal.id;
     workflowApi
-      .getTaskDetail(targetId)
-      .then((detail) => {
-        if (cancelled || !detail) return;
-        const merged: WorkflowTaskItem = {
-          ...detail,
-          id: activeTaskModal.id,
-          instanceId: detail.instanceId || activeTaskModal.instanceId,
-          result: activeTaskModal.result || detail.result,
-          isUnread: activeTaskModal.isUnread,
-          isRead: activeTaskModal.isRead,
-          taskState: activeTaskModal.taskState || detail.taskState,
-          source: activeTaskModal.source || detail.source,
-          nodes: Array.isArray(detail.nodes) ? detail.nodes : [],
-          logs: Array.isArray(detail.logs) ? detail.logs : [],
-        };
+      .getTaskDetail(targetId, undefined, activeTaskModal.id)
+      .then(async (detail) => {
+        if (cancelled) return;
+        if (!detail) throw new Error('未找到流程详情');
+        const merged = { ...detail, isMyInitiated: activeTaskModal.isMyInitiated };
+        if (detail.priceApprovalId) {
+          const { data: { meta, row } } = await getPriceApprovalDetail(detail.priceApprovalId);
+          if (cancelled) return;
+          if (meta.source !== 'remote' || meta.id !== detail.priceApprovalId ||
+              meta.workflowId !== detail.instanceId || !row || !meta.items?.length) {
+            throw new Error('未取得对应报价');
+          }
+          setPricing(meta);
+          merged.customerName = row.customer;
+        }
         setHydratedTask(merged);
+        if (detail.version !== activeTaskModal.version || detail.result !== activeTaskModal.result) {
+          notifyWorkflowMutated();
+        }
         const returnNode =
           merged.nodes.find((n) => n.label.includes('申请') || n.role.includes('发起'))?.label ||
           merged.nodes[0]?.label ||
@@ -152,7 +166,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
         setRejectNode(returnNode);
       })
       .catch(() => {
-        // 保留列表态摘要，不阻断阅读
+        if (!cancelled) setDetailFailed(true);
       })
       .finally(() => {
         if (!cancelled) setDetailLoading(false);
@@ -161,7 +175,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [activeTaskModal?.id, activeTaskModal?.instanceId]);
+  }, [activeTaskModal?.id, activeTaskModal?.instanceId, retry]);
 
   const employeeOptions = useMemo(
     () =>
@@ -196,27 +210,19 @@ export const WorkflowDetailDrawer: React.FC = () => {
   const refreshDetailAfterSubAction = async (current: WorkflowTaskItem) => {
     if (API_MODE !== 'remote') return;
     try {
-      const detail = await workflowApi.getTaskDetail(current.instanceId || current.id);
-      if (detail) {
-        setHydratedTask({
-          ...detail,
-          id: current.id,
-          instanceId: detail.instanceId || current.instanceId,
-          result: current.result || detail.result,
-          isUnread: current.isUnread,
-          isRead: current.isRead,
-          taskState: current.taskState || detail.taskState,
-          source: current.source || detail.source,
-          nodes: Array.isArray(detail.nodes) ? detail.nodes : [],
-          logs: Array.isArray(detail.logs) ? detail.logs : [],
-        });
+      const detail = await workflowApi.getTaskDetail(current.instanceId || current.id, undefined, current.id);
+      if (!detail) throw new Error('未找到流程详情');
+      setHydratedTask({ ...detail, isMyInitiated: current.isMyInitiated });
+      if (detail.version !== current.version || detail.result !== current.result) {
+        notifyWorkflowMutated();
       }
     } catch {
-      // ignore refresh failure
+      setDetailFailed(true);
     }
   };
 
   const resetAndClose = () => {
+    if (submittingAction && !approvingOverlay) return;
     if (approveTimerRef.current !== null) {
       window.clearTimeout(approveTimerRef.current);
       approveTimerRef.current = null;
@@ -238,15 +244,16 @@ export const WorkflowDetailDrawer: React.FC = () => {
     setSubmittingAction('approve');
     try {
       await workflowApi.actOnTask(task.id, {
+        version: task.version,
         action: 'approve',
         comment,
         idempotencyKey: generateIdempotencyKey(`approve-${task.id}`),
       });
+      if (API_MODE === 'remote') notifyWorkflowMutated();
       setApprovingOverlay(true);
       approveTimerRef.current = window.setTimeout(() => {
         if (API_MODE === 'remote') {
-          notifyWorkflowMutated();
-          pushToast('已审批通过', 'success');
+          pushToast('已同意', 'success');
           openTaskDetail(null);
         } else {
           handleTaskAction(task.id, '同意', comment);
@@ -257,9 +264,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
         setSealStamped(false);
         approveTimerRef.current = null;
       }, 760);
-    } catch (err) {
+    } catch {
+      await refreshDetailAfterSubAction(task);
       setSubmittingAction(null);
-      pushToast(err instanceof Error ? err.message : '审批提交失败', 'error');
+      pushToast(API_MODE === 'remote' ? '请核对最新审批状态' : '审批提交失败', 'error');
     }
   };
 
@@ -269,6 +277,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
     setSubmittingAction('transfer');
     try {
       await workflowApi.actOnTask(task.id, {
+        version: task.version,
         action: 'transfer',
         comment,
         targetUserId: resolveCanonicalUserId(emp?.username, emp?.id),
@@ -296,6 +305,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
     setSubmittingAction('addSign');
     try {
       await workflowApi.actOnTask(task.id, {
+        version: task.version,
         action: 'addSign',
         comment,
         targetUserId: resolveCanonicalUserId(emp?.username, emp?.id),
@@ -322,6 +332,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
     setSubmittingAction('reject');
     try {
       await workflowApi.actOnTask(task.id, {
+        version: task.version,
         action: 'reject',
         comment,
         rejectNodeName: rejectNode,
@@ -348,6 +359,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
     setSubmittingAction('forward');
     try {
       await workflowApi.actOnTask(task.id, {
+        version: task.version,
         action: 'forwardRead',
         comment,
         targetUserId: resolveCanonicalUserId(emp?.username, emp?.id),
@@ -374,6 +386,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
     setSubmittingAction(kind);
     try {
       await workflowApi.actOnTask(task.id, {
+        version: task.version,
         action: kind,
         comment: kind === 'forceComplete' ? comment || '终审放行，流转归档。' : comment,
         idempotencyKey: generateIdempotencyKey(`${kind}-${task.id}`),
@@ -439,7 +452,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
 
   const isInstanceRow = Boolean(task && task.id === task.instanceId);
   const isPending = task
-    ? !isInstanceRow && !task.isUnread && !task.isRead && task.result === '待处理' && task.workflowStatus === '进行中'
+    ? !isInstanceRow && (API_MODE !== 'remote' || task.taskState === '处理中') && !task.isUnread && !task.isRead && task.result === '待处理' && task.workflowStatus === '进行中'
     : false;
   const contract = task?.contractDetails;
   const safeContractItems = Array.isArray(contract?.items) ? contract.items : [];
@@ -455,9 +468,12 @@ export const WorkflowDetailDrawer: React.FC = () => {
       );
       return equipmentTotal > 0 ? Number((((equipmentTotal - costSum) / equipmentTotal) * 100).toFixed(1)) : 0;
     }
-    return 26.4;
+    return API_MODE === 'remote' ? 0 : 26.4;
   })();
 
+  const canManageInstance = API_MODE === 'remote'
+    ? isInstanceRow && (user?.isAdmin || task?.isMyInitiated)
+    : user?.isAdmin || task?.initiator === currentUserName;
   const isBusy = submittingAction !== null || approvingOverlay;
   const resolvedFooterResult = (() => {
     if (!task) return '';
@@ -507,9 +523,13 @@ export const WorkflowDetailDrawer: React.FC = () => {
           <div className="hidden items-center gap-1 sm:flex">
             <button
               type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(window.location.href).catch(() => {});
-                pushToast('已复制链接', 'info');
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(window.location.href);
+                  pushToast('已复制链接', 'info');
+                } catch {
+                  pushToast('复制失败', 'error');
+                }
               }}
               className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-slate-700"
               title="复制链接"
@@ -528,7 +548,16 @@ export const WorkflowDetailDrawer: React.FC = () => {
         ) : null
       }
       footer={
-        task && isPending ? (
+        API_MODE === 'remote' && (detailFailed || !hydratedTask || hydratedTask.id !== task?.id) ? (
+          <div className="flex w-full items-center justify-end gap-2 text-xs text-slate-600">
+            {detailFailed ? (
+              <>
+                流程详情加载失败
+                <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>重试</button>
+              </>
+            ) : '加载中…'}
+          </div>
+        ) : task && isPending ? (
           <div className="flex w-full flex-col gap-2.5">
             {/* 二级指派面板（转办 / 加签 / 退回节点），空间连续平滑展开 */}
             <AnimatePresence initial={false}>
@@ -677,7 +706,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                 className="oa-input min-w-[220px] flex-1 py-1.5 text-xs"
               />
               <div className="flex flex-wrap items-center gap-2">
-                <button
+                {API_MODE !== 'remote' && <button
                   type="button"
                   disabled={isBusy}
                   onClick={() => setSealStamped((v) => !v)}
@@ -685,7 +714,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                 >
                   <Stamp className="h-3.5 w-3.5" />
                   {sealStamped ? '撤章' : '盖章'}
-                </button>
+                </button>}
                 <button
                   type="button"
                   disabled={isBusy}
@@ -807,9 +836,9 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   <Forward className="h-3.5 w-3.5" />
                   二次传阅
                 </button>
-                {task.workflowStatus === '进行中' && (
+                {canManageInstance && task.workflowStatus === '进行中' && (
                   <>
-                    {(user?.isAdmin || user?.personaId === 'director') && (
+                    {(user?.isAdmin || (API_MODE !== 'remote' && user?.personaId === 'director')) && (
                       <button
                         type="button"
                         disabled={isBusy}
@@ -873,7 +902,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#0F8A5F] text-white shadow-md">
                     <Check className="h-8 w-8 stroke-[2.5]" />
                   </div>
-                  <div className="text-base font-semibold text-slate-900">已审批通过</div>
+                  <div className="text-base font-semibold text-slate-900">已同意</div>
                   <div className="text-xs text-slate-400">正在流转至下一节点</div>
                 </motion.div>
               </motion.div>
@@ -976,15 +1005,21 @@ export const WorkflowDetailDrawer: React.FC = () => {
               {mainTab === 'form' && (
                 <div className="space-y-6">
                   {/* 《项目价格审批》损益决策头部 */}
-                  {task.templateName.includes('价格审批') && (
+                  {task.templateName.includes('价格审批') &&
+                    (API_MODE !== 'remote' || pricing) && (
                     <PriceApprovalDecisionPanel
                       docNo={task.docNo}
-                      customerName={contract?.customerName || task.customerName || '重点政企客户'}
+                      customerName={contract?.customerName || task.customerName || '—'}
                       projectName={contract?.projectName || task.title}
-                      salesAmount={task.summaryAmount || contract?.salesAmount || equipmentTotal || 928000}
-                      marginRate={computedMarginRate}
-                      financials={task.priceApprovalFinancials}
-                      items={contract?.items}
+                      salesAmount={task.summaryAmount ?? contract?.salesAmount ?? equipmentTotal}
+                      marginRate={pricing ? pricing.backendIncl?.grossMarginRate : computedMarginRate}
+                      financials={pricing?.financials ?? task.priceApprovalFinancials}
+                      items={pricing?.items ?? contract?.items}
+                      masked={pricing?.masked}
+                      backendIncl={pricing?.backendIncl}
+                      backendExcl={pricing?.backendExcl}
+                      redlineRate={pricing?.redlineRate}
+                      expenseEstimate={pricing?.expenseEstimate}
                     />
                   )}
 
