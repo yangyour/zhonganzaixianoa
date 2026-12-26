@@ -1,3 +1,4 @@
+import { QuoteTerms, initialQuoteTerms } from '@/components/crm/QuoteTerms';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -264,6 +265,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   const [priceProjectId, setPriceProjectId] = useState('');
   const [priceItems, setPriceItems] = useState<EquipmentLineItem[]>(() => buildInitialPriceItems(null));
   const [priceExpenseInput, setPriceExpenseInput] = useState('0');
+  const [terms, setTerms] = useState(() => initialQuoteTerms());
   const [priceApplyReason, setPriceApplyReason] = useState('');
   const [priceCreateSubmitting, setPriceCreateSubmitting] = useState(false);
   const [priceCreateError, setPriceCreateError] = useState<string | null>(null);
@@ -275,8 +277,8 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   const [customerOpConvertingId, setCustomerOpConvertingId] = useState<string | null>(null);
 
   const rows =
-    hub === 'priceApproval' && remotePriceRows
-      ? remotePriceRows
+    hub === 'priceApproval' && (API_MODE === 'remote' || remotePriceRows)
+      ? remotePriceRows ?? []
       : hub === 'customerOp' && remoteCustomerOpRows !== null
       ? remoteCustomerOpRows
       : storeRows;
@@ -315,6 +317,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     void listPriceApprovals({}, storeRows, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
+        if (res.source === 'fallback') pushToast('报价列表加载失败，请刷新重试', 'warning');
         setPriceDetailsById(res.data.detailsById || {});
         if (res.data.remoteHasRows) {
           setRemotePriceRows(res.data.items);
@@ -338,6 +341,10 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     void queryProjectsBoard({}, { projects }, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
+        if (res.source === 'fallback') {
+          setPriceProjectOptions([]);
+          return;
+        }
         const rawList = res.data.allProjects ?? res.data.filtered ?? [];
         const active = rawList.filter(
           (p) => p.stage !== '合同签约' && p.stage !== '丢单/取消' && p.stageSwitchOpen !== false
@@ -346,9 +353,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       })
       .catch(() => {
         if (controller.signal.aborted) return;
-        setPriceProjectOptions(
-          projects.filter((p) => p.stage !== '合同签约' && p.stage !== '丢单/取消')
-        );
+        setPriceProjectOptions([]);
       });
     return () => controller.abort();
   }, [hub, projects, priceRefreshNonce]);
@@ -375,6 +380,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       (presetProjectId && priceProjectOptions.find((p) => p.id === presetProjectId)) ||
       priceProjectOptions[0] ||
       null;
+    setTerms(initialQuoteTerms(picked));
     setPriceProjectId(picked?.id || '');
     setPriceItems(buildInitialPriceItems(picked));
     setPriceExpenseInput('0');
@@ -388,6 +394,9 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     setPriceCreateError(null);
     const picked = priceProjectOptions.find((p) => p.id === nextId) || null;
     if (picked) {
+      setTerms(initialQuoteTerms(picked));
+      setPriceApplyReason('');
+      setPriceExpenseInput('0');
       setPriceItems(buildInitialPriceItems(picked));
     }
   };
@@ -444,7 +453,8 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     setPriceCreateError(null);
     try {
       const res = await createPriceApproval({
-        title: `${selectedPriceProject.name}价格审批`,
+        ...terms,
+        title: terms.title.trim() || `${selectedPriceProject.name}价格审批`,
         customerName: selectedPriceProject.customerName,
         owner: selectedPriceProject.salesOwner || user?.name || '当前销售',
         linkedProjectId: selectedPriceProject.id,
@@ -525,6 +535,12 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     void getPriceApprovalDetail(activeRowId, activeRow || undefined, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
+        if (res.source !== 'remote' || !res.data.meta || res.data.meta.id !== activeRowId) {
+          setActivePriceMeta(null);
+          setActiveRowId(null);
+          pushToast('无法查看该报价，请刷新后重试', 'warning');
+          return;
+        }
         if (res.source === 'remote' && res.data.meta) {
           setActivePriceMeta(res.data.meta);
           setPriceDetailsById((prev) => ({ ...prev, [activeRowId]: res.data.meta }));
@@ -682,7 +698,11 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     if (!activeRow || hub !== 'priceApproval') return;
     setPriceActionLoading(action);
     try {
-      const meta = activePriceMeta || priceDetailsById[activeRow.id];
+      const meta = activePriceMeta?.id === activeRow.id ? activePriceMeta : priceDetailsById[activeRow.id];
+      if (API_MODE === 'remote' && meta?.source !== 'remote') {
+        pushToast('请刷新后再审批', 'warning');
+        return;
+      }
       if (meta?.source === 'remote') {
         const res = await submitPriceApprovalAction(activeRow.id, {
           action,
@@ -696,7 +716,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
         }
         pushToast(
           action === 'approve'
-            ? `${activeRow.code} 已审批通过`
+            ? `${activeRow.code} 已提交审批意见`
             : `${activeRow.code} 已驳回修订`,
           action === 'approve' ? 'success' : 'info'
         );
@@ -1118,7 +1138,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                       key={row.id}
                       onClick={() => {
                         setActiveRowId(row.id);
-                        setRemarkDraft(row.extra || '');
+                        setRemarkDraft(hub === 'priceApproval' ? '' : row.extra || '');
                         setPayAmountInput('');
                         setPayRemarkInput('');
                       }}
@@ -1274,7 +1294,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                           <ActionPill
                             onClick={() => {
                               setActiveRowId(row.id);
-                              setRemarkDraft(row.extra || '');
+                              setRemarkDraft(hub === 'priceApproval' ? '' : row.extra || '');
                               setPayAmountInput('');
                               setPayRemarkInput('');
                             }}
@@ -1442,7 +1462,8 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
           <div className="space-y-4 text-xs">
             {hub === 'priceApproval' ? (
               (() => {
-                const activeMeta = activePriceMeta || priceDetailsById[activeRow.id];
+                const activeMeta = activePriceMeta?.id === activeRow.id ? activePriceMeta : priceDetailsById[activeRow.id];
+                if (API_MODE === 'remote' && !activeMeta) return null;
                 const stepIdx = Math.max(0, linearStages.indexOf(activeRow.status));
                 const isAllDone = activeRow.status === '审批完成';
                 const rowMetrics = resolvePriceRowMetrics(activeRow, activeMeta);
@@ -1805,7 +1826,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
             )}
 
             <DrawerSection
-              title={hub === 'priceApproval' ? '审批意见与说明' : '进展说明与跟进记录'}
+              title={hub === 'priceApproval' ? '审批意见' : '进展说明与跟进记录'}
               icon={<CheckCircle2 className="h-3.5 w-3.5" />}
               tone="cyan"
             >
@@ -1832,7 +1853,6 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
             if (!priceCreateSubmitting) setPriceCreateOpen(false);
           }}
           title="发起价格审批"
-          subtitle="关联在跟项目并核定产品毛利，提交后自动进入审批流程"
           icon={<Calculator className="h-4 w-4" />}
           tone="brand"
           maxWidthClass="max-w-4xl"
@@ -2127,6 +2147,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
               </div>
             </div>
 
+            <QuoteTerms value={terms} onChange={setTerms} />
             <div>
               <label className="mb-1.5 block font-semibold text-slate-700">申请说明</label>
               <textarea

@@ -353,3 +353,91 @@ def test_m08_pause_and_resume(page, login, base_url):
         button(page, "已暂停").click()
     assert data(resumed.value)["active"] is True
     expect(page.get_by_role("button", name="推进至").first).to_be_visible()
+
+
+def test_m09_quote(page, login, base_url):
+    project = new_project(page, login, base_url)
+    project_id = project["projectId"]
+    path = "/sales/price-approvals"
+    with page.expect_response(api("/sales/projects/board")) as projects:
+        page.goto(base_url + PRICE)
+    assert project_id in str(data(projects.value))
+    button(page, "发起审批").click()
+    picker = page.locator("select").filter(has=page.locator(f'option[value="{project_id}"]'))
+    picker.select_option(value=project_id)
+    reason = "隔离询价" + uuid4().hex[:8]
+    title = "报价" + reason
+    terms = {"title": title, "businessType": "过单", "serviceType": "原厂服务",
+             "applyReason": reason, "salesPaymentCycle": "验收后45天"}
+    page.get_by_label("报价标题").fill(title)
+    page.get_by_label("业务类型").select_option(label="过单")
+    page.get_by_label("服务类型").select_option(label="原厂服务")
+    page.get_by_label("对客收款账期").fill(terms["salesPaymentCycle"])
+    page.get_by_placeholder("填写特价背景、竞争态势或付款条款说明（选填）").fill(reason)
+    button(page, "新增明细行").click()
+    gift = page.locator("tr").filter(has=button(page, "赠送")).last
+    gift.get_by_placeholder("产品名称").fill("赠送模块")
+    gift.get_by_placeholder("型号").fill("DEMO-GIFT")
+    gift.locator('input[type="number"]').last.fill("37.45")
+    button(gift, "赠送").click()
+    with page.expect_response(api(path, "POST")) as saved:
+        button(page, "提交价格审批").click()
+    quote = data(saved.value)
+    for key, value in terms.items():
+        assert saved.value.request.post_data_json[key] == value
+        assert quote[key] == value
+    assert float(quote["salesTotal"]) == 123000
+    assert round(float(quote["purchaseCost"]) - float(quote["items"][0]["purchaseUnitPrice"]), 2) == 37.45
+    with page.expect_response(api(path)) as refreshed:
+        page.reload()
+    assert quote["id"] in str(data(refreshed.value))
+    page.get_by_placeholder("搜索编号、项目或客户").fill(quote["approvalNo"])
+    row = page.locator("tr").filter(has_text=quote["title"])
+    with page.expect_response(api(path + "/" + quote["id"])) as opened:
+        row.first.click()
+    detail = data(opened.value)
+    for key, value in terms.items():
+        assert detail[key] == value
+        expect(page.get_by_text(value, exact=True).first).to_be_visible()
+    expect(page.get_by_text(reason, exact=True)).to_be_visible()
+    capture(page, "M09-price")
+
+
+def test_m09_project_quote(page, login, base_url):
+    project = new_project(page, login, base_url)
+    pid = project["projectId"]
+    path = "/sales/price-approvals"
+    page.goto(base_url + BOARD + "?open=" + pid)
+    latest = path + f"/project/{pid}/latest"
+    with page.expect_response(api(latest)) as empty:
+        button(page, "同步报价单价格").click()
+    assert not data(empty.value)
+    expect(page.get_by_text("暂无可同步的报价单")).to_be_visible()
+    button(page, "发起报价 / 价审").click()
+    page.get_by_label("报价标题").fill("已取消的报价")
+    button(page, "取消").last.click()
+    button(page, "发起报价 / 价审").click()
+    expect(page.get_by_label("报价标题")).not_to_have_value("已取消的报价")
+    title = "项目报价" + uuid4().hex[:8]
+    page.get_by_label("报价标题").fill(title)
+    page.get_by_label("业务类型").select_option(label="过单")
+    page.get_by_label("服务类型").select_option(label="无服务")
+    page.get_by_label("对客收款账期").fill("月结60天")
+    page.get_by_placeholder("填写特价背景或商务条款说明（选填）").fill("项目首次报价")
+    with page.expect_response(api(path, "POST")) as saved:
+        button(page, "提交价格审批").click()
+    price = data(saved.value)
+    assert price["title"] == title
+    assert price["businessType"] == "过单" and price["serviceType"] == "无服务"
+    assert price["applyReason"] == "项目首次报价" and price["salesPaymentCycle"] == "月结60天"
+    page.reload()
+    expect(page.get_by_text(title, exact=True)).to_be_visible(timeout=12000)
+    with page.expect_response(api(latest)) as quote, page.expect_response(
+        api(f"/sales/projects/{pid}/sync-quotation", "POST")
+    ) as synced:
+        button(page, "同步报价单价格").click()
+    assert data(quote.value)["id"] == price["id"]
+    assert synced.value.request.post_data_json["quotationId"] == price["id"]
+    assert data(synced.value)["syncedAmountYuan"] == price["salesTotal"]
+    page.get_by_text(title, exact=True).scroll_into_view_if_needed()
+    capture(page, "M09-project")
