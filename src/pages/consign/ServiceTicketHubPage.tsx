@@ -1,26 +1,37 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Activity,
+  AlertTriangle,
   Camera,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
+  Cloud,
   FileText,
   Headphones,
   Image as ImageIcon,
+  Link2,
+  MessageSquare,
   Plus,
   Search,
   Send,
   Shield,
   Sparkles,
-  Wifi,
+  Upload,
+  X,
 } from 'lucide-react';
-import { StatusBadge } from '@/components/common/StatusBadge';
 import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
+import { StatusBadge } from '@/components/common/StatusBadge';
+import { VendorLogo } from '@/components/common/VendorLogo';
+import { MspBadge } from '@/components/common/VisualBadges';
 import { RingGauge } from '@/components/ui/DataVizKit';
 import {
   ActionPill,
   AvatarChip,
   DataTableCard,
+  FilterPillGroup,
   FilterToolbar,
   MetricBand,
   MetricTile,
@@ -29,1055 +40,3297 @@ import {
   SearchPillInput,
   SegmentedTabs,
 } from '@/components/ui/StripeKit';
-import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
+import {
+  CodeChip,
+  SortableTh,
+  TableEmptyState,
+  TableFooter,
+  cycleSort,
+  type SortState,
+} from '@/components/ui/TableKit';
+import {
+  INSPECTION_STAGES,
+  TICKET_400_STAGES,
+  WECOM_SCREENSHOT_SAMPLES,
+  advanceLocalOrRemoteTicketStage,
+  create400Ticket as apiCreate400Ticket,
+  createInspection as apiCreateInspection,
+  dispatchMspTicket as apiDispatchMspTicket,
+  evaluateAssetWarranty,
+  getPushedRenewalSnSet,
+  inferVendorBrandFromText,
+  list400Tickets,
+  listInspections,
+  listMspTickets,
+  listWecomBindings,
+  matchAssetBySnLocal,
+  mergeLocalInspections,
+  parseWecomScreenshotAndCreate,
+  previewWecomScreenshotParse,
+  pushWarrantyRenewalLead,
+  replyTicketToWecom,
+  upsertWecomBinding as apiUpsertWecomBinding,
+  type WecomScreenshotSample,
+} from '@/services/api/serviceTicket.api';
+import { API_MODE } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
-import type { HubRow, MspSyncedTicket } from '@/types/oa';
+import type { CustomerAssetItem, HubRow, MspSyncedTicket, WecomGroupBinding } from '@/types/oa';
+import { getTodayStr } from '@/utils/date';
 
-const WECOM_PRESETS = [
-  {
-    label: '思乐数据 · 防火墙 IPS 阻断截图',
-    customerName: '深圳市思乐数据技术有限公司',
-    channelName: '企微群-MSP托管通道',
-    groupName: '【思乐数据】众安 MSP 安全托管群',
-    issuePoint: '边界 AF 规则库误杀导致福彩业务接口返回 403',
-    note: 'OCR 自动识别截图关键字：Deny rule #4081 / AF-2000-FH2130B / SN 210235A1H1X17B000167',
-  },
-  {
-    label: '迈瑞医疗 · 零信任 VPN 并发告警',
-    customerName: '深圳迈瑞生物医疗电子股份有限公司',
-    channelName: '企微群-医疗大客 VIP',
-    groupName: '【迈瑞医疗】零信任网关运维支持群',
-    issuePoint: 'aTrust 并发会话达 92% 阈值触发海外分支登录延迟',
-    note: 'OCR 自动识别截图关键字：aTrust-2200 / Session Utilization 92.4% / Node-SZ-02',
-  },
-  {
-    label: '比亚迪 · IP-guard 终端加密策略异常',
-    customerName: '比亚迪精密制造有限公司',
-    channelName: '企微群-新能源制造通道',
-    groupName: '【比亚迪精密】研发图纸防泄密保障群',
-    issuePoint: '新版本 CAD 2026 插件未命中自动加密进程白名单',
-    note: 'OCR 自动识别截图关键字：IPG-DLP-1000 / acad2026.exe / SN IPG-882910421',
-  },
-];
+const BRAND_OPTIONS = ['深信服', '华为', '长亭', 'IP-guard', '天融信', '安恒', '华三', '腾讯云', '阿里云'] as const;
+
+const WECOM_QUICK_REPLIES = [
+  '已收到，正在远程接入排查日志，请稍候。',
+  '策略规则已调整放行，请业务侧复测确认。',
+  '请补充提供设备当前告警截图与发生时间点。',
+] as const;
+
+type ViewTab = '400' | 'msp' | 'inspection';
+
+function extractInspectMode(row: HubRow): '现场巡检' | '远程巡检' {
+  const combined = `${row.title} ${row.extra || ''}`;
+  return combined.includes('远程') ? '远程巡检' : '现场巡检';
+}
+
+function extractHealthScore(row: HubRow): number | null {
+  const match = (row.extra || '').match(/健康度\s*(\d{2,3})\s*分/);
+  if (match) return Math.min(100, Math.max(0, Number(match[1])));
+  return row.status === '完成' ? 94 : null;
+}
 
 export const ServiceTicketHubPage: React.FC = () => {
   const {
+    user,
     getVisibleHubRows,
     visibleMspTickets,
     visibleAssets,
     customers,
-    wecomBindings,
-    simulateWecomScreenshotTicket,
-    replyWecomTicket,
-    create400Ticket,
-    upsertWecomBinding,
-    dispatchMspTicket,
+    wecomBindings: storeWecomBindings,
+    isFeatureEnabled,
+    simulateWecomScreenshotTicket: syncWecomTicketToStore,
+    replyWecomTicket: syncWecomReplyToStore,
+    create400Ticket: sync400TicketToStore,
+    upsertWecomBinding: syncWecomBindingToStore,
+    dispatchMspTicket: syncMspTicketToStore,
     advanceHubStage,
+    addLead,
     openStartWorkflow,
     pushToast,
   } = useOAStore();
 
-  const serviceRows = getVisibleHubRows('serviceManage');
-  const mspTickets = visibleMspTickets;
+  const wecomEnabled = isFeatureEnabled('integration.wecomTicket');
+  const mspEnabled = isFeatureEnabled('integration.msp');
+
+  const storeServiceRows = getVisibleHubRows('serviceManage');
   const customerAssets = visibleAssets;
-  const [viewTab, setViewTab] = useState<'400' | 'msp' | 'inspection'>('400');
+
+  // Remote 模式下的服务端数据覆盖层（Mock 模式下为 null，直接使用本地聚合数据）
+  const [remote400Rows, setRemote400Rows] = useState<HubRow[] | null>(null);
+  const [remoteInspectionRows, setRemoteInspectionRows] = useState<HubRow[] | null>(null);
+  const [remoteMspRows, setRemoteMspRows] = useState<MspSyncedTicket[] | null>(null);
+  const [remoteBindings, setRemoteBindings] = useState<WecomGroupBinding[] | null>(null);
+
+  // 本地新建巡检同步触发器与品牌/SN 补充映射（确保新工单同样渲染 VendorLogo 与 SN）
+  const [inspectionVersion, setInspectionVersion] = useState(0);
+  const [rowEnrichmentMap, setRowEnrichmentMap] = useState<
+    Record<string, { brand?: string; snCode?: string }>
+  >({});
+
+  // 已推送续费线索的设备 SN 集合
+  const [pushedRenewalSns, setPushedRenewalSns] = useState<Set<string>>(() =>
+    getPushedRenewalSnSet()
+  );
+  const [pushingRenewalSn, setPushingRenewalSn] = useState<string | null>(null);
+
+  // 视图与筛选状态
+  const [viewTab, setViewTab] = useState<ViewTab>('400');
   const [keyword, setKeyword] = useState('');
+  const [statusFilter400, setStatusFilter400] = useState<'全部' | '处理中' | '已完成'>('全部');
+  const [sourceFilter400, setSourceFilter400] = useState<string>('全部');
+  const [mspStatusFilter, setMspStatusFilter] = useState<'全部' | '处理中' | '已闭环'>('全部');
+  const [mspHighOnly, setMspHighOnly] = useState(false);
+  const [inspStatusFilter, setInspStatusFilter] = useState<'全部' | '进行中' | '已完成'>('全部');
+  const [sortState, setSortState] = useState<SortState | null>(null);
+
+  // 详情抽屉
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
   const [activeMspTicket, setActiveMspTicket] = useState<MspSyncedTicket | null>(null);
   const [wecomReplyDraft, setWecomReplyDraft] = useState('');
-  const [bindingModalOpen, setBindingModalOpen] = useState(false);
-  const [bindGroupName, setBindGroupName] = useState('');
-  const [bindCustomer, setBindCustomer] = useState(customers[0]?.name || '深圳市思乐数据技术有限公司');
-  const [bindProduct, setBindProduct] = useState('深信服安全托管');
+  const [sendingReply, setSendingReply] = useState(false);
+  const [previewImgSrc, setPreviewImgSrc] = useState<string | null>(null);
 
-  // 企微群截图自动建单弹窗
+  // 企微群绑定管理弹窗
+  const [bindingModalOpen, setBindingModalOpen] = useState(false);
+  const [editingBindingId, setEditingBindingId] = useState<string | null>(null);
+  const [bindGroupName, setBindGroupName] = useState('');
+  const [bindCustomer, setBindCustomer] = useState(
+    customers[0]?.name || '深圳市思乐数据技术有限公司'
+  );
+  const [bindProduct, setBindProduct] = useState('深信服 AF/EDR');
+  const [bindChannel, setBindChannel] = useState('企微群-VIP服务通道');
+  const [bindAutoCreate, setBindAutoCreate] = useState(true);
+  const [savingBinding, setSavingBinding] = useState(false);
+
+  // 企微群截图智能建单弹窗
   const [wecomOpen, setWecomOpen] = useState(false);
-  const [wecomCustomer, setWecomCustomer] = useState(WECOM_PRESETS[0].customerName);
-  const [wecomChannel, setWecomChannel] = useState(WECOM_PRESETS[0].channelName);
-  const [wecomGroup, setWecomGroup] = useState(WECOM_PRESETS[0].groupName);
-  const [wecomIssue, setWecomIssue] = useState(WECOM_PRESETS[0].issuePoint);
-  const [wecomNote, setWecomNote] = useState(WECOM_PRESETS[0].note);
+  const [wecomCustomer, setWecomCustomer] = useState(WECOM_SCREENSHOT_SAMPLES[0].customerName);
+  const [wecomChannel, setWecomChannel] = useState(WECOM_SCREENSHOT_SAMPLES[0].channelName);
+  const [wecomGroup, setWecomGroup] = useState(WECOM_SCREENSHOT_SAMPLES[0].groupName);
+  const [wecomBrand, setWecomBrand] = useState(WECOM_SCREENSHOT_SAMPLES[0].brand);
+  const [wecomSn, setWecomSn] = useState(WECOM_SCREENSHOT_SAMPLES[0].snCode);
+  const [wecomIssue, setWecomIssue] = useState(WECOM_SCREENSHOT_SAMPLES[0].issuePoint);
+  const [wecomNote, setWecomNote] = useState(WECOM_SCREENSHOT_SAMPLES[0].note);
   const [wecomImgUrl, setWecomImgUrl] = useState<string | undefined>(undefined);
+  const [wecomFile, setWecomFile] = useState<File | undefined>(undefined);
+  const [wecomFileName, setWecomFileName] = useState<string>('');
+  const [wecomConfidence, setWecomConfidence] = useState<number>(96);
+  const [wecomParsing, setWecomParsing] = useState(false);
+  const [wecomDragOver, setWecomDragOver] = useState(false);
+  const [submittingWecom, setSubmittingWecom] = useState(false);
+  const wecomFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // SN 码反查建单弹窗
   const [snModalOpen, setSnModalOpen] = useState(false);
-  const [snQuery, setSnQuery] = useState('210235A1H1X17B000167');
+  const [snQuery, setSnQuery] = useState('CT-WAF-20250912');
+  const [snTicketTitle, setSnTicketTitle] = useState('');
+  const [snTicketPriority, setSnTicketPriority] = useState<'常规' | '高优' | '紧急'>('高优');
+  const [submittingSnTicket, setSubmittingSnTicket] = useState(false);
 
-  // 双向派发 MSP 工单弹窗
+  // 手工新建 400 工单弹窗
+  const [create400Open, setCreate400Open] = useState(false);
+  const [new400Customer, setNew400Customer] = useState(
+    customers[0]?.name || '深圳市思乐数据技术有限公司'
+  );
+  const [new400Brand, setNew400Brand] = useState<string>('深信服');
+  const [new400Sn, setNew400Sn] = useState('');
+  const [new400Title, setNew400Title] = useState('');
+  const [new400Priority, setNew400Priority] = useState<'常规' | '高优' | '紧急'>('常规');
+  const [new400Owner, setNew400Owner] = useState('何志伟');
+  const [new400Desc, setNew400Desc] = useState('');
+  const [submitting400, setSubmitting400] = useState(false);
+
+  // 新建客户巡检弹窗
+  const [createInspOpen, setCreateInspOpen] = useState(false);
+  const [inspCustomer, setInspCustomer] = useState(
+    customers[0]?.name || '平安科技（深圳）有限公司'
+  );
+  const [inspBrand, setInspBrand] = useState<string>('深信服');
+  const [inspMode, setInspMode] = useState<'现场巡检' | '远程巡检'>('现场巡检');
+  const [inspTitle, setInspTitle] = useState('');
+  const [inspSn, setInspSn] = useState('');
+  const [inspOwner, setInspOwner] = useState('何志伟');
+  const [inspDate, setInspDate] = useState(getTodayStr());
+  const [inspSummary, setInspSummary] = useState('');
+  const [submittingInsp, setSubmittingInsp] = useState(false);
+
+  // 派发 MSP 工单弹窗
   const [mspModalOpen, setMspModalOpen] = useState(false);
   const [mspCustomer, setMspCustomer] = useState('深圳市思乐数据技术有限公司');
   const [mspTitle, setMspTitle] = useState('');
   const [mspCategory, setMspCategory] = useState<MspSyncedTicket['category']>('威胁处置');
   const [mspSeverity, setMspSeverity] = useState<MspSyncedTicket['severity']>('高危');
+  const [submittingMsp, setSubmittingMsp] = useState(false);
 
-  const tickets400 = useMemo(
-    () => serviceRows.filter((r) => r.subGroup !== '客户巡检'),
-    [serviceRows]
+  // 特性开关关闭时自动收敛页签与弹窗，确保零报错、零失效请求
+  useEffect(() => {
+    if (!mspEnabled && viewTab === 'msp') {
+      setViewTab('400');
+      setMspModalOpen(false);
+      setActiveMspTicket(null);
+    }
+  }, [mspEnabled, viewTab]);
+
+  useEffect(() => {
+    if (!wecomEnabled) {
+      setWecomOpen(false);
+      setBindingModalOpen(false);
+      if (sourceFilter400 === '企业微信群截图') {
+        setSourceFilter400('全部');
+      }
+    }
+  }, [wecomEnabled, sourceFilter400]);
+
+  // Remote 模式下自动拉取真实后端数据（严格按特性开关按需请求）
+  useEffect(() => {
+    if (API_MODE !== 'remote') return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const [res400, resInsp] = await Promise.all([
+          list400Tickets({}, storeServiceRows, controller.signal),
+          listInspections({}, storeServiceRows, controller.signal),
+        ]);
+        if (!controller.signal.aborted) {
+          if (res400.source === 'remote') setRemote400Rows(res400.data.items);
+          if (resInsp.source === 'remote') setRemoteInspectionRows(resInsp.data.items);
+        }
+      } catch {
+        // 静默回退本地数据
+      }
+    })();
+    return () => controller.abort();
+  }, [storeServiceRows]);
+
+  useEffect(() => {
+    if (API_MODE !== 'remote' || !wecomEnabled) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await listWecomBindings({}, storeWecomBindings, controller.signal);
+        if (!controller.signal.aborted && res.source === 'remote') {
+          setRemoteBindings(res.data);
+        }
+      } catch {
+        // 静默回退本地数据
+      }
+    })();
+    return () => controller.abort();
+  }, [wecomEnabled, storeWecomBindings]);
+
+  useEffect(() => {
+    if (API_MODE !== 'remote' || !mspEnabled) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await listMspTickets({}, visibleMspTickets, controller.signal);
+        if (!controller.signal.aborted && res.source === 'remote') {
+          setRemoteMspRows(res.data.items);
+        }
+      } catch {
+        // 静默回退本地数据
+      }
+    })();
+    return () => controller.abort();
+  }, [mspEnabled, visibleMspTickets]);
+
+  // 聚合与补充数据（统一合并 remote / store / local persisted）
+  const wecomBindings = remoteBindings ?? storeWecomBindings;
+  const mspTickets = remoteMspRows ?? visibleMspTickets;
+
+  const enrichRow = useCallback(
+    (row: HubRow): HubRow => {
+      const key = `${row.customer}::${row.title}`;
+      const patch = rowEnrichmentMap[key];
+      const inferredAsset =
+        !row.brand && row.snCode
+          ? customerAssets.find((a) => a.snCode.toLowerCase() === row.snCode?.toLowerCase())
+          : undefined;
+      if (!patch && !inferredAsset) return row;
+      return {
+        ...row,
+        brand: row.brand || patch?.brand || inferredAsset?.brand,
+        snCode: row.snCode || patch?.snCode,
+      };
+    },
+    [rowEnrichmentMap, customerAssets]
   );
-  const inspections = useMemo(
-    () => serviceRows.filter((r) => r.subGroup === '客户巡检'),
-    [serviceRows]
+
+  const tickets400 = useMemo(() => {
+    const base = remote400Rows ?? storeServiceRows.filter((r) => r.subGroup !== '客户巡检');
+    return base.map(enrichRow);
+  }, [remote400Rows, storeServiceRows, enrichRow]);
+
+  const inspections = useMemo(() => {
+    void inspectionVersion;
+    const base = remoteInspectionRows ?? mergeLocalInspections(storeServiceRows);
+    return base.map(enrichRow);
+  }, [remoteInspectionRows, storeServiceRows, inspectionVersion, enrichRow]);
+
+  const allServiceRows = useMemo(
+    () => [...tickets400, ...inspections],
+    [tickets400, inspections]
   );
+
+  const assetBySnMap = useMemo(() => {
+    const map = new Map<string, CustomerAssetItem>();
+    customerAssets.forEach((a) => {
+      map.set(a.snCode.toLowerCase(), a);
+      if (a.gatewayId) map.set(a.gatewayId.toLowerCase(), a);
+    });
+    return map;
+  }, [customerAssets]);
+
+  // 关键汇总指标
+  const open400Count = useMemo(
+    () => tickets400.filter((r) => r.status !== '完成').length,
+    [tickets400]
+  );
+  const closed400Count = tickets400.length - open400Count;
   const wecomCount = useMemo(
     () => tickets400.filter((r) => r.ticketSource === '企业微信群截图').length,
     [tickets400]
   );
+  const mspClosedCount = useMemo(
+    () => mspTickets.filter((t) => t.status === '已闭环').length,
+    [mspTickets]
+  );
+  const totalMspHours = useMemo(
+    () => Number(mspTickets.reduce((s, t) => s + t.workHours, 0).toFixed(1)),
+    [mspTickets]
+  );
+  const inspCompletedCount = useMemo(
+    () => inspections.filter((r) => r.status === '完成').length,
+    [inspections]
+  );
+  const inspAvgScore = useMemo(() => {
+    const scores = inspections
+      .map((r) => extractHealthScore(r))
+      .filter((s): s is number => s !== null);
+    if (scores.length === 0) return 92;
+    return Math.round(scores.reduce((sum, s) => sum + s, 0) / scores.length);
+  }, [inspections]);
 
+  // 过滤与排序
   const filtered400 = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    const source = viewTab === 'inspection' ? inspections : tickets400;
-    if (!kw) return source;
-    return source.filter(
-      (r) =>
+    const list = tickets400.filter((r) => {
+      if (statusFilter400 === '处理中' && r.status === '完成') return false;
+      if (statusFilter400 === '已完成' && r.status !== '完成') return false;
+      if (sourceFilter400 !== '全部' && (r.ticketSource || '400热线') !== sourceFilter400) {
+        return false;
+      }
+      if (!kw) return true;
+      return (
         r.title.toLowerCase().includes(kw) ||
         r.customer.toLowerCase().includes(kw) ||
         r.code.toLowerCase().includes(kw) ||
         (r.snCode || '').toLowerCase().includes(kw) ||
+        (r.brand || '').toLowerCase().includes(kw) ||
         (r.wecomGroupName || '').toLowerCase().includes(kw)
-    );
-  }, [tickets400, inspections, viewTab, keyword]);
+      );
+    });
+    if (sortState?.key === 'date') {
+      return [...list].sort((a, b) =>
+        sortState.dir === 'asc' ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)
+      );
+    }
+    return list;
+  }, [tickets400, keyword, statusFilter400, sourceFilter400, sortState]);
+
+  const filteredInspections = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    const list = inspections.filter((r) => {
+      if (inspStatusFilter === '进行中' && r.status === '完成') return false;
+      if (inspStatusFilter === '已完成' && r.status !== '完成') return false;
+      if (!kw) return true;
+      return (
+        r.title.toLowerCase().includes(kw) ||
+        r.customer.toLowerCase().includes(kw) ||
+        r.code.toLowerCase().includes(kw) ||
+        (r.snCode || '').toLowerCase().includes(kw) ||
+        (r.brand || '').toLowerCase().includes(kw)
+      );
+    });
+    if (sortState?.key === 'date') {
+      return [...list].sort((a, b) =>
+        sortState.dir === 'asc' ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)
+      );
+    }
+    return list;
+  }, [inspections, keyword, inspStatusFilter, sortState]);
 
   const filteredMsp = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    if (!kw) return mspTickets;
-    return mspTickets.filter(
-      (t) =>
+    const list = mspTickets.filter((t) => {
+      if (mspStatusFilter === '处理中' && t.status === '已闭环') return false;
+      if (mspStatusFilter === '已闭环' && t.status !== '已闭环') return false;
+      if (mspHighOnly && t.severity !== '紧急' && t.severity !== '高危') return false;
+      if (!kw) return true;
+      return (
         t.title.toLowerCase().includes(kw) ||
         t.customerName.toLowerCase().includes(kw) ||
         t.mspTicketNo.toLowerCase().includes(kw) ||
-        t.customerCode.toLowerCase().includes(kw)
-    );
-  }, [mspTickets, keyword]);
+        t.customerCode.toLowerCase().includes(kw) ||
+        t.engineer.toLowerCase().includes(kw)
+      );
+    });
+    if (sortState?.key === 'workHours') {
+      return [...list].sort((a, b) =>
+        sortState.dir === 'asc' ? a.workHours - b.workHours : b.workHours - a.workHours
+      );
+    }
+    if (sortState?.key === 'createdAt') {
+      return [...list].sort((a, b) =>
+        sortState.dir === 'asc'
+          ? a.createdAt.localeCompare(b.createdAt)
+          : b.createdAt.localeCompare(a.createdAt)
+      );
+    }
+    return list;
+  }, [mspTickets, keyword, mspStatusFilter, mspHighOnly, sortState]);
 
-  const matchedAsset = useMemo(() => {
-    const q = snQuery.trim().toLowerCase();
-    if (!q) return null;
-    return (
-      customerAssets.find(
-        (a) =>
-          a.snCode.toLowerCase().includes(q) || a.gatewayId.toLowerCase().includes(q)
-      ) || null
-    );
-  }, [customerAssets, snQuery]);
+  // SN 反查结果与维保状态评估
+  const snLookup = useMemo(
+    () => matchAssetBySnLocal(snQuery, customerAssets),
+    [snQuery, customerAssets]
+  );
+  const matchedAsset = snLookup.asset;
+  const matchedWarranty = snLookup.warranty;
+
+  // 当匹配的 SN 变化时自动刷新默认工单标题
+  useEffect(() => {
+    if (matchedAsset) {
+      setSnTicketTitle(`${matchedAsset.productName} 故障排查`);
+    } else {
+      setSnTicketTitle('');
+    }
+  }, [matchedAsset?.id]);
+
+  // 企微截图弹窗内若输入/识别到 SN，同样即时校验维保状态
+  const wecomSnLookup = useMemo(
+    () => (wecomSn.trim() ? matchAssetBySnLocal(wecomSn, customerAssets) : null),
+    [wecomSn, customerAssets]
+  );
+
+  // 手工新建 400 弹窗内若选了 SN，同样即时校验维保状态
+  const manual400SnLookup = useMemo(
+    () => (new400Sn.trim() ? matchAssetBySnLocal(new400Sn, customerAssets) : null),
+    [new400Sn, customerAssets]
+  );
 
   const activeRow = useMemo(
-    () => serviceRows.find((r) => r.id === activeRowId) || null,
-    [serviceRows, activeRowId]
+    () => allServiceRows.find((r) => r.id === activeRowId) || null,
+    [allServiceRows, activeRowId]
   );
 
-  const mspCustomers = useMemo(
-    () => customers.filter((c) => c.isMspClient || c.name.includes('思乐') || c.name.includes('迈瑞') || c.name.includes('华强')),
-    [customers]
+  const activeRowAsset = useMemo(() => {
+    if (!activeRow?.snCode) return null;
+    return assetBySnMap.get(activeRow.snCode.toLowerCase()) || null;
+  }, [activeRow?.snCode, assetBySnMap]);
+
+  const activeRowWarranty = useMemo(
+    () => (activeRowAsset ? evaluateAssetWarranty(activeRowAsset) : null),
+    [activeRowAsset]
   );
 
-  const handleCreateWecomTicket = () => {
-    if (!wecomIssue.trim()) {
-      pushToast('请填写企微截图解析出的故障点', 'warning');
-      return;
-    }
-    simulateWecomScreenshotTicket({
-      customerName: wecomCustomer,
-      channelName: wecomChannel,
-      groupName: wecomGroup,
-      issuePoint: wecomIssue.trim(),
-      note: wecomNote.trim() || '企微群故障截图自动解析建单',
-      imageDataUrl: wecomImgUrl,
+  const mspCustomers = useMemo(() => {
+    const list = customers.filter(
+      (c) =>
+        c.isMspClient ||
+        c.name.includes('思乐') ||
+        c.name.includes('迈瑞') ||
+        c.name.includes('华强') ||
+        c.name.includes('邦彦')
+    );
+    return list.length > 0 ? list : customers;
+  }, [customers]);
+
+  // 代表性 SN 快捷列表（包含已过保、即将过保、在保三类）
+  const quickPickAssets = useMemo(() => {
+    const expired = customerAssets.filter((a) => evaluateAssetWarranty(a).isExpired);
+    const soon = customerAssets.filter((a) => evaluateAssetWarranty(a).isExpiringSoon);
+    const active = customerAssets.filter((a) => {
+      const w = evaluateAssetWarranty(a);
+      return !w.isExpired && !w.isExpiringSoon;
     });
-    setWecomImgUrl(undefined);
-    setWecomOpen(false);
-    setViewTab('400');
+    const picked: CustomerAssetItem[] = [];
+    if (expired[0]) picked.push(expired[0]);
+    if (soon[0]) picked.push(soon[0]);
+    if (active[0]) picked.push(active[0]);
+    if (active[1]) picked.push(active[1]);
+    return picked.length > 0 ? picked : customerAssets.slice(0, 4);
+  }, [customerAssets]);
+
+  /* ---------------- 统一过保续费线索推送（不阻断紧急售后） ---------------- */
+  const handlePushRenewalLead = async (asset: CustomerAssetItem, ticketRef?: string) => {
+    const snKey = asset.snCode.trim().toUpperCase();
+    if (pushedRenewalSns.has(snKey) || pushingRenewalSn === snKey) return;
+
+    setPushingRenewalSn(snKey);
+    try {
+      const res = await pushWarrantyRenewalLead({
+        customerName: asset.customerName,
+        snCode: asset.snCode,
+        brand: asset.brand,
+        productName: asset.productName,
+        serviceEnd: asset.serviceEnd,
+        contractCode: asset.contractCode,
+        ticketRef,
+        operator: user?.name,
+      });
+
+      if (res.source !== 'remote' && !res.data.alreadyPushed) {
+        addLead(
+          asset.customerName,
+          '售后过保续费提醒',
+          `设备 ${asset.brand} ${asset.productName}（SN: ${asset.snCode}）维保已于 ${asset.serviceEnd} 到期，400 售后报障时触发续费提醒。`
+        );
+      } else {
+        pushToast(`已向经营部推送续费线索（${res.data.leadCode}）`, 'success');
+      }
+
+      setPushedRenewalSns((prev) => {
+        const next = new Set(prev);
+        next.add(snKey);
+        return next;
+      });
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '推送续费线索失败', 'warning');
+    } finally {
+      setPushingRenewalSn(null);
+    }
   };
 
-  const handleDispatchMsp = () => {
+  /* ---------------- 企微截图上传/粘贴解析 ---------------- */
+  const processWecomImageFile = useCallback(
+    async (file: File) => {
+      setWecomFile(file);
+      setWecomFileName(file.name || '剪贴板截图.png');
+      setWecomParsing(true);
+
+      const imageDataUrl = await new Promise<string | undefined>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined);
+        reader.onerror = () => resolve(undefined);
+        reader.readAsDataURL(file);
+      });
+      if (imageDataUrl) setWecomImgUrl(imageDataUrl);
+
+      try {
+        const res = await previewWecomScreenshotParse(
+          { file, fileName: file.name, groupName: wecomGroup, imageDataUrl },
+          { bindings: wecomBindings, assets: customerAssets }
+        );
+        const draft = res.data;
+        setWecomCustomer(draft.customerName);
+        setWecomChannel(draft.channelName);
+        setWecomGroup(draft.groupName);
+        setWecomBrand(draft.brand);
+        setWecomSn(draft.snCode);
+        setWecomIssue(draft.issuePoint);
+        setWecomNote(draft.note);
+        setWecomConfidence(draft.confidence);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '截图识别失败，可手动填写信息', 'warning');
+      } finally {
+        setWecomParsing(false);
+      }
+    },
+    [wecomGroup, wecomBindings, customerAssets, pushToast]
+  );
+
+  // 弹窗开启时支持直接 Ctrl+V 粘贴截图
+  useEffect(() => {
+    if (!wecomOpen) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i += 1) {
+        if (items[i].type.startsWith('image/')) {
+          const blob = items[i].getAsFile();
+          if (blob) {
+            e.preventDefault();
+            void processWecomImageFile(blob);
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [wecomOpen, processWecomImageFile]);
+
+  const applyWecomSample = (sample: WecomScreenshotSample) => {
+    setWecomCustomer(sample.customerName);
+    setWecomChannel(sample.channelName);
+    setWecomGroup(sample.groupName);
+    setWecomBrand(sample.brand);
+    setWecomSn(sample.snCode);
+    setWecomIssue(sample.issuePoint);
+    setWecomNote(sample.note);
+    setWecomConfidence(97);
+  };
+
+  const handleSelectWecomGroup = (groupName: string) => {
+    setWecomGroup(groupName);
+    const matched = wecomBindings.find((b) => b.groupName === groupName);
+    if (matched) {
+      setWecomCustomer(matched.customerName);
+      setWecomChannel(matched.channelName);
+      setWecomBrand(inferVendorBrandFromText(matched.productLine));
+      const asset = customerAssets.find((a) => a.customerName === matched.customerName);
+      if (asset) setWecomSn(asset.snCode);
+    }
+  };
+
+  const handleCreateWecomTicket = async () => {
+    if (!wecomIssue.trim()) {
+      pushToast('请填写故障描述', 'warning');
+      return;
+    }
+    setSubmittingWecom(true);
+    try {
+      const res = await parseWecomScreenshotAndCreate({
+        customerName: wecomCustomer.trim(),
+        channelName: wecomChannel.trim(),
+        groupName: wecomGroup.trim(),
+        issuePoint: wecomIssue.trim(),
+        note: wecomNote.trim(),
+        brand: wecomBrand,
+        snCode: wecomSn.trim() || undefined,
+        owner: user?.name || '何志伟',
+        imageDataUrl: wecomImgUrl,
+        file: wecomFile,
+      });
+
+      const created = res.data.ticket;
+      if (res.source === 'remote') {
+        setRemote400Rows((prev) => [created, ...(prev ?? tickets400)]);
+        pushToast(`已创建 400 工单 ${created.code}`, 'success');
+      } else {
+        const expectedTitle = `${wecomCustomer.trim().slice(0, 6)} · ${wecomIssue.trim()}`;
+        setRowEnrichmentMap((prev) => ({
+          ...prev,
+          [`${wecomCustomer.trim()}::${expectedTitle}`]: {
+            brand: created.brand,
+            snCode: created.snCode,
+          },
+        }));
+        syncWecomTicketToStore({
+          customerName: wecomCustomer.trim(),
+          channelName: wecomChannel.trim(),
+          groupName: wecomGroup.trim(),
+          issuePoint: wecomIssue.trim(),
+          note: wecomNote.trim() || '企微群故障截图识别建单',
+          imageDataUrl: wecomImgUrl,
+        });
+      }
+
+      setWecomImgUrl(undefined);
+      setWecomFile(undefined);
+      setWecomFileName('');
+      setWecomOpen(false);
+      setViewTab('400');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '建单失败', 'warning');
+    } finally {
+      setSubmittingWecom(false);
+    }
+  };
+
+  /* ---------------- SN 反查直建 400 工单 ---------------- */
+  const handleCreateTicketFromSn = async () => {
+    if (!matchedAsset) return;
+    setSubmittingSnTicket(true);
+    try {
+      const matchedCus = customers.find((c) => c.name === matchedAsset.customerName);
+      const owner = matchedCus?.afterSalesOwner || '何志伟';
+      const title = snTicketTitle.trim() || `${matchedAsset.productName} 故障排查`;
+      const warrantyTag = matchedWarranty?.isExpired
+        ? `维保已到期（${matchedAsset.serviceEnd}）· 紧急受理`
+        : `维保截止 ${matchedAsset.serviceEnd}`;
+      const extra = `[${snTicketPriority}] ${matchedAsset.spec} · ${warrantyTag}`;
+
+      const res = await apiCreate400Ticket({
+        customer: matchedAsset.customerName,
+        title,
+        brand: matchedAsset.brand,
+        snCode: matchedAsset.snCode,
+        owner,
+        ticketSource: '400热线',
+        priority: snTicketPriority,
+        extra,
+      });
+
+      if (res.source === 'remote') {
+        setRemote400Rows((prev) => [res.data, ...(prev ?? tickets400)]);
+        pushToast(`已创建 400 工单 ${res.data.code}`, 'success');
+      } else {
+        setRowEnrichmentMap((prev) => ({
+          ...prev,
+          [`${matchedAsset.customerName}::${title}`]: {
+            brand: matchedAsset.brand,
+            snCode: matchedAsset.snCode,
+          },
+        }));
+        sync400TicketToStore({
+          customer: matchedAsset.customerName,
+          title,
+          owner,
+          snCode: matchedAsset.snCode,
+          ticketSource: '400热线',
+          extra,
+        });
+      }
+      setSnModalOpen(false);
+      setViewTab('400');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '建单失败', 'warning');
+    } finally {
+      setSubmittingSnTicket(false);
+    }
+  };
+
+  /* ---------------- 手工新建 400 工单 ---------------- */
+  const handleCreateManual400 = async () => {
+    if (!new400Title.trim()) {
+      pushToast('请填写工单标题', 'warning');
+      return;
+    }
+    setSubmitting400(true);
+    try {
+      const extra = [
+        `[${new400Priority}]`,
+        manual400SnLookup?.warranty?.isExpired
+          ? `设备维保已到期（${manual400SnLookup.asset?.serviceEnd}）· 紧急受理`
+          : '',
+        new400Desc.trim() || '400 热线受理建单',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      const res = await apiCreate400Ticket({
+        customer: new400Customer,
+        title: new400Title.trim(),
+        brand: new400Brand,
+        snCode: new400Sn.trim() || undefined,
+        owner: new400Owner,
+        ticketSource: '400热线',
+        priority: new400Priority,
+        extra,
+      });
+
+      if (res.source === 'remote') {
+        setRemote400Rows((prev) => [res.data, ...(prev ?? tickets400)]);
+        pushToast(`已创建 400 工单 ${res.data.code}`, 'success');
+      } else {
+        setRowEnrichmentMap((prev) => ({
+          ...prev,
+          [`${new400Customer}::${new400Title.trim()}`]: {
+            brand: new400Brand,
+            snCode: new400Sn.trim() || undefined,
+          },
+        }));
+        sync400TicketToStore({
+          customer: new400Customer,
+          title: new400Title.trim(),
+          owner: new400Owner,
+          snCode: new400Sn.trim() || undefined,
+          ticketSource: '400热线',
+          extra,
+        });
+      }
+
+      setNew400Title('');
+      setNew400Sn('');
+      setNew400Desc('');
+      setCreate400Open(false);
+      setViewTab('400');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '建单失败', 'warning');
+    } finally {
+      setSubmitting400(false);
+    }
+  };
+
+  /* ---------------- 新建客户定期巡检 ---------------- */
+  const handleCreateInspection = async () => {
+    if (!inspTitle.trim()) {
+      pushToast('请填写巡检主题', 'warning');
+      return;
+    }
+    setSubmittingInsp(true);
+    try {
+      const res = await apiCreateInspection({
+        customer: inspCustomer,
+        title: inspTitle.trim(),
+        brand: inspBrand,
+        snCode: inspSn.trim() || undefined,
+        owner: inspOwner,
+        inspectMode: inspMode,
+        inspectDate: inspDate,
+        summary: inspSummary.trim() || undefined,
+      });
+
+      if (res.source === 'remote') {
+        setRemoteInspectionRows((prev) => [res.data, ...(prev ?? inspections)]);
+      } else {
+        setInspectionVersion((v) => v + 1);
+      }
+      pushToast(`已创建客户巡检单 ${res.data.code}`, 'success');
+      setInspTitle('');
+      setInspSn('');
+      setInspSummary('');
+      setCreateInspOpen(false);
+      setViewTab('inspection');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '创建巡检单失败', 'warning');
+    } finally {
+      setSubmittingInsp(false);
+    }
+  };
+
+  /* ---------------- 派发 MSP 平台工单 ---------------- */
+  const handleDispatchMsp = async () => {
     if (!mspTitle.trim()) {
       pushToast('请填写 MSP 技服工单标题', 'warning');
       return;
     }
-    const targetCus = customers.find((c) => c.name === mspCustomer);
-    dispatchMspTicket({
-      customerName: mspCustomer,
-      customerCode: targetCus?.code || 'KH-2026-002082',
-      title: mspTitle.trim(),
-      category: mspCategory,
-      severity: mspSeverity,
-    });
-    setMspTitle('');
-    setMspModalOpen(false);
-    setViewTab('msp');
+    setSubmittingMsp(true);
+    try {
+      const targetCus = customers.find((c) => c.name === mspCustomer);
+      const customerCode = targetCus?.mspTenantCode || targetCus?.code || 'KH-2026-002082';
+      const res = await apiDispatchMspTicket({
+        customerName: mspCustomer,
+        customerCode,
+        title: mspTitle.trim(),
+        category: mspCategory,
+        severity: mspSeverity,
+        engineer: user?.name || '何志伟',
+      });
+
+      if (res.source === 'remote') {
+        setRemoteMspRows((prev) => [res.data, ...(prev ?? mspTickets)]);
+        pushToast(`已派发 MSP 工单 ${res.data.mspTicketNo}`, 'success');
+      } else {
+        syncMspTicketToStore({
+          customerName: mspCustomer,
+          customerCode,
+          title: mspTitle.trim(),
+          category: mspCategory,
+          severity: mspSeverity,
+        });
+      }
+      setMspTitle('');
+      setMspModalOpen(false);
+      setViewTab('msp');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '派发 MSP 工单失败', 'warning');
+    } finally {
+      setSubmittingMsp(false);
+    }
   };
+
+  /* ---------------- 工单抽屉直接回复回传企微群 ---------------- */
+  const handleSendWecomReply = async (overrideText?: string) => {
+    if (!activeRow) return;
+    const text = (overrideText ?? wecomReplyDraft).trim();
+    if (!text || sendingReply) return;
+
+    setSendingReply(true);
+    try {
+      const res = await replyTicketToWecom(activeRow.id, {
+        text,
+        sender: user?.name || '何志伟',
+        groupName: activeRow.wecomGroupName,
+      });
+
+      if (res.source === 'remote') {
+        setRemote400Rows((prev) =>
+          (prev ?? tickets400).map((r) =>
+            r.id === activeRow.id
+              ? {
+                  ...r,
+                  wecomReplies: [...(r.wecomReplies || []), res.data],
+                  extra: `已回复至企微群：${text}`,
+                }
+              : r
+          )
+        );
+        pushToast('已发送并同步至客户企微群', 'success');
+      } else {
+        syncWecomReplyToStore(activeRow.id, text);
+      }
+      setWecomReplyDraft('');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '消息回传失败', 'warning');
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  /* ---------------- 推进工单 / 巡检阶段 ---------------- */
+  const handleAdvanceRowStage = async (row: HubRow) => {
+    const isInsp = row.subGroup === '客户巡检';
+    const stages: string[] = isInsp ? [...INSPECTION_STAGES] : [...TICKET_400_STAGES];
+    const currentIdx = stages.indexOf(row.status);
+    const nextIdx = currentIdx < 0 ? 1 : Math.min(stages.length - 1, currentIdx + 1);
+    const nextStatus = stages[nextIdx];
+    const nextProgress = Math.round(((nextIdx + 1) / stages.length) * 100);
+
+    const existsInStore = storeServiceRows.some((s) => s.id === row.id);
+    try {
+      const res = await advanceLocalOrRemoteTicketStage(
+        row.id,
+        nextStatus,
+        nextProgress,
+        isInsp,
+        row
+      );
+      if (res.source === 'remote') {
+        if (isInsp) {
+          setRemoteInspectionRows((prev) =>
+            (prev ?? inspections).map((r) =>
+              r.id === row.id ? { ...r, status: nextStatus, progress: nextProgress } : r
+            )
+          );
+        } else {
+          setRemote400Rows((prev) =>
+            (prev ?? tickets400).map((r) =>
+              r.id === row.id ? { ...r, status: nextStatus, progress: nextProgress } : r
+            )
+          );
+        }
+        pushToast(`已推进至「${nextStatus}」`, 'success');
+      } else if (existsInStore) {
+        advanceHubStage('serviceManage', row.id, stages);
+      } else {
+        setInspectionVersion((v) => v + 1);
+        pushToast(`巡检单已推进至「${nextStatus}」`, 'success');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '阶段推进失败', 'warning');
+    }
+  };
+
+  /* ---------------- 保存 / 切换企微群绑定 ---------------- */
+  const resetBindingForm = () => {
+    setEditingBindingId(null);
+    setBindGroupName('');
+    setBindCustomer(customers[0]?.name || '深圳市思乐数据技术有限公司');
+    setBindProduct('深信服 AF/EDR');
+    setBindChannel('企微群-VIP服务通道');
+    setBindAutoCreate(true);
+  };
+
+  const handleSaveWecomBinding = async () => {
+    if (!bindGroupName.trim()) {
+      pushToast('请填写企微客户群名称', 'warning');
+      return;
+    }
+    setSavingBinding(true);
+    try {
+      const payload = {
+        id: editingBindingId || undefined,
+        groupName: bindGroupName.trim(),
+        channelName: bindChannel.trim() || `企微群-${bindProduct.trim()}`,
+        customerName: bindCustomer,
+        productLine: bindProduct.trim() || '深信服安全托管',
+        autoCreate: bindAutoCreate,
+      };
+      const res = await apiUpsertWecomBinding(payload);
+      if (res.source === 'remote') {
+        setRemoteBindings((prev) => {
+          const list = prev ?? wecomBindings;
+          if (payload.id && list.some((b) => b.id === payload.id)) {
+            return list.map((b) => (b.id === payload.id ? res.data : b));
+          }
+          return [res.data, ...list];
+        });
+        pushToast('企微群绑定已保存', 'success');
+      } else {
+        syncWecomBindingToStore(payload);
+      }
+      resetBindingForm();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '保存群绑定失败', 'warning');
+    } finally {
+      setSavingBinding(false);
+    }
+  };
+
+  const handleToggleBindingAuto = async (binding: WecomGroupBinding) => {
+    const updated = { ...binding, autoCreate: !binding.autoCreate };
+    try {
+      const res = await apiUpsertWecomBinding(updated);
+      if (res.source === 'remote') {
+        setRemoteBindings((prev) =>
+          (prev ?? wecomBindings).map((b) => (b.id === binding.id ? res.data : b))
+        );
+      } else {
+        syncWecomBindingToStore(updated);
+      }
+    } catch {
+      // 忽略单次切换异常
+    }
+  };
+
+  const tabOptions = useMemo(
+    () => [
+      { value: '400', label: '400 售后工单', count: tickets400.length },
+      ...(mspEnabled
+        ? [{ value: 'msp', label: 'MSP 托管技服工单', count: mspTickets.length }]
+        : []),
+      { value: 'inspection', label: '客户定期巡检', count: inspections.length },
+    ],
+    [tickets400.length, mspEnabled, mspTickets.length, inspections.length]
+  );
+
+  // 选中客户的资产快捷选项（供手工建单/巡检选择）
+  const selectedNew400Assets = useMemo(
+    () => customerAssets.filter((a) => a.customerName === new400Customer),
+    [customerAssets, new400Customer]
+  );
+  const selectedInspAssets = useMemo(
+    () => customerAssets.filter((a) => a.customerName === inspCustomer),
+    [customerAssets, inspCustomer]
+  );
 
   return (
     <PageShell>
-      {/* 顶部 4 栏售后与 MSP 联动指标带 */}
+      {/* 顶部 4 栏核心服务指标带（按已启用的集成能力自适应） */}
       <MetricBand cols={4}>
         <MetricTile
-          label="400 售后工单总数"
+          label="400 售后工单"
           value={tickets400.length}
-          unit={`其中企微截图 ${wecomCount} 单`}
+          unit={`处理中 ${open400Count} 单`}
           icon={<Headphones className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
+          onClick={() => setViewTab('400')}
         />
-        <MetricTile
-          label="MSP 平台联动工单"
-          value={mspTickets.length}
-          unit={`已闭环 ${mspTickets.filter((t) => t.status === '已闭环').length} 单`}
-          icon={<Wifi className="h-3.5 w-3.5" />}
-          tone="emerald"
-        />
-        <MetricTile
-          label="企微截图自动识别率"
-          value="98.4%"
-          unit="自动提取通道/客户/故障点"
-          icon={<Camera className="h-3.5 w-3.5" />}
-          tone="amber"
-        />
-        <MetricTile
-          label="SLA 平均首次响应"
-          value="12"
-          unit="分钟（7×24 保障）"
-          icon={<Clock className="h-3.5 w-3.5" />}
-          tone="brand"
-        />
+        {mspEnabled ? (
+          <MetricTile
+            label="MSP 托管工单"
+            value={mspTickets.length}
+            unit={`累计 ${totalMspHours} h · 已闭环 ${mspClosedCount}`}
+            icon={<Cloud className="h-3.5 w-3.5" />}
+            tone="teal"
+            onClick={() => setViewTab('msp')}
+          />
+        ) : (
+          <MetricTile
+            label="工单闭环率"
+            value={
+              tickets400.length > 0
+                ? `${Math.round((closed400Count / tickets400.length) * 100)}%`
+                : '0%'
+            }
+            unit={`已闭环 ${closed400Count} / ${tickets400.length} 单`}
+            icon={<Activity className="h-3.5 w-3.5" />}
+            tone="teal"
+            onClick={() => setViewTab('400')}
+          />
+        )}
+        {wecomEnabled ? (
+          <MetricTile
+            label="企微截图建单"
+            value={wecomCount}
+            unit={`已绑定 ${wecomBindings.length} 个客户群`}
+            icon={<Camera className="h-3.5 w-3.5" />}
+            tone="emerald"
+            onClick={() => {
+              setViewTab('400');
+              setWecomOpen(true);
+            }}
+          />
+        ) : (
+          <MetricTile
+            label="客户定期巡检"
+            value={inspections.length}
+            unit={`已完成 ${inspCompletedCount} 单 · 均分 ${inspAvgScore}`}
+            icon={<ClipboardCheck className="h-3.5 w-3.5" />}
+            tone="emerald"
+            onClick={() => setViewTab('inspection')}
+          />
+        )}
+        {wecomEnabled ? (
+          <MetricTile
+            label="客户定期巡检"
+            value={inspections.length}
+            unit={`均分 ${inspAvgScore} 分 · SLA 12m`}
+            icon={<ClipboardCheck className="h-3.5 w-3.5" />}
+            tone="amber"
+            onClick={() => setViewTab('inspection')}
+          />
+        ) : (
+          <MetricTile
+            label="首次响应 SLA"
+            value="12"
+            unit="分钟 · 7×24 保障"
+            icon={<Clock className="h-3.5 w-3.5" />}
+            tone="amber"
+          />
+        )}
       </MetricBand>
 
-      {/* 企微群自动建单绑定管理条 */}
-      <div className="px-6 pt-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE3EE] bg-white px-3.5 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-semibold text-slate-700">企微专属群绑定 ({wecomBindings.length})：</span>
-            {wecomBindings.map((b) => (
-              <span
-                key={b.id}
-                className="inline-flex items-center gap-1 rounded-full bg-emerald-50/80 px-2.5 py-0.5 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-emerald-200"
-              >
-                {b.groupName}
-                <span className="text-[10px] text-slate-400">· {b.productLine}</span>
-              </span>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => setBindingModalOpen(true)}
-            className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8] hover:bg-[#2356D8] hover:text-white"
-          >
-            + 新增群绑定
-          </button>
-        </div>
-      </div>
-
-      {/* 单行筛选与快捷建单工具条 */}
+      {/* 单行分段切换与操作工具条 */}
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
         <SegmentedTabs
           layoutId="svc-hub-tabs"
           value={viewTab}
-          onChange={(v) => setViewTab(v as typeof viewTab)}
-          options={[
-            { value: '400', label: `400 工单 · 企微截图 (${tickets400.length})` },
-            { value: 'msp', label: `MSP 平台技服联动 (${mspTickets.length})` },
-            { value: 'inspection', label: `客户巡检 (${inspections.length})` },
-          ]}
+          onChange={(v) => {
+            setViewTab(v as ViewTab);
+            setSortState(null);
+          }}
+          options={tabOptions}
         />
 
         <div className="flex flex-wrap items-center gap-2">
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜索工单号、客户、SN码或企微群..."
-            widthClass="w-56"
+            placeholder={
+              viewTab === 'msp'
+                ? '搜索 MSP 工单号、客户、工程师...'
+                : viewTab === 'inspection'
+                ? '搜索巡检单号、客户、原厂...'
+                : '搜索工单号、客户、SN 码...'
+            }
+            widthClass="w-52"
           />
+
           <button
             type="button"
             onClick={() => setSnModalOpen(true)}
             className="oa-btn-ghost h-8 text-xs"
           >
             <Search className="h-3.5 w-3.5 text-[#2356D8]" />
-            SN 码反查建单
+            SN 码反查
           </button>
-          <button
-            type="button"
-            onClick={() => setWecomOpen(true)}
-            className="oa-btn-ghost h-8 border-emerald-200 bg-emerald-50/50 text-xs text-[#0F8A5F] hover:bg-emerald-50"
-          >
-            <Camera className="h-3.5 w-3.5" />
-            企微截图自动建单
-          </button>
-          <button
-            type="button"
-            onClick={() => setMspModalOpen(true)}
-            className="oa-btn-brand h-8 px-3 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            派发 MSP 工单
-          </button>
+
+          {wecomEnabled && viewTab === '400' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  resetBindingForm();
+                  setBindingModalOpen(true);
+                }}
+                className="oa-btn-ghost h-8 text-xs"
+              >
+                <Link2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
+                群绑定 ({wecomBindings.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setWecomOpen(true)}
+                className="oa-btn-ghost h-8 border-emerald-200 bg-emerald-50/55 text-xs text-[#0F8A5F] hover:bg-emerald-50"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                截图建单
+              </button>
+            </>
+          )}
+
+          {viewTab === '400' && (
+            <button
+              type="button"
+              onClick={() => setCreate400Open(true)}
+              className="oa-btn-brand h-8 px-3 text-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新建工单
+            </button>
+          )}
+
+          {viewTab === 'msp' && mspEnabled && (
+            <button
+              type="button"
+              onClick={() => setMspModalOpen(true)}
+              className="oa-btn-brand h-8 px-3 text-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              派发 MSP 工单
+            </button>
+          )}
+
+          {viewTab === 'inspection' && (
+            <button
+              type="button"
+              onClick={() => setCreateInspOpen(true)}
+              className="oa-btn-brand h-8 px-3 text-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新建巡检
+            </button>
+          )}
         </div>
       </FilterToolbar>
 
-      {/* 视图 1 & 3：400 工单（含企微截图 OCR 提取） / 客户巡检 */}
-      {viewTab !== 'msp' ? (
-        <DataTableCard>
-          <div className="overflow-x-auto">
-            <table className="oa-table w-full min-w-[820px] text-xs">
-              <thead>
-                <tr>
-                  <th className="whitespace-nowrap pl-4 pr-2 py-2.5">工单编号与标题</th>
-                  <th className="whitespace-nowrap px-2 py-2.5">报障来源 / 企微识别</th>
-                  <th className="whitespace-nowrap px-2 py-2.5">客户与设备 SN</th>
-                  <th className="whitespace-nowrap px-2 py-2.5">工程师</th>
-                  <th className="whitespace-nowrap px-2 py-2.5">阶段进度</th>
-                  <th className="whitespace-nowrap px-2 py-2.5">日期</th>
-                  <th className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered400.length === 0 ? (
-                  <TableEmptyState colSpan={7} title="暂无匹配的售后工单" />
-                ) : (
-                  filtered400.map((row: HubRow) => (
-                    <tr
-                      key={row.id}
-                      onClick={() => setActiveRowId(row.id)}
-                      className="oa-row group cursor-pointer"
-                    >
-                      <td className="max-w-[230px] pl-4 pr-2 py-2.5">
-                        <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]" title={row.title}>
-                          {row.title}
-                        </div>
-                        <div className="mt-1 flex items-center gap-1.5">
-                          <CodeChip value={row.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
-                          {row.brand && <StatusBadge value={row.brand} />}
-                        </div>
-                      </td>
-                      <td className="max-w-[210px] px-2 py-2.5">
-                        <StatusBadge value={row.ticketSource || '400热线'} />
-                        {row.wecomGroupName && (
-                          <div className="mt-1 truncate text-[11px] text-slate-600" title={row.wecomGroupName}>
-                            {row.wecomGroupName}
-                          </div>
-                        )}
-                        {row.wecomIssuePoint && (
-                          <div className="truncate text-[10.5px] text-[#0F8A5F]" title={row.wecomIssuePoint}>
-                            故障点：{row.wecomIssuePoint}
-                          </div>
-                        )}
-                      </td>
-                      <td className="max-w-[180px] px-2 py-2.5">
-                        <div className="truncate font-medium text-slate-800" title={row.customer}>{row.customer}</div>
-                        {row.snCode && (
-                          <div className="mt-0.5 truncate font-mono text-[10.5px] text-slate-400">
-                            SN: {row.snCode}
-                          </div>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap px-2 py-2.5">
-                        <AvatarChip name={row.owner} showName size="sm" />
-                      </td>
-                      <td className="whitespace-nowrap px-2 py-2.5">
-                        <div className="flex items-center gap-1.5">
-                          <StatusBadge value={row.status} />
-                          <ProgressBar value={row.progress || 25} widthClass="w-10" />
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-2 py-2.5 tabular-nums text-slate-400">
-                        {row.date.slice(5)}
-                      </td>
-                      <td
-                        className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <ActionPill onClick={() => setActiveRowId(row.id)}>详情</ActionPill>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-          <TableFooter total={filtered400.length} />
-        </DataTableCard>
-      ) : (
-        /* 视图 2：MSP 外部安全托管平台实时双向同步工单 */
-        <DataTableCard>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#F8FAFC] px-5 py-2.5 text-xs">
-            <div className="flex items-center gap-2 font-semibold text-slate-800">
-              <Shield className="h-4 w-4 text-[#0E7490]" />
-              <span>MSP 托管工单队列</span>
-            </div>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
-              <CheckCircle2 className="h-3 w-3" />
-              API 心跳正常 · 实时同步
-            </span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="oa-table w-full min-w-[820px] text-xs">
-              <thead>
-                <tr>
-                  <th className="pl-5 pr-3 py-2.5">MSP 工单号与标题</th>
-                  <th className="px-3 py-2.5">托管客户与编码</th>
-                  <th className="px-3 py-2.5">服务分类</th>
-                  <th className="px-3 py-2.5">级别</th>
-                  <th className="px-3 py-2.5">技服工程师</th>
-                  <th className="px-3 py-2.5 text-right">核定工时</th>
-                  <th className="px-3 py-2.5">闭环状态</th>
-                  <th className="pl-3 pr-5 py-2.5 text-right">创建时间</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredMsp.length === 0 ? (
-                  <TableEmptyState colSpan={8} title="暂无匹配的 MSP 联动工单" />
-                ) : (
-                  filteredMsp.map((t) => (
-                    <tr
-                      key={t.id}
-                      onClick={() => setActiveMspTicket(t)}
-                      className="oa-row group cursor-pointer"
-                    >
-                      <td className="max-w-[300px] pl-5 pr-3 py-3">
-                        <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">{t.title}</div>
-                        <div className="mt-1">
-                          <CodeChip value={t.mspTicketNo} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
-                        </div>
-                      </td>
-                      <td className="px-3 py-3">
-                        <div className="font-medium text-slate-800">{t.customerName}</div>
-                        <div className="font-mono text-[10.5px] text-slate-400">{t.customerCode}</div>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 text-slate-700">{t.category}</td>
-                      <td className="whitespace-nowrap px-3 py-3">
-                        <StatusBadge
-                          value={
-                            t.severity === '紧急' || t.severity === '高危' ? '高风险' : t.severity
-                          }
-                        />
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3">
-                        <AvatarChip name={t.engineer} showName size="sm" />
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-slate-800">
-                        {t.workHours.toFixed(1)} h
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3">
-                        <StatusBadge value={t.status === '已闭环' ? '已完成' : '进行中'} />
-                      </td>
-                      <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right tabular-nums text-slate-400">
-                        {t.createdAt}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-          <TableFooter
-            total={mspTickets.length}
-            filteredTotal={filteredMsp.length}
-            summaryMetrics={[
-              {
-                label: '累计技服工时',
-                value: `${filteredMsp.reduce((s, t) => s + t.workHours, 0).toFixed(1)} h`,
-                tone: 'brand',
-              },
-            ]}
-          />
-        </DataTableCard>
-      )}
+      {/* 主业务数据视图（带空间平滑切换动效） */}
+      <AnimatePresence mode="wait">
+        {viewTab === '400' && (
+          <motion.div
+            key="tab-400"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <DataTableCard>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-4 py-2">
+                <FilterPillGroup
+                  layoutId="svc-400-status"
+                  value={statusFilter400}
+                  onChange={(v) => setStatusFilter400(v as typeof statusFilter400)}
+                  options={[
+                    { value: '全部', label: '全部', count: tickets400.length },
+                    { value: '处理中', label: '处理中', count: open400Count },
+                    { value: '已完成', label: '已完成', count: closed400Count },
+                  ]}
+                />
 
-      {/* 400 / 企微截图工单详情抽屉 */}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  {(['全部', '400热线', ...(wecomEnabled ? ['企业微信群截图'] : []), ...(mspEnabled ? ['MSP平台联动'] : [])] as const).map(
+                    (src) => {
+                      const active = sourceFilter400 === src;
+                      const label =
+                        src === '全部'
+                          ? '全部来源'
+                          : src === '企业微信群截图'
+                          ? '企微截图'
+                          : src === 'MSP平台联动'
+                          ? 'MSP 联动'
+                          : src;
+                      return (
+                        <button
+                          key={src}
+                          type="button"
+                          onClick={() => setSourceFilter400(src)}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                            active
+                              ? 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]'
+                              : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="oa-table w-full min-w-[840px] text-xs">
+                  <thead>
+                    <tr>
+                      <th className="whitespace-nowrap pl-4 pr-2 py-2.5">工单编号与标题</th>
+                      <th className="whitespace-nowrap px-2 py-2.5">报障来源</th>
+                      <th className="whitespace-nowrap px-2 py-2.5">客户与设备 SN</th>
+                      <th className="whitespace-nowrap px-2 py-2.5">工程师</th>
+                      <th className="whitespace-nowrap px-2 py-2.5">阶段进度</th>
+                      <SortableTh
+                        label="受理日期"
+                        sortKey="date"
+                        sortState={sortState}
+                        onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
+                        className="px-2"
+                      />
+                      <th className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered400.length === 0 ? (
+                      <TableEmptyState colSpan={7} title="暂无匹配的 400 售后工单" />
+                    ) : (
+                      filtered400.map((row: HubRow) => {
+                        const linkedAsset = row.snCode
+                          ? assetBySnMap.get(row.snCode.toLowerCase())
+                          : undefined;
+                        const warranty = linkedAsset ? evaluateAssetWarranty(linkedAsset) : null;
+                        const replyCount = row.wecomReplies?.length || 0;
+
+                        return (
+                          <tr
+                            key={row.id}
+                            onClick={() => setActiveRowId(row.id)}
+                            className="oa-row group cursor-pointer"
+                          >
+                            <td className="max-w-[250px] pl-4 pr-2 py-2.5">
+                              <div
+                                className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                                title={row.title}
+                              >
+                                {row.title}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                <CodeChip
+                                  value={row.code}
+                                  onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                                />
+                                {row.brand && (
+                                  <VendorLogo brand={row.brand} size="xs" variant="pill" />
+                                )}
+                              </div>
+                            </td>
+                            <td className="max-w-[210px] px-2 py-2.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <StatusBadge value={row.ticketSource || '400热线'} />
+                                {wecomEnabled && replyCount > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-medium text-[#1D46B8]">
+                                    <MessageSquare className="h-2.5 w-2.5" />
+                                    {replyCount}
+                                  </span>
+                                )}
+                              </div>
+                              {wecomEnabled && row.wecomGroupName && (
+                                <div
+                                  className="mt-1 truncate text-[11px] text-slate-600"
+                                  title={row.wecomGroupName}
+                                >
+                                  {row.wecomGroupName}
+                                </div>
+                              )}
+                              {wecomEnabled && row.wecomIssuePoint && (
+                                <div
+                                  className="truncate text-[10.5px] text-[#0F8A5F]"
+                                  title={row.wecomIssuePoint}
+                                >
+                                  {row.wecomIssuePoint}
+                                </div>
+                              )}
+                            </td>
+                            <td className="max-w-[200px] px-2 py-2.5">
+                              <div
+                                className="truncate font-medium text-slate-800"
+                                title={row.customer}
+                              >
+                                {row.customer}
+                              </div>
+                              {row.snCode && (
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate font-mono text-[10.5px] text-slate-400">
+                                    SN: {row.snCode}
+                                  </span>
+                                  {warranty?.isExpired && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309] ring-1 ring-amber-200">
+                                      <AlertTriangle className="h-2.5 w-2.5" />
+                                      已过保
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5">
+                              <AvatarChip name={row.owner} showName size="sm" />
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5">
+                              <div className="flex items-center gap-1.5">
+                                <StatusBadge value={row.status} />
+                                <ProgressBar value={row.progress || 25} widthClass="w-10" />
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5 tabular-nums text-slate-400">
+                              {row.date.slice(5)}
+                            </td>
+                            <td
+                              className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <ActionPill onClick={() => setActiveRowId(row.id)}>详情</ActionPill>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <TableFooter
+                total={tickets400.length}
+                filteredTotal={filtered400.length}
+                summaryMetrics={[
+                  { label: '处理中', value: `${open400Count} 单`, tone: 'brand' },
+                  { label: '已闭环', value: `${closed400Count} 单`, tone: 'emerald' },
+                ]}
+              />
+            </DataTableCard>
+          </motion.div>
+        )}
+
+        {viewTab === 'msp' && mspEnabled && (
+          <motion.div
+            key="tab-msp"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <DataTableCard>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <FilterPillGroup
+                    layoutId="svc-msp-status"
+                    value={mspStatusFilter}
+                    onChange={(v) => setMspStatusFilter(v as typeof mspStatusFilter)}
+                    options={[
+                      { value: '全部', label: '全部', count: mspTickets.length },
+                      {
+                        value: '处理中',
+                        label: '处理中',
+                        count: mspTickets.length - mspClosedCount,
+                      },
+                      { value: '已闭环', label: '已闭环', count: mspClosedCount },
+                    ]}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setMspHighOnly((v) => !v)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                      mspHighOnly
+                        ? 'bg-rose-50 text-[#BE123C] ring-1 ring-rose-200'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                    }`}
+                  >
+                    仅看紧急/高危
+                  </button>
+                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
+                  <CheckCircle2 className="h-3 w-3" />
+                  MSP 平台已连接
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="oa-table w-full min-w-[840px] text-xs">
+                  <thead>
+                    <tr>
+                      <th className="pl-5 pr-3 py-2.5">MSP 工单号与标题</th>
+                      <th className="px-3 py-2.5">托管客户</th>
+                      <th className="px-3 py-2.5">服务分类</th>
+                      <th className="px-3 py-2.5">级别</th>
+                      <th className="px-3 py-2.5">值守工程师</th>
+                      <SortableTh
+                        label="核定工时"
+                        sortKey="workHours"
+                        sortState={sortState}
+                        onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
+                        align="right"
+                        className="px-3"
+                      />
+                      <th className="px-3 py-2.5">状态</th>
+                      <SortableTh
+                        label="创建时间"
+                        sortKey="createdAt"
+                        sortState={sortState}
+                        onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
+                        align="right"
+                        className="pl-3 pr-5"
+                      />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredMsp.length === 0 ? (
+                      <TableEmptyState colSpan={8} title="暂无匹配的 MSP 托管工单" />
+                    ) : (
+                      filteredMsp.map((t) => (
+                        <tr
+                          key={t.id}
+                          onClick={() => setActiveMspTicket(t)}
+                          className="oa-row group cursor-pointer"
+                        >
+                          <td className="max-w-[300px] pl-5 pr-3 py-3">
+                            <div
+                              className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                              title={t.title}
+                            >
+                              {t.title}
+                            </div>
+                            <div className="mt-1">
+                              <CodeChip
+                                value={t.mspTicketNo}
+                                onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                              />
+                            </div>
+                          </td>
+                          <td className="px-3 py-3">
+                            <div className="font-medium text-slate-800">{t.customerName}</div>
+                            <div className="mt-1">
+                              <MspBadge tenantCode={t.customerCode} compact />
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 text-slate-700">
+                            {t.category}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3">
+                            <StatusBadge value={t.severity} />
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3">
+                            <AvatarChip name={t.engineer} showName size="sm" />
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-slate-800">
+                            {t.workHours.toFixed(1)} h
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3">
+                            <StatusBadge value={t.status} />
+                          </td>
+                          <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right tabular-nums text-slate-400">
+                            {t.createdAt}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <TableFooter
+                total={mspTickets.length}
+                filteredTotal={filteredMsp.length}
+                summaryMetrics={[
+                  {
+                    label: '累计核定工时',
+                    value: `${filteredMsp.reduce((s, t) => s + t.workHours, 0).toFixed(1)} h`,
+                    tone: 'brand',
+                  },
+                  {
+                    label: '已闭环',
+                    value: `${filteredMsp.filter((t) => t.status === '已闭环').length} 单`,
+                    tone: 'emerald',
+                  },
+                ]}
+              />
+            </DataTableCard>
+          </motion.div>
+        )}
+
+        {viewTab === 'inspection' && (
+          <motion.div
+            key="tab-inspection"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <DataTableCard>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-[#FAFBFD] px-4 py-2">
+                <FilterPillGroup
+                  layoutId="svc-insp-status"
+                  value={inspStatusFilter}
+                  onChange={(v) => setInspStatusFilter(v as typeof inspStatusFilter)}
+                  options={[
+                    { value: '全部', label: '全部', count: inspections.length },
+                    {
+                      value: '进行中',
+                      label: '进行中',
+                      count: Math.max(0, inspections.length - inspCompletedCount),
+                    },
+                    { value: '已完成', label: '已完成', count: inspCompletedCount },
+                  ]}
+                />
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE]">
+                  <Shield className="h-3 w-3" />
+                  平均健康度 {inspAvgScore} 分
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="oa-table w-full min-w-[820px] text-xs">
+                  <thead>
+                    <tr>
+                      <th className="whitespace-nowrap pl-4 pr-2 py-2.5">巡检单号与主题</th>
+                      <th className="whitespace-nowrap px-2 py-2.5">客户与设备</th>
+                      <th className="whitespace-nowrap px-2 py-2.5">巡检方式</th>
+                      <th className="whitespace-nowrap px-2 py-2.5">巡检工程师</th>
+                      <th className="whitespace-nowrap px-2 py-2.5">进度与健康度</th>
+                      <SortableTh
+                        label="巡检日期"
+                        sortKey="date"
+                        sortState={sortState}
+                        onSort={(k) => setSortState((prev) => cycleSort(prev, k))}
+                        className="px-2"
+                      />
+                      <th className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredInspections.length === 0 ? (
+                      <TableEmptyState colSpan={7} title="暂无匹配的客户巡检记录" />
+                    ) : (
+                      filteredInspections.map((row) => {
+                        const mode = extractInspectMode(row);
+                        const score = extractHealthScore(row);
+                        return (
+                          <tr
+                            key={row.id}
+                            onClick={() => setActiveRowId(row.id)}
+                            className="oa-row group cursor-pointer"
+                          >
+                            <td className="max-w-[260px] pl-4 pr-2 py-2.5">
+                              <div
+                                className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                                title={row.title}
+                              >
+                                {row.title}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                <CodeChip
+                                  value={row.code}
+                                  onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                                />
+                                {row.brand && (
+                                  <VendorLogo brand={row.brand} size="xs" variant="pill" />
+                                )}
+                              </div>
+                            </td>
+                            <td className="max-w-[200px] px-2 py-2.5">
+                              <div className="truncate font-medium text-slate-800">
+                                {row.customer}
+                              </div>
+                              {row.snCode && (
+                                <div className="mt-0.5 truncate font-mono text-[10.5px] text-slate-400">
+                                  SN: {row.snCode}
+                                </div>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5">
+                              <span className="inline-flex items-center rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200/80">
+                                {mode}
+                              </span>
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5">
+                              <AvatarChip name={row.owner} showName size="sm" />
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <StatusBadge value={row.status} />
+                                <ProgressBar value={row.progress || 25} widthClass="w-10" />
+                                {score !== null && (
+                                  <span className="font-semibold tabular-nums text-[#0F8A5F]">
+                                    {score}分
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2.5 tabular-nums text-slate-400">
+                              {row.date}
+                            </td>
+                            <td
+                              className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <ActionPill onClick={() => setActiveRowId(row.id)}>详情</ActionPill>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <TableFooter
+                total={inspections.length}
+                filteredTotal={filteredInspections.length}
+                summaryMetrics={[
+                  {
+                    label: '已完成',
+                    value: `${inspCompletedCount} / ${inspections.length} 单`,
+                    tone: 'emerald',
+                  },
+                ]}
+              />
+            </DataTableCard>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================================================
+       * 400 / 巡检工单详情抽屉
+       * ====================================================================== */}
       <Drawer
         open={Boolean(activeRow)}
-        onClose={() => setActiveRowId(null)}
+        onClose={() => {
+          setActiveRowId(null);
+          setWecomReplyDraft('');
+        }}
         title={activeRow?.title || ''}
         subtitle={activeRow ? `${activeRow.code} · ${activeRow.customer}` : ''}
-        badge={activeRow ? <StatusBadge value={activeRow.status} /> : undefined}
-        tone={activeRow?.ticketSource === '企业微信群截图' ? 'emerald' : 'brand'}
+        badge={
+          activeRow ? (
+            <div className="flex items-center gap-1.5">
+              <StatusBadge value={activeRow.status} />
+              {activeRow.brand && <VendorLogo brand={activeRow.brand} size="xs" variant="pill" />}
+            </div>
+          ) : undefined
+        }
+        tone={
+          activeRow?.subGroup === '客户巡检'
+            ? 'amber'
+            : activeRow?.ticketSource === '企业微信群截图'
+            ? 'emerald'
+            : 'brand'
+        }
         widthClass="max-w-3xl"
         footer={
           activeRow ? (
             <div className="flex w-full items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setMspCustomer(activeRow.customer);
-                  setMspTitle(`[400联动] ${activeRow.title}`);
-                  setActiveRowId(null);
-                  setMspModalOpen(true);
-                }}
-                className="oa-btn-ghost text-xs"
-              >
-                <Send className="h-3.5 w-3.5" />
-                同步转派至 MSP 平台
-              </button>
-              {activeRow.status !== '完成' ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    advanceHubStage('serviceManage', activeRow.id, [
-                      '启动',
-                      '执行',
-                      '复核',
-                      '评价',
-                      '完成',
-                    ])
-                  }
-                  className="oa-btn-brand text-xs"
-                >
-                  推进下一工单阶段
-                </button>
-              ) : (
+              <div className="flex items-center gap-2">
+                {activeRow.subGroup !== '客户巡检' && mspEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMspCustomer(activeRow.customer);
+                      setMspTitle(`[400联动] ${activeRow.title}`);
+                      setActiveRowId(null);
+                      setMspModalOpen(true);
+                    }}
+                    className="oa-btn-ghost text-xs"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    转派至 MSP 平台
+                  </button>
+                )}
+                {activeRow.subGroup === '客户巡检' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const tpl =
+                        WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_inspection') ||
+                        WORKFLOW_TEMPLATES[0];
+                      openStartWorkflow(tpl, {
+                        title: `${activeRow.customer} ${activeRow.title}`,
+                        customerName: activeRow.customer,
+                        remark: activeRow.extra || '定期客户健康巡检报告归档',
+                      });
+                      setActiveRowId(null);
+                    }}
+                    className="oa-btn-ghost text-xs"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    发起巡检报告审批
+                  </button>
+                )}
+              </div>
+
+              {activeRow.status !== '完成' ? (() => {
+                const stages: readonly string[] =
+                  activeRow.subGroup === '客户巡检' ? INSPECTION_STAGES : TICKET_400_STAGES;
+                const curIdx = stages.indexOf(activeRow.status);
+                const nextLabel = stages[Math.min(stages.length - 1, Math.max(0, curIdx) + 1)];
+                return (
+                  <button
+                    type="button"
+                    onClick={() => void handleAdvanceRowStage(activeRow)}
+                    className="oa-btn-brand text-xs"
+                  >
+                    推进至「{nextLabel}」
+                  </button>
+                );
+              })() : (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F8A5F]">
                   <CheckCircle2 className="h-4 w-4" />
-                  工单已闭环并归档 SLA 记录
+                  已闭环归档
                 </span>
               )}
             </div>
           ) : null
         }
       >
-        {activeRow && (() => {
-          const ticketSteps = ['启动', '执行', '复核', '评价', '完成'] as const;
-          const stepIdx = Math.max(
-            0,
-            ticketSteps.indexOf(activeRow.status as (typeof ticketSteps)[number])
-          );
-          const slaPct = activeRow.progress || Math.round(((stepIdx + 1) / ticketSteps.length) * 100);
-          return (
-            <div className="space-y-4 text-xs">
-              <DrawerSection>
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                  <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-5">
-                    <RingGauge
-                      value={slaPct}
-                      size={62}
-                      strokeWidth={5.5}
-                      color={activeRow.status === '完成' ? '#0F8A5F' : '#2356D8'}
-                      subLabel="SLA"
-                    />
-                    <div>
-                      <div className="text-[11px] font-medium text-slate-400">报障渠道</div>
-                      <div className="mt-1">
-                        <StatusBadge value={activeRow.ticketSource || '400热线'} />
-                      </div>
-                      <div className="mt-1 text-[11px] tabular-nums text-slate-400">
-                        受理日期：{activeRow.date}
-                      </div>
-                    </div>
-                  </div>
-                  <DrawerKvGrid
-                    cols={3}
-                    className="flex-1"
-                    items={[
-                      {
-                        label: '绑定设备 SN 码',
-                        value: (
-                          <span className="font-mono">{activeRow.snCode || '未绑定设备 SN'}</span>
-                        ),
-                      },
-                      {
-                        label: '处理工程师',
-                        value: <AvatarChip name={activeRow.owner} size="sm" />,
-                      },
-                      {
-                        label: '当前服务节点',
-                        value: <StatusBadge value={activeRow.status} />,
-                      },
-                    ]}
-                  />
-                </div>
-              </DrawerSection>
+        {activeRow &&
+          (() => {
+            const isInsp = activeRow.subGroup === '客户巡检';
+            const stages: readonly string[] = isInsp ? INSPECTION_STAGES : TICKET_400_STAGES;
+            const stepIdx = Math.max(0, stages.indexOf(activeRow.status));
+            const gaugeVal = isInsp
+              ? extractHealthScore(activeRow) ?? activeRow.progress ?? 88
+              : activeRow.progress || Math.round(((stepIdx + 1) / stages.length) * 100);
+            const showWecomSection =
+              wecomEnabled &&
+              !isInsp &&
+              (activeRow.ticketSource === '企业微信群截图' || Boolean(activeRow.wecomGroupName));
+            const threadMessages =
+              (activeRow.wecomReplies || []).length > 0
+                ? activeRow.wecomReplies || []
+                : showWecomSection
+                ? [
+                    {
+                      id: `seed-in-${activeRow.id}`,
+                      sender: activeRow.wecomGroupName || '客户企微群',
+                      time: `${activeRow.date} 09:30`,
+                      text: activeRow.wecomIssuePoint || activeRow.title,
+                      side: 'customer' as const,
+                    },
+                  ]
+                : [];
 
-              <DrawerStepRail
-                steps={ticketSteps.map((s) => ({ key: s, label: s }))}
-                currentIndex={stepIdx}
-                completedAll={activeRow.status === '完成'}
-              />
-
-              {activeRow.ticketSource === '企业微信群截图' && (
-                <DrawerSection
-                  title="企业微信群故障截图 OCR 自动分类结果"
-                  icon={<ImageIcon className="h-3.5 w-3.5" />}
-                  tone="emerald"
-                  badge={
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
-                      AI 自动建单
-                    </span>
-                  }
-                >
-                  <DrawerKvGrid
-                    cols={2}
-                    items={[
-                      { label: '识别通道', value: activeRow.wecomChannelName || '企微标准服务通道' },
-                      { label: '来源群聊', value: activeRow.wecomGroupName || '-' },
-                      {
-                        label: '提取核心故障点',
-                        value: activeRow.wecomIssuePoint || activeRow.title,
-                        span2: true,
-                      },
-                    ]}
-                  />
-                  {activeRow.wecomImageDataUrl && (
-                    <div className="mt-3 overflow-hidden rounded-lg border border-[#E2E8F0] bg-slate-50 p-2 text-center">
-                      <img
-                        src={activeRow.wecomImageDataUrl}
-                        alt="企微群故障截图"
-                        className="mx-auto max-h-52 rounded object-contain"
+            return (
+              <div className="space-y-4 text-xs">
+                <DrawerSection>
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                    <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-5">
+                      <RingGauge
+                        value={gaugeVal}
+                        size={62}
+                        strokeWidth={5.5}
+                        color={activeRow.status === '完成' ? '#0F8A5F' : '#2356D8'}
+                        subLabel={isInsp ? '健康度' : 'SLA'}
                       />
+                      <div>
+                        <div className="text-[11px] font-medium text-slate-400">
+                          {isInsp ? '巡检方式' : '报障来源'}
+                        </div>
+                        <div className="mt-1">
+                          {isInsp ? (
+                            <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-medium text-[#1D46B8] ring-1 ring-[#C7D8FE]">
+                              {extractInspectMode(activeRow)}
+                            </span>
+                          ) : (
+                            <StatusBadge value={activeRow.ticketSource || '400热线'} />
+                          )}
+                        </div>
+                        <div className="mt-1 text-[11px] tabular-nums text-slate-400">
+                          日期：{activeRow.date}
+                        </div>
+                      </div>
+                    </div>
+                    <DrawerKvGrid
+                      cols={3}
+                      className="flex-1"
+                      items={[
+                        {
+                          label: '原厂品牌',
+                          value: activeRow.brand ? (
+                            <VendorLogo brand={activeRow.brand} size="xs" variant="pill" />
+                          ) : (
+                            '通用设备'
+                          ),
+                        },
+                        {
+                          label: '设备 SN 码',
+                          value: activeRow.snCode ? (
+                            <CodeChip
+                              value={activeRow.snCode}
+                              onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                            />
+                          ) : (
+                            <span className="text-slate-400">未关联 SN</span>
+                          ),
+                        },
+                        {
+                          label: '责任工程师',
+                          value: <AvatarChip name={activeRow.owner} showName size="sm" />,
+                        },
+                      ]}
+                    />
+                  </div>
+
+                  {/* 过保设备提醒条（不阻断售后） */}
+                  {activeRowAsset && activeRowWarranty?.isExpired && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/80 bg-amber-50/90 px-3 py-2 text-[#92400E]">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97706]" />
+                        <span>
+                          关联设备维保已于{' '}
+                          <strong className="tabular-nums">{activeRowAsset.serviceEnd}</strong> 到期
+                          （{activeRowWarranty.label}）
+                        </span>
+                      </div>
+                      {pushedRenewalSns.has(activeRowAsset.snCode.toUpperCase()) ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
+                          <CheckCircle2 className="h-3 w-3" />
+                          已推送续费线索
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={pushingRenewalSn === activeRowAsset.snCode.toUpperCase()}
+                          onClick={() => void handlePushRenewalLead(activeRowAsset, activeRow.code)}
+                          className="inline-flex items-center gap-1 rounded-full bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-700 disabled:opacity-60"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          推送续费线索
+                        </button>
+                      )}
                     </div>
                   )}
-                  {activeRow.wecomScreenshotNote && (
-                    <div className="mt-3 rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3.5 py-2.5 font-mono text-[11px] text-slate-700">
-                      {activeRow.wecomScreenshotNote}
-                    </div>
-                  )}
-                  {/* OA 直回企微群对话流 */}
-                  <div className="mt-3 space-y-2 border-t border-[#EDF2F7] pt-3">
-                    <div className="text-[11px] font-semibold text-slate-700">企微群双向实时沟通回复</div>
-                    {(activeRow.wecomReplies || []).length > 0 && (
-                      <div className="space-y-1.5">
-                        {(activeRow.wecomReplies || []).map((rep) => (
+                </DrawerSection>
+
+                <DrawerStepRail
+                  steps={stages.map((s) => ({ key: s, label: s }))}
+                  currentIndex={stepIdx}
+                  completedAll={activeRow.status === '完成'}
+                />
+
+                {/* 企微群截图解析与直接回复回传 */}
+                {showWecomSection && (
+                  <DrawerSection
+                    title="企微群报障与群内直回"
+                    icon={<ImageIcon className="h-3.5 w-3.5" />}
+                    tone="emerald"
+                    badge={
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
+                        辅助识别
+                      </span>
+                    }
+                  >
+                    <DrawerKvGrid
+                      cols={2}
+                      items={[
+                        {
+                          label: '来源企微群',
+                          value: activeRow.wecomGroupName || '-',
+                        },
+                        {
+                          label: '服务通道',
+                          value: activeRow.wecomChannelName || '企微标准通道',
+                        },
+                        {
+                          label: '故障点摘要',
+                          value: activeRow.wecomIssuePoint || activeRow.title,
+                          span2: true,
+                        },
+                      ]}
+                    />
+
+                    {activeRow.wecomImageDataUrl && (
+                      <div className="mt-3 overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewImgSrc(activeRow.wecomImageDataUrl || null)}
+                          className="group relative inline-block"
+                          title="点击查看大图"
+                        >
+                          <img
+                            src={activeRow.wecomImageDataUrl}
+                            alt="企微群故障截图"
+                            className="mx-auto max-h-48 rounded object-contain transition group-hover:opacity-90"
+                          />
+                        </button>
+                      </div>
+                    )}
+
+                    {activeRow.wecomScreenshotNote && (
+                      <div className="mt-3 rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3.5 py-2 font-mono text-[11px] text-slate-700">
+                        {activeRow.wecomScreenshotNote}
+                      </div>
+                    )}
+
+                    {/* 企微群实时对话流 */}
+                    <div className="mt-3.5 border-t border-[#EDF2F7] pt-3">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-[11.5px] font-semibold text-slate-700">
+                          企微群沟通记录
+                        </span>
+                        <span className="text-[10.5px] text-slate-400">
+                          回复将直接送达客户原企微群
+                        </span>
+                      </div>
+
+                      <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                        {threadMessages.map((rep) => (
                           <div
                             key={rep.id}
-                            className={`rounded-lg px-3 py-2 text-[11px] ${
-                              rep.side === 'oa'
-                                ? 'bg-[#EEF3FF] text-[#1D46B8]'
-                                : 'bg-[#F8FAFC] text-slate-700 ring-1 ring-[#E2E8F0]'
+                            className={`flex flex-col ${
+                              rep.side === 'oa' ? 'items-end' : 'items-start'
                             }`}
                           >
-                            <div className="flex items-center justify-between text-[10px] opacity-75">
-                              <span className="font-semibold">{rep.sender}</span>
-                              <span>{rep.time}</span>
+                            <div
+                              className={`max-w-[85%] rounded-xl px-3 py-2 text-[11.5px] leading-relaxed ${
+                                rep.side === 'oa'
+                                  ? 'rounded-br-sm bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-[#C7D8FE]/70'
+                                  : 'rounded-bl-sm bg-[#F8FAFC] text-slate-700 ring-1 ring-[#E2E8F0]'
+                              }`}
+                            >
+                              <div className="mb-0.5 flex items-center justify-between gap-3 text-[10px] opacity-75">
+                                <span className="font-semibold">{rep.sender}</span>
+                                <span className="tabular-nums">{rep.time}</span>
+                              </div>
+                              <div>{rep.text}</div>
+                              {rep.side === 'oa' && (
+                                <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#0F8A5F]">
+                                  <CheckCircle2 className="h-2.5 w-2.5" />
+                                  已送达企微群
+                                </div>
+                              )}
                             </div>
-                            <div className="mt-0.5">{rep.text}</div>
                           </div>
                         ))}
                       </div>
-                    )}
-                    <div className="flex gap-2">
-                      <input
-                        value={wecomReplyDraft}
-                        onChange={(e) => setWecomReplyDraft(e.target.value)}
-                        placeholder="直接输入排查答复，将同步推送至客户企业微信群..."
-                        className="oa-input h-8 flex-1 py-1 text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!wecomReplyDraft.trim()) return;
-                          replyWecomTicket(activeRow.id, wecomReplyDraft.trim());
-                          setWecomReplyDraft('');
-                        }}
-                        className="oa-btn-brand h-8 px-3 text-xs"
-                      >
-                        <Send className="h-3 w-3" />
-                        直回企微群
-                      </button>
+
+                      {/* 快捷常用答复 */}
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {WECOM_QUICK_REPLIES.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setWecomReplyDraft(preset)}
+                            className="rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[10.5px] text-slate-600 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="mt-2 flex gap-2">
+                        <input
+                          value={wecomReplyDraft}
+                          onChange={(e) => setWecomReplyDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              void handleSendWecomReply();
+                            }
+                          }}
+                          placeholder="输入答复内容，按 Enter 直接发送至客户企微群..."
+                          className="oa-input h-8 flex-1 py-1 text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={sendingReply || !wecomReplyDraft.trim()}
+                          onClick={() => void handleSendWecomReply()}
+                          className="oa-btn-brand h-8 px-3 text-xs disabled:opacity-50"
+                        >
+                          <Send className="h-3 w-3" />
+                          {sendingReply ? '发送中' : '发送至企微群'}
+                        </button>
+                      </div>
                     </div>
+                  </DrawerSection>
+                )}
+
+                <DrawerSection
+                  title={isInsp ? '巡检记录与结论' : '处理进展'}
+                  icon={<FileText className="h-3.5 w-3.5" />}
+                  tone="brand"
+                >
+                  <p className="leading-relaxed text-slate-700">
+                    {activeRow.extra ||
+                      (isInsp
+                        ? '已完成设备健康检查与策略核查，待归档正式巡检报告。'
+                        : '已按 7×24 售后标准受理，正在跟进定位排查。')}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#EDF2F7] pt-3 text-[11px] text-slate-500">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#FAFBFD] px-2.5 py-1 ring-1 ring-[#E2E8F0]">
+                      <Clock className="h-3 w-3 text-[#2356D8]" />
+                      首次响应：15 分钟内达标
+                    </span>
+                    {activeRowWarranty && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 ring-1 ${
+                          activeRowWarranty.isExpired
+                            ? 'bg-amber-50 text-[#B45309] ring-amber-200'
+                            : 'bg-[#FAFBFD] text-slate-600 ring-[#E2E8F0]'
+                        }`}
+                      >
+                        <Shield
+                          className={`h-3 w-3 ${
+                            activeRowWarranty.isExpired ? 'text-[#D97706]' : 'text-[#0F8A5F]'
+                          }`}
+                        />
+                        维保：{activeRowWarranty.serviceEnd}（{activeRowWarranty.label}）
+                      </span>
+                    )}
                   </div>
                 </DrawerSection>
-              )}
-
-              <DrawerSection
-                title="处理进展与 SLA 响应摘要"
-                icon={<FileText className="h-3.5 w-3.5" />}
-                tone="brand"
-              >
-                <p className="leading-relaxed text-slate-700">
-                  {activeRow.extra || '已按 7×24 SLA 服务等级响应处理，支持随时一键转派 MSP 托管平台协同排查。'}
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#EDF2F7] pt-3 text-[11px] text-slate-500">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FAFBFD] px-2.5 py-1 ring-1 ring-[#E2E8F0]">
-                    <Clock className="h-3 w-3 text-[#2356D8]" />
-                    首次响应 SLA：15 分钟内达标
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FAFBFD] px-2.5 py-1 ring-1 ring-[#E2E8F0]">
-                    <Shield className="h-3 w-3 text-[#0F8A5F]" />
-                    客户在保资产已自动校验
-                  </span>
-                </div>
-              </DrawerSection>
-            </div>
-          );
-        })()}
+              </div>
+            );
+          })()}
       </Drawer>
 
-      {/* 企微群截图模拟自动建单弹窗 */}
-      <Modal
-        open={wecomOpen}
-        onClose={() => setWecomOpen(false)}
-        title="企业微信群截图自动识别建单"
-        subtitle="上传故障截图，自动匹配客户与问题分类"
-        maxWidthClass="max-w-xl"
-        footer={
-          <button type="button" onClick={handleCreateWecomTicket} className="oa-btn-brand text-xs">
-            <Sparkles className="h-3.5 w-3.5" />
-            一键解析并生成 400 工单
-          </button>
-        }
-      >
-        <div className="space-y-3 text-xs">
-          <div>
-            <div className="mb-1.5 font-medium text-slate-600">快速载入典型企微群截图场景：</div>
-            <div className="flex flex-wrap gap-1.5">
-              {WECOM_PRESETS.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  onClick={() => {
-                    setWecomCustomer(p.customerName);
-                    setWecomChannel(p.channelName);
-                    setWecomGroup(p.groupName);
-                    setWecomIssue(p.issuePoint);
-                    setWecomNote(p.note);
-                  }}
-                  className="rounded-full border border-[#C7D8FE] bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] hover:bg-[#2356D8] hover:text-white"
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block font-medium text-slate-700">自动识别客户</label>
-              <input
-                value={wecomCustomer}
-                onChange={(e) => setWecomCustomer(e.target.value)}
-                className="oa-input"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-medium text-slate-700">企微归属通道</label>
-              <input
-                value={wecomChannel}
-                onChange={(e) => setWecomChannel(e.target.value)}
-                className="oa-input"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block font-medium text-slate-700">来源企业微信群名</label>
-            <input
-              value={wecomGroup}
-              onChange={(e) => setWecomGroup(e.target.value)}
-              className="oa-input"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block font-medium text-slate-700">智能提取产品故障点</label>
-            <input
-              value={wecomIssue}
-              onChange={(e) => setWecomIssue(e.target.value)}
-              className="oa-input"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block font-medium text-slate-700">上传企业微信群故障截图（可选，支持真实预览）</label>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = () => {
-                  if (typeof reader.result === 'string') setWecomImgUrl(reader.result);
-                };
-                reader.readAsDataURL(file);
-              }}
-              className="oa-input py-1.5 text-[11px]"
-            />
-            {wecomImgUrl && (
-              <img src={wecomImgUrl} alt="预览" className="mt-2 max-h-32 rounded-lg border border-[#E2E8F0] object-contain" />
-            )}
-          </div>
-
-          <div>
-            <label className="mb-1 block font-medium text-slate-700">OCR 报错摘要</label>
-            <textarea
-              rows={2}
-              value={wecomNote}
-              onChange={(e) => setWecomNote(e.target.value)}
-              className="oa-input font-mono text-[11px]"
-            />
-          </div>
-        </div>
-      </Modal>
-
-      {/* SN 码回车精准反查客户资产与维保建单弹窗 */}
+      {/* ========================================================================
+       * SN 码反查建单弹窗（含过保琥珀色预警与一键推送续费线索，不阻断紧急售后）
+       * ====================================================================== */}
       <Modal
         open={snModalOpen}
         onClose={() => setSnModalOpen(false)}
-        title="设备 SN 码 / 网关 ID 精准反查建单"
-        subtitle="实时检索全量客户资产台账，自动带出客户、产品与维保状态"
-        maxWidthClass="max-w-lg"
+        title="SN 码反查建单"
+        icon={<Search className="h-4 w-4" />}
+        tone={matchedWarranty?.isExpired ? 'amber' : 'brand'}
+        maxWidthClass="max-w-xl"
+        footerLeft={
+          matchedAsset && matchedWarranty?.isExpired ? (
+            <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#B45309]">
+              <AlertTriangle className="h-3.5 w-3.5 text-[#D97706]" />
+              已过保设备仍支持紧急受理
+            </span>
+          ) : undefined
+        }
         footer={
           matchedAsset ? (
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
-                  const matchedCus = customers.find((c) => c.name === matchedAsset.customerName);
-                  create400Ticket({
-                    customer: matchedAsset.customerName,
-                    title: `[SN直建] ${matchedAsset.productName} 故障排障`,
-                    owner: matchedCus?.afterSalesOwner || '何志伟',
-                    snCode: matchedAsset.snCode,
-                    ticketSource: '400热线',
-                    extra: `型号：${matchedAsset.spec} · 维保截止 ${matchedAsset.serviceEnd}`,
-                  });
-                  setSnModalOpen(false);
-                  setViewTab('400');
-                }}
-                className="oa-btn-brand text-xs"
-              >
-                直接生成 400 工单
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_400') || WORKFLOW_TEMPLATES[0];
+                  const tpl =
+                    WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_400') || WORKFLOW_TEMPLATES[0];
                   openStartWorkflow(tpl, {
                     title: `${matchedAsset.customerName} ${matchedAsset.productName} 故障报修`,
                     customerName: matchedAsset.customerName,
-                    remark: `SN码：${matchedAsset.snCode} · 型号：${matchedAsset.spec} · 维保截止：${matchedAsset.serviceEnd}（${matchedAsset.status}）`,
+                    remark: `SN码：${matchedAsset.snCode} · 型号：${matchedAsset.spec} · 维保截止：${matchedAsset.serviceEnd}（${matchedWarranty?.status || matchedAsset.status}）`,
                   });
                   setSnModalOpen(false);
                 }}
                 className="oa-btn-ghost text-xs"
               >
-                走审批流建单
+                发起审批流程
+              </button>
+              <button
+                type="button"
+                disabled={submittingSnTicket}
+                onClick={() => void handleCreateTicketFromSn()}
+                className="oa-btn-brand text-xs disabled:opacity-60"
+              >
+                {matchedWarranty?.isExpired ? '紧急受理并建单' : '确认创建 400 工单'}
               </button>
             </div>
           ) : null
         }
       >
-        <div className="space-y-3 text-xs">
+        <div className="space-y-3.5 text-xs">
           <div>
-            <label className="mb-1 block font-medium text-slate-700">输入设备序列号（SN）或网关 ID</label>
-            <input
-              value={snQuery}
-              onChange={(e) => setSnQuery(e.target.value)}
-              placeholder="例如：210235A1H1X17B000167 或 102447062443"
-              className="oa-input font-mono"
-            />
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {customerAssets.slice(0, 4).map((a) => (
+            <label className="mb-1 block font-medium text-slate-700">设备 SN 码或网关 ID</label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                value={snQuery}
+                onChange={(e) => setSnQuery(e.target.value)}
+                placeholder="输入设备序列号（SN）或网关 ID..."
+                className="oa-input pl-8 font-mono"
+              />
+              {snQuery && (
                 <button
-                  key={a.id}
                   type="button"
-                  onClick={() => setSnQuery(a.snCode)}
-                  className="rounded bg-[#F1F5F9] px-2 py-0.5 font-mono text-[10.5px] text-slate-600 hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                  onClick={() => setSnQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  aria-label="清空"
                 >
-                  {a.snCode}
+                  <X className="h-3.5 w-3.5" />
                 </button>
-              ))}
+              )}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {quickPickAssets.map((a) => {
+                const w = evaluateAssetWarranty(a);
+                const selected = matchedAsset?.id === a.id;
+                const dotColor = w.isExpired
+                  ? 'bg-[#D97706]'
+                  : w.isExpiringSoon
+                  ? 'bg-amber-400'
+                  : 'bg-[#0F8A5F]';
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setSnQuery(a.snCode)}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-mono text-[10.5px] transition ${
+                      selected
+                        ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-[#93B4FD]'
+                        : 'bg-[#F1F5F9] text-slate-600 hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
+                    }`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
+                    <span>{a.snCode}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {matchedAsset ? (() => {
-            const matchedCus = customers.find((c) => c.name === matchedAsset.customerName);
-            return (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/45 p-3.5">
-                <div className="flex items-center justify-between border-b border-emerald-200/60 pb-2">
-                  <span className="font-bold text-slate-900">{matchedAsset.customerName}</span>
-                  <StatusBadge value={matchedAsset.status} />
+          {matchedAsset && matchedWarranty ? (
+            (() => {
+              const matchedCus = customers.find((c) => c.name === matchedAsset.customerName);
+              const snKey = matchedAsset.snCode.toUpperCase();
+              const alreadyPushed = pushedRenewalSns.has(snKey);
+
+              return (
+                <div className="space-y-3">
+                  {/* 过保琥珀色清晰提示 + 一键推送续费线索 */}
+                  {matchedWarranty.isExpired && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50/90 p-3.5 text-[#92400E]">
+                      <div className="flex flex-wrap items-start justify-between gap-2.5">
+                        <div className="flex items-start gap-2.5">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
+                          <div>
+                            <div className="font-semibold text-[#92400E]">
+                              该设备维保已到期（{matchedAsset.serviceEnd} · {matchedWarranty.label}）
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#B45309]">
+                              紧急故障可照常建单受理，建议同步向经营部推送续费线索。
+                            </div>
+                          </div>
+                        </div>
+
+                        {alreadyPushed ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            已推送续费线索
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={pushingRenewalSn === snKey}
+                            onClick={() => void handlePushRenewalLead(matchedAsset)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#D97706] px-3 py-1.5 text-[11.5px] font-semibold text-white shadow-sm transition hover:bg-[#B45309] disabled:opacity-60"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            {pushingRenewalSn === snKey ? '推送中...' : '一键推送续费线索'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 临期 90 天内柔和琥珀提醒 */}
+                  {matchedWarranty.isExpiringSoon && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-[11.5px] text-[#B45309]">
+                      <span>
+                        维保将于 <strong className="tabular-nums">{matchedAsset.serviceEnd}</strong>{' '}
+                        到期（{matchedWarranty.label}）
+                      </span>
+                      {alreadyPushed ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0F8A5F]">
+                          <CheckCircle2 className="h-3 w-3" />
+                          已推送续费提醒
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handlePushRenewalLead(matchedAsset)}
+                          className="font-semibold text-[#B45309] underline decoration-amber-400 underline-offset-2 hover:text-[#92400E]"
+                        >
+                          推送续费线索
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 资产与维保结构化信息卡 */}
+                  <div
+                    className={`rounded-xl border p-3.5 ${
+                      matchedWarranty.isExpired
+                        ? 'border-amber-200/80 bg-white'
+                        : 'border-emerald-200/80 bg-emerald-50/30'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-slate-900">{matchedAsset.customerName}</span>
+                        <VendorLogo brand={matchedAsset.brand} size="xs" variant="pill" />
+                      </div>
+                      <StatusBadge value={matchedWarranty.status} />
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 text-slate-700">
+                      <div>
+                        <span className="text-slate-400">产品设备：</span>
+                        <span className="font-medium text-slate-900">
+                          {matchedAsset.productName}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400">规格型号：</span>
+                        <span className="font-mono text-[11px]">{matchedAsset.spec}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-400">关联合同：</span>
+                        <CodeChip value={matchedAsset.contractCode} copyable={false} />
+                      </div>
+                      <div>
+                        <span className="text-slate-400">维保到期：</span>
+                        <strong
+                          className={`tabular-nums ${
+                            matchedWarranty.isExpired
+                              ? 'text-[#B45309]'
+                              : matchedWarranty.isExpiringSoon
+                              ? 'text-[#D97706]'
+                              : 'text-[#0F8A5F]'
+                          }`}
+                        >
+                          {matchedAsset.serviceEnd}
+                        </strong>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-400">售后负责：</span>
+                        <AvatarChip
+                          name={matchedCus?.afterSalesOwner || '何志伟'}
+                          showName
+                          size="sm"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-400">服务通道：</span>
+                        {mspEnabled && matchedCus?.isMspClient ? (
+                          <MspBadge tenantCode={matchedCus.mspTenantCode} compact />
+                        ) : (
+                          <span>400 标准维保</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 快捷补全故障标题与紧急度 */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block font-medium text-slate-700">工单标题</label>
+                      <input
+                        value={snTicketTitle}
+                        onChange={(e) => setSnTicketTitle(e.target.value)}
+                        className="oa-input"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-700">紧急度</label>
+                      <select
+                        value={snTicketPriority}
+                        onChange={(e) =>
+                          setSnTicketPriority(e.target.value as typeof snTicketPriority)
+                        }
+                        className="oa-input"
+                      >
+                        <option value="常规">常规</option>
+                        <option value="高优">高优</option>
+                        <option value="紧急">紧急</option>
+                      </select>
+                    </div>
+                  </div>
                 </div>
-                <div className="mt-2.5 grid grid-cols-2 gap-2 text-slate-700">
-                  <div>品牌产品：{matchedAsset.brand} · {matchedAsset.productName}</div>
-                  <div>规格型号：{matchedAsset.spec}</div>
-                  <div>关联合同：<span className="font-mono">{matchedAsset.contractCode}</span></div>
-                  <div>维保截止：<strong className="tabular-nums">{matchedAsset.serviceEnd}</strong></div>
-                  <div>原厂/服务经理：<strong>{matchedCus?.afterSalesOwner || '何志伟'}</strong></div>
-                  <div>服务通道：{matchedCus?.isMspClient ? `MSP 托管 (${matchedCus.mspTenantCode})` : '标准 400 维保'}</div>
-                </div>
-              </div>
-            );
-          })() : (
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-center text-slate-400">
-              未检索到匹配 SN 码，请尝试点击上方示例 SN 码。
+              );
+            })()
+          ) : (
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-5 text-center text-slate-400">
+              未匹配到对应设备 SN 码，请核对序列号或点击上方资产编号快速检索。
             </div>
           )}
         </div>
       </Modal>
 
-      {/* 双向派发 MSP 平台工单弹窗 */}
-      <Modal
-        open={mspModalOpen}
-        onClose={() => setMspModalOpen(false)}
-        title="双向派发至外部 MSP 安全托管平台"
-        subtitle="工单下发后同步回写至客户 360° 档案与 MSP 服务队列"
-        maxWidthClass="max-w-md"
-        footer={
-          <button type="button" onClick={handleDispatchMsp} className="oa-btn-brand text-xs">
-            <Send className="h-3.5 w-3.5" />
-            立即派发并同步 MSP
-          </button>
-        }
-      >
-        <div className="space-y-3 text-xs">
-          <div>
-            <label className="mb-1 block font-medium text-slate-700">选择 MSP 托管客户</label>
-            <select
-              value={mspCustomer}
-              onChange={(e) => setMspCustomer(e.target.value)}
-              className="oa-input"
+      {/* ========================================================================
+       * 企微群故障截图智能建单弹窗（integration.wecomTicket 开启时可用）
+       * ====================================================================== */}
+      {wecomEnabled && (
+        <Modal
+          open={wecomOpen}
+          onClose={() => setWecomOpen(false)}
+          title="企微群故障截图建单"
+          icon={<Camera className="h-4 w-4" />}
+          tone="emerald"
+          maxWidthClass="max-w-2xl"
+          footerLeft={
+            <span className="text-[11px] text-slate-400">
+              OCR 辅助识别结果支持提交前人工核对修改
+            </span>
+          }
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setWecomOpen(false)}
+                className="oa-btn-ghost text-xs"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={submittingWecom || wecomParsing}
+                onClick={() => void handleCreateWecomTicket()}
+                className="oa-btn-brand text-xs disabled:opacity-60"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {submittingWecom ? '建单中...' : '确认创建 400 工单'}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3.5 text-xs">
+            {/* 截图拖拽 / 上传 / Ctrl+V 粘贴区 */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setWecomDragOver(true);
+              }}
+              onDragLeave={() => setWecomDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setWecomDragOver(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file && file.type.startsWith('image/')) {
+                  void processWecomImageFile(file);
+                }
+              }}
+              className={`rounded-xl border border-dashed p-3.5 transition ${
+                wecomDragOver
+                  ? 'border-[#2356D8] bg-[#EEF3FF]/60'
+                  : 'border-[#CBD5E1] bg-[#F8FAFC]'
+              }`}
             >
-              {mspCustomers.map((c) => (
-                <option key={c.id} value={c.name}>
-                  {c.name} ({c.code || 'MSP'})
-                </option>
+              <input
+                ref={wecomFileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void processWecomImageFile(file);
+                }}
+              />
+
+              {wecomImgUrl ? (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                  <img
+                    src={wecomImgUrl}
+                    alt="故障截图预览"
+                    className="h-24 w-36 shrink-0 rounded-lg border border-[#E2E8F0] bg-white object-contain p-1"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate font-semibold text-slate-800">
+                        {wecomFileName || '故障截图.png'}
+                      </span>
+                      {wecomParsing ? (
+                        <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
+                          正在识别截图内容...
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
+                          辅助识别 · 置信度 {wecomConfidence}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => wecomFileInputRef.current?.click()}
+                        className="rounded-md bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 ring-1 ring-[#E2E8F0] hover:border-[#93B4FD] hover:text-[#1D46B8]"
+                      >
+                        更换图片
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWecomImgUrl(undefined);
+                          setWecomFile(undefined);
+                          setWecomFileName('');
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-rose-600"
+                      >
+                        移除
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-2 py-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => wecomFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] transition hover:bg-[#EEF3FF]"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    上传故障截图
+                  </button>
+                  <div className="text-[11px] text-slate-400">
+                    支持拖拽图片到此处，或直接按 Ctrl+V 粘贴企微截图
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 典型故障快捷填单 */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-400">常见场景：</span>
+              {WECOM_SCREENSHOT_SAMPLES.map((sample) => (
+                <button
+                  key={sample.id}
+                  type="button"
+                  onClick={() => applyWecomSample(sample)}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-[#93B4FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                >
+                  <VendorLogo brand={sample.brand} size="xs" />
+                  <span>{sample.label}</span>
+                </button>
               ))}
-            </select>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="mb-1 block font-medium text-slate-700">服务分类</label>
-              <select
-                value={mspCategory}
-                onChange={(e) => setMspCategory(e.target.value as MspSyncedTicket['category'])}
-                className="oa-input"
-              >
-                {(['威胁处置', '漏洞修复', '驻场/远程巡检', '安全策略变更', '重保值守'] as const).map((cat) => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
             </div>
+
+            {/* 结构化识别字段（可人工核对调整） */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block font-medium text-slate-700">来源企微群</label>
+                <select
+                  value={
+                    wecomBindings.some((b) => b.groupName === wecomGroup) ? wecomGroup : '__custom__'
+                  }
+                  onChange={(e) => {
+                    if (e.target.value !== '__custom__') {
+                      handleSelectWecomGroup(e.target.value);
+                    }
+                  }}
+                  className="oa-input"
+                >
+                  {wecomBindings.map((b) => (
+                    <option key={b.id} value={b.groupName}>
+                      {b.groupName}
+                    </option>
+                  ))}
+                  {!wecomBindings.some((b) => b.groupName === wecomGroup) && (
+                    <option value="__custom__">{wecomGroup}</option>
+                  )}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-slate-700">归属通道</label>
+                <input
+                  value={wecomChannel}
+                  onChange={(e) => setWecomChannel(e.target.value)}
+                  className="oa-input"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block font-medium text-slate-700">识别客户</label>
+                <input
+                  value={wecomCustomer}
+                  onChange={(e) => setWecomCustomer(e.target.value)}
+                  className="oa-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 flex items-center justify-between font-medium text-slate-700">
+                  <span>原厂品牌</span>
+                  <VendorLogo brand={wecomBrand} size="xs" />
+                </label>
+                <select
+                  value={wecomBrand}
+                  onChange={(e) => setWecomBrand(e.target.value)}
+                  className="oa-input"
+                >
+                  {BRAND_OPTIONS.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             <div>
-              <label className="mb-1 block font-medium text-slate-700">严重级别</label>
-              <select
-                value={mspSeverity}
-                onChange={(e) => setMspSeverity(e.target.value as MspSyncedTicket['severity'])}
+              <label className="mb-1 block font-medium text-slate-700">识别设备 SN 码</label>
+              <input
+                value={wecomSn}
+                onChange={(e) => setWecomSn(e.target.value)}
+                placeholder="选填，自动核验维保期限"
+                className="oa-input font-mono"
+              />
+              {wecomSnLookup?.asset && wecomSnLookup.warranty?.isExpired && (
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50/90 px-3 py-1.5 text-[11px] text-[#92400E]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 text-[#D97706]" />
+                    该设备维保已到期（{wecomSnLookup.asset.serviceEnd}），不阻断紧急售后
+                  </span>
+                  {pushedRenewalSns.has(wecomSnLookup.asset.snCode.toUpperCase()) ? (
+                    <span className="font-semibold text-[#0F8A5F]">已推送续费线索</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handlePushRenewalLead(wecomSnLookup.asset!)}
+                      className="font-semibold text-[#B45309] underline underline-offset-2 hover:text-[#92400E]"
+                    >
+                      推送续费线索
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">故障点摘要 *</label>
+              <input
+                value={wecomIssue}
+                onChange={(e) => setWecomIssue(e.target.value)}
                 className="oa-input"
-              >
-                {(['紧急', '高危', '中危', '常规'] as const).map((sv) => (
-                  <option key={sv} value={sv}>{sv}</option>
-                ))}
-              </select>
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">截图提取文本</label>
+              <textarea
+                rows={2}
+                value={wecomNote}
+                onChange={(e) => setWecomNote(e.target.value)}
+                className="oa-input font-mono text-[11px]"
+              />
             </div>
           </div>
-          <div>
-            <label className="mb-1 block font-medium text-slate-700">工单标题</label>
-            <input
-              value={mspTitle}
-              onChange={(e) => setMspTitle(e.target.value)}
-              placeholder="例如：春节重保前置安全基线加固与防火墙策略审计"
-              className="oa-input"
-            />
-          </div>
-        </div>
-      </Modal>
-      {/* MSP 技服工单处置详情抽屉 */}
-      <Drawer
-        open={Boolean(activeMspTicket)}
-        onClose={() => setActiveMspTicket(null)}
-        title={activeMspTicket?.title || ''}
-        subtitle={activeMspTicket ? `${activeMspTicket.mspTicketNo} · ${activeMspTicket.customerName}` : ''}
-        badge={activeMspTicket ? <StatusBadge value={activeMspTicket.status === '已闭环' ? '已完成' : '进行中'} /> : undefined}
-        tone="cyan"
-        widthClass="max-w-xl"
-        footer={
-          activeMspTicket ? (
-            <div className="flex w-full items-center justify-between gap-2">
+        </Modal>
+      )}
+
+      {/* ========================================================================
+       * 企微群绑定管理弹窗（列表 + 开关 + 编辑 + 新增）
+       * ====================================================================== */}
+      {wecomEnabled && (
+        <Modal
+          open={bindingModalOpen}
+          onClose={() => {
+            setBindingModalOpen(false);
+            resetBindingForm();
+          }}
+          title="企微客户群绑定管理"
+          icon={<Link2 className="h-4 w-4" />}
+          tone="emerald"
+          maxWidthClass="max-w-2xl"
+          footer={
+            <>
               <button
                 type="button"
                 onClick={() => {
-                  create400Ticket({
-                    customer: activeMspTicket.customerName,
-                    title: `[MSP转400] ${activeMspTicket.title}`,
-                    owner: activeMspTicket.engineer,
-                    ticketSource: 'MSP平台联动',
-                    extra: `源自 MSP 工单 ${activeMspTicket.mspTicketNo}，核定工时 ${activeMspTicket.workHours}h`,
-                  });
-                  setActiveMspTicket(null);
-                  setViewTab('400');
+                  setBindingModalOpen(false);
+                  resetBindingForm();
                 }}
-                className="oa-btn-brand text-xs"
+                className="oa-btn-ghost text-xs"
               >
-                转立 400 现场协同工单
-              </button>
-              <button type="button" onClick={() => setActiveMspTicket(null)} className="oa-btn-ghost text-xs">
                 关闭
               </button>
+              <button
+                type="button"
+                disabled={savingBinding || !bindGroupName.trim()}
+                onClick={() => void handleSaveWecomBinding()}
+                className="oa-btn-brand text-xs disabled:opacity-50"
+              >
+                {editingBindingId ? '更新绑定关系' : '保存新绑定'}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-4 text-xs">
+            {/* 现有群绑定清单 */}
+            <div className="overflow-hidden rounded-xl border border-[#E2E8F0]">
+              <table className="oa-table w-full text-xs">
+                <thead>
+                  <tr>
+                    <th className="pl-3.5 pr-2 py-2">企微客户群</th>
+                    <th className="px-2 py-2">归属客户</th>
+                    <th className="px-2 py-2">产品线</th>
+                    <th className="px-2 py-2 text-center">截图建单</th>
+                    <th className="pl-2 pr-3.5 py-2 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {wecomBindings.map((b) => {
+                    const inferred = inferVendorBrandFromText(b.productLine);
+                    return (
+                      <tr key={b.id} className="border-t border-[#EDF2F7]">
+                        <td className="pl-3.5 pr-2 py-2 font-medium text-slate-900">
+                          <div>{b.groupName}</div>
+                          <div className="text-[10.5px] text-slate-400">{b.channelName}</div>
+                        </td>
+                        <td className="px-2 py-2 text-slate-700">{b.customerName}</td>
+                        <td className="px-2 py-2">
+                          <div className="inline-flex items-center gap-1.5">
+                            <VendorLogo brand={inferred} size="xs" />
+                            <span className="text-slate-600">{b.productLine}</span>
+                          </div>
+                        </td>
+                        <td className="px-2 py-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleBindingAuto(b)}
+                            className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 transition ${
+                              b.autoCreate
+                                ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+                                : 'bg-slate-100 text-slate-500 ring-slate-200'
+                            }`}
+                          >
+                            {b.autoCreate ? '已开启' : '已停用'}
+                          </button>
+                        </td>
+                        <td className="pl-2 pr-3.5 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingBindingId(b.id);
+                              setBindGroupName(b.groupName);
+                              setBindCustomer(b.customerName);
+                              setBindProduct(b.productLine);
+                              setBindChannel(b.channelName);
+                              setBindAutoCreate(b.autoCreate);
+                            }}
+                            className="font-medium text-[#2356D8] hover:underline"
+                          >
+                            编辑
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          ) : null
-        }
-      >
-        {activeMspTicket && (
-          <DrawerSection title="MSP 托管平台同步工单档案" icon={<Wifi className="h-3.5 w-3.5" />} tone="cyan">
-            <DrawerKvGrid
-              cols={2}
-              items={[
-                { label: 'MSP 工单编号', value: <CodeChip value={activeMspTicket.mspTicketNo} /> },
-                { label: '客户租户码', value: <span className="font-mono">{activeMspTicket.customerCode}</span> },
-                { label: '技服分类', value: activeMspTicket.category },
-                { label: '严重等级', value: <StatusBadge value={activeMspTicket.severity} /> },
-                { label: '值守工程师', value: activeMspTicket.engineer },
-                { label: '核定服务工时', value: <strong className="tabular-nums text-[#2356D8]">{activeMspTicket.workHours.toFixed(1)} h</strong> },
-                { label: '受理时间', value: activeMspTicket.createdAt },
-                { label: '当前状态', value: activeMspTicket.status },
-              ]}
-            />
-          </DrawerSection>
-        )}
-      </Drawer>
 
-      {/* 新增企微群绑定配置弹窗 */}
+            {/* 新增 / 编辑绑定表单 */}
+            <div className="space-y-3 border-t border-[#EDF2F7] pt-3.5">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-800">
+                  {editingBindingId ? '编辑群绑定配置' : '新增企微群绑定'}
+                </span>
+                {editingBindingId && (
+                  <button
+                    type="button"
+                    onClick={resetBindingForm}
+                    className="text-[11px] text-slate-400 hover:text-slate-700"
+                  >
+                    切换为新增
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">企微客户群名称 *</label>
+                  <input
+                    value={bindGroupName}
+                    onChange={(e) => setBindGroupName(e.target.value)}
+                    placeholder="如：【华强智造】深信服防火墙 VIP 支持群"
+                    className="oa-input"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">归属客户</label>
+                  <select
+                    value={bindCustomer}
+                    onChange={(e) => setBindCustomer(e.target.value)}
+                    className="oa-input"
+                  >
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">绑定产品线</label>
+                  <input
+                    value={bindProduct}
+                    onChange={(e) => setBindProduct(e.target.value)}
+                    className="oa-input"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">服务通道名称</label>
+                  <input
+                    value={bindChannel}
+                    onChange={(e) => setBindChannel(e.target.value)}
+                    className="oa-input"
+                  />
+                </div>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={bindAutoCreate}
+                  onChange={(e) => setBindAutoCreate(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-[#2356D8]"
+                />
+                <span>群内收到故障截图时自动识别并生成 400 工单草稿</span>
+              </label>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* ========================================================================
+       * 手工新建 400 售后工单弹窗（始终可用，不依赖企微/MSP 开关）
+       * ====================================================================== */}
       <Modal
-        open={bindingModalOpen}
-        onClose={() => setBindingModalOpen(false)}
-        title="新增企业微信群自动建单绑定"
+        open={create400Open}
+        onClose={() => setCreate400Open(false)}
+        title="新建 400 售后工单"
+        icon={<Headphones className="h-4 w-4" />}
+        tone="brand"
+        maxWidthClass="max-w-lg"
         footer={
           <>
-            <button type="button" onClick={() => setBindingModalOpen(false)} className="oa-btn-ghost text-xs">
+            <button
+              type="button"
+              onClick={() => setCreate400Open(false)}
+              className="oa-btn-ghost text-xs"
+            >
               取消
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (!bindGroupName.trim()) return;
-                upsertWecomBinding({
-                  groupName: bindGroupName.trim(),
-                  channelName: `企微群-${bindProduct}`,
-                  customerName: bindCustomer,
-                  productLine: bindProduct,
-                  autoCreate: true,
-                });
-                setBindGroupName('');
-                setBindingModalOpen(false);
-              }}
-              className="oa-btn-brand text-xs"
+              disabled={submitting400}
+              onClick={() => void handleCreateManual400()}
+              className="oa-btn-brand text-xs disabled:opacity-60"
             >
-              保存绑定关系
+              {submitting400 ? '提交中...' : '创建工单'}
             </button>
           </>
         }
       >
         <div className="space-y-3 text-xs">
           <div>
-            <label className="mb-1 block font-medium text-slate-600">企微客户群名称 *</label>
-            <input
-              value={bindGroupName}
-              onChange={(e) => setBindGroupName(e.target.value)}
-              placeholder="如：【华强智造】深信服防火墙 VIP 支持群"
+            <label className="mb-1 block font-medium text-slate-700">报障客户 *</label>
+            <select
+              value={new400Customer}
+              onChange={(e) => {
+                setNew400Customer(e.target.value);
+                setNew400Sn('');
+              }}
               className="oa-input"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block font-medium text-slate-600">绑定归属客户</label>
-            <select value={bindCustomer} onChange={(e) => setBindCustomer(e.target.value)} className="oa-input">
+            >
               {customers.map((c) => (
-                <option key={c.id} value={c.name}>{c.name}</option>
+                <option key={c.id} value={c.name}>
+                  {c.name}
+                </option>
               ))}
             </select>
           </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 flex items-center justify-between font-medium text-slate-700">
+                <span>原厂品牌</span>
+                <VendorLogo brand={new400Brand} size="xs" />
+              </label>
+              <select
+                value={new400Brand}
+                onChange={(e) => setNew400Brand(e.target.value)}
+                className="oa-input"
+              >
+                {BRAND_OPTIONS.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">紧急程度</label>
+              <select
+                value={new400Priority}
+                onChange={(e) => setNew400Priority(e.target.value as typeof new400Priority)}
+                className="oa-input"
+              >
+                <option value="常规">常规</option>
+                <option value="高优">高优</option>
+                <option value="紧急">紧急</option>
+              </select>
+            </div>
+          </div>
+
           <div>
-            <label className="mb-1 block font-medium text-slate-600">绑定产品线 / 通道</label>
-            <input value={bindProduct} onChange={(e) => setBindProduct(e.target.value)} className="oa-input" />
+            <label className="mb-1 block font-medium text-slate-700">关联设备 SN 码（选填）</label>
+            <input
+              value={new400Sn}
+              onChange={(e) => setNew400Sn(e.target.value)}
+              placeholder="输入或点选该客户名下设备 SN"
+              className="oa-input font-mono"
+            />
+            {selectedNew400Assets.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {selectedNew400Assets.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => {
+                      setNew400Sn(a.snCode);
+                      setNew400Brand(a.brand);
+                    }}
+                    className="rounded bg-[#F1F5F9] px-2 py-0.5 font-mono text-[10.5px] text-slate-600 hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                  >
+                    {a.snCode} · {a.productName.slice(0, 8)}
+                  </button>
+                ))}
+              </div>
+            )}
+            {manual400SnLookup?.asset && manual400SnLookup.warranty?.isExpired && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50/90 px-3 py-1.5 text-[11px] text-[#92400E]">
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 text-[#D97706]" />
+                  维保已到期（{manual400SnLookup.asset.serviceEnd}），紧急售后仍可建单
+                </span>
+                {pushedRenewalSns.has(manual400SnLookup.asset.snCode.toUpperCase()) ? (
+                  <span className="font-semibold text-[#0F8A5F]">已推送续费线索</span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handlePushRenewalLead(manual400SnLookup.asset!)}
+                    className="font-semibold text-[#B45309] underline underline-offset-2"
+                  >
+                    推送续费线索
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block font-medium text-slate-700">故障标题 *</label>
+              <input
+                value={new400Title}
+                onChange={(e) => setNew400Title(e.target.value)}
+                placeholder="例如：核心交换机光模块告警丢包排查"
+                className="oa-input"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">处理工程师</label>
+              <input
+                value={new400Owner}
+                onChange={(e) => setNew400Owner(e.target.value)}
+                className="oa-input"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block font-medium text-slate-700">故障现象说明</label>
+            <textarea
+              rows={2}
+              value={new400Desc}
+              onChange={(e) => setNew400Desc(e.target.value)}
+              placeholder="补充报错现象、影响范围或客户联系人"
+              className="oa-input"
+            />
           </div>
         </div>
+      </Modal>
+
+      {/* ========================================================================
+       * 新建客户定期巡检弹窗
+       * ====================================================================== */}
+      <Modal
+        open={createInspOpen}
+        onClose={() => setCreateInspOpen(false)}
+        title="新建客户定期巡检"
+        icon={<ClipboardCheck className="h-4 w-4" />}
+        tone="amber"
+        maxWidthClass="max-w-lg"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setCreateInspOpen(false)}
+              className="oa-btn-ghost text-xs"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={submittingInsp}
+              onClick={() => void handleCreateInspection()}
+              className="oa-btn-brand text-xs disabled:opacity-60"
+            >
+              {submittingInsp ? '创建中...' : '创建巡检单'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <label className="mb-1 block font-medium text-slate-700">巡检客户 *</label>
+            <select
+              value={inspCustomer}
+              onChange={(e) => {
+                setInspCustomer(e.target.value);
+                setInspSn('');
+              }}
+              className="oa-input"
+            >
+              {customers.map((c) => (
+                <option key={c.id} value={c.name}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 flex items-center justify-between font-medium text-slate-700">
+                <span>巡检原厂</span>
+                <VendorLogo brand={inspBrand} size="xs" />
+              </label>
+              <select
+                value={inspBrand}
+                onChange={(e) => setInspBrand(e.target.value)}
+                className="oa-input"
+              >
+                {BRAND_OPTIONS.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">巡检方式</label>
+              <select
+                value={inspMode}
+                onChange={(e) => setInspMode(e.target.value as typeof inspMode)}
+                className="oa-input"
+              >
+                <option value="现场巡检">现场巡检</option>
+                <option value="远程巡检">远程巡检</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block font-medium text-slate-700">巡检主题 *</label>
+            <input
+              value={inspTitle}
+              onChange={(e) => setInspTitle(e.target.value)}
+              placeholder="例如：2026 Q4 核心边界与交换机健康巡检"
+              className="oa-input"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">巡检工程师</label>
+              <input
+                value={inspOwner}
+                onChange={(e) => setInspOwner(e.target.value)}
+                className="oa-input"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">计划巡检日期</label>
+              <input
+                type="date"
+                value={inspDate}
+                onChange={(e) => setInspDate(e.target.value)}
+                className="oa-input tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block font-medium text-slate-700">重点核查设备 SN（选填）</label>
+            <input
+              value={inspSn}
+              onChange={(e) => setInspSn(e.target.value)}
+              placeholder="选填关联核心设备 SN"
+              className="oa-input font-mono"
+            />
+            {selectedInspAssets.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {selectedInspAssets.slice(0, 3).map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => {
+                      setInspSn(a.snCode);
+                      setInspBrand(a.brand);
+                    }}
+                    className="rounded bg-[#F1F5F9] px-2 py-0.5 font-mono text-[10.5px] text-slate-600 hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                  >
+                    {a.snCode}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="mb-1 block font-medium text-slate-700">巡检关注点</label>
+            <textarea
+              rows={2}
+              value={inspSummary}
+              onChange={(e) => setInspSummary(e.target.value)}
+              placeholder="例如：核查 HA 主备状态、授权到期与病毒库版本"
+              className="oa-input"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* ========================================================================
+       * 派发外部 MSP 托管工单弹窗 & 详情抽屉（integration.msp 开启时可用）
+       * ====================================================================== */}
+      {mspEnabled && (
+        <>
+          <Modal
+            open={mspModalOpen}
+            onClose={() => setMspModalOpen(false)}
+            title="派发外部 MSP 托管工单"
+            icon={<Cloud className="h-4 w-4" />}
+            tone="cyan"
+            maxWidthClass="max-w-md"
+            footer={
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMspModalOpen(false)}
+                  className="oa-btn-ghost text-xs"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingMsp}
+                  onClick={() => void handleDispatchMsp()}
+                  className="oa-btn-brand text-xs disabled:opacity-60"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {submittingMsp ? '派发中...' : '确认派发'}
+                </button>
+              </>
+            }
+          >
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-medium text-slate-700">MSP 托管客户</label>
+                <select
+                  value={mspCustomer}
+                  onChange={(e) => setMspCustomer(e.target.value)}
+                  className="oa-input"
+                >
+                  {mspCustomers.map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {c.name} ({c.mspTenantCode || c.code || 'MSP'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block font-medium text-slate-700">服务分类</label>
+                  <select
+                    value={mspCategory}
+                    onChange={(e) => setMspCategory(e.target.value as MspSyncedTicket['category'])}
+                    className="oa-input"
+                  >
+                    {(
+                      ['威胁处置', '漏洞修复', '驻场/远程巡检', '安全策略变更', '重保值守'] as const
+                    ).map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-slate-700">严重级别</label>
+                  <select
+                    value={mspSeverity}
+                    onChange={(e) => setMspSeverity(e.target.value as MspSyncedTicket['severity'])}
+                    className="oa-input"
+                  >
+                    {(['紧急', '高危', '中危', '常规'] as const).map((sv) => (
+                      <option key={sv} value={sv}>
+                        {sv}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-slate-700">工单标题 *</label>
+                <input
+                  value={mspTitle}
+                  onChange={(e) => setMspTitle(e.target.value)}
+                  placeholder="例如：春节重保前置安全基线加固与策略审计"
+                  className="oa-input"
+                />
+              </div>
+            </div>
+          </Modal>
+
+          <Drawer
+            open={Boolean(activeMspTicket)}
+            onClose={() => setActiveMspTicket(null)}
+            title={activeMspTicket?.title || ''}
+            subtitle={
+              activeMspTicket
+                ? `${activeMspTicket.mspTicketNo} · ${activeMspTicket.customerName}`
+                : ''
+            }
+            badge={activeMspTicket ? <StatusBadge value={activeMspTicket.status} /> : undefined}
+            tone="cyan"
+            widthClass="max-w-xl"
+            footer={
+              activeMspTicket ? (
+                <div className="flex w-full items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const title = `[MSP转400] ${activeMspTicket.title}`;
+                      const extra = `源自 MSP 工单 ${activeMspTicket.mspTicketNo}，核定工时 ${activeMspTicket.workHours.toFixed(1)}h`;
+                      const res = await apiCreate400Ticket({
+                        customer: activeMspTicket.customerName,
+                        title,
+                        brand: '深信服',
+                        owner: activeMspTicket.engineer,
+                        ticketSource: 'MSP平台联动',
+                        extra,
+                      });
+                      if (res.source === 'remote') {
+                        setRemote400Rows((prev) => [res.data, ...(prev ?? tickets400)]);
+                        pushToast(`已转建 400 协同工单 ${res.data.code}`, 'success');
+                      } else {
+                        setRowEnrichmentMap((prev) => ({
+                          ...prev,
+                          [`${activeMspTicket.customerName}::${title}`]: { brand: '深信服' },
+                        }));
+                        sync400TicketToStore({
+                          customer: activeMspTicket.customerName,
+                          title,
+                          owner: activeMspTicket.engineer,
+                          ticketSource: 'MSP平台联动',
+                          extra,
+                        });
+                      }
+                      setActiveMspTicket(null);
+                      setViewTab('400');
+                    }}
+                    className="oa-btn-brand text-xs"
+                  >
+                    转立 400 协同工单
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveMspTicket(null)}
+                    className="oa-btn-ghost text-xs"
+                  >
+                    关闭
+                  </button>
+                </div>
+              ) : null
+            }
+          >
+            {activeMspTicket && (
+              <DrawerSection title="MSP 托管工单详情" icon={<Cloud className="h-3.5 w-3.5" />} tone="cyan">
+                <DrawerKvGrid
+                  cols={2}
+                  items={[
+                    {
+                      label: 'MSP 工单号',
+                      value: (
+                        <CodeChip
+                          value={activeMspTicket.mspTicketNo}
+                          onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                        />
+                      ),
+                    },
+                    {
+                      label: '托管租户码',
+                      value: <MspBadge tenantCode={activeMspTicket.customerCode} compact />,
+                    },
+                    { label: '服务分类', value: activeMspTicket.category },
+                    { label: '严重等级', value: <StatusBadge value={activeMspTicket.severity} /> },
+                    {
+                      label: '值守工程师',
+                      value: <AvatarChip name={activeMspTicket.engineer} showName size="sm" />,
+                    },
+                    {
+                      label: '核定工时',
+                      value: (
+                        <strong className="tabular-nums text-[#2356D8]">
+                          {activeMspTicket.workHours.toFixed(1)} h
+                        </strong>
+                      ),
+                    },
+                    { label: '创建时间', value: activeMspTicket.createdAt },
+                    { label: '闭环时间', value: activeMspTicket.resolvedAt || '处理中' },
+                  ]}
+                />
+              </DrawerSection>
+            )}
+          </Drawer>
+        </>
+      )}
+
+      {/* 故障截图原图放大预览 */}
+      <Modal
+        open={Boolean(previewImgSrc)}
+        onClose={() => setPreviewImgSrc(null)}
+        title="故障截图原图"
+        icon={<ImageIcon className="h-4 w-4" />}
+        maxWidthClass="max-w-3xl"
+      >
+        {previewImgSrc && (
+          <div className="flex justify-center rounded-xl bg-[#F8FAFC] p-3">
+            <img
+              src={previewImgSrc}
+              alt="故障截图原图"
+              className="max-h-[70vh] rounded-lg object-contain"
+            />
+          </div>
+        )}
       </Modal>
     </PageShell>
   );
