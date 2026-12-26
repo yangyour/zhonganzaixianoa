@@ -48,6 +48,14 @@ import {
   safePercent,
   type Customer360Payload,
 } from '@/services/api/customer.api';
+import { API_MODE } from '@/services/http';
+import {
+  create400Ticket as submit400Ticket,
+  dispatchMspTicket as submitMspTicket,
+  getCustomerServiceHistory,
+  makeIdempotencyKey,
+  type CustomerServiceHistory,
+} from '@/services/api/serviceTicket.api';
 import type { CustomerContactItem, CustomerRecord, MspSyncedTicket } from '@/types/oa';
 
 interface Customer360DrawerProps {
@@ -128,6 +136,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     updateCustomer,
     addCustomerContact,
     toggleCustomerFollow,
+    user,
     create400Ticket,
     promoteCustomersToIronTriangle,
     updateKaClientTarget,
@@ -211,7 +220,44 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   const contractsEnabled = isFeatureEnabled('commerce.salesContract');
   const deliveryEnabled = isFeatureEnabled('consign.pmpDelivery');
   const ticket400Enabled = isFeatureEnabled('consign.ticket400');
-  const mspEnabled = isFeatureEnabled('integration.msp');
+  const remoteService = API_MODE === 'remote';
+  const mspEnabled = isFeatureEnabled('integration.msp') && (!remoteService || ticket400Enabled);
+  const serviceCustomerId = ticket400Enabled && customerId && remote360?.customer?.id === customerId
+    ? customerId : null;
+  const [serviceHistory, setServiceHistory] = useState<CustomerServiceHistory | null>(null);
+  const [serviceError, setServiceError] = useState('');
+  const [serviceRefresh, setServiceRefresh] = useState(0);
+  const [dispatching, setDispatching] = useState(false);
+  const mspRequestKey = useMemo(() => makeIdempotencyKey('msp'), [customerId, mspTitle, mspCategory, mspSeverity]);
+  const service = serviceHistory?.customerId === serviceCustomerId ? serviceHistory : null;
+  const serviceReady = !remoteService || !!service;
+
+  useEffect(() => {
+    setTicket400Open(false);
+    setMspDispatchOpen(false);
+    setTicket400Title('');
+    setTicket400Note('');
+    setMspTitle('');
+    setMspCategory('威胁处置');
+    setMspSeverity('高危');
+  }, [customerId]);
+
+  useEffect(() => {
+    setServiceHistory(null);
+    setServiceError('');
+    if (!remoteService || !serviceCustomerId) return;
+    const controller = new AbortController();
+    getCustomerServiceHistory(serviceCustomerId, mspEnabled, controller.signal)
+      .then(result => {
+        if (!controller.signal.aborted) setServiceHistory(result);
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        setServiceError(error instanceof Error && error.message.includes('403')
+          ? '无权查看该客户的服务记录' : '服务记录加载失败');
+      });
+    return () => controller.abort();
+  }, [remoteService, serviceCustomerId, mspEnabled, serviceRefresh]);
   const assetsEnabled = isFeatureEnabled('basics.asset');
   const reportsEnabled = isFeatureEnabled('synergy.dailyReport');
   const targetEnabled = isFeatureEnabled('target.management');
@@ -291,16 +337,18 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   }, [customer, genericData.lx_expense_account]);
 
   const related400 = useMemo(() => {
+    if (remoteService) return service?.tickets ?? [];
     if (!customer) return [];
     return (hubData.serviceManage || []).filter((s) => s.customer === customer.name);
-  }, [hubData.serviceManage, customer]);
+  }, [hubData.serviceManage, customer, remoteService, service]);
 
   const relatedMsp = useMemo(() => {
+    if (remoteService) return service?.msp ?? [];
     if (!customer) return [];
     return mspTickets.filter(
       (t) => t.customerName === customer.name || (customer.code && t.customerCode === customer.code)
     );
-  }, [mspTickets, customer]);
+  }, [mspTickets, customer, remoteService, service]);
 
   const relatedAssets = useMemo(() => {
     if (!customer) return [];
@@ -335,7 +383,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     const serviceHours = Number(
       (
         (mspEnabled ? relatedMsp.reduce((s, t) => s + safeNumber(t.workHours, 0), 0) : 0) +
-        (ticket400Enabled ? related400.length * 4 : 0)
+        (remoteService ? service?.ticketHours ?? 0 : ticket400Enabled ? related400.length * 4 : 0)
       ).toFixed(1)
     );
     return {
@@ -351,6 +399,8 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     customer,
     periodFilter,
     related400,
+    remoteService,
+    service,
     relatedContracts,
     relatedMsp,
     relatedProjects,
@@ -395,7 +445,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
       {
         key: 'service',
         label: mspEnabled ? '服务/MSP' : '客户服务',
-        count: serviceTabCount,
+        count: serviceReady ? serviceTabCount : undefined,
         enabled: ticket400Enabled || mspEnabled,
       },
       {
@@ -426,6 +476,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
     relatedContracts.length,
     relatedTests.length,
     relatedDeliveries.length,
+    serviceReady,
     related400.length,
     relatedMsp.length,
     relatedAssets.length,
@@ -486,7 +537,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
           id: m.id,
           time: m.createdAt,
           tag: 'MSP工单',
-          text: `${m.mspTicketNo} · ${m.title}`,
+          text: `${m.mspTicketNo || m.status} · ${m.title}`,
           operator: m.engineer,
         })
       );
@@ -572,7 +623,62 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
 
   const creditCode = getCustomerCreditCode(customer);
   const tierLabel = methodologyConfig.tierLabels?.[customer.tier] || customer.tier;
-  const canDispatchService = ticket400Enabled || (Boolean(customer.isMspClient) && mspEnabled);
+  const closeTicket = () => {
+    if (dispatching) return;
+    setTicket400Open(false);
+    setTicket400Title('');
+    setTicket400Note('');
+  };
+  const closeMsp = () => {
+    if (dispatching) return;
+    setMspDispatchOpen(false);
+    setMspTitle('');
+    setMspCategory('威胁处置');
+    setMspSeverity('高危');
+  };
+  const canDispatchService = serviceReady && (ticket400Enabled || (Boolean(customer.isMspClient) && mspEnabled));
+
+  const submitService = async (kind: '400' | 'msp') => {
+    const title = (kind === '400' ? ticket400Title : mspTitle).trim();
+    if (!title || dispatching || !serviceReady || !customer) return;
+    setDispatching(true);
+    try {
+      if (kind === '400') {
+        const payload = {
+          customerId: customer.id, customer: customer.name, title,
+          owner: customer.afterSalesOwner || user?.name || '',
+          ticketSource: '400热线' as const, extra: ticket400Note.trim() || '由客户档案直接派发',
+        };
+        if (remoteService) {
+          const result = await submit400Ticket(payload);
+          pushToast(`已创建 400 工单 ${result.data.code}`, 'success');
+        } else {
+          create400Ticket(payload);
+        }
+        closeTicket();
+      } else {
+        const payload = {
+          customerId: customer.id, customerName: customer.name, customerCode: customer.code || customer.id,
+          title, category: mspCategory, severity: mspSeverity,
+        };
+        if (remoteService) {
+          const result = await submitMspTicket({ ...payload, engineer: user?.name, idempotencyKey: mspRequestKey });
+          if (result.data.status === '待派发') pushToast('已保存，等待 MSP 派发', 'info');
+          else pushToast(`已派发 MSP 工单 ${result.data.mspTicketNo}`, 'success');
+        } else {
+          dispatchMspTicket(payload);
+        }
+        closeMsp();
+      }
+      if (remoteService) setServiceRefresh(n => n + 1);
+      setMainTab('service');
+    } catch (error) {
+      pushToast(error instanceof Error && error.message.includes('403')
+        ? '无权为该客户派发工单' : '未确认派单结果，请刷新核对', 'error');
+    } finally {
+      setDispatching(false);
+    }
+  };
 
   const filteredSalesProjects = relatedProjects.filter((p) =>
     salesFilter === '全部' ? true : p.projectStatus === salesFilter
@@ -798,7 +904,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
   if (ticket400Enabled || mspEnabled) {
     metricItems.push({
       label: mspEnabled ? '服务次数 / 工时（含MSP）' : '服务次数 / 工时',
-      value: `${summary.serviceCount}次 · ${summary.serviceHours}h`,
+      value: serviceReady ? `${summary.serviceCount}次 · ${summary.serviceHours}h` : '—',
       valueCls: 'text-[#0E7490]',
     });
   }
@@ -1955,7 +2061,13 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
               )}
 
               {/* TAB 7: 客户服务 & MSP */}
-              {mainTab === 'service' && (ticket400Enabled || mspEnabled) && (
+              {mainTab === 'service' && !serviceReady && (
+                <div className="flex items-center gap-3 p-5 text-sm text-slate-600" role="status">
+                  {serviceError || '正在读取服务记录…'}
+                  {serviceError && <button className="oa-btn-ghost text-xs" onClick={() => setServiceRefresh(n => n + 1)}>重试</button>}
+                </div>
+              )}
+              {mainTab === 'service' && serviceReady && (ticket400Enabled || mspEnabled) && (
                 <div className="space-y-3">
                   {mspEnabled && (
                     <div className="rounded-xl border border-cyan-200/90 bg-cyan-50/40 p-3.5">
@@ -1998,7 +2110,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                               relatedMsp.map((t) => (
                                 <tr key={t.id} className="oa-row">
                                   <td className="whitespace-nowrap px-3 py-2.5">
-                                    <CodeChip value={t.mspTicketNo} copyable={false} />
+                                    <CodeChip value={t.mspTicketNo || '—'} copyable={false} />
                                   </td>
                                   <td className="px-3 py-2.5">
                                     <div className="font-semibold text-slate-900">{t.title}</div>
@@ -2031,6 +2143,10 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                     <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
                       <div className="border-b border-[#EDF2F7] px-4 py-2.5 font-semibold tabular-nums text-slate-800">
                         400 售后与巡检工单（{related400.length} 单）
+                        {remoteService && (
+                          <button type="button" onClick={() => { setTicket400Title(''); setTicket400Open(true); }}
+                            className="oa-btn-ghost ml-2 h-7 text-xs">新建 400 工单</button>
+                        )}
                       </div>
                       <table className="oa-table text-xs">
                         <thead>
@@ -2045,7 +2161,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                           {related400.length === 0 ? (
                             <tr>
                               <td colSpan={4} className="px-4 py-6 text-center text-slate-400">
-                                暂无 400 工单
+                                暂无 400 工单或巡检记录
                               </td>
                             </tr>
                           ) : (
@@ -2269,34 +2385,23 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
 
       {/* 400 售后工单派发弹窗 */}
       <Modal
-        open={ticket400Open}
-        onClose={() => setTicket400Open(false)}
+        open={ticket400Open && serviceReady && ticket400Enabled}
+        onClose={closeTicket}
         title={`派发 400 工单 · ${customer.shortName || customer.name}`}
         footer={
           <>
             <button
               type="button"
-              onClick={() => setTicket400Open(false)}
+              disabled={dispatching}
+              onClick={closeTicket}
               className="oa-btn-ghost text-xs"
             >
               取消
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (!ticket400Title.trim()) return;
-                create400Ticket({
-                  customer: customer.name,
-                  title: ticket400Title.trim(),
-                  owner: customer.afterSalesOwner || '何志伟',
-                  ticketSource: '400热线',
-                  extra: ticket400Note.trim() || '由客户档案直接派发',
-                });
-                setTicket400Title('');
-                setTicket400Note('');
-                setTicket400Open(false);
-                if (ticket400Enabled || mspEnabled) setMainTab('service');
-              }}
+              disabled={dispatching || !ticket400Title.trim() || !serviceReady}
+              onClick={() => void submitService('400')}
               className="oa-btn-brand text-xs"
             >
               确认派发
@@ -2327,33 +2432,23 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
 
       {/* MSP 技服工单派发弹窗 */}
       <Modal
-        open={mspDispatchOpen}
-        onClose={() => setMspDispatchOpen(false)}
+        open={mspDispatchOpen && serviceReady && mspEnabled}
+        onClose={closeMsp}
         title={`派发 MSP 工单 · ${customer.shortName || customer.name}`}
         footer={
           <>
             <button
               type="button"
-              onClick={() => setMspDispatchOpen(false)}
+              disabled={dispatching}
+              onClick={closeMsp}
               className="oa-btn-ghost text-xs"
             >
               取消
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (!mspTitle.trim()) return;
-                dispatchMspTicket({
-                  customerName: customer.name,
-                  customerCode: customer.code || customer.id,
-                  title: mspTitle.trim(),
-                  category: mspCategory,
-                  severity: mspSeverity,
-                });
-                setMspTitle('');
-                setMspDispatchOpen(false);
-                if (ticket400Enabled || mspEnabled) setMainTab('service');
-              }}
+              disabled={dispatching || !mspTitle.trim() || !serviceReady}
+              onClick={() => void submitService('msp')}
               className="oa-btn-brand text-xs"
             >
               提交工单

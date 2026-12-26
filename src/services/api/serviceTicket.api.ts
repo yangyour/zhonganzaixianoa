@@ -140,6 +140,8 @@ const DEFAULT_WECOM_BINDINGS: WecomGroupBinding[] = [
 
 /* ---------------- Go 后端 DTO 兼容类型 ---------------- */
 interface BackendTicketDto {
+  customerId?: string;
+  workHours?: number;
   id: string;
   ticketNo?: string;
   code?: string;
@@ -186,6 +188,7 @@ interface BackendBindingDto {
 }
 
 interface BackendInspectionDto {
+  customerId?: string;
   id: string;
   code?: string;
   customerName?: string;
@@ -1102,6 +1105,9 @@ export async function create400Ticket(
         assigneeName: localRow.owner,
       }),
     });
+    if (!res.data?.id || (payload.customerId && res.data.customerId !== payload.customerId)) {
+      throw new Error('未确认工单归属，请刷新核对');
+    }
     return { data: mapBackendTicketToHubRow(res.data), source: 'remote' };
   });
 }
@@ -1725,6 +1731,9 @@ export async function dispatchMspTicket(
         direction: 'outbound',
       }),
     });
+    if (!res.data?.id || (payload.customerId && res.data.customerId !== payload.customerId)) {
+      throw new Error('未确认 MSP 工单归属，请刷新核对');
+    }
     return { data: mapBackendMspTicket(res.data), source: 'remote' };
   });
 }
@@ -1855,4 +1864,37 @@ export async function pushWarrantyRenewalLead(
     if (!leadCode) throw new Error('未确认线索编号，请刷新核对');
     return { data: { ...localResult, leadCode }, source: 'remote' };
   });
+}
+
+export interface CustomerServiceHistory {
+  customerId: string;
+  tickets: HubRow[];
+  msp: MspSyncedTicket[];
+  ticketHours: number;
+}
+
+export async function getCustomerServiceHistory(
+  customerId: string, includeMsp: boolean, signal: AbortSignal
+): Promise<CustomerServiceHistory> {
+  if (!customerId.trim()) throw new Error('请选择客户');
+  const query = buildQuery({ customerId });
+  async function scopedRows<T extends { customerId?: string }>(path: string): Promise<T[]> {
+    const { data } = await request<T[]>(path + query, { signal });
+    if (!Array.isArray(data) || data.some(row => row.customerId !== customerId)) {
+      throw new Error('客户信息不一致');
+    }
+    return data;
+  }
+  const [tickets, inspections, msp] = await Promise.all([
+    scopedRows<BackendTicketDto>(SERVICE_TICKET_ENDPOINTS.tickets400),
+    scopedRows<BackendInspectionDto>(SERVICE_TICKET_ENDPOINTS.inspections),
+    includeMsp ? scopedRows<BackendMspTicketDto>(SERVICE_TICKET_ENDPOINTS.mspTickets) : [],
+  ]);
+  return {
+    customerId,
+    tickets: [...tickets.map(mapBackendTicketToHubRow), ...inspections.map(mapBackendInspectionToHubRow)]
+      .sort((left, right) => right.date.localeCompare(left.date)),
+    msp: msp.map(mapBackendMspTicket),
+    ticketHours: tickets.reduce((sum, ticket) => sum + Number(ticket.workHours ?? 0), 0),
+  };
 }
