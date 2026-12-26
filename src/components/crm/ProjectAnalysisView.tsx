@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Bot,
   CalendarCheck2,
+  Check,
+  CheckCircle2,
   FileText,
   Info,
   Paperclip,
@@ -11,10 +14,22 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Zap,
 } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { useOAStore } from '@/store/OAStoreContext';
-import type { CustomAnalysisItem } from '@/config/salesMethodology';
+import {
+  classifyProjectRisk,
+  computeAnalysisWinScore,
+  formatStageLabel,
+  type CustomAnalysisItem,
+} from '@/config/salesMethodology';
+import {
+  buildAnalysisAssistantSummary,
+  saveProjectAnalysis,
+  syncNextPlanToDailyReport,
+  uploadProjectAttachment,
+} from '@/services/api/methodology.api';
 import type { ProjectRecord } from '@/types/oa';
 
 interface ProjectAnalysisViewProps {
@@ -72,20 +87,28 @@ function splitRingLabel(label: string, segCount: number): string[] {
 }
 
 const SegmentedRingDiagram: React.FC<{
+  title: string;
+  doneCount: number;
+  totalCount: number;
   centerCode: string;
   centerLabel: string;
   centerAchieved: boolean;
   centerId?: string;
   segments: RingSegment[];
   activeColor: string;
+  focusedId: string | null;
   onSelectId: (id: string) => void;
 }> = ({
+  title,
+  doneCount,
+  totalCount,
   centerCode,
   centerLabel,
   centerAchieved,
   centerId,
   segments,
   activeColor,
+  focusedId,
   onSelectId,
 }) => {
   const size = 216;
@@ -96,95 +119,104 @@ const SegmentedRingDiagram: React.FC<{
   const labelR = 71;
   const gapDeg = segments.length > 1 ? 3.2 : 0;
   const sliceSpan = segments.length > 0 ? 360 / segments.length : 360;
-  // 3 扇区起始 0° 对应右上/正下/左上；6 扇区从 -30° 居中对齐正上起始
   const startOffset = segments.length >= 6 ? -30 : 0;
+  const centerFocused = Boolean(centerId && focusedId === centerId);
 
   return (
-    <svg viewBox={`0 0 ${size} ${size}`} className="h-[196px] w-[196px] shrink-0 select-none">
-      {segments.map((seg, idx) => {
-        const start = startOffset + idx * sliceSpan + gapDeg / 2;
-        const end = startOffset + (idx + 1) * sliceSpan - gapDeg / 2;
-        const mid = (start + end) / 2;
-        const pos = polarToCartesian(cx, cy, labelR, mid);
-        const path = describeArcSlice(cx, cy, innerR, outerR, start, end);
-        const lines = splitRingLabel(seg.label, segments.length);
-        return (
-          <g
-            key={seg.id}
-            onClick={() => onSelectId(seg.id)}
-            className="group cursor-pointer transition-opacity hover:opacity-85"
-          >
-            <title>{`${seg.label}（${seg.achieved ? '已达成' : '未达成'}）· 点击定位`}</title>
-            <path
-              d={path}
-              fill={seg.achieved ? activeColor : '#E8EEF5'}
-              stroke="#FFFFFF"
-              strokeWidth={1.6}
-              className="transition-colors duration-200"
-            />
-            <text
-              x={pos.x}
-              y={pos.y}
-              textAnchor="middle"
-              dominantBaseline="central"
-              fontSize={segments.length >= 6 ? 10.5 : 11.5}
-              fontWeight={600}
-              fill={seg.achieved ? '#FFFFFF' : '#475569'}
+    <div className="flex flex-col items-center gap-1.5">
+      <svg viewBox={`0 0 ${size} ${size}`} className="h-[192px] w-[192px] shrink-0 select-none">
+        {segments.map((seg, idx) => {
+          const start = startOffset + idx * sliceSpan + gapDeg / 2;
+          const end = startOffset + (idx + 1) * sliceSpan - gapDeg / 2;
+          const mid = (start + end) / 2;
+          const pos = polarToCartesian(cx, cy, labelR, mid);
+          const path = describeArcSlice(cx, cy, innerR, outerR, start, end);
+          const lines = splitRingLabel(seg.label, segments.length);
+          const isFocused = focusedId === seg.id;
+          return (
+            <g
+              key={seg.id}
+              onClick={() => onSelectId(seg.id)}
+              className="group cursor-pointer transition-opacity hover:opacity-90"
             >
-              {lines.length === 1 ? (
-                lines[0]
-              ) : (
-                <>
-                  <tspan x={pos.x} dy="-0.55em">
-                    {lines[0]}
-                  </tspan>
-                  <tspan x={pos.x} dy="1.15em">
-                    {lines[1]}
-                  </tspan>
-                </>
-              )}
-            </text>
-          </g>
-        );
-      })}
+              <title>{`${seg.label}（${seg.achieved ? '已达成' : '未达成'}）`}</title>
+              <path
+                d={path}
+                fill={seg.achieved ? activeColor : '#E8EEF5'}
+                stroke={isFocused ? '#0F172A' : '#FFFFFF'}
+                strokeWidth={isFocused ? 2.4 : 1.6}
+                className="transition-colors duration-200"
+              />
+              <text
+                x={pos.x}
+                y={pos.y}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={segments.length >= 6 ? 10.5 : 11.5}
+                fontWeight={600}
+                fill={seg.achieved ? '#FFFFFF' : '#475569'}
+              >
+                {lines.length === 1 ? (
+                  lines[0]
+                ) : (
+                  <>
+                    <tspan x={pos.x} dy="-0.55em">
+                      {lines[0]}
+                    </tspan>
+                    <tspan x={pos.x} dy="1.15em">
+                      {lines[1]}
+                    </tspan>
+                  </>
+                )}
+              </text>
+            </g>
+          );
+        })}
 
-      <g
-        onClick={() => centerId && onSelectId(centerId)}
-        className={centerId ? 'cursor-pointer' : ''}
-      >
-        <circle
-          cx={cx}
-          cy={cy}
-          r={38}
-          fill={centerAchieved ? activeColor : '#F1F5F9'}
-          stroke="#FFFFFF"
-          strokeWidth={2.8}
-          className="transition-colors duration-200"
-        />
-        <text
-          x={cx}
-          y={cy - 7}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fontSize={centerCode.length > 2 ? 12 : 14}
-          fontWeight={700}
-          fill={centerAchieved ? '#FFFFFF' : '#334155'}
+        <g
+          onClick={() => centerId && onSelectId(centerId)}
+          className={centerId ? 'cursor-pointer' : ''}
         >
-          {centerCode}
-        </text>
-        <text
-          x={cx}
-          y={cy + 11}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fontSize={10.5}
-          fontWeight={500}
-          fill={centerAchieved ? 'rgba(255,255,255,0.92)' : '#64748B'}
-        >
-          {centerLabel}
-        </text>
-      </g>
-    </svg>
+          <circle
+            cx={cx}
+            cy={cy}
+            r={38}
+            fill={centerAchieved ? activeColor : '#F1F5F9'}
+            stroke={centerFocused ? '#0F172A' : '#FFFFFF'}
+            strokeWidth={centerFocused ? 2.6 : 2.8}
+            className="transition-colors duration-200"
+          />
+          <text
+            x={cx}
+            y={cy - 7}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={centerCode.length > 2 ? 12 : 14}
+            fontWeight={700}
+            fill={centerAchieved ? '#FFFFFF' : '#334155'}
+          >
+            {centerCode}
+          </text>
+          <text
+            x={cx}
+            y={cy + 11}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={10.5}
+            fontWeight={500}
+            fill={centerAchieved ? 'rgba(255,255,255,0.92)' : '#64748B'}
+          >
+            {centerLabel}
+          </text>
+        </g>
+      </svg>
+      <div className="flex items-center gap-1.5 text-[11px] text-slate-600">
+        <span className="max-w-[156px] truncate font-medium">{title}</span>
+        <span className="font-mono font-semibold tabular-nums text-slate-800">
+          {doneCount}/{totalCount}
+        </span>
+      </div>
+    </div>
   );
 };
 
@@ -206,6 +238,8 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [scoreTipOpen, setScoreTipOpen] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [planSyncedFlash, setPlanSyncedFlash] = useState(false);
 
   const enabledItems = useMemo(
     () => methodologyConfig.analysisItems.filter((it) => it.enabled),
@@ -228,40 +262,20 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
   const entries = project.analysisEntries || {};
   const isAchieved = (id: string) => Boolean(entries[id]?.achieved);
 
-  // 动态计算 W / F 得分与赢率等级
+  // 动态计算 xWyF 量化得分、赢率等级与风险归类（资金/流程/技术=高风险，时间/竞争=冲刺）
   const scoreStats = useMemo(() => {
-    const wItems = winForceItems.filter((it) => it.isCenterCore);
-    const fItems = winForceItems.filter((it) => !it.isCenterCore);
-    const wScore = wItems.filter((it) => isAchieved(it.id)).length;
-    const fScore = fItems.filter((it) => isAchieved(it.id)).length;
-    const totalDone = enabledItems.filter((it) => isAchieved(it.id)).length;
-
-    let winLevel: { label: string; cls: string };
-    if (wScore >= 1 && fScore >= 2) {
-      winLevel = { label: '高赢率', cls: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200' };
-    } else if (wScore >= 1 || fScore >= 2) {
-      winLevel = { label: '中赢率', cls: 'bg-amber-50 text-[#B45309] ring-amber-200' };
-    } else {
-      winLevel = { label: '低赢率', cls: 'bg-rose-50 text-[#BE123C] ring-rose-200' };
-    }
-
-    const isHighRisk =
-      ['技术风险', '资金风险', '流程风险', '客情风险'].includes(project.riskType) ||
-      (wScore === 0 && fScore <= 1 && project.projectStatus === '跟单中');
-    const projectTag =
-      project.projectStatus === '签约'
-        ? { label: '已签约项目', cls: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200' }
-        : isHighRisk
-        ? { label: '高风险项目', cls: 'bg-amber-50 text-[#B45309] ring-amber-200' }
-        : { label: '冲刺项目', cls: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]' };
-
-    return { wScore, fScore, totalDone, totalCount: enabledItems.length, winLevel, projectTag };
-  }, [winForceItems, enabledItems, entries, project.riskType, project.projectStatus]);
+    const score = computeAnalysisWinScore(methodologyConfig, entries);
+    const riskClass = classifyProjectRisk(project.riskType, project.projectStatus, {
+      winStatus: project.winStatus,
+      wScore: score.wScore,
+      fScore: score.fScore,
+    });
+    return { ...score, riskClass };
+  }, [methodologyConfig, entries, project.riskType, project.projectStatus, project.winStatus]);
 
   const leftCore = elementsItems.find((it) => it.isCenterCore);
   const leftOuter = useMemo(() => {
     const raw = elementsItems.filter((it) => !it.isCenterCore);
-    // 默认按图 7 顺时针顺序（合作伙伴→流程→需求→决策链→技术认可→竞争对手）排布，自定义新增项顺延
     const order = ['an-partner', 'an-process', 'an-need', 'an-decision', 'an-tech', 'an-competitor'];
     return [...raw].sort((a, b) => {
       const ia = order.indexOf(a.id);
@@ -275,7 +289,6 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
   const midCore = winForceItems.find((it) => it.isCenterCore);
   const midOuter = useMemo(() => {
     const raw = winForceItems.filter((it) => !it.isCenterCore);
-    // 默认按图 7 顺时针：技术(右上) → 商务(正下) → 关系(左上)
     const order = ['an-f-tech', 'an-f-business', 'an-f-relation'];
     return [...raw].sort((a, b) => {
       const ia = order.indexOf(a.id);
@@ -288,7 +301,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
   }, [winForceItems]);
   const rightAllDone = strategyItems.length > 0 && strategyItems.every((it) => isAchieved(it.id));
 
-  const stageMeta = methodologyConfig.stages.find((s) => s.stageKey === project.stage);
+  const stageDisplayLabel = formatStageLabel(methodologyConfig, project.stage);
   const productBadges = useMemo(() => {
     const names = (project.productLines || []).map((l) => l.productLine).filter(Boolean);
     if (names.length > 0) return names;
@@ -301,64 +314,80 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-    window.setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 1800);
+    window.setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 2000);
   };
 
-  // 智能诊断缺口汇总（项目分析助手）
-  const assistantSummary = useMemo(() => {
-    const missingElements = elementsItems.filter((it) => !isAchieved(it.id));
-    const missingForce = winForceItems.filter((it) => !isAchieved(it.id));
-    const missingStrategy = strategyItems.filter((it) => !isAchieved(it.id));
-    const suggestedRisk = missingElements.length
-      ? `当前尚未达成：${missingElements.map((i) => i.factorName).join('、')}；重点排查${
-          missingForce.length ? missingForce.map((i) => i.factorName).join('/') : '商务条款'
-        }短板。`
-      : '基础要素已全面清晰，重点盯紧招采节奏与交付边界。';
-    const suggestedStrategy =
-      scoreStats.wScore === 0
-        ? '优先通过内部教练引荐高层决策人，强化差异化价值汇报，避免陷入纯低价竞争。'
-        : '最高决策人已认可，聚焦锁定评标加分项与合理毛利条款，加快商务落章。';
-    const suggestedPlan = `1）本周内补齐「${
-      missingElements[0]?.factorName || missingForce[0]?.factorName || '签约商务确认'
-    }」佐证材料；2）协同售前 ${project.preSalesOwner} 完成关键人汇报并输出确认纪要。`;
+  const assistantSummary = useMemo(
+    () => buildAnalysisAssistantSummary(project, methodologyConfig),
+    [project, methodologyConfig]
+  );
 
-    return { missingElements, missingForce, missingStrategy, suggestedRisk, suggestedStrategy, suggestedPlan };
-  }, [elementsItems, winForceItems, strategyItems, entries, scoreStats.wScore, project.preSalesOwner]);
+  const persistAnalysis = (nextEntries: typeof entries) => {
+    void saveProjectAnalysis(project.id, {
+      entries: nextEntries,
+      methodologyConfig,
+      riskType: project.riskType,
+      projectStatus: project.projectStatus,
+    });
+  };
 
   const applyAssistantSuggestion = () => {
     const riskItem = strategyItems.find((i) => i.id === 'an-s-risk') || strategyItems[0];
     const stratItem = strategyItems.find((i) => i.id === 'an-s-strategy') || strategyItems[1];
     const planItem = strategyItems.find((i) => i.id === 'an-s-plan') || strategyItems[2];
+    const nextEntries = { ...entries };
     if (riskItem) {
       updateProjectAnalysisEntry(project.id, riskItem.id, { content: assistantSummary.suggestedRisk });
+      nextEntries[riskItem.id] = { ...(nextEntries[riskItem.id] || { achieved: false }), content: assistantSummary.suggestedRisk };
     }
     if (stratItem) {
       updateProjectAnalysisEntry(project.id, stratItem.id, { content: assistantSummary.suggestedStrategy });
+      nextEntries[stratItem.id] = { ...(nextEntries[stratItem.id] || { achieved: false }), content: assistantSummary.suggestedStrategy };
     }
     if (planItem) {
       updateProjectAnalysisEntry(project.id, planItem.id, { content: assistantSummary.suggestedPlan });
+      nextEntries[planItem.id] = { ...(nextEntries[planItem.id] || { achieved: false }), content: assistantSummary.suggestedPlan };
     }
     updateProject(project.id, {
       riskDetail: assistantSummary.suggestedRisk,
       strategyPlan: assistantSummary.suggestedStrategy,
       nextPlan: assistantSummary.suggestedPlan,
     });
-    pushToast('已将分析建议同步写入风险、赢单策略与下一步计划', 'success');
+    persistAnalysis(nextEntries);
+    pushToast('已填入风险、赢单策略与下一步计划', 'success');
     setAssistantOpen(false);
   };
 
-  const handleUploadAttachment = (file: File) => {
-    const nextAtt = {
-      id: `att-${Date.now()}`,
-      name: file.name,
-      size: file.size > 1024 * 1024 ? `${(file.size / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`,
-      uploadedAt: new Date().toISOString().slice(0, 10),
-      uploader: user?.name || '向望俊',
-    };
-    updateProject(project.id, {
-      analysisAttachments: [nextAtt, ...(project.analysisAttachments || [])],
+  const handleSyncNextPlan = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      pushToast('请先填写下一步计划', 'warning');
+      return;
+    }
+    syncProjectNextPlanToDailyReport(project.id, trimmed);
+    await syncNextPlanToDailyReport(project.id, {
+      planText: trimmed,
+      projectName: project.name,
+      customerShort: project.customerShortName || project.customerName.slice(0, 6),
+      stage: project.stage,
+      owner: user?.name,
+      dept: user?.department,
     });
-    pushToast(`已上传分析附件：${file.name}`, 'success');
+    setPlanSyncedFlash(true);
+    window.setTimeout(() => setPlanSyncedFlash(false), 1800);
+  };
+
+  const handleUploadAttachment = async (file: File) => {
+    setUploadingFile(true);
+    try {
+      const res = await uploadProjectAttachment(project.id, file, user?.name || '向望俊');
+      updateProject(project.id, {
+        analysisAttachments: [res.data, ...(project.analysisAttachments || [])],
+      });
+      pushToast(`已上传：${res.data.name}`, 'success');
+    } finally {
+      setUploadingFile(false);
+    }
   };
 
   const renderSectionTable = (
@@ -399,7 +428,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
             className="inline-flex items-center gap-1 rounded-md bg-white/85 px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-[#DCE3EE] transition hover:border-[#2356D8] hover:text-[#1D46B8]"
           >
             <Settings2 className="h-3 w-3" />
-            自定义此板块话术
+            编辑话术
           </button>
         </div>
 
@@ -474,14 +503,15 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
                             <button
                               type="button"
                               disabled={isClosed}
-                              onClick={() => {
-                                const text = rec.content || project.nextPlan || '';
-                                syncProjectNextPlanToDailyReport(project.id, text);
-                              }}
+                              onClick={() => void handleSyncNextPlan(rec.content || project.nextPlan || '')}
                               className="inline-flex items-center gap-1 rounded-md bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white disabled:opacity-40"
                             >
-                              <CalendarCheck2 className="h-3 w-3" />
-                              同步至日报
+                              {planSyncedFlash ? (
+                                <Check className="h-3 w-3" />
+                              ) : (
+                                <CalendarCheck2 className="h-3 w-3" />
+                              )}
+                              {planSyncedFlash ? '已同步日报' : '同步至日报'}
                             </button>
                           </div>
                         )}
@@ -500,6 +530,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
                               updateProject(project.id, { riskDetail: val });
                             }
                           }}
+                          onBlur={() => persistAnalysis(entries)}
                           placeholder={item.placeholder || '请录入'}
                           className="oa-input min-h-[88px] resize-y bg-[#FAFBFD] py-2 text-xs leading-relaxed focus:bg-white"
                         />
@@ -510,11 +541,16 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
                           <button
                             type="button"
                             disabled={isClosed}
-                            onClick={() =>
+                            onClick={() => {
+                              const nextAchieved = !rec.achieved;
                               updateProjectAnalysisEntry(project.id, item.id, {
-                                achieved: !rec.achieved,
-                              })
-                            }
+                                achieved: nextAchieved,
+                              });
+                              persistAnalysis({
+                                ...entries,
+                                [item.id]: { ...rec, achieved: nextAchieved },
+                              });
+                            }}
                             aria-label={`${item.factorName}目标是否达成`}
                             className={`relative h-5 w-9 rounded-full transition-colors duration-200 disabled:opacity-40 ${
                               rec.achieved ? 'bg-[#2356D8]' : 'bg-slate-300'
@@ -526,12 +562,6 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
                               }`}
                             />
                           </button>
-                          <span
-                            title={rec.achieved ? '已达成，顶部环形图已点亮' : '未达成，点亮后将自动计入赢率得分'}
-                            className="text-slate-400"
-                          >
-                            <Info className="h-3.5 w-3.5" />
-                          </span>
                         </div>
                         <div
                           className={`mt-1 text-[10.5px] font-semibold ${
@@ -581,13 +611,14 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
             </span>
             {scoreTipOpen && (
               <div className="absolute left-0 top-full z-20 mt-2 w-80 rounded-xl border border-[#DCE3EE] bg-white p-3 text-[11px] leading-relaxed text-slate-600 shadow-lg">
-                <div className="font-semibold text-slate-900">赢率得分规则</div>
-                <div className="mt-1">
-                  • <strong>W</strong> = 决定力（最高决策人）达成数；<strong>F</strong> = 趋赢力（关系/技术/商务）达成数。
-                </div>
-                <div className="mt-0.5">
-                  • 高赢率：≥1W2F；中赢率：≥1W 或 ≥2F；其余为低赢率。
-                </div>
+                <div className="font-semibold text-slate-900">赢率得分与风险规则</div>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                  <li>
+                    <strong>W</strong> = 决定力达成数；<strong>F</strong> = 趋赢力达成数
+                  </li>
+                  <li>高赢率：≥1W2F；中赢率：≥1W 或 ≥2F；其余低赢率</li>
+                  <li>资金 / 流程 / 技术 = 高风险；时间 / 竞争 = 冲刺</li>
+                </ul>
               </div>
             )}
           </div>
@@ -615,6 +646,9 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
         {/* 三组串联环形图（C+6要素 → 最高决策人+3F → S策略） */}
         <div className="flex flex-col items-center justify-around gap-3 py-4 lg:flex-row">
           <SegmentedRingDiagram
+            title={methodologyConfig.elementsSectionTitle}
+            doneCount={scoreStats.sectionProgress.elements.done}
+            totalCount={scoreStats.sectionProgress.elements.total}
             centerCode={methodologyConfig.leftRingCenter.code}
             centerLabel={methodologyConfig.leftRingCenter.label}
             centerAchieved={leftCore ? isAchieved(leftCore.id) : false}
@@ -625,12 +659,16 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
               achieved: isAchieved(it.id),
             }))}
             activeColor="#2356D8"
+            focusedId={highlightId}
             onSelectId={scrollToFactor}
           />
 
           <ArrowRight className="h-6 w-6 shrink-0 rotate-90 text-[#93B4FD] lg:rotate-0" />
 
           <SegmentedRingDiagram
+            title={methodologyConfig.winForceSectionTitle}
+            doneCount={scoreStats.sectionProgress.winForce.done}
+            totalCount={scoreStats.sectionProgress.winForce.total}
             centerCode={methodologyConfig.midRingCenter.code}
             centerLabel={methodologyConfig.midRingCenter.label}
             centerAchieved={midCore ? isAchieved(midCore.id) : false}
@@ -641,12 +679,16 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
               achieved: isAchieved(it.id),
             }))}
             activeColor="#D97706"
+            focusedId={highlightId}
             onSelectId={scrollToFactor}
           />
 
           <ArrowRight className="h-6 w-6 shrink-0 rotate-90 text-[#93B4FD] lg:rotate-0" />
 
           <SegmentedRingDiagram
+            title={methodologyConfig.strategySectionTitle}
+            doneCount={scoreStats.sectionProgress.strategy.done}
+            totalCount={scoreStats.sectionProgress.strategy.total}
             centerCode={methodologyConfig.rightRingCenter.code}
             centerLabel={methodologyConfig.rightRingCenter.label}
             centerAchieved={rightAllDone}
@@ -657,12 +699,13 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
               achieved: isAchieved(it.id),
             }))}
             activeColor="#0F8A5F"
+            focusedId={highlightId}
             onSelectId={scrollToFactor}
           />
         </div>
 
-        {/* 底部项目摘要条（对齐图 7 下部浅灰条） */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#F8FAFC] px-4 py-3 ring-1 ring-inset ring-[#EDF2F7]">
+        {/* 底部项目摘要条 */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EDF2F7] pt-3">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
             <div>
               <span className="text-slate-400">客户：</span>
@@ -671,7 +714,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
             <div>
               <span className="text-slate-400">项目总预算：</span>
               <span className="font-bold tabular-nums text-slate-900">
-                {(project.expectedAmount / 10000).toFixed(2)}w
+                ¥{(project.expectedAmount / 10000).toFixed(2)}万
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -687,14 +730,20 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`rounded-md px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${scoreStats.projectTag.cls}`}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${scoreStats.riskClass.badgeClass}`}
             >
-              {scoreStats.projectTag.label}
+              {scoreStats.riskClass.category === 'high_risk' && <AlertTriangle className="h-3 w-3" />}
+              {scoreStats.riskClass.category === 'sprint' && <Zap className="h-3 w-3" />}
+              {scoreStats.riskClass.category === 'signed' && <CheckCircle2 className="h-3 w-3" />}
+              <span>
+                {scoreStats.riskClass.tagLabel}
+                {project.riskType !== '无风险' ? ` · ${project.riskType}` : ''}
+              </span>
             </span>
             <span className="rounded-md bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
-              {stageMeta ? `${stageMeta.code} ${stageMeta.title}` : project.stage}
+              {stageDisplayLabel}
             </span>
           </div>
         </div>
@@ -721,18 +770,18 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
           </div>
           <label
             className={`oa-btn-brand h-8 cursor-pointer px-3 text-xs ${
-              isClosed ? 'pointer-events-none opacity-40' : ''
+              isClosed || uploadingFile ? 'pointer-events-none opacity-40' : ''
             }`}
           >
             <Upload className="h-3.5 w-3.5" />
-            <span>上传附件</span>
+            <span>{uploadingFile ? '上传中...' : '上传附件'}</span>
             <input
               type="file"
               className="hidden"
-              disabled={isClosed}
+              disabled={isClosed || uploadingFile}
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) handleUploadAttachment(f);
+                if (f) void handleUploadAttachment(f);
                 e.target.value = '';
               }}
             />
@@ -740,9 +789,9 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
         </div>
 
         {(project.analysisAttachments || []).length > 0 ? (
-          <div className="mt-3 divide-y divide-[#EDF2F7] rounded-lg border border-[#EDF2F7]">
+          <div className="mt-3 divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
             {(project.analysisAttachments || []).map((att) => (
-              <div key={att.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+              <div key={att.id} className="flex items-center justify-between gap-3 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
                   <Paperclip className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
                   <span className="truncate font-medium text-slate-800">{att.name}</span>
@@ -769,9 +818,9 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
             ))}
           </div>
         ) : (
-          <div className="mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#DCE3EE] bg-[#FAFBFD] py-5 text-slate-400">
+          <div className="mt-3 flex items-center justify-center gap-1.5 border-t border-dashed border-[#E2E8F0] py-4 text-slate-400">
             <FileText className="h-4 w-4" />
-            <span>暂无分析附件，可上传竞争分析表、POC 报告或高层拜访纪要</span>
+            <span>暂无附件</span>
           </div>
         )}
       </div>

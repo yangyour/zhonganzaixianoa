@@ -9,9 +9,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Circle,
-  Edit3,
   FileCheck2,
-  FileText,
   History,
   Lock,
   Plus,
@@ -19,10 +17,11 @@ import {
   RefreshCw,
   Send,
   Settings2,
+  ShieldCheck,
   Sparkles,
-  Trash2,
   TrendingUp,
   Users,
+  Zap,
 } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
@@ -38,6 +37,13 @@ import {
   type MethodologyTabKey,
 } from '@/components/crm/MethodologyConfigPanel';
 import {
+  HIGH_RISK_TYPES,
+  SPRINT_RISK_TYPES,
+  classifyProjectRisk,
+  computeAnalysisWinScore,
+  formatStageLabel,
+} from '@/config/salesMethodology';
+import {
   ACTIVE_PROJECT_STAGES,
   COACH_CRITERIA_ITEMS,
   DECISION_CHAIN_ROLES,
@@ -45,6 +51,15 @@ import {
   SALES_SEVEN_STEPS,
   type ProjectStageName,
 } from '@/config/salesSevenSteps';
+import {
+  advanceProjectStage as advanceProjectStageApi,
+  buildProjectDiagnosisSuggestions,
+  submitClosingSummary,
+  syncNextPlanToDailyReport,
+  syncPriceFromQuotation,
+  toggleCheckpoint,
+  toggleStageSwitch,
+} from '@/services/api/methodology.api';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
 import type { ProjectClosingSummary, ProjectProductLine, ProjectRecord } from '@/types/oa';
 
@@ -56,13 +71,6 @@ interface ProjectLifecycleDrawerProps {
 
 type TopDetailTab = 'info' | 'analysis' | 'reports' | 'history' | 'linkage';
 type LinkageSubTab = 'contract' | 'test' | 'delivery' | 'expense' | 'service';
-
-const GROUP_BADGE_STYLE: Record<string, string> = {
-  线索: 'bg-sky-50 text-[#0369A1] ring-sky-200',
-  商机: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
-  项目: 'bg-indigo-50 text-[#3730A3] ring-indigo-200',
-  签约: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200',
-};
 
 export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   projectId,
@@ -94,6 +102,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     syncDecisionChainToCustomer,
     openStartWorkflow,
     pushToast,
+    user,
   } = useOAStore();
 
   const [viewingId, setViewingId] = useState<string | null>(projectId);
@@ -126,6 +135,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   const [methodStageKey, setMethodStageKey] = useState<Exclude<ProjectStageName, '丢单/取消'> | undefined>(undefined);
   const [methodAnalysisSection, setMethodAnalysisSection] = useState<'elements' | 'winForce' | 'strategy' | undefined>(undefined);
   const [showQuoteItems, setShowQuoteItems] = useState(false);
+  const [syncingQuote, setSyncingQuote] = useState(false);
+  const [planSyncedFlash, setPlanSyncedFlash] = useState(false);
 
   // 项目诊断助手弹窗
   const [diagAssistantOpen, setDiagAssistantOpen] = useState(false);
@@ -320,17 +331,21 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     trackerFilter === '全部跟踪人' ? true : l.operator === trackerFilter
   );
 
-  // 分析达成进度角标
-  const analysisScoreBadge = (() => {
-    const enabled = methodologyConfig.analysisItems.filter((it) => it.enabled);
-    const wCount = enabled.filter(
-      (it) => it.section === 'winForce' && it.isCenterCore && project.analysisEntries?.[it.id]?.achieved
-    ).length;
-    const fCount = enabled.filter(
-      (it) => it.section === 'winForce' && !it.isCenterCore && project.analysisEntries?.[it.id]?.achieved
-    ).length;
-    return `${wCount}W${fCount}F`;
-  })();
+  // 分析达成进度角标与统一风险归类（资金/流程/技术=高风险，时间/竞争=冲刺）
+  const analysisScore = computeAnalysisWinScore(methodologyConfig, project.analysisEntries || {});
+  const analysisScoreBadge = analysisScore.scoreLabel;
+  const riskClass = classifyProjectRisk(project.riskType, project.projectStatus, {
+    winStatus: project.winStatus,
+    wScore: analysisScore.wScore,
+    fScore: analysisScore.fScore,
+  });
+
+  const configuredRisks = methodologyConfig.options.riskTypes;
+  const highRiskOpts = configuredRisks.filter((r) => (HIGH_RISK_TYPES as readonly string[]).includes(r));
+  const sprintRiskOpts = configuredRisks.filter((r) => (SPRINT_RISK_TYPES as readonly string[]).includes(r));
+  const otherRiskOpts = configuredRisks.filter(
+    (r) => !highRiskOpts.includes(r) && !sprintRiskOpts.includes(r)
+  );
 
   const openMethodConfig = (
     tab: MethodologyTabKey,
@@ -345,11 +360,30 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     setMethodConfigOpen(true);
   };
 
+  const handleToggleCheckpoint = (
+    checkpointId: string,
+    passed: boolean,
+    note?: string,
+    selectedTags?: string[]
+  ) => {
+    updateProjectCheckpoint(project.id, checkpointId, passed, note, selectedTags);
+    void toggleCheckpoint(project.id, { checkpointId, passed, note, selectedTags });
+  };
+
   const handleAdvance = () => {
     if (!nextStage) return;
     const res = advanceProjectStage(project.id, nextStage);
+    void advanceProjectStageApi(project.id, {
+      targetStage: nextStage,
+      currentStage: project.stage,
+      project,
+      methodologyConfig,
+      ironTriangleEnabled: isFeatureEnabled('sales.ironTriangle'),
+      priceApprovalEnabled: priceGateEnabled,
+      priceApproved,
+    });
     if (!res.ok) {
-      setGateAlert(res.message || '请先完成当前阶段必要检查点与门禁要求');
+      setGateAlert(res.message || '请先完成当前阶段必填检查点与门禁要求');
       setGateReason(res.reason || null);
       if (res.reason === 'NEED_POC_REPORT') {
         setInspectStage('方案评估');
@@ -369,6 +403,46 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
         setJustSignedBanner(true);
       }
     }
+  };
+
+  const handleSyncPlanToDaily = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      pushToast('请先填写下一步计划再同步至日报', 'warning');
+      return;
+    }
+    syncProjectNextPlanToDailyReport(project.id, trimmed);
+    await syncNextPlanToDailyReport(project.id, {
+      planText: trimmed,
+      projectName: project.name,
+      customerShort: project.customerShortName || project.customerName.slice(0, 6),
+      stage: project.stage,
+      owner: user?.name,
+      dept: user?.department,
+    });
+    setPlanSyncedFlash(true);
+    window.setTimeout(() => setPlanSyncedFlash(false), 1800);
+  };
+
+  const handleToggleStageSwitch = async (active: boolean, reason?: string, remark?: string) => {
+    if (active) {
+      reopenProjectStageSwitch(project.id);
+    } else {
+      closeProjectStageSwitch(project.id, reason || lossReason, remark);
+    }
+    await toggleStageSwitch(project.id, active, {
+      lossReason: active ? undefined : reason || lossReason,
+      remark,
+    });
+  };
+
+  const handleSubmitClosing = async () => {
+    const res = await submitClosingSummary(project.id, closingDraft);
+    if (!res.data.ok) {
+      pushToast(res.data.message || '请完善结项信息', 'warning');
+      return;
+    }
+    saveProjectClosingSummary(project.id, res.data.summary);
   };
 
   const launchPriceApproval = () => {
@@ -426,43 +500,35 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     pushToast('已移除该产品线行', 'info');
   };
 
-  const syncFromQuoteSystem = () => {
-    const latestQuote = relatedPrices[0];
-    const itemsSum = (project.items || []).reduce((s, it) => s + it.qty * it.unitPrice, 0);
-    const targetYuan = latestQuote?.amount || itemsSum || project.expectedAmount;
-    const targetWan = Number((targetYuan / 10000).toFixed(2));
-    if (productLines.length > 0) {
-      const updated = productLines.map((l, idx) =>
-        idx === 0 ? { ...l, amountWan: targetWan } : l
-      );
-      const total = updated.reduce((s, l) => s + l.amountWan, 0);
-      updateProject(project.id, {
-        productLines: updated,
-        expectedAmount: Math.round(total * 10000),
+  const syncFromQuoteSystem = async () => {
+    setSyncingQuote(true);
+    try {
+      const res = await syncPriceFromQuotation(project.id, {
+        project,
+        priceApprovals: hubData.priceApproval,
+        productLines,
       });
-    } else {
-      updateProject(project.id, { expectedAmount: targetYuan });
+      if (res.data.updatedProductLines && res.data.updatedProductLines.length > 0) {
+        updateProject(project.id, {
+          productLines: res.data.updatedProductLines,
+          expectedAmount: res.data.syncedAmountYuan,
+        });
+      } else {
+        updateProject(project.id, { expectedAmount: res.data.syncedAmountYuan });
+      }
+      pushToast(res.data.message, 'success');
+    } finally {
+      setSyncingQuote(false);
     }
-    pushToast(`已从现有报价体系同步报价金额：¥${targetWan.toFixed(2)} 万`, 'success');
   };
 
-  // 项目诊断助手即时建议
-  const diagSuggestions = (() => {
-    const curMissingCps = customStageCfg.checkpoints.filter(
-      (cp) => !project.stageChecks?.[cp.id]?.passed
-    );
-    const riskTxt =
-      project.riskType !== '无风险'
-        ? `当前识别为「${project.riskType}」，且阶段已停留 ${stageStay} 天；${
-            curMissingCps.length ? `尚缺「${curMissingCps.map((c) => c.title).join('、')}」核验依据。` : ''
-          }`
-        : curMissingCps.length
-        ? `当前阶段待确认：${curMissingCps.map((c) => c.title).join('、')}，建议尽早核实以防后期卡点。`
-        : '阶段推进健康，建议持续关注招采节奏与毛利底线。';
-    const stratTxt = `围绕「${project.driver}」痛点，联合售前 ${project.preSalesOwner} 夯实差异化价值认可，提前锁定关键决策人支持与合理毛利报价。`;
-    const planTxt = `本周内完成「${curMissingCps[0]?.title || nextCustomStage?.title || '签约商务确认'}」，输出客户确认纪要并同步团队复盘。`;
-    return { riskTxt, stratTxt, planTxt };
-  })();
+  // 项目诊断助手建议（下沉至 methodology.api.ts）
+  const diagSuggestions = buildProjectDiagnosisSuggestions(
+    project,
+    methodologyConfig,
+    activeStageKey,
+    nextStage
+  );
 
   return (
     <>
@@ -570,7 +636,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               type="button"
               onClick={() => {
                 if (isClosed) {
-                  reopenProjectStageSwitch(project.id);
+                  void handleToggleStageSwitch(true);
                 } else {
                   setLossOpen(true);
                 }
@@ -703,7 +769,18 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     </div>
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-400">风险类型</label>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <label className="block text-[11px] text-slate-400">风险类型</label>
+                      {project.riskType !== '无风险' && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-semibold ring-1 ring-inset ${riskClass.badgeClass}`}
+                        >
+                          {riskClass.category === 'high_risk' && <AlertTriangle className="h-2.5 w-2.5" />}
+                          {riskClass.category === 'sprint' && <Zap className="h-2.5 w-2.5" />}
+                          {riskClass.shortLabel}
+                        </span>
+                      )}
+                    </div>
                     <select
                       disabled={isClosed}
                       value={project.riskType}
@@ -713,16 +790,42 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         })
                       }
                       className={`oa-input mt-0.5 h-7 py-0.5 text-xs ${
-                        project.riskType !== '无风险'
+                        riskClass.category === 'high_risk'
+                          ? 'border-rose-300 bg-rose-50/40 font-semibold text-[#DC2626]'
+                          : riskClass.category === 'sprint'
+                          ? 'border-[#9BB8FD] bg-[#EEF3FF]/50 font-semibold text-[#1D46B8]'
+                          : project.riskType !== '无风险'
                           ? 'border-amber-300 bg-amber-50/40 font-semibold text-[#B45309]'
                           : ''
                       }`}
                     >
-                      {methodologyConfig.options.riskTypes.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
+                      {otherRiskOpts.length > 0 && (
+                        <optgroup label="常规与无风险">
+                          {otherRiskOpts.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {highRiskOpts.length > 0 && (
+                        <optgroup label="高风险（资金 / 流程 / 技术）">
+                          {highRiskOpts.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {sprintRiskOpts.length > 0 && (
+                        <optgroup label="冲刺关注（时间 / 竞争）">
+                          {sprintRiskOpts.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                   </div>
                   <div>
@@ -813,8 +916,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   <div className="flex items-center gap-2">
                     <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
                     <span className="text-[13px] font-bold text-slate-900">销售推进阶段</span>
-                    <span className="text-[11px] text-slate-400">
-                      1-1 ~ 3-3 按公司方法论推进 · 合同签约闭环不变
+                    <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                      {methodologyConfig.methodologyName}
                     </span>
                   </div>
                   <button
@@ -835,7 +938,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() => reopenProjectStageSwitch(project.id)}
+                      onClick={() => void handleToggleStageSwitch(true)}
                       className="rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-[#DC2626] ring-1 ring-rose-200 hover:bg-rose-100"
                     >
                       重新开启跟进
@@ -964,10 +1067,18 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 <div className="mt-4 border-t border-[#EDF2F7] pt-3.5">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[13px] font-bold text-slate-900">
-                        {customStageCfg.locked
-                          ? `${customStageCfg.title}（${customStageCfg.winRate}% · 保持不变）`
-                          : `${customStageCfg.code} ${customStageCfg.title}（${customStageCfg.winRate}%）`}
+                      <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-slate-900">
+                        <span>
+                          {customStageCfg.locked
+                            ? `${customStageCfg.title}（${customStageCfg.winRate}%）`
+                            : `${customStageCfg.code} ${customStageCfg.title}（${customStageCfg.winRate}%）`}
+                        </span>
+                        {customStageCfg.locked && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
+                            <Lock className="h-2.5 w-2.5" />
+                            签约终点
+                          </span>
+                        )}
                       </span>
                       {isIronActive && (
                         <span className="rounded-full bg-[#2356D8] px-2 py-0.5 text-[10.5px] font-bold text-white">
@@ -1005,7 +1116,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                           <Check className="h-3.5 w-3.5 stroke-[2.8]" />
                         </span>
                         <span className="font-bold text-[#0F8A5F]">
-                          项目已进入合同签约 · ¥{(project.expectedAmount / 10000).toFixed(2)} 万
+                          已进入{formatStageLabel(methodologyConfig, '合同签约')} · ¥
+                          {(project.expectedAmount / 10000).toFixed(2)} 万
                         </span>
                       </motion.div>
                     )}
@@ -1089,7 +1201,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 <button
                                   type="button"
                                   disabled={isClosed}
-                                  onClick={() => updateProjectCheckpoint(project.id, cp.id, true)}
+                                  onClick={() => handleToggleCheckpoint(cp.id, true)}
                                   className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
                                     stateRec.passed ? 'bg-[#0F8A5F] text-white' : 'text-slate-500 hover:text-slate-800'
                                   }`}
@@ -1099,7 +1211,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 <button
                                   type="button"
                                   disabled={isClosed}
-                                  onClick={() => updateProjectCheckpoint(project.id, cp.id, false)}
+                                  onClick={() => handleToggleCheckpoint(cp.id, false)}
                                   className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
                                     !stateRec.passed ? 'bg-slate-700 text-white' : 'text-slate-500 hover:text-slate-800'
                                   }`}
@@ -1188,11 +1300,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                                   type="button"
                                                   disabled={isClosed}
                                                   onClick={() => {
-                                                    const next = active
-                                                      ? sel.filter((x) => x.role !== role)
-                                                      : [...sel.filter((x) => x.role !== role), { role, stance: st }];
-                                                    updateProject(project.id, { decisionChainSelection: next });
-                                                    updateProjectCheckpoint(project.id, cp.id, next.length >= 2);
+                                                      const next = active
+                                                        ? sel.filter((x) => x.role !== role)
+                                                        : [...sel.filter((x) => x.role !== role), { role, stance: st }];
+                                                      updateProject(project.id, { decisionChainSelection: next });
+                                                      handleToggleCheckpoint(cp.id, next.length >= 2);
                                                   }}
                                                   className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
                                                     active
@@ -1229,15 +1341,20 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                       onClick={() => {
                                         const prev = stateRec.selectedTags || [];
                                         const next = active ? prev.filter((x) => x !== tag) : [...prev, tag];
-                                        updateProjectCheckpoint(project.id, cp.id, true, stateRec.note || tag, next);
+                                        handleToggleCheckpoint(cp.id, true, stateRec.note || tag, next);
                                       }}
-                                      className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium transition ${
+                                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium transition ${
                                         active
                                           ? 'bg-[#2356D8] text-white'
                                           : 'bg-white text-slate-600 ring-1 ring-[#DCE3EE] hover:border-[#2356D8]'
                                       }`}
                                     >
-                                      {active ? `✓ ${tag}` : `+ ${tag}`}
+                                      {active ? (
+                                        <Check className="h-3 w-3" />
+                                      ) : (
+                                        <Plus className="h-3 w-3" />
+                                      )}
+                                      <span>{tag}</span>
                                     </button>
                                   );
                                 })}
@@ -1255,6 +1372,14 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                   e.target.value,
                                   stateRec.selectedTags
                                 )
+                              }
+                              onBlur={(e) =>
+                                void toggleCheckpoint(project.id, {
+                                  checkpointId: cp.id,
+                                  passed: stateRec.passed,
+                                  note: e.target.value,
+                                  selectedTags: stateRec.selectedTags,
+                                })
                               }
                               placeholder="填写判断依据或关键客户原话..."
                               className="oa-input mt-2 h-8 py-1 text-[11.5px]"
@@ -1302,6 +1427,102 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         ))}
                       </div>
 
+                      {/* KA 铁三角专属 ATI / ATB 可选评审门禁卡（仅当 sales.ironTriangle 开启时可见） */}
+                      {ironStageCfg.optionalGate &&
+                        (ironStageCfg.optionalGate.code === 'ATI' ||
+                          ironStageCfg.optionalGate.code === 'ATB') && (() => {
+                          const gateKey = ironStageCfg.optionalGate.code === 'ATI' ? 'ati' : 'atb';
+                          const currentStatus = project.reviewGates?.[gateKey] || '未触发';
+                          return (
+                            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50/40 px-3.5 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <ShieldCheck className="h-4 w-4 shrink-0 text-[#4338CA]" />
+                                <div>
+                                  <div className="font-semibold text-slate-900">
+                                    {ironStageCfg.optionalGate.label}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {ironStageCfg.optionalGate.hint}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {(['未触发', '待评审', '已通过'] as const).map((st) => {
+                                  const active = currentStatus === st;
+                                  return (
+                                    <button
+                                      key={st}
+                                      type="button"
+                                      disabled={isClosed}
+                                      onClick={() => updateProjectReviewGate(project.id, { [gateKey]: st })}
+                                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                                        active
+                                          ? st === '已通过'
+                                            ? 'bg-[#0F8A5F] text-white'
+                                            : st === '待评审'
+                                            ? 'bg-[#D97706] text-white'
+                                            : 'bg-slate-700 text-white'
+                                          : 'bg-white text-slate-600 ring-1 ring-[#DCE3EE] hover:border-[#4338CA]'
+                                      }`}
+                                    >
+                                      {st}
+                                    </button>
+                                  );
+                                })}
+                                {gateKey === 'atb' && priceGateEnabled && !priceApproved && (
+                                  <button
+                                    type="button"
+                                    disabled={isClosed}
+                                    onClick={launchPriceApproval}
+                                    className="oa-btn-brand h-7 px-2.5 text-[11px]"
+                                  >
+                                    发起价格审批
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                      {/* 交付前置核查（现网勘查 / 预算覆盖 / SLA 预审） */}
+                      {(ironStageCfg.stage === '需求挖掘' ||
+                        ironStageCfg.stage === '项目立项' ||
+                        ironStageCfg.stage === '采购准备') && (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          {(
+                            [
+                              ['siteSurvey', '交付现网勘查'],
+                              ['costCoverage', '交付成本覆盖评估'],
+                              ['slaPreAudit', '服务 SLA 前置审核'],
+                            ] as const
+                          ).map(([k, label]) => {
+                            const checked = Boolean(project.deliveryPreReviews?.[k]);
+                            return (
+                              <button
+                                key={k}
+                                type="button"
+                                disabled={isClosed}
+                                onClick={() =>
+                                  updateProjectDeliveryPreReview(project.id, { [k]: !checked })
+                                }
+                                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
+                                  checked
+                                    ? 'border-emerald-200 bg-emerald-50/40 font-semibold text-[#0F8A5F]'
+                                    : 'border-[#E2E8F0] bg-white text-slate-700 hover:border-[#2356D8]'
+                                }`}
+                              >
+                                <span>{label}</span>
+                                {checked ? (
+                                  <Check className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Circle className="h-3.5 w-3.5 text-slate-300" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       {ironStageCfg.stage === '方案评估' && (
                         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                           {(
@@ -1345,13 +1566,16 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                   handoverSigned: !project.reviewGates?.handoverSigned,
                                 })
                               }
-                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
                                 project.reviewGates?.handoverSigned
                                   ? 'bg-[#0F8A5F] text-white'
                                   : 'bg-[#2356D8] text-white'
                               }`}
                             >
-                              {project.reviewGates?.handoverSigned ? '✓ 三方已签认' : '确认交接清单'}
+                              {project.reviewGates?.handoverSigned && <Check className="h-3 w-3" />}
+                              <span>
+                                {project.reviewGates?.handoverSigned ? '三方已签认' : '确认交接清单'}
+                              </span>
                             </button>
                           </div>
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -1538,13 +1762,15 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         <button
                           type="button"
                           disabled={isClosed}
-                          onClick={() =>
-                            syncProjectNextPlanToDailyReport(project.id, project.nextPlan || '')
-                          }
+                          onClick={() => void handleSyncPlanToDaily(project.nextPlan || '')}
                           className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white disabled:opacity-40"
                         >
-                          <CalendarCheck2 className="h-3 w-3" />
-                          同步至日报
+                          {planSyncedFlash ? (
+                            <Check className="h-3 w-3" />
+                          ) : (
+                            <CalendarCheck2 className="h-3 w-3" />
+                          )}
+                          {planSyncedFlash ? '已同步日报' : '同步至日报'}
                         </button>
                         <button
                           type="button"
@@ -1582,12 +1808,12 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      disabled={isClosed}
-                      onClick={syncFromQuoteSystem}
+                      disabled={isClosed || syncingQuote}
+                      onClick={() => void syncFromQuoteSystem()}
                       className="oa-btn-subtle h-7 px-2.5 text-[11px] disabled:opacity-40"
                     >
-                      <RefreshCw className="h-3 w-3" />
-                      同步报价单价格
+                      <RefreshCw className={`h-3 w-3 ${syncingQuote ? 'animate-spin' : ''}`} />
+                      {syncingQuote ? '同步中...' : '同步报价单价格'}
                     </button>
                     <button
                       type="button"
@@ -1807,7 +2033,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                         visibleFollowLogs.map((log) => (
                           <tr key={log.id} className="oa-row">
                             <td className="whitespace-nowrap px-3 py-2.5">
-                              <StatusBadge value={log.stage} />
+                              <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+                                {formatStageLabel(methodologyConfig, log.stage)}
+                              </span>
                             </td>
                             <td className="max-w-[220px] px-3 py-2.5 text-slate-700">
                               {log.strategy || '—'}
@@ -1838,9 +2066,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   <div className="flex items-center gap-2">
                     <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
                     <span className="text-[13px] font-bold text-slate-900">报价单</span>
-                    <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
-                      现有报价与毛利审批体系
-                    </span>
+                    {priceGateEnabled && (
+                      <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                        价格毛利审批
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <SearchPillInput
@@ -1960,22 +2190,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (closingDraft.result === 'win') {
-                        if (!closingDraft.actualSignAmountWan || closingDraft.actualSignAmountWan <= 0) {
-                          pushToast('请填写实际签约金额(万)', 'warning');
-                          return;
-                        }
-                        if (!closingDraft.actualSignDate) {
-                          pushToast('请选择实际签约日期', 'warning');
-                          return;
-                        }
-                      } else if (!closingDraft.lossReason) {
-                        pushToast('请选择丢单原因', 'warning');
-                        return;
-                      }
-                      saveProjectClosingSummary(project.id, closingDraft);
-                    }}
+                    onClick={() => void handleSubmitClosing()}
                     className="oa-btn-brand h-7 px-3 text-[11px]"
                   >
                     保存结项总结
@@ -2193,8 +2408,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   type="button"
                   disabled={isClosed}
                   onClick={() =>
-                    syncProjectNextPlanToDailyReport(
-                      project.id,
+                    void handleSyncPlanToDaily(
                       project.nextPlan || project.strategyPlan || `推进项目「${project.name}」`
                     )
                   }
@@ -2269,7 +2483,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                             {hp.name}
                           </td>
                           <td className="px-3 py-2.5">
-                            <StatusBadge value={hp.stage} />
+                            <span className="inline-flex items-center rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+                              {formatStageLabel(methodologyConfig, hp.stage)}
+                            </span>
                           </td>
                           <td className="px-3 py-2.5 text-right font-bold tabular-nums">
                             {(hp.expectedAmount / 10000).toFixed(1)}
@@ -2493,7 +2709,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       <Modal
         open={followOpen}
         onClose={() => setFollowOpen(false)}
-        title={`新增项目跟踪记录（${customStageCfg.code} ${customStageCfg.title}）`}
+        title={`新增项目跟踪记录（${formatStageLabel(methodologyConfig, customStageCfg.stageKey)}）`}
         footer={
           <>
             <button type="button" onClick={() => setFollowOpen(false)} className="oa-btn-ghost text-xs">
@@ -2571,7 +2787,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
             <button
               type="button"
               onClick={() => {
-                closeProjectStageSwitch(project.id, lossReason, lossRemark);
+                void handleToggleStageSwitch(false, lossReason, lossRemark);
                 setLossRemark('');
                 setLossOpen(false);
               }}

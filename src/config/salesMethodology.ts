@@ -88,6 +88,8 @@ export interface CustomTierLabels {
 
 export interface SalesMethodologyConfig {
   presetId: MethodologyPresetId;
+  /** 配置版本号（服务端保存递增） */
+  version?: number;
   /** 企业自定义方法论名称（显示在项目分析页顶栏） */
   methodologyName: string;
   /** 阶段停留预警天数（默认 14 天分析会 / 30 天平台会，可自定义） */
@@ -691,7 +693,90 @@ export const C631S_PRESET_CONFIG: SalesMethodologyConfig = {
   ],
   diagnosisPrompts: { ...BASE_DIAGNOSIS_PROMPTS },
   options: { ...BASE_OPTIONS },
+  version: 1,
   updatedAt: '2026-12-25',
+};
+
+/**
+ * 第 7 步「合同签约 (100%)」锁定快照：全系统签约闭环终点，不可删除或改写核心定义
+ */
+export const LOCKED_SIGNING_STAGE: CustomSalesStageConfig = JSON.parse(
+  JSON.stringify(
+    C631S_PRESET_CONFIG.stages.find((s) => s.stageKey === '合同签约') ||
+      C631S_PRESET_CONFIG.stages[C631S_PRESET_CONFIG.stages.length - 1]
+  )
+) as CustomSalesStageConfig;
+
+const MEDDPICC_STAGE_META: Record<
+  Exclude<ProjectStageName, '丢单/取消' | '合同签约'>,
+  { code: string; title: string; shortDesc: string }
+> = {
+  需求挖掘: {
+    code: 'M1',
+    title: '痛点与指标识别',
+    shortDesc: '明确客户核心痛点（Pain）与可量化业务成效指标（Metrics）',
+  },
+  方案评估: {
+    code: 'M2',
+    title: '决策标准验证',
+    shortDesc: '对齐技术与业务选型标准（Criteria），通过验证赢得内部支持者',
+  },
+  项目立项: {
+    code: 'M3',
+    title: '经济决策立项',
+    shortDesc: '触达经济决策人（EB），确认项目预算立项与投入产出闭环',
+  },
+  采购准备: {
+    code: 'M4',
+    title: '决策与纸面流程',
+    shortDesc: '摸清审批链（Decision Process）与法务合规周期（Paper Process）',
+  },
+  采购执行: {
+    code: 'M5',
+    title: '竞争攻坚与报价',
+    shortDesc: '制定差异化竞争策略（Competition）并完成商务报价评审',
+  },
+  项目中标: {
+    code: 'M6',
+    title: '定标与合同确认',
+    shortDesc: '取得定标确认，敲定商务条款、毛利底线与交付承诺',
+  },
+};
+
+const AGILE_STAGE_META: Record<
+  Exclude<ProjectStageName, '丢单/取消' | '合同签约'>,
+  { code: string; title: string; shortDesc: string }
+> = {
+  需求挖掘: {
+    code: 'A1',
+    title: '线索快筛',
+    shortDesc: '快速确认需求真实性、预算量级与采购窗口',
+  },
+  方案评估: {
+    code: 'A2',
+    title: '方案演示',
+    shortDesc: '输出标准方案清单并完成快速演示验证',
+  },
+  项目立项: {
+    code: 'A3',
+    title: '预算确认',
+    shortDesc: '确认客户预算落地与关键拍板人意向',
+  },
+  采购准备: {
+    code: 'A4',
+    title: '采购对齐',
+    shortDesc: '确认采购方式、交付周期与核心商务条款',
+  },
+  采购执行: {
+    code: 'A5',
+    title: '报价冲刺',
+    shortDesc: '提交最终报价并完成内部毛利确认',
+  },
+  项目中标: {
+    code: 'A6',
+    title: '成交定标',
+    shortDesc: '确认成交结果与回款条件，准备合同用印',
+  },
 };
 
 /**
@@ -707,6 +792,19 @@ export const MEDDPICC_PRESET_CONFIG: SalesMethodologyConfig = {
   leftRingCenter: { code: 'C', label: 'Champion' },
   midRingCenter: { code: 'EB', label: '经济决策人' },
   rightRingCenter: { code: 'ACT', label: '行动方案' },
+  stages: C631S_PRESET_CONFIG.stages.map((st) => {
+    if (st.stageKey === '合同签约') {
+      return JSON.parse(JSON.stringify(LOCKED_SIGNING_STAGE)) as CustomSalesStageConfig;
+    }
+    const meta = MEDDPICC_STAGE_META[st.stageKey];
+    return {
+      ...st,
+      code: meta.code,
+      title: meta.title,
+      shortDesc: meta.shortDesc,
+      checkpoints: st.checkpoints.map((cp) => ({ ...cp, guideBullets: [...cp.guideBullets], quickTags: [...cp.quickTags] })),
+    };
+  }),
   analysisItems: [
     {
       id: 'an-coach',
@@ -823,17 +921,29 @@ export const AGILE_PRESET_CONFIG: SalesMethodologyConfig = {
   leftRingCenter: { code: 'KEY', label: '核心人' },
   midRingCenter: { code: '拍板', label: '决策人' },
   rightRingCenter: { code: 'GO', label: '冲刺' },
-  stages: C631S_PRESET_CONFIG.stages.map((st) => ({
-    ...st,
-    checkpoints: st.checkpoints.slice(0, 2).map((cp, idx) => ({
-      ...cp,
-      required: idx === 0,
-    })),
-  })),
+  stages: C631S_PRESET_CONFIG.stages.map((st) => {
+    if (st.stageKey === '合同签约') {
+      return JSON.parse(JSON.stringify(LOCKED_SIGNING_STAGE)) as CustomSalesStageConfig;
+    }
+    const meta = AGILE_STAGE_META[st.stageKey];
+    return {
+      ...st,
+      code: meta.code,
+      title: meta.title,
+      shortDesc: meta.shortDesc,
+      checkpoints: st.checkpoints.slice(0, 2).map((cp, idx) => ({
+        ...cp,
+        guideBullets: [...cp.guideBullets],
+        quickTags: [...cp.quickTags],
+        required: idx === 0,
+      })),
+    };
+  }),
   analysisItems: C631S_PRESET_CONFIG.analysisItems.map((it) => ({
     ...it,
     enabled: !['an-partner', 'an-competitor'].includes(it.id),
   })),
+  version: 1,
   updatedAt: '2026-12-25',
 };
 
@@ -864,8 +974,203 @@ export const METHODOLOGY_PRESETS: Record<
   },
 };
 
+/** 风险分类硬性映射：资金 / 流程 / 技术 = 高风险，时间 / 竞争 = 冲刺 */
+export const HIGH_RISK_TYPES = ['资金风险', '流程风险', '技术风险'] as const;
+export const SPRINT_RISK_TYPES = ['时间风险', '竞争风险'] as const;
+export const WATCH_RISK_TYPES = ['商务风险', '客情风险'] as const;
+
+export type ProjectRiskCategory = 'high_risk' | 'sprint' | 'watch' | 'normal' | 'signed' | 'lost';
+
+export interface ProjectRiskClassification {
+  category: ProjectRiskCategory;
+  tagLabel: string;
+  shortLabel: string;
+  badgeClass: string;
+  dotClass: string;
+}
+
+/**
+ * 统一风险归类计算：
+ * - 资金风险 / 流程风险 / 技术风险 -> 高风险项目
+ * - 时间风险 / 竞争风险 -> 冲刺项目
+ * - 商务风险 / 客情风险 -> 重点关注
+ */
+export function classifyProjectRisk(
+  riskType: string,
+  projectStatus?: string,
+  opts?: { winStatus?: string; wScore?: number; fScore?: number }
+): ProjectRiskClassification {
+  if (projectStatus === '签约') {
+    return {
+      category: 'signed',
+      tagLabel: '已签约项目',
+      shortLabel: '已签约',
+      badgeClass: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200',
+      dotClass: 'bg-[#0F8A5F]',
+    };
+  }
+  if (projectStatus === '丢单') {
+    return {
+      category: 'lost',
+      tagLabel: '已丢单归档',
+      shortLabel: '已丢单',
+      badgeClass: 'bg-slate-100 text-slate-500 ring-slate-200',
+      dotClass: 'bg-slate-400',
+    };
+  }
+  if ((HIGH_RISK_TYPES as readonly string[]).includes(riskType)) {
+    return {
+      category: 'high_risk',
+      tagLabel: '高风险项目',
+      shortLabel: '高风险',
+      badgeClass: 'bg-rose-50 text-[#DC2626] ring-rose-200',
+      dotClass: 'bg-[#DC2626]',
+    };
+  }
+  if ((SPRINT_RISK_TYPES as readonly string[]).includes(riskType)) {
+    return {
+      category: 'sprint',
+      tagLabel: '冲刺项目',
+      shortLabel: '冲刺',
+      badgeClass: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
+      dotClass: 'bg-[#2356D8]',
+    };
+  }
+  if ((WATCH_RISK_TYPES as readonly string[]).includes(riskType)) {
+    return {
+      category: 'watch',
+      tagLabel: '重点关注',
+      shortLabel: '关注',
+      badgeClass: 'bg-amber-50 text-[#B45309] ring-amber-200',
+      dotClass: 'bg-[#D97706]',
+    };
+  }
+  if (opts?.winStatus === '必签' || (opts?.wScore !== undefined && opts.wScore >= 1)) {
+    return {
+      category: 'sprint',
+      tagLabel: '冲刺项目',
+      shortLabel: '冲刺',
+      badgeClass: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
+      dotClass: 'bg-[#2356D8]',
+    };
+  }
+  return {
+    category: 'normal',
+    tagLabel: '正常推进',
+    shortLabel: '正常',
+    badgeClass: 'bg-slate-100 text-slate-600 ring-slate-200',
+    dotClass: 'bg-slate-400',
+  };
+}
+
+export interface AnalysisWinScoreResult {
+  wScore: number;
+  fScore: number;
+  scoreLabel: string;
+  totalDone: number;
+  totalCount: number;
+  sectionProgress: {
+    elements: { done: number; total: number };
+    winForce: { done: number; total: number };
+    strategy: { done: number; total: number };
+  };
+  winLevel: {
+    code: 'high' | 'medium' | 'low';
+    label: '高赢率' | '中赢率' | '低赢率';
+    cls: string;
+  };
+}
+
+/**
+ * 统一计算三环量化得分（xWyF）与赢率等级
+ */
+export function computeAnalysisWinScore(
+  config: SalesMethodologyConfig,
+  entries: Record<string, { content?: string; achieved?: boolean }> = {}
+): AnalysisWinScoreResult {
+  const enabled = config.analysisItems.filter((it) => it.enabled);
+  const elements = enabled.filter((it) => it.section === 'elements');
+  const winForce = enabled.filter((it) => it.section === 'winForce');
+  const strategy = enabled.filter((it) => it.section === 'strategy');
+
+  const achieved = (id: string) => Boolean(entries[id]?.achieved);
+  const wScore = winForce.filter((it) => it.isCenterCore && achieved(it.id)).length;
+  const fScore = winForce.filter((it) => !it.isCenterCore && achieved(it.id)).length;
+  const totalDone = enabled.filter((it) => achieved(it.id)).length;
+
+  const winLevel: AnalysisWinScoreResult['winLevel'] =
+    wScore >= 1 && fScore >= 2
+      ? { code: 'high', label: '高赢率', cls: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200' }
+      : wScore >= 1 || fScore >= 2
+      ? { code: 'medium', label: '中赢率', cls: 'bg-amber-50 text-[#B45309] ring-amber-200' }
+      : { code: 'low', label: '低赢率', cls: 'bg-rose-50 text-[#DC2626] ring-rose-200' };
+
+  return {
+    wScore,
+    fScore,
+    scoreLabel: `${wScore}W${fScore}F`,
+    totalDone,
+    totalCount: enabled.length,
+    sectionProgress: {
+      elements: { done: elements.filter((it) => achieved(it.id)).length, total: elements.length },
+      winForce: { done: winForce.filter((it) => achieved(it.id)).length, total: winForce.length },
+      strategy: { done: strategy.filter((it) => achieved(it.id)).length, total: strategy.length },
+    },
+    winLevel,
+  };
+}
+
 export function cloneMethodologyConfig(cfg: SalesMethodologyConfig): SalesMethodologyConfig {
   return JSON.parse(JSON.stringify(cfg)) as SalesMethodologyConfig;
+}
+
+const CANONICAL_STAGE_ORDER: Exclude<ProjectStageName, '丢单/取消'>[] = [
+  '需求挖掘',
+  '方案评估',
+  '项目立项',
+  '采购准备',
+  '采购执行',
+  '项目中标',
+  '合同签约',
+];
+
+/**
+ * 强约束守卫：确保 7 个阶段顺序完整，且第 7 步「合同签约 (100%)」始终锁定不可删改
+ */
+export function enforceLockedSigningStage(cfg: SalesMethodologyConfig): SalesMethodologyConfig {
+  const cloned = cloneMethodologyConfig(cfg);
+  const stageMap = new Map<string, CustomSalesStageConfig>();
+  (cloned.stages || []).forEach((st) => stageMap.set(st.stageKey, st));
+
+  cloned.stages = CANONICAL_STAGE_ORDER.map((key) => {
+    if (key === '合同签约') {
+      return JSON.parse(JSON.stringify(LOCKED_SIGNING_STAGE)) as CustomSalesStageConfig;
+    }
+    const existing = stageMap.get(key);
+    const fallback = C631S_PRESET_CONFIG.stages.find((s) => s.stageKey === key)!;
+    if (!existing) {
+      return JSON.parse(JSON.stringify(fallback)) as CustomSalesStageConfig;
+    }
+    return {
+      ...existing,
+      stageKey: key,
+      locked: false,
+      title: existing.title?.trim() || fallback.title,
+      code: existing.code?.trim() || fallback.code,
+      winRate: Math.min(99, Math.max(0, Number(existing.winRate) || fallback.winRate)),
+      checkpoints:
+        Array.isArray(existing.checkpoints) && existing.checkpoints.length > 0
+          ? existing.checkpoints
+          : JSON.parse(JSON.stringify(fallback.checkpoints)),
+    };
+  });
+
+  cloned.stageWarnDays = Math.max(1, Number(cloned.stageWarnDays) || 14);
+  cloned.stageEscalationDays = Math.max(
+    cloned.stageWarnDays,
+    Number(cloned.stageEscalationDays) || 30
+  );
+  return cloned;
 }
 
 export function getStageDisplayMeta(
@@ -874,4 +1179,14 @@ export function getStageDisplayMeta(
 ): CustomSalesStageConfig | undefined {
   if (stageKey === '丢单/取消') return undefined;
   return config.stages.find((s) => s.stageKey === stageKey);
+}
+
+export function formatStageLabel(
+  config: SalesMethodologyConfig,
+  stageKey: ProjectStageName
+): string {
+  if (stageKey === '丢单/取消') return '丢单/取消';
+  const meta = getStageDisplayMeta(config, stageKey);
+  if (!meta) return stageKey;
+  return meta.locked ? meta.title : `${meta.code} ${meta.title}`;
 }
