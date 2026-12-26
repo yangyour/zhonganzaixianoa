@@ -339,6 +339,7 @@ export const AdminOrgPage: React.FC = () => {
   const navigate = useNavigate();
 
   const {
+    user,
     userActionOverrides,
     setUserActionOverride,
     setRoleDataScope,
@@ -443,18 +444,14 @@ export const AdminOrgPage: React.FC = () => {
   const loadAllOrgData = useCallback(async () => {
     setLoadingOrg(true);
     try {
-      const [deptTree, userRes, roleList, postList] = await Promise.all([
+      const [deptTree, userRes, roleList] = await Promise.all([
         listOrgDepts(),
         listOrgUsers({ status: 'all' }),
         listOrgRoles(),
-        listAdminPosts().catch(() => null),
       ]);
       setDepts(deptTree);
       setAllUsers(userRes.items);
       setRoles(roleList);
-      if (postList) {
-        setPostCount(postList.length);
-      }
       setSelectedRoleId((prev) =>
         prev && roleList.some((r) => r.id === prev) ? prev : roleList[0]?.id || ''
       );
@@ -468,6 +465,24 @@ export const AdminOrgPage: React.FC = () => {
   useEffect(() => {
     void loadAllOrgData();
   }, [loadAllOrgData]);
+
+  // 进入岗位管理页由子组件自行拉取并回传数量，仅在其它子页且尚未获取数量时轻量预取一次角标
+  useEffect(() => {
+    if (activeSub === 'post' || postCount !== undefined) return;
+    let cancelled = false;
+    void listAdminPosts()
+      .then((list) => {
+        if (!cancelled) {
+          setPostCount(list.length);
+        }
+      })
+      .catch(() => {
+        // 角标预取失败时静默忽略
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSub, postCount]);
 
   const activeRole = useMemo(
     () => roles.find((r) => r.id === selectedRoleId) || roles[0] || null,
@@ -1146,6 +1161,8 @@ export const AdminOrgPage: React.FC = () => {
             );
           }
 
+          const isProtectedAdmin =
+            record.username === 'admin' || record.username === user?.username;
           const moreMenu: MenuProps = {
             items: [
               {
@@ -1165,13 +1182,15 @@ export const AdminOrgPage: React.FC = () => {
                 key: 'toggle-status',
                 icon: <PoweroffOutlined />,
                 label: record.status === 'active' ? '停用账号' : '启用账号',
+                disabled: isProtectedAdmin,
                 onClick: () => void handleToggleUserStatus(record, record.status !== 'active'),
               },
               {
                 key: 'resign',
                 icon: <UserDeleteOutlined />,
-                label: '办理离职',
+                label: isProtectedAdmin ? '办理离职（超管受保护）' : '办理离职',
                 danger: true,
+                disabled: isProtectedAdmin,
                 onClick: () => setResignConfirmUser(record),
               },
             ],
@@ -1428,7 +1447,7 @@ export const AdminOrgPage: React.FC = () => {
             </div>
 
             <div className="relative flex min-h-0 flex-1 flex-col">
-              <div className="sidebar-scroll flex-1 overflow-y-auto scroll-pb-4 px-2.5 pb-6 pt-2.5">
+              <div className="sidebar-scroll flex-1 overflow-y-auto px-2 py-2">
                 {groupedRoles.length === 0 ? (
                   <div className="py-10">
                     <Empty
@@ -1437,7 +1456,7 @@ export const AdminOrgPage: React.FC = () => {
                     />
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="space-y-2.5">
                     {groupedRoles.map((section) => (
                       <div key={section.group}>
                         <div className="mb-1 flex items-center justify-between px-2 text-[11px] font-semibold text-slate-400">
@@ -1452,22 +1471,20 @@ export const AdminOrgPage: React.FC = () => {
                               <div
                                 key={role.id}
                                 onClick={() => setSelectedRoleId(role.id)}
-                                className={`group/role relative flex cursor-pointer items-center justify-between gap-1.5 rounded-lg py-1.5 pl-2.5 pr-2 text-xs leading-snug transition ${
+                                title={`${role.name} · ${DATA_SCOPE_META[role.dataScope].label}`}
+                                className={`group/role relative flex h-[31px] cursor-pointer items-center justify-between gap-1.5 rounded-lg pl-2.5 pr-2 text-xs transition ${
                                   isActive
                                     ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
                                     : 'font-medium text-slate-700 hover:bg-[#F8FAFC] hover:text-slate-900'
                                 }`}
                               >
                                 {isActive && (
-                                  <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#2356D8]" />
+                                  <span className="absolute left-0 top-1/2 h-3.5 w-[3px] -translate-y-1/2 rounded-r-full bg-[#2356D8]" />
                                 )}
-                                <div className="min-w-0 flex-1">
-                                  <div className="truncate text-[12.5px]">
+                                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                  <span className="truncate text-[12px]">
                                     <HighlightMatchText text={role.name} query={roleKeyword} />
-                                  </div>
-                                  <div className="mt-0.5 truncate text-[10.5px] font-normal text-slate-400">
-                                    {DATA_SCOPE_META[role.dataScope].label}
-                                  </div>
+                                  </span>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1">
                                   <button
@@ -1483,7 +1500,7 @@ export const AdminOrgPage: React.FC = () => {
                                     <EditOutlined className="text-[11px]" />
                                   </button>
                                   <span
-                                    className={`inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10.5px] tabular-nums ${
+                                    className={`inline-flex h-[17px] min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] tabular-nums ${
                                       isActive
                                         ? 'bg-white font-semibold text-[#1D46B8]'
                                         : 'bg-[#F1F5F9] text-slate-500'
@@ -1501,10 +1518,6 @@ export const AdminOrgPage: React.FC = () => {
                   </div>
                 )}
               </div>
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-white via-white/85 to-transparent"
-              />
             </div>
             <div className="flex shrink-0 items-center justify-between border-t border-[#EDF2F7] bg-[#FAFBFD] px-3 py-1.5 text-[11px] tabular-nums text-slate-400">
               <span>共 {roles.length} 项角色</span>

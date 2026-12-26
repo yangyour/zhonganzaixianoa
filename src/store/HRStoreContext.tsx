@@ -94,12 +94,16 @@ interface HRStoreValue extends HrPersistedState {
   canViewAllSalaries: boolean;
   serverCanManageCompensation: boolean | null;
   currentUserRole: string | null;
-  refreshHrView: (view: HrViewKey) => void;
+  refreshHrView: (view: HrViewKey, force?: boolean) => void;
   canViewSalaryOf: (target: { id?: string; empId?: string; name?: string; empName?: string; username?: string }) => boolean;
   openEmployee360: (idOrName: string) => void;
   closeEmployee360: () => void;
   getLiveOaMetrics: (emp: HrEmployeeArchive) => EmployeeLiveOaMetrics;
   addEmployee: (payload: {
+    employeeId?: string;
+    deptId?: string;
+    username?: string;
+    hireDate?: string;
     name: string;
     dept: string;
     title: string;
@@ -114,22 +118,23 @@ interface HRStoreValue extends HrPersistedState {
     resumeSummary?: string;
     vendorCerts?: string[];
     competencyScores?: CompetencyFiveScores;
-  }) => void;
-  addEmployeeCertificate: (empId: string, cert: Omit<EmployeeCertificate, 'id'>) => void;
-  renewEmployeeCertificate: (empId: string, certId: string, nextExpireDate: string) => void;
+  }) => Promise<boolean>;
+  addEmployeeCertificate: (empId: string, cert: Omit<EmployeeCertificate, 'id'>) => Promise<boolean>;
+  renewEmployeeCertificate: (empId: string, certId: string, nextExpireDate: string) => Promise<boolean>;
   applyLifecycleEvent: (
     empId: string,
     action: '试用转正' | '晋升调级' | '离职归档',
     detail: string,
     nextTitle?: string
-  ) => void;
+  ) => Promise<boolean>;
   offboardEmployeeWithHandover: (payload: {
     empId: string;
     detail: string;
+    successorId?: string;
     successorName?: string;
     customerIds?: string[];
     syncActiveProjects?: boolean;
-  }) => void;
+  }) => Promise<boolean>;
   addCandidate: (payload: {
     name: string;
     applyTitle: string;
@@ -145,7 +150,7 @@ interface HRStoreValue extends HrPersistedState {
     interviewer: string;
     candScores?: CompetencyFiveScores;
     interviewNote?: string;
-  }) => void;
+  }) => Promise<boolean>;
   updateCandidateInterview: (
     candId: string,
     patch: {
@@ -154,42 +159,44 @@ interface HRStoreValue extends HrPersistedState {
       interviewer?: string;
       advanceStage?: boolean;
     }
-  ) => void;
-  advanceCandidateStage: (candId: string) => void;
-  onboardCandidate: (candId: string) => string | null;
-  submitLeaveRequest: (payload: Omit<HrLeaveRequest, 'id' | 'code' | 'status'>) => void;
-  decideLeaveRequest: (id: string, decision: '已通过' | '驳回') => void;
-  releaseAllPendingPayrolls: () => void;
-  releaseSinglePayroll: (slipId: string) => void;
+  ) => Promise<boolean>;
+  advanceCandidateStage: (candId: string) => Promise<boolean>;
+  onboardCandidate: (candId: string) => Promise<string | null>;
+  submitLeaveRequest: (
+    payload: Omit<HrLeaveRequest, 'id' | 'code' | 'status'> & { employeeId?: string }
+  ) => Promise<boolean>;
+  decideLeaveRequest: (id: string, decision: '已通过' | '驳回') => Promise<boolean>;
+  releaseAllPendingPayrolls: () => Promise<boolean>;
+  releaseSinglePayroll: (slipId: string) => Promise<boolean>;
   recordSalaryOrHonor: (payload: {
     empId: string;
     changeType: '年度调薪' | '晋升调薪' | '荣誉表彰';
     afterSalary?: number;
     honorTitle?: string;
     reason: string;
-  }) => void;
+  }) => Promise<boolean>;
   calibrateEmployeePerf: (
     empId: string,
     grade: HrPerformanceGrade,
     score: number,
     note: string
-  ) => void;
-  archiveCyclePerfToFiles: () => void;
+  ) => Promise<boolean>;
+  archiveCyclePerfToFiles: () => Promise<boolean>;
   saveCompetencyAssessment: (
     empId: string,
     scores: CompetencyFiveScores,
     note: string,
     developmentAction: HrEmployeeArchive['developmentAction']
-  ) => void;
+  ) => Promise<boolean>;
   addContributionItem: (
     empId: string,
     item: { dimension: string; title: string; metricText: string; points: number },
     autoKeyToDismiss?: string
-  ) => void;
+  ) => Promise<boolean>;
   dismissAutoContrib: (key: string) => void;
-  saveEmployeeIdp: (empId: string, plan: EmployeeIdpPlan) => void;
-  updatePortraitMold: (track: PortraitTrackKey, patch: Partial<HrRolePortraitMold>) => void;
-  syncMoldToRecruitment: (track: PortraitTrackKey) => void;
+  saveEmployeeIdp: (empId: string, plan: EmployeeIdpPlan) => Promise<boolean>;
+  updatePortraitMold: (track: PortraitTrackKey, patch: Partial<HrRolePortraitMold>) => Promise<boolean>;
+  syncMoldToRecruitment: (track: PortraitTrackKey) => Promise<boolean>;
 }
 
 const CANDIDATE_STAGE_FLOW: HrCandidateStage[] = [
@@ -265,11 +272,11 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const refreshHrView = useCallback(
-    (view: HrViewKey) => {
+    (view: HrViewKey, force = false) => {
       if (!isRemoteApiMode() || !user?.id || !hasValidRemoteAuthToken() || isLoginRoute()) return;
       const syncKey = `${user.id}:${user.username}:${view}`;
       const now = Date.now();
-      if (lastSyncRef.current.key === syncKey && now - lastSyncRef.current.ts < 180) {
+      if (!force && lastSyncRef.current.key === syncKey && now - lastSyncRef.current.ts < 180) {
         return;
       }
       lastSyncRef.current = { key: syncKey, ts: now };
@@ -441,7 +448,11 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const addEmployee = useCallback(
-    (payload: {
+    async (payload: {
+      employeeId?: string;
+      deptId?: string;
+      username?: string;
+      hireDate?: string;
       name: string;
       dept: string;
       title: string;
@@ -456,10 +467,10 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       resumeSummary?: string;
       vendorCerts?: string[];
       competencyScores?: CompetencyFiveScores;
-    }) => {
+    }): Promise<boolean> => {
       const today = getTodayStr();
-      const newId = nextHrUid('emp');
-      const codeNum = String(state.employees.length + 16).padStart(3, '0');
+      const newId = payload.employeeId?.trim() || nextHrUid('emp');
+      const codeNum = String(stateRef.current.employees.length + 16).padStart(3, '0');
       const extraVendorCerts: EmployeeCertificate[] = (payload.vendorCerts || []).map((v, idx) => ({
         id: nextHrUid(`cert-v-${idx}`),
         name: `${v}原厂专业认证`,
@@ -470,19 +481,19 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         issueDate: '2025-06-15',
         expireDate: '2028-06-15',
       }));
-      const archive: HrEmployeeArchive = {
+      const draftArchive: HrEmployeeArchive = {
         id: newId,
         empCode: `ZA-${codeNum}`,
         name: payload.name.trim(),
-        username: `user${codeNum}`,
+        username: payload.username?.trim() || `user${codeNum}`,
         dept: payload.dept,
         title: payload.title.trim(),
         track: payload.track,
         level: payload.workYears >= 6 ? 'P6' : 'P5',
         status: '试用期',
-        joinDate: today,
+        joinDate: payload.hireDate || today,
         phone: payload.phone.trim() || '13800138999',
-        email: `user${codeNum}@zhonganoa.cn`,
+        email: `${payload.username?.trim() || `user${codeNum}`}@zhonganoa.cn`,
         education: payload.education,
         school: payload.school.trim() || '深圳大学',
         major: payload.major.trim() || '计算机科学与技术',
@@ -532,8 +543,20 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         contributions: [],
       };
 
+      const existingIds = new Set(stateRef.current.employees.map((e) => e.id));
+      const res = await hrApi.createEmployee(payload, draftArchive, {
+        existingEmployeeIds: existingIds,
+        isAdmin: Boolean(user?.isAdmin),
+      });
+      if (res.source === 'fallback') {
+        pushToast(`员工建档失败：${res.fallbackReason || '请检查填写信息后重试'}`, 'error');
+        return false;
+      }
+
+      const archive = res.data;
+      const remotePayrollId = res.meta?.payrollId;
       const att: HrAttendanceSummary = {
-        empId: newId,
+        empId: archive.id,
         empName: archive.name,
         dept: archive.dept,
         track: archive.track,
@@ -549,9 +572,9 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const social = Math.round(payload.baseMonthlySalary * 0.13);
       const perf = Math.round(payload.baseMonthlySalary * 0.25);
       const slip: HrPayrollSlip = {
-        id: `pay-${Date.now()}`,
+        id: remotePayrollId || `pay-${Date.now()}`,
         month: '2026-12',
-        empId: newId,
+        empId: archive.id,
         empName: archive.name,
         dept: archive.dept,
         title: archive.title,
@@ -565,33 +588,45 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       setState((prev) => ({
         ...prev,
-        employees: [archive, ...prev.employees],
-        attendanceList: [att, ...prev.attendanceList],
-        payrollSlips: [slip, ...prev.payrollSlips],
+        employees: [archive, ...prev.employees.filter((e) => e.id !== archive.id)],
+        attendanceList: [att, ...prev.attendanceList.filter((a) => a.empId !== archive.id)],
+        payrollSlips: [slip, ...prev.payrollSlips.filter((p) => p.empId !== archive.id)],
       }));
-      void hrApi.createEmployee(payload, archive);
       pushToast(`已建立 ${archive.name} 的全周期员工档案`, 'success');
+      return true;
     },
-    [state.employees.length, pushToast]
+    [user?.isAdmin, pushToast]
   );
 
   const addEmployeeCertificate = useCallback(
-    (empId: string, cert: Omit<EmployeeCertificate, 'id'>) => {
-      const item: EmployeeCertificate = { ...cert, id: nextHrUid('cert') };
+    async (empId: string, cert: Omit<EmployeeCertificate, 'id'>): Promise<boolean> => {
+      const localItem: EmployeeCertificate = { ...cert, id: nextHrUid('cert') };
+      const res = await hrApi.addEmployeeCertificateApi(empId, cert, localItem);
+      if (res.source === 'fallback') {
+        pushToast(`归档证书失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
+      const savedItem = res.data;
       setState((prev) => ({
         ...prev,
         employees: prev.employees.map((e) =>
-          e.id === empId ? { ...e, certificates: [item, ...e.certificates] } : e
+          e.id === empId ? { ...e, certificates: [savedItem, ...e.certificates] } : e
         ),
       }));
-      void hrApi.addEmployeeCertificateApi(empId, cert, item);
-      pushToast(`已归档证书：${cert.name}`, 'success');
+      pushToast(`已归档证书：${savedItem.name}`, 'success');
+      return true;
     },
     [pushToast]
   );
 
   const renewEmployeeCertificate = useCallback(
-    (empId: string, certId: string, nextExpireDate: string) => {
+    async (empId: string, certId: string, nextExpireDate: string): Promise<boolean> => {
+      const res = await hrApi.renewEmployeeCertificateApi(empId, certId, nextExpireDate);
+      if (res.source === 'fallback') {
+        pushToast(`证书续期失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
+      const savedExpire = res.data.expireDate;
       setState((prev) => ({
         ...prev,
         employees: prev.employees.map((e) =>
@@ -599,25 +634,30 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ? {
                 ...e,
                 certificates: e.certificates.map((c) =>
-                  c.id === certId ? { ...c, expireDate: nextExpireDate } : c
+                  c.id === certId ? { ...c, expireDate: savedExpire } : c
                 ),
               }
             : e
         ),
       }));
-      void hrApi.renewEmployeeCertificateApi(empId, certId, nextExpireDate);
-      pushToast(`证书有效期已更新至 ${nextExpireDate}`, 'success');
+      pushToast(`证书有效期已更新至 ${savedExpire}`, 'success');
+      return true;
     },
     [pushToast]
   );
 
   const applyLifecycleEvent = useCallback(
-    (
+    async (
       empId: string,
       action: '试用转正' | '晋升调级' | '离职归档',
       detail: string,
       nextTitle?: string
-    ) => {
+    ): Promise<boolean> => {
+      const res = await hrApi.applyLifecycleEventApi(empId, action, detail, nextTitle);
+      if (res.source === 'fallback') {
+        pushToast(`${action}保存失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
       const today = getTodayStr();
       setState((prev) => ({
         ...prev,
@@ -654,28 +694,67 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
         }),
       }));
-      void hrApi.applyLifecycleEventApi(empId, action, detail, nextTitle);
       pushToast(`已记录${action}并更新档案轨迹`, 'success');
+      return true;
     },
     [pushToast]
   );
 
   const offboardEmployeeWithHandover = useCallback(
-    (payload: {
+    async (payload: {
       empId: string;
       detail: string;
+      successorId?: string;
       successorName?: string;
       customerIds?: string[];
       syncActiveProjects?: boolean;
-    }) => {
-      applyLifecycleEvent(payload.empId, '离职归档', payload.detail);
-      void hrApi.offboardWithHandoverApi(payload);
+    }): Promise<boolean> => {
+      const matchedSuccessor = payload.successorId
+        ? stateRef.current.employees.find((e) => e.id === payload.successorId)
+        : payload.successorName
+        ? stateRef.current.employees.find((e) => e.name === payload.successorName?.trim())
+        : undefined;
+      const res = await hrApi.offboardWithHandoverApi({
+        ...payload,
+        successorId: payload.successorId || matchedSuccessor?.id,
+        successorName: payload.successorName || matchedSuccessor?.name,
+      });
+      if (res.source === 'fallback') {
+        pushToast(`离职交接归档失败：${res.fallbackReason || '请确认已选择在职销售接棒人'}`, 'error');
+        return false;
+      }
+      const today = getTodayStr();
+      setState((prev) => ({
+        ...prev,
+        employees: prev.employees.map((e) =>
+          e.id === payload.empId
+            ? {
+                ...e,
+                status: '已离职',
+                leaveDate: today,
+                leaveReason: payload.detail,
+                developmentAction: '离职人才库留底',
+                milestones: [
+                  ...e.milestones,
+                  {
+                    id: nextHrUid('ms'),
+                    date: today,
+                    event: '离职归档',
+                    detail: payload.detail,
+                  },
+                ],
+              }
+            : e
+        ),
+      }));
+      pushToast('已完成离职归档与客户项目接棒交接', 'success');
+      return true;
     },
-    [applyLifecycleEvent]
+    [pushToast]
   );
 
   const addCandidate = useCallback(
-    (payload: {
+    async (payload: {
       name: string;
       applyTitle: string;
       track: HrRoleTrack;
@@ -690,14 +769,14 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       interviewer: string;
       candScores?: CompetencyFiveScores;
       interviewNote?: string;
-    }) => {
+    }): Promise<boolean> => {
       const moldKey: PortraitTrackKey =
         payload.track === '商务职能' ? '销售序列' : payload.track;
-      const bench = state.portraitMolds[moldKey].benchmarkScores;
+      const bench = stateRef.current.portraitMolds[moldKey].benchmarkScores;
       const boost = payload.vendorCerts.length >= 2 ? 2 : -4;
-      const cand: HrCandidateRecord = {
+      const localCand: HrCandidateRecord = {
         id: nextHrUid('cand'),
-        code: `ZP-202612-${String(state.candidates.length + 6).padStart(2, '0')}`,
+        code: `ZP-202612-${String(stateRef.current.candidates.length + 6).padStart(2, '0')}`,
         name: payload.name.trim(),
         applyTitle: payload.applyTitle.trim(),
         track: payload.track,
@@ -721,15 +800,21 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         interviewNote: payload.interviewNote?.trim() || '已按岗位人才画像模具完成简历初评',
         updatedAt: getTodayStr(),
       };
-      setState((prev) => ({ ...prev, candidates: [cand, ...prev.candidates] }));
-      void hrApi.createCandidateApi(payload, cand);
-      pushToast(`候选人 ${cand.name} 已录入并完成画像匹配`, 'success');
+      const res = await hrApi.createCandidateApi(payload, localCand);
+      if (res.source === 'fallback') {
+        pushToast(`录入候选人失败：${res.fallbackReason || '请检查部门与岗位信息后重试'}`, 'error');
+        return false;
+      }
+      const savedCand = res.data;
+      setState((prev) => ({ ...prev, candidates: [savedCand, ...prev.candidates] }));
+      pushToast(`候选人 ${savedCand.name} 已录入并完成画像匹配`, 'success');
+      return true;
     },
-    [state.candidates.length, state.portraitMolds, pushToast]
+    [pushToast]
   );
 
   const updateCandidateInterview = useCallback(
-    (
+    async (
       candId: string,
       patch: {
         candScores?: CompetencyFiveScores;
@@ -737,20 +822,26 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         interviewer?: string;
         advanceStage?: boolean;
       }
-    ) => {
-      let nextStageLabel = '';
+    ): Promise<boolean> => {
+      const target = stateRef.current.candidates.find((c) => c.id === candId);
+      if (!target) return false;
+      const idx = CANDIDATE_STAGE_FLOW.indexOf(target.stage);
+      const nextStage: HrCandidateStage =
+        patch.advanceStage && target.stage !== 'Offer待入职' && target.stage !== '已入职'
+          ? CANDIDATE_STAGE_FLOW[Math.min(idx + 1, CANDIDATE_STAGE_FLOW.length - 2)]
+          : target.stage;
+
+      const res = await hrApi.updateCandidateInterviewApi(candId, patch, nextStage);
+      if (res.source === 'fallback') {
+        pushToast(`更新面试评估失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
+
+      const nextStageLabel = patch.advanceStage && nextStage !== target.stage ? nextStage : '';
       setState((prev) => ({
         ...prev,
         candidates: prev.candidates.map((c) => {
           if (c.id !== candId) return c;
-          const idx = CANDIDATE_STAGE_FLOW.indexOf(c.stage);
-          const nextStage =
-            patch.advanceStage && c.stage !== 'Offer待入职' && c.stage !== '已入职'
-              ? CANDIDATE_STAGE_FLOW[Math.min(idx + 1, CANDIDATE_STAGE_FLOW.length - 2)]
-              : c.stage;
-          if (patch.advanceStage && nextStage !== c.stage) {
-            nextStageLabel = nextStage;
-          }
           return {
             ...c,
             candScores: patch.candScores ? { ...patch.candScores } : c.candScores,
@@ -761,48 +852,51 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
         }),
       }));
-      void hrApi.updateCandidateInterviewApi(candId, patch);
       pushToast(
         nextStageLabel
           ? `已保存面试评估并推进至「${nextStageLabel}」`
           : '候选人面试评估与画像评分已更新',
         'success'
       );
+      return true;
     },
     [pushToast]
   );
 
   const advanceCandidateStage = useCallback(
-    (candId: string) => {
-      let nextStageValue: HrCandidateStage | '' = '';
+    async (candId: string): Promise<boolean> => {
+      const target = stateRef.current.candidates.find((c) => c.id === candId);
+      if (!target || target.stage === '已入职') return false;
+      const idx = CANDIDATE_STAGE_FLOW.indexOf(target.stage);
+      const nextStage = CANDIDATE_STAGE_FLOW[Math.min(idx + 1, CANDIDATE_STAGE_FLOW.length - 2)];
+      const res = await hrApi.advanceCandidateStageApi(candId, nextStage);
+      if (res.source === 'fallback') {
+        pushToast(`推进候选人阶段失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
       setState((prev) => ({
         ...prev,
-        candidates: prev.candidates.map((c) => {
-          if (c.id !== candId) return c;
-          const idx = CANDIDATE_STAGE_FLOW.indexOf(c.stage);
-          const next = CANDIDATE_STAGE_FLOW[Math.min(idx + 1, CANDIDATE_STAGE_FLOW.length - 2)];
-          nextStageValue = next;
-          return { ...c, stage: next, updatedAt: getTodayStr() };
-        }),
+        candidates: prev.candidates.map((c) =>
+          c.id === candId ? { ...c, stage: nextStage, updatedAt: getTodayStr() } : c
+        ),
       }));
-      if (nextStageValue) {
-        void hrApi.advanceCandidateStageApi(candId, nextStageValue);
-        pushToast(`候选人已推进至「${nextStageValue}」`, 'success');
-      }
+      pushToast(`候选人已推进至「${nextStage}」`, 'success');
+      return true;
     },
     [pushToast]
   );
 
   const onboardCandidate = useCallback(
-    (candId: string): string | null => {
-      const cand = state.candidates.find((c) => c.id === candId);
+    async (candId: string): Promise<string | null> => {
+      const cand = stateRef.current.candidates.find((c) => c.id === candId);
       if (!cand || cand.stage === '已入职') return null;
 
       const today = getTodayStr();
       const newId = nextHrUid('emp');
-      const codeNum = String(state.employees.length + 16).padStart(3, '0');
+      const codeNum = String(stateRef.current.employees.length + 16).padStart(3, '0');
       const parsedK = parseInt(cand.expectedSalaryK, 10);
       const baseSalary = Number.isFinite(parsedK) && parsedK > 0 ? parsedK * 1000 : 18000;
+      const uniqueUsername = `emp_${Date.now().toString(36)}_${codeNum}`;
 
       const certs: EmployeeCertificate[] = [
         {
@@ -825,11 +919,11 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         })),
       ];
 
-      const newEmp: HrEmployeeArchive = {
+      const draftEmp: HrEmployeeArchive = {
         id: newId,
         empCode: `ZA-${codeNum}`,
         name: cand.name,
-        username: `emp${codeNum}`,
+        username: uniqueUsername,
         dept: cand.dept,
         title: cand.applyTitle,
         track: cand.track,
@@ -837,7 +931,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         status: '试用期',
         joinDate: today,
         phone: '13823109928',
-        email: `emp${codeNum}@zhonganoa.cn`,
+        email: `${uniqueUsername}@zhonganoa.cn`,
         education: cand.education,
         school: cand.school,
         major: '网络与信息安全',
@@ -875,6 +969,13 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         contributions: [],
       };
 
+      const res = await hrApi.onboardCandidateApi(candId, draftEmp);
+      if (res.source === 'fallback') {
+        pushToast(`办理入职失败：${res.fallbackReason || '请确认候选人处于 Offer 阶段后重试'}`, 'error');
+        return null;
+      }
+
+      const newEmp = res.data.employee;
       const social = Math.round(baseSalary * 0.13);
       const perf = Math.round(baseSalary * 0.25);
 
@@ -886,7 +987,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         employees: [newEmp, ...prev.employees],
         attendanceList: [
           {
-            empId: newId,
+            empId: newEmp.id,
             empName: cand.name,
             dept: cand.dept,
             track: cand.track,
@@ -904,7 +1005,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           {
             id: nextHrUid('pay'),
             month: '2026-12',
-            empId: newId,
+            empId: newEmp.id,
             empName: cand.name,
             dept: cand.dept,
             title: cand.applyTitle,
@@ -918,90 +1019,149 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...prev.payrollSlips,
         ],
       }));
-      void hrApi.onboardCandidateApi(candId, newEmp);
       pushToast(`${cand.name} 已办理入职并生成员工全周期档案（${newEmp.empCode}）`, 'success');
-      return newId;
+      return newEmp.id;
     },
-    [state.candidates, state.employees.length, pushToast]
+    [pushToast]
   );
 
   const submitLeaveRequest = useCallback(
-    (payload: Omit<HrLeaveRequest, 'id' | 'code' | 'status'>) => {
-      const req: HrLeaveRequest = {
-        ...payload,
+    async (
+      payload: Omit<HrLeaveRequest, 'id' | 'code' | 'status'> & { employeeId?: string }
+    ): Promise<boolean> => {
+      const matchedEmp =
+        (payload.employeeId &&
+          stateRef.current.employees.find((e) => e.id === payload.employeeId)) ||
+        stateRef.current.employees.find(
+          (e) =>
+            (user?.id && e.id === user.id) ||
+            (user?.username &&
+              (e.username.toLowerCase() === user.username.toLowerCase() ||
+                e.id.toLowerCase() === `user:${user.username.toLowerCase()}`)) ||
+            e.name === payload.empName
+        );
+      const resolvedEmpId =
+        payload.employeeId?.trim() ||
+        matchedEmp?.id ||
+        user?.id ||
+        (user?.username ? `user:${user.username.trim().toLowerCase()}` : '');
+
+      const localReq: HrLeaveRequest = {
+        empName: payload.empName,
+        dept: payload.dept,
+        type: payload.type,
+        startDate: payload.startDate,
+        endDate: payload.endDate,
+        days: payload.days,
+        reason: payload.reason,
+        approver: payload.approver,
         id: nextHrUid('lv'),
-        code: `JQ-202612-${String(state.leaveRequests.length + 19).padStart(3, '0')}`,
+        code: `JQ-202612-${String(stateRef.current.leaveRequests.length + 19).padStart(3, '0')}`,
         status: '待处理',
       };
-      setState((prev) => ({ ...prev, leaveRequests: [req, ...prev.leaveRequests] }));
-      void hrApi.submitLeaveRequestApi(payload, req);
+      const res = await hrApi.submitLeaveRequestApi(
+        { ...payload, employeeId: resolvedEmpId },
+        localReq
+      );
+      if (res.source === 'fallback') {
+        pushToast(`提交假勤失败：${res.fallbackReason || '请检查日期与事由后重试'}`, 'error');
+        return false;
+      }
+      const savedReq = res.data;
+      setState((prev) => ({ ...prev, leaveRequests: [savedReq, ...prev.leaveRequests] }));
       pushToast('假勤申请已提交', 'success');
+      return true;
     },
-    [state.leaveRequests.length, pushToast]
+    [user?.id, user?.username, pushToast]
   );
 
   const decideLeaveRequest = useCallback(
-    (id: string, decision: '已通过' | '驳回') => {
+    async (id: string, decision: '已通过' | '驳回'): Promise<boolean> => {
+      const res = await hrApi.decideLeaveRequestApi(id, decision);
+      if (res.source === 'fallback') {
+        pushToast(`假勤审批失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
       setState((prev) => ({
         ...prev,
         leaveRequests: prev.leaveRequests.map((r) =>
           r.id === id ? { ...r, status: decision } : r
         ),
       }));
-      void hrApi.decideLeaveRequestApi(id, decision);
       pushToast(`假勤单已${decision}`, decision === '已通过' ? 'success' : 'warning');
+      return true;
     },
     [pushToast]
   );
 
-  const releaseAllPendingPayrolls = useCallback(() => {
+  const releaseAllPendingPayrolls = useCallback(async (): Promise<boolean> => {
     if (!canViewAllSalaries) {
       pushToast('仅人事或财务管理员可执行批量发薪', 'warning');
-      return;
+      return false;
     }
-    setState((prev) => ({
-      ...prev,
-      payrollSlips: prev.payrollSlips.map((p) => ({ ...p, status: '已发放' })),
-    }));
-    void hrApi.releaseAllPayrollsApi(user);
-    pushToast('本月待发工资条已全部确认发放', 'success');
+    try {
+      const res = await hrApi.releaseAllPayrollsApi(user);
+      if (res.source === 'fallback') {
+        pushToast(`批量发薪失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
+      setState((prev) => ({
+        ...prev,
+        payrollSlips: prev.payrollSlips.map((p) => ({ ...p, status: '已发放' })),
+      }));
+      pushToast('本月待发工资条已全部确认发放', 'success');
+      return true;
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '批量发薪失败', 'error');
+      return false;
+    }
   }, [canViewAllSalaries, user, pushToast]);
 
   const releaseSinglePayroll = useCallback(
-    (slipId: string) => {
+    async (slipId: string): Promise<boolean> => {
       if (!canViewAllSalaries) {
         pushToast('仅人事或财务管理员可确认发放工资条', 'warning');
-        return;
+        return false;
       }
-      let empName = '';
-      setState((prev) => ({
-        ...prev,
-        payrollSlips: prev.payrollSlips.map((p) => {
-          if (p.id !== slipId) return p;
-          empName = p.empName;
-          return { ...p, status: '已发放' };
-        }),
-      }));
-      void hrApi.releaseSinglePayrollApi(user, slipId);
-      if (empName) pushToast(`已向 ${empName} 发放本月电子工资条`, 'success');
+      const targetSlip = stateRef.current.payrollSlips.find((p) => p.id === slipId);
+      try {
+        const res = await hrApi.releaseSinglePayrollApi(user, slipId);
+        if (res.source === 'fallback') {
+          pushToast(`发放工资条失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+          return false;
+        }
+        setState((prev) => ({
+          ...prev,
+          payrollSlips: prev.payrollSlips.map((p) =>
+            p.id === slipId ? { ...p, status: '已发放' } : p
+          ),
+        }));
+        if (targetSlip?.empName) {
+          pushToast(`已向 ${targetSlip.empName} 发放本月电子工资条`, 'success');
+        }
+        return true;
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '发放工资条失败', 'error');
+        return false;
+      }
     },
     [canViewAllSalaries, user, pushToast]
   );
 
   const recordSalaryOrHonor = useCallback(
-    (payload: {
+    async (payload: {
       empId: string;
       changeType: '年度调薪' | '晋升调薪' | '荣誉表彰';
       afterSalary?: number;
       honorTitle?: string;
       reason: string;
-    }) => {
+    }): Promise<boolean> => {
       if (payload.changeType !== '荣誉表彰' && !canViewAllSalaries) {
         pushToast('仅人事或财务管理员可登记调薪变动', 'warning');
-        return;
+        return false;
       }
-      const emp = state.employees.find((e) => e.id === payload.empId);
-      if (!emp) return;
+      const emp = stateRef.current.employees.find((e) => e.id === payload.empId);
+      if (!emp) return false;
       const today = getTodayStr();
       const before = emp.baseMonthlySalary;
       const after =
@@ -1010,7 +1170,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           : before;
       const raisePct = before > 0 ? Number((((after - before) / before) * 100).toFixed(1)) : 0;
 
-      const logItem: HrSalaryHonorLog = {
+      const localLog: HrSalaryHonorLog = {
         id: nextHrUid('sh'),
         year: 2026,
         date: today,
@@ -1024,83 +1184,104 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         reason: payload.reason.trim(),
       };
 
-      setState((prev) => ({
-        ...prev,
-        salaryHonorLogs: [logItem, ...prev.salaryHonorLogs],
-        payrollSlips: prev.payrollSlips.map((p) =>
-          p.empId === emp.id
-            ? {
-                ...p,
-                basePay: after,
-                netPay: after + p.perfBonus + p.contributionBonus - p.socialDeduction,
-              }
-            : p
-        ),
-        employees: prev.employees.map((e) => {
-          if (e.id !== emp.id) return e;
-          const has2026 = e.annualRecords.some((r) => r.year === 2026);
-          const nextAnnual = has2026
-            ? e.annualRecords.map((r) =>
-                r.year === 2026
-                  ? {
-                      ...r,
-                      salaryMonthlyAfter: after,
-                      raisePercent:
-                        r.salaryMonthlyBefore > 0
-                          ? Number(
-                              (
-                                ((after - r.salaryMonthlyBefore) / r.salaryMonthlyBefore) *
-                                100
-                              ).toFixed(1)
-                            )
-                          : raisePct,
-                      honors: payload.honorTitle?.trim()
-                        ? Array.from(new Set([...r.honors, payload.honorTitle.trim()]))
-                        : r.honors,
-                      summary: payload.reason.trim() || r.summary,
-                    }
-                  : r
-              )
-            : [
-                ...e.annualRecords,
-                {
-                  year: 2026,
-                  perfGrade: e.currentPerfGrade,
-                  perfScore: e.currentPerfScore,
-                  salaryMonthlyBefore: before,
-                  salaryMonthlyAfter: after,
-                  raisePercent: raisePct,
-                  honors: payload.honorTitle?.trim() ? [payload.honorTitle.trim()] : [],
-                  summary: payload.reason.trim(),
-                },
-              ];
+      try {
+        const res = await hrApi.recordSalaryOrHonorApi(user, payload, localLog);
+        if (res.source === 'fallback') {
+          pushToast(`登记${payload.changeType}失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+          return false;
+        }
+        const logItem = res.data;
+        setState((prev) => ({
+          ...prev,
+          salaryHonorLogs: [logItem, ...prev.salaryHonorLogs],
+          payrollSlips: prev.payrollSlips.map((p) =>
+            p.empId === emp.id
+              ? {
+                  ...p,
+                  basePay: after,
+                  netPay: after + p.perfBonus + p.contributionBonus - p.socialDeduction,
+                }
+              : p
+          ),
+          employees: prev.employees.map((e) => {
+            if (e.id !== emp.id) return e;
+            const has2026 = e.annualRecords.some((r) => r.year === 2026);
+            const nextAnnual = has2026
+              ? e.annualRecords.map((r) =>
+                  r.year === 2026
+                    ? {
+                        ...r,
+                        salaryMonthlyAfter: after,
+                        raisePercent:
+                          r.salaryMonthlyBefore > 0
+                            ? Number(
+                                (
+                                  ((after - r.salaryMonthlyBefore) / r.salaryMonthlyBefore) *
+                                  100
+                                ).toFixed(1)
+                              )
+                            : raisePct,
+                        honors: payload.honorTitle?.trim()
+                          ? Array.from(new Set([...r.honors, payload.honorTitle.trim()]))
+                          : r.honors,
+                        summary: payload.reason.trim() || r.summary,
+                      }
+                    : r
+                )
+              : [
+                  ...e.annualRecords,
+                  {
+                    year: 2026,
+                    perfGrade: e.currentPerfGrade,
+                    perfScore: e.currentPerfScore,
+                    salaryMonthlyBefore: before,
+                    salaryMonthlyAfter: after,
+                    raisePercent: raisePct,
+                    honors: payload.honorTitle?.trim() ? [payload.honorTitle.trim()] : [],
+                    summary: payload.reason.trim(),
+                  },
+                ];
 
-          return {
-            ...e,
-            baseMonthlySalary: after,
-            annualRecords: nextAnnual,
-            milestones: [
-              ...e.milestones,
-              {
-                id: nextHrUid('ms'),
-                date: today,
-                event: payload.changeType === '荣誉表彰' ? '年度表彰' : '晋升调级',
-                detail: `${payload.changeType}${
-                  payload.honorTitle ? `「${payload.honorTitle}」` : ''
-                }：${payload.reason}`,
-              },
-            ],
-          };
-        }),
-      }));
-      void hrApi.recordSalaryOrHonorApi(user, payload, logItem);
-      pushToast(`已登记 ${emp.name} 的${payload.changeType}并记入个人成长档案`, 'success');
+            return {
+              ...e,
+              baseMonthlySalary: after,
+              annualRecords: nextAnnual,
+              milestones: [
+                ...e.milestones,
+                {
+                  id: nextHrUid('ms'),
+                  date: today,
+                  event: payload.changeType === '荣誉表彰' ? '年度表彰' : '晋升调级',
+                  detail: `${payload.changeType}${
+                    payload.honorTitle ? `「${payload.honorTitle}」` : ''
+                  }：${payload.reason}`,
+                },
+              ],
+            };
+          }),
+        }));
+        pushToast(`已登记 ${emp.name} 的${payload.changeType}并记入个人成长档案`, 'success');
+        return true;
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : `登记${payload.changeType}失败`, 'error');
+        return false;
+      }
     },
-    [canViewAllSalaries, state.employees, user, pushToast]
+    [canViewAllSalaries, user, pushToast]
   );
 
   const calibrateEmployeePerf = useCallback(
-    (empId: string, grade: HrPerformanceGrade, score: number, note: string) => {
+    async (
+      empId: string,
+      grade: HrPerformanceGrade,
+      score: number,
+      note: string
+    ): Promise<boolean> => {
+      const res = await hrApi.calibratePerformanceApi(empId, grade, score, note, 2026);
+      if (res.source === 'fallback') {
+        pushToast(`绩效校准保存失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
       setState((prev) => ({
         ...prev,
         employees: prev.employees.map((e) => {
@@ -1133,24 +1314,43 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
         }),
       }));
-      void hrApi.calibratePerformanceApi(empId, grade, score, note);
       pushToast('绩效核定结果已更新并联动人才九宫格', 'success');
+      return true;
     },
     [pushToast]
   );
 
-  const archiveCyclePerfToFiles = useCallback(() => {
-    void hrApi.archiveCyclePerformanceApi(2026);
+  const archiveCyclePerfToFiles = useCallback(async (): Promise<boolean> => {
+    const res = await hrApi.archiveCyclePerformanceApi(2026, stateRef.current.employees);
+    if (res.source === 'fallback') {
+      pushToast(`归档绩效失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+      return false;
+    }
     pushToast('本周期全员绩效结果已归档至员工历年档案', 'success');
+    return true;
   }, [pushToast]);
 
   const saveCompetencyAssessment = useCallback(
-    (
+    async (
       empId: string,
       scores: CompetencyFiveScores,
       note: string,
       developmentAction: HrEmployeeArchive['developmentAction']
-    ) => {
+    ): Promise<boolean> => {
+      const emp = stateRef.current.employees.find((e) => e.id === empId);
+      const contribPoints = emp ? emp.contributions.reduce((s, c) => s + c.points, 0) : 0;
+      const compositeScore = Math.min(
+        99,
+        calcAvgCompetency(scores) + Math.min(8, Math.round(contribPoints / 10))
+      );
+      const res = await hrApi.saveCompetencyAssessmentApi(empId, scores, note, developmentAction, {
+        year: 2026,
+        compositeScore,
+      });
+      if (res.source === 'fallback') {
+        pushToast(`能力评估保存失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
       setState((prev) => ({
         ...prev,
         employees: prev.employees.map((e) =>
@@ -1164,19 +1364,19 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : e
         ),
       }));
-      void hrApi.saveCompetencyAssessmentApi(empId, scores, note, developmentAction);
       pushToast('年度能力评估已保存，九宫格与人才画像已刷新', 'success');
+      return true;
     },
     [pushToast]
   );
 
   const addContributionItem = useCallback(
-    (
+    async (
       empId: string,
       item: { dimension: string; title: string; metricText: string; points: number },
       autoKeyToDismiss?: string
-    ) => {
-      const rec: ContributionRecord = {
+    ): Promise<boolean> => {
+      const localRec: ContributionRecord = {
         id: nextHrUid('ct'),
         year: 2026,
         dimension: item.dimension,
@@ -1186,17 +1386,23 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         verifiedBy: user?.name || '向望俊',
         date: getTodayStr(),
       };
+      const res = await hrApi.addContributionApi(empId, item, localRec);
+      if (res.source === 'fallback') {
+        pushToast(`登记贡献失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
+      const savedRec = res.data;
       setState((prev) => ({
         ...prev,
         dismissedContribKeys: autoKeyToDismiss
           ? Array.from(new Set([...(prev.dismissedContribKeys || []), autoKeyToDismiss]))
           : prev.dismissedContribKeys,
         employees: prev.employees.map((e) =>
-          e.id === empId ? { ...e, contributions: [rec, ...e.contributions] } : e
+          e.id === empId ? { ...e, contributions: [savedRec, ...e.contributions] } : e
         ),
       }));
-      void hrApi.addContributionApi(empId, item, rec);
       pushToast(`已核验入账（+${item.points} 贡献值）`, 'success');
+      return true;
     },
     [user?.name, pushToast]
   );
@@ -1209,18 +1415,29 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const saveEmployeeIdp = useCallback(
-    (empId: string, plan: EmployeeIdpPlan) => {
-      const savedPlan = { ...plan, updatedAt: getTodayStr() };
+    async (empId: string, plan: EmployeeIdpPlan): Promise<boolean> => {
+      const mentorEmp =
+        stateRef.current.employees.find(
+          (e) => e.name === plan.mentorName?.trim() || e.id === plan.mentorName?.trim()
+        ) ||
+        stateRef.current.employees.find((e) => e.id !== empId && e.status !== '已离职');
+      const mentorId = mentorEmp?.id || user?.id || empId;
+      const res = await hrApi.saveEmployeeIdpApi(empId, plan, { mentorId });
+      if (res.source === 'fallback') {
+        pushToast(`保存个人 IDP 失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
+      const savedPlan = res.data;
       setState((prev) => ({
         ...prev,
         employees: prev.employees.map((e) =>
           e.id === empId ? { ...e, idpPlan: savedPlan } : e
         ),
       }));
-      void hrApi.saveEmployeeIdpApi(empId, savedPlan);
       pushToast('个人培养与导师带教方案已写入员工档案', 'success');
+      return true;
     },
-    [pushToast]
+    [user?.id, pushToast]
   );
 
   const discoveredContribs = useMemo(
@@ -1248,7 +1465,13 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const updatePortraitMold = useCallback(
-    (track: PortraitTrackKey, patch: Partial<HrRolePortraitMold>) => {
+    async (track: PortraitTrackKey, patch: Partial<HrRolePortraitMold>): Promise<boolean> => {
+      const currentMold = stateRef.current.portraitMolds[track];
+      const res = await hrApi.updatePortraitMoldApi(track, patch, currentMold);
+      if (res.source === 'fallback') {
+        pushToast(`保存画像模具失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
       setState((prev) => ({
         ...prev,
         portraitMolds: {
@@ -1260,14 +1483,20 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           },
         },
       }));
-      void hrApi.updatePortraitMoldApi(track, patch);
       pushToast(`${track}标杆人才画像模具已保存`, 'success');
+      return true;
     },
     [pushToast]
   );
 
   const syncMoldToRecruitment = useCallback(
-    (track: PortraitTrackKey) => {
+    async (track: PortraitTrackKey): Promise<boolean> => {
+      const currentMold = stateRef.current.portraitMolds[track];
+      const res = await hrApi.syncMoldToRecruitmentApi(track, currentMold);
+      if (res.source === 'fallback') {
+        pushToast(`同步画像模具失败：${res.fallbackReason || '请稍后重试'}`, 'error');
+        return false;
+      }
       setState((prev) => ({
         ...prev,
         portraitMolds: {
@@ -1278,8 +1507,8 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           },
         },
       }));
-      void hrApi.syncMoldToRecruitmentApi(track);
       pushToast(`已将「${track}」标杆画像同步至招聘选才标准`, 'success');
+      return true;
     },
     [pushToast]
   );

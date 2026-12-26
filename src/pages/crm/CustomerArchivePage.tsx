@@ -41,7 +41,9 @@ import {
   SegmentedTabs,
 } from '@/components/ui/StripeKit';
 import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
+import { isRemoteApiMode } from '@/services/api/auth.api';
 import {
+  CLAIM_REQUESTS_UPDATED_EVENT,
   customerApi,
   directoryItemToCustomerRecord,
   getCustomerCreditCode,
@@ -131,6 +133,26 @@ export const CustomerArchivePage: React.FC = () => {
   const [recordsDrawerOpen, setRecordsDrawerOpen] = useState(false);
   const [recordsTab, setRecordsTab] = useState<'claims' | 'transfers'>('claims');
   const [reviewComments, setReviewComments] = useState<Record<string, string>>({});
+  const [reviewingClaimId, setReviewingClaimId] = useState<string | null>(null);
+  const [remoteClaimRequests, setRemoteClaimRequests] = useState<CustomerClaimRequest[]>(() =>
+    customerApi.listStoredRemoteClaimRequests()
+  );
+
+  // 监听跨组件（如新建客户撞单划转）新增/更新的真实后端划转申请（含真实 UUID）
+  useEffect(() => {
+    const syncClaims = () => {
+      setRemoteClaimRequests(customerApi.listStoredRemoteClaimRequests());
+    };
+    syncClaims();
+    window.addEventListener(CLAIM_REQUESTS_UPDATED_EVENT, syncClaims);
+    window.addEventListener('storage', syncClaims);
+    return () => {
+      window.removeEventListener(CLAIM_REQUESTS_UPDATED_EVENT, syncClaims);
+      window.removeEventListener('storage', syncClaims);
+    };
+  }, [reloadSeq]);
+
+  const effectiveClaimRequests = isRemoteApiMode() ? remoteClaimRequests : customerClaimRequests;
 
   // 非管理员切换账号时同步锁定原负责人为本人
   useEffect(() => {
@@ -314,9 +336,9 @@ export const CustomerArchivePage: React.FC = () => {
     const mine = archiveCustomers.filter((c) => c.salesOwner === meName).length;
     const others = archiveCustomers.filter((c) => c.salesOwner !== meName).length;
     const needHandover = archiveCustomers.filter((c) => isDormant(c)).length;
-    const pendingClaims = customerClaimRequests.filter((r) => r.status === '待审批').length;
+    const pendingClaims = effectiveClaimRequests.filter((r) => r.status === '待审批').length;
     return { total: archiveCustomers.length, mine, others, needHandover, pendingClaims };
-  }, [archiveCustomers, meName, customerClaimRequests, empMap]);
+  }, [archiveCustomers, meName, effectiveClaimRequests, empMap]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
@@ -535,15 +557,36 @@ export const CustomerArchivePage: React.FC = () => {
       pushToast('请填写客户关系或跟进计划', 'warning');
       return;
     }
+    const ownerEmp = empMap.get(claimTarget.salesOwner);
+    const approverName =
+      ownerEmp?.manager && ownerEmp.manager !== '-' ? ownerEmp.manager : '陈志远';
     setClaimSubmitting(true);
     try {
-      await customerApi.submitClaimOrTransferRequest({
+      const res = await customerApi.submitClaimOrTransferRequest({
         customerId: claimTarget.id,
         customerName: claimTarget.name,
         currentOwner: claimTarget.salesOwner,
+        applicant: meName,
+        applicantDept: user?.department,
+        approver: approverName,
         reasonType: claimReasonType,
         relationDesc: claimDesc.trim(),
       });
+      if (isRemoteApiMode()) {
+        if (res.source !== 'remote') {
+          pushToast(res.fallbackReason || '提交归属划转申请失败', 'warning');
+          return;
+        }
+        setRemoteClaimRequests(customerApi.listStoredRemoteClaimRequests());
+        pushToast(
+          `已提交「${claimTarget.shortName || claimTarget.name}」归属划转申请`,
+          'success'
+        );
+        setClaimTarget(null);
+        setClaimDesc('');
+        setReloadSeq((n) => n + 1);
+        return;
+      }
       requestCustomerClaim({
         customerId: claimTarget.id,
         reasonType: claimReasonType,
@@ -599,24 +642,50 @@ export const CustomerArchivePage: React.FC = () => {
   };
 
   const handleReviewClaim = async (req: CustomerClaimRequest, decision: '已同意' | '已驳回') => {
+    if (reviewingClaimId) return;
     const comment = reviewComments[req.id] || '';
-    await customerApi.reviewClaimRequest(req.id, decision, comment);
-    handleCustomerClaim(req.id, decision);
-    setReviewComments((prev) => {
-      const next = { ...prev };
-      delete next[req.id];
-      return next;
-    });
-    setReloadSeq((n) => n + 1);
+    setReviewingClaimId(req.id);
+    try {
+      const res = await customerApi.reviewClaimRequest(req.id, decision, comment);
+      if (isRemoteApiMode()) {
+        if (res.source !== 'remote') {
+          pushToast(res.fallbackReason || '审批提交失败，请核对权限与申请状态', 'warning');
+          return;
+        }
+        setRemoteClaimRequests(customerApi.listStoredRemoteClaimRequests());
+        pushToast(
+          decision === '已同意'
+            ? `已同意「${req.customerName}」划转至 ${req.applicant}`
+            : `已驳回「${req.customerName}」归属划转申请`,
+          decision === '已同意' ? 'success' : 'info'
+        );
+        setReviewComments((prev) => {
+          const next = { ...prev };
+          delete next[req.id];
+          return next;
+        });
+        setReloadSeq((n) => n + 1);
+        return;
+      }
+      handleCustomerClaim(req.id, decision);
+      setReviewComments((prev) => {
+        const next = { ...prev };
+        delete next[req.id];
+        return next;
+      });
+      setReloadSeq((n) => n + 1);
+    } finally {
+      setReviewingClaimId(null);
+    }
   };
 
   const pendingClaimMap = useMemo(() => {
     const map = new Map<string, CustomerClaimRequest>();
-    customerClaimRequests
+    effectiveClaimRequests
       .filter((r) => r.status === '待审批')
       .forEach((r) => map.set(r.customerId, r));
     return map;
-  }, [customerClaimRequests]);
+  }, [effectiveClaimRequests]);
 
   const tierDisplay = (t: CustomerRecord['tier']) => methodologyConfig.tierLabels?.[t] || t;
 
@@ -1371,7 +1440,7 @@ export const CustomerArchivePage: React.FC = () => {
             value={recordsTab}
             onChange={(v) => setRecordsTab(v as 'claims' | 'transfers')}
             options={[
-              { value: 'claims', label: '归属划转申请', count: customerClaimRequests.length },
+              { value: 'claims', label: '归属划转申请', count: effectiveClaimRequests.length },
               { value: 'transfers', label: '客户交接台账', count: customerTransfers.length },
             ]}
           />
@@ -1379,10 +1448,10 @@ export const CustomerArchivePage: React.FC = () => {
           {recordsTab === 'claims' && (
             <DrawerSection title="归属划转审批单" tone="brand" noPadding>
               <div className="divide-y divide-[#EDF2F7]">
-                {customerClaimRequests.length === 0 ? (
+                {effectiveClaimRequests.length === 0 ? (
                   <div className="py-10 text-center text-slate-400">暂无归属申请记录</div>
                 ) : (
-                  customerClaimRequests.map((req) => (
+                  effectiveClaimRequests.map((req) => (
                     <div key={req.id} className="space-y-2 p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
@@ -1426,19 +1495,21 @@ export const CustomerArchivePage: React.FC = () => {
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => handleReviewClaim(req, '已驳回')}
-                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-[11px] font-semibold text-[#DC2626] hover:bg-rose-50"
+                              disabled={reviewingClaimId === req.id}
+                              onClick={() => void handleReviewClaim(req, '已驳回')}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-[11px] font-semibold text-[#DC2626] hover:bg-rose-50 disabled:opacity-50"
                             >
                               <X className="h-3 w-3" />
                               驳回
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleReviewClaim(req, '已同意')}
-                              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#0F8A5F] px-3 text-[11px] font-semibold text-white hover:bg-[#0B714D]"
+                              disabled={reviewingClaimId === req.id}
+                              onClick={() => void handleReviewClaim(req, '已同意')}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#0F8A5F] px-3 text-[11px] font-semibold text-white hover:bg-[#0B714D] disabled:opacity-50"
                             >
                               <Check className="h-3 w-3" />
-                              同意划转
+                              {reviewingClaimId === req.id ? '处理中...' : '同意划转'}
                             </button>
                           </div>
                         </div>
@@ -1491,6 +1562,7 @@ export const CustomerArchivePage: React.FC = () => {
       <CustomerFormDrawer
         open={createOpen}
         onClose={() => setCreateOpen(false)}
+        existingCustomers={archiveCustomers}
         onCreated={() => setReloadSeq((n) => n + 1)}
         onRequestTransfer={(existingCustomer) => {
           setCreateOpen(false);

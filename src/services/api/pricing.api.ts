@@ -6,9 +6,10 @@
  * 3. 同时输出含税与不含税双口径结果，以及战略产品占比、毛利红线差值与销采折扣剪刀差。
  */
 import { INITIAL_HUB_DATA } from '@/mock/hubSeedData';
-import { API_MODE, request } from '@/services/http';
+import { API_BASE_URL, API_MODE, getAuthToken, request, setAuthToken } from '@/services/http';
 import type { ApiCallResult } from '@/services/api/synergy.api';
 import type {
+  ApiResponse,
   EquipmentLineItem,
   HubRow,
   PriceApprovalFinancials,
@@ -292,6 +293,7 @@ export interface CreatedPriceApprovalRecord {
   financials: PriceApprovalFinancials;
   calculated: CalculatedPriceFinancials;
   items: EquipmentLineItem[];
+  meta?: PriceApprovalRecordMeta;
 }
 
 export interface LatestProjectQuotation {
@@ -1430,6 +1432,68 @@ export async function previewPriceCalculation(
   }
 }
 
+async function requestPricingJson<T>(
+  path: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<ApiResponse<T>> {
+  const { timeoutMs = 15000, signal: externalSignal, ...fetchOpts } = options;
+  const token = getAuthToken();
+  const headers: HeadersInit = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(fetchOpts.headers || {}),
+  };
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      ...fetchOpts,
+      headers,
+      signal: controller.signal,
+    });
+
+    if (response.status === 401) {
+      setAuthToken(null);
+      window.dispatchEvent(new CustomEvent('oa:auth-expired'));
+      throw new Error('登录状态已过期，请重新登录');
+    }
+
+    let payload: Partial<ApiResponse<T>> | null = null;
+    try {
+      payload = (await response.json()) as Partial<ApiResponse<T>>;
+    } catch {
+      payload = null;
+    }
+
+    if (!response.ok) {
+      const msg =
+        payload && typeof payload.message === 'string' && payload.message.trim()
+          ? payload.message.trim()
+          : `接口请求失败 (${response.status})`;
+      throw new Error(msg);
+    }
+
+    if (!payload || payload.code !== 0) {
+      throw new Error(payload?.message?.trim() || '业务请求异常');
+    }
+    return payload as ApiResponse<T>;
+  } finally {
+    window.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+function formatBackendRate(raw: unknown, fallbackRate = 0.13): string {
+  const n = safeNum(raw, fallbackRate);
+  if (!Number.isFinite(n) || n < 0) return fallbackRate.toFixed(4);
+  const ratio = n > 1 ? n / 100 : n;
+  return Math.min(1, Math.max(0, ratio)).toFixed(4);
+}
+
 /**
  * 提交价格审批决策动作（优先走工作流待办真接口，否则走价格审批单真接口）
  * POST /api/v1/workflows/tasks/:taskId/action 或 POST /api/v1/sales/price-approvals/:id/action
@@ -1467,7 +1531,7 @@ export async function submitPriceApprovalAction(
         payload.action === 'approve' && payload.pendingTaskAction === 'forceComplete'
           ? 'forceComplete'
           : payload.action;
-      await request(PRICING_API_ENDPOINTS.workflowTaskAction(payload.pendingTaskId), {
+      await requestPricingJson(PRICING_API_ENDPOINTS.workflowTaskAction(payload.pendingTaskId), {
         method: 'POST',
         body: JSON.stringify({
           action: wfAction,
@@ -1475,7 +1539,7 @@ export async function submitPriceApprovalAction(
         }),
       });
     } else {
-      await request(PRICING_API_ENDPOINTS.action(id), {
+      await requestPricingJson(PRICING_API_ENDPOINTS.action(id), {
         method: 'POST',
         body: JSON.stringify({
           action: payload.action,
@@ -1573,20 +1637,96 @@ export async function createPriceApproval(
     return { data: localResult, source: 'mock' };
   }
 
+  const projectId = payload.linkedProjectId?.trim() || '';
+  if (!projectId) {
+    return {
+      data: localResult,
+      source: 'fallback',
+      fallbackReason: '请先选择关联的销售项目',
+    };
+  }
+  if (!Array.isArray(payload.items) || payload.items.length === 0) {
+    return {
+      data: localResult,
+      source: 'fallback',
+      fallbackReason: '请至少填写一条产品报价明细',
+    };
+  }
+
+  const backendItems = payload.items.map((item, idx) => {
+    const lineCalc = calculated.lineResults[idx];
+    const quantity = Math.max(1, Math.round(safeNum(item.qty, 1)));
+    const listUnit = Math.max(0, safeNum(item.listPrice, lineCalc?.listUnitPrice ?? item.unitPrice ?? 0));
+    const salesUnit = item.isGift ? 0 : Math.max(0, safeNum(item.unitPrice, 0));
+    const purchaseUnit = Math.max(
+      0,
+      item.costPrice !== undefined ? safeNum(item.costPrice, 0) : lineCalc?.costUnitPrice ?? 0
+    );
+    return {
+      productLine: item.productName?.trim() || item.invoiceName?.trim() || item.model?.trim() || '标准产品',
+      vendorBrand: item.brand?.trim() || '',
+      productModel: item.model?.trim() || item.productName?.trim() || '标准型号',
+      quantity,
+      listPrice: round2(listUnit).toFixed(2),
+      salesUnitPrice: round2(salesUnit).toFixed(2),
+      purchaseUnitPrice: round2(purchaseUnit).toFixed(2),
+      taxRate: formatBackendRate(item.taxRate, 0.13),
+      isStrategic: Boolean(item.isStrategic),
+      isGift: Boolean(item.isGift),
+      serviceYears: Math.max(0, Math.round(safeNum(item.serviceYears, 0))),
+    };
+  });
+
+  const backendPayments = purchaseLines
+    .filter((p) => safeNum(p.purchaseAmount, 0) >= 0 && (p.supplierName?.trim() || p.brandLine?.trim()))
+    .map((p) => ({
+      supplierName: p.supplierName?.trim() || '上游核心渠道',
+      brandLine: p.brandLine?.trim() || payload.items[0]?.brand || '',
+      paymentCycle: p.paymentCycle?.trim() || '货到 15 天电汇',
+      purchaseAmount: round2(Math.max(0, safeNum(p.purchaseAmount, 0))).toFixed(2),
+      purchaseDiscountRate: formatBackendRate(p.purchaseDiscountRate, 0),
+      isSpecialPurchase: Boolean(p.isSpecialPurchase),
+      vendorApprovalNo: p.vendorApprovalNo?.trim() || '',
+      objectKey: '',
+    }));
+
   try {
-    const res = await request<Partial<CreatedPriceApprovalRecord>>(PRICING_API_ENDPOINTS.create, {
-      method: 'POST',
-      body: JSON.stringify({
-        ...payload,
-        financials,
-      }),
-    });
+    const res = await requestPricingJson<BackendPriceApprovalDTO | Partial<CreatedPriceApprovalRecord>>(
+      PRICING_API_ENDPOINTS.create,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          projectId,
+          linkedProjectId: projectId,
+          expenseEstimate: round2(expense).toFixed(2),
+          items: backendItems,
+          payments: backendPayments,
+        }),
+      }
+    );
+
+    if (isBackendPriceApprovalDTO(res.data)) {
+      const adapted = adaptBackendPriceApproval(res.data);
+      return {
+        data: {
+          row: adapted.row,
+          financials: adapted.meta.financials || financials,
+          calculated,
+          items: adapted.meta.items || payload.items,
+          meta: adapted.meta,
+        },
+        source: 'remote',
+      };
+    }
+
+    const partial = (res.data || {}) as Partial<CreatedPriceApprovalRecord>;
     return {
       data: {
-        row: res.data?.row || row,
-        financials: res.data?.financials || financials,
-        calculated: res.data?.calculated || calculated,
-        items: res.data?.items || payload.items,
+        row: partial.row || row,
+        financials: partial.financials || financials,
+        calculated: partial.calculated || calculated,
+        items: partial.items || payload.items,
+        meta: partial.meta,
       },
       source: 'remote',
     };

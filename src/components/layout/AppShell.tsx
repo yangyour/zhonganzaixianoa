@@ -11,6 +11,7 @@ import {
   Compass,
   KeyRound,
   LayoutGrid,
+  Loader2,
   LogOut,
   Monitor,
   Plus,
@@ -21,7 +22,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { BRAND_CONFIG } from '@/config/brand';
-import { EDITION_LIST, EDITION_PACKAGES } from '@/config/editions';
+import { EDITION_LIST, EDITION_PACKAGES, type EditionId } from '@/config/editions';
 import {
   filterModulesByFeatures,
   getAllFlatRoutes,
@@ -29,6 +30,8 @@ import {
 } from '@/config/navigation';
 import { getModuleAccent, getNavIcon } from '@/config/navIcons';
 import { filterMyPendingTodos } from '@/services/api/aiAssistant.api';
+import { authApi } from '@/services/api/auth.api';
+import { editionApi } from '@/services/api/edition.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import { WorkspaceSidebar } from '@/components/layout/WorkspaceSidebar';
@@ -51,6 +54,8 @@ export const AppShell: React.FC = () => {
     switchPersona,
     editionConfig,
     switchEdition,
+    refreshEditionConfig,
+    syncEditionConfig,
     isFeatureEnabled,
     getCurrentDisabledMenus,
     watermarkEnabled,
@@ -78,6 +83,9 @@ export const AppShell: React.FC = () => {
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
   const [oldPwd, setOldPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
+  const [pwdSaving, setPwdSaving] = useState(false);
+  const [pwdError, setPwdError] = useState('');
+  const [editionSwitchingId, setEditionSwitchingId] = useState<EditionId | null>(null);
   const navSlotRef = useRef<HTMLDivElement | null>(null);
   const [navSlotWidth, setNavSlotWidth] = useState<number>(820);
 
@@ -153,15 +161,100 @@ export const AppShell: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [sidebarCollapsed, setSidebarCollapsed]);
 
-  // AppShell 挂载在登录后的路由内，登录跳转或切换账号后立即同步最新流程待办/待阅角标
+  // AppShell 挂载在登录后的路由内，登录跳转或切换账号后立即同步最新流程待办/待阅角标与商业套餐配置
   useEffect(() => {
     refreshWorkflowBadges();
-  }, [user?.id, user?.username, user?.personaId, refreshWorkflowBadges]);
+    void refreshEditionConfig();
+  }, [
+    user?.id,
+    user?.username,
+    user?.personaId,
+    refreshWorkflowBadges,
+    refreshEditionConfig,
+  ]);
 
   const pendingTodos = useMemo(() => {
-    if (API_MODE === 'remote') return remotePendingTodos.slice(0, 6);
-    return filterMyPendingTodos(tasks, user).slice(0, 6);
+    const raw =
+      API_MODE === 'remote'
+        ? remotePendingTodos.slice(0, 6)
+        : filterMyPendingTodos(tasks, user).slice(0, 6);
+    return raw.map((t) => ({ ...t, title: t.title.replace(/POC(?:\s+POC)+/gi, 'POC') }));
   }, [remotePendingTodos, tasks, user]);
+
+  const closePwdModal = () => {
+    if (pwdSaving) return;
+    setPwdModalOpen(false);
+    setOldPwd('');
+    setNewPwd('');
+    setPwdError('');
+  };
+
+  const handleQuickSwitchEdition = async (editionId: EditionId) => {
+    if (editionSwitchingId) return;
+    if (editionId === editionConfig.editionId) {
+      setUserMenuOpen(false);
+      return;
+    }
+    if (API_MODE === 'remote' && !user?.isAdmin) {
+      pushToast('仅系统管理员可切换商业套餐版本', 'warning');
+      return;
+    }
+    if (API_MODE === 'remote' && user?.isAdmin) {
+      setEditionSwitchingId(editionId);
+      try {
+        const res = await editionApi.switchEdition(editionId);
+        syncEditionConfig(res.data);
+        const pkg = EDITION_PACKAGES[res.data.editionId] || EDITION_PACKAGES[editionId];
+        pushToast(`已切换至「${pkg.name}」套餐并保存`, 'success');
+        setUserMenuOpen(false);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '商业套餐切换失败，请稍后重试', 'error');
+      } finally {
+        setEditionSwitchingId(null);
+      }
+      return;
+    }
+    switchEdition(editionId);
+    setUserMenuOpen(false);
+  };
+
+  const handleChangePassword = async () => {
+    if (pwdSaving) return;
+    setPwdError('');
+    if (!oldPwd.trim() || !newPwd.trim()) {
+      const msg = '请填写当前密码与新密码';
+      setPwdError(msg);
+      pushToast(msg, 'warning');
+      return;
+    }
+    if (newPwd.trim().length < 6) {
+      const msg = '新密码长度至少 6 位字符';
+      setPwdError(msg);
+      pushToast(msg, 'warning');
+      return;
+    }
+    if (oldPwd === newPwd) {
+      const msg = '新密码不可与当前密码相同';
+      setPwdError(msg);
+      pushToast(msg, 'warning');
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await authApi.changePassword({ oldPassword: oldPwd, newPassword: newPwd });
+      setPwdModalOpen(false);
+      setOldPwd('');
+      setNewPwd('');
+      setPwdError('');
+      pushToast('密码修改成功', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '密码修改失败，请稍后重试';
+      setPwdError(msg);
+      pushToast(msg, 'error');
+    } finally {
+      setPwdSaving(false);
+    }
+  };
 
   const closeAllMenus = () => {
     setAppMenuOpen(false);
@@ -751,21 +844,21 @@ export const AppShell: React.FC = () => {
                         <div className="grid grid-cols-2 gap-1">
                           {EDITION_LIST.map((ed) => {
                             const active = editionConfig.editionId === ed.id;
+                            const switching = editionSwitchingId === ed.id;
                             return (
                               <button
                                 key={ed.id}
                                 type="button"
-                                onClick={() => {
-                                  switchEdition(ed.id);
-                                  setUserMenuOpen(false);
-                                }}
-                                className={`rounded-md px-2 py-1 text-left text-[11px] font-medium transition ${
+                                disabled={editionSwitchingId !== null}
+                                onClick={() => void handleQuickSwitchEdition(ed.id)}
+                                className={`inline-flex items-center justify-between gap-1 rounded-md px-2 py-1 text-left text-[11px] font-medium transition disabled:opacity-60 ${
                                   active
                                     ? 'bg-[#0F8A5F] text-white'
                                     : 'bg-white text-slate-600 ring-1 ring-[#E2E8F0] hover:text-[#0F8A5F]'
                                 }`}
                               >
-                                {ed.name.split('（')[0]}
+                                <span className="truncate">{ed.name.split('（')[0]}</span>
+                                {switching && <Loader2 className="h-3 w-3 shrink-0 animate-spin" />}
                               </button>
                             );
                           })}
@@ -801,6 +894,9 @@ export const AppShell: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setUserMenuOpen(false);
+                          setPwdError('');
+                          setOldPwd('');
+                          setNewPwd('');
                           setPwdModalOpen(true);
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
@@ -832,9 +928,9 @@ export const AppShell: React.FC = () => {
                       <div className="my-1 border-t border-[#EEF2F7]" />
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={async () => {
                           setUserMenuOpen(false);
-                          logout();
+                          await logout();
                           navigate('/login');
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-[#DC2626] transition hover:bg-rose-50"
@@ -888,47 +984,46 @@ export const AppShell: React.FC = () => {
 
       <Modal
         open={pwdModalOpen}
-        onClose={() => setPwdModalOpen(false)}
+        onClose={closePwdModal}
         title="修改密码"
         footer={
           <>
-            <button type="button" onClick={() => setPwdModalOpen(false)} className="oa-btn-ghost text-xs">
+            <button
+              type="button"
+              disabled={pwdSaving}
+              onClick={closePwdModal}
+              className="oa-btn-ghost text-xs disabled:opacity-50"
+            >
               取消
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (!oldPwd || !newPwd) {
-                  pushToast('请填写原密码与新密码', 'warning');
-                  return;
-                }
-                if (newPwd.trim().length < 8) {
-                  pushToast('新密码长度至少需为 8 位字符', 'warning');
-                  return;
-                }
-                if (oldPwd === newPwd) {
-                  pushToast('新密码不可与当前密码相同', 'warning');
-                  return;
-                }
-                setPwdModalOpen(false);
-                setOldPwd('');
-                setNewPwd('');
-                pushToast('密码已更新', 'success');
-              }}
-              className="oa-btn-primary text-xs"
+              disabled={pwdSaving}
+              onClick={() => void handleChangePassword()}
+              className="oa-btn-primary text-xs disabled:opacity-60"
             >
-              保存
+              {pwdSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {pwdSaving ? '保存中...' : '保存'}
             </button>
           </>
         }
       >
         <div className="space-y-3.5">
+          {pwdError && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-[#BE123C]">
+              {pwdError}
+            </div>
+          )}
           <div>
             <label className="mb-1.5 block text-xs font-medium text-slate-600">当前密码</label>
             <input
               type="password"
               value={oldPwd}
-              onChange={(e) => setOldPwd(e.target.value)}
+              disabled={pwdSaving}
+              onChange={(e) => {
+                setOldPwd(e.target.value);
+                if (pwdError) setPwdError('');
+              }}
               placeholder="输入当前密码"
               className="oa-input"
             />
@@ -938,8 +1033,18 @@ export const AppShell: React.FC = () => {
             <input
               type="password"
               value={newPwd}
-              onChange={(e) => setNewPwd(e.target.value)}
-              placeholder="至少 8 位字符"
+              disabled={pwdSaving}
+              onChange={(e) => {
+                setNewPwd(e.target.value);
+                if (pwdError) setPwdError('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleChangePassword();
+                }
+              }}
+              placeholder="至少 6 位字符"
               className="oa-input"
             />
           </div>

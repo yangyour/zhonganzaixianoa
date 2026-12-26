@@ -135,9 +135,9 @@ export const CodeChip: React.FC<{
   if (!copyable) {
     return (
       <span
-        className={`inline-flex shrink-0 items-center whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/70 ${className}`}
+        className={`inline-flex max-w-full min-w-0 items-center whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/70 ${className}`}
       >
-        {value}
+        <span className="min-w-0 truncate">{value}</span>
       </span>
     );
   }
@@ -147,14 +147,23 @@ export const CodeChip: React.FC<{
       type="button"
       onClick={handleCopy}
       title={copied ? '已复制' : `复制 ${value}`}
-      className={`group/code inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/70 transition hover:bg-[#EEF3FF] hover:text-[#1D46B8] hover:ring-[#C7D8FE] ${className}`}
+      className={`group/code relative inline-flex max-w-full min-w-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[11px] font-medium ring-1 ring-inset transition ${
+        copied
+          ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+          : 'bg-[#F1F5F9] text-slate-600 ring-slate-200/70 hover:bg-[#EEF3FF] hover:text-[#1D46B8] hover:ring-[#C7D8FE]'
+      } ${className}`}
     >
-      <span>{value}</span>
-      {copied ? (
-        <Check className="h-2.5 w-2.5 text-[#0F8A5F]" />
-      ) : (
-        <Copy className="h-2.5 w-2.5 text-slate-400 opacity-0 transition group-hover/code:opacity-100" />
-      )}
+      <span className="min-w-0 truncate">{value}</span>
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center rounded bg-[#EEF3FF] pl-1 transition-opacity ${
+          copied
+            ? 'text-[#0F8A5F] opacity-100'
+            : 'text-[#2356D8] opacity-0 group-hover/code:opacity-100 group-focus-visible/code:opacity-100'
+        }`}
+      >
+        {copied ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
+      </span>
     </button>
   );
 };

@@ -1988,6 +1988,10 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   transfer: '移交记录',
   close: '关闭单据',
   reopen: '重新开启',
+  'delivery.checklist': '交付检查卡核验',
+  checklist: '交付检查卡核验',
+  'delivery.kcp': '交付里程碑推进',
+  kcp: '交付里程碑推进',
   comment: '添加批注',
   upload: '上传附件',
   download: '下载文件',
@@ -2139,7 +2143,7 @@ function isOpaqueInternalId(val: string): boolean {
   if (!s || s === '-') return true;
   if (/^\d+$/.test(s)) return true;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return true;
-  if (/^[a-z]{1,5}\d*[-_][a-z0-9_-]{1,12}$/i.test(s)) return true;
+  if (/^[a-z]{1,6}\d*[-_:][a-z0-9_:-]{1,24}$/i.test(s)) return true;
   return false;
 }
 
@@ -2243,7 +2247,10 @@ function formatAuditTarget(
   }
 
   // 3. 常见内部短 ID 前缀语义映射
-  if (/^(po|prj|dlv)[-_]/i.test(trimmed)) return '交付项目实施单';
+  if (/^(po|prj|dlv|del)[-_:]?/i.test(trimmed) && /^(po|prj|dlv|del)[-_:]/.test(trimmed.toLowerCase())) {
+    const suffix = trimmed.replace(/^(po|prj|dlv|del)[-_:]?/i, '');
+    return suffix ? `交付项目实施单 (${suffix})` : '交付项目实施单';
+  }
   if (/^(tk|wo|st)[-_]/i.test(trimmed)) return '运维服务工单';
   if (/^(opp|lead)[-_]/i.test(trimmed)) return '销售商机记录';
   if (/^(cust|cus)[-_]/i.test(trimmed)) return '客户主数据档案';

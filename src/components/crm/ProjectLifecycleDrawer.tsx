@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Bot,
+  Calculator,
   CalendarCheck2,
   Check,
   CheckCircle2,
@@ -19,6 +20,7 @@ import {
   Settings2,
   ShieldCheck,
   Sparkles,
+  Trash2,
   TrendingUp,
   Users,
   Zap,
@@ -66,14 +68,22 @@ import {
   validateStageAdvanceGate,
 } from '@/services/api/methodology.api';
 import {
+  DEFAULT_MARGIN_REDLINE,
+  calculatePriceFinancials,
+  createPriceApproval,
+  listPriceApprovals,
+} from '@/services/api/pricing.api';
+import {
   getProjectAnalysis,
   normalizeStageKey,
   quickUpdateProjectStrategy,
   type NormalizedProjectRecord,
 } from '@/services/api/salesProject.api';
 import { getTodayStr } from '@/utils/date';
-import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
+import { useOAStore } from '@/store/OAStoreContext';
 import type {
+  EquipmentLineItem,
+  HubRow,
   ProjectAnalysisEntry,
   ProjectClosingSummary,
   ProjectProductLine,
@@ -559,7 +569,6 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     updateProjectDeliveryPreReview,
     updateProjectReviewGate,
     syncDecisionChainToCustomer,
-    openStartWorkflow,
     pushToast,
     user,
   } = useOAStore();
@@ -626,6 +635,18 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   const [gateAlert, setGateAlert] = useState<string | null>(null);
   const [gateReason, setGateReason] = useState<string | null>(null);
   const [justSignedBanner, setJustSignedBanner] = useState(false);
+  const [savingCheckpointKey, setSavingCheckpointKey] = useState<string | null>(null);
+  const [advancingStage, setAdvancingStage] = useState(false);
+
+  // 关联价格审批真实台账与直连发起弹窗（POST /api/v1/sales/price-approvals）
+  const [remoteProjectPrices, setRemoteProjectPrices] = useState<HubRow[] | null>(null);
+  const [priceListRefreshNonce, setPriceListRefreshNonce] = useState(0);
+  const [priceModalOpen, setPriceModalOpen] = useState(false);
+  const [priceDraftItems, setPriceDraftItems] = useState<EquipmentLineItem[]>([]);
+  const [priceExpenseDraft, setPriceExpenseDraft] = useState('0');
+  const [priceReasonDraft, setPriceReasonDraft] = useState('');
+  const [priceSubmitting, setPriceSubmitting] = useState(false);
+  const [priceSubmitError, setPriceSubmitError] = useState<string | null>(null);
 
   // 可折叠诊断块展开态
   const [bgExpanded, setBgExpanded] = useState(true);
@@ -686,12 +707,48 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   const [forecastBucketDraft, setForecastBucketDraft] = useState<'本月冲刺' | '本季必保' | '下季储备'>('本月冲刺');
   const [forecastAmtDraft, setForecastAmtDraft] = useState('');
 
+  // 远程项目加载真实关联价格审批台账（GET /api/v1/sales/price-approvals?linkedProjectId=...）
+  useEffect(() => {
+    if (API_MODE !== 'remote' || !baseProject?.id) {
+      setRemoteProjectPrices(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    void listPriceApprovals(
+      { linkedProjectId: baseProject.id },
+      hubData.priceApproval || [],
+      ctrl.signal
+    )
+      .then((res) => {
+        if (ctrl.signal.aborted) return;
+        if (res.source === 'remote') {
+          setRemoteProjectPrices(res.data.remoteHasRows ? res.data.items : []);
+        }
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [baseProject?.id, priceListRefreshNonce]);
+
+  const priceDraftPreview = useMemo(
+    () =>
+      calculatePriceFinancials(
+        priceDraftItems,
+        [],
+        Math.max(0, Number(priceExpenseDraft) || 0),
+        DEFAULT_MARGIN_REDLINE,
+        { taxMode: 'incl' }
+      ),
+    [priceDraftItems, priceExpenseDraft]
+  );
+
   useEffect(() => {
     if (!project) return;
     setInspectStage(null);
     setGateAlert(null);
     setGateReason(null);
     setJustSignedBanner(false);
+    setPriceModalOpen(false);
+    setPriceSubmitError(null);
     setTrackerFilter('全部跟踪人');
     setClosingDraft(
       project.closingSummary || {
@@ -712,6 +769,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     project.stage === '丢单/取消' ? '需求挖掘' : project.stage;
   const activeStageKey = inspectStage || currentStageName;
 
+  const actualStageCfg =
+    methodologyConfig.stages.find((s) => s.stageKey === currentStageName) ||
+    methodologyConfig.stages[0];
   const customStageCfg =
     methodologyConfig.stages.find((s) => s.stageKey === activeStageKey) ||
     methodologyConfig.stages[0];
@@ -727,8 +787,6 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     ? methodologyConfig.stages.find((s) => s.stageKey === nextStage)
     : null;
 
-  const priceApproved =
-    Boolean((project as NormalizedProjectRecord).priceApproved) || isProjectPriceApproved(project.id);
   const priceGateEnabled = isFeatureEnabled('sales.priceApproval');
   const coachChecks = project.coachCriteriaChecks || [false, false, false, false, false];
   const coachHitCount = coachChecks.filter(Boolean).length;
@@ -777,10 +835,17 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   ).length;
   const effectiveStageTab = isIronActive ? stageWorkTab : 'checklist';
 
-  // 关联业务数据
-  const relatedPrices = (hubData.priceApproval || []).filter(
-    (r) => r.linkedProjectId === project.id || r.customer === project.customerName
-  );
+  // 关联业务数据（remote 模式下优先使用真实后端价格审批台账）
+  const relatedPrices =
+    API_MODE === 'remote' && remoteProjectPrices !== null
+      ? remoteProjectPrices
+      : (hubData.priceApproval || []).filter(
+          (r) => r.linkedProjectId === project.id || r.customer === project.customerName
+        );
+  const priceApproved =
+    Boolean((project as NormalizedProjectRecord).priceApproved) ||
+    relatedPrices.some((r) => r.status === '审批完成' || r.status === '已通过') ||
+    isProjectPriceApproved(project.id);
   const filteredQuotes = relatedPrices.filter((r) => {
     const q = quoteSearch.trim().toLowerCase();
     if (!q) return true;
@@ -892,7 +957,22 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     }
   };
 
-  const handleToggleCheckpoint = (
+  const formatCheckpointError = (reason: string | undefined, isIronGate = false): string => {
+    if (reason && !/^接口请求失败\s*\(\d+\)$/.test(reason.trim())) {
+      return reason;
+    }
+    if (reason?.includes('403')) {
+      return isIronGate
+        ? '无权更新铁三角评审状态，需管理员或评审权限'
+        : '无权更新此项目推进要点';
+    }
+    if (isIronGate) {
+      return '评审状态保存失败，请确认项目已启用铁三角且处于对应阶段';
+    }
+    return '推进要点保存失败，请刷新当前阶段后重试';
+  };
+
+  const handleToggleCheckpoint = async (
     checkpointId: string,
     passed: boolean,
     note?: string,
@@ -906,6 +986,45 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       selectedTags: selectedTags !== undefined ? selectedTags : existing.selectedTags,
     };
     const nextChecks = { ...prevChecks, [checkpointId]: nextRec };
+
+    if (API_MODE === 'remote') {
+      if (activeStageKey !== currentStageName) {
+        pushToast('仅可更新项目当前所处阶段的推进要点', 'warning');
+        return;
+      }
+      if (savingCheckpointKey === checkpointId) return;
+      setSavingCheckpointKey(checkpointId);
+      try {
+        const res = await toggleCheckpoint(project.id, {
+          checkpointId,
+          passed,
+          note: nextRec.note,
+          selectedTags: nextRec.selectedTags,
+        });
+        if (res.source !== 'remote') {
+          pushToast(formatCheckpointError(res.fallbackReason, false), 'warning');
+          return;
+        }
+        setLocalOverrides((prev) => ({
+          ...prev,
+          [project.id]: {
+            ...(prev[project.id] || {}),
+            stageChecks: nextChecks,
+            techApproved: checkpointId === 's2-tech' ? passed : project.techApproved,
+            lastFollowAt: getTodayStr(),
+          },
+        }));
+        onProjectPatched?.(project.id, { stageChecks: nextChecks });
+        if (isStoreProject) {
+          updateProjectCheckpoint(project.id, checkpointId, passed, note, selectedTags);
+        }
+        setGateAlert(null);
+      } finally {
+        setSavingCheckpointKey(null);
+      }
+      return;
+    }
+
     setLocalOverrides((prev) => ({
       ...prev,
       [project.id]: {
@@ -919,19 +1038,65 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     if (isStoreProject) {
       updateProjectCheckpoint(project.id, checkpointId, passed, note, selectedTags);
     }
-    // 后端校验仅接受当前阶段的检查点，查看历史/未来阶段时不触发无意义的 400
-    if (activeStageKey === currentStageName) {
-      void toggleCheckpoint(project.id, {
-        checkpointId,
-        passed,
-        note: nextRec.note,
-        selectedTags: nextRec.selectedTags,
-      });
+  };
+
+  const handleToggleIronReviewGate = async (
+    gateCode: 'ATI' | 'ATB',
+    nextStatus: '未触发' | '待评审' | '已通过'
+  ) => {
+    const gateKey = gateCode === 'ATI' ? 'ati' : 'atb';
+    const passed = nextStatus === '已通过';
+    const nextGates = {
+      ati: project.reviewGates?.ati || '未触发',
+      atb: project.reviewGates?.atb || '未触发',
+      handoverSigned: Boolean(project.reviewGates?.handoverSigned),
+      ...project.reviewGates,
+      [gateKey]: nextStatus,
+    };
+
+    if (API_MODE === 'remote') {
+      if (activeStageKey !== currentStageName) {
+        pushToast('仅项目当前所处阶段可更新评审状态', 'warning');
+        return;
+      }
+      if (savingCheckpointKey === gateCode) return;
+      setSavingCheckpointKey(gateCode);
+      try {
+        const res = await toggleCheckpoint(project.id, {
+          checkpointId: gateCode,
+          passed,
+          note: nextStatus,
+          selectedTags: [],
+        });
+        if (res.source !== 'remote') {
+          pushToast(formatCheckpointError(res.fallbackReason, true), 'warning');
+          return;
+        }
+        const nextChecks = {
+          ...(project.stageChecks || {}),
+          [gateCode]: { passed, note: nextStatus, selectedTags: [] },
+        };
+        applyProjectPatch({ reviewGates: nextGates, stageChecks: nextChecks });
+        if (isStoreProject) {
+          updateProjectReviewGate(project.id, { [gateKey]: nextStatus });
+        }
+        setGateAlert(null);
+        setGateReason(null);
+        pushToast(`${gateCode} 评审状态已更新为「${nextStatus}」`, 'success');
+      } finally {
+        setSavingCheckpointKey(null);
+      }
+      return;
+    }
+
+    applyProjectPatch({ reviewGates: nextGates });
+    if (isStoreProject) {
+      updateProjectReviewGate(project.id, { [gateKey]: nextStatus });
     }
   };
 
   const handleAdvance = async () => {
-    if (!nextStage) return;
+    if (!nextStage || advancingStage) return;
 
     if (isStoreProject && API_MODE !== 'remote') {
       const res = advanceProjectStage(project.id, nextStage);
@@ -957,71 +1122,151 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
       return;
     }
 
-    const gate = validateStageAdvanceGate({
-      project,
-      targetStage: nextStage,
-      methodologyConfig,
-      ironTriangleEnabled: isFeatureEnabled('sales.ironTriangle'),
-      priceApprovalEnabled: priceGateEnabled,
-      priceApproved,
-    });
+    if (API_MODE !== 'remote') {
+      const gate = validateStageAdvanceGate({
+        project,
+        targetStage: nextStage,
+        methodologyConfig,
+        ironTriangleEnabled: isFeatureEnabled('sales.ironTriangle'),
+        priceApprovalEnabled: priceGateEnabled,
+        priceApproved,
+      });
 
-    if (!gate.ok) {
-      setGateAlert(gate.message || '请先完成当前阶段必检项');
-      setGateReason(gate.reason || null);
-      pushToast(gate.message || '请先完成当前阶段必检项', 'warning');
-      if (gate.reason === 'NEED_POC_REPORT') {
-        setInspectStage('方案评估');
-        setStageWorkTab('iron');
-      } else if (gate.reason === 'NEED_HANDOVER') {
-        setInspectStage('项目中标');
-        setStageWorkTab('iron');
-      } else if (gate.reason === 'NEED_CHECKPOINTS') {
-        setInspectStage(currentStageName);
-        setStageWorkTab('checklist');
+      if (!gate.ok) {
+        setGateAlert(gate.message || '请先完成当前阶段必检项');
+        setGateReason(gate.reason || null);
+        pushToast(gate.message || '请先完成当前阶段必检项', 'warning');
+        if (gate.reason === 'NEED_POC_REPORT') {
+          setInspectStage('方案评估');
+          setStageWorkTab('iron');
+        } else if (gate.reason === 'NEED_HANDOVER') {
+          setInspectStage('项目中标');
+          setStageWorkTab('iron');
+        } else if (gate.reason === 'NEED_CHECKPOINTS') {
+          setInspectStage(currentStageName);
+          setStageWorkTab('checklist');
+        }
+        return;
       }
-      return;
     }
 
-    await advanceProjectStageApi(project.id, {
-      targetStage: nextStage,
-      currentStage: project.stage,
-      project,
-      methodologyConfig,
-      ironTriangleEnabled: isFeatureEnabled('sales.ironTriangle'),
-      priceApprovalEnabled: priceGateEnabled,
-      priceApproved,
-    });
+    setAdvancingStage(true);
+    try {
+      const apiRes = await advanceProjectStageApi(project.id, {
+        targetStage: nextStage,
+        currentStage: project.stage,
+        project,
+        methodologyConfig,
+        ironTriangleEnabled: isFeatureEnabled('sales.ironTriangle'),
+        priceApprovalEnabled: priceGateEnabled,
+        priceApproved,
+      });
 
-    const today = getTodayStr();
-    const stagePatch: Partial<ProjectRecord> = {
-      stage: nextStage,
-      projectStatus: nextStage === '合同签约' ? '签约' : project.projectStatus,
-      winStatus: nextStage === '合同签约' ? '必签' : project.winStatus,
-      stageStayDays: 0,
-      stagnantDays: 0,
-      stageEnteredAt: today,
-      lastFollowAt: today,
-    };
+      if (API_MODE === 'remote' && apiRes.source !== 'remote') {
+        const rawReason = apiRes.fallbackReason?.trim() || '';
+        const hasSpecificMsg = Boolean(rawReason && !/^接口请求失败\s*\(\d+\)$/.test(rawReason));
+        const curStageCfg =
+          methodologyConfig.stages.find((s) => s.stageKey === currentStageName) || customStageCfg;
+        const missingReqs = curStageCfg.checkpoints.filter(
+          (cp) => cp.required && !project.stageChecks?.[cp.id]?.passed
+        );
+        const needAti =
+          isIronActive &&
+          currentStageName === '需求挖掘' &&
+          project.reviewGates?.ati !== '已通过' &&
+          !project.stageChecks?.ATI?.passed;
+        const needAtb =
+          isIronActive &&
+          currentStageName === '采购执行' &&
+          project.reviewGates?.atb !== '已通过' &&
+          !project.stageChecks?.ATB?.passed;
+        const needPrice = nextStage === '合同签约' && priceGateEnabled && !priceApproved;
 
-    setLocalOverrides((prev) => ({
-      ...prev,
-      [project.id]: { ...(prev[project.id] || {}), ...stagePatch },
-    }));
-    onProjectPatched?.(project.id, stagePatch);
-    if (isStoreProject) {
-      advanceProjectStage(project.id, nextStage);
-    } else {
-      pushToast(
-        nextStage === '合同签约' ? '项目已签约' : `已推进至「${nextStage}」`,
-        'success'
-      );
-    }
-    setGateAlert(null);
-    setGateReason(null);
-    setInspectStage(nextStage);
-    if (nextStage === '合同签约') {
-      setJustSignedBanner(true);
+        let errMsg = rawReason;
+        if (!hasSpecificMsg) {
+          if (rawReason.includes('403')) {
+            errMsg = '无权推进此项目阶段';
+          } else if (project.stageSwitchOpen === false) {
+            errMsg = '项目已暂停，请先恢复跟进';
+          } else if (needPrice) {
+            errMsg = '请先完成价格审批，再推进签约';
+          } else if (needAti && missingReqs.length === 0) {
+            errMsg = '请先通过铁三角 ATI 评审';
+          } else if (needAtb && missingReqs.length === 0) {
+            errMsg = '请先通过铁三角 ATB 评审';
+          } else if (needAti) {
+            errMsg = `请先完成当前阶段必检要点（${missingReqs.map((c) => c.title).join('、')}）并通过铁三角 ATI 评审`;
+          } else if (needAtb) {
+            errMsg = `请先完成当前阶段必检要点（${missingReqs.map((c) => c.title).join('、')}）并通过铁三角 ATB 评审`;
+          } else if (missingReqs.length > 0) {
+            errMsg = `请先完成当前阶段必检要点：${missingReqs.map((c) => c.title).join('、')}`;
+          } else {
+            errMsg = '阶段推进未通过校验，请核对当前阶段必检要点、铁三角评审与价格审批状态';
+          }
+        }
+
+        setGateAlert(errMsg);
+        if (errMsg.includes('价格审批') || needPrice) {
+          setGateReason('NEED_PRICE_APPROVAL');
+        } else if (
+          errMsg.includes('ATI') ||
+          errMsg.includes('ATB') ||
+          ((needAti || needAtb) && missingReqs.length === 0)
+        ) {
+          setGateReason('NEED_CHECKPOINTS');
+          setInspectStage(currentStageName);
+          setStageWorkTab('iron');
+        } else if (errMsg.includes('请先完成') || missingReqs.length > 0) {
+          setGateReason('NEED_CHECKPOINTS');
+          setInspectStage(currentStageName);
+          setStageWorkTab('checklist');
+        } else {
+          setGateReason(null);
+        }
+        pushToast(errMsg, 'warning');
+        return;
+      }
+
+      if (!apiRes.data.ok) {
+        const errMsg = apiRes.data.message || '请先完成当前阶段必检项';
+        setGateAlert(errMsg);
+        setGateReason(apiRes.data.reason || null);
+        pushToast(errMsg, 'warning');
+        return;
+      }
+
+      const today = getTodayStr();
+      const stagePatch: Partial<ProjectRecord> = {
+        stage: nextStage,
+        projectStatus: nextStage === '合同签约' ? '签约' : project.projectStatus,
+        winStatus: nextStage === '合同签约' ? '必签' : project.winStatus,
+        stageStayDays: 0,
+        stagnantDays: 0,
+        stageEnteredAt: today,
+        lastFollowAt: today,
+      };
+
+      setLocalOverrides((prev) => ({
+        ...prev,
+        [project.id]: { ...(prev[project.id] || {}), ...stagePatch },
+      }));
+      onProjectPatched?.(project.id, stagePatch);
+      if (isStoreProject) {
+        advanceProjectStage(project.id, nextStage);
+      } else {
+        pushToast(
+          nextStage === '合同签约' ? '项目已签约' : `已推进至「${nextStage}」`,
+          'success'
+        );
+      }
+      setGateAlert(null);
+      setGateReason(null);
+      setInspectStage(nextStage);
+      if (nextStage === '合同签约') {
+        setJustSignedBanner(true);
+      }
+    } finally {
+      setAdvancingStage(false);
     }
   };
 
@@ -1107,15 +1352,100 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   };
 
   const launchPriceApproval = () => {
-    const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_price_approval') || WORKFLOW_TEMPLATES[0];
-    onClose();
-    openStartWorkflow(tpl, {
-      title: `${project.name}价格毛利审批`,
-      customerName: project.customerName,
-      amount: project.expectedAmount,
-      linkedProjectId: project.id,
-      remark: project.strategyPlan || '',
-    });
+    const initialItems: EquipmentLineItem[] =
+      project.items && project.items.length > 0
+        ? project.items.map((it, idx) => {
+            const unit = Math.max(0, Number(it.unitPrice) || 0);
+            const list = Math.max(unit, Number(it.listPrice) || Math.round(unit / 0.85));
+            const cost =
+              it.costPrice !== undefined
+                ? Math.max(0, Number(it.costPrice) || 0)
+                : Math.round(unit * 0.72);
+            return {
+              ...it,
+              id: it.id || `prj-pa-${Date.now()}-${idx}`,
+              qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+              listPrice: list,
+              unitPrice: unit,
+              costPrice: cost,
+              taxRate: Number.isFinite(Number(it.taxRate)) ? Number(it.taxRate) : 13,
+            };
+          })
+        : productLines.map((pl, idx) => {
+            const unit = Math.max(10000, Math.round((Number(pl.amountWan) || 0) * 10000));
+            return {
+              id: `prj-pa-${Date.now()}-${idx}`,
+              brand: pl.brand || project.brand || '深信服',
+              productName: pl.productLine || `${project.brand || '安全'}方案`,
+              invoiceName: pl.productLine || '信息安全设备',
+              model: pl.productLine || '标准配置',
+              spec: pl.salesScene || '标准配置',
+              unit: '套',
+              qty: 1,
+              listPrice: Math.round(unit / 0.85),
+              unitPrice: unit,
+              costPrice: Math.round(unit * 0.72),
+              taxRate: 13,
+              isStrategic: true,
+              isGift: false,
+            };
+          });
+    setPriceDraftItems(initialItems);
+    setPriceExpenseDraft('0');
+    setPriceReasonDraft(project.strategyPlan || '');
+    setPriceSubmitError(null);
+    setPriceModalOpen(true);
+  };
+
+  const handleSubmitProjectPriceApproval = async () => {
+    if (priceDraftItems.length === 0) {
+      setPriceSubmitError('请至少保留一条产品报价明细');
+      return;
+    }
+    const invalidRow = priceDraftItems.find(
+      (it) =>
+        !(Number(it.qty) > 0) ||
+        Number(it.costPrice) < 0 ||
+        (!it.isGift && Number(it.unitPrice) < 0)
+    );
+    if (invalidRow) {
+      setPriceSubmitError('请检查产品数量与单价，数量须大于 0 且单价不可为负');
+      return;
+    }
+    setPriceSubmitting(true);
+    setPriceSubmitError(null);
+    try {
+      const res = await createPriceApproval({
+        title: `${project.name}价格审批`,
+        customerName: project.customerName,
+        owner: project.salesOwner || user?.name || '当前销售',
+        linkedProjectId: project.id,
+        estimatedExpenseAmount: Math.max(0, Number(priceExpenseDraft) || 0),
+        companyMarginRedline: DEFAULT_MARGIN_REDLINE,
+        applyReason: priceReasonDraft.trim(),
+        items: priceDraftItems,
+      });
+
+      if (API_MODE === 'remote' && res.source !== 'remote') {
+        const errMsg = res.fallbackReason || '提交价格审批失败，请检查报价明细';
+        setPriceSubmitError(errMsg);
+        pushToast(errMsg, 'warning');
+        return;
+      }
+
+      const createdRow = res.data.row;
+      setRemoteProjectPrices((prev) => [
+        createdRow,
+        ...(prev || []).filter((r) => r.id !== createdRow.id),
+      ]);
+      setPriceModalOpen(false);
+      if (API_MODE === 'remote') {
+        setPriceListRefreshNonce((n) => n + 1);
+      }
+      pushToast(`已提交价格审批 ${createdRow.code}`, 'success');
+    } finally {
+      setPriceSubmitting(false);
+    }
   };
 
   const saveProductLine = () => {
@@ -1207,9 +1537,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               <span>
                 当前阶段：
                 <strong className="text-slate-900">
-                  {customStageCfg.locked
-                    ? customStageCfg.title
-                    : `${customStageCfg.code} ${customStageCfg.title}`}
+                  {actualStageCfg.locked
+                    ? actualStageCfg.title
+                    : `${actualStageCfg.code} ${actualStageCfg.title}`}
                 </strong>
               </span>
               {project.projectStatus === '跟单中' && (
@@ -1246,9 +1576,16 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 新增跟踪记录
               </button>
               {nextStage && !isClosed ? (
-                <button type="button" onClick={() => void handleAdvance()} className="oa-btn-brand h-8 px-3.5 text-xs">
+                <button
+                  type="button"
+                  disabled={advancingStage}
+                  onClick={() => void handleAdvance()}
+                  className="oa-btn-brand h-8 px-3.5 text-xs disabled:opacity-50"
+                >
                   <span>
-                    推进至「{nextCustomStage?.locked ? nextCustomStage.title : `${nextCustomStage?.code || ''} ${nextCustomStage?.title || nextStage}`}」
+                    {advancingStage
+                      ? '推进中...'
+                      : `推进至「${nextCustomStage?.locked ? nextCustomStage.title : `${nextCustomStage?.code || ''} ${nextCustomStage?.title || nextStage}`}」`}
                   </span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
@@ -1865,9 +2202,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                               <div className="flex shrink-0 items-center gap-1 rounded-lg bg-white p-0.5 ring-1 ring-[#DCE3EE]">
                                 <button
                                   type="button"
-                                  disabled={isClosed}
-                                  onClick={() => handleToggleCheckpoint(cp.id, true)}
-                                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                                  disabled={isClosed || savingCheckpointKey === cp.id}
+                                  onClick={() => void handleToggleCheckpoint(cp.id, true)}
+                                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition disabled:opacity-50 ${
                                     stateRec.passed ? 'bg-[#0F8A5F] text-white' : 'text-slate-500 hover:text-slate-800'
                                   }`}
                                 >
@@ -1875,9 +2212,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={isClosed}
-                                  onClick={() => handleToggleCheckpoint(cp.id, false)}
-                                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                                  disabled={isClosed || savingCheckpointKey === cp.id}
+                                  onClick={() => void handleToggleCheckpoint(cp.id, false)}
+                                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition disabled:opacity-50 ${
                                     !stateRec.passed ? 'bg-slate-700 text-white' : 'text-slate-500 hover:text-slate-800'
                                   }`}
                                 >
@@ -2055,12 +2392,16 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                 }
                               }}
                               onBlur={(e) => {
-                                if (activeStageKey === currentStageName) {
+                                if (activeStageKey === currentStageName && API_MODE === 'remote') {
                                   void toggleCheckpoint(project.id, {
                                     checkpointId: cp.id,
                                     passed: stateRec.passed,
                                     note: e.target.value,
                                     selectedTags: stateRec.selectedTags,
+                                  }).then((res) => {
+                                    if (res.source !== 'remote') {
+                                      pushToast(formatCheckpointError(res.fallbackReason, false), 'warning');
+                                    }
                                   });
                                 }
                               }}
@@ -2114,8 +2455,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                       {ironStageCfg.optionalGate &&
                         (ironStageCfg.optionalGate.code === 'ATI' ||
                           ironStageCfg.optionalGate.code === 'ATB') && (() => {
-                          const gateKey = ironStageCfg.optionalGate.code === 'ATI' ? 'ati' : 'atb';
-                          const currentStatus = project.reviewGates?.[gateKey] || '未触发';
+                          const gateCode: 'ATI' | 'ATB' = ironStageCfg.optionalGate.code;
+                          const gateKey = gateCode === 'ATI' ? 'ati' : 'atb';
+                          const currentStatus =
+                            project.reviewGates?.[gateKey] ||
+                            (project.stageChecks?.[gateCode]?.passed ? '已通过' : '未触发');
                           return (
                             <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50/40 px-3.5 py-2.5">
                               <div className="flex items-center gap-2">
@@ -2136,19 +2480,9 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                                     <button
                                       key={st}
                                       type="button"
-                                      disabled={isClosed}
-                                      onClick={() => {
-                                        const nextGates = {
-                                          ati: project.reviewGates?.ati || '未触发',
-                                          atb: project.reviewGates?.atb || '未触发',
-                                          handoverSigned: Boolean(project.reviewGates?.handoverSigned),
-                                          ...project.reviewGates,
-                                          [gateKey]: st,
-                                        };
-                                        applyProjectPatch({ reviewGates: nextGates });
-                                        if (isStoreProject) updateProjectReviewGate(project.id, { [gateKey]: st });
-                                      }}
-                                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                                      disabled={isClosed || savingCheckpointKey === gateCode}
+                                      onClick={() => void handleToggleIronReviewGate(gateCode, st)}
+                                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50 ${
                                         active
                                           ? st === '已通过'
                                             ? 'bg-[#0F8A5F] text-white'
@@ -3701,6 +4035,358 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                 className="oa-input tabular-nums"
               />
             </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* 项目直连发起价格审批弹窗（POST /api/v1/sales/price-approvals） */}
+      <Modal
+        open={priceModalOpen}
+        onClose={() => {
+          if (!priceSubmitting) setPriceModalOpen(false);
+        }}
+        title="发起价格审批"
+        subtitle={`${project.name} · ${project.customerName}`}
+        icon={<Calculator className="h-4 w-4" />}
+        tone="brand"
+        maxWidthClass="max-w-4xl"
+        footerLeft={
+          <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+            <span className="text-slate-500">
+              含税总额 <strong className="text-slate-900">¥{priceDraftPreview.salesAmount.toLocaleString('zh-CN')}</strong>
+            </span>
+            <span className="text-slate-500">
+              净毛利{' '}
+              <strong
+                className={
+                  priceDraftPreview.grossProfitAmount < 0 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'
+                }
+              >
+                ¥{priceDraftPreview.grossProfitAmount.toLocaleString('zh-CN')}
+              </strong>
+            </span>
+            <span
+              className={`rounded-full px-2 py-0.5 font-bold ${
+                priceDraftPreview.isHealthy
+                  ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
+                  : 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+              }`}
+            >
+              毛利率 {priceDraftPreview.grossMarginRate.toFixed(1)}%
+              {!priceDraftPreview.isHealthy ? `（低于 ${DEFAULT_MARGIN_REDLINE}% 红线）` : ''}
+            </span>
+          </div>
+        }
+        footer={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={priceSubmitting}
+              onClick={() => setPriceModalOpen(false)}
+              className="oa-btn-ghost text-xs"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={priceSubmitting}
+              onClick={() => void handleSubmitProjectPriceApproval()}
+              className="oa-btn-brand text-xs disabled:opacity-50"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {priceSubmitting ? '提交中...' : '提交价格审批'}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-xs">
+          {priceSubmitError && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[#BE123C]">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{priceSubmitError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <div className="sm:col-span-8">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-[11.5px] text-slate-600">
+                <span>
+                  项目：<strong className="text-slate-900">{project.name}</strong>
+                </span>
+                <span>
+                  负责人：<strong className="text-slate-900">{project.salesOwner}</strong>
+                </span>
+                <span>
+                  单据类型：
+                  <strong className={priceDraftPreview.isSpecialPrice === '特价单' ? 'text-[#B45309]' : 'text-[#0F8A5F]'}>
+                    {priceDraftPreview.isSpecialPrice}
+                  </strong>
+                </span>
+              </div>
+            </div>
+            <div className="sm:col-span-4">
+              <label className="mb-1 block font-semibold text-slate-700">预估项目费用（元）</label>
+              <input
+                type="number"
+                min={0}
+                step="100"
+                value={priceExpenseDraft}
+                onChange={(e) => setPriceExpenseDraft(e.target.value)}
+                className="oa-input h-8 text-xs tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-semibold text-slate-800">
+                产品报价明细（{priceDraftItems.length} 项）
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setPriceDraftItems((prev) => [
+                    ...prev,
+                    {
+                      id: `prj-pa-${Date.now()}-${prev.length}`,
+                      brand: project.brand || '深信服',
+                      productName: '',
+                      invoiceName: '信息安全设备',
+                      model: '',
+                      spec: '标准配置',
+                      unit: '台',
+                      qty: 1,
+                      listPrice: 50000,
+                      unitPrice: 42000,
+                      costPrice: 30000,
+                      taxRate: 13,
+                      isStrategic: false,
+                      isGift: false,
+                    },
+                  ])
+                }
+                className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+              >
+                <Plus className="h-3 w-3" />
+                新增明细行
+              </button>
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
+              <table className="oa-table w-full min-w-[700px] text-[11.5px]">
+                <thead>
+                  <tr>
+                    <th className="w-[100px] px-2.5 py-2">原厂品牌</th>
+                    <th className="px-2.5 py-2">产品线 / 型号</th>
+                    <th className="w-[64px] px-2 py-2 text-right">数量</th>
+                    <th className="w-[92px] px-2 py-2 text-right">目录单价</th>
+                    <th className="w-[92px] px-2 py-2 text-right">含税售单价</th>
+                    <th className="w-[92px] px-2 py-2 text-right">含税采单价</th>
+                    <th className="w-[66px] px-2 py-2 text-right">税率</th>
+                    <th className="w-[90px] px-2 py-2 text-center">标记</th>
+                    <th className="w-[40px] px-2 py-2 text-center" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {priceDraftItems.map((it) => (
+                    <tr key={it.id} className="border-t border-[#EDF2F7]">
+                      <td className="px-2 py-2">
+                        <input
+                          value={it.brand}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id ? { ...row, brand: e.target.value } : row
+                              )
+                            )
+                          }
+                          className="oa-input h-7 px-2 py-0 text-[11px]"
+                        />
+                      </td>
+                      <td className="px-2 py-2">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input
+                            value={it.productName}
+                            onChange={(e) =>
+                              setPriceDraftItems((prev) =>
+                                prev.map((row) =>
+                                  row.id === it.id ? { ...row, productName: e.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder="产品名称"
+                            className="oa-input h-7 px-2 py-0 text-[11px]"
+                          />
+                          <input
+                            value={it.model}
+                            onChange={(e) =>
+                              setPriceDraftItems((prev) =>
+                                prev.map((row) =>
+                                  row.id === it.id ? { ...row, model: e.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder="型号"
+                            className="oa-input h-7 px-2 py-0 text-[11px]"
+                          />
+                        </div>
+                      </td>
+                      <td className="px-1.5 py-2">
+                        <input
+                          type="number"
+                          min={1}
+                          value={it.qty}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id
+                                  ? { ...row, qty: Math.max(1, Math.round(Number(e.target.value) || 1)) }
+                                  : row
+                              )
+                            )
+                          }
+                          className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
+                        />
+                      </td>
+                      <td className="px-1.5 py-2">
+                        <input
+                          type="number"
+                          min={0}
+                          value={it.listPrice ?? 0}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id
+                                  ? { ...row, listPrice: Math.max(0, Number(e.target.value) || 0) }
+                                  : row
+                              )
+                            )
+                          }
+                          className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
+                        />
+                      </td>
+                      <td className="px-1.5 py-2">
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={Boolean(it.isGift)}
+                          value={it.isGift ? 0 : it.unitPrice}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id
+                                  ? { ...row, unitPrice: Math.max(0, Number(e.target.value) || 0) }
+                                  : row
+                              )
+                            )
+                          }
+                          className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums disabled:bg-slate-100"
+                        />
+                      </td>
+                      <td className="px-1.5 py-2">
+                        <input
+                          type="number"
+                          min={0}
+                          value={it.costPrice ?? 0}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id
+                                  ? { ...row, costPrice: Math.max(0, Number(e.target.value) || 0) }
+                                  : row
+                              )
+                            )
+                          }
+                          className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
+                        />
+                      </td>
+                      <td className="px-1.5 py-2">
+                        <select
+                          value={it.taxRate ?? 13}
+                          onChange={(e) =>
+                            setPriceDraftItems((prev) =>
+                              prev.map((row) =>
+                                row.id === it.id ? { ...row, taxRate: Number(e.target.value) } : row
+                              )
+                            )
+                          }
+                          className="oa-input h-7 px-1 py-0 text-right text-[11px] tabular-nums"
+                        >
+                          <option value={13}>13%</option>
+                          <option value={9}>9%</option>
+                          <option value={6}>6%</option>
+                          <option value={0}>0%</option>
+                        </select>
+                      </td>
+                      <td className="px-1.5 py-2 text-center">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPriceDraftItems((prev) =>
+                                prev.map((row) =>
+                                  row.id === it.id
+                                    ? { ...row, isStrategic: !row.isStrategic }
+                                    : row
+                                )
+                              )
+                            }
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                              it.isStrategic
+                                ? 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-[#C7D8FE]'
+                                : 'bg-slate-100 text-slate-400'
+                            }`}
+                          >
+                            战略
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPriceDraftItems((prev) =>
+                                prev.map((row) =>
+                                  row.id === it.id ? { ...row, isGift: !row.isGift } : row
+                                )
+                              )
+                            }
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                              it.isGift
+                                ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                                : 'bg-slate-100 text-slate-400'
+                            }`}
+                          >
+                            赠送
+                          </button>
+                        </div>
+                      </td>
+                      <td className="px-1.5 py-2 text-center">
+                        {priceDraftItems.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPriceDraftItems((prev) => prev.filter((row) => row.id !== it.id))
+                            }
+                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
+                            title="移除该行"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block font-semibold text-slate-700">申请说明</label>
+            <textarea
+              rows={2}
+              value={priceReasonDraft}
+              onChange={(e) => setPriceReasonDraft(e.target.value)}
+              placeholder="填写特价背景或商务条款说明（选填）"
+              className="oa-input text-xs"
+            />
           </div>
         </div>
       </Modal>

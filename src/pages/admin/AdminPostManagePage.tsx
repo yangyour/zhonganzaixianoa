@@ -227,10 +227,18 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
         title: '岗位编码',
         dataIndex: 'code',
         key: 'code',
-        width: 136,
+        width: 192,
         sorter: (a, b) => a.code.localeCompare(b.code),
         render: (val: string) => (
-          <CodeChip value={val} onCopied={(v) => pushToast(`已复制编码 ${v}`, 'info')} />
+          <Tooltip title={val}>
+            <span className="inline-flex max-w-full align-middle" title={val}>
+              <CodeChip
+                value={val}
+                className="max-w-full [&>span]:min-w-0 [&>span]:truncate [&>svg]:shrink-0"
+                onCopied={(v) => pushToast(`已复制编码 ${v}`, 'info')}
+              />
+            </span>
+          </Tooltip>
         ),
       },
       {
@@ -404,17 +412,16 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
             widthClass="w-48"
           />
 
-          <Tooltip title="刷新">
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => void loadPosts()}
-              className="oa-btn-ghost h-8 w-8 !p-0"
-              aria-label="刷新岗位列表"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadPosts()}
+            className="oa-btn-ghost h-8 px-2.5 text-xs"
+            title="刷新岗位列表"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
+            <span>刷新</span>
+          </button>
 
           <button
             type="button"
@@ -434,7 +441,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
           loading={loading}
           columns={columns}
           dataSource={filteredPosts}
-          scroll={{ x: 1020 }}
+          scroll={{ x: 1060 }}
           pagination={{
             defaultPageSize: 12,
             showSizeChanger: true,
@@ -494,7 +501,7 @@ export const AdminPostManagePage: React.FC<AdminPostManagePageProps> = ({ onCoun
         footer={
           <div className="flex w-full items-center justify-between gap-2">
             <span className="text-xs tabular-nums text-slate-400">
-              {editingPost ? `当前在岗 ${editingPost.memberCount} 人` : '保存后即可用于成员调岗分配'}
+              {editingPost ? `当前在岗 ${editingPost.memberCount} 人` : ''}
             </span>
             <div className="flex items-center gap-2">
               <button

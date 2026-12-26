@@ -824,7 +824,7 @@ export const CommandScreenPage: React.FC = () => {
                   return (
                     <div
                       key={ev.id}
-                      className={`rounded-lg border px-2.5 py-2 transition-all duration-300 ${
+                      className={`rounded-lg border px-2.5 py-1.5 transition-all duration-300 ${
                         darkMode
                           ? highlight
                             ? 'border-sky-400/60 bg-[#122952] shadow-[0_0_14px_rgba(56,189,248,0.14)]'
@@ -834,10 +834,10 @@ export const CommandScreenPage: React.FC = () => {
                           : 'border-[#E8EDF5] bg-[#F8FAFC]'
                       }`}
                     >
-                      <div className="flex items-center justify-between text-[10px]">
+                      <div className="flex items-center justify-between text-[10px] leading-none">
                         <div className="flex items-center gap-1.5">
                           <span
-                            className={`rounded px-1.5 py-0.5 font-semibold ${
+                            className={`rounded px-1.5 py-0.5 font-semibold leading-none ${
                               ev.tone === 'amber'
                                 ? 'bg-amber-500/20 text-amber-400'
                                 : ev.tone === 'emerald'
@@ -854,7 +854,8 @@ export const CommandScreenPage: React.FC = () => {
                         <span className="font-mono text-slate-400">{ev.time}</span>
                       </div>
                       <p
-                        className={`mt-1 text-[11.5px] leading-snug ${
+                        title={ev.text}
+                        className={`mt-1 truncate text-[11.5px] leading-4 ${
                           darkMode ? 'text-slate-200' : 'text-slate-700'
                         }`}
                       >

@@ -17,6 +17,7 @@ export const ASSET_CHANNEL_ENDPOINTS = {
   groupedAssets: '/assets/grouped-by-customer',
   snLookup: '/assets/sn-lookup',
   assets: '/assets',
+  assetById: (id: string) => `/assets/${encodeURIComponent(id)}`,
   channels: '/channels',
   channelFollowUps: (id: string) => `/channels/${encodeURIComponent(id)}/follow-ups`,
   channelHandover: '/channels/handover',
@@ -93,6 +94,7 @@ export interface SnLookupResult {
 
 export interface UpsertCustomerAssetPayload {
   id?: string;
+  customerId?: string;
   customerName: string;
   brand: string;
   productName: string;
@@ -105,6 +107,7 @@ export interface UpsertCustomerAssetPayload {
   contractCode?: string;
   contractName?: string;
   status?: AssetWarrantyStatus;
+  remark?: string;
 }
 
 export interface ListChannelsParams {
@@ -1105,7 +1108,8 @@ export async function lookupAssetBySn(
 
 /**
  * 新增或更新客户资产设备记录
- * POST /api/v1/assets
+ * 新建：POST /api/v1/assets
+ * 编辑：PUT /api/v1/assets/:id
  */
 export async function upsertCustomerAsset(
   payload: UpsertCustomerAssetPayload
@@ -1114,9 +1118,11 @@ export async function upsertCustomerAsset(
   const serviceStart = payload.serviceStart?.trim() || today;
   const serviceEnd = payload.serviceEnd.trim();
   const computed = computeWarrantyTrack(serviceStart, serviceEnd, payload.status);
+  const existingId = payload.id?.trim() || '';
+  const isUpdate = Boolean(existingId);
 
   const normalizedRecord: CustomerAssetItem = {
-    id: payload.id || `ast-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    id: existingId || `ast-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     customerName: payload.customerName.trim(),
     brand: canonicalBrandName(payload.brand),
     productName: payload.productName.trim(),
@@ -1133,15 +1139,26 @@ export async function upsertCustomerAsset(
 
   if (API_MODE === 'remote') {
     try {
-      const res = await request<unknown>(ASSET_CHANNEL_ENDPOINTS.assets, {
-        method: 'POST',
-        body: JSON.stringify({
-          ...normalizedRecord,
-          contractNo: normalizedRecord.contractCode,
-          vendorBrand: normalizedRecord.brand,
-          productModel: normalizedRecord.spec || normalizedRecord.productName,
-          quantity: normalizedRecord.qty,
-        }),
+      const endpoint = isUpdate
+        ? ASSET_CHANNEL_ENDPOINTS.assetById(existingId)
+        : ASSET_CHANNEL_ENDPOINTS.assets;
+      const bodyPayload: Record<string, unknown> = {
+        ...(isUpdate ? { id: existingId } : {}),
+        ...(payload.customerId?.trim() ? { customerId: payload.customerId.trim() } : {}),
+        customerName: normalizedRecord.customerName,
+        contractNo: normalizedRecord.contractCode,
+        vendorBrand: normalizedRecord.brand,
+        productModel: normalizedRecord.spec || normalizedRecord.productName,
+        snCode: normalizedRecord.snCode,
+        gatewayId: normalizedRecord.gatewayId,
+        quantity: normalizedRecord.qty,
+        serviceStart: normalizedRecord.serviceStart,
+        serviceEnd: normalizedRecord.serviceEnd,
+        remark: payload.remark?.trim() || '',
+      };
+      const res = await request<unknown>(endpoint, {
+        method: isUpdate ? 'PUT' : 'POST',
+        body: JSON.stringify(bodyPayload),
       });
       if (res.data) return normalizeRemoteAssetItem(res.data, normalizedRecord.customerName);
     } catch {

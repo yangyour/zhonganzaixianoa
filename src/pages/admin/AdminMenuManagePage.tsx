@@ -15,6 +15,7 @@ import {
   FileCode2,
   FolderTree,
   KeyRound,
+  Lock,
   Plus,
   RefreshCw,
 } from 'lucide-react';
@@ -47,23 +48,20 @@ const ROOT_PARENT_VALUE = '__ROOT__';
 
 const MENU_TYPE_META: Record<
   SysMenuType,
-  { label: string; shortLabel: string; pillClass: string; iconChipClass: string }
+  { label: string; pillClass: string; iconChipClass: string }
 > = {
   M: {
     label: '目录',
-    shortLabel: '目录 M',
     pillClass: 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]',
     iconChipClass: 'bg-[#EEF3FF] text-[#2356D8]',
   },
   C: {
-    label: '菜单',
-    shortLabel: '页面菜单 C',
+    label: '页面菜单',
     pillClass: 'bg-cyan-50 text-[#0E7490] ring-1 ring-inset ring-cyan-200/80',
     iconChipClass: 'bg-cyan-50 text-[#0E7490]',
   },
   F: {
-    label: '按钮',
-    shortLabel: '按钮/字段权限 F',
+    label: '按钮权限',
     pillClass: 'bg-indigo-50 text-[#3730A3] ring-1 ring-inset ring-indigo-200/80',
     iconChipClass: 'bg-indigo-50 text-[#4338CA]',
   },
@@ -306,11 +304,11 @@ export const AdminMenuManagePage: React.FC = () => {
     return [
       {
         value: ROOT_PARENT_VALUE,
-        label: '顶级目录 根节点',
+        label: '顶级目录',
         title: (
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D46B8]">
             <FolderTree className="h-3.5 w-3.5" />
-            <span>顶级目录（根节点）</span>
+            <span>顶级目录</span>
           </span>
         ),
         children: buildParentSelectTree(menuTree, editingMenu?.id),
@@ -395,11 +393,11 @@ export const AdminMenuManagePage: React.FC = () => {
 
   const handleSaveMenu = async () => {
     if (!formTitle.trim()) {
-      pushToast('请输入菜单名称', 'warning');
+      pushToast(formType === 'F' ? '请输入权限名称' : '请输入菜单名称', 'warning');
       return;
     }
     if (!formMenuKey.trim()) {
-      pushToast('请输入菜单唯一标识', 'warning');
+      pushToast(formType === 'F' ? '请输入按钮编码' : '请输入菜单编码', 'warning');
       return;
     }
     if (formType === 'C' && !formPath.trim()) {
@@ -422,7 +420,7 @@ export const AdminMenuManagePage: React.FC = () => {
       perms: formPerms.trim(),
       featureKey: formFeatureKey.trim(),
       sortOrder: Number(formSortOrder) || 0,
-      visible: formVisible,
+      visible: formType === 'F' ? (editingMenu ? editingMenu.visible : false) : formVisible,
       status: formStatus,
     };
 
@@ -455,7 +453,7 @@ export const AdminMenuManagePage: React.FC = () => {
         title: '菜单名称',
         dataIndex: 'title',
         key: 'title',
-        width: 268,
+        width: 248,
         fixed: 'left',
         render: (title: string, record) => {
           const meta = MENU_TYPE_META[record.menuType];
@@ -487,7 +485,7 @@ export const AdminMenuManagePage: React.FC = () => {
                 {title}
               </span>
               {record.isSystem && (
-                <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium leading-none text-slate-500 ring-1 ring-inset ring-slate-200/80">
+                <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-medium leading-none text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
                   内置
                 </span>
               )}
@@ -499,7 +497,7 @@ export const AdminMenuManagePage: React.FC = () => {
         title: '类型',
         dataIndex: 'menuType',
         key: 'menuType',
-        width: 78,
+        width: 88,
         render: (menuType: SysMenuType) => {
           const meta = MENU_TYPE_META[menuType];
           return (
@@ -515,7 +513,7 @@ export const AdminMenuManagePage: React.FC = () => {
         title: '排序',
         dataIndex: 'sortOrder',
         key: 'sortOrder',
-        width: 68,
+        width: 58,
         align: 'center',
         render: (val: number) => (
           <span className="font-mono text-xs font-medium tabular-nums text-slate-600">{val}</span>
@@ -525,15 +523,17 @@ export const AdminMenuManagePage: React.FC = () => {
         title: '路由路径',
         dataIndex: 'path',
         key: 'path',
-        width: 224,
-        render: (val: string) =>
+        width: 296,
+        render: (val: string, record) =>
           val ? (
-            <Tooltip title={val}>
-              <CodeChip
-                value={val}
-                className="max-w-[206px] [&>span]:truncate"
-                onCopied={(v) => pushToast(`已复制路由 ${v}`, 'info')}
-              />
+            <Tooltip title={record.path}>
+              <span className="block w-fit max-w-full" title={record.path}>
+                <CodeChip
+                  value={val}
+                  className="max-w-full [&>span]:min-w-0 [&>span]:truncate"
+                  onCopied={(v) => pushToast(`已复制路由 ${v}`, 'info')}
+                />
+              </span>
             </Tooltip>
           ) : (
             <span className="text-xs text-slate-300">—</span>
@@ -543,15 +543,17 @@ export const AdminMenuManagePage: React.FC = () => {
         title: '权限标识',
         dataIndex: 'perms',
         key: 'perms',
-        width: 210,
-        render: (val: string) =>
+        width: 196,
+        render: (val: string, record) =>
           val ? (
-            <Tooltip title={val}>
-              <CodeChip
-                value={val}
-                className="max-w-[192px] [&>span]:truncate"
-                onCopied={(v) => pushToast(`已复制权限标识 ${v}`, 'info')}
-              />
+            <Tooltip title={record.perms}>
+              <span className="block w-fit max-w-full" title={record.perms}>
+                <CodeChip
+                  value={val}
+                  className="max-w-full [&>span]:min-w-0 [&>span]:truncate"
+                  onCopied={(v) => pushToast(`已复制权限标识 ${v}`, 'info')}
+                />
+              </span>
             </Tooltip>
           ) : (
             <span className="text-xs text-slate-300">—</span>
@@ -561,23 +563,26 @@ export const AdminMenuManagePage: React.FC = () => {
         title: '显示',
         dataIndex: 'visible',
         key: 'visible',
-        width: 72,
+        width: 64,
         align: 'center',
-        render: (visible: boolean, record) => (
-          <Switch
-            size="small"
-            checked={visible}
-            loading={togglingVisibleId === record.id}
-            onChange={(checked) => void handleToggleVisible(record, checked)}
-            aria-label={`${record.title}显示开关`}
-          />
-        ),
+        render: (visible: boolean, record) =>
+          record.menuType === 'F' ? (
+            <span className="text-xs text-slate-300">—</span>
+          ) : (
+            <Switch
+              size="small"
+              checked={visible}
+              loading={togglingVisibleId === record.id}
+              onChange={(checked) => void handleToggleVisible(record, checked)}
+              aria-label={`${record.title}显示开关`}
+            />
+          ),
       },
       {
         title: '状态',
         dataIndex: 'status',
         key: 'status',
-        width: 92,
+        width: 88,
         render: (status: 'active' | 'disabled') => (
           <StatusBadge value={status === 'active' ? '生效中' : '已停用'} />
         ),
@@ -585,7 +590,7 @@ export const AdminMenuManagePage: React.FC = () => {
       {
         title: '操作',
         key: 'actions',
-        width: 204,
+        width: 200,
         fixed: 'right',
         align: 'right',
         render: (_, record) => (
@@ -605,22 +610,33 @@ export const AdminMenuManagePage: React.FC = () => {
             >
               编辑
             </ActionPill>
-            <Popconfirm
-              title={`确认删除「${record.title}」？`}
-              description={
-                record.children && record.children.length > 0
-                  ? `该节点下包含 ${record.children.length} 个下级节点`
-                  : undefined
-              }
-              okText="删除"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => void handleDeleteMenu(record)}
-            >
-              <ActionPill variant="danger" className="!px-2.5 !py-0.5 !text-[11.5px]">
+            {record.isSystem ? (
+              <ActionPill
+                variant="danger"
+                disabled
+                title="内置菜单不可删除"
+                className="!px-2.5 !py-0.5 !text-[11.5px]"
+              >
                 删除
               </ActionPill>
-            </Popconfirm>
+            ) : (
+              <Popconfirm
+                title={`确认删除「${record.title}」？`}
+                description={
+                  record.children && record.children.length > 0
+                    ? `该菜单下包含 ${record.children.length} 个下级菜单`
+                    : undefined
+                }
+                okText="删除"
+                cancelText="取消"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => void handleDeleteMenu(record)}
+              >
+                <ActionPill variant="danger" className="!px-2.5 !py-0.5 !text-[11.5px]">
+                  删除
+                </ActionPill>
+              </Popconfirm>
+            )}
           </div>
         ),
       },
@@ -640,9 +656,9 @@ export const AdminMenuManagePage: React.FC = () => {
             onChange={(v) => setTypeFilter(v as 'ALL' | SysMenuType)}
             options={[
               { value: 'ALL', label: '全部', count: typeCounts.all },
-              { value: 'M', label: '目录', count: typeCounts.M },
-              { value: 'C', label: '菜单', count: typeCounts.C },
-              { value: 'F', label: '按钮', count: typeCounts.F },
+              { value: 'M', label: MENU_TYPE_META.M.label, count: typeCounts.M },
+              { value: 'C', label: MENU_TYPE_META.C.label, count: typeCounts.C },
+              { value: 'F', label: MENU_TYPE_META.F.label, count: typeCounts.F },
             ]}
           />
 
@@ -715,7 +731,7 @@ export const AdminMenuManagePage: React.FC = () => {
           columns={columns}
           dataSource={displayedTree}
           pagination={false}
-          scroll={{ x: 1200 }}
+          scroll={{ x: 1238 }}
           expandable={{
             expandedRowKeys: expandedKeys,
             onExpandedRowsChange: (keys) => {
@@ -762,14 +778,14 @@ export const AdminMenuManagePage: React.FC = () => {
                 </>
               ) : (
                 <>
-                  共 <strong className="font-semibold text-slate-900">{typeCounts.all}</strong> 项菜单节点
+                  共 <strong className="font-semibold text-slate-900">{typeCounts.all}</strong> 项菜单
                 </>
               )}
             </span>
             <span className="h-3 w-px bg-[#D8E0EB]" />
             <span>目录 {typeCounts.M}</span>
-            <span>菜单 {typeCounts.C}</span>
-            <span>按钮 {typeCounts.F}</span>
+            <span>页面菜单 {typeCounts.C}</span>
+            <span>按钮权限 {typeCounts.F}</span>
           </div>
           {initializedExpand && (
             <span className="text-[11.5px] text-slate-400">
@@ -788,7 +804,7 @@ export const AdminMenuManagePage: React.FC = () => {
           <span
             className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ${MENU_TYPE_META[formType].pillClass}`}
           >
-            {MENU_TYPE_META[formType].shortLabel}
+            {MENU_TYPE_META[formType].label}
           </span>
         }
         widthClass="max-w-xl"
@@ -796,7 +812,7 @@ export const AdminMenuManagePage: React.FC = () => {
         footer={
           <div className="flex w-full items-center justify-between gap-2">
             <span className="text-xs text-slate-400">
-              {editingMenu?.isSystem ? '系统内置菜单，请谨慎调整路由与标识' : '保存后立即生效'}
+              {editingMenu?.isSystem ? '内置菜单编码已锁定，不可删除' : '保存后立即生效'}
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -820,16 +836,16 @@ export const AdminMenuManagePage: React.FC = () => {
         }
       >
         <div className="space-y-4 text-xs">
-          <DrawerSection title="节点类型与层级" icon={<FolderTree className="h-3.5 w-3.5" />}>
+          <DrawerSection title="菜单类型与层级" icon={<FolderTree className="h-3.5 w-3.5" />}>
             <div className="space-y-3.5">
               <div>
                 <label className="mb-1.5 block font-medium text-slate-600">菜单类型 *</label>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { value: 'M', label: '目录 M', icon: FolderTree },
-                      { value: 'C', label: '页面菜单 C', icon: FileCode2 },
-                      { value: 'F', label: '按钮权限 F', icon: KeyRound },
+                      { value: 'M', label: MENU_TYPE_META.M.label, icon: FolderTree },
+                      { value: 'C', label: MENU_TYPE_META.C.label, icon: FileCode2 },
+                      { value: 'F', label: MENU_TYPE_META.F.label, icon: KeyRound },
                     ] as const
                   ).map((opt) => {
                     const active = formType === opt.value;
@@ -880,12 +896,24 @@ export const AdminMenuManagePage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block font-medium text-slate-600">菜单标识 (menuKey) *</label>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="font-medium text-slate-600">
+                      {formType === 'F' ? '按钮编码 *' : '菜单编码 *'}
+                    </label>
+                    {editingMenu?.isSystem && (
+                      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-slate-400">
+                        <Lock className="h-3 w-3" />
+                        内置已锁定
+                      </span>
+                    )}
+                  </div>
                   <input
                     value={formMenuKey}
+                    disabled={Boolean(editingMenu?.isSystem)}
+                    readOnly={Boolean(editingMenu?.isSystem)}
                     onChange={(e) => setFormMenuKey(e.target.value)}
-                    placeholder="如：crm_customer_list"
-                    className="oa-input font-mono"
+                    placeholder={formType === 'F' ? '如：crm_customer_export' : '如：crm_customer_list'}
+                    className="oa-input font-mono disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-slate-500"
                   />
                 </div>
               </div>
@@ -901,7 +929,7 @@ export const AdminMenuManagePage: React.FC = () => {
               {formType === 'F' ? (
                 <div>
                   <label className="mb-1.5 block font-semibold text-[#1D46B8]">
-                    权限标识 (perms) *
+                    权限标识 *
                   </label>
                   <input
                     value={formPerms}
@@ -920,12 +948,12 @@ export const AdminMenuManagePage: React.FC = () => {
                       <input
                         value={formPath}
                         onChange={(e) => setFormPath(e.target.value)}
-                        placeholder="/application/basics/clientArchive"
+                        placeholder="如：/basics/clients"
                         className="oa-input font-mono"
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 block font-medium text-slate-600">权限标识 (perms)</label>
+                      <label className="mb-1.5 block font-medium text-slate-600">访问权限码</label>
                       <input
                         value={formPerms}
                         onChange={(e) => setFormPerms(e.target.value)}
@@ -938,17 +966,17 @@ export const AdminMenuManagePage: React.FC = () => {
                   <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                     {formType === 'C' && (
                       <div>
-                        <label className="mb-1.5 block font-medium text-slate-600">前端组件路径</label>
+                        <label className="mb-1.5 block font-medium text-slate-600">页面组件</label>
                         <input
                           value={formComponent}
                           onChange={(e) => setFormComponent(e.target.value)}
-                          placeholder="如：pages/crm/CustomerArchivePage"
+                          placeholder="如：crm/CustomerPage"
                           className="oa-input font-mono"
                         />
                       </div>
                     )}
                     <div className={formType === 'M' ? 'sm:col-span-2' : ''}>
-                      <label className="mb-1.5 block font-medium text-slate-600">模块开关键</label>
+                      <label className="mb-1.5 block font-medium text-slate-600">所属功能模块</label>
                       <input
                         value={formFeatureKey}
                         onChange={(e) => setFormFeatureKey(e.target.value)}
@@ -967,7 +995,7 @@ export const AdminMenuManagePage: React.FC = () => {
                           onClick={() => setFormIcon('')}
                           className="text-[11px] font-medium text-slate-400 hover:text-[#2356D8]"
                         >
-                          清除（{formIcon}）
+                          清除图标
                         </button>
                       )}
                     </div>
@@ -997,28 +1025,40 @@ export const AdminMenuManagePage: React.FC = () => {
                 </>
               )}
 
-              <div className="grid grid-cols-1 gap-3.5 border-t border-[#EDF2F7] pt-3.5 sm:grid-cols-3 sm:items-center">
-                <div>
-                  <label className="mb-1 block font-medium text-slate-600">排序号</label>
+              <div className="space-y-3 border-t border-[#EDF2F7] pt-3.5">
+                <div className="flex items-center justify-between gap-4">
+                  <label className="font-medium text-slate-700">排序号</label>
                   <InputNumber
                     min={0}
                     max={9999}
                     value={formSortOrder}
                     onChange={(v) => setFormSortOrder(Number(v ?? 0))}
-                    className="w-full tabular-nums"
+                    className="w-32 tabular-nums"
                   />
                 </div>
-                <div className="flex items-center justify-between rounded-lg bg-[#FAFBFD] px-3 py-2 ring-1 ring-inset ring-[#EDF2F7]">
-                  <span className="font-medium text-slate-700">导航显示</span>
-                  <Switch size="small" checked={formVisible} onChange={setFormVisible} />
-                </div>
-                <div className="flex items-center justify-between rounded-lg bg-[#FAFBFD] px-3 py-2 ring-1 ring-inset ring-[#EDF2F7]">
+
+                {formType !== 'F' && (
+                  <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-3">
+                    <span className="font-medium text-slate-700">导航显示</span>
+                    <div className="inline-flex items-center gap-2">
+                      <Switch size="small" checked={formVisible} onChange={setFormVisible} />
+                      <span className="text-[11.5px] text-slate-500">
+                        {formVisible ? '显示' : '隐藏'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-3">
                   <span className="font-medium text-slate-700">启用状态</span>
-                  <Switch
-                    size="small"
-                    checked={formStatus === 'active'}
-                    onChange={(checked) => setFormStatus(checked ? 'active' : 'disabled')}
-                  />
+                  <div className="inline-flex items-center gap-2">
+                    <Switch
+                      size="small"
+                      checked={formStatus === 'active'}
+                      onChange={(checked) => setFormStatus(checked ? 'active' : 'disabled')}
+                    />
+                    <StatusBadge value={formStatus === 'active' ? '生效中' : '已停用'} />
+                  </div>
                 </div>
               </div>
             </div>

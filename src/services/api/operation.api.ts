@@ -27,12 +27,13 @@ export const OPERATION_API_ENDPOINTS = {
     `/operations/customer-operations/${encodeURIComponent(id)}/stage`,
 } as const;
 
-export type OperationDataSource = 'remote' | 'mock' | 'fallback';
+export type OperationDataSource = 'remote' | 'mock' | 'fallback' | 'forbidden';
 
 export interface OperationApiResult<T> {
   data: T;
   source: OperationDataSource;
   fallbackReason?: string;
+  forbidden?: boolean;
 }
 
 /** 20 家标准合作上游原厂（全部已在 VendorLogo.tsx 注册离线官方矢量标识） */
@@ -147,6 +148,11 @@ function buildQueryString(params: Record<string, string | number | boolean | und
 
 function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
+}
+
+function isForbiddenError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /\b403\b/.test(msg) || /无权|权限不足|无操作权限|未开通/.test(msg);
 }
 
 function getErrMessage(err: unknown): string {
@@ -558,6 +564,47 @@ export function buildRenewalBoardSnapshot(
   };
 }
 
+export function createEmptyRenewalBoardData(): RenewalBoardData {
+  const emptyPool = (key: RenewalPoolKey): RenewalPoolSummary => ({
+    key,
+    items: [],
+    count: 0,
+    amount: 0,
+    sharePct: 0,
+    urgentCount: 0,
+  });
+  return {
+    items: [],
+    pools: {
+      必签: emptyPool('必签'),
+      可控: emptyPool('可控'),
+      参与: emptyPool('参与'),
+    },
+    expiryCounts: {
+      all: 0,
+      expired: 0,
+      within30: 0,
+      within60: 0,
+      within90: 0,
+    },
+    metrics: {
+      totalCount: 0,
+      totalAmount: 0,
+      lastYearAmount: 0,
+      retainRatePct: 0,
+      amountMasked: false,
+      urgentCount: 0,
+      expiredCount: 0,
+      within30Count: 0,
+      verifiedCount: 0,
+      wonCount: 0,
+      unclaimedExpiringAssetsCount: 0,
+    },
+    brands: [],
+    owners: [],
+  };
+}
+
 /**
  * 查询续费三栏看板（支持到期预警快筛、原合同与 SN 追溯）
  * GET /api/v1/operations/renewals/board
@@ -639,6 +686,14 @@ export async function listRenewalBoard(
     return { data: local(), source: 'fallback', fallbackReason: '返回数据结构不完整' };
   } catch (err) {
     if (isAbortError(err)) throw err;
+    if (isForbiddenError(err)) {
+      return {
+        data: createEmptyRenewalBoardData(),
+        source: 'forbidden',
+        forbidden: true,
+        fallbackReason: '请联系管理员开通续费管理查看权限',
+      };
+    }
     return { data: local(), source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }

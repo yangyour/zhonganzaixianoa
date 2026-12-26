@@ -597,11 +597,17 @@ export function mapBackendTaskItem(raw: BackendTaskRecord, mode?: WorkflowViewMo
   const nodes = mapBackendNodes(raw.nodes, raw.logs || [], raw.createdAt);
   const logs = mapBackendLogs(raw.logs, nodes, raw.deptName || raw.initiatorOrg || '');
 
+  const rawDocNo = raw.docNo || raw.instanceNo || raw.id || '-';
+  const cleanDocNo = rawDocNo.replace(/^XSJC-/i, 'POC-');
+  const cleanTitle = (raw.title || raw.templateName || '未命名流程')
+    .replace(/\bPOC\s+POC\b/gi, 'POC')
+    .replace(/销售借测申请/g, 'POC 测试审批');
+
   return {
     id: raw.id || raw.instanceId || '',
     instanceId: raw.instanceId || raw.id || '',
-    docNo: raw.docNo || raw.instanceNo || raw.id || '-',
-    title: raw.title || raw.templateName || '未命名流程',
+    docNo: cleanDocNo,
+    title: cleanTitle,
     templateName: raw.templateName || '业务流程',
     category: raw.category || TEMPLATE_BY_CODE.get(raw.templateCode || '')?.category || '业务流程',
     currentNode: raw.currentNode || raw.nodeName || (workflowStatus === '已完成' ? '已归档' : '审批中'),

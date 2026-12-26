@@ -58,8 +58,16 @@ import {
   WORKFLOW_TEMPLATES,
 } from '@/mock/workflows';
 import { API_MODE, getAuthToken, setAuthToken } from '@/services/http';
+import { authApi } from '@/services/api/auth.api';
+import { editionApi } from '@/services/api/edition.api';
+import { listAdminConfigs } from '@/services/api/adminFoundation.api';
 import { isTodoAssignedToCurrentUser } from '@/services/api/aiAssistant.api';
-import { WORKFLOW_MUTATED_EVENT, workflowApi } from '@/services/api/workflow.api';
+import {
+  WORKFLOW_MUTATED_EVENT,
+  generateIdempotencyKey,
+  notifyWorkflowMutated,
+  workflowApi,
+} from '@/services/api/workflow.api';
 import { getNowDateTimeStr, getNowMinuteStr, getTodayStr } from '@/utils/date';
 import type {
   ChannelPartnerRecord,
@@ -856,6 +864,8 @@ interface OAStoreValue {
   unreadCount: number;
   remotePendingTodos: WorkflowTaskItem[];
   refreshWorkflowBadges: () => void;
+  refreshEditionConfig: () => Promise<void>;
+  syncEditionConfig: (config: EditionStateConfig) => void;
 
   // AI Digital Assistants & Department Agents
   setAiDrawerOpen: (v: boolean) => void;
@@ -871,7 +881,7 @@ interface OAStoreValue {
   upsertAgentKnowledge: (agentId: string, entry: AiKnowledgeEntry) => void;
   deleteAgentKnowledge: (agentId: string, entryId: string) => void;
   resetAiPlatformConfig: () => void;
-  launchHrConversionWorkflow: () => void;
+  launchHrConversionWorkflow: () => Promise<void>;
 
   // Sales Methodology & Process Customization
   updateMethodologyConfig: (updater: (prev: SalesMethodologyConfig) => SalesMethodologyConfig) => void;
@@ -921,8 +931,9 @@ interface OAStoreValue {
   loginWithSSO: (method: NonNullable<UserProfile['authMethod']>, personaId?: RolePersonaId) => void;
   switchPersona: (personaId: RolePersonaId) => void;
   hasPermission: (code: PermissionCode) => boolean;
-  logout: () => void;
+  logout: () => Promise<void>;
   toggleWatermark: () => void;
+  setWatermarkEnabled: (enabled: boolean) => void;
   setSidebarCollapsed: (v: boolean) => void;
   setCommandOpen: (v: boolean) => void;
   setOnboardingOpen: (v: boolean) => void;
@@ -1103,7 +1114,7 @@ interface OAStoreValue {
   updateKaClientTarget: (customerId: string, annualTargetWan: number, quarterTargetWan?: number) => void;
   addArticle: (article: Omit<InfoArticle, 'id' | 'views'>) => void;
   markArticleRead: (id: string) => void;
-  addDailyReport: (row: Omit<DailyReportRow, 'id' | 'code'>) => void;
+  addDailyReport: (row: Omit<DailyReportRow, 'id' | 'code'> & { id?: string; code?: string }) => void;
   reviewDailyReport: (id: string, comment?: string) => void;
   markDailyReportRead: (id: string) => void;
   toggleDailyReportStatus: (id: string) => void;
@@ -1111,6 +1122,26 @@ interface OAStoreValue {
   updateGenericRecord: (moduleCode: string, id: string, patch: Record<string, unknown>) => void;
   deleteGenericRecords: (moduleCode: string, ids: string[]) => void;
   updateTargetRatios: (ratios: TargetRatioState) => void;
+}
+
+const EMPTY_HUB_ROWS: HubRow[] = [];
+
+function sanitizeWorkflowTitle(title: string): string {
+  return title.replace(/POC(?:\s+POC)+/gi, 'POC');
+}
+
+function isSameEditionConfig(
+  a: EditionStateConfig | undefined,
+  b: EditionStateConfig
+): boolean {
+  if (!a || a.editionId !== b.editionId) return false;
+  const aKeys = Object.keys(a.features || {}) as FeatureKey[];
+  const bKeys = Object.keys(b.features || {}) as FeatureKey[];
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of bKeys) {
+    if (Boolean(a.features[key]) !== Boolean(b.features[key])) return false;
+  }
+  return true;
 }
 
 const OAStoreContext = createContext<OAStoreValue | null>(null);
@@ -1129,6 +1160,12 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [remoteBadgeCounts, setRemoteBadgeCounts] = useState<{ todo: number; unread: number } | null>(null);
   const [remotePendingTodos, setRemotePendingTodos] = useState<WorkflowTaskItem[]>([]);
   const badgeFetchSeqRef = useRef(0);
+  const editionFetchSeqRef = useRef(0);
+  const editionFetchingKeyRef = useRef<string | null>(null);
+  const watermarkFetchSeqRef = useRef(0);
+  const watermarkFetchingKeyRef = useRef<string | null>(null);
+  const loggingOutRef = useRef(false);
+  const hrConvBusyRef = useRef(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
 
@@ -1154,6 +1191,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     const onExpired = () => {
       badgeFetchSeqRef.current += 1;
+      watermarkFetchSeqRef.current += 1;
+      watermarkFetchingKeyRef.current = null;
       setRemoteBadgeCounts(null);
       setRemotePendingTodos([]);
       setState((prev) => ({ ...prev, user: null }));
@@ -1190,7 +1229,11 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           todo: todoRes.meta.total,
           unread: unreadRes.meta.total,
         });
-        setRemotePendingTodos(Array.isArray(todoRes.items) ? todoRes.items : []);
+        setRemotePendingTodos(
+          Array.isArray(todoRes.items)
+            ? todoRes.items.map((item) => ({ ...item, title: sanitizeWorkflowTitle(item.title) }))
+            : []
+        );
       })
       .catch(() => {
         if (badgeFetchSeqRef.current !== seq) return;
@@ -1198,6 +1241,113 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setRemotePendingTodos([]);
       });
   }, [state.user?.id, state.user?.username, state.user?.name]);
+
+  const syncEditionConfig = useCallback((config: EditionStateConfig) => {
+    const editionId: EditionId =
+      config?.editionId && EDITION_PACKAGES[config.editionId] ? config.editionId : 'enterprise';
+    const normalized: EditionStateConfig = {
+      editionId,
+      features: {
+        ...EDITION_PACKAGES[editionId].features,
+        ...(config?.features || {}),
+      },
+    };
+    editionFetchSeqRef.current += 1;
+    setState((prev) =>
+      isSameEditionConfig(prev.editionConfig, normalized)
+        ? prev
+        : { ...prev, editionConfig: normalized }
+    );
+  }, []);
+
+  const refreshEditionConfig = useCallback(async () => {
+    if (API_MODE !== 'remote') return;
+    const token = getAuthToken()?.trim();
+    const hasValidToken = Boolean(
+      token && token !== 'null' && token !== 'undefined' && !token.startsWith('local-session-')
+    );
+    const onLoginPage =
+      typeof window !== 'undefined' &&
+      (window.location.pathname === '/login' || window.location.pathname.startsWith('/login/'));
+    if (!state.user?.id || !hasValidToken || onLoginPage) {
+      return;
+    }
+
+    const fetchKey = `${state.user.id}:${token}`;
+    if (editionFetchingKeyRef.current === fetchKey) {
+      return;
+    }
+    editionFetchingKeyRef.current = fetchKey;
+    const seq = ++editionFetchSeqRef.current;
+
+    try {
+      const res = await editionApi.getEditionState();
+      if (editionFetchSeqRef.current !== seq) return;
+      const remoteEdition = res.data;
+      if (!remoteEdition) return;
+      const editionId: EditionId =
+        remoteEdition.editionId && EDITION_PACKAGES[remoteEdition.editionId]
+          ? remoteEdition.editionId
+          : 'enterprise';
+      const normalized: EditionStateConfig = {
+        editionId,
+        features: {
+          ...EDITION_PACKAGES[editionId].features,
+          ...(remoteEdition.features || {}),
+        },
+      };
+      setState((prev) =>
+        isSameEditionConfig(prev.editionConfig, normalized)
+          ? prev
+          : { ...prev, editionConfig: normalized }
+      );
+    } catch {
+      // 后端未就绪或网络抖动时保留当前套餐配置
+    } finally {
+      if (editionFetchingKeyRef.current === fetchKey) {
+        editionFetchingKeyRef.current = null;
+      }
+    }
+  }, [state.user?.id, state.user?.username, state.user?.personaId]);
+
+  const refreshRemoteWatermark = useCallback(async () => {
+    if (API_MODE !== 'remote') return;
+    const token = getAuthToken()?.trim();
+    const hasValidToken = Boolean(
+      token && token !== 'null' && token !== 'undefined' && !token.startsWith('local-session-')
+    );
+    const onLoginPage =
+      typeof window !== 'undefined' &&
+      (window.location.pathname === '/login' || window.location.pathname.startsWith('/login/'));
+    // /admin/configs 仅管理员可访问，严禁在非管理员账号下请求以免触发 403
+    if (!state.user?.id || !state.user.isAdmin || !hasValidToken || onLoginPage) {
+      return;
+    }
+
+    const fetchKey = `${state.user.id}:${token}`;
+    if (watermarkFetchingKeyRef.current === fetchKey) {
+      return;
+    }
+    watermarkFetchingKeyRef.current = fetchKey;
+    const seq = ++watermarkFetchSeqRef.current;
+
+    try {
+      const items = await listAdminConfigs({ keyword: 'security.watermark.enabled' });
+      if (watermarkFetchSeqRef.current !== seq) return;
+      const watermarkConfig = items.find((item) => item.configKey === 'security.watermark.enabled');
+      if (!watermarkConfig) return;
+      const enabled = watermarkConfig.configValue.trim().toLowerCase() === 'true';
+      setState((prev) =>
+        prev.watermarkEnabled === enabled ? prev : { ...prev, watermarkEnabled: enabled }
+      );
+    } catch {
+      // 后端未就绪或网络抖动时保留当前水印状态
+    } finally {
+      if (watermarkFetchingKeyRef.current === fetchKey) {
+        watermarkFetchingKeyRef.current = null;
+      }
+    }
+  }, [state.user?.id, state.user?.isAdmin, state.user?.username, state.user?.personaId]);
 
   // 远程模式下同步侧栏/顶栏真实待办与待阅角标，用户切换时立即重置并重拉
   useEffect(() => {
@@ -1207,12 +1357,21 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (API_MODE !== 'remote') return;
 
     refreshWorkflowBadges();
+    void refreshEditionConfig();
+    void refreshRemoteWatermark();
     window.addEventListener(WORKFLOW_MUTATED_EVENT, refreshWorkflowBadges);
     return () => {
       badgeFetchSeqRef.current += 1;
       window.removeEventListener(WORKFLOW_MUTATED_EVENT, refreshWorkflowBadges);
     };
-  }, [state.user?.id, state.user?.username, state.user?.personaId, refreshWorkflowBadges]);
+  }, [
+    state.user?.id,
+    state.user?.username,
+    state.user?.personaId,
+    refreshWorkflowBadges,
+    refreshEditionConfig,
+    refreshRemoteWatermark,
+  ]);
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -1305,6 +1464,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (editionId: EditionId) => {
       const pkg = EDITION_PACKAGES[editionId];
       if (!pkg) return;
+      editionFetchSeqRef.current += 1;
       setState((prev) => ({
         ...prev,
         editionConfig: {
@@ -1319,6 +1479,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const toggleFeature = useCallback(
     (key: FeatureKey) => {
+      editionFetchSeqRef.current += 1;
       setState((prev) => ({
         ...prev,
         editionConfig: {
@@ -1526,19 +1687,29 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [state.salesTargets, canViewRecord]
   );
 
-  const getVisibleHubRows = useCallback(
-    (hub: OverviewHubType): HubRow[] => {
+  const visibleHubData = useMemo(() => {
+    if (state.user?.isAdmin) {
+      return state.hubData;
+    }
+    const result = {} as Record<OverviewHubType, HubRow[]>;
+    (Object.keys(state.hubData) as OverviewHubType[]).forEach((hub) => {
       const list = state.hubData[hub] || [];
-      if (state.user?.isAdmin) return list;
-      return list.filter(
+      result[hub] = list.filter(
         (r) =>
           canViewRecord({
             owner: r.owner,
             afterSalesOwner: r.pmpTechOwner,
           }) || visibleCustomerNameSet.has(r.customer)
       );
+    });
+    return result;
+  }, [state.hubData, state.user?.isAdmin, canViewRecord, visibleCustomerNameSet]);
+
+  const getVisibleHubRows = useCallback(
+    (hub: OverviewHubType): HubRow[] => {
+      return visibleHubData[hub] ?? EMPTY_HUB_ROWS;
     },
-    [state.hubData, state.user, canViewRecord, visibleCustomerNameSet]
+    [visibleHubData]
   );
 
   const getSalesFunnelMetrics = useCallback(
@@ -1565,17 +1736,37 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [visibleProjects, state.methodologyConfig]
   );
 
-  const logout = useCallback(() => {
-    setAuthToken(null);
-    badgeFetchSeqRef.current += 1;
-    setRemoteBadgeCounts(null);
-    setRemotePendingTodos([]);
-    setState((prev) => ({ ...prev, user: null }));
-    pushToast('已安全退出系统', 'info');
+  const logout = useCallback(async () => {
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
+    try {
+      await authApi.logout();
+    } finally {
+      setAuthToken(null);
+      badgeFetchSeqRef.current += 1;
+      editionFetchSeqRef.current += 1;
+      editionFetchingKeyRef.current = null;
+      watermarkFetchSeqRef.current += 1;
+      watermarkFetchingKeyRef.current = null;
+      setRemoteBadgeCounts(null);
+      setRemotePendingTodos([]);
+      setState((prev) => ({ ...prev, user: null }));
+      pushToast('已安全退出系统', 'info');
+      loggingOutRef.current = false;
+    }
   }, [pushToast]);
 
   const toggleWatermark = useCallback(() => {
+    watermarkFetchSeqRef.current += 1;
     setState((prev) => ({ ...prev, watermarkEnabled: !prev.watermarkEnabled }));
+  }, []);
+
+  const setWatermarkEnabled = useCallback((enabled: boolean) => {
+    const next = Boolean(enabled);
+    watermarkFetchSeqRef.current += 1;
+    setState((prev) =>
+      prev.watermarkEnabled === next ? prev : { ...prev, watermarkEnabled: next }
+    );
   }, []);
 
   const resetDemoData = useCallback(() => {
@@ -2898,56 +3089,87 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast('已恢复默认 AI 数字助理与行政人事知识库', 'info');
   }, [pushToast]);
 
-  const launchHrConversionWorkflow = useCallback(() => {
+  const launchHrConversionWorkflow = useCallback(async () => {
+    if (hrConvBusyRef.current) return;
+    hrConvBusyRef.current = true;
     const me = state.user?.name || '向望俊';
     const meDept = state.user?.department || '销售一部（政企与制造）';
     const approver = state.user?.managerName || '陈志远';
     const now = getNowMinuteStr();
     const today = getTodayStr();
-    const docNo = `HRZZ-${today.slice(0, 7).replace('-', '')}-${String(Math.floor(Math.random() * 899 + 100))}`;
+    const title = `新员工试用期转正申请（${me} · ${meDept}）`;
+    const remark = '通过行政人事智能体一键发起试用期转正申请，已核对 4 项转正条件。';
 
-    const wfTask: WorkflowTaskItem = {
-      id: `wf-hr-conv-${Date.now()}`,
-      instanceId: `inst-hr-${Date.now()}`,
-      docNo,
-      title: `新员工试用期转正申请（${me} · ${meDept}）`,
-      templateName: '试用期转正申请',
-      category: '人事行政',
-      currentNode: '直属主管评估',
-      stayDuration: '刚刚',
-      isOverdue: false,
-      dueDate: today,
-      initiator: me,
-      initiatorOrg: meDept,
-      assignee: approver,
-      receivedAt: now,
-      result: '待处理',
-      workflowStatus: '进行中',
-      taskState: '未打开',
-      isMyInitiated: true,
-      nodes: [
-        { id: 'n1', label: '提交转正申请与述职总结', role: '申请人', assignee: me, status: 'done', completedAt: now },
-        { id: 'n2', label: '直属主管评估', role: '直属主管', assignee: approver, status: 'active' },
-        { id: 'n3', label: 'HRBP 复核归档', role: '人力与行政部', assignee: '吴思琪', status: 'pending' },
-      ],
-      logs: [
-        {
-          id: `l-hr-${Date.now()}`,
-          nodeName: '提交转正申请与述职总结',
-          operator: me,
-          department: meDept,
-          action: '发起申请',
-          comment: '通过行政人事智能体一键发起试用期转正申请，已核对 4 项转正条件。',
-          timestamp: now,
-        },
-      ],
-    };
+    let id = `wf-hr-conv-${Date.now()}`;
+    let instanceId = `inst-hr-${Date.now()}`;
+    let docNo = `HRZZ-${today.slice(0, 7).replace('-', '')}-${String(Math.floor(Math.random() * 899 + 100))}`;
 
-    setState((prev) => ({
-      ...prev,
-      tasks: [wfTask, ...prev.tasks],
-    }));
-    pushToast(`已发起《试用期转正申请》（${docNo}），待 ${approver} 评估`, 'success');
+    try {
+      const token = getAuthToken()?.trim();
+      const hasValidToken = Boolean(
+        token && token !== 'null' && token !== 'undefined' && !token.startsWith('local-session-')
+      );
+      if (API_MODE === 'remote' && hasValidToken) {
+        const res = await workflowApi.startInstance({
+          templateCode: 'wf_work_report',
+          templateName: '试用期转正申请',
+          title,
+          remark,
+          idempotencyKey: generateIdempotencyKey('hr-conv'),
+        });
+        if (res.id) id = res.id;
+        if (res.instanceId) instanceId = res.instanceId;
+        if (res.docNo) docNo = res.docNo;
+        notifyWorkflowMutated();
+      }
+
+      const wfTask: WorkflowTaskItem = {
+        id,
+        instanceId,
+        docNo,
+        title,
+        templateName: '试用期转正申请',
+        category: '人事行政',
+        currentNode: '直属主管评估',
+        stayDuration: '刚刚',
+        isOverdue: false,
+        dueDate: today,
+        initiator: me,
+        initiatorOrg: meDept,
+        assignee: approver,
+        receivedAt: now,
+        result: '待处理',
+        workflowStatus: '进行中',
+        taskState: '未打开',
+        isMyInitiated: true,
+        nodes: [
+          { id: 'n1', label: '提交转正申请与述职总结', role: '申请人', assignee: me, status: 'done', completedAt: now },
+          { id: 'n2', label: '直属主管评估', role: '直属主管', assignee: approver, status: 'active' },
+          { id: 'n3', label: 'HRBP 复核归档', role: '人力与行政部', assignee: '吴思琪', status: 'pending' },
+        ],
+        logs: [
+          {
+            id: `l-hr-${Date.now()}`,
+            nodeName: '提交转正申请与述职总结',
+            operator: me,
+            department: meDept,
+            action: '发起申请',
+            comment: remark,
+            timestamp: now,
+          },
+        ],
+      };
+
+      setState((prev) => ({
+        ...prev,
+        tasks: [wfTask, ...prev.tasks],
+      }));
+      pushToast(`已发起《试用期转正申请》（${docNo}），待 ${approver} 评估`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '发起试用期转正申请失败，请稍后重试', 'error');
+    } finally {
+      hrConvBusyRef.current = false;
+    }
   }, [pushToast, state.user]);
 
   const requestCustomerClaim = useCallback(
@@ -3791,8 +4013,12 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const addDailyReport = useCallback(
-    (row: Omit<DailyReportRow, 'id' | 'code'>) => {
-      const code = `RB-${row.date.replace(/-/g, '')}-${String(Math.floor(Math.random() * 89 + 10))}`;
+    (row: Omit<DailyReportRow, 'id' | 'code'> & { id?: string; code?: string }) => {
+      const id = row.id || `dr-${Date.now()}`;
+      const code =
+        row.code ||
+        `RB-${row.date.replace(/-/g, '')}-${String(Math.floor(Math.random() * 89 + 10))}`;
+      const nextRow: DailyReportRow = { ...row, id, code };
       setState((prev) => {
         const kw = row.customerShort?.trim();
         const nextCustomers = kw
@@ -3802,13 +4028,16 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 : c
             )
           : prev.customers;
+        const exists = prev.dailyReports.some((item) => item.id === id);
         return {
           ...prev,
-          dailyReports: [{ ...row, id: `dr-${Date.now()}`, code }, ...prev.dailyReports],
+          dailyReports: exists
+            ? prev.dailyReports.map((item) => (item.id === id ? nextRow : item))
+            : [nextRow, ...prev.dailyReports],
           customers: nextCustomers,
         };
       });
-      pushToast('日报已提交，关联客户拜访次数与最近拜访日期已自动同步', 'success');
+      pushToast('工作日报已提交保存', 'success');
     },
     [pushToast]
   );
@@ -5036,6 +5265,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       unreadCount,
       remotePendingTodos,
       refreshWorkflowBadges,
+      refreshEditionConfig,
+      syncEditionConfig,
       setAiDrawerOpen,
       setActiveAiAgentId,
       clearAiPrefillPrompt,
@@ -5068,6 +5299,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       hasPermission,
       logout,
       toggleWatermark,
+      setWatermarkEnabled,
       setSidebarCollapsed,
       setCommandOpen,
       setOnboardingOpen,
@@ -5186,6 +5418,8 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       unreadCount,
       remotePendingTodos,
       refreshWorkflowBadges,
+      refreshEditionConfig,
+      syncEditionConfig,
       isFeatureEnabled,
       switchEdition,
       toggleFeature,
@@ -5201,6 +5435,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       hasPermission,
       logout,
       toggleWatermark,
+      setWatermarkEnabled,
       openStartWorkflow,
       pushToast,
       dismissToast,

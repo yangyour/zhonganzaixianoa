@@ -111,9 +111,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
 export const ForbiddenPage: React.FC<{ requiredRole?: string }> = ({ requiredRole = '系统管理员' }) => {
   const navigate = useNavigate();
+  const isDefaultAdmin = !requiredRole || requiredRole === '系统管理员' || requiredRole === '管理员';
+  const hintText = isDefaultAdmin
+    ? '当前账号未开通管理员权限，请联系系统管理员授权。'
+    : `当前账号未开通「${requiredRole}」权限，请联系系统管理员授权。`;
   return (
     <div className="flex min-h-screen w-full items-center justify-center bg-[#F7F9FC] p-6">
-      <div className="w-full max-w-md rounded-2xl border border-[#DCE3EE] bg-white p-8 text-center shadow-[0_10px_32px_rgba(15,23,42,0.06)]">
+      <div className="w-full max-w-[468px] rounded-2xl border border-[#DCE3EE] bg-white p-8 text-center shadow-[0_10px_32px_rgba(15,23,42,0.06)]">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#2356D8] ring-1 ring-[#C7D8FE]">
           <Lock className="h-5 w-5" />
         </div>
@@ -122,7 +126,7 @@ export const ForbiddenPage: React.FC<{ requiredRole?: string }> = ({ requiredRol
         </div>
         <h2 className="mt-1.5 text-lg font-bold text-slate-900">暂无访问权限</h2>
         <p className="mt-2 text-xs leading-relaxed text-slate-500">
-          当前账号未开通「{requiredRole}」访问权限，如需使用请联系系统管理员授权。
+          {hintText}
         </p>
         <div className="mt-6 flex justify-center">
           <button

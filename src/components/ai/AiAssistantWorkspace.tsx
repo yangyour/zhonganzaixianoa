@@ -13,6 +13,7 @@ import {
   Cpu,
   Database,
   FastForward,
+  Loader2,
   Maximize2,
   PackageCheck,
   PanelLeft,
@@ -44,7 +45,8 @@ import {
   isPermissionRestrictedMessage,
   normalizeAiAgentsList,
 } from '@/services/api/aiAssistant.api';
-import { listTasks } from '@/services/api/workflow.api';
+import { dailyReportApi, type CreateDailyReportInput } from '@/services/api/dailyReport.api';
+import { WORKFLOW_MUTATED_EVENT, listTasks } from '@/services/api/workflow.api';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { WorkflowTaskItem } from '@/types/oa';
@@ -127,6 +129,17 @@ const AGENT_ACCENT_MAP: Record<
 
 const SPRING_FAST = { type: 'spring' as const, stiffness: 460, damping: 36 };
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
+
+function formatTaskTitle(title: string): string {
+  return title.replace(/POC(?:\s+POC)+/gi, 'POC');
+}
+
+function formatPersonalRoleSubtitle(role?: string | null): string {
+  const cleaned = (role || '')
+    .replace(/[（(][^）)]*(?:可下载|禁下载|下载)[^）)]*[）)]/g, '')
+    .trim();
+  return cleaned || '个人专属工作助理';
+}
 
 /**
  * 轻量富文本内联高亮：温和突出「核心术语」与《文档名称》，提升扫读节奏
@@ -320,6 +333,7 @@ const AssistantReplyCard: React.FC<{
   ActiveIcon: React.ComponentType<{ className?: string }>;
   activeStyle: (typeof AGENT_ACCENT_MAP)['brand'];
   onAction: (act: AiReplyAction) => void;
+  busyActionType?: string | null;
   onCopied: () => void;
   onRegenerate?: () => void;
   onOpenConfig?: () => void;
@@ -335,6 +349,7 @@ const AssistantReplyCard: React.FC<{
   ActiveIcon,
   activeStyle,
   onAction,
+  busyActionType,
   onCopied,
   onRegenerate,
   onOpenConfig,
@@ -614,24 +629,41 @@ const AssistantReplyCard: React.FC<{
             transition={{ duration: 0.2, delay: 0.04 }}
             className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[#EDF2F7] pt-3"
           >
-            {msg.actions.map((act) => (
-              <motion.button
-                key={act.label}
-                type="button"
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.97 }}
-                onClick={() => onAction(act)}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[11.5px] font-semibold transition ${
-                  act.type === 'start_hr_conversion' || act.type === 'sync_daily_report'
-                    ? 'bg-[#2356D8] text-white shadow-[0_2px_8px_rgba(35,86,216,0.24)] hover:bg-[#1B44B0]'
-                    : 'border border-[#C7D8FE] bg-[#EEF3FF] text-[#1D46B8] hover:bg-[#E1EAFF]'
-                }`}
-              >
-                {act.type === 'sync_daily_report' && <CalendarCheck2 className="h-3.5 w-3.5" />}
-                <span>{act.label}</span>
-                {act.type === 'navigate' && <ArrowUpRight className="h-3.5 w-3.5" />}
-              </motion.button>
-            ))}
+            {msg.actions.map((act) => {
+              const isActionBusy =
+                busyActionType !== null &&
+                busyActionType !== undefined &&
+                busyActionType === act.type;
+              return (
+                <motion.button
+                  key={act.label}
+                  type="button"
+                  disabled={isActionBusy}
+                  whileHover={isActionBusy ? undefined : { y: -1 }}
+                  whileTap={isActionBusy ? undefined : { scale: 0.97 }}
+                  onClick={() => onAction(act)}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[11.5px] font-semibold transition disabled:opacity-60 ${
+                    act.type === 'start_hr_conversion' || act.type === 'sync_daily_report'
+                      ? 'bg-[#2356D8] text-white shadow-[0_2px_8px_rgba(35,86,216,0.24)] hover:bg-[#1B44B0]'
+                      : 'border border-[#C7D8FE] bg-[#EEF3FF] text-[#1D46B8] hover:bg-[#E1EAFF]'
+                  }`}
+                >
+                  {isActionBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    act.type === 'sync_daily_report' && <CalendarCheck2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {isActionBusy && act.type === 'sync_daily_report'
+                      ? '写入中...'
+                      : isActionBusy && act.type === 'start_hr_conversion'
+                      ? '发起中...'
+                      : act.label}
+                  </span>
+                  {act.type === 'navigate' && <ArrowUpRight className="h-3.5 w-3.5" />}
+                </motion.button>
+              );
+            })}
           </motion.div>
         )}
       </div>
@@ -775,6 +807,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   const [latestStreamId, setLatestStreamId] = useState<string | null>(null);
   const [inputText, setInputText] = useState('');
   const [thinking, setThinking] = useState(false);
+  const [busyActionType, setBusyActionType] = useState<string | null>(null);
   const [replyChannel, setReplyChannel] = useState<'remote' | 'mock' | 'fallback'>(
     isRemoteApiMode() ? 'remote' : 'mock'
   );
@@ -812,19 +845,24 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       return;
     }
     let cancelled = false;
-    void listTasks('todo', { pageSize: 20 }, { currentUserName: user.name })
-      .then((res) => {
-        if (!cancelled) {
-          setRemoteTodos(Array.isArray(res.items) ? res.items : []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setRemoteTodos([]);
-        }
-      });
+    const loadRemoteTodos = () => {
+      void listTasks('todo', { pageSize: 20 }, { currentUserName: user.name })
+        .then((res) => {
+          if (!cancelled) {
+            setRemoteTodos(Array.isArray(res.items) ? res.items : []);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRemoteTodos([]);
+          }
+        });
+    };
+    loadRemoteTodos();
+    window.addEventListener(WORKFLOW_MUTATED_EVENT, loadRemoteTodos);
     return () => {
       cancelled = true;
+      window.removeEventListener(WORKFLOW_MUTATED_EVENT, loadRemoteTodos);
     };
   }, [user?.id, user?.username, user?.name]);
 
@@ -888,7 +926,10 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
 
   const myPendingTodos = useMemo(() => {
     const source = isRemoteApiMode() && remoteTodos !== null ? remoteTodos : tasks;
-    return filterMyPendingTodos(source, user);
+    return filterMyPendingTodos(source, user).map((t) => ({
+      ...t,
+      title: formatTaskTitle(t.title),
+    }));
   }, [remoteTodos, tasks, user]);
 
   // 实时个人状态微胶囊（用于个人助理零态快捷直达，待办数严格按本人过滤）
@@ -1022,32 +1063,68 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     }
   };
 
-  const handleAction = (act: AiReplyAction) => {
+  const handleAction = async (act: AiReplyAction) => {
     if (act.type === 'navigate' && act.target) {
       onCloseDrawer?.();
       navigate(act.target);
       return;
     }
     if (act.type === 'start_hr_conversion') {
-      launchHrConversionWorkflow();
+      if (busyActionType) return;
+      setBusyActionType('start_hr_conversion');
+      try {
+        await launchHrConversionWorkflow();
+      } finally {
+        setBusyActionType(null);
+      }
       return;
     }
     if (act.type === 'sync_daily_report') {
+      if (busyActionType) return;
       const today = getTodayStr();
-      addDailyReport({
-        day: Number(today.slice(8, 10)) || 25,
+      const resultText = (act.payload || '').trim() || '已完成今日客户与商机事项推进。';
+      const customerMatch = resultText.match(/【([^】]{1,20})】/);
+      const payload: CreateDailyReportInput = {
+        day: Number(today.slice(8, 10)) || new Date().getDate(),
         date: today,
         owner: user?.name || '向望俊',
         dept: user?.department || '销售一部（政企与制造）',
         workType: '商务谈判',
         workMode: '远程会议',
-        customerShort: '综合商机',
+        customerShort: customerMatch?.[1]?.trim() || '综合商机',
         plan: 'AI 助理整理今日重点工作推进',
-        result: act.payload || '已完成今日客户与商机事项推进。',
+        result: resultText,
         status: '已闭环',
-        reviewed: false,
-        readByOwner: false,
-      });
+      };
+      setBusyActionType('sync_daily_report');
+      try {
+        const res = await dailyReportApi.createDailyReport(payload);
+        if (isRemoteApiMode() && res.source === 'fallback') {
+          pushToast(res.fallbackReason || '工作日报提交失败，请稍后重试', 'error');
+          return;
+        }
+        const saved = res.data;
+        addDailyReport({
+          id: saved.id,
+          code: saved.code,
+          day: saved.day || payload.day,
+          date: saved.date || payload.date,
+          owner: saved.owner || payload.owner,
+          dept: saved.dept || payload.dept,
+          workType: saved.workType || payload.workType,
+          workMode: saved.workMode || payload.workMode,
+          customerShort: saved.customerShort || payload.customerShort,
+          plan: saved.plan || payload.plan,
+          result: saved.result || payload.result,
+          status: saved.status || payload.status,
+          reviewed: Boolean(saved.reviewed),
+          readByOwner: Boolean(saved.readByOwner),
+        });
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '工作日报提交失败，请稍后重试', 'error');
+      } finally {
+        setBusyActionType(null);
+      }
       return;
     }
     if (act.type === 'open_config') {
@@ -1357,7 +1434,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                         displayAgentTitle={displayAgentTitle}
                         ActiveIcon={ActiveIcon}
                         activeStyle={activeStyle}
-                        onAction={handleAction}
+                        onAction={(act) => void handleAction(act)}
+                        busyActionType={busyActionType}
                         onCopied={() => pushToast('已复制回复内容', 'info')}
                         onRegenerate={() => void regenerateReply(msg.id)}
                         onOpenConfig={user?.isAdmin ? openAgentConfig : undefined}
@@ -1374,7 +1452,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                             tasks.find((t) => t.id === taskId);
                           if (found) openTaskDetail(found);
                         }}
-                        onLaunchConversion={() => launchHrConversionWorkflow()}
+                        onLaunchConversion={() => void launchHrConversionWorkflow()}
                       />
                     )}
                   </div>
@@ -1574,7 +1652,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
             ) : null}
           </div>
           <div className="truncate text-[10.5px] text-slate-400">
-            {lastUserQ || (isPersonal ? user?.role || '个人专属工作助理' : ag.department)}
+            {lastUserQ || (isPersonal ? formatPersonalRoleSubtitle(user?.role) : ag.department)}
           </div>
         </div>
       </button>

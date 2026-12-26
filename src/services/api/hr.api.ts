@@ -71,41 +71,34 @@ export const HR_API_ENDPOINTS = {
   employees: '/hr/employees',
   employeeById: (id: string) => `/hr/employees/${encodeURIComponent(id)}`,
   employee360: (id: string) => `/hr/employees/${encodeURIComponent(id)}/360`,
-  employeeCerts: (empId: string) => `/hr/employees/${encodeURIComponent(empId)}/certificates`,
-  renewCert: (empId: string, certId: string) =>
-    `/hr/employees/${encodeURIComponent(empId)}/certificates/${encodeURIComponent(certId)}/renew`,
-  employeeLifecycle: (empId: string) => `/hr/employees/${encodeURIComponent(empId)}/lifecycle`,
   offboardHandover: (empId: string) =>
     `/hr/employees/${encodeURIComponent(empId)}/offboard-handover`,
-  employeeIdp: (empId: string) => `/hr/employees/${encodeURIComponent(empId)}/idp`,
   certificates: '/hr/certificates',
+  certificateById: (id: string) => `/hr/certificates/${encodeURIComponent(id)}`,
   candidates: '/hr/candidates',
-  candidateInterview: (id: string) => `/hr/candidates/${encodeURIComponent(id)}/interview`,
-  candidateAdvance: (id: string) => `/hr/candidates/${encodeURIComponent(id)}/advance`,
+  candidateById: (id: string) => `/hr/candidates/${encodeURIComponent(id)}`,
   candidateOnboard: (id: string) => `/hr/candidates/${encodeURIComponent(id)}/onboard`,
   attendance: '/hr/attendance',
   leaves: '/hr/leaves',
-  leaveDecision: (id: string) => `/hr/leaves/${encodeURIComponent(id)}/decision`,
+  leaveById: (id: string) => `/hr/leaves/${encodeURIComponent(id)}`,
   payroll: '/hr/payroll',
   payrollReleaseAll: '/hr/payroll/release-all',
   payrollReleaseOne: (id: string) => `/hr/payroll/${encodeURIComponent(id)}/release`,
   salaryHonors: '/hr/salary-honors',
   salaryAdjust: '/hr/salary-adjust',
   performance: '/hr/performance',
-  perfCalibrate: (empId: string) => `/hr/performance/${encodeURIComponent(empId)}/calibrate`,
-  perfArchive: '/hr/performance/archive',
+  performanceById: (id: string) => `/hr/performance/${encodeURIComponent(id)}`,
   competencyList: '/hr/competency',
-  competency: (empId: string) => `/hr/competency/${encodeURIComponent(empId)}`,
+  competencyById: (id: string) => `/hr/competency/${encodeURIComponent(id)}`,
   contributionsList: '/hr/contributions',
-  contributions: (empId: string) => `/hr/contributions/${encodeURIComponent(empId)}`,
   idpList: '/hr/idp',
+  idpById: (id: string) => `/hr/idp/${encodeURIComponent(id)}`,
   talentGrid: '/hr/talent-grid',
   portraits: '/hr/portraits',
+  portraitById: (id: string) => `/hr/portraits/${encodeURIComponent(id)}`,
   portraitMolds: '/hr/portrait-molds',
-  portraitMoldByTrack: (track: PortraitTrackKey) =>
-    `/hr/portrait-molds/${encodeURIComponent(track)}`,
-  portraitSyncRecruit: (track: PortraitTrackKey) =>
-    `/hr/portrait-molds/${encodeURIComponent(track)}/sync-recruitment`,
+  orgUsers: '/admin/org/users',
+  orgDepts: '/admin/org/depts',
   ai: {
     resumeParse: '/hr/ai/resume-parse',
     interviewCopilot: '/hr/ai/interview-copilot',
@@ -129,6 +122,7 @@ export interface HrApiResult<T> {
   data: T;
   source: 'remote' | 'mock' | 'fallback';
   fallbackReason?: string;
+  meta?: Record<string, string>;
 }
 
 /**
@@ -163,6 +157,10 @@ export interface HrBootstrapSnapshot {
 }
 
 export interface CreateEmployeeInput {
+  employeeId?: string;
+  deptId?: string;
+  username?: string;
+  hireDate?: string;
   name: string;
   dept: string;
   title: string;
@@ -177,6 +175,20 @@ export interface CreateEmployeeInput {
   resumeSummary?: string;
   vendorCerts?: string[];
   competencyScores?: CompetencyFiveScores;
+}
+
+export interface OrgAccountOption {
+  id: string;
+  username: string;
+  name: string;
+  deptId: string;
+  deptName: string;
+  title: string;
+  phone: string;
+}
+
+export interface SubmitLeaveInput extends Omit<HrLeaveRequest, 'id' | 'code' | 'status'> {
+  employeeId?: string;
 }
 
 export interface CreateCandidateInput {
@@ -214,6 +226,7 @@ export interface RecordSalaryOrHonorInput {
 export interface OffboardHandoverInput {
   empId: string;
   detail: string;
+  successorId?: string;
   successorName?: string;
   customerIds?: string[];
   syncActiveProjects?: boolean;
@@ -357,13 +370,197 @@ const VALID_PORTRAIT_TRACKS: PortraitTrackKey[] = ['销售序列', '售前方案
 const DEPT_ID_NAME_MAP: Record<string, string> = {
   'dept:sales-1': '销售一部（政企与制造）',
   'dept:sales-2': '销售二部（金融与大客户）',
+  'dept:13': '销售二部（金融与大客户）',
+  'dept:09': '销售三部',
+  'dept:14': '销售四部',
+  'dept:08': '销售部',
+  'dept:10': '大客户商业部',
+  'dept:11': '品牌事业部',
   'dept:presales': '技术售前与解决方案部',
   'dept:delivery': '交付工程与售后服务中心',
+  'dept:05': '交付工程与售后服务中心',
   'dept:commerce': '商务与供应链部',
+  'dept:06': '商务与供应链部',
+  'dept:07': '采购部',
   'dept:finance': '商务与财务中心',
+  'dept:02': '软件开发部',
   'dept:hq': '总经办 / 战略运营中心',
+  'dept:office': '总经办 / 战略运营中心',
   'dept:hr': '人力资源与行政部',
+  'dept:04': '人力资源与行政部',
 };
+
+const DEPT_SHORT_NAME_MAP: Record<string, string> = {
+  '销售一部': '销售一部',
+  '销售二部': '销售二部',
+  '销售三部': '销售三部',
+  '销售四部': '销售四部',
+  '销售部': '销售部',
+  '大客户商业部': '大客户商业部',
+  '品牌事业部': '品牌事业部',
+  '技术售前与解决方案部': '售前部',
+  '技术售前部': '售前部',
+  '售前方案部': '售前部',
+  '售前部': '售前部',
+  '交付工程与售后服务中心': '售后部',
+  '交付售后部': '售后部',
+  '交付部': '售后部',
+  '售后服务中心': '售后部',
+  '售后部': '售后部',
+  '商务与供应链部': '商务部',
+  '商务部': '商务部',
+  '采购部': '采购',
+  '采购': '采购',
+  '商务与财务中心': '财务部',
+  '财务中心': '财务部',
+  '财务部': '财务部',
+  '软件开发部': '软件开发部',
+  '技术开发部': '软件开发部',
+  '研发部': '软件开发部',
+  '人力资源与行政部': '职能中心',
+  '行政人事部': '职能中心',
+  '职能中心': '职能中心',
+  '总经办 / 战略运营中心': '龙讯智算',
+  '总经办': '龙讯智算',
+  '龙讯智算': '龙讯智算',
+};
+
+const DEPT_NAME_TO_ID_MAP: Record<string, string> = {
+  '销售一部': 'dept:sales-1',
+  '销售一部（政企与制造）': 'dept:sales-1',
+  '销售二部': 'dept:13',
+  '销售二部（金融与大客户）': 'dept:13',
+  '销售三部': 'dept:09',
+  '销售四部': 'dept:14',
+  '销售部': 'dept:08',
+  '大客户商业部': 'dept:10',
+  '品牌事业部': 'dept:11',
+  '售前部': 'dept:presales',
+  '技术售前与解决方案部': 'dept:presales',
+  '售后部': 'dept:05',
+  '交付部': 'dept:05',
+  '交付工程与售后服务中心': 'dept:05',
+  '商务部': 'dept:06',
+  '商务与供应链部': 'dept:06',
+  '采购': 'dept:07',
+  '采购部': 'dept:07',
+  '财务部': 'dept:finance',
+  '商务与财务中心': 'dept:finance',
+  '软件开发部': 'dept:02',
+  '技术开发部': 'dept:02',
+  '职能中心': 'dept:04',
+  '人力资源与行政部': 'dept:04',
+  '龙讯智算': 'dept:office',
+  '总经办': 'dept:office',
+  '总经办 / 战略运营中心': 'dept:office',
+};
+
+export const PORTRAIT_TRACK_ID_MAP: Record<PortraitTrackKey, 'sales' | 'presales' | 'delivery' | 'development'> = {
+  销售序列: 'sales',
+  售前方案: 'presales',
+  交付售后: 'delivery',
+  技术开发: 'development',
+};
+
+// 记录远程后端各子表的主键 ID（支持 PUT /hr/<resource>/:id 精确更新，避免 UNIQUE 冲突）
+const perfRecordIdCache = new Map<string, string>();
+const competencyRecordIdCache = new Map<string, string>();
+const idpRecordIdCache = new Map<string, string>();
+
+export function cleanDeptShortName(dept: string): string {
+  const trimmed = (dept || '').trim();
+  if (!trimmed) return '销售一部';
+  if (DEPT_SHORT_NAME_MAP[trimmed]) return DEPT_SHORT_NAME_MAP[trimmed];
+  const stripped = trimmed.replace(/[（(][^）)]*[）)]/g, '').trim();
+  if (DEPT_SHORT_NAME_MAP[stripped]) return DEPT_SHORT_NAME_MAP[stripped];
+  return stripped || '销售一部';
+}
+
+export function resolveDeptId(
+  dept: string,
+  liveDepts?: Array<{ id: string; name: string }>
+): string {
+  const trimmed = (dept || '').trim();
+  if (!trimmed) return 'dept:sales-1';
+  if (trimmed.startsWith('dept:')) return trimmed;
+  const shortName = cleanDeptShortName(trimmed);
+  if (liveDepts && liveDepts.length > 0) {
+    const exact = liveDepts.find((d) => d.name === trimmed || d.name === shortName);
+    if (exact?.id) return exact.id;
+    const fuzzy = liveDepts.find(
+      (d) =>
+        (shortName && d.name.includes(shortName)) ||
+        (d.name && shortName.includes(d.name))
+    );
+    if (fuzzy?.id) return fuzzy.id;
+  }
+  return DEPT_NAME_TO_ID_MAP[trimmed] || DEPT_NAME_TO_ID_MAP[shortName] || 'dept:sales-1';
+}
+
+function toBackendCandidateStatus(
+  stage: HrCandidateStage | string
+): 'applied' | 'interview' | 'offer' | 'rejected' | 'onboarded' {
+  const s = (stage || '').trim();
+  const low = s.toLowerCase();
+  if (s === '已入职' || low === 'onboarded' || low === 'hired') return 'onboarded';
+  if (s === 'Offer待入职' || low === 'offer') return 'offer';
+  if (s === '已淘汰' || s === '淘汰' || low === 'rejected') return 'rejected';
+  if (
+    s === 'HR沟通' ||
+    s === '业务一面' ||
+    s === '业务二面' ||
+    low === 'interview' ||
+    low === 'interview1' ||
+    low === 'interview2' ||
+    low === 'hr'
+  ) {
+    return 'interview';
+  }
+  return 'applied';
+}
+
+function clampScore(v: unknown, fallback = 80): number {
+  const n = numVal(v, fallback);
+  return Math.min(100, Math.max(0, Math.round(n)));
+}
+
+function fiveScoresToArray(scores: CompetencyFiveScores): [number, number, number, number, number] {
+  return [
+    clampScore(scores.d1),
+    clampScore(scores.d2),
+    clampScore(scores.d3),
+    clampScore(scores.d4),
+    clampScore(scores.d5),
+  ];
+}
+
+function normalizeIsoDate(val: string | undefined, fallback: string): string {
+  const s = (val || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return fallback;
+}
+
+async function lookupRemoteRecordId(
+  endpoint: string,
+  empId: string,
+  year?: number
+): Promise<string | null> {
+  try {
+    const res = await request<unknown>(
+      `${endpoint}?employeeId=${encodeURIComponent(empId)}`,
+      { method: 'GET' }
+    );
+    const rows = asRecArray(res.data);
+    if (rows.length === 0) return null;
+    if (year !== undefined) {
+      const matched = rows.find((r) => numVal(r.year) === year);
+      return matched ? strVal(matched.id) || null : null;
+    }
+    return strVal(rows[0].id) || null;
+  } catch {
+    return null;
+  }
+}
 
 function asRec(val: unknown): RawRec {
   return val && typeof val === 'object' && !Array.isArray(val) ? (val as RawRec) : {};
@@ -615,6 +812,38 @@ function adaptEmployeesFromRaw(
   const idpMap = groupByEmp(aux.idp);
   const payrollMap = groupByEmp(aux.payroll);
 
+  // 缓存远程记录真实主键 ID，供后续 PUT 更新对齐后端 PK 避免 UNIQUE 冲突
+  (aux.performance || []).forEach((row) => {
+    const rid = strVal(row.id);
+    const eid = strVal(row.employeeId || row.empId);
+    const yr = numVal(row.year, 2026);
+    if (rid && eid) perfRecordIdCache.set(`${eid}:${yr}`, rid);
+  });
+  (aux.competency || []).forEach((row) => {
+    const rid = strVal(row.id);
+    const eid = strVal(row.employeeId || row.empId);
+    const yr = numVal(row.year, 2026);
+    if (rid && eid) competencyRecordIdCache.set(`${eid}:${yr}`, rid);
+  });
+  (aux.idp || []).forEach((row) => {
+    const rid = strVal(row.id);
+    const eid = strVal(row.employeeId || row.empId);
+    if (rid && eid) idpRecordIdCache.set(eid, rid);
+  });
+
+  const empNameById = new Map<string, string>();
+  rawEmployees.forEach((raw) => {
+    const eid = strVal(raw.id || raw.employeeId);
+    const ename = strVal(raw.name || raw.empName);
+    if (eid && ename) empNameById.set(eid, ename);
+  });
+  INITIAL_HR_EMPLOYEES.forEach((s) => {
+    if (!empNameById.has(s.id)) empNameById.set(s.id, s.name);
+    if (s.username && !empNameById.has(`user:${s.username}`)) {
+      empNameById.set(`user:${s.username}`, s.name);
+    }
+  });
+
   const resolvedSeeds = rawEmployees.map((raw) => findSeedEmployee(raw));
   const usedCodes = new Set<string>();
   const assignedCodes: string[] = new Array(rawEmployees.length).fill('');
@@ -789,16 +1018,36 @@ function adaptEmployeesFromRaw(
       : contribMap.get(id) || [];
     const contributions: ContributionRecord[] =
       rawContribs.length > 0
-        ? rawContribs.map((ct, ci) => ({
-            id: strVal(ct.id, `ct-${id}-${ci}`),
-            year: numVal(ct.year, 2026),
-            dimension: strVal(ct.dimension, TRACK_DIMENSION_LABELS[track][0]),
-            title: strVal(ct.title || ct.description, '业务专项贡献'),
-            metricText: strVal(ct.metricText, '已核验生效'),
-            points: numVal(ct.points, 15),
-            verifiedBy: strVal(ct.verifiedBy, '管理员'),
-            date: normDate(ct.date ?? ct.createdAt, getTodayStr()),
-          }))
+        ? rawContribs.map((ct, ci) => {
+            const rawDesc = strVal(ct.title || ct.description, '业务专项贡献');
+            let parsedDim = strVal(ct.dimension);
+            let parsedTitle = rawDesc;
+            let parsedMetric = strVal(ct.metricText);
+            if (!parsedDim && rawDesc.startsWith('[')) {
+              const closeIdx = rawDesc.indexOf(']');
+              if (closeIdx > 1) {
+                parsedDim = rawDesc.slice(1, closeIdx).trim();
+                parsedTitle = rawDesc.slice(closeIdx + 1).trim();
+              }
+            }
+            if (!parsedMetric) {
+              const mMatch = parsedTitle.match(/^(.*?)（([^）]+)）$/);
+              if (mMatch) {
+                parsedTitle = mMatch[1].trim() || parsedTitle;
+                parsedMetric = mMatch[2].trim();
+              }
+            }
+            return {
+              id: strVal(ct.id, `ct-${id}-${ci}`),
+              year: numVal(ct.year, 2026),
+              dimension: parsedDim || TRACK_DIMENSION_LABELS[track][0],
+              title: parsedTitle || '业务专项贡献',
+              metricText: parsedMetric || '已核验生效',
+              points: numVal(ct.points, 15),
+              verifiedBy: strVal(ct.verifiedBy, '管理员'),
+              date: normDate(ct.date ?? ct.createdAt, getTodayStr()),
+            };
+          })
         : seed?.contributions || [];
 
     // Milestones
@@ -836,9 +1085,14 @@ function adaptEmployeesFromRaw(
 
     // IDP
     const rawIdp = raw.idpPlan ? asRec(raw.idpPlan) : (idpMap.get(id) || [])[0];
+    const resolvedMentorRaw = rawIdp ? strVal(rawIdp.mentorName || rawIdp.mentorId) : '';
+    const resolvedMentorName =
+      (resolvedMentorRaw && empNameById.get(resolvedMentorRaw)) ||
+      resolvedMentorRaw ||
+      '陈志远';
     const idpPlan: EmployeeIdpPlan | undefined = rawIdp
       ? {
-          mentorName: strVal(rawIdp.mentorName || rawIdp.mentorId, '陈志远'),
+          mentorName: resolvedMentorName,
           mentorTitle: strVal(rawIdp.mentorTitle, '业务导师'),
           focusDimensions: Array.isArray(rawIdp.focusDimensions)
             ? rawIdp.focusDimensions.map((d) => strVal(d)).filter(Boolean)
@@ -982,24 +1236,43 @@ function adaptLeavesFromRaw(
       if (Number.isNaN(s) || Number.isNaN(e) || e < s) return 1;
       return Math.max(0.5, Math.round((e - s) / 86400000) + 1);
     })();
+    const rawReason = strVal(raw.reason, '假勤申请');
     const typeStr = strVal(raw.type);
-    const type = validTypes.includes(typeStr as HrLeaveRequest['type'])
+    let parsedType: HrLeaveRequest['type'] | null = validTypes.includes(
+      typeStr as HrLeaveRequest['type']
+    )
       ? (typeStr as HrLeaveRequest['type'])
-      : strVal(raw.reason).includes('驻场') || strVal(raw.reason).includes('外勤')
-      ? '客户现场驻场'
-      : strVal(raw.reason).includes('重保') || strVal(raw.reason).includes('加班')
-      ? '周末重保加班'
-      : '年假';
+      : null;
+    let displayReason = rawReason;
+    if (!parsedType) {
+      const prefixMatch = rawReason.match(/^\[([^\]]+)\]\s*(.*)$/);
+      if (prefixMatch && validTypes.includes(prefixMatch[1] as HrLeaveRequest['type'])) {
+        parsedType = prefixMatch[1] as HrLeaveRequest['type'];
+        displayReason = prefixMatch[2].trim() || rawReason;
+      } else if (rawReason.includes('驻场') || rawReason.includes('外勤')) {
+        parsedType = '客户现场驻场';
+      } else if (rawReason.includes('重保') || rawReason.includes('加班')) {
+        parsedType = '周末重保加班';
+      } else if (rawReason.includes('病假')) {
+        parsedType = '病假';
+      } else if (rawReason.includes('事假')) {
+        parsedType = '事假';
+      } else if (rawReason.includes('调休')) {
+        parsedType = '调休';
+      } else {
+        parsedType = '年假';
+      }
+    }
     return {
       id: strVal(raw.id, `lv-remote-${idx + 1}`),
       code: strVal(raw.code, `JQ-202612-${String(idx + 1).padStart(3, '0')}`),
       empName: strVal(raw.empName, emp?.name || '企业成员'),
       dept: resolveDeptName(raw, emp?.dept),
-      type,
+      type: parsedType,
       startDate,
       endDate,
       days: numVal(raw.days, calcDays),
-      reason: strVal(raw.reason, '假勤申请'),
+      reason: displayReason,
       status: normLeaveStatus(raw.status, '待处理'),
       approver: strVal(raw.approver, '陈志远'),
     };
@@ -1405,19 +1678,191 @@ export async function getEmployee360(
   }
 }
 
+async function fetchOrgDeptsSafe(): Promise<Array<{ id: string; name: string }>> {
+  if (!isRemoteApiMode()) return [];
+  try {
+    const res = await request<unknown>(HR_API_ENDPOINTS.orgDepts, { method: 'GET' });
+    return asRecArray(res.data)
+      .map((d) => ({ id: strVal(d.id), name: strVal(d.name) }))
+      .filter((d) => Boolean(d.id && d.name));
+  } catch {
+    return [];
+  }
+}
+
+export async function listOrgUnarchivedUsers(
+  existingEmployeeIds: Set<string>
+): Promise<OrgAccountOption[]> {
+  if (!isRemoteApiMode()) return [];
+  try {
+    const res = await request<unknown>(`${HR_API_ENDPOINTS.orgUsers}?status=active`, {
+      method: 'GET',
+    });
+    return asRecArray(res.data)
+      .map((u) => ({
+        id: strVal(u.id),
+        username: strVal(u.username),
+        name: strVal(u.name),
+        deptId: strVal(u.deptId),
+        deptName: strVal(u.deptName || u.department),
+        title: strVal(u.title),
+        phone: strVal(u.phone),
+      }))
+      .filter((u) => Boolean(u.id && u.name) && !existingEmployeeIds.has(u.id));
+  } catch {
+    return [];
+  }
+}
+
 export async function createEmployee(
   payload: CreateEmployeeInput,
-  localArchive: HrEmployeeArchive
+  localArchive: HrEmployeeArchive,
+  options?: { existingEmployeeIds?: Set<string>; isAdmin?: boolean }
 ): Promise<HrApiResult<HrEmployeeArchive>> {
   if (!isRemoteApiMode()) {
     return { data: localArchive, source: 'mock' };
   }
   try {
-    const res = await request<HrEmployeeArchive>(HR_API_ENDPOINTS.employees, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    return { data: res.data || localArchive, source: 'remote' };
+    const existingIds = options?.existingEmployeeIds ?? new Set<string>();
+    const liveDepts = options?.isAdmin ? await fetchOrgDeptsSafe() : [];
+    const deptId = payload.deptId?.trim() || resolveDeptId(payload.dept, liveDepts);
+    let employeeId = payload.employeeId?.trim() || '';
+    let resolvedUsername = payload.username?.trim() || localArchive.username;
+
+    if (!employeeId) {
+      // 1) 若组织中已存在同姓名/同账号的未建档在职账号，优先直接关联
+      if (options?.isAdmin) {
+        const unarchived = await listOrgUnarchivedUsers(existingIds);
+        const matched = unarchived.find(
+          (u) =>
+            u.name.trim() === payload.name.trim() ||
+            (resolvedUsername && u.username.toLowerCase() === resolvedUsername.toLowerCase())
+        );
+        if (matched) {
+          employeeId = matched.id;
+          resolvedUsername = matched.username || resolvedUsername;
+        }
+      }
+
+      // 2) 若尚未关联在职系统账号，管理员自动先在 sys_users 开通在职账号
+      if (!employeeId && options?.isAdmin) {
+        const uniqueUsername = `emp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+        const userRes = await request<Record<string, unknown>>(HR_API_ENDPOINTS.orgUsers, {
+          method: 'POST',
+          body: JSON.stringify({
+            username: uniqueUsername,
+            name: payload.name.trim(),
+            deptId,
+            title: payload.title.trim(),
+            phone: payload.phone.trim(),
+            email: `${uniqueUsername}@zhonganoa.cn`,
+            roleIds: [],
+            dataScope: 'SELF_ONLY',
+            status: 'active',
+          }),
+        });
+        const createdUser = asRec(userRes.data);
+        employeeId = strVal(createdUser.id);
+        resolvedUsername = strVal(createdUser.username, uniqueUsername);
+      }
+
+      if (!employeeId) {
+        return {
+          data: localArchive,
+          source: 'fallback',
+          fallbackReason: '请先选择已有在职账号，或联系管理员在组织架构中开通账号后再建档',
+        };
+      }
+    }
+
+    const hireDate = normalizeIsoDate(payload.hireDate, localArchive.joinDate || getTodayStr());
+    const archivePayload = {
+      employeeId,
+      id: employeeId,
+      name: payload.name.trim(),
+      deptId,
+      track: payload.track,
+      title: payload.title.trim(),
+      hireDate,
+    };
+
+    const res = existingIds.has(employeeId)
+      ? await request<Record<string, unknown>>(HR_API_ENDPOINTS.employeeById(employeeId), {
+          method: 'PUT',
+          body: JSON.stringify(archivePayload),
+        })
+      : await request<Record<string, unknown>>(HR_API_ENDPOINTS.employees, {
+          method: 'POST',
+          body: JSON.stringify(archivePayload),
+        });
+    const serverId = strVal(asRec(res.data).id, employeeId);
+
+    // 同步初始原厂证书至后端（逐条写入并回填真实证书 ID）
+    const syncedCerts = await Promise.all(
+      localArchive.certificates.map(async (c) => {
+        if (c.category !== '原厂认证') return c;
+        try {
+          const certRes = await request<Record<string, unknown>>(HR_API_ENDPOINTS.certificates, {
+            method: 'POST',
+            body: JSON.stringify({
+              employeeId: serverId,
+              vendorBrand: c.vendor?.trim() || c.category || '原厂认证',
+              name: c.name.trim(),
+              expireDate: normalizeIsoDate(c.expireDate, '2028-06-15'),
+              fileKey: c.certNo || '',
+            }),
+          });
+          const realCertId = strVal(asRec(certRes.data).id, c.id);
+          return { ...c, id: realCertId };
+        } catch {
+          return c;
+        }
+      })
+    );
+
+    // 若为首次新建档，补充初始化当月考勤与待发工资条，保证后续发薪/调薪与页面刷新一致
+    let initialPayrollId: string | undefined;
+    if (!existingIds.has(employeeId)) {
+      const monthDate = `${(hireDate || getTodayStr()).slice(0, 7)}-01`;
+      try {
+        await request<Record<string, unknown>>(HR_API_ENDPOINTS.attendance, {
+          method: 'POST',
+          body: JSON.stringify({
+            employeeId: serverId,
+            month: monthDate,
+            days: 23,
+          }),
+        });
+      } catch {
+        // 已有当月考勤记录时忽略
+      }
+      try {
+        const payRes = await request<Record<string, unknown>>(HR_API_ENDPOINTS.payroll, {
+          method: 'POST',
+          body: JSON.stringify({
+            employeeId: serverId,
+            month: monthDate,
+            baseSalary: Math.max(0, Number(payload.baseMonthlySalary) || 0),
+            published: false,
+          }),
+        });
+        initialPayrollId = strVal(asRec(payRes.data).id) || undefined;
+      } catch {
+        // 已有当月工资条或无写薪资权限时忽略
+      }
+    }
+
+    return {
+      data: {
+        ...localArchive,
+        id: serverId,
+        username: resolvedUsername,
+        email: `${resolvedUsername}@zhonganoa.cn`,
+        certificates: syncedCerts,
+      },
+      source: 'remote',
+      ...(initialPayrollId ? { meta: { payrollId: initialPayrollId } } : {}),
+    };
   } catch (err) {
     return { data: localArchive, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1425,41 +1870,46 @@ export async function createEmployee(
 
 export async function addEmployeeCertificateApi(
   empId: string,
-  cert: Omit<EmployeeCertificate, 'id'>,
+  cert: Omit<EmployeeCertificate, 'id'> & { fileKey?: string },
   localCert: EmployeeCertificate
 ): Promise<HrApiResult<EmployeeCertificate>> {
   if (!isRemoteApiMode()) {
     return { data: localCert, source: 'mock' };
   }
   try {
-    const res = await request<EmployeeCertificate>(HR_API_ENDPOINTS.employeeCerts(empId), {
+    const res = await request<Record<string, unknown>>(HR_API_ENDPOINTS.certificates, {
       method: 'POST',
-      body: JSON.stringify(cert),
+      body: JSON.stringify({
+        employeeId: empId,
+        vendorBrand: cert.vendor?.trim() || cert.category || '通用资质',
+        name: cert.name.trim(),
+        expireDate: normalizeIsoDate(cert.expireDate, '2099-12-31'),
+        fileKey: cert.fileKey ?? cert.certNo ?? '',
+      }),
     });
-    return { data: res.data || localCert, source: 'remote' };
+    const serverId = strVal(asRec(res.data).id, localCert.id);
+    return { data: { ...localCert, id: serverId }, source: 'remote' };
   } catch (err) {
     return { data: localCert, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
 export async function renewEmployeeCertificateApi(
-  empId: string,
+  _empId: string,
   certId: string,
   nextExpireDate: string
 ): Promise<HrApiResult<{ certId: string; expireDate: string }>> {
-  const local = { certId, expireDate: nextExpireDate };
+  const safeExpireDate = normalizeIsoDate(nextExpireDate, getTodayStr());
+  const local = { certId, expireDate: safeExpireDate };
   if (!isRemoteApiMode()) {
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<{ certId: string; expireDate: string }>(
-      HR_API_ENDPOINTS.renewCert(empId, certId),
-      {
-        method: 'PUT',
-        body: JSON.stringify({ expireDate: nextExpireDate }),
-      }
-    );
-    return { data: res.data || local, source: 'remote' };
+    await request<Record<string, unknown>>(HR_API_ENDPOINTS.certificateById(certId), {
+      method: 'PUT',
+      body: JSON.stringify({ expireDate: safeExpireDate }),
+    });
+    return { data: local, source: 'remote' };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1468,7 +1918,7 @@ export async function renewEmployeeCertificateApi(
 export async function applyLifecycleEventApi(
   empId: string,
   action: '试用转正' | '晋升调级' | '离职归档',
-  detail: string,
+  _detail: string,
   nextTitle?: string
 ): Promise<HrApiResult<{ empId: string; action: string; date: string }>> {
   const local = { empId, action, date: getTodayStr() };
@@ -1476,14 +1926,13 @@ export async function applyLifecycleEventApi(
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<{ empId: string; action: string; date: string }>(
-      HR_API_ENDPOINTS.employeeLifecycle(empId),
-      {
-        method: 'POST',
-        body: JSON.stringify({ action, detail, nextTitle }),
-      }
-    );
-    return { data: res.data || local, source: 'remote' };
+    if (action === '晋升调级' && nextTitle?.trim()) {
+      await request<Record<string, unknown>>(HR_API_ENDPOINTS.employeeById(empId), {
+        method: 'PUT',
+        body: JSON.stringify({ title: nextTitle.trim() }),
+      });
+    }
+    return { data: local, source: 'remote' };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1501,14 +1950,25 @@ export async function offboardWithHandoverApi(
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<{ empId: string; handedOverCount: number; archivedAt: string }>(
+    const res = await request<Record<string, unknown>>(
       HR_API_ENDPOINTS.offboardHandover(payload.empId),
       {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          successorId: payload.successorId || undefined,
+          successorName: payload.successorName?.trim() || undefined,
+        }),
       }
     );
-    return { data: res.data || local, source: 'remote' };
+    const d = asRec(res.data);
+    return {
+      data: {
+        empId: strVal(d.empId, payload.empId),
+        handedOverCount: numVal(d.handedOverCount, local.handedOverCount),
+        archivedAt: getTodayStr(),
+      },
+      source: 'remote',
+    };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1547,11 +2007,22 @@ export async function createCandidateApi(
     return { data: localCandidate, source: 'mock' };
   }
   try {
-    const res = await request<HrCandidateRecord>(HR_API_ENDPOINTS.candidates, {
+    const deptShort = cleanDeptShortName(payload.dept);
+    const deptId = resolveDeptId(payload.dept);
+    const res = await request<Record<string, unknown>>(HR_API_ENDPOINTS.candidates, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        name: payload.name.trim(),
+        deptId,
+        dept: deptShort,
+        track: payload.track,
+        title: payload.applyTitle.trim(),
+        status: 'applied',
+        resumeKey: payload.certSummary?.trim() || '',
+      }),
     });
-    return { data: res.data || localCandidate, source: 'remote' };
+    const serverId = strVal(asRec(res.data).id, localCandidate.id);
+    return { data: { ...localCandidate, id: serverId }, source: 'remote' };
   } catch (err) {
     return { data: localCandidate, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1559,18 +2030,30 @@ export async function createCandidateApi(
 
 export async function updateCandidateInterviewApi(
   candId: string,
-  patch: UpdateCandidateInterviewInput
+  patch: UpdateCandidateInterviewInput,
+  targetStage?: HrCandidateStage
 ): Promise<HrApiResult<{ candId: string; updatedAt: string }>> {
   const local = { candId, updatedAt: getTodayStr() };
   if (!isRemoteApiMode()) {
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<{ candId: string; updatedAt: string }>(
-      HR_API_ENDPOINTS.candidateInterview(candId),
-      { method: 'PUT', body: JSON.stringify(patch) }
-    );
-    return { data: res.data || local, source: 'remote' };
+    const backendStatus = toBackendCandidateStatus(targetStage || '业务一面');
+    const body: Record<string, unknown> = {};
+    if (backendStatus !== 'onboarded') {
+      body.status = backendStatus;
+    }
+    if (patch.interviewNote !== undefined) {
+      body.resumeKey = patch.interviewNote.trim().slice(0, 240);
+    }
+    if (Object.keys(body).length === 0) {
+      body.status = 'interview';
+    }
+    await request<Record<string, unknown>>(HR_API_ENDPOINTS.candidateById(candId), {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+    return { data: local, source: 'remote' };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1585,11 +2068,19 @@ export async function advanceCandidateStageApi(
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<{ candId: string; stage: HrCandidateStage }>(
-      HR_API_ENDPOINTS.candidateAdvance(candId),
-      { method: 'POST', body: JSON.stringify({ stage: nextStage }) }
-    );
-    return { data: res.data || local, source: 'remote' };
+    const backendStatus = toBackendCandidateStatus(nextStage);
+    if (backendStatus === 'onboarded') {
+      return {
+        data: local,
+        source: 'fallback',
+        fallbackReason: '请通过「办理入职」流程完成候选人转正建档',
+      };
+    }
+    await request<Record<string, unknown>>(HR_API_ENDPOINTS.candidateById(candId), {
+      method: 'PUT',
+      body: JSON.stringify({ status: backendStatus }),
+    });
+    return { data: local, source: 'remote' };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1604,11 +2095,31 @@ export async function onboardCandidateApi(
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<{ candId: string; employee: HrEmployeeArchive }>(
-      HR_API_ENDPOINTS.candidateOnboard(candId),
-      { method: 'POST', body: JSON.stringify({ employee: localEmployee }) }
-    );
-    return { data: res.data || local, source: 'remote' };
+    const safeUsername =
+      localEmployee.username && localEmployee.username.trim().length >= 2
+        ? localEmployee.username.trim().slice(0, 64)
+        : `emp_${Date.now().toString(36)}`;
+    const safeSalary = Math.max(0, Number(localEmployee.baseMonthlySalary) || 18000);
+    const res = await request<Record<string, unknown>>(HR_API_ENDPOINTS.candidateOnboard(candId), {
+      method: 'POST',
+      body: JSON.stringify({
+        username: safeUsername,
+        baseSalary: safeSalary,
+        employee: {
+          username: safeUsername,
+          baseMonthlySalary: safeSalary,
+        },
+      }),
+    });
+    const d = asRec(res.data);
+    const realEmpId = strVal(d.employeeId, localEmployee.id);
+    return {
+      data: {
+        candId,
+        employee: { ...localEmployee, id: realEmpId, username: safeUsername },
+      },
+      source: 'remote',
+    };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1643,18 +2154,46 @@ export async function listAttendance(
 }
 
 export async function submitLeaveRequestApi(
-  payload: Omit<HrLeaveRequest, 'id' | 'code' | 'status'>,
+  payload: SubmitLeaveInput,
   localReq: HrLeaveRequest
 ): Promise<HrApiResult<HrLeaveRequest>> {
   if (!isRemoteApiMode()) {
     return { data: localReq, source: 'mock' };
   }
   try {
-    const res = await request<HrLeaveRequest>(HR_API_ENDPOINTS.leaves, {
+    const employeeId = payload.employeeId?.trim() || '';
+    if (!employeeId) {
+      return {
+        data: localReq,
+        source: 'fallback',
+        fallbackReason: '未匹配到申请人档案编号，无法提交假勤申请',
+      };
+    }
+    const startDate = normalizeIsoDate(payload.startDate, getTodayStr());
+    const endDate = normalizeIsoDate(payload.endDate, startDate);
+    if (endDate < startDate) {
+      return {
+        data: localReq,
+        source: 'fallback',
+        fallbackReason: '结束日期不能早于开始日期',
+      };
+    }
+    const rawReason = payload.reason.trim();
+    const formattedReason = rawReason.startsWith(`[${payload.type}]`)
+      ? rawReason
+      : `[${payload.type}] ${rawReason}`;
+    const res = await request<Record<string, unknown>>(HR_API_ENDPOINTS.leaves, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        employeeId,
+        startDate,
+        endDate,
+        reason: formattedReason,
+        status: 'pending',
+      }),
     });
-    return { data: res.data || localReq, source: 'remote' };
+    const serverId = strVal(asRec(res.data).id, localReq.id);
+    return { data: { ...localReq, id: serverId }, source: 'remote' };
   } catch (err) {
     return { data: localReq, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1669,11 +2208,11 @@ export async function decideLeaveRequestApi(
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<{ id: string; status: '已通过' | '驳回' }>(
-      HR_API_ENDPOINTS.leaveDecision(id),
-      { method: 'POST', body: JSON.stringify({ decision }) }
-    );
-    return { data: res.data || local, source: 'remote' };
+    await request<Record<string, unknown>>(HR_API_ENDPOINTS.leaveById(id), {
+      method: 'PUT',
+      body: JSON.stringify({ status: decision === '已通过' ? 'approved' : 'rejected' }),
+    });
+    return { data: local, source: 'remote' };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1766,11 +2305,21 @@ export async function recordSalaryOrHonorApi(
     return { data: localLog, source: 'mock' };
   }
   try {
-    const res = await request<HrSalaryHonorLog>(HR_API_ENDPOINTS.salaryHonors, {
+    const res = await request<Record<string, unknown>>(HR_API_ENDPOINTS.salaryHonors, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        employeeId: payload.empId,
+        empId: payload.empId,
+        changeType: payload.changeType,
+        newSalary: payload.changeType !== '荣誉表彰' ? payload.afterSalary : undefined,
+        afterSalary: payload.changeType !== '荣誉表彰' ? payload.afterSalary : undefined,
+        honorTitle: payload.honorTitle?.trim() || undefined,
+        reason: payload.reason.trim(),
+        confirmed: true,
+      }),
     });
-    return { data: res.data || localLog, source: 'remote' };
+    const serverId = strVal(asRec(res.data).id, localLog.id);
+    return { data: { ...localLog, id: serverId }, source: 'remote' };
   } catch (err) {
     return { data: localLog, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1784,36 +2333,71 @@ export async function calibratePerformanceApi(
   empId: string,
   grade: HrPerformanceGrade,
   score: number,
-  note: string
-): Promise<HrApiResult<{ empId: string; grade: HrPerformanceGrade; score: number }>> {
-  const local = { empId, grade, score };
+  note: string,
+  year = 2026
+): Promise<HrApiResult<{ empId: string; grade: HrPerformanceGrade; score: number; recordId?: string }>> {
+  const safeScore = Number(Math.min(100, Math.max(0, Number(score) || 0)).toFixed(2));
+  const local = { empId, grade, score: safeScore };
   if (!isRemoteApiMode()) {
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<{ empId: string; grade: HrPerformanceGrade; score: number }>(
-      HR_API_ENDPOINTS.perfCalibrate(empId),
-      { method: 'POST', body: JSON.stringify({ grade, score, note }) }
-    );
-    return { data: res.data || local, source: 'remote' };
+    const cacheKey = `${empId}:${year}`;
+    let recordId = perfRecordIdCache.get(cacheKey) || null;
+    if (!recordId) {
+      recordId = await lookupRemoteRecordId(HR_API_ENDPOINTS.performance, empId, year);
+      if (recordId) perfRecordIdCache.set(cacheKey, recordId);
+    }
+
+    if (recordId) {
+      await request<Record<string, unknown>>(HR_API_ENDPOINTS.performanceById(recordId), {
+        method: 'PUT',
+        body: JSON.stringify({ year, grade, score: safeScore, summary: note }),
+      });
+      return { data: { ...local, recordId }, source: 'remote' };
+    }
+
+    const res = await request<Record<string, unknown>>(HR_API_ENDPOINTS.performance, {
+      method: 'POST',
+      body: JSON.stringify({
+        employeeId: empId,
+        year,
+        grade,
+        score: safeScore,
+        summary: note,
+      }),
+    });
+    const createdId = strVal(asRec(res.data).id);
+    if (createdId) perfRecordIdCache.set(cacheKey, createdId);
+    return { data: { ...local, recordId: createdId || undefined }, source: 'remote' };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
 export async function archiveCyclePerformanceApi(
-  year = 2026
+  year = 2026,
+  employees?: HrEmployeeArchive[]
 ): Promise<HrApiResult<{ archived: boolean; year: number }>> {
   const local = { archived: true, year };
   if (!isRemoteApiMode()) {
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<{ archived: boolean; year: number }>(HR_API_ENDPOINTS.perfArchive, {
-      method: 'POST',
-      body: JSON.stringify({ year }),
-    });
-    return { data: res.data || local, source: 'remote' };
+    const active = (employees || []).filter((e) => e.status !== '已离职');
+    for (const emp of active) {
+      const r = await calibratePerformanceApi(
+        emp.id,
+        emp.currentPerfGrade,
+        emp.currentPerfScore,
+        emp.evaluatorNote || '年度绩效考核归档',
+        year
+      );
+      if (r.source === 'fallback') {
+        return { data: local, source: 'fallback', fallbackReason: r.fallbackReason };
+      }
+    }
+    return { data: local, source: 'remote' };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1822,19 +2406,48 @@ export async function archiveCyclePerformanceApi(
 export async function saveCompetencyAssessmentApi(
   empId: string,
   scores: CompetencyFiveScores,
-  note: string,
-  developmentAction: HrEmployeeArchive['developmentAction']
-): Promise<HrApiResult<{ empId: string; savedAt: string }>> {
+  _note: string,
+  _developmentAction: HrEmployeeArchive['developmentAction'],
+  options?: { year?: number; compositeScore?: number }
+): Promise<HrApiResult<{ empId: string; savedAt: string; recordId?: string }>> {
   const local = { empId, savedAt: getTodayStr() };
   if (!isRemoteApiMode()) {
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<{ empId: string; savedAt: string }>(
-      HR_API_ENDPOINTS.competency(empId),
-      { method: 'PUT', body: JSON.stringify({ scores, note, developmentAction }) }
+    const year = options?.year ?? 2026;
+    const dimensions = fiveScoresToArray(scores);
+    const avg = (dimensions[0] + dimensions[1] + dimensions[2] + dimensions[3] + dimensions[4]) / 5;
+    const compositeScore = Number(
+      Math.min(100, Math.max(0, options?.compositeScore ?? avg)).toFixed(2)
     );
-    return { data: res.data || local, source: 'remote' };
+    const cacheKey = `${empId}:${year}`;
+    let recordId = competencyRecordIdCache.get(cacheKey) || null;
+    if (!recordId) {
+      recordId = await lookupRemoteRecordId(HR_API_ENDPOINTS.competencyList, empId, year);
+      if (recordId) competencyRecordIdCache.set(cacheKey, recordId);
+    }
+
+    if (recordId) {
+      await request<Record<string, unknown>>(HR_API_ENDPOINTS.competencyById(recordId), {
+        method: 'PUT',
+        body: JSON.stringify({ year, dimensions, compositeScore }),
+      });
+      return { data: { ...local, recordId }, source: 'remote' };
+    }
+
+    const res = await request<Record<string, unknown>>(HR_API_ENDPOINTS.competencyList, {
+      method: 'POST',
+      body: JSON.stringify({
+        employeeId: empId,
+        year,
+        dimensions,
+        compositeScore,
+      }),
+    });
+    const createdId = strVal(asRec(res.data).id);
+    if (createdId) competencyRecordIdCache.set(cacheKey, createdId);
+    return { data: { ...local, recordId: createdId || undefined }, source: 'remote' };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1849,11 +2462,23 @@ export async function addContributionApi(
     return { data: localRecord, source: 'mock' };
   }
   try {
-    const res = await request<ContributionRecord>(HR_API_ENDPOINTS.contributions(empId), {
+    const description = [
+      item.dimension?.trim() ? `[${item.dimension.trim()}]` : '',
+      item.title.trim(),
+      item.metricText?.trim() ? `（${item.metricText.trim()}）` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const res = await request<Record<string, unknown>>(HR_API_ENDPOINTS.contributionsList, {
       method: 'POST',
-      body: JSON.stringify(item),
+      body: JSON.stringify({
+        employeeId: empId,
+        description: description || item.title.trim() || '业务专项贡献',
+        points: Math.round(Number(item.points) || 0),
+      }),
     });
-    return { data: res.data || localRecord, source: 'remote' };
+    const serverId = strVal(asRec(res.data).id, localRecord.id);
+    return { data: { ...localRecord, id: serverId }, source: 'remote' };
   } catch (err) {
     return { data: localRecord, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1861,18 +2486,46 @@ export async function addContributionApi(
 
 export async function saveEmployeeIdpApi(
   empId: string,
-  plan: EmployeeIdpPlan
+  plan: EmployeeIdpPlan,
+  options?: { mentorId?: string }
 ): Promise<HrApiResult<EmployeeIdpPlan>> {
   const local = { ...plan, updatedAt: getTodayStr() };
   if (!isRemoteApiMode()) {
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<EmployeeIdpPlan>(HR_API_ENDPOINTS.employeeIdp(empId), {
-      method: 'PUT',
-      body: JSON.stringify(local),
+    const mentorId = options?.mentorId?.trim() || empId;
+    const day30 = plan.milestones.day30?.trim() || '完成岗位标杆方法论对齐';
+    const day60 = plan.milestones.day60?.trim() || '独立交付重点项目方案';
+    const day90 = plan.milestones.day90?.trim() || '完成能力跃迁复盘验收';
+
+    let recordId = idpRecordIdCache.get(empId) || null;
+    if (!recordId) {
+      recordId = await lookupRemoteRecordId(HR_API_ENDPOINTS.idpList, empId);
+      if (recordId) idpRecordIdCache.set(empId, recordId);
+    }
+
+    if (recordId) {
+      await request<Record<string, unknown>>(HR_API_ENDPOINTS.idpById(recordId), {
+        method: 'PUT',
+        body: JSON.stringify({ mentorId, day30, day60, day90 }),
+      });
+      return { data: local, source: 'remote' };
+    }
+
+    const res = await request<Record<string, unknown>>(HR_API_ENDPOINTS.idpList, {
+      method: 'POST',
+      body: JSON.stringify({
+        employeeId: empId,
+        mentorId,
+        day30,
+        day60,
+        day90,
+      }),
     });
-    return { data: res.data || local, source: 'remote' };
+    const createdId = strVal(asRec(res.data).id);
+    if (createdId) idpRecordIdCache.set(empId, createdId);
+    return { data: local, source: 'remote' };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1880,39 +2533,55 @@ export async function saveEmployeeIdpApi(
 
 export async function updatePortraitMoldApi(
   track: PortraitTrackKey,
-  patch: Partial<HrRolePortraitMold>
+  patch: Partial<HrRolePortraitMold>,
+  currentMold?: HrRolePortraitMold
 ): Promise<HrApiResult<Partial<HrRolePortraitMold> & { track: PortraitTrackKey; updatedAt: string }>> {
   const local = { ...patch, track, updatedAt: getTodayStr() };
   if (!isRemoteApiMode()) {
     return { data: local, source: 'mock' };
   }
   try {
-    const res = await request<HrRolePortraitMold>(HR_API_ENDPOINTS.portraitMoldByTrack(track), {
+    const portraitId = PORTRAIT_TRACK_ID_MAP[track];
+    const baseMold = currentMold || INITIAL_ROLE_PORTRAIT_MOLDS[track];
+    const mergedScores = patch.benchmarkScores || baseMold.benchmarkScores;
+    const mergedTraits = patch.hiringTraits || baseMold.hiringTraits || [];
+    const traitsStr = mergedTraits
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .join('、');
+
+    await request<Record<string, unknown>>(HR_API_ENDPOINTS.portraitById(portraitId), {
       method: 'PUT',
-      body: JSON.stringify(patch),
+      body: JSON.stringify({
+        track,
+        benchmarkScores: fiveScoresToArray(mergedScores),
+        traits: traitsStr || baseMold.moldName,
+      }),
     });
-    return { data: { ...local, ...(res.data || {}) }, source: 'remote' };
+    return { data: local, source: 'remote' };
   } catch (err) {
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
 export async function syncMoldToRecruitmentApi(
-  track: PortraitTrackKey
+  track: PortraitTrackKey,
+  currentMold?: HrRolePortraitMold
 ): Promise<HrApiResult<{ track: PortraitTrackKey; syncedAt: string }>> {
   const local = { track, syncedAt: getTodayStr() };
   if (!isRemoteApiMode()) {
     return { data: local, source: 'mock' };
   }
-  try {
-    const res = await request<{ track: PortraitTrackKey; syncedAt: string }>(
-      HR_API_ENDPOINTS.portraitSyncRecruit(track),
-      { method: 'POST' }
-    );
-    return { data: res.data || local, source: 'remote' };
-  } catch (err) {
-    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
+  const baseMold = currentMold || INITIAL_ROLE_PORTRAIT_MOLDS[track];
+  const res = await updatePortraitMoldApi(
+    track,
+    { benchmarkScores: baseMold.benchmarkScores, hiringTraits: baseMold.hiringTraits },
+    baseMold
+  );
+  if (res.source === 'fallback') {
+    return { data: local, source: 'fallback', fallbackReason: res.fallbackReason };
   }
+  return { data: local, source: 'remote' };
 }
 
 // ============================================================================
@@ -2325,6 +2994,7 @@ export const hrApi = {
   bootstrapHrState,
   syncHrViewSnapshot,
   listEmployees,
+  listOrgUnarchivedUsers,
   getEmployee360,
   createEmployee,
   addEmployeeCertificateApi,

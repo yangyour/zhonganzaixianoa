@@ -1,8 +1,9 @@
 import { isRemoteApiMode } from '@/services/api/auth.api';
-import { request } from '@/services/http';
+import { API_BASE_URL, getAuthToken, request, setAuthToken } from '@/services/http';
 import { INITIAL_CUSTOMERS, ORG_EMPLOYEES, type DailyReportRow } from '@/mock/businessData';
 import { getNowMinuteStr, getTodayStr } from '@/utils/date';
 import type {
+  ApiResponse,
   CustomerAssetItem,
   CustomerClaimRequest,
   CustomerContactItem,
@@ -192,6 +193,9 @@ export interface SubmitClaimRequestPayload {
   customerId: string;
   customerName?: string;
   currentOwner?: string;
+  applicant?: string;
+  applicantDept?: string;
+  approver?: string;
   reasonType: CustomerClaimRequest['reasonType'];
   relationDesc: string;
 }
@@ -1637,18 +1641,143 @@ export async function deleteContactNode(
 // 7. 客户归属认领/划转申请与审批：POST /api/v1/customers/claim-requests
 // ============================================================================
 
+const REMOTE_CLAIM_REQUESTS_STORAGE_KEY = 'zhonganoa_remote_claim_requests_v1';
+export const CLAIM_REQUESTS_UPDATED_EVENT = 'zhonganoa:claim-requests-updated';
+
+async function requestCustomerJson<T>(
+  path: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<ApiResponse<T>> {
+  const { timeoutMs = 15000, signal: externalSignal, ...fetchOpts } = options;
+  const token = getAuthToken();
+  const headers: HeadersInit = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(fetchOpts.headers || {}),
+  };
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      ...fetchOpts,
+      headers,
+      signal: controller.signal,
+    });
+
+    if (response.status === 401) {
+      setAuthToken(null);
+      window.dispatchEvent(new CustomEvent('oa:auth-expired'));
+      throw new Error('登录状态已过期，请重新登录');
+    }
+
+    let payload: Partial<ApiResponse<T>> | null = null;
+    try {
+      payload = (await response.json()) as Partial<ApiResponse<T>>;
+    } catch {
+      payload = null;
+    }
+
+    if (!response.ok) {
+      const msg =
+        payload && typeof payload.message === 'string' && payload.message.trim()
+          ? payload.message.trim()
+          : `接口请求失败 (${response.status})`;
+      throw new Error(msg);
+    }
+
+    if (!payload || payload.code !== 0) {
+      throw new Error(payload?.message?.trim() || '业务请求异常');
+    }
+    return payload as ApiResponse<T>;
+  } finally {
+    window.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+function isRealClaimRequestId(id: unknown): id is string {
+  return typeof id === 'string' && id.trim().length > 0 && !id.trim().startsWith('ccr-');
+}
+
+export function listStoredRemoteClaimRequests(): CustomerClaimRequest[] {
+  try {
+    const raw = localStorage.getItem(REMOTE_CLAIM_REQUESTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CustomerClaimRequest =>
+        Boolean(item && typeof item === 'object' && isRealClaimRequestId((item as CustomerClaimRequest).id))
+    );
+  } catch {
+    return [];
+  }
+}
+
+function persistStoredRemoteClaimRequests(list: CustomerClaimRequest[]): CustomerClaimRequest[] {
+  try {
+    localStorage.setItem(REMOTE_CLAIM_REQUESTS_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage quota errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CLAIM_REQUESTS_UPDATED_EVENT));
+  }
+  return list;
+}
+
+export function saveStoredRemoteClaimRequest(record: CustomerClaimRequest): CustomerClaimRequest[] {
+  if (!isRealClaimRequestId(record.id)) return listStoredRemoteClaimRequests();
+  const current = listStoredRemoteClaimRequests();
+  const next = [record, ...current.filter((item) => item.id !== record.id)];
+  return persistStoredRemoteClaimRequests(next);
+}
+
+export function updateStoredRemoteClaimRequestStatus(
+  id: string,
+  status: '已同意' | '已驳回',
+  handledAt = getNowMinuteStr()
+): CustomerClaimRequest[] {
+  const current = listStoredRemoteClaimRequests();
+  const next = current.map((item) =>
+    item.id === id ? { ...item, status, handledAt } : item
+  );
+  return persistStoredRemoteClaimRequests(next);
+}
+
+function mapBackendClaimStatus(raw: unknown): CustomerClaimRequest['status'] {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (val === 'approved' || val === '已同意') return '已同意';
+  if (val === 'rejected' || val === '已驳回') return '已驳回';
+  return '待审批';
+}
+
 export async function submitClaimOrTransferRequest(
   payload: SubmitClaimRequestPayload
-): Promise<CustomerApiResult<Partial<CustomerClaimRequest> & { id: string; code: string }>> {
-  const localResult = {
+): Promise<CustomerApiResult<CustomerClaimRequest>> {
+  const ownerEmp = payload.currentOwner
+    ? ORG_EMPLOYEES.find((e) => e.name === payload.currentOwner)
+    : undefined;
+  const resolvedApprover =
+    payload.approver?.trim() ||
+    (ownerEmp?.manager && ownerEmp.manager !== '-' ? ownerEmp.manager : '陈志远');
+  const code = `KHGS-${getTodayStr().slice(0, 7).replace('-', '')}-${String(Math.floor(Math.random() * 899 + 100))}`;
+  const localResult: CustomerClaimRequest = {
     id: `ccr-${Date.now()}`,
-    code: `KHGS-${getTodayStr().slice(0, 7).replace('-', '')}-${String(Math.floor(Math.random() * 899 + 100))}`,
+    code,
     customerId: payload.customerId,
-    customerName: payload.customerName,
-    currentOwner: payload.currentOwner,
+    customerName: payload.customerName || '',
+    currentOwner: payload.currentOwner || '',
+    applicant: payload.applicant?.trim() || '当前销售',
+    applicantDept: payload.applicantDept?.trim() || '销售部',
+    approver: resolvedApprover,
     reasonType: payload.reasonType,
     relationDesc: payload.relationDesc.trim(),
-    status: '待审批' as const,
+    status: '待审批',
     createdAt: getNowMinuteStr(),
   };
 
@@ -1657,15 +1786,40 @@ export async function submitClaimOrTransferRequest(
   }
 
   try {
-    const res = await request<CustomerClaimRequest>(CUSTOMER_API_ENDPOINTS.claimRequests, {
-      method: 'POST',
-      body: JSON.stringify({
-        ...payload,
-        requestType: 'transfer',
-        reason: `${payload.reasonType} ${payload.relationDesc.trim()}`.trim(),
-      }),
-    });
-    return { data: res.data || localResult, source: 'remote' };
+    const res = await requestCustomerJson<{ id?: string; code?: string; status?: string }>(
+      CUSTOMER_API_ENDPOINTS.claimRequests,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          customerId: payload.customerId,
+          customerName: payload.customerName,
+          currentOwner: payload.currentOwner,
+          reasonType: payload.reasonType,
+          relationDesc: payload.relationDesc.trim(),
+          requestType: 'transfer',
+          reason: `${payload.reasonType} ${payload.relationDesc.trim()}`.trim(),
+        }),
+      }
+    );
+    const remoteId = typeof res.data?.id === 'string' ? res.data.id.trim() : '';
+    if (!isRealClaimRequestId(remoteId)) {
+      return {
+        data: localResult,
+        source: 'fallback',
+        fallbackReason: '服务端未返回有效的划转申请编号',
+      };
+    }
+    const remoteRecord: CustomerClaimRequest = {
+      ...localResult,
+      id: remoteId,
+      code:
+        typeof res.data?.code === 'string' && res.data.code.trim()
+          ? res.data.code.trim()
+          : localResult.code,
+      status: mapBackendClaimStatus(res.data?.status),
+    };
+    saveStoredRemoteClaimRequest(remoteRecord);
+    return { data: remoteRecord, source: 'remote' };
   } catch (err) {
     return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1678,10 +1832,12 @@ export async function reviewClaimRequest(
 ): Promise<CustomerApiResult<ReviewClaimRequestResult>> {
   const normalizedAction: 'approve' | 'reject' =
     action === 'approve' || action === '已同意' ? 'approve' : 'reject';
+  const targetStatus: '已同意' | '已驳回' =
+    normalizedAction === 'approve' ? '已同意' : '已驳回';
   const localResult: ReviewClaimRequestResult = {
     id,
     action: normalizedAction,
-    status: normalizedAction === 'approve' ? '已同意' : '已驳回',
+    status: targetStatus,
     comment: comment?.trim() || undefined,
     handledAt: getNowMinuteStr(),
   };
@@ -1690,18 +1846,48 @@ export async function reviewClaimRequest(
     return { data: localResult, source: 'mock' };
   }
 
+  const cleanId = id?.trim() || '';
+  if (!isRealClaimRequestId(cleanId)) {
+    return {
+      data: localResult,
+      source: 'fallback',
+      fallbackReason: '该申请单编号无效，请重新发起归属划转申请',
+    };
+  }
+
   try {
-    const res = await request<ReviewClaimRequestResult>(
-      CUSTOMER_API_ENDPOINTS.reviewClaimRequest(id),
+    const res = await requestCustomerJson<{ id?: string; status?: string }>(
+      CUSTOMER_API_ENDPOINTS.reviewClaimRequest(cleanId),
       {
         method: 'POST',
         body: JSON.stringify({
           action: normalizedAction,
+          approved: normalizedAction === 'approve',
           comment: comment?.trim() || undefined,
+          reviewComment: comment?.trim() || undefined,
         }),
       }
     );
-    return { data: res.data || localResult, source: 'remote' };
+    const resolvedId =
+      typeof res.data?.id === 'string' && res.data.id.trim() ? res.data.id.trim() : cleanId;
+    const resolvedStatus: '已同意' | '已驳回' =
+      res.data?.status === 'rejected' || res.data?.status === '已驳回'
+        ? '已驳回'
+        : res.data?.status === 'approved' || res.data?.status === '已同意'
+        ? '已同意'
+        : targetStatus;
+    const handledAt = getNowMinuteStr();
+    updateStoredRemoteClaimRequestStatus(resolvedId, resolvedStatus, handledAt);
+    return {
+      data: {
+        id: resolvedId,
+        action: normalizedAction,
+        status: resolvedStatus,
+        comment: comment?.trim() || undefined,
+        handledAt,
+      },
+      source: 'remote',
+    };
   } catch (err) {
     return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -1784,6 +1970,7 @@ export const customerApi = {
   deleteContactNode,
   submitClaimOrTransferRequest,
   reviewClaimRequest,
+  listStoredRemoteClaimRequests,
   transferCustomers,
   promoteToIronTriangle,
 };

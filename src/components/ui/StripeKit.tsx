@@ -471,19 +471,24 @@ export const ActionPill: React.FC<{
   onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   children: React.ReactNode;
   variant?: 'brand' | 'neutral' | 'danger';
+  disabled?: boolean;
+  title?: string;
   className?: string;
-}> = ({ onClick, children, variant = 'brand', className = '' }) => {
-  const cls =
-    variant === 'brand'
-      ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]/90 hover:bg-[#2356D8] hover:text-white hover:ring-[#2356D8]'
-      : variant === 'danger'
-      ? 'bg-rose-50 text-[#BE123C] ring-rose-200/80 hover:bg-[#DC2626] hover:text-white hover:ring-[#DC2626]'
-      : 'bg-[#F3F6FA] text-slate-700 ring-[#D8E0EB] hover:bg-[#E7EDF5] hover:text-slate-900';
+}> = ({ onClick, children, variant = 'brand', disabled = false, title, className = '' }) => {
+  const cls = disabled
+    ? 'cursor-not-allowed bg-[#F1F5F9] text-slate-400 ring-1 ring-inset ring-[#E2E8F0]'
+    : variant === 'brand'
+    ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]/90 hover:bg-[#2356D8] hover:text-white hover:ring-[#2356D8]'
+    : variant === 'danger'
+    ? 'bg-rose-50 text-[#BE123C] ring-rose-200/80 hover:bg-[#DC2626] hover:text-white hover:ring-[#DC2626]'
+    : 'bg-[#F3F6FA] text-slate-700 ring-[#D8E0EB] hover:bg-[#E7EDF5] hover:text-slate-900';
 
   return (
     <button
       type="button"
-      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      onClick={disabled ? undefined : onClick}
       className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset transition ${cls} ${className}`}
     >
       {children}

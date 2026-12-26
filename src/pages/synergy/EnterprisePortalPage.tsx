@@ -397,7 +397,7 @@ export const EnterprisePortalPage: React.FC = () => {
       rankingMean,
       100
     );
-    const axisMax = Math.max(120, Math.ceil((maxVal * 1.18) / 20) * 20);
+    const axisMax = Math.max(150, Math.ceil((maxVal * 1.15) / 50) * 50);
     const meanLabelText = `${rankTab === 'personal' ? '个人均值' : '团队均值'} ${formatSafePercent(rankingMean, 1)}`;
 
     return {
@@ -424,7 +424,7 @@ export const EnterprisePortalPage: React.FC = () => {
       }),
       grid: {
         left: 8,
-        right: 72,
+        right: 40,
         top: 40,
         bottom: 14,
         containLabel: true,
@@ -433,7 +433,7 @@ export const EnterprisePortalPage: React.FC = () => {
         type: 'value',
         min: 0,
         max: axisMax,
-        splitNumber: 4,
+        interval: 50,
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {

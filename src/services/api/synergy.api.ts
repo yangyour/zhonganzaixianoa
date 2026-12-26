@@ -1,15 +1,30 @@
-import { API_MODE, request } from '@/services/http';
+import { API_BASE_URL, API_MODE, getAuthToken, setAuthToken, type HttpRequestOptions } from '@/services/http';
 import { INITIAL_INFO_ARTICLES } from '@/mock/businessData';
 import { MODULE_SCHEMAS } from '@/mock/schemas';
 import { getNowMinuteStr, getTodayStr } from '@/utils/date';
-import type { InfoArticle } from '@/types/oa';
+import type { ApiResponse, InfoArticle } from '@/types/oa';
 
 export type PortalPeriod = 'year' | 'quarter';
 export type RoleBoardType = 'sales' | 'presales' | 'aftersales' | 'business';
 
+export class RemoteApiError extends Error {
+  status?: number;
+  code?: number;
+
+  constructor(message: string, status?: number, code?: number) {
+    super(message);
+    this.name = 'RemoteApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export interface ApiCallResult<T> {
   data: T;
   source: 'remote' | 'mock' | 'fallback';
+  ok?: boolean;
+  error?: string;
+  status?: number;
   fallbackReason?: string;
 }
 
@@ -339,11 +354,151 @@ function buildQueryString(params: Record<string, string | number | boolean | und
 }
 
 function getErrMessage(err: unknown): string {
-  return err instanceof Error ? err.message : '远程接口暂不可用，已切换本地数据';
+  return err instanceof Error ? err.message : '远程接口请求失败';
+}
+
+function getErrStatus(err: unknown): number | undefined {
+  return err instanceof RemoteApiError ? err.status : undefined;
 }
 
 function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
+}
+
+/**
+ * 统一远程 JSON 请求：解析后端 4xx/5xx 业务错误 message 并抛出 RemoteApiError，不静默吞错
+ */
+export async function remoteJsonRequest<T>(
+  path: string,
+  options: HttpRequestOptions = {}
+): Promise<ApiResponse<T>> {
+  const { timeoutMs = 15000, signal: externalSignal, ...fetchOpts } = options;
+  const token = getAuthToken();
+  const isFormData = typeof FormData !== 'undefined' && fetchOpts.body instanceof FormData;
+  const headers: HeadersInit = {
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(fetchOpts.headers || {}),
+  };
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      ...fetchOpts,
+      headers,
+      signal: controller.signal,
+    });
+
+    let parsed: Partial<ApiResponse<T>> | null = null;
+    try {
+      parsed = (await response.json()) as Partial<ApiResponse<T>>;
+    } catch {
+      parsed = null;
+    }
+
+    if (response.status === 401) {
+      setAuthToken(null);
+      window.dispatchEvent(new CustomEvent('oa:auth-expired'));
+      throw new RemoteApiError(
+        parsed?.message || '登录状态已过期，请重新登录',
+        401,
+        typeof parsed?.code === 'number' ? parsed.code : 40101
+      );
+    }
+
+    if (!response.ok) {
+      throw new RemoteApiError(
+        parsed?.message || `接口请求失败 (${response.status})`,
+        response.status,
+        typeof parsed?.code === 'number' ? parsed.code : undefined
+      );
+    }
+
+    if (!parsed || typeof parsed.code !== 'number') {
+      throw new RemoteApiError('服务端返回格式异常', response.status);
+    }
+
+    if (parsed.code !== 0) {
+      throw new RemoteApiError(
+        parsed.message || '业务请求异常',
+        response.status,
+        parsed.code
+      );
+    }
+
+    return parsed as ApiResponse<T>;
+  } finally {
+    window.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+const VALID_ARTICLE_CATEGORIES = new Set<InfoArticle['category']>([
+  '公司公告',
+  '公司制度',
+  '行政服务',
+  '公司文化与员工文采',
+  '业务流程',
+  '行业信息资讯',
+  '公司案例集',
+  '知识库',
+]);
+
+function normalizeArticle(raw: unknown): InfoArticle {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawCat = String(r.category ?? '公司公告').trim() as InfoArticle['category'];
+  const category = VALID_ARTICLE_CATEGORIES.has(rawCat) ? rawCat : '公司公告';
+  const content = String(r.content ?? '');
+  const summary = String(r.summary ?? '').trim() || content.trim().slice(0, 60);
+  const viewsNum = Number(r.views ?? 0);
+  return {
+    id: String(r.id ?? ''),
+    category,
+    title: String(r.title ?? ''),
+    author: String(r.author ?? ''),
+    targetAudience: String(r.targetAudience ?? '').trim() || '全体员工',
+    version: String(r.version ?? '').trim() || 'V1.0',
+    date: String(r.date ?? '').slice(0, 10) || getTodayStr(),
+    unread: Boolean(r.unread),
+    pinned: Boolean(r.pinned),
+    summary,
+    content,
+    views: Number.isFinite(viewsNum) && viewsNum >= 0 ? viewsNum : 0,
+  };
+}
+
+function normalizeExpense(raw: unknown): ExpenseRecord {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const amountNum = Number(r.amount ?? 0);
+  const id = String(r.id ?? '');
+  return {
+    id,
+    docNo: String(r.docNo ?? id),
+    date: String(r.date ?? '').slice(0, 10) || getTodayStr(),
+    applicant: String(r.applicant ?? r.owner ?? ''),
+    customer: String(r.customer ?? ''),
+    category: String(r.category ?? ''),
+    amount: Number.isFinite(amountNum) ? amountNum : 0,
+    status: String(r.status ?? '审批中'),
+    remark: String(r.remark ?? ''),
+  };
+}
+
+function normalizeTraining(raw: unknown): TrainingRecord {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    id: String(r.id ?? ''),
+    date: String(r.date ?? '').slice(0, 10) || getTodayStr(),
+    type: String(r.type ?? ''),
+    topic: String(r.topic ?? ''),
+    lecturer: String(r.lecturer ?? r.owner ?? ''),
+    assistant: r.assistant ? String(r.assistant) : '',
+    attendees: String(r.attendees ?? '').trim() || '待统计',
+  };
 }
 
 /**
@@ -363,18 +518,26 @@ export async function getPortalOverview(
   };
 
   if (API_MODE !== 'remote') {
-    return { data: emptyFallback, source: 'mock' };
+    return { data: emptyFallback, source: 'mock', ok: true };
   }
 
   try {
-    const res = await request<PortalOverviewData>(
+    const res = await remoteJsonRequest<PortalOverviewData>(
       `${SYNERGY_API_ENDPOINTS.portalOverview}${buildQueryString({ period })}`,
       { method: 'GET', signal }
     );
-    return { data: res.data, source: 'remote' };
+    return { data: res.data, source: 'remote', ok: true };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: emptyFallback, source: 'fallback', fallbackReason: getErrMessage(err) };
+    const message = getErrMessage(err);
+    return {
+      data: emptyFallback,
+      source: 'fallback',
+      ok: false,
+      error: message,
+      status: getErrStatus(err),
+      fallbackReason: message,
+    };
   }
 }
 
@@ -395,7 +558,7 @@ export async function getRoleDashboard(
   };
 
   if (API_MODE !== 'remote') {
-    return { data: defaultPayload, source: 'mock' };
+    return { data: defaultPayload, source: 'mock', ok: true };
   }
 
   try {
@@ -403,14 +566,22 @@ export async function getRoleDashboard(
       period: params.period,
       owner: params.owner,
     });
-    const res = await request<RoleDashboardPayload>(
+    const res = await remoteJsonRequest<RoleDashboardPayload>(
       `${SYNERGY_API_ENDPOINTS.roleDashboard(role)}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: res.data, source: 'remote' };
+    return { data: res.data, source: 'remote', ok: true };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: defaultPayload, source: 'fallback', fallbackReason: getErrMessage(err) };
+    const message = getErrMessage(err);
+    return {
+      data: defaultPayload,
+      source: 'fallback',
+      ok: false,
+      error: message,
+      status: getErrStatus(err),
+      fallbackReason: message,
+    };
   }
 }
 
@@ -443,30 +614,22 @@ export async function listArticles(
   };
 
   if (API_MODE !== 'remote') {
-    return { data: filterLocal(fallbackArticles), source: 'mock' };
+    return { data: filterLocal(fallbackArticles), source: 'mock', ok: true };
   }
 
-  try {
-    const qs = buildQueryString({
-      category: params.category,
-      keyword: params.keyword?.trim(),
-      unreadOnly: params.unreadOnly ? true : undefined,
-      page: params.page,
-      pageSize: params.pageSize,
-    });
-    const res = await request<InfoArticle[]>(`${SYNERGY_API_ENDPOINTS.articles}${qs}`, {
-      method: 'GET',
-      signal,
-    });
-    return { data: Array.isArray(res.data) ? res.data : filterLocal(fallbackArticles), source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return {
-      data: filterLocal(fallbackArticles),
-      source: 'fallback',
-      fallbackReason: getErrMessage(err),
-    };
-  }
+  const qs = buildQueryString({
+    category: params.category,
+    keyword: params.keyword?.trim(),
+    unreadOnly: params.unreadOnly ? true : undefined,
+    page: params.page,
+    pageSize: params.pageSize,
+  });
+  const res = await remoteJsonRequest<InfoArticle[] | null>(
+    `${SYNERGY_API_ENDPOINTS.articles}${qs}`,
+    { method: 'GET', signal }
+  );
+  const list = Array.isArray(res.data) ? res.data.map(normalizeArticle) : [];
+  return { data: list, source: 'remote', ok: true };
 }
 
 /**
@@ -474,6 +637,7 @@ export async function listArticles(
  * POST /api/v1/synergy/articles
  */
 export async function createArticle(payload: CreateArticleInput): Promise<ApiCallResult<InfoArticle>> {
+  const summary = payload.summary?.trim() || payload.content.trim().slice(0, 60);
   const localArticle: InfoArticle = {
     id: `art-${Date.now()}`,
     category: payload.category,
@@ -484,24 +648,35 @@ export async function createArticle(payload: CreateArticleInput): Promise<ApiCal
     date: payload.date || getTodayStr(),
     unread: true,
     pinned: Boolean(payload.pinned),
-    summary: payload.summary?.trim() || payload.content.trim().slice(0, 60),
+    summary,
     content: payload.content.trim(),
     views: 1,
   };
 
   if (API_MODE !== 'remote') {
-    return { data: localArticle, source: 'mock' };
+    return { data: localArticle, source: 'mock', ok: true };
   }
 
-  try {
-    const res = await request<InfoArticle>(SYNERGY_API_ENDPOINTS.articles, {
-      method: 'POST',
-      body: JSON.stringify(localArticle),
-    });
-    return { data: res.data || localArticle, source: 'remote' };
-  } catch (err) {
-    return { data: localArticle, source: 'fallback', fallbackReason: getErrMessage(err) };
+  const remotePayload = {
+    category: payload.category,
+    title: payload.title.trim(),
+    author: payload.author,
+    targetAudience: payload.targetAudience || '全体员工',
+    version: payload.version || 'V1.0',
+    date: payload.date || getTodayStr(),
+    pinned: Boolean(payload.pinned),
+    summary,
+    content: payload.content.trim(),
+  };
+
+  const res = await remoteJsonRequest<InfoArticle>(SYNERGY_API_ENDPOINTS.articles, {
+    method: 'POST',
+    body: JSON.stringify(remotePayload),
+  });
+  if (!res.data || !res.data.id) {
+    throw new RemoteApiError('发布成功但未返回有效公告编号');
   }
+  return { data: normalizeArticle(res.data), source: 'remote', ok: true };
 }
 
 /**
@@ -515,16 +690,25 @@ export async function markArticleRead(id: string): Promise<ApiCallResult<Article
   };
 
   if (API_MODE !== 'remote') {
-    return { data: localReceipt, source: 'mock' };
+    return { data: localReceipt, source: 'mock', ok: true };
   }
 
   try {
-    const res = await request<ArticleReadReceipt>(SYNERGY_API_ENDPOINTS.articleRead(id), {
-      method: 'POST',
-    });
-    return { data: res.data || localReceipt, source: 'remote' };
+    const res = await remoteJsonRequest<ArticleReadReceipt>(
+      SYNERGY_API_ENDPOINTS.articleRead(encodeURIComponent(id)),
+      { method: 'POST' }
+    );
+    return { data: res.data || localReceipt, source: 'remote', ok: true };
   } catch (err) {
-    return { data: localReceipt, source: 'fallback', fallbackReason: getErrMessage(err) };
+    const message = getErrMessage(err);
+    return {
+      data: localReceipt,
+      source: 'fallback',
+      ok: false,
+      error: message,
+      status: getErrStatus(err),
+      fallbackReason: message,
+    };
   }
 }
 
@@ -571,24 +755,20 @@ export async function listExpenses(
   };
 
   if (API_MODE !== 'remote') {
-    return { data: filterLocal(base), source: 'mock' };
+    return { data: filterLocal(base), source: 'mock', ok: true };
   }
 
-  try {
-    const qs = buildQueryString({
-      applicant: params.applicant,
-      status: params.status,
-      keyword: params.keyword?.trim(),
-    });
-    const res = await request<ExpenseRecord[]>(`${SYNERGY_API_ENDPOINTS.expenses}${qs}`, {
-      method: 'GET',
-      signal,
-    });
-    return { data: Array.isArray(res.data) ? res.data : filterLocal(base), source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: filterLocal(base), source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const qs = buildQueryString({
+    applicant: params.applicant,
+    status: params.status,
+    keyword: params.keyword?.trim(),
+  });
+  const res = await remoteJsonRequest<ExpenseRecord[] | null>(
+    `${SYNERGY_API_ENDPOINTS.expenses}${qs}`,
+    { method: 'GET', signal }
+  );
+  const list = Array.isArray(res.data) ? res.data.map(normalizeExpense) : [];
+  return { data: list, source: 'remote', ok: true };
 }
 
 /**
@@ -596,32 +776,48 @@ export async function listExpenses(
  * POST /api/v1/synergy/expenses
  */
 export async function createExpense(payload: CreateExpenseInput): Promise<ApiCallResult<ExpenseRecord>> {
-  const ym = (payload.date || getTodayStr()).slice(0, 7).replace('-', '');
+  const dateStr = (payload.date || getTodayStr()).slice(0, 10);
+  const ym = dateStr.slice(0, 7).replace('-', '');
+  const numericAmount = Number(payload.amount);
+  const roundedAmount = Number.isFinite(numericAmount) ? Number(numericAmount.toFixed(2)) : 0;
+
   const localExpense: ExpenseRecord = {
     id: `exp-${Date.now()}`,
     docNo: `FYBX-${ym}-${String(Math.floor(Math.random() * 8999 + 1000))}`,
-    date: payload.date || getTodayStr(),
+    date: dateStr,
     applicant: payload.applicant,
     customer: payload.customer.trim(),
     category: payload.category,
-    amount: Math.max(0, Number(payload.amount) || 0),
+    amount: Math.max(0, roundedAmount),
     status: '审批中',
     remark: payload.remark.trim(),
   };
 
   if (API_MODE !== 'remote') {
-    return { data: localExpense, source: 'mock' };
+    return { data: localExpense, source: 'mock', ok: true };
   }
 
-  try {
-    const res = await request<ExpenseRecord>(SYNERGY_API_ENDPOINTS.expenses, {
-      method: 'POST',
-      body: JSON.stringify(localExpense),
-    });
-    return { data: res.data || localExpense, source: 'remote' };
-  } catch (err) {
-    return { data: localExpense, source: 'fallback', fallbackReason: getErrMessage(err) };
+  if (!Number.isFinite(numericAmount) || roundedAmount <= 0) {
+    throw new RemoteApiError('报销金额须大于 0', 400);
   }
+
+  const remotePayload = {
+    date: dateStr,
+    applicant: payload.applicant,
+    customer: payload.customer.trim(),
+    category: payload.category.trim(),
+    amount: roundedAmount,
+    remark: payload.remark.trim(),
+  };
+
+  const res = await remoteJsonRequest<ExpenseRecord>(SYNERGY_API_ENDPOINTS.expenses, {
+    method: 'POST',
+    body: JSON.stringify(remotePayload),
+  });
+  if (!res.data || !res.data.id) {
+    throw new RemoteApiError('提交成功但未返回报销单记录');
+  }
+  return { data: normalizeExpense(res.data), source: 'remote', ok: true };
 }
 
 function getDefaultTrainings(): TrainingRecord[] {
@@ -663,23 +859,19 @@ export async function listTrainings(
   };
 
   if (API_MODE !== 'remote') {
-    return { data: filterLocal(base), source: 'mock' };
+    return { data: filterLocal(base), source: 'mock', ok: true };
   }
 
-  try {
-    const qs = buildQueryString({
-      type: params.type,
-      keyword: params.keyword?.trim(),
-    });
-    const res = await request<TrainingRecord[]>(`${SYNERGY_API_ENDPOINTS.trainings}${qs}`, {
-      method: 'GET',
-      signal,
-    });
-    return { data: Array.isArray(res.data) ? res.data : filterLocal(base), source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: filterLocal(base), source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const qs = buildQueryString({
+    type: params.type,
+    keyword: params.keyword?.trim(),
+  });
+  const res = await remoteJsonRequest<TrainingRecord[] | null>(
+    `${SYNERGY_API_ENDPOINTS.trainings}${qs}`,
+    { method: 'GET', signal }
+  );
+  const list = Array.isArray(res.data) ? res.data.map(normalizeTraining) : [];
+  return { data: list, source: 'remote', ok: true };
 }
 
 /**
@@ -687,29 +879,38 @@ export async function listTrainings(
  * POST /api/v1/synergy/trainings
  */
 export async function createTraining(payload: CreateTrainingInput): Promise<ApiCallResult<TrainingRecord>> {
+  const dateStr = (payload.date || getTodayStr()).slice(0, 10);
   const localTraining: TrainingRecord = {
     id: `tr-${Date.now()}`,
-    date: payload.date || getTodayStr(),
+    date: dateStr,
     type: payload.type,
     topic: payload.topic.trim(),
     lecturer: payload.lecturer.trim(),
     assistant: payload.assistant?.trim(),
-    attendees: payload.attendees || '待统计',
+    attendees: payload.attendees?.trim() || '待统计',
   };
 
   if (API_MODE !== 'remote') {
-    return { data: localTraining, source: 'mock' };
+    return { data: localTraining, source: 'mock', ok: true };
   }
 
-  try {
-    const res = await request<TrainingRecord>(SYNERGY_API_ENDPOINTS.trainings, {
-      method: 'POST',
-      body: JSON.stringify(localTraining),
-    });
-    return { data: res.data || localTraining, source: 'remote' };
-  } catch (err) {
-    return { data: localTraining, source: 'fallback', fallbackReason: getErrMessage(err) };
+  const remotePayload = {
+    date: dateStr,
+    type: payload.type.trim(),
+    topic: payload.topic.trim(),
+    lecturer: payload.lecturer.trim(),
+    assistant: payload.assistant?.trim() || '',
+    attendees: payload.attendees?.trim() || '待统计',
+  };
+
+  const res = await remoteJsonRequest<TrainingRecord>(SYNERGY_API_ENDPOINTS.trainings, {
+    method: 'POST',
+    body: JSON.stringify(remotePayload),
+  });
+  if (!res.data || !res.data.id) {
+    throw new RemoteApiError('提交成功但未返回培训记录');
   }
+  return { data: normalizeTraining(res.data), source: 'remote', ok: true };
 }
 
 export const listInfoArticles = listArticles;

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGroup, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -9,6 +9,7 @@ import {
   FileEdit,
   FileText,
   GitMerge,
+  Lock,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -22,6 +23,8 @@ import { VendorLogo } from '@/components/common/VendorLogo';
 import { RingGauge } from '@/components/ui/DataVizKit';
 import {
   AvatarChip,
+  DataTableCard,
+  EmptyState,
   FilterPillGroup,
   FilterToolbar,
   MetricBand,
@@ -35,6 +38,7 @@ import { RENEWAL_CHECK_LABELS } from '@/mock/hubSeedData';
 import {
   buildRenewalBoardSnapshot,
   confirmRenewalWinApi,
+  createEmptyRenewalBoardData,
   listRenewalBoard,
   scanExpiringRenewals,
   updateRenewalPoolOrStage,
@@ -92,6 +96,7 @@ const RENEW_STAGE_PRESETS = [
 
 export const RenewProjectBoardPage: React.FC = () => {
   const {
+    user,
     getVisibleHubRows,
     visibleAssets,
     toggleRenewalCheck,
@@ -102,8 +107,8 @@ export const RenewProjectBoardPage: React.FC = () => {
     pushToast,
   } = useOAStore();
 
-  const renewRows = getVisibleHubRows('renewProject');
-  const salesContracts = getVisibleHubRows('salesContracts');
+  const renewRows = useMemo(() => getVisibleHubRows('renewProject'), [getVisibleHubRows]);
+  const salesContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
 
   const [expiryFilter, setExpiryFilter] = useState<RenewalExpiryFilter>('全部');
   const [brandFilter, setBrandFilter] = useState<string>('全部');
@@ -116,8 +121,11 @@ export const RenewProjectBoardPage: React.FC = () => {
   const [scanning, setScanning] = useState(false);
   const [confirmingWin, setConfirmingWin] = useState(false);
   const [remoteBoard, setRemoteBoard] = useState<RenewalBoardData | null>(null);
+  const [forbiddenReason, setForbiddenReason] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [cachedActiveItem, setCachedActiveItem] = useState<RenewalItemView | null>(null);
+
+  const emptyBoard = useMemo(() => createEmptyRenewalBoardData(), []);
 
   const localBoard = useMemo(
     () =>
@@ -136,33 +144,50 @@ export const RenewProjectBoardPage: React.FC = () => {
     [expiryFilter, brandFilter, keyword, renewRows, visibleAssets, salesContracts]
   );
 
-  // remote 模式下同步服务端续费三栏快照，异常时无感回退本地计算结果
+  const fallbackCtxRef = useRef({
+    renewRows,
+    assets: visibleAssets,
+    salesContracts,
+  });
+  fallbackCtxRef.current = {
+    renewRows,
+    assets: visibleAssets,
+    salesContracts,
+  };
+
+  // remote 模式下同步服务端续费三栏快照；遇 403 权限受限时严禁降级展示本地静态他人 Mock 续费单
   useEffect(() => {
     if (API_MODE !== 'remote') {
       setRemoteBoard(null);
+      setForbiddenReason(null);
       return;
     }
     const controller = new AbortController();
     listRenewalBoard(
       { expiryFilter, brand: brandFilter, keyword },
-      { renewRows, assets: visibleAssets, salesContracts },
+      fallbackCtxRef.current,
       controller.signal
     )
       .then((res) => {
         if (controller.signal.aborted) return;
         if (res.source === 'remote') {
+          setForbiddenReason(null);
           setRemoteBoard(res.data);
+        } else if (res.source === 'forbidden' || res.forbidden) {
+          setForbiddenReason(res.fallbackReason || '请联系管理员开通续费管理查看权限');
+          setRemoteBoard(createEmptyRenewalBoardData());
         } else {
-          setRemoteBoard(null);
+          setForbiddenReason(null);
+          setRemoteBoard(createEmptyRenewalBoardData());
         }
       })
       .catch(() => {
-        // 取消或异常时保持本地数据
+        // 取消请求时静默忽略
       });
     return () => controller.abort();
-  }, [expiryFilter, brandFilter, keyword, refreshNonce, renewRows, visibleAssets, salesContracts]);
+  }, [expiryFilter, brandFilter, keyword, refreshNonce, user?.id]);
 
-  const board = remoteBoard ?? localBoard;
+  const board = API_MODE === 'remote' ? (remoteBoard ?? emptyBoard) : localBoard;
   const amountMasked = Boolean(board.metrics.amountMasked);
 
   // 清除筛选后不可见的勾选项
@@ -176,7 +201,9 @@ export const RenewProjectBoardPage: React.FC = () => {
 
   const boardItemMap = useMemo(() => {
     const map = new Map<string, RenewalItemView>();
-    localBoard.items.forEach((item) => map.set(item.id, item));
+    if (API_MODE !== 'remote') {
+      localBoard.items.forEach((item) => map.set(item.id, item));
+    }
     board.items.forEach((item) => map.set(item.id, item));
     return map;
   }, [board.items, localBoard.items]);
@@ -509,39 +536,74 @@ export const RenewProjectBoardPage: React.FC = () => {
       <MetricBand cols={4}>
         <MetricTile
           label="在途续费总额"
-          value={amountMasked ? '—' : `¥${(board.metrics.totalAmount / 10000).toFixed(1)}`}
-          unit={amountMasked ? `权限脱敏 · ${board.metrics.totalCount} 单` : `万 · ${board.metrics.totalCount} 单`}
+          value={
+            forbiddenReason || amountMasked
+              ? '—'
+              : `¥${(board.metrics.totalAmount / 10000).toFixed(1)}`
+          }
+          unit={
+            forbiddenReason
+              ? '权限受限'
+              : amountMasked
+              ? `权限脱敏 · ${board.metrics.totalCount} 单`
+              : `万 · ${board.metrics.totalCount} 单`
+          }
           icon={<Wallet className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
         />
         <MetricTile
           label="临期与已过保预警"
-          value={board.metrics.urgentCount}
-          unit={`项（过保 ${board.metrics.expiredCount} · 30天内 ${board.metrics.within30Count}）`}
+          value={forbiddenReason ? '—' : board.metrics.urgentCount}
+          unit={
+            forbiddenReason
+              ? '权限受限'
+              : `项（过保 ${board.metrics.expiredCount} · 30天内 ${board.metrics.within30Count}）`
+          }
           icon={<CalendarClock className="h-3.5 w-3.5" />}
-          tone={board.metrics.expiredCount > 0 ? 'rose' : board.metrics.urgentCount > 0 ? 'amber' : 'emerald'}
-          onClick={() =>
-            setExpiryFilter((cur) =>
-              cur === '已过保' ? '30天内' : cur === '30天内' ? '全部' : '已过保'
-            )
+          tone={
+            forbiddenReason
+              ? 'slate'
+              : board.metrics.expiredCount > 0
+              ? 'rose'
+              : board.metrics.urgentCount > 0
+              ? 'amber'
+              : 'emerald'
+          }
+          onClick={
+            forbiddenReason
+              ? undefined
+              : () =>
+                  setExpiryFilter((cur) =>
+                    cur === '已过保' ? '30天内' : cur === '30天内' ? '全部' : '已过保'
+                  )
           }
         />
         <MetricTile
           label="续费金额留存率"
-          value={amountMasked ? '—' : `${board.metrics.retainRatePct}%`}
-          unit={amountMasked ? '权限脱敏' : `去年 ¥${(board.metrics.lastYearAmount / 10000).toFixed(1)}万`}
+          value={forbiddenReason || amountMasked ? '—' : `${board.metrics.retainRatePct}%`}
+          unit={
+            forbiddenReason
+              ? '权限受限'
+              : amountMasked
+              ? '权限脱敏'
+              : `去年 ¥${(board.metrics.lastYearAmount / 10000).toFixed(1)}万`
+          }
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="emerald"
-          progress={amountMasked ? undefined : Math.min(100, board.metrics.retainRatePct)}
+          progress={
+            forbiddenReason || amountMasked
+              ? undefined
+              : Math.min(100, board.metrics.retainRatePct)
+          }
         />
         <MetricTile
           label="续签核验齐备"
-          value={`${board.metrics.verifiedCount}/${board.metrics.totalCount}`}
-          unit={`已转合同 ${board.metrics.wonCount} 单`}
+          value={forbiddenReason ? '—' : `${board.metrics.verifiedCount}/${board.metrics.totalCount}`}
+          unit={forbiddenReason ? '权限受限' : `已转合同 ${board.metrics.wonCount} 单`}
           icon={<ShieldCheck className="h-3.5 w-3.5" />}
-          tone={verifiedPct >= 80 ? 'emerald' : 'amber'}
-          progress={verifiedPct}
+          tone={forbiddenReason ? 'slate' : verifiedPct >= 80 ? 'emerald' : 'amber'}
+          progress={forbiddenReason ? undefined : verifiedPct}
         />
       </MetricBand>
 
@@ -611,9 +673,9 @@ export const RenewProjectBoardPage: React.FC = () => {
           </button>
           <button
             type="button"
-            disabled={scanning}
+            disabled={scanning || Boolean(forbiddenReason)}
             onClick={handleScanExpiring}
-            className="oa-btn-ghost h-8 text-xs"
+            className="oa-btn-ghost h-8 text-xs disabled:cursor-not-allowed disabled:opacity-45"
           >
             <RefreshCw className={`h-3.5 w-3.5 text-[#0F8A5F] ${scanning ? 'animate-spin' : ''}`} />
             <span>扫描90天到期</span>
@@ -637,8 +699,17 @@ export const RenewProjectBoardPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
-      {/* 必签 / 可控 / 参与 三栏同屏水平弹簧手风琴工作台 */}
-      <LayoutGroup id="renew-pool-accordion">
+      {/* 必签 / 可控 / 参与 三栏同屏水平弹簧手风琴工作台（权限受限时展示清晰空态，绝不泄露他人数据） */}
+      {forbiddenReason ? (
+        <DataTableCard>
+          <EmptyState
+            icon={<Lock className="h-5 w-5 text-slate-400" />}
+            title="暂无续费看板访问权限"
+            description={forbiddenReason}
+          />
+        </DataTableCard>
+      ) : (
+        <LayoutGroup id="renew-pool-accordion">
         <div className="flex flex-col gap-3.5 px-4 pb-6 pt-3.5 lg:px-6 xl:flex-row xl:items-stretch">
           {RENEW_COLUMNS.map((col) => {
             const poolGroup = board.pools[col.key];
@@ -936,7 +1007,8 @@ export const RenewProjectBoardPage: React.FC = () => {
             );
           })}
         </div>
-      </LayoutGroup>
+        </LayoutGroup>
+      )}
 
       {/* 续费详情、设备 SN 与原合同追溯抽屉 */}
       <Drawer

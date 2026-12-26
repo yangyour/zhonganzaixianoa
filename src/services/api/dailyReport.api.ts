@@ -1,8 +1,12 @@
-import { API_MODE, request } from '@/services/http';
+import { API_MODE } from '@/services/http';
 import { INITIAL_DAILY_REPORTS, type DailyReportRow } from '@/mock/businessData';
 import { MODULE_SCHEMAS } from '@/mock/schemas';
 import { getNowMinuteStr, getTodayStr } from '@/utils/date';
-import type { ApiCallResult } from '@/services/api/synergy.api';
+import {
+  RemoteApiError,
+  remoteJsonRequest,
+  type ApiCallResult,
+} from '@/services/api/synergy.api';
 
 export interface MonthlyMatrixSummary {
   totalCount: number;
@@ -69,10 +73,12 @@ export interface WorkPlanRecord {
   id: string;
   docNo: string;
   title: string;
+  content?: string;
   owner: string;
   dept: string;
   progress: number;
   status: '已完成' | '跟进中';
+  date?: string;
   createdAt: string;
   targetMonth?: string;
 }
@@ -86,9 +92,11 @@ export interface ListWorkPlansParams {
 
 export interface CreateWorkPlanInput {
   title: string;
+  content?: string;
   owner: string;
   dept: string;
   progress?: number;
+  date?: string;
   targetMonth?: string;
 }
 
@@ -113,11 +121,41 @@ function buildQueryString(params: Record<string, string | undefined>): string {
 }
 
 function getErrMessage(err: unknown): string {
-  return err instanceof Error ? err.message : '远程接口暂不可用，已切换本地数据';
+  return err instanceof Error ? err.message : '远程接口请求失败';
+}
+
+function getErrStatus(err: unknown): number | undefined {
+  return err instanceof RemoteApiError ? err.status : undefined;
 }
 
 function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
+}
+
+function normalizeWorkPlan(raw: unknown): WorkPlanRecord {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const id = String(r.id ?? '');
+  const progressRaw = Number(r.progress ?? 0);
+  const progress = Number.isFinite(progressRaw)
+    ? Math.min(100, Math.max(0, Math.round(progressRaw)))
+    : 0;
+  const dateStr = String(r.date ?? '').slice(0, 10);
+  const createdAtStr = String(r.createdAt ?? '').slice(0, 10) || dateStr || getTodayStr();
+  const status: '已完成' | '跟进中' =
+    r.status === '已完成' || progress >= 100 ? '已完成' : '跟进中';
+  return {
+    id,
+    docNo: String(r.docNo ?? id),
+    title: String(r.title ?? ''),
+    content: typeof r.content === 'string' ? r.content : undefined,
+    owner: String(r.owner ?? ''),
+    dept: String(r.dept ?? ''),
+    progress,
+    status,
+    date: dateStr || createdAtStr,
+    createdAt: createdAtStr,
+    targetMonth: String(r.targetMonth ?? '').trim() || (dateStr || createdAtStr).slice(0, 7),
+  };
 }
 
 function summarizeReports(reports: DailyReportRow[]): MonthlyMatrixSummary {
@@ -165,16 +203,16 @@ export async function getMonthlyMatrix(
   const localPayload = buildLocalMatrix(month, dept, owner, fallbackReports);
 
   if (API_MODE !== 'remote') {
-    return { data: localPayload, source: 'mock' };
+    return { data: localPayload, source: 'mock', ok: true };
   }
 
   try {
     const qs = buildQueryString({ month, dept, owner });
-    const res = await request<Partial<MonthlyMatrixPayload>>(
+    const res = await remoteJsonRequest<Partial<MonthlyMatrixPayload>>(
       `${DAILY_REPORT_API_ENDPOINTS.matrix}${qs}`,
       { method: 'GET', signal }
     );
-    const remoteReports = Array.isArray(res.data?.reports) ? res.data.reports : localPayload.reports;
+    const remoteReports = Array.isArray(res.data?.reports) ? res.data.reports : [];
     return {
       data: {
         month: res.data?.month || month,
@@ -185,10 +223,19 @@ export async function getMonthlyMatrix(
         groups: Array.isArray(res.data?.groups) ? res.data.groups : undefined,
       },
       source: 'remote',
+      ok: true,
     };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: localPayload, source: 'fallback', fallbackReason: getErrMessage(err) };
+    const message = getErrMessage(err);
+    return {
+      data: localPayload,
+      source: 'fallback',
+      ok: false,
+      error: message,
+      status: getErrStatus(err),
+      fallbackReason: message,
+    };
   }
 }
 
@@ -217,18 +264,25 @@ export async function createDailyReport(
   };
 
   if (API_MODE !== 'remote') {
-    return { data: localRow, source: 'mock' };
+    return { data: localRow, source: 'mock', ok: true };
   }
 
-  try {
-    const res = await request<DailyReportRow>(DAILY_REPORT_API_ENDPOINTS.reports, {
-      method: 'POST',
-      body: JSON.stringify(localRow),
-    });
-    return { data: res.data || localRow, source: 'remote' };
-  } catch (err) {
-    return { data: localRow, source: 'fallback', fallbackReason: getErrMessage(err) };
+  const res = await remoteJsonRequest<DailyReportRow>(DAILY_REPORT_API_ENDPOINTS.reports, {
+    method: 'POST',
+    body: JSON.stringify({
+      date: payload.date,
+      workType: payload.workType,
+      workMode: payload.workMode,
+      customerShort: payload.customerShort.trim() || '内部事项',
+      plan: payload.plan.trim(),
+      result: payload.result.trim(),
+      status: payload.status,
+    }),
+  });
+  if (!res.data || !res.data.id) {
+    throw new RemoteApiError('日报提交成功但未返回记录编号');
   }
+  return { data: res.data, source: 'remote', ok: true };
 }
 
 /**
@@ -248,17 +302,28 @@ export async function reviewDailyReport(
   };
 
   if (API_MODE !== 'remote') {
-    return { data: localResult, source: 'mock' };
+    return { data: localResult, source: 'mock', ok: true };
   }
 
   try {
-    const res = await request<ReviewDailyReportResult>(DAILY_REPORT_API_ENDPOINTS.review(id), {
-      method: 'POST',
-      body: JSON.stringify({ comment: finalComment }),
-    });
-    return { data: res.data || localResult, source: 'remote' };
+    const res = await remoteJsonRequest<ReviewDailyReportResult>(
+      DAILY_REPORT_API_ENDPOINTS.review(encodeURIComponent(id)),
+      {
+        method: 'POST',
+        body: JSON.stringify({ comment: finalComment }),
+      }
+    );
+    return { data: res.data || localResult, source: 'remote', ok: true };
   } catch (err) {
-    return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
+    const message = getErrMessage(err);
+    return {
+      data: localResult,
+      source: 'fallback',
+      ok: false,
+      error: message,
+      status: getErrStatus(err),
+      fallbackReason: message,
+    };
   }
 }
 
@@ -276,17 +341,25 @@ export async function markReadReceipt(
   };
 
   if (API_MODE !== 'remote') {
-    return { data: localResult, source: 'mock' };
+    return { data: localResult, source: 'mock', ok: true };
   }
 
   try {
-    const res = await request<DailyReportReadReceiptResult>(
-      DAILY_REPORT_API_ENDPOINTS.readReceipt(id),
+    const res = await remoteJsonRequest<DailyReportReadReceiptResult>(
+      DAILY_REPORT_API_ENDPOINTS.readReceipt(encodeURIComponent(id)),
       { method: 'POST' }
     );
-    return { data: res.data || localResult, source: 'remote' };
+    return { data: res.data || localResult, source: 'remote', ok: true };
   } catch (err) {
-    return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
+    const message = getErrMessage(err);
+    return {
+      data: localResult,
+      source: 'fallback',
+      ok: false,
+      error: message,
+      status: getErrStatus(err),
+      fallbackReason: message,
+    };
   }
 }
 
@@ -300,19 +373,27 @@ export async function toggleReportStatus(
 ): Promise<ApiCallResult<{ id: string; status: DailyReportRow['status'] }>> {
   const localResult = { id, status };
   if (API_MODE !== 'remote') {
-    return { data: localResult, source: 'mock' };
+    return { data: localResult, source: 'mock', ok: true };
   }
   try {
-    const res = await request<{ id: string; status: DailyReportRow['status'] }>(
-      DAILY_REPORT_API_ENDPOINTS.status(id),
+    const res = await remoteJsonRequest<{ id: string; status: DailyReportRow['status'] }>(
+      DAILY_REPORT_API_ENDPOINTS.status(encodeURIComponent(id)),
       {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       }
     );
-    return { data: res.data || localResult, source: 'remote' };
+    return { data: res.data || localResult, source: 'remote', ok: true };
   } catch (err) {
-    return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
+    const message = getErrMessage(err);
+    return {
+      data: localResult,
+      source: 'fallback',
+      ok: false,
+      error: message,
+      status: getErrStatus(err),
+      fallbackReason: message,
+    };
   }
 }
 
@@ -356,25 +437,21 @@ export async function listWorkPlans(
     });
 
   if (API_MODE !== 'remote') {
-    return { data: filterLocal(base), source: 'mock' };
+    return { data: filterLocal(base), source: 'mock', ok: true };
   }
 
-  try {
-    const qs = buildQueryString({
-      month: params.month,
-      dept: params.dept,
-      owner: params.owner,
-      status: params.status,
-    });
-    const res = await request<WorkPlanRecord[]>(`${DAILY_REPORT_API_ENDPOINTS.workPlans}${qs}`, {
-      method: 'GET',
-      signal,
-    });
-    return { data: Array.isArray(res.data) ? res.data : filterLocal(base), source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: filterLocal(base), source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const qs = buildQueryString({
+    month: params.month,
+    dept: params.dept,
+    owner: params.owner,
+    status: params.status,
+  });
+  const res = await remoteJsonRequest<WorkPlanRecord[] | null>(
+    `${DAILY_REPORT_API_ENDPOINTS.workPlans}${qs}`,
+    { method: 'GET', signal }
+  );
+  const list = Array.isArray(res.data) ? res.data.map(normalizeWorkPlan) : [];
+  return { data: list, source: 'remote', ok: true };
 }
 
 /**
@@ -385,33 +462,51 @@ export async function createWorkPlan(
   payload: CreateWorkPlanInput
 ): Promise<ApiCallResult<WorkPlanRecord>> {
   const today = getTodayStr();
-  const month = payload.targetMonth || today.slice(0, 7);
-  const progress = Math.min(100, Math.max(0, Number(payload.progress ?? 0)));
+  const dateStr = (payload.date || '').slice(0, 10);
+  const month = payload.targetMonth || (dateStr || today).slice(0, 7);
+  const progressRaw = Number(payload.progress ?? 0);
+  const progress = Number.isFinite(progressRaw)
+    ? Math.min(100, Math.max(0, Math.round(progressRaw)))
+    : 0;
   const localPlan: WorkPlanRecord = {
     id: `wp-${Date.now()}`,
     docNo: `JH-${month.replace('-', '')}-${String(Math.floor(Math.random() * 89 + 10))}`,
     title: payload.title.trim(),
+    content: payload.content?.trim(),
     owner: payload.owner,
     dept: payload.dept,
     progress,
     status: progress >= 100 ? '已完成' : '跟进中',
-    createdAt: today,
+    date: dateStr || today,
+    createdAt: dateStr || today,
     targetMonth: month,
   };
 
   if (API_MODE !== 'remote') {
-    return { data: localPlan, source: 'mock' };
+    return { data: localPlan, source: 'mock', ok: true };
   }
 
-  try {
-    const res = await request<WorkPlanRecord>(DAILY_REPORT_API_ENDPOINTS.workPlans, {
-      method: 'POST',
-      body: JSON.stringify(localPlan),
-    });
-    return { data: res.data || localPlan, source: 'remote' };
-  } catch (err) {
-    return { data: localPlan, source: 'fallback', fallbackReason: getErrMessage(err) };
+  const remotePayload: Record<string, unknown> = {
+    title: payload.title.trim(),
+    content: payload.content?.trim() || '',
+    owner: payload.owner,
+    dept: payload.dept,
+    progress,
+  };
+  if (payload.targetMonth) {
+    remotePayload.targetMonth = payload.targetMonth;
+  } else {
+    remotePayload.date = dateStr || today;
   }
+
+  const res = await remoteJsonRequest<WorkPlanRecord>(DAILY_REPORT_API_ENDPOINTS.workPlans, {
+    method: 'POST',
+    body: JSON.stringify(remotePayload),
+  });
+  if (!res.data || !res.data.id) {
+    throw new RemoteApiError('保存成功但未返回工作计划编号');
+  }
+  return { data: normalizeWorkPlan(res.data), source: 'remote', ok: true };
 }
 
 export const markReviewRead = markReadReceipt;

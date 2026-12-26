@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Input, Select } from 'antd';
 import {
   AlertTriangle,
@@ -18,8 +18,10 @@ import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { AvatarChip } from '@/components/ui/StripeKit';
 import { useOAStore } from '@/store/OAStoreContext';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
+import { isRemoteApiMode } from '@/services/api/auth.api';
 import {
   customerApi,
+  directoryItemToCustomerRecord,
   findCustomerCollision,
   isValidCreditCode,
   maskCreditCode,
@@ -33,6 +35,7 @@ import type { CustomerClaimRequest, CustomerRecord } from '@/types/oa';
 interface CustomerFormDrawerProps {
   open: boolean;
   onClose: () => void;
+  existingCustomers?: CustomerRecord[];
   onRequestTransfer?: (existingCustomer: CustomerRecord) => void;
   onCreated?: (customer: CustomerRecord) => void;
 }
@@ -69,6 +72,7 @@ const CLAIM_REASON_OPTIONS: CustomerClaimRequest['reasonType'][] = [
 export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   open,
   onClose,
+  existingCustomers,
   onRequestTransfer,
   onCreated,
 }) => {
@@ -155,10 +159,34 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     return map;
   }, []);
 
+  const [remoteDirectoryCustomers, setRemoteDirectoryCustomers] = useState<CustomerRecord[] | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (!open || !isRemoteApiMode() || existingCustomers) return;
+    const controller = new AbortController();
+    void customerApi
+      .searchCustomerDirectory(
+        { currentUserName: meName },
+        { fallbackCustomers: customers, signal: controller.signal }
+      )
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (res.source === 'remote') {
+          setRemoteDirectoryCustomers(res.data.items.map(directoryItemToCustomerRecord));
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [open, existingCustomers, meName]);
+
+  const collisionPool = existingCustomers ?? remoteDirectoryCustomers ?? customers;
+
   // 实时企业全称 & 统一社会信用代码防撞单检测
   const collision = useMemo(
-    () => findCustomerCollision({ name, creditCode }, customers),
-    [name, creditCode, customers]
+    () => findCustomerCollision({ name, creditCode }, collisionPool),
+    [name, creditCode, collisionPool]
   );
 
   const collisionOwnerEmp = collision ? empMap.get(collision.customer.salesOwner) : undefined;
@@ -233,7 +261,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     setQixinLoading(true);
     try {
       const res = await customerApi.queryQixinBusinessInfo(query, {
-        existingCustomers: customers,
+        existingCustomers: collisionPool,
       });
       const info = res.data;
       setQixinMeta(info);
@@ -248,7 +276,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
 
       const hit = findCustomerCollision(
         { name: info.name, creditCode: info.creditCode },
-        customers
+        collisionPool
       );
       if (hit) {
         pushToast(`客户库已存在「${hit.customer.name}」，可发起归属划转`, 'warning');
@@ -266,15 +294,35 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
       pushToast('请填写客户关系或跟进计划', 'warning');
       return;
     }
+    const approverName =
+      collisionOwnerEmp?.manager && collisionOwnerEmp.manager !== '-'
+        ? collisionOwnerEmp.manager
+        : '陈志远';
     setClaimSubmitting(true);
     try {
-      await customerApi.submitClaimOrTransferRequest({
+      const res = await customerApi.submitClaimOrTransferRequest({
         customerId: collision.customer.id,
         customerName: collision.customer.name,
         currentOwner: collision.customer.salesOwner,
+        applicant: meName,
+        applicantDept: user?.department,
+        approver: approverName,
         reasonType: inlineClaimReason,
         relationDesc: inlineClaimDesc.trim(),
       });
+      if (isRemoteApiMode()) {
+        if (res.source !== 'remote') {
+          pushToast(res.fallbackReason || '提交归属划转申请失败', 'warning');
+          return;
+        }
+        pushToast(
+          `已提交「${collision.customer.shortName || collision.customer.name}」归属划转申请`,
+          'success'
+        );
+        resetForm();
+        onClose();
+        return;
+      }
       requestCustomerClaim({
         customerId: collision.customer.id,
         reasonType: inlineClaimReason,

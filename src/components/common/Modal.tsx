@@ -6,15 +6,6 @@ import { registerOverlay } from '@/utils/overlayStack';
 
 export type ModalTone = 'brand' | 'emerald' | 'amber' | 'rose' | 'cyan' | 'indigo';
 
-const MODAL_ACCENT_BAR: Record<ModalTone, string> = {
-  brand: 'bg-[#2356D8]',
-  emerald: 'bg-[#0F8A5F]',
-  amber: 'bg-[#D97706]',
-  rose: 'bg-[#DC2626]',
-  cyan: 'bg-[#0E7490]',
-  indigo: 'bg-[#4338CA]',
-};
-
 const MODAL_ICON_CHIP: Record<ModalTone, string> = {
   brand: 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/80',
   emerald: 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80',
@@ -85,16 +76,12 @@ export const Modal: React.FC<ModalProps> = ({
             transition={{ type: 'spring', stiffness: 460, damping: 36 }}
             className={`relative z-10 flex max-h-[88vh] w-full flex-col overflow-hidden rounded-2xl border border-[#DCE3EE] bg-white shadow-[0_24px_64px_rgba(15,23,42,0.18)] ${maxWidthClass}`}
           >
-            {/* 精工语义顶栏（标题行左侧 3px 语义指示条 + 图标芯片，避免外圆角裁切） */}
+            {/* 简洁顶栏 */}
             <div className="relative flex shrink-0 items-center justify-between gap-3 border-b border-[#E2E8F0] bg-white px-6 py-4">
-              <div className="flex min-w-0 items-center gap-3">
-                <span
-                  aria-hidden="true"
-                  className={`h-5 w-[3px] shrink-0 rounded-full ${MODAL_ACCENT_BAR[tone]}`}
-                />
+              <div className="flex min-w-0 items-center gap-2.5">
                 {icon && (
                   <span
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${MODAL_ICON_CHIP[tone]}`}
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${MODAL_ICON_CHIP[tone]}`}
                   >
                     {icon}
                   </span>

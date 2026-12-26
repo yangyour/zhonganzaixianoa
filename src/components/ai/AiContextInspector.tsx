@@ -6,6 +6,7 @@ import {
   CalendarClock,
   Check,
   FileCheck2,
+  Loader2,
   Search,
   Settings2,
   ShieldAlert,
@@ -18,7 +19,7 @@ import { VendorLogo } from '@/components/common/VendorLogo';
 import type { AiAgentProfile } from '@/config/aiAgents';
 import { isRemoteApiMode } from '@/services/api/auth.api';
 import { filterMyPendingTodos } from '@/services/api/aiAssistant.api';
-import { listTasks } from '@/services/api/workflow.api';
+import { WORKFLOW_MUTATED_EVENT, listTasks } from '@/services/api/workflow.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { WorkflowTaskItem } from '@/types/oa';
 
@@ -59,6 +60,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
   const [tab, setTab] = useState<'overview' | 'knowledge'>('overview');
   const [kbQuery, setKbQuery] = useState('');
   const [remoteTodos, setRemoteTodos] = useState<WorkflowTaskItem[] | null>(null);
+  const [hrLaunching, setHrLaunching] = useState(false);
   const hrChecked = probationChecked;
   const toggleHrCheck = onToggleProbationCheck;
 
@@ -68,26 +70,34 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
       return;
     }
     let cancelled = false;
-    void listTasks('todo', { pageSize: 20 }, { currentUserName: user.name })
-      .then((res) => {
-        if (!cancelled) {
-          setRemoteTodos(Array.isArray(res.items) ? res.items : []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setRemoteTodos([]);
-        }
-      });
+    const loadRemoteTodos = () => {
+      void listTasks('todo', { pageSize: 20 }, { currentUserName: user.name })
+        .then((res) => {
+          if (!cancelled) {
+            setRemoteTodos(Array.isArray(res.items) ? res.items : []);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRemoteTodos([]);
+          }
+        });
+    };
+    loadRemoteTodos();
+    window.addEventListener(WORKFLOW_MUTATED_EVENT, loadRemoteTodos);
     return () => {
       cancelled = true;
+      window.removeEventListener(WORKFLOW_MUTATED_EVENT, loadRemoteTodos);
     };
   }, [user?.id, user?.username, user?.name]);
 
   // 严格按当前登录账号（id / username / name）过滤本人待办，绝不展示他人审批单
   const myTodos = useMemo(() => {
     const source = isRemoteApiMode() && remoteTodos !== null ? remoteTodos : tasks;
-    return filterMyPendingTodos(source, user);
+    return filterMyPendingTodos(source, user).map((t) => ({
+      ...t,
+      title: t.title.replace(/POC(?:\s+POC)+/gi, 'POC'),
+    }));
   }, [remoteTodos, tasks, user]);
 
   const targetMetrics = useMemo(() => {
@@ -250,10 +260,20 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => launchHrConversionWorkflow()}
-                      className="oa-btn-brand mt-3 h-8 w-full justify-center text-[11.5px]"
+                      disabled={hrLaunching}
+                      onClick={async () => {
+                        if (hrLaunching) return;
+                        setHrLaunching(true);
+                        try {
+                          await launchHrConversionWorkflow();
+                        } finally {
+                          setHrLaunching(false);
+                        }
+                      }}
+                      className="oa-btn-brand mt-3 h-8 w-full justify-center text-[11.5px] disabled:opacity-60"
                     >
-                      发起试用期转正申请
+                      {hrLaunching && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {hrLaunching ? '提交中...' : '发起试用期转正申请'}
                     </button>
                   </div>
 

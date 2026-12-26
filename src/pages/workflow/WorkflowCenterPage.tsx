@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { DatePicker, Select } from 'antd';
@@ -26,6 +26,7 @@ import {
   WORKFLOW_MUTATED_EVENT,
   detectDelegationCycle,
   generateIdempotencyKey,
+  notifyWorkflowMutated,
   resolveCanonicalUserId,
   sanitizeOfficialTemplates,
   workflowApi,
@@ -145,6 +146,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   } | null>(null);
   const [remoteDelegations, setRemoteDelegations] = useState<WorkflowDelegation[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const skipNextMutatedRef = useRef(false);
 
   // 批量处理与防连点状态
   const [batchBusy, setBatchBusy] = useState<'approve' | 'transfer' | 'read' | null>(null);
@@ -218,10 +220,21 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     [mode, delegations, tasks, currentUserName, pushToast]
   );
 
+  const emitWorkflowMutated = useCallback((skipSelfRefresh: boolean) => {
+    if (skipSelfRefresh) {
+      skipNextMutatedRef.current = true;
+    }
+    notifyWorkflowMutated();
+  }, []);
+
   useEffect(() => {
     if (API_MODE !== 'remote') return;
     void syncRemoteView(true);
     const onMutated = () => {
+      if (skipNextMutatedRef.current) {
+        skipNextMutatedRef.current = false;
+        return;
+      }
       void syncRemoteView(true);
     };
     window.addEventListener(WORKFLOW_MUTATED_EVENT, onMutated);
@@ -527,9 +540,11 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
       });
       if (API_MODE === 'remote') {
         await syncRemoteView(true);
+        emitWorkflowMutated(true);
         pushToast(`已批量同意 ${selectedIds.length} 条待办`, 'success');
       } else {
         batchApproveTasks(selectedIds, '同意');
+        emitWorkflowMutated(false);
       }
       setSelectedIds([]);
       setBatchTransferOpen(false);
@@ -553,9 +568,11 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
       });
       if (API_MODE === 'remote') {
         await syncRemoteView(true);
+        emitWorkflowMutated(true);
         pushToast(`已批量转办 ${selectedIds.length} 条待办给 ${batchTransferTo}`, 'success');
       } else {
         batchApproveTasks(selectedIds, '转办', batchTransferTo);
+        emitWorkflowMutated(false);
       }
       setSelectedIds([]);
       setBatchTransferOpen(false);
@@ -573,9 +590,11 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
       await workflowApi.batchMarkRead(ids, generateIdempotencyKey('batch-read'));
       if (API_MODE === 'remote') {
         await syncRemoteView(true);
+        emitWorkflowMutated(true);
         pushToast(`已将 ${ids.length} 条待阅标记为已阅`, 'success');
       } else {
         markUnreadAsRead(ids);
+        emitWorkflowMutated(false);
       }
       setSelectedIds([]);
     } catch (err) {
@@ -615,9 +634,11 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
       });
       if (API_MODE === 'remote') {
         await syncRemoteView(true);
+        emitWorkflowMutated(true);
         pushToast('已撤回流程', 'warning');
       } else {
         withdrawTask(taskId);
+        emitWorkflowMutated(false);
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '撤回失败', 'error');
@@ -1298,7 +1319,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                       <td className={`max-w-[340px] ${showSelectionCol ? 'px-3' : 'pl-5 pr-3'} ${cellPy}`}>
                         <div className="flex items-center gap-1.5">
                           <span className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                            {task.title}
+                            {task.title.replace(/POC(?:\s+POC)+/gi, 'POC')}
                           </span>
                           {mode === 'todo' && task.source === '系统转办' && (
                             <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">

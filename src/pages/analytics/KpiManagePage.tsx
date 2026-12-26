@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -47,9 +47,12 @@ import {
   listKpiEvaluations,
   listKpiMetrics,
   listKpiTemplates,
+  listRemoteKpiEvaluationsRaw,
   normalizeWeightsTo100,
   readKpiCalibrationAudits,
+  resolveKpiBackendUserId,
   resolveKpiMetricDefinition,
+  resolveKpiPeriodRange,
   saveKpiTemplate as saveKpiTemplateApi,
   validateKpiTemplateWeights,
   type KpiCalibrationAuditLog,
@@ -57,6 +60,7 @@ import {
   type KpiEvidenceContext,
   type KpiEvidenceRecord,
 } from '@/services/api/analyticsKpi.api';
+import { listOrgUsers, type OrgUserItem } from '@/services/api/org.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
 import type { KpiTemplateConfig, KpiTemplateItem } from '@/types/oa';
@@ -65,14 +69,29 @@ interface KpiManagePageProps {
   defaultTab?: 'library' | 'builder' | 'execute';
 }
 
-const EVAL_EMPLOYEES = [
-  { name: '陈志远', role: '销售总监 / 销售一部' },
-  { name: '王海洋', role: '大客户销售 / 销售一部' },
-  { name: '方明', role: '大客户销售 / 销售一部' },
-  { name: '李嘉豪', role: '售前架构师 / 技术售前部' },
+interface EvalEmployeeOption {
+  id?: string;
+  name: string;
+  role: string;
+}
+
+const EVAL_EMPLOYEES: EvalEmployeeOption[] = [
+  { id: 'user:chenzy', name: '陈志远', role: '销售总监 / 销售一部' },
+  { id: 'user:wanghy', name: '王海洋', role: '大客户销售 / 销售一部' },
+  { id: 'user:fangm', name: '方明', role: '大客户销售 / 销售一部' },
+  { id: 'user:lijh', name: '李嘉豪', role: '售前架构师 / 技术售前部' },
   { name: '赵建国', role: '交付经理 / 工程交付部' },
   { name: '何志伟', role: '售后与 MSP 工程师 / 技服部' },
-  { name: '吴思琪', role: '客户经营主管 / 经营部' },
+  { id: 'user:wusq', name: '吴思琪', role: '客户经营主管 / 经营部' },
+];
+
+const CORE_USER_PRIORITY = [
+  'user:chenzy',
+  'user:wanghy',
+  'user:fangm',
+  'user:lijh',
+  'user:wusq',
+  'user:sunxm',
 ];
 
 export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'execute' }) => {
@@ -98,6 +117,10 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
 
   const [remoteMetrics, setRemoteMetrics] = useState<KpiMetricDefinition[] | null>(null);
   const [remoteTemplates, setRemoteTemplates] = useState<KpiTemplateConfig[] | null>(null);
+  const [persistedTplIds, setPersistedTplIds] = useState<Set<string>>(() => new Set());
+  const [remoteOrgUsers, setRemoteOrgUsers] = useState<OrgUserItem[] | null>(null);
+  const [evalRefreshNonce, setEvalRefreshNonce] = useState(0);
+  const [dispatching, setDispatching] = useState(false);
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
@@ -105,15 +128,34 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     Promise.all([
       listKpiMetrics({}, customKpiMetrics, ac.signal),
       listKpiTemplates(kpiTemplates, ac.signal),
+      user?.isAdmin
+        ? listOrgUsers({ status: 'active', pageSize: 200 }).catch(() => null)
+        : Promise.resolve(null),
     ])
-      .then(([mRes, tRes]) => {
+      .then(([mRes, tRes, uRes]) => {
+        if (ac.signal.aborted) return;
         if (mRes.source === 'remote') setRemoteMetrics(mRes.data);
-        if (tRes.source === 'remote') setRemoteTemplates(tRes.data);
+        if (tRes.source === 'remote') {
+          setRemoteTemplates(tRes.data);
+          setPersistedTplIds(new Set(tRes.persistedIds ?? []));
+          if (tRes.data.length > 0) {
+            setEvalTemplateId((cur) => (tRes.data.some((t) => t.id === cur) ? cur : tRes.data[0].id));
+            setEditingTplId((cur) => {
+              if (tRes.data.some((t) => t.id === cur)) return cur;
+              const first = tRes.data[0];
+              setTplDraft({ ...first, items: first.items.map((it) => ({ ...it })) });
+              return first.id;
+            });
+          }
+        }
+        if (uRes && Array.isArray(uRes.items)) {
+          setRemoteOrgUsers(uRes.items.filter((u) => u.status === 'active' && Boolean(u.id)));
+        }
       })
       .catch(() => {});
     return () => ac.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [user?.id, user?.isAdmin]);
 
   const allMetricLibrary = useMemo(
     () => remoteMetrics ?? [...KPI_METRIC_LIBRARY, ...customKpiMetrics],
@@ -125,16 +167,49 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     [remoteTemplates, kpiTemplates]
   );
 
-  const visibleEvalEmployees = useMemo(() => {
-    const allowed = EVAL_EMPLOYEES.filter((e) => canViewRecord({ owner: e.name, dept: e.role }));
+  const visibleEvalEmployees = useMemo<EvalEmployeeOption[]>(() => {
+    if (API_MODE === 'remote' && remoteOrgUsers && remoteOrgUsers.length > 0) {
+      const mapped = remoteOrgUsers
+        .filter((u) => u.status === 'active' && Boolean(u.id))
+        .filter((u) => canViewRecord({ owner: u.name, dept: u.deptName || u.title }))
+        .sort((a, b) => {
+          const ia = CORE_USER_PRIORITY.indexOf(a.id);
+          const ib = CORE_USER_PRIORITY.indexOf(b.id);
+          if (ia !== -1 || ib !== -1) {
+            return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+          }
+          return a.name.localeCompare(b.name, 'zh-CN');
+        });
+      const subordinates = mapped.filter(
+        (u) =>
+          u.id !== user?.id &&
+          u.id !== 'user:admin' &&
+          u.id !== 'user:xiangwangjun' &&
+          u.username !== 'admin' &&
+          u.username !== 'xiangwangjun'
+      );
+      const chosen = subordinates.length > 0 ? subordinates : mapped;
+      if (chosen.length > 0) {
+        return chosen.map((u) => ({
+          id: u.id,
+          name: u.name,
+          role: `${u.title || u.primaryRole || '业务职员'} / ${u.deptName || '业务部'}`,
+        }));
+      }
+    }
+
+    const baseCandidates =
+      API_MODE === 'remote' ? EVAL_EMPLOYEES.filter((e) => Boolean(e.id)) : EVAL_EMPLOYEES;
+    const allowed = baseCandidates.filter((e) => canViewRecord({ owner: e.name, dept: e.role }));
     if (allowed.length > 0) return allowed;
     return [
       {
+        id: user?.id || resolveKpiBackendUserId(user?.name || '王海洋'),
         name: user?.name || '王海洋',
         role: `${user?.role || '销售'} / ${user?.department || '销售部'}`,
       },
     ];
-  }, [canViewRecord, user?.department, user?.name, user?.role]);
+  }, [canViewRecord, remoteOrgUsers, user?.department, user?.id, user?.name, user?.role]);
 
   const [activeTab, setActiveTab] = useState<'library' | 'builder' | 'execute'>(defaultTab);
   const [libraryCat, setLibraryCat] = useState<string>('全部');
@@ -196,20 +271,30 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   const [savingCalib, setSavingCalib] = useState(false);
   const [auditLogs, setAuditLogs] = useState<KpiCalibrationAuditLog[]>(() => readKpiCalibrationAudits());
 
-  const effectiveSelectedEmp = visibleEvalEmployees.some((e) => e.name === selectedEmp)
-    ? selectedEmp
-    : visibleEvalEmployees[0].name;
+  const effectiveSelectedEmpObj = useMemo(
+    () =>
+      visibleEvalEmployees.find((e) => e.name === selectedEmp) || visibleEvalEmployees[0],
+    [visibleEvalEmployees, selectedEmp]
+  );
+  const effectiveSelectedEmp = effectiveSelectedEmpObj.name;
+  const effectiveSelectedEmpId =
+    effectiveSelectedEmpObj.id || resolveKpiBackendUserId(effectiveSelectedEmp);
 
   const activeEvalTemplate = useMemo(
     () => effectiveTemplates.find((t) => t.id === evalTemplateId) || effectiveTemplates[0] || null,
     [effectiveTemplates, evalTemplateId]
   );
 
-  const salesContracts = getVisibleHubRows('salesContracts');
-  const priceApprovals = getVisibleHubRows('priceApproval');
-  const deliveries = getVisibleHubRows('projectDelivery');
-  const serviceTickets = getVisibleHubRows('serviceManage');
-  const renewals = getVisibleHubRows('renewProject');
+  const activeEvalPeriod = useMemo(
+    () => resolveKpiPeriodRange(activeEvalTemplate?.cycle),
+    [activeEvalTemplate?.cycle]
+  );
+
+  const salesContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
+  const priceApprovals = useMemo(() => getVisibleHubRows('priceApproval'), [getVisibleHubRows]);
+  const deliveries = useMemo(() => getVisibleHubRows('projectDelivery'), [getVisibleHubRows]);
+  const serviceTickets = useMemo(() => getVisibleHubRows('serviceManage'), [getVisibleHubRows]);
+  const renewals = useMemo(() => getVisibleHubRows('renewProject'), [getVisibleHubRows]);
   const trainings = genericData.lx_business_cultivate || [];
 
   const evidenceCtx: KpiEvidenceContext = useMemo(
@@ -259,34 +344,71 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       .filter((x): x is KpiEvalMetricRow => Boolean(x));
   }, [activeEvalTemplate, allMetricLibrary, effectiveSelectedEmp, evidenceCtx]);
 
+  const evalFetchCtxRef = useRef({
+    template: activeEvalTemplate,
+    allMetrics: allMetricLibrary,
+    dispatches: kpiDispatches,
+    evidenceCtx,
+  });
+  evalFetchCtxRef.current = {
+    template: activeEvalTemplate,
+    allMetrics: allMetricLibrary,
+    dispatches: kpiDispatches,
+    evidenceCtx,
+  };
+
   useEffect(() => {
     if (API_MODE !== 'remote' || !activeEvalTemplate) {
       setRemoteEvalRows(null);
       return;
     }
     const ac = new AbortController();
+    const snap = evalFetchCtxRef.current;
     listKpiEvaluations(
       {
+        userId: effectiveSelectedEmpId,
         empName: effectiveSelectedEmp,
-        template: activeEvalTemplate,
-        period: '2026 Q4',
-        allMetrics: allMetricLibrary,
-        dispatches: kpiDispatches,
+        template: snap.template,
+        period: activeEvalPeriod.periodLabel,
+        allMetrics: snap.allMetrics,
+        dispatches: snap.dispatches,
       },
-      evidenceCtx,
+      snap.evidenceCtx,
       ac.signal
     )
       .then((res) => {
+        if (ac.signal.aborted) return;
         if (res.source === 'remote') {
           setRemoteEvalRows(res.data.rows);
           if (res.data.calibrationLogs.length > 0) {
-            setAuditLogs(res.data.calibrationLogs);
+            setAuditLogs((prev) => {
+              const next = [...prev];
+              res.data.calibrationLogs.forEach((log) => {
+                const exists = next.some(
+                  (item) =>
+                    item.evaluationId === log.evaluationId &&
+                    item.calibratedScore === log.calibratedScore &&
+                    item.note === log.note
+                );
+                if (!exists) next.unshift(log);
+              });
+              return next;
+            });
           }
         }
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [activeEvalTemplate, allMetricLibrary, effectiveSelectedEmp, evidenceCtx, kpiDispatches]);
+  }, [
+    effectiveSelectedEmp,
+    effectiveSelectedEmpId,
+    activeEvalTemplate?.id,
+    activeEvalTemplate?.cycle,
+    activeEvalTemplate?.updatedAt,
+    activeEvalPeriod.periodLabel,
+    evalRefreshNonce,
+    user?.id,
+  ]);
 
   const evalRows = remoteEvalRows ?? localEvalRows;
 
@@ -372,6 +494,24 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     [tplDraft.items]
   );
 
+  const refreshRemoteTemplates = async (preferredId?: string) => {
+    if (API_MODE !== 'remote') return null;
+    const fresh = await listKpiTemplates(kpiTemplates);
+    if (fresh.source === 'remote') {
+      setRemoteTemplates(fresh.data);
+      setPersistedTplIds(new Set(fresh.persistedIds ?? []));
+      if (preferredId) {
+        const matched = fresh.data.find((t) => t.id === preferredId);
+        if (matched) {
+          setEditingTplId(matched.id);
+          setTplDraft({ ...matched, items: matched.items.map((it) => ({ ...it })) });
+        }
+      }
+      return fresh.data;
+    }
+    return null;
+  };
+
   const handleSaveBuilder = async () => {
     if (!weightValidation.ok) {
       pushToast(weightValidation.message || '模板指标权重之和必须严格等于 100%', 'error');
@@ -380,7 +520,17 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     setSavingTpl(true);
     try {
       const res = await saveKpiTemplateApi(tplDraft);
+      if (API_MODE === 'remote' && res.source !== 'remote') {
+        pushToast(res.fallbackReason || '模板保存失败，请检查指标配置后重试', 'error');
+        return;
+      }
       saveKpiTemplate(res.data);
+      setEditingTplId(res.data.id);
+      setTplDraft({ ...res.data, items: res.data.items.map((it) => ({ ...it })) });
+      if (API_MODE === 'remote') {
+        setPersistedTplIds((prev) => new Set([...prev, res.data.id]));
+        await refreshRemoteTemplates(res.data.id);
+      }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '模板保存失败', 'error');
     } finally {
@@ -389,19 +539,133 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   };
 
   const handleBatchDispatch = async () => {
+    if (dispatching) return;
     if (!weightValidation.ok) {
       pushToast('请先将模板权重调整至 100% 再派发', 'warning');
       return;
     }
-    const empNames = visibleEvalEmployees.map((e) => e.name);
-    await dispatchKpiTemplate({
-      templateId: tplDraft.id,
-      templateName: tplDraft.name,
-      cycle: tplDraft.cycle,
-      empNames,
-      period: '2026 Q4',
-    });
-    dispatchKpiEvaluations(tplDraft.id, empNames, '2026 Q4');
+    setDispatching(true);
+    try {
+      const periodRange = resolveKpiPeriodRange(tplDraft.cycle);
+
+      if (API_MODE !== 'remote') {
+        const empNames = visibleEvalEmployees.map((e) => e.name);
+        await dispatchKpiTemplate({
+          templateId: tplDraft.id,
+          templateName: tplDraft.name,
+          cycle: tplDraft.cycle,
+          empNames,
+          period: periodRange.periodLabel,
+          periodStart: periodRange.periodStart,
+          periodEnd: periodRange.periodEnd,
+        });
+        dispatchKpiEvaluations(tplDraft.id, empNames, periodRange.periodLabel);
+        return;
+      }
+
+      // 1. 确保当前模板已在后端落库（兼容新建/预置未落库模板与售前指标码映射）
+      let targetTemplateId = tplDraft.id;
+      if (!persistedTplIds.has(targetTemplateId)) {
+        const savedRes = await saveKpiTemplateApi(tplDraft);
+        if (savedRes.source !== 'remote') {
+          pushToast(savedRes.fallbackReason || '模板保存失败，无法执行批量派发', 'error');
+          return;
+        }
+        targetTemplateId = savedRes.data.id;
+        saveKpiTemplate(savedRes.data);
+        setPersistedTplIds((prev) => new Set([...prev, targetTemplateId]));
+        await refreshRemoteTemplates(targetTemplateId);
+      }
+
+      // 2. 基于真实在职员工列表解析真实 user:* ID
+      let candidates = visibleEvalEmployees;
+      if (user?.isAdmin && remoteOrgUsers === null) {
+        const uRes = await listOrgUsers({ status: 'active', pageSize: 200 }).catch(() => null);
+        if (uRes && Array.isArray(uRes.items) && uRes.items.length > 0) {
+          const active = uRes.items.filter((u) => u.status === 'active' && Boolean(u.id));
+          setRemoteOrgUsers(active);
+          const subs = active.filter(
+            (u) =>
+              u.id !== user.id &&
+              u.id !== 'user:admin' &&
+              u.id !== 'user:xiangwangjun' &&
+              u.username !== 'admin' &&
+              u.username !== 'xiangwangjun'
+          );
+          const list = subs.length > 0 ? subs : active;
+          candidates = list.map((u) => ({
+            id: u.id,
+            name: u.name,
+            role: `${u.title || u.primaryRole || '业务职员'} / ${u.deptName || '业务部'}`,
+          }));
+        }
+      }
+
+      const resolvedTargets = candidates
+        .map((e) => ({
+          id: e.id || resolveKpiBackendUserId(e.name) || '',
+          name: e.name,
+        }))
+        .filter((e) => Boolean(e.id));
+
+      const dedupById = Array.from(new Map(resolvedTargets.map((t) => [t.id, t])).values());
+      if (dedupById.length === 0) {
+        pushToast('未匹配到可派发的在职员工账号', 'warning');
+        return;
+      }
+
+      // 3. 过滤同周期已派发人员，避免重复派发触发唯一键冲突
+      const existingRows = await listRemoteKpiEvaluationsRaw({
+        templateId: targetTemplateId,
+        periodStart: periodRange.periodStart,
+        periodEnd: periodRange.periodEnd,
+      });
+      const existingUserSet = new Set(existingRows.map((r) => r.userId));
+      const pendingTargets = dedupById.filter((t) => !existingUserSet.has(t.id));
+
+      if (pendingTargets.length === 0) {
+        pushToast(
+          `${periodRange.periodLabel} 周期已向全部 ${dedupById.length} 人派发《${tplDraft.name}》`,
+          'info'
+        );
+        setEvalTemplateId(targetTemplateId);
+        setEvalRefreshNonce((n) => n + 1);
+        return;
+      }
+
+      const pendingIds = pendingTargets.map((t) => t.id);
+      const pendingNames = pendingTargets.map((t) => t.name);
+      const dispatchRes = await dispatchKpiTemplate({
+        templateId: targetTemplateId,
+        templateName: tplDraft.name,
+        cycle: tplDraft.cycle,
+        empNames: pendingNames,
+        userIds: pendingIds,
+        period: periodRange.periodLabel,
+        periodStart: periodRange.periodStart,
+        periodEnd: periodRange.periodEnd,
+      });
+
+      if (dispatchRes.source !== 'remote') {
+        pushToast(dispatchRes.fallbackReason || '批量派发失败，请稍后重试', 'error');
+        return;
+      }
+
+      if (kpiTemplates.some((t) => t.id === targetTemplateId)) {
+        dispatchKpiEvaluations(targetTemplateId, pendingNames, periodRange.periodLabel);
+      } else {
+        pushToast(
+          `已向 ${pendingNames.join('、')} 批量派发《${tplDraft.name}》（${periodRange.periodLabel}）`,
+          'success'
+        );
+      }
+      setEvalTemplateId(targetTemplateId);
+      setEvalRefreshNonce((n) => n + 1);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '批量派发失败', 'error');
+    } finally {
+      setDispatching(false);
+    }
   };
 
   const openEvidenceDrawer = async (row: KpiEvalMetricRow) => {
@@ -424,7 +688,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             evaluationId: row.evaluationId,
             empName: effectiveSelectedEmp,
             metric: row.def,
-            period: '2026 Q4',
+            period: activeEvalPeriod.periodLabel,
           },
           evidenceCtx
         );
@@ -469,26 +733,102 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     setCalibError('');
     setSavingCalib(true);
     try {
-      const evalId = currentEmpDispatch?.id || `eval-${activeEvalTemplate.id}-${effectiveSelectedEmp}`;
+      let resolvedEvalId =
+        (drillMetric?.evaluationId && drillMetric.evaluationId !== 'live'
+          ? drillMetric.evaluationId
+          : undefined) ||
+        remoteEvalRows?.find((r) => r.evaluationId && r.evaluationId !== 'live')?.evaluationId;
+
+      if (API_MODE === 'remote') {
+        if (user?.id && effectiveSelectedEmpId && effectiveSelectedEmpId === user.id) {
+          setCalibError('主管不可校准本人绩效，请切换其他被考核员工');
+          return;
+        }
+
+        if (!resolvedEvalId) {
+          // 优先向后端查询该员工已派发的考核记录真实 ID
+          const existing = await listRemoteKpiEvaluationsRaw({
+            userId: effectiveSelectedEmpId,
+            empName: effectiveSelectedEmpId ? undefined : effectiveSelectedEmp,
+            templateId: activeEvalTemplate.id,
+          });
+          resolvedEvalId = existing[0]?.id;
+        }
+
+        if (!resolvedEvalId && effectiveSelectedEmpId) {
+          // 若尚未派发，先自动落库模板并为该员工派发考核单以获取真实后端 UUID
+          let targetTplId = activeEvalTemplate.id;
+          if (!persistedTplIds.has(targetTplId)) {
+            const savedTpl = await saveKpiTemplateApi(activeEvalTemplate);
+            if (savedTpl.source !== 'remote') {
+              setCalibError(savedTpl.fallbackReason || '考核模板尚未保存，请先保存并派发考核');
+              return;
+            }
+            targetTplId = savedTpl.data.id;
+            saveKpiTemplate(savedTpl.data);
+            setPersistedTplIds((prev) => new Set([...prev, targetTplId]));
+            await refreshRemoteTemplates(targetTplId);
+          }
+
+          const periodRange = resolveKpiPeriodRange(activeEvalTemplate.cycle);
+          const dispatchRes = await dispatchKpiTemplate({
+            templateId: targetTplId,
+            templateName: activeEvalTemplate.name,
+            cycle: activeEvalTemplate.cycle,
+            empNames: [effectiveSelectedEmp],
+            userIds: [effectiveSelectedEmpId],
+            period: periodRange.periodLabel,
+            periodStart: periodRange.periodStart,
+            periodEnd: periodRange.periodEnd,
+          });
+          if (dispatchRes.source === 'remote') {
+            resolvedEvalId = dispatchRes.data.evaluations[0]?.id;
+          }
+        }
+
+        if (!resolvedEvalId) {
+          setCalibError('未找到该员工的考核单记录，请先在模板配置中批量派发');
+          return;
+        }
+      } else {
+        resolvedEvalId =
+          currentEmpDispatch?.id || `eval-${activeEvalTemplate.id}-${effectiveSelectedEmp}`;
+      }
+
       const res = await calibrateKpiScore({
-        evaluationId: evalId,
+        evaluationId: resolvedEvalId,
         empName: effectiveSelectedEmp,
         templateId: activeEvalTemplate.id,
         templateName: activeEvalTemplate.name,
-        period: '2026 Q4',
+        period: activeEvalPeriod.periodLabel,
         autoScore,
         calibratedScore: scoreVal,
         note: noteText,
         calibratorName: user?.name || '主管',
       });
 
+      if (API_MODE === 'remote' && res.source !== 'remote') {
+        setCalibError(res.fallbackReason || '校准提交失败，请稍后重试');
+        return;
+      }
+
       setAuditLogs((prev) => [res.data, ...prev]);
 
       if (currentEmpDispatch) {
         calibrateKpiEvaluation(currentEmpDispatch.id, scoreVal, noteText);
       } else {
-        dispatchKpiEvaluations(activeEvalTemplate.id, [effectiveSelectedEmp], '2026 Q4');
+        if (API_MODE !== 'remote') {
+          dispatchKpiEvaluations(
+            activeEvalTemplate.id,
+            [effectiveSelectedEmp],
+            activeEvalPeriod.periodLabel
+          );
+        }
         pushToast(`已保存 ${effectiveSelectedEmp} 主管校准终评 ${scoreVal.toFixed(1)} 分`, 'success');
+      }
+
+      if (API_MODE === 'remote') {
+        setEvalRefreshNonce((n) => n + 1);
       }
 
       setCalibScoreDraft('');
@@ -514,7 +854,17 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         defaultTarget: newMetricTarget,
         desc: newMetricDesc,
       });
+      if (API_MODE === 'remote' && res.source !== 'remote') {
+        pushToast(res.fallbackReason || '新增指标失败', 'error');
+        return;
+      }
       addCustomKpiMetric(res.data);
+      if (API_MODE === 'remote') {
+        const fresh = await listKpiMetrics({}, [res.data, ...customKpiMetrics]);
+        if (fresh.source === 'remote') {
+          setRemoteMetrics(fresh.data);
+        }
+      }
       setNewMetricName('');
       setNewMetricDesc('');
       setAddMetricOpen(false);
@@ -691,7 +1041,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 ))}
               </select>
               <select
-                value={evalTemplateId}
+                value={activeEvalTemplate?.id || evalTemplateId}
                 onChange={(e) => setEvalTemplateId(e.target.value)}
                 className="oa-input h-8 min-w-[260px] w-auto max-w-[340px] py-1 text-xs"
               >
@@ -717,7 +1067,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                 onClick={() => {
                   const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_kpi') || WORKFLOW_TEMPLATES[0];
                   openStartWorkflow(tpl, {
-                    title: `${effectiveSelectedEmp} 2026 Q4 绩效考核确认单（${finalScore.toFixed(1)}分）`,
+                    title: `${effectiveSelectedEmp} ${activeEvalPeriod.periodLabel} 绩效考核确认单（${finalScore.toFixed(1)}分）`,
                     remark: `模板：${activeEvalTemplate?.name} · 原始 ${autoScore.toFixed(1)} 分 / 终评 ${finalScore.toFixed(1)} 分`,
                   });
                 }}
@@ -758,11 +1108,11 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               </button>
               <button
                 type="button"
-                disabled={!weightValidation.ok}
+                disabled={!weightValidation.ok || dispatching}
                 onClick={handleBatchDispatch}
                 className="oa-btn-ghost h-8 shrink-0 text-xs disabled:cursor-not-allowed disabled:opacity-45"
               >
-                批量派发 ({visibleEvalEmployees.length}人)
+                {dispatching ? '派发中...' : `批量派发 (${visibleEvalEmployees.length}人)`}
               </button>
               <button
                 type="button"
@@ -878,7 +1228,11 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                       {row.item.weight}%
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-slate-600">
-                      <span className="text-slate-400">{row.item.baseline}</span> /{' '}
+                      <span className="text-slate-400">
+                        {row.item.baseline}
+                        {row.def.unit === '%' ? '%' : ''}
+                      </span>{' '}
+                      /{' '}
                       <strong className="text-slate-900">
                         {row.item.target}
                         {row.def.unit}
@@ -1270,7 +1624,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums text-slate-500">
                     <span>建议权重 {m.defaultWeight}%</span>
                     <span>
-                      基线 {m.defaultBaseline} / 目标 {m.defaultTarget}
+                      基线 {m.defaultBaseline}
+                      {m.unit === '%' ? '%' : ''} / 目标 {m.defaultTarget}
                       {m.unit}
                     </span>
                   </div>

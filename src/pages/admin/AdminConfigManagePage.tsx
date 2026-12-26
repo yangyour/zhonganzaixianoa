@@ -85,7 +85,7 @@ function tryFormatJson(raw: string): { valid: boolean; pretty: string } {
 }
 
 export const AdminConfigManagePage: React.FC = () => {
-  const { pushToast } = useOAStore();
+  const { pushToast, setWatermarkEnabled } = useOAStore();
 
   const [configs, setConfigs] = useState<SysConfigItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -108,12 +108,16 @@ export const AdminConfigManagePage: React.FC = () => {
     try {
       const items = await listAdminConfigs();
       setConfigs(items);
+      const watermarkConfig = items.find((item) => item.configKey === 'security.watermark.enabled');
+      if (watermarkConfig) {
+        setWatermarkEnabled(watermarkConfig.configValue.trim().toLowerCase() === 'true');
+      }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '加载参数配置失败', 'error');
     } finally {
       setLoading(false);
     }
-  }, [pushToast]);
+  }, [pushToast, setWatermarkEnabled]);
 
   useEffect(() => {
     void loadConfigs();
@@ -181,6 +185,7 @@ export const AdminConfigManagePage: React.FC = () => {
   );
 
   const handleChangeValueType = (nextType: SysConfigValueType) => {
+    if (editingConfig?.isBuiltin) return;
     setFormValueType(nextType);
     if (nextType === 'boolean' && formValue !== 'true' && formValue !== 'false') {
       setFormValue('true');
@@ -251,7 +256,10 @@ export const AdminConfigManagePage: React.FC = () => {
         pushToast(`已保存参数「${payload.configName}」`, 'success');
       } else {
         await createAdminConfig(payload);
-        pushToast(`已新增参数「${payload.configName}」`, 'success');
+        pushToast(`已创建参数「${payload.configName}」`, 'success');
+      }
+      if (payload.configKey === 'security.watermark.enabled') {
+        setWatermarkEnabled(payload.configValue.trim().toLowerCase() === 'true');
       }
       setDrawerOpen(false);
       await loadConfigs();
@@ -273,7 +281,7 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '参数名称',
         dataIndex: 'configName',
         key: 'configName',
-        width: 184,
+        width: 156,
         sorter: (a, b) => a.configName.localeCompare(b.configName, 'zh-CN'),
         render: (val: string, record) => (
           <div className="flex items-center gap-1.5">
@@ -292,15 +300,17 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '参数键名',
         dataIndex: 'configKey',
         key: 'configKey',
-        width: 196,
+        width: 256,
         sorter: (a, b) => a.configKey.localeCompare(b.configKey),
         render: (val: string) => (
           <Tooltip title={val}>
-            <CodeChip
-              value={val}
-              className="max-w-[180px] [&>span]:truncate"
-              onCopied={(v) => pushToast(`已复制键名 ${v}`, 'info')}
-            />
+            <span className="inline-flex max-w-full align-middle" title={val}>
+              <CodeChip
+                value={val}
+                className="max-w-full [&>span]:min-w-0 [&>span]:truncate [&>svg]:shrink-0"
+                onCopied={(v) => pushToast(`已复制键名 ${v}`, 'info')}
+              />
+            </span>
           </Tooltip>
         ),
       },
@@ -308,7 +318,7 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '分组',
         dataIndex: 'configGroup',
         key: 'configGroup',
-        width: 104,
+        width: 92,
         sorter: (a, b) => a.configGroup.localeCompare(b.configGroup, 'zh-CN'),
         render: (val: string) => (
           <span
@@ -325,7 +335,7 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '当前值',
         dataIndex: 'configValue',
         key: 'configValue',
-        width: 158,
+        width: 136,
         render: (val: string, record) => {
           if (record.valueType === 'boolean') {
             const isTrue = val.toLowerCase() === 'true';
@@ -360,9 +370,9 @@ export const AdminConfigManagePage: React.FC = () => {
                   </pre>
                 }
               >
-                <span className="inline-flex max-w-[144px] items-center gap-1 rounded bg-indigo-50/70 px-2 py-0.5 font-mono text-[11px] text-[#3730A3] ring-1 ring-inset ring-indigo-200/70">
+                <span className="inline-flex max-w-full items-center gap-1 rounded bg-indigo-50/70 px-2 py-0.5 font-mono text-[11px] text-[#3730A3] ring-1 ring-inset ring-indigo-200/70">
                   <Braces className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{val}</span>
+                  <span className="min-w-0 truncate">{val}</span>
                 </span>
               </Tooltip>
             );
@@ -370,7 +380,7 @@ export const AdminConfigManagePage: React.FC = () => {
 
           return (
             <Tooltip title={val}>
-              <span className="inline-block max-w-[144px] truncate font-mono text-xs font-medium text-slate-800">
+              <span className="inline-block max-w-full truncate align-middle font-mono text-xs font-medium text-slate-800">
                 {val || '—'}
               </span>
             </Tooltip>
@@ -381,7 +391,7 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '类型',
         dataIndex: 'valueType',
         key: 'valueType',
-        width: 68,
+        width: 62,
         render: (val: SysConfigValueType) => {
           const meta = VALUE_TYPE_META[val] || VALUE_TYPE_META.string;
           return (
@@ -397,11 +407,11 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '更新时间',
         dataIndex: 'updatedAt',
         key: 'updatedAt',
-        width: 132,
+        width: 124,
         sorter: (a, b) => (a.updatedAt || '').localeCompare(b.updatedAt || ''),
         render: (val: string, record) => (
           <Tooltip title={record.updatedBy ? `修改人：${record.updatedBy}` : undefined}>
-            <span className="font-mono text-[11.5px] tabular-nums text-slate-400">
+            <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-slate-400">
               {formatConfigTime(val)}
             </span>
           </Tooltip>
@@ -424,7 +434,7 @@ export const AdminConfigManagePage: React.FC = () => {
       {
         title: '操作',
         key: 'actions',
-        width: 128,
+        width: 112,
         fixed: 'right',
         align: 'right',
         render: (_, record) => (
@@ -436,17 +446,14 @@ export const AdminConfigManagePage: React.FC = () => {
               编辑
             </ActionPill>
             {record.isBuiltin ? (
-              <Tooltip title="内置参数禁止删除">
-                <span className="inline-flex">
-                  <button
-                    type="button"
-                    disabled
-                    className="inline-flex cursor-not-allowed items-center whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-0.5 text-[11.5px] font-medium text-slate-400 ring-1 ring-inset ring-slate-200/90"
-                  >
-                    删除
-                  </button>
-                </span>
-              </Tooltip>
+              <ActionPill
+                variant="danger"
+                disabled
+                title="内置参数不可删除"
+                className="!px-2.5 !py-0.5 !text-[11.5px]"
+              >
+                删除
+              </ActionPill>
             ) : (
               <Popconfirm
                 title={`确认删除参数「${record.configName}」？`}
@@ -494,17 +501,16 @@ export const AdminConfigManagePage: React.FC = () => {
             widthClass="w-52"
           />
 
-          <Tooltip title="刷新">
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => void loadConfigs()}
-              className="oa-btn-ghost h-8 w-8 !p-0"
-              aria-label="刷新参数配置"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadConfigs()}
+            className="oa-btn-ghost h-8 px-2.5 text-xs"
+            title="刷新参数配置"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
+            <span>刷新</span>
+          </button>
 
           <button
             type="button"
@@ -512,7 +518,7 @@ export const AdminConfigManagePage: React.FC = () => {
             className="oa-btn-brand h-8 px-3.5 text-xs"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>新增参数</span>
+            <span>新建参数</span>
           </button>
         </div>
       </FilterToolbar>
@@ -569,7 +575,7 @@ export const AdminConfigManagePage: React.FC = () => {
       <Drawer
         open={drawerOpen}
         onClose={() => !saving && setDrawerOpen(false)}
-        title={editingConfig ? `编辑参数 · ${editingConfig.configName}` : '新增参数'}
+        title={editingConfig ? `编辑参数 · ${editingConfig.configName}` : '新建参数'}
         badge={
           editingConfig?.isBuiltin ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
@@ -583,9 +589,7 @@ export const AdminConfigManagePage: React.FC = () => {
         footer={
           <div className="flex w-full items-center justify-between gap-2">
             <span className="text-xs tabular-nums text-slate-400">
-              {editingConfig?.updatedAt
-                ? `最近更新 ${formatConfigTime(editingConfig.updatedAt)}`
-                : '保存后立即写入配置库'}
+              {editingConfig?.updatedAt ? `最近更新 ${formatConfigTime(editingConfig.updatedAt)}` : ''}
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -623,7 +627,7 @@ export const AdminConfigManagePage: React.FC = () => {
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <label className="font-medium text-slate-600">参数键名 (configKey) *</label>
+                  <label className="font-medium text-slate-600">参数键名 *</label>
                   {editingConfig?.isBuiltin && (
                     <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
                       <Lock className="h-3 w-3" />
@@ -671,18 +675,58 @@ export const AdminConfigManagePage: React.FC = () => {
           <DrawerSection title="参数值与说明" icon={<Braces className="h-3.5 w-3.5" />} tone="cyan">
             <div className="space-y-3.5">
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">值类型</label>
-                <SegmentedTabs
-                  layoutId="admin-config-value-type"
-                  value={formValueType}
-                  onChange={(v) => handleChangeValueType(v as SysConfigValueType)}
-                  options={[
-                    { value: 'string', label: '文本' },
-                    { value: 'number', label: '数值' },
-                    { value: 'boolean', label: '布尔' },
-                    { value: 'json', label: 'JSON' },
-                  ]}
-                />
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="font-medium text-slate-600">值类型</label>
+                  {editingConfig?.isBuiltin && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                      <Lock className="h-3 w-3" />
+                      内置参数不可变更类型
+                    </span>
+                  )}
+                </div>
+                {editingConfig?.isBuiltin ? (
+                  <div
+                    className="ax-segmented cursor-not-allowed select-none flex-wrap opacity-65"
+                    aria-disabled="true"
+                  >
+                    {(
+                      [
+                        { value: 'string', label: '文本' },
+                        { value: 'number', label: '数值' },
+                        { value: 'boolean', label: '布尔' },
+                        { value: 'json', label: 'JSON' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = formValueType === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          disabled
+                          className={`relative cursor-not-allowed whitespace-nowrap rounded-[7px] px-3 py-1 text-xs ${
+                            active
+                              ? 'bg-white font-semibold text-[#1D46B8] shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-inset ring-[#C7D8FE]'
+                              : 'font-medium text-slate-500'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <SegmentedTabs
+                    layoutId="admin-config-value-type"
+                    value={formValueType}
+                    onChange={(v) => handleChangeValueType(v as SysConfigValueType)}
+                    options={[
+                      { value: 'string', label: '文本' },
+                      { value: 'number', label: '数值' },
+                      { value: 'boolean', label: '布尔' },
+                      { value: 'json', label: 'JSON' },
+                    ]}
+                  />
+                )}
               </div>
 
               <div>

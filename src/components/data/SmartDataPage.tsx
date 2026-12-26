@@ -9,6 +9,7 @@ import {
   Edit3,
   FileText,
   Filter,
+  Loader2,
   MoreHorizontal,
   Plus,
   Printer,
@@ -51,6 +52,7 @@ import {
 } from '@/components/ui/TableKit';
 import { useOAStore } from '@/store/OAStoreContext';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { getTodayStr } from '@/utils/date';
 import { exportSafeCsv } from '@/utils/exportCsv';
 
 const CODE_COL_PATTERN = /^(code|docno|orderno|contractno|serialno|assetcode)$/i;
@@ -90,9 +92,13 @@ function loadTablePref(schema: ModuleSchema): { hiddenCols: Record<string, boole
 interface SmartDataPageProps<T extends { id: string } = GenericRow> {
   schema: ModuleSchema;
   rows: readonly T[];
-  onAdd?: (row: Record<string, unknown>) => void;
-  onUpdate?: (id: string, patch: Record<string, unknown>) => void;
-  onDelete?: (ids: string[]) => void;
+  loading?: boolean;
+  loadError?: string | null;
+  onRetry?: () => void | Promise<void>;
+  onAdd?: (row: Record<string, unknown>) => void | boolean | Promise<void | boolean>;
+  onUpdate?: (id: string, patch: Record<string, unknown>) => void | boolean | Promise<void | boolean>;
+  onDelete?: (ids: string[]) => void | boolean | Promise<void | boolean>;
+  readonlyEditKeys?: string[];
   customCreateAction?: () => void;
   extraToolbarActions?: React.ReactNode;
 }
@@ -103,9 +109,13 @@ interface SmartDataPageProps<T extends { id: string } = GenericRow> {
 export const SmartDataPage = <T extends { id: string } = GenericRow>({
   schema,
   rows: rawRows,
+  loading = false,
+  loadError = null,
+  onRetry,
   onAdd,
   onUpdate,
   onDelete,
+  readonlyEditKeys,
   customCreateAction,
   extraToolbarActions,
 }: SmartDataPageProps<T>) => {
@@ -130,12 +140,17 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
   const [detailRowId, setDetailRowId] = useState<string | null>(null);
   const [editingDetail, setEditingDetail] = useState(false);
   const [editDraft, setEditDraft] = useState<Record<string, string>>({});
+  const [editSubmitting, setEditSubmitting] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [createSubmitting, setCreateSubmitting] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
+  const [importSubmitting, setImportSubmitting] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+
+  const readonlyKeySet = useMemo(() => new Set(readonlyEditKeys || []), [readonlyEditKeys]);
 
   useEffect(() => {
     const pref = loadTablePref(schema);
@@ -148,6 +163,10 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     setPage(1);
     setDetailRowId(null);
     setEditingDetail(false);
+    setEditSubmitting(false);
+    setCreateOpen(false);
+    setFormValues({});
+    setCreateSubmitting(false);
     setKeyword(searchParams.get('q') || '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [schema.code]);
@@ -262,19 +281,52 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     pushToast(`已安全导出 ${source.length} 条记录`, 'success');
   };
 
-  const handleCreateSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (onAdd) {
-      const parsed: Record<string, unknown> = { ...formValues };
-      schema.formFields.forEach((f) => {
-        if (f.type === 'number' && parsed[f.key]) {
-          parsed[f.key] = Number(parsed[f.key]);
+  const openCreateDrawer = () => {
+    const defaults: Record<string, string> = {};
+    const today = getTodayStr();
+    schema.formFields.forEach((f) => {
+      if (f.type === 'date') {
+        defaults[f.key] = today;
+      }
+    });
+    setFormValues(defaults);
+    setCreateOpen(true);
+  };
+
+  const handleCreateSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!onAdd || createSubmitting) return;
+    for (const f of schema.formFields) {
+      if (f.required) {
+        const val = formValues[f.key];
+        if (val === undefined || val === null || String(val).trim() === '') {
+          pushToast(`请填写${f.label}`, 'warning');
+          return;
         }
-      });
-      onAdd(parsed);
+      }
     }
-    setFormValues({});
-    setCreateOpen(false);
+    const parsed: Record<string, unknown> = { ...formValues };
+    schema.formFields.forEach((f) => {
+      if (f.type === 'number') {
+        const raw = parsed[f.key];
+        if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+          parsed[f.key] = Number(raw);
+        } else {
+          delete parsed[f.key];
+        }
+      }
+    });
+    setCreateSubmitting(true);
+    try {
+      const result = await onAdd(parsed);
+      if (result === false) return;
+      setFormValues({});
+      setCreateOpen(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '保存失败，请稍后重试', 'error');
+    } finally {
+      setCreateSubmitting(false);
+    }
   };
 
   const startDetailEdit = (row: GenericRow) => {
@@ -286,24 +338,35 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     setEditingDetail(true);
   };
 
-  const saveDetailEdit = () => {
-    if (!detailRow || !onUpdate) return;
+  const saveDetailEdit = async () => {
+    if (!detailRow || !onUpdate || editSubmitting) return;
     const patch: Record<string, unknown> = {};
     schema.columns.forEach((col) => {
+      if (readonlyKeySet.has(col.key)) return;
       const val = editDraft[col.key];
       if (col.type === 'currency' || col.type === 'progress' || col.type === 'stars') {
-        patch[col.key] = Number(val) || 0;
+        const trimmed = String(val ?? '').trim();
+        patch[col.key] = trimmed === '' ? 0 : Number(trimmed);
       } else if (col.type === 'boolean') {
         patch[col.key] = val === 'true' || val === '是';
       } else {
         patch[col.key] = val;
       }
     });
-    onUpdate(detailRow.id, patch);
-    setEditingDetail(false);
+    setEditSubmitting(true);
+    try {
+      const result = await onUpdate(detailRow.id, patch);
+      if (result === false) return;
+      setEditingDetail(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '保存修改失败，请稍后重试', 'error');
+    } finally {
+      setEditSubmitting(false);
+    }
   };
 
-  const handleBatchImport = () => {
+  const handleBatchImport = async () => {
+    if (importSubmitting) return;
     const lines = importText
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -312,16 +375,44 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
       pushToast('请输入至少一行 CSV 数据', 'warning');
       return;
     }
-    lines.forEach((line) => {
-      const parts = line.split(/[,\t]/).map((s) => s.trim());
-      const obj: Record<string, unknown> = {};
-      schema.columns.slice(0, parts.length).forEach((col, i) => {
-        obj[col.key] = col.type === 'currency' || col.type === 'progress' ? Number(parts[i]) || 0 : parts[i];
-      });
-      onAdd(obj);
-    });
-    setImportText('');
-    setImportOpen(false);
+    setImportSubmitting(true);
+    let succeeded = 0;
+    const failedLines: string[] = [];
+    let firstErr = '';
+    try {
+      for (const line of lines) {
+        const parts = line.split(/[,\t]/).map((s) => s.trim());
+        const obj: Record<string, unknown> = {};
+        schema.columns.slice(0, parts.length).forEach((col, i) => {
+          obj[col.key] = col.type === 'currency' || col.type === 'progress' ? Number(parts[i]) || 0 : parts[i];
+        });
+        try {
+          const res = await onAdd(obj);
+          if (res === false) {
+            failedLines.push(line);
+          } else {
+            succeeded += 1;
+          }
+        } catch (err) {
+          failedLines.push(line);
+          if (!firstErr) {
+            firstErr = err instanceof Error ? err.message : '导入失败';
+          }
+        }
+      }
+      if (failedLines.length === 0) {
+        setImportText('');
+        setImportOpen(false);
+      } else {
+        setImportText(failedLines.join('\n'));
+        pushToast(
+          `成功导入 ${succeeded} 条，失败 ${failedLines.length} 条${firstErr ? `（${firstErr}）` : ''}`,
+          'error'
+        );
+      }
+    } finally {
+      setImportSubmitting(false);
+    }
   };
 
   const renderCell = (col: ModuleSchema['columns'][number], value: unknown) => {
@@ -580,7 +671,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
             {(customCreateAction || (onAdd && schema.formFields.length > 0)) && (
               <button
                 type="button"
-                onClick={() => (customCreateAction ? customCreateAction() : setCreateOpen(true))}
+                onClick={() => (customCreateAction ? customCreateAction() : openCreateDrawer())}
                 className="oa-btn-primary h-8 px-3.5 text-xs"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -760,7 +851,22 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
               </tr>
             </thead>
             <tbody>
-              {pagedRows.length === 0 ? (
+              {loading && rows.length === 0 ? (
+                <tr>
+                  <td colSpan={visibleCols.length + 3} className="py-12 text-center text-xs text-slate-400">
+                    <span className="inline-flex items-center gap-2">
+                      <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />
+                      正在加载台账数据...
+                    </span>
+                  </td>
+                </tr>
+              ) : loadError && rows.length === 0 ? (
+                <TableEmptyState
+                  colSpan={visibleCols.length + 3}
+                  title={`加载失败：${loadError}`}
+                  onReset={onRetry ? () => void onRetry() : undefined}
+                />
+              ) : pagedRows.length === 0 ? (
                 <TableEmptyState
                   colSpan={visibleCols.length + 3}
                   title="暂无符合条件的单据记录"
@@ -920,8 +1026,14 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
               <button
                 type="button"
                 onClick={() => {
-                  onDelete(selectedIds);
-                  setSelectedIds([]);
+                  void (async () => {
+                    try {
+                      const result = await onDelete(selectedIds);
+                      if (result !== false) setSelectedIds([]);
+                    } catch (err) {
+                      pushToast(err instanceof Error ? err.message : '删除失败，请稍后重试', 'error');
+                    }
+                  })();
                 }}
                 className="inline-flex items-center gap-1 font-medium text-rose-400 transition hover:text-rose-300"
               >
@@ -971,11 +1083,21 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         footer={
           editingDetail ? (
             <div className="ml-auto flex gap-2">
-              <button type="button" onClick={() => setEditingDetail(false)} className="oa-btn-ghost text-xs">
+              <button
+                type="button"
+                disabled={editSubmitting}
+                onClick={() => setEditingDetail(false)}
+                className="oa-btn-ghost text-xs disabled:opacity-50"
+              >
                 取消
               </button>
-              <button type="button" onClick={saveDetailEdit} className="oa-btn-brand text-xs">
-                保存修改
+              <button
+                type="button"
+                disabled={editSubmitting}
+                onClick={() => void saveDetailEdit()}
+                className="oa-btn-brand text-xs disabled:opacity-60"
+              >
+                {editSubmitting ? '保存中...' : '保存修改'}
               </button>
             </div>
           ) : null
@@ -987,7 +1109,7 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
               {schema.columns.map((col) => (
                 <div key={col.key} className="rounded-lg border border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 text-xs">
                   <div className="text-[11px] font-medium text-slate-400">{col.label}</div>
-                  {editingDetail ? (
+                  {editingDetail && !readonlyKeySet.has(col.key) ? (
                     <input
                       value={editDraft[col.key] ?? ''}
                       onChange={(e) => setEditDraft((prev) => ({ ...prev, [col.key]: e.target.value }))}
@@ -1008,24 +1130,35 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
       {/* 通用新建抽屉 */}
       <Drawer
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          if (!createSubmitting) setCreateOpen(false);
+        }}
         title={`新建 · ${schema.title}`}
-        subtitle="填写字段后提交将实时写入业务台账"
         tone="brand"
         widthClass="max-w-lg"
         footer={
           <div className="ml-auto flex gap-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="oa-btn-ghost text-xs">
+            <button
+              type="button"
+              disabled={createSubmitting}
+              onClick={() => setCreateOpen(false)}
+              className="oa-btn-ghost text-xs disabled:opacity-50"
+            >
               取消
             </button>
-            <button type="button" onClick={handleCreateSubmit} className="oa-btn-brand text-xs">
-              保存
+            <button
+              type="button"
+              disabled={createSubmitting}
+              onClick={() => void handleCreateSubmit()}
+              className="oa-btn-brand text-xs disabled:opacity-60"
+            >
+              {createSubmitting ? '保存中...' : '保存'}
             </button>
           </div>
         }
       >
         <DrawerSection title="表单字段录入" icon={<Plus className="h-3.5 w-3.5" />} tone="brand">
-          <form onSubmit={handleCreateSubmit} className="space-y-4">
+          <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4">
             {schema.formFields.map((field) => (
               <div key={field.key}>
                 <label className="mb-1.5 block text-xs font-medium text-slate-600">
@@ -1073,12 +1206,19 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
       {/* 批量导入弹窗 */}
       <Modal
         open={importOpen}
-        onClose={() => setImportOpen(false)}
+        onClose={() => {
+          if (!importSubmitting) setImportOpen(false);
+        }}
         title={`批量导入 · ${schema.title}`}
         subtitle={`每行一条记录，按顺序以逗号分隔：${schema.columns.slice(0, 4).map((c) => c.label).join(' / ')}`}
         footer={
-          <button type="button" onClick={handleBatchImport} className="oa-btn-brand text-xs">
-            导入
+          <button
+            type="button"
+            disabled={importSubmitting}
+            onClick={() => void handleBatchImport()}
+            className="oa-btn-brand text-xs disabled:opacity-60"
+          >
+            {importSubmitting ? '导入中...' : '导入'}
           </button>
         }
       >

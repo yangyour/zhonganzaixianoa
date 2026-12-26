@@ -798,7 +798,9 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         {
           type: 'value',
           name: '金额(万)',
+          min: 0,
           max: amtAxisMax,
+          splitNumber: 5,
           nameTextStyle: { fontSize: 10.5, color: '#94A3B8', padding: [0, 0, 6, 0] },
           axisLabel: { formatter: '{value}万', fontSize: 11, color: OA_CHART_COLORS.muted },
           splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
@@ -806,7 +808,9 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         {
           type: 'value',
           name: '笔数',
-          max: Math.max(4, Math.ceil(maxCnt * 1.6)),
+          min: 0,
+          max: Math.max(5, Math.ceil((maxCnt * 1.6) / 5) * 5),
+          splitNumber: 5,
           minInterval: 1,
           nameTextStyle: { fontSize: 10.5, color: '#94A3B8', padding: [0, 0, 6, 0] },
           axisLabel: { formatter: '{value}笔', fontSize: 11, color: OA_CHART_COLORS.muted },
@@ -818,7 +822,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           name: '涉及金额(万)',
           type: 'bar',
           barMaxWidth: 26,
-          barGap: '42%',
+          barGap: '46%',
           barCategoryGap: '30%',
           emphasis: {
             focus: 'series',
@@ -828,7 +832,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
           label: {
             show: true,
             position: 'top',
-            distance: 6,
+            distance: 8,
             formatter: '¥{c}万',
             fontSize: 10.5,
             fontWeight: 700,

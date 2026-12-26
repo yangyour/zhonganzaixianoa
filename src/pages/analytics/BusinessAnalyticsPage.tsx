@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { EChartsOption } from 'echarts';
 import {
@@ -491,6 +491,7 @@ const FinancialPivotGrid: React.FC<FinancialPivotGridProps> = ({
 
 export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mode }) => {
   const {
+    user,
     visibleSalesTargets,
     visibleCustomers,
     getVisibleHubRows,
@@ -532,7 +533,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     return () => ac.abort();
   }, [targetRatios]);
 
-  const visibleSalesContracts = getVisibleHubRows('salesContracts');
+  const visibleSalesContracts = useMemo(
+    () => getVisibleHubRows('salesContracts'),
+    [getVisibleHubRows]
+  );
 
   const localMatrix = useMemo(
     () =>
@@ -560,6 +564,21 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     ]
   );
 
+  const matrixCtxRef = useRef({
+    salesTargets: visibleSalesTargets,
+    salesContracts: visibleSalesContracts,
+    projects: visibleProjects,
+    customers: visibleCustomers,
+    quarterRatios: activeRatios,
+  });
+  matrixCtxRef.current = {
+    salesTargets: visibleSalesTargets,
+    salesContracts: visibleSalesContracts,
+    projects: visibleProjects,
+    customers: visibleCustomers,
+    quarterRatios: activeRatios,
+  };
+
   useEffect(() => {
     if (API_MODE !== 'remote') {
       setRemoteMatrix(null);
@@ -568,16 +587,11 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     const ac = new AbortController();
     getBusinessAnalyticsMatrix(
       { mode, year, quarter, contractType, brandFilter },
-      {
-        salesTargets: visibleSalesTargets,
-        salesContracts: visibleSalesContracts,
-        projects: visibleProjects,
-        customers: visibleCustomers,
-        quarterRatios: activeRatios,
-      },
+      matrixCtxRef.current,
       ac.signal
     )
       .then((res) => {
+        if (ac.signal.aborted) return;
         if (res.source === 'remote') setRemoteMatrix(res.data);
       })
       .catch(() => {});
@@ -588,11 +602,11 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     quarter,
     contractType,
     brandFilter,
-    visibleSalesTargets,
-    visibleSalesContracts,
-    visibleProjects,
-    visibleCustomers,
-    activeRatios,
+    activeRatios.q1,
+    activeRatios.q2,
+    activeRatios.q3,
+    activeRatios.q4,
+    user?.id,
   ]);
 
   const matrixData = remoteMatrix ?? localMatrix;
@@ -1069,19 +1083,19 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                   <table className="oa-table w-full min-w-[540px] text-xs">
                     <thead>
                       <tr>
-                        <th className="whitespace-nowrap pl-4 pr-2 py-2.5 text-center w-12">排名</th>
-                        <th className="whitespace-nowrap px-2.5 py-2.5">客户名称</th>
-                        <th className="whitespace-nowrap px-2.5 py-2.5">客户等级</th>
-                        <th className="whitespace-nowrap px-2.5 py-2.5">负责人</th>
-                        <th className="whitespace-nowrap px-2.5 py-2.5 text-right">年度目标</th>
-                        <th className="whitespace-nowrap px-2.5 py-2.5 text-right">本年产出</th>
-                        <th className="whitespace-nowrap pl-2.5 pr-4 py-2.5 text-right">占比</th>
+                        <th className="w-10 whitespace-nowrap pl-3 pr-1.5 py-2.5 text-center">排名</th>
+                        <th className="whitespace-nowrap px-2 py-2.5">客户名称</th>
+                        <th className="whitespace-nowrap px-2 py-2.5">客户等级</th>
+                        <th className="whitespace-nowrap px-2 py-2.5">负责人</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right">年度目标</th>
+                        <th className="whitespace-nowrap px-2 py-2.5 text-right">本年产出</th>
+                        <th className="whitespace-nowrap pl-2 pr-3.5 py-2.5 text-right">占比</th>
                       </tr>
                     </thead>
                     <tbody>
                       {top8Rows.map((item, idx) => (
                         <tr key={item.id} className="oa-row">
-                          <td className="whitespace-nowrap pl-4 pr-2 py-2.5 text-center font-mono text-[11px] font-bold tabular-nums">
+                          <td className="whitespace-nowrap pl-3 pr-1.5 py-2.5 text-center font-mono text-[11px] font-bold tabular-nums">
                             <span
                               className={
                                 idx === 0
@@ -1094,33 +1108,35 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                               {String(idx + 1).padStart(2, '0')}
                             </span>
                           </td>
-                          <td className="max-w-[200px] px-2.5 py-2.5">
+                          <td className="max-w-[168px] px-2 py-2.5">
                             <div
-                              className="truncate font-semibold text-slate-900"
+                              className="max-w-[152px] truncate font-semibold text-slate-900"
                               title={item.fullName}
                             >
                               {item.displayName}
                             </div>
-                            <div className="text-[10.5px] text-slate-400">{item.industry}</div>
+                            <div className="max-w-[152px] truncate text-[10.5px] text-slate-400">
+                              {item.industry}
+                            </div>
                           </td>
-                          <td className="whitespace-nowrap px-2.5 py-2.5">
+                          <td className="whitespace-nowrap px-2 py-2.5">
                             <StatusBadge value={item.tier} />
                           </td>
-                          <td className="whitespace-nowrap px-2.5 py-2.5">
+                          <td className="whitespace-nowrap px-2 py-2.5">
                             <AvatarChip name={item.owner} showName size="sm" />
                           </td>
-                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right tabular-nums text-slate-500">
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-slate-500">
                             {item.targetWan > 0 ? `¥${item.targetWan.toLocaleString('zh-CN')}万` : '—'}
                           </td>
-                          <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-bold tabular-nums text-slate-900">
+                          <td className="whitespace-nowrap px-2 py-2.5 text-right font-bold tabular-nums text-slate-900">
                             ¥{item.signedWan.toLocaleString('zh-CN')}万
                           </td>
-                          <td className="whitespace-nowrap pl-2.5 pr-4 py-2.5 text-right">
-                            <div className="inline-flex items-center justify-end gap-2">
+                          <td className="whitespace-nowrap pl-2 pr-3.5 py-2.5 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
                               <ProgressBar
                                 value={item.sharePct}
                                 showLabel={false}
-                                widthClass="w-12"
+                                widthClass="w-10"
                                 tone={idx === 0 ? 'brand' : 'emerald'}
                               />
                               <span className="w-10 text-right font-semibold tabular-nums text-slate-600">

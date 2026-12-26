@@ -4,12 +4,14 @@ import {
   AlertTriangle,
   ArrowRight,
   Banknote,
+  Calculator,
   Check,
   CheckCircle2,
   FileText,
   Plus,
   Send,
   ShieldCheck,
+  Trash2,
   TrendingUp,
   Wallet,
   XCircle,
@@ -17,8 +19,12 @@ import {
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
+import { Modal } from '@/components/common/Modal';
 import { PriceApprovalDecisionPanel } from '@/components/workflow/PriceApprovalDecisionPanel';
 import {
+  DEFAULT_MARGIN_REDLINE,
+  calculatePriceFinancials,
+  createPriceApproval,
   getPriceApprovalDetail,
   listPriceApprovals,
   resolvePriceRowMetrics,
@@ -30,6 +36,10 @@ import {
   updateCustomerOperationStage,
   type CustomerOpStage,
 } from '@/services/api/operation.api';
+import {
+  createLead as createLeadApi,
+  queryProjectsBoard,
+} from '@/services/api/salesProject.api';
 import { API_MODE } from '@/services/http';
 import { CategoryBar, RingGauge } from '@/components/ui/DataVizKit';
 import {
@@ -60,7 +70,7 @@ import {
 } from '@/components/ui/TableKit';
 import { DELIVERY_CHECK_LABELS, RENEWAL_CHECK_LABELS } from '@/mock/hubSeedData';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
-import type { HubRow, OverviewHubType } from '@/types/oa';
+import type { EquipmentLineItem, HubRow, OverviewHubType, ProjectRecord } from '@/types/oa';
 
 export type { OverviewHubType };
 
@@ -145,9 +155,87 @@ const HUB_CONFIG: Record<
   },
 };
 
+const PRICE_BRAND_OPTIONS = [
+  '深信服',
+  '华为',
+  'IP-guard',
+  '腾讯云',
+  '阿里云',
+  '长亭',
+  '天融信',
+  '安恒',
+  '华三',
+  '思科',
+  '文亭',
+];
+
+function buildInitialPriceItems(project?: ProjectRecord | null): EquipmentLineItem[] {
+  if (project?.items && project.items.length > 0) {
+    return project.items.map((it, idx) => {
+      const unit = Math.max(0, Number(it.unitPrice) || 0);
+      const list = Math.max(unit, Number(it.listPrice) || Math.round(unit / 0.85));
+      const cost =
+        it.costPrice !== undefined ? Math.max(0, Number(it.costPrice) || 0) : Math.round(unit * 0.72);
+      return {
+        ...it,
+        id: it.id || `pa-item-${Date.now()}-${idx}`,
+        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+        listPrice: list,
+        unitPrice: unit,
+        costPrice: cost,
+        taxRate: Number.isFinite(Number(it.taxRate)) ? Number(it.taxRate) : 13,
+      };
+    });
+  }
+  if (project?.productLines && project.productLines.length > 0) {
+    return project.productLines.map((pl, idx) => {
+      const unit = Math.max(0, Math.round((Number(pl.amountWan) || 0) * 10000));
+      return {
+        id: `pa-item-${Date.now()}-${idx}`,
+        brand: pl.brand || project.brand || '深信服',
+        productName: pl.productLine || '网络安全产品',
+        invoiceName: pl.productLine || '信息安全产品',
+        model: pl.productLine || '标准配置',
+        spec: pl.salesScene || '标准配置',
+        unit: '套',
+        qty: 1,
+        listPrice: Math.round(unit / 0.85),
+        unitPrice: unit,
+        costPrice: Math.round(unit * 0.72),
+        taxRate: 13,
+        isStrategic: true,
+        isGift: false,
+      };
+    });
+  }
+  const baseAmt = Math.max(10000, Math.round(Number(project?.expectedAmount) || 120000));
+  const brand = project?.brand || '深信服';
+  return [
+    {
+      id: `pa-item-${Date.now()}-0`,
+      brand,
+      productName: `${brand}安全方案`,
+      invoiceName: '信息安全设备',
+      model: '标准配置',
+      spec: '标准配置',
+      unit: '套',
+      qty: 1,
+      listPrice: Math.round(baseAmt / 0.85),
+      unitPrice: baseAmt,
+      costPrice: Math.round(baseAmt * 0.72),
+      taxRate: 13,
+      isStrategic: true,
+      isGift: false,
+    },
+  ];
+}
+
 export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   const navigate = useNavigate();
   const {
+    user,
+    projects,
+    customers,
     getVisibleHubRows,
     openStartWorkflow,
     updateHubRow,
@@ -158,7 +246,6 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     recordContractPayment,
     syncContractToErp,
     convertOpToLead,
-    addLead,
     pushToast,
   } = useOAStore();
 
@@ -171,10 +258,21 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   const [priceActionLoading, setPriceActionLoading] = useState<'approve' | 'reject' | null>(null);
   const [priceRefreshNonce, setPriceRefreshNonce] = useState(0);
 
+  // 价格审批直连新建弹窗（真实调用 POST /api/v1/sales/price-approvals）
+  const [priceProjectOptions, setPriceProjectOptions] = useState<ProjectRecord[]>([]);
+  const [priceCreateOpen, setPriceCreateOpen] = useState(false);
+  const [priceProjectId, setPriceProjectId] = useState('');
+  const [priceItems, setPriceItems] = useState<EquipmentLineItem[]>(() => buildInitialPriceItems(null));
+  const [priceExpenseInput, setPriceExpenseInput] = useState('0');
+  const [priceApplyReason, setPriceApplyReason] = useState('');
+  const [priceCreateSubmitting, setPriceCreateSubmitting] = useState(false);
+  const [priceCreateError, setPriceCreateError] = useState<string | null>(null);
+
   const [remoteCustomerOpRows, setRemoteCustomerOpRows] = useState<HubRow[] | null>(null);
   const [customerOpAmountMasked, setCustomerOpAmountMasked] = useState(false);
   const [customerOpRefreshNonce, setCustomerOpRefreshNonce] = useState(0);
   const [customerOpActionLoading, setCustomerOpActionLoading] = useState(false);
+  const [customerOpConvertingId, setCustomerOpConvertingId] = useState<string | null>(null);
 
   const rows =
     hub === 'priceApproval' && remotePriceRows
@@ -229,6 +327,157 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       });
     return () => controller.abort();
   }, [hub, priceRefreshNonce]);
+
+  // 价格审批总览加载可关联的在跟销售项目（用于发起真实价格审批）
+  useEffect(() => {
+    if (hub !== 'priceApproval') {
+      setPriceProjectOptions([]);
+      return;
+    }
+    const controller = new AbortController();
+    void queryProjectsBoard({}, { projects }, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const rawList = res.data.allProjects ?? res.data.filtered ?? [];
+        const active = rawList.filter(
+          (p) => p.stage !== '合同签约' && p.stage !== '丢单/取消' && p.stageSwitchOpen !== false
+        );
+        setPriceProjectOptions(active);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setPriceProjectOptions(
+          projects.filter((p) => p.stage !== '合同签约' && p.stage !== '丢单/取消')
+        );
+      });
+    return () => controller.abort();
+  }, [hub, projects, priceRefreshNonce]);
+
+  const selectedPriceProject = useMemo(
+    () => priceProjectOptions.find((p) => p.id === priceProjectId) || null,
+    [priceProjectOptions, priceProjectId]
+  );
+
+  const priceCreatePreview = useMemo(
+    () =>
+      calculatePriceFinancials(
+        priceItems,
+        [],
+        Math.max(0, Number(priceExpenseInput) || 0),
+        DEFAULT_MARGIN_REDLINE,
+        { taxMode: 'incl' }
+      ),
+    [priceItems, priceExpenseInput]
+  );
+
+  const openPriceCreateModal = (presetProjectId?: string) => {
+    const picked =
+      (presetProjectId && priceProjectOptions.find((p) => p.id === presetProjectId)) ||
+      priceProjectOptions[0] ||
+      null;
+    setPriceProjectId(picked?.id || '');
+    setPriceItems(buildInitialPriceItems(picked));
+    setPriceExpenseInput('0');
+    setPriceApplyReason('');
+    setPriceCreateError(null);
+    setPriceCreateOpen(true);
+  };
+
+  const handleSelectPriceProject = (nextId: string) => {
+    setPriceProjectId(nextId);
+    setPriceCreateError(null);
+    const picked = priceProjectOptions.find((p) => p.id === nextId) || null;
+    if (picked) {
+      setPriceItems(buildInitialPriceItems(picked));
+    }
+  };
+
+  const handleUpdatePriceItem = (id: string, patch: Partial<EquipmentLineItem>) => {
+    setPriceItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+    setPriceCreateError(null);
+  };
+
+  const handleAddPriceItem = () => {
+    const brand = selectedPriceProject?.brand || priceItems[0]?.brand || '深信服';
+    setPriceItems((prev) => [
+      ...prev,
+      {
+        id: `pa-item-${Date.now()}-${prev.length}`,
+        brand,
+        productName: '',
+        invoiceName: '信息安全设备',
+        model: '',
+        spec: '标准配置',
+        unit: '台',
+        qty: 1,
+        listPrice: 50000,
+        unitPrice: 42000,
+        costPrice: 30000,
+        taxRate: 13,
+        isStrategic: false,
+        isGift: false,
+      },
+    ]);
+  };
+
+  const handleSubmitPriceApproval = async () => {
+    if (!selectedPriceProject) {
+      setPriceCreateError('请先选择关联销售项目');
+      return;
+    }
+    if (priceItems.length === 0) {
+      setPriceCreateError('请至少保留一条产品报价明细');
+      return;
+    }
+    const invalidRow = priceItems.find(
+      (it) =>
+        !(Number(it.qty) > 0) ||
+        Number(it.costPrice) < 0 ||
+        (!it.isGift && Number(it.unitPrice) < 0)
+    );
+    if (invalidRow) {
+      setPriceCreateError('请检查产品数量与单价，数量须大于 0 且单价不可为负');
+      return;
+    }
+    const expenseVal = Math.max(0, Number(priceExpenseInput) || 0);
+    setPriceCreateSubmitting(true);
+    setPriceCreateError(null);
+    try {
+      const res = await createPriceApproval({
+        title: `${selectedPriceProject.name}价格审批`,
+        customerName: selectedPriceProject.customerName,
+        owner: selectedPriceProject.salesOwner || user?.name || '当前销售',
+        linkedProjectId: selectedPriceProject.id,
+        estimatedExpenseAmount: expenseVal,
+        companyMarginRedline: DEFAULT_MARGIN_REDLINE,
+        applyReason: priceApplyReason.trim(),
+        items: priceItems,
+      });
+
+      if (API_MODE === 'remote' && res.source !== 'remote') {
+        const errMsg = res.fallbackReason || '提交价格审批失败，请检查报价明细与项目状态';
+        setPriceCreateError(errMsg);
+        pushToast(errMsg, 'warning');
+        return;
+      }
+
+      const createdRow = res.data.row;
+      if (res.data.meta) {
+        setPriceDetailsById((prev) => ({ ...prev, [createdRow.id]: res.data.meta! }));
+      }
+      setRemotePriceRows((prev) => [
+        createdRow,
+        ...(prev || (API_MODE === 'remote' ? [] : storeRows)).filter((r) => r.id !== createdRow.id),
+      ]);
+      setPriceCreateOpen(false);
+      if (API_MODE === 'remote') {
+        setPriceRefreshNonce((n) => n + 1);
+      }
+      pushToast(`已提交价格审批 ${createdRow.code}`, 'success');
+    } finally {
+      setPriceCreateSubmitting(false);
+    }
+  };
 
   // 客户经营管理挂载与刷新时真实请求 GET /api/v1/operations/customer-operations
   useEffect(() => {
@@ -379,31 +628,51 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   };
 
   const handleCustomerOpConvertLead = async (row: HubRow) => {
-    if (API_MODE === 'remote' && remoteCustomerOpRows !== null) {
-      addLead(
-        row.customer,
-        `${row.brand || '存量'}生态拓展`,
-        `由客户经营单 ${row.code}（${row.title}）转入销售线索`
-      );
-      if (row.status === '机会验证') {
-        const res = await updateCustomerOperationStage(row.id, { stage: '机会跟进' });
-        if (res.source === 'remote') {
-          setCustomerOpRefreshNonce((n) => n + 1);
+    if (customerOpConvertingId) return;
+    if (API_MODE === 'remote') {
+      setCustomerOpConvertingId(row.id);
+      try {
+        const matchedCustomer = customers.find((c) => c.name === row.customer);
+        const leadRes = await createLeadApi({
+          customer: row.customer,
+          customerId:
+            matchedCustomer && !matchedCustomer.id.startsWith('cus-') ? matchedCustomer.id : '',
+          title: row.title || `${row.customer}存量经营线索`,
+          source: `${row.brand || '存量'}生态拓展`,
+          vendorBrand: row.brand || '',
+          estimatedAmount: Math.max(0, Number(row.amount) || 0),
+          note: `由客户经营单 ${row.code}（${row.title}）转入销售线索`,
+        });
+
+        if (leadRes.source !== 'remote') {
+          pushToast(leadRes.fallbackReason || '转入销售线索失败，请稍后重试', 'warning');
+          return;
         }
+
+        const leadCode = leadRes.data.code;
+        if (row.status === '机会验证' && remoteCustomerOpRows !== null) {
+          const stageRes = await updateCustomerOperationStage(row.id, { stage: '机会跟进' });
+          if (stageRes.source === 'remote') {
+            setCustomerOpRefreshNonce((n) => n + 1);
+          }
+        }
+        setRemoteCustomerOpRows((prev) =>
+          prev
+            ? prev.map((r) =>
+                r.id === row.id
+                  ? {
+                      ...r,
+                      status: r.status === '机会验证' ? '机会跟进' : r.status,
+                      extra: `${r.extra ? `${r.extra} · ` : ''}已转销售线索 ${leadCode}`,
+                    }
+                  : r
+              )
+            : prev
+        );
+        pushToast(`已转入销售线索 ${leadCode}`, 'success');
+      } finally {
+        setCustomerOpConvertingId(null);
       }
-      setRemoteCustomerOpRows((prev) =>
-        prev
-          ? prev.map((r) =>
-              r.id === row.id
-                ? {
-                    ...r,
-                    status: r.status === '机会验证' ? '机会跟进' : r.status,
-                    extra: `${r.extra ? `${r.extra} · ` : ''}已转销售线索`,
-                  }
-                : r
-            )
-          : prev
-      );
       return;
     }
     convertOpToLead(row.id);
@@ -722,7 +991,17 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                 </button>
               </>
             )}
-            <button type="button" onClick={() => launchTemplate()} className="oa-btn-brand h-8 px-3.5 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                if (hub === 'priceApproval') {
+                  openPriceCreateModal();
+                } else {
+                  launchTemplate();
+                }
+              }}
+              className="oa-btn-brand h-8 px-3.5 text-xs"
+            >
               <Plus className="h-3.5 w-3.5" />
               {cfg.ctaLabel}
             </button>
@@ -1065,20 +1344,25 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                   onClick={() => {
                     const rowCopy = activeRow;
                     setActiveRowId(null);
-                    launchTemplate(rowCopy);
+                    if (hub === 'priceApproval') {
+                      openPriceCreateModal(rowCopy.linkedProjectId);
+                    } else {
+                      launchTemplate(rowCopy);
+                    }
                   }}
                   className="oa-btn-ghost text-xs"
                 >
-                  发起关联流程
+                  {hub === 'priceApproval' ? '重新发起报价' : '发起关联流程'}
                 </button>
                 {hub === 'customerOp' && !activeRow.extra?.includes('已转销售线索') && (
                   <button
                     type="button"
+                    disabled={customerOpConvertingId === activeRow.id}
                     onClick={() => void handleCustomerOpConvertLead(activeRow)}
-                    className="oa-btn-subtle text-xs"
+                    className="oa-btn-subtle text-xs disabled:opacity-50"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    一键转销售线索
+                    {customerOpConvertingId === activeRow.id ? '转入中...' : '一键转销售线索'}
                   </button>
                 )}
               </div>
@@ -1540,6 +1824,322 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
           </div>
         )}
       </Drawer>
+      {/* 发起价格审批弹窗（直连 POST /api/v1/sales/price-approvals） */}
+      {hub === 'priceApproval' && (
+        <Modal
+          open={priceCreateOpen}
+          onClose={() => {
+            if (!priceCreateSubmitting) setPriceCreateOpen(false);
+          }}
+          title="发起价格审批"
+          subtitle="关联在跟项目并核定产品毛利，提交后自动进入审批流程"
+          icon={<Calculator className="h-4 w-4" />}
+          tone="brand"
+          maxWidthClass="max-w-4xl"
+          footerLeft={
+            <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+              <span className="text-slate-500">
+                含税总额 <strong className="text-slate-900">¥{priceCreatePreview.salesAmount.toLocaleString('zh-CN')}</strong>
+              </span>
+              <span className="text-slate-500">
+                净毛利{' '}
+                <strong
+                  className={
+                    priceCreatePreview.grossProfitAmount < 0 ? 'text-[#DC2626]' : 'text-[#0F8A5F]'
+                  }
+                >
+                  ¥{priceCreatePreview.grossProfitAmount.toLocaleString('zh-CN')}
+                </strong>
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 font-bold ${
+                  priceCreatePreview.isHealthy
+                    ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
+                    : 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                }`}
+              >
+                毛利率 {priceCreatePreview.grossMarginRate.toFixed(1)}%
+                {!priceCreatePreview.isHealthy ? `（低于 ${DEFAULT_MARGIN_REDLINE}% 红线）` : ''}
+              </span>
+            </div>
+          }
+          footer={
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={priceCreateSubmitting}
+                onClick={() => setPriceCreateOpen(false)}
+                className="oa-btn-ghost text-xs"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={priceCreateSubmitting || !selectedPriceProject}
+                onClick={() => void handleSubmitPriceApproval()}
+                className="oa-btn-brand text-xs disabled:opacity-50"
+              >
+                <Check className="h-3.5 w-3.5" />
+                {priceCreateSubmitting ? '提交中...' : '提交价格审批'}
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-4 text-xs">
+            {priceCreateError && (
+              <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[#BE123C]">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>{priceCreateError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className="sm:col-span-8">
+                <label className="mb-1.5 block font-semibold text-slate-700">
+                  关联销售项目 <span className="text-[#DC2626]">*</span>
+                </label>
+                <select
+                  value={priceProjectId}
+                  onChange={(e) => handleSelectPriceProject(e.target.value)}
+                  className="oa-input h-9 text-xs"
+                >
+                  {priceProjectOptions.length === 0 ? (
+                    <option value="">暂无可关联的在跟项目</option>
+                  ) : (
+                    priceProjectOptions.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} · {p.customerName}（{p.stage} / ¥{(p.expectedAmount / 10000).toFixed(1)}万）
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+              <div className="sm:col-span-4">
+                <label className="mb-1.5 block font-semibold text-slate-700">预估项目费用（元）</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="100"
+                  value={priceExpenseInput}
+                  onChange={(e) => setPriceExpenseInput(e.target.value)}
+                  placeholder="0"
+                  className="oa-input h-9 text-xs tabular-nums"
+                />
+              </div>
+            </div>
+
+            {selectedPriceProject && (
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-[11.5px] text-slate-600">
+                <span>
+                  客户：<strong className="text-slate-900">{selectedPriceProject.customerName}</strong>
+                </span>
+                <span>
+                  负责人：<strong className="text-slate-900">{selectedPriceProject.salesOwner}</strong>
+                </span>
+                <span>
+                  阶段：<strong className="text-[#1D46B8]">{selectedPriceProject.stage}</strong>
+                </span>
+                <span>
+                  单据类型：
+                  <strong className={priceCreatePreview.isSpecialPrice === '特价单' ? 'text-[#B45309]' : 'text-[#0F8A5F]'}>
+                    {priceCreatePreview.isSpecialPrice}
+                  </strong>
+                </span>
+              </div>
+            )}
+
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-semibold text-slate-800">
+                  产品报价明细（{priceItems.length} 项）
+                </span>
+                <button
+                  type="button"
+                  onClick={handleAddPriceItem}
+                  className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                >
+                  <Plus className="h-3 w-3" />
+                  新增明细行
+                </button>
+              </div>
+              <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
+                <table className="oa-table w-full min-w-[720px] text-[11.5px]">
+                  <thead>
+                    <tr>
+                      <th className="w-[108px] px-2.5 py-2">原厂品牌</th>
+                      <th className="px-2.5 py-2">产品线 / 型号</th>
+                      <th className="w-[64px] px-2 py-2 text-right">数量</th>
+                      <th className="w-[96px] px-2 py-2 text-right">目录单价</th>
+                      <th className="w-[96px] px-2 py-2 text-right">含税售单价</th>
+                      <th className="w-[96px] px-2 py-2 text-right">含税采单价</th>
+                      <th className="w-[68px] px-2 py-2 text-right">税率</th>
+                      <th className="w-[92px] px-2 py-2 text-center">标记</th>
+                      <th className="w-[42px] px-2 py-2 text-center" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {priceItems.map((it) => (
+                      <tr key={it.id} className="border-t border-[#EDF2F7]">
+                        <td className="px-2 py-2">
+                          <select
+                            value={it.brand}
+                            onChange={(e) => handleUpdatePriceItem(it.id, { brand: e.target.value })}
+                            className="oa-input h-7 px-1.5 py-0 text-[11px]"
+                          >
+                            {Array.from(new Set([it.brand, ...PRICE_BRAND_OPTIONS].filter(Boolean))).map((b) => (
+                              <option key={b} value={b}>
+                                {b}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-2 py-2">
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <input
+                              value={it.productName}
+                              onChange={(e) =>
+                                handleUpdatePriceItem(it.id, { productName: e.target.value })
+                              }
+                              placeholder="产品名称"
+                              className="oa-input h-7 px-2 py-0 text-[11px]"
+                            />
+                            <input
+                              value={it.model}
+                              onChange={(e) => handleUpdatePriceItem(it.id, { model: e.target.value })}
+                              placeholder="型号"
+                              className="oa-input h-7 px-2 py-0 text-[11px]"
+                            />
+                          </div>
+                        </td>
+                        <td className="px-1.5 py-2">
+                          <input
+                            type="number"
+                            min={1}
+                            value={it.qty}
+                            onChange={(e) =>
+                              handleUpdatePriceItem(it.id, {
+                                qty: Math.max(1, Math.round(Number(e.target.value) || 1)),
+                              })
+                            }
+                            className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
+                          />
+                        </td>
+                        <td className="px-1.5 py-2">
+                          <input
+                            type="number"
+                            min={0}
+                            value={it.listPrice ?? 0}
+                            onChange={(e) =>
+                              handleUpdatePriceItem(it.id, {
+                                listPrice: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
+                          />
+                        </td>
+                        <td className="px-1.5 py-2">
+                          <input
+                            type="number"
+                            min={0}
+                            disabled={Boolean(it.isGift)}
+                            value={it.isGift ? 0 : it.unitPrice}
+                            onChange={(e) =>
+                              handleUpdatePriceItem(it.id, {
+                                unitPrice: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums disabled:bg-slate-100"
+                          />
+                        </td>
+                        <td className="px-1.5 py-2">
+                          <input
+                            type="number"
+                            min={0}
+                            value={it.costPrice ?? 0}
+                            onChange={(e) =>
+                              handleUpdatePriceItem(it.id, {
+                                costPrice: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
+                          />
+                        </td>
+                        <td className="px-1.5 py-2">
+                          <select
+                            value={it.taxRate ?? 13}
+                            onChange={(e) =>
+                              handleUpdatePriceItem(it.id, { taxRate: Number(e.target.value) })
+                            }
+                            className="oa-input h-7 px-1 py-0 text-right text-[11px] tabular-nums"
+                          >
+                            <option value={13}>13%</option>
+                            <option value={9}>9%</option>
+                            <option value={6}>6%</option>
+                            <option value={0}>0%</option>
+                          </select>
+                        </td>
+                        <td className="px-1.5 py-2 text-center">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdatePriceItem(it.id, { isStrategic: !it.isStrategic })
+                              }
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                                it.isStrategic
+                                  ? 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-[#C7D8FE]'
+                                  : 'bg-slate-100 text-slate-400'
+                              }`}
+                            >
+                              战略
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdatePriceItem(it.id, { isGift: !it.isGift })}
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                                it.isGift
+                                  ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200'
+                                  : 'bg-slate-100 text-slate-400'
+                              }`}
+                            >
+                              赠送
+                            </button>
+                          </div>
+                        </td>
+                        <td className="px-1.5 py-2 text-center">
+                          {priceItems.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPriceItems((prev) => prev.filter((row) => row.id !== it.id))
+                              }
+                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-[#DC2626]"
+                              title="移除该行"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block font-semibold text-slate-700">申请说明</label>
+              <textarea
+                rows={2}
+                value={priceApplyReason}
+                onChange={(e) => setPriceApplyReason(e.target.value)}
+                placeholder="填写特价背景、竞争态势或付款条款说明（选填）"
+                className="oa-input text-xs"
+              />
+            </div>
+          </div>
+        </Modal>
+      )}
     </PageShell>
   );
 };

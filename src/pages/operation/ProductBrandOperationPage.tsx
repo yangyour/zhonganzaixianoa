@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -89,8 +89,8 @@ export const ProductBrandOperationPage: React.FC = () => {
   const hrCoreEnabled = isFeatureEnabled('hr.core');
   const [certRadarOpen, setCertRadarOpen] = useState(false);
 
-  const salesContracts = getVisibleHubRows('salesContracts');
-  const productOps = getVisibleHubRows('productOp');
+  const salesContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
+  const productOps = useMemo(() => getVisibleHubRows('productOp'), [getVisibleHubRows]);
 
   const [selectedBrand, setSelectedBrand] = useState<string>('全部');
   const [sourceType, setSourceType] = useState<'all' | BrandDetailSourceType>('all');
@@ -143,7 +143,22 @@ export const ProductBrandOperationPage: React.FC = () => {
     ]
   );
 
-  // remote 模式下从 /api/v1/operations/vendor-matrix 获取实时聚合数据
+  const fallbackCtxRef = useRef({
+    salesContracts,
+    projects: visibleProjects,
+    productOps,
+    assets: visibleAssets,
+    customers,
+  });
+  fallbackCtxRef.current = {
+    salesContracts,
+    projects: visibleProjects,
+    productOps,
+    assets: visibleAssets,
+    customers,
+  };
+
+  // remote 模式下从 /api/v1/operations/vendor-matrix 获取实时聚合数据（严格仅依赖标量筛选与用户身份，杜绝非稳定数组触发循环拉取）
   useEffect(() => {
     if (API_MODE !== 'remote') {
       setRemoteMatrix(null);
@@ -158,16 +173,11 @@ export const ProductBrandOperationPage: React.FC = () => {
         sourceType,
         keyword,
       },
-      {
-        salesContracts,
-        projects: visibleProjects,
-        productOps,
-        assets: visibleAssets,
-        customers,
-      },
+      fallbackCtxRef.current,
       controller.signal
     )
       .then((res) => {
+        if (controller.signal.aborted) return;
         if (res.source === 'remote') {
           setRemoteMatrix(res.data);
         } else {
@@ -178,18 +188,7 @@ export const ProductBrandOperationPage: React.FC = () => {
         // 取消或异常时保持本地实时聚合结果
       });
     return () => controller.abort();
-  }, [
-    sortBy,
-    matrixPage,
-    selectedBrand,
-    sourceType,
-    keyword,
-    salesContracts,
-    visibleProjects,
-    productOps,
-    visibleAssets,
-    customers,
-  ]);
+  }, [sortBy, matrixPage, selectedBrand, sourceType, keyword, user?.id]);
 
   const matrix = remoteMatrix ?? localMatrix;
 
@@ -828,8 +827,8 @@ export const ProductBrandOperationPage: React.FC = () => {
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜客户、SN、合同号或产品..."
-            widthClass="w-52"
+            placeholder="搜客户、SN 或合同号"
+            widthClass="w-60"
           />
           {hasDetailFilter && (
             <button

@@ -39,7 +39,6 @@ import { ORG_EMPLOYEES } from '@/mock/businessData';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { AvatarChip, EmptyState, SegmentedTabs } from '@/components/ui/StripeKit';
-import { CodeChip } from '@/components/ui/TableKit';
 import {
   getRoleMenuGrants,
   listAdminMenus,
@@ -192,6 +191,7 @@ const ACTION_OVERRIDE_MAP = new Map<PermissionCode, ActionOverrideMeta>(
 const DATA_SCOPE_CARDS: {
   value: DataScopeMode;
   label: string;
+  shortLabel: string;
   brief: string;
   dotColor: string;
   badgeClass: string;
@@ -200,6 +200,7 @@ const DATA_SCOPE_CARDS: {
   {
     value: 'ALL',
     label: '全公司数据',
+    shortLabel: '全司',
     brief: '查看全部门业务记录',
     dotColor: '#2356D8',
     badgeClass: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
@@ -208,6 +209,7 @@ const DATA_SCOPE_CARDS: {
   {
     value: 'DEPT_AND_SUB',
     label: '本部门及下属',
+    shortLabel: '部门',
     brief: '查看本部门及下级团队数据',
     dotColor: '#0F8A5F',
     badgeClass: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80',
@@ -216,6 +218,7 @@ const DATA_SCOPE_CARDS: {
   {
     value: 'BUSINESS_RELATED',
     label: '按业务关联',
+    shortLabel: '关联',
     brief: '查看参与协同的客户与项目',
     dotColor: '#4338CA',
     badgeClass: 'bg-indigo-50 text-[#3730A3] ring-indigo-200/80',
@@ -224,6 +227,7 @@ const DATA_SCOPE_CARDS: {
   {
     value: 'SELF_ONLY',
     label: '仅本人可见',
+    shortLabel: '本人',
     brief: '仅查看本人负责的记录',
     dotColor: '#D97706',
     badgeClass: 'bg-amber-50 text-[#B45309] ring-amber-200/80',
@@ -238,7 +242,28 @@ const DATA_SCOPE_CARD_MAP = new Map(DATA_SCOPE_CARDS.map((item) => [item.value, 
  * ========================================================================== */
 
 function isSuperAdminRole(role: OrgRoleItem | null | undefined): boolean {
-  return role?.id === 'role:admin' || role?.id === 'admin' || (API_MODE === 'mock' && role?.id === 'r1');
+  if (!role) return false;
+  const id = (role.id || '').trim().toLowerCase();
+  const code = (role.code || '').trim().toUpperCase();
+  const name = (role.name || '').trim();
+  const isSystemFlag = Boolean(
+    role.builtIn || (role as OrgRoleItem & { isSystem?: boolean }).isSystem
+  );
+  return (
+    id === 'role:admin' ||
+    id === 'admin' ||
+    (API_MODE === 'mock' && id === 'r1') ||
+    code === 'SYS_ADMIN' ||
+    code === 'SUPER_ADMIN' ||
+    code === 'ROLE_SUPER_ADMIN' ||
+    code === 'ROLE_ADMIN' ||
+    name.includes('超级管理员') ||
+    ((name === '总经理' || name === '系统管理员') && (isSystemFlag || code.includes('ADMIN')))
+  );
+}
+
+function isPrimaryAdminAccount(user: OrgUserItem): boolean {
+  return user.id === 'user:admin' || (user.username || '').trim().toLowerCase() === 'admin';
 }
 
 function resolveMappedPersonaId(role: OrgRoleItem): RolePersonaId | null {
@@ -1009,6 +1034,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
   // 页签 2：角色成员搜索 & 管理成员弹窗
   const [memberKeyword, setMemberKeyword] = useState('');
   const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [memberInitialIds, setMemberInitialIds] = useState<Set<string>>(() => new Set());
   const [memberDraftIds, setMemberDraftIds] = useState<Set<string>>(() => new Set());
   const [memberModalSearch, setMemberModalSearch] = useState('');
   const [memberSaving, setMemberSaving] = useState(false);
@@ -1491,7 +1517,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
     }
   };
 
-  const canSaveGrants = menuModules.length > 0 && !selectedIsSuperAdmin && !saving && !bootLoading && !grantLoading &&
+  const canSaveGrants = isDirty && menuModules.length > 0 && !selectedIsSuperAdmin && !saving && !bootLoading && !grantLoading &&
     (API_MODE === 'mock' || (grantSnapshot !== null && grantSnapshot.roleId === selectedRole?.id));
 
   const handleSaveGrants = async () => {
@@ -1532,13 +1558,27 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
   // 管理成员弹窗操作
   const openMemberModal = () => {
     if (!selectedRole) return;
-    setMemberDraftIds(new Set(selectedRoleMembers.map((m) => m.id)));
+    const initialIds = new Set(selectedRoleMembers.map((m) => m.id));
+    setMemberInitialIds(initialIds);
+    setMemberDraftIds(new Set(initialIds));
     setMemberModalSearch('');
     setMemberModalOpen(true);
   };
 
+  const memberDirty = useMemo(() => {
+    if (memberDraftIds.size !== memberInitialIds.size) return true;
+    for (const id of memberDraftIds) {
+      if (!memberInitialIds.has(id)) return true;
+    }
+    return false;
+  }, [memberDraftIds, memberInitialIds]);
+
   const handleSaveRoleMembers = async () => {
-    if (!selectedRole || memberSaving) return;
+    if (!selectedRole || memberSaving || !memberDirty) return;
+    if (selectedIsSuperAdmin && memberDraftIds.size === 0) {
+      notify('超级管理员至少需保留 1 位成员', 'warning');
+      return;
+    }
     setMemberSaving(true);
     const nextIds = Array.from(memberDraftIds);
     try {
@@ -1710,8 +1750,9 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                   <span className="whitespace-nowrap">{action.label}</span>
                   {action.sensitive && (
                     <span
+                      title="敏感操作"
                       className={`h-1.5 w-1.5 rounded-full ${
-                        checked ? 'bg-[#D97706]' : 'bg-slate-300'
+                        checked ? 'bg-[#D97706]' : 'bg-[#D97706]/50'
                       }`}
                     />
                   )}
@@ -1771,7 +1812,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
               <div key={groupName} className="mb-1.5">
                 <div className="flex items-center justify-between px-3.5 pb-1 pt-2 text-[11px] font-semibold text-slate-400">
                   <span>{groupName}</span>
-                  <span className="tabular-nums">{items.length}</span>
+                  <span className="px-1.5 tabular-nums">{items.length}</span>
                 </div>
                 <div>
                   {items.map((role) => {
@@ -1812,9 +1853,9 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                           )}
                         </span>
                         <span
-                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] leading-none tabular-nums ${
+                          className={`inline-flex shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-[10.5px] font-medium leading-none tabular-nums ${
                             active
-                              ? 'bg-white text-[#1D46B8] ring-1 ring-[#C7D8FE]'
+                              ? 'bg-white text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]'
                               : 'text-slate-400'
                           }`}
                         >
@@ -1829,16 +1870,22 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
           )}
         </div>
 
-        {/* 底部极简色点图例 */}
-        <div className="flex shrink-0 items-center justify-between border-t border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2 text-[10.5px] text-slate-400">
-          <span className="tabular-nums">共 {roles.length} 个角色</span>
-          <div className="flex items-center gap-2">
+        {/* 底部角色总数与数据范围图例 */}
+        <div className="shrink-0 space-y-1.5 border-t border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2 text-[10.5px] text-slate-500">
+          <div className="flex items-center justify-between text-slate-400">
+            <span className="tabular-nums">共 {roles.length} 个角色</span>
+            <span>数据范围</span>
+          </div>
+          <div className="flex items-center justify-between gap-1.5">
             {DATA_SCOPE_CARDS.map((item) => (
               <Tooltip key={item.value} title={item.label}>
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: item.dotColor }}
-                />
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: item.dotColor }}
+                  />
+                  <span>{item.shortLabel}</span>
+                </span>
               </Tooltip>
             ))}
           </div>
@@ -1856,10 +1903,16 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             {/* 1. 顶部角色操作条（单行 h-12 + 底部分割线） */}
             <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] bg-white px-5 py-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                <span className="truncate text-[14px] font-semibold text-slate-900">
+                <span
+                  className="truncate text-[14px] font-semibold text-slate-900"
+                  title={
+                    selectedRole.code
+                      ? `${selectedRole.name}（${selectedRole.code}）`
+                      : selectedRole.name
+                  }
+                >
                   {selectedRole.name}
                 </span>
-                <CodeChip value={selectedRole.code} copyable={false} />
                 <span className="inline-flex items-center gap-1 text-xs tabular-nums text-slate-500">
                   <Users className="h-3.5 w-3.5 text-slate-400" />
                   {selectedRoleMembers.length} 人
@@ -1882,36 +1935,49 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
-                {isDirty && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" />
-                    未保存
-                  </span>
-                )}
-                <button
-                  type="button"
-                  disabled={!isDirty || saving || selectedIsSuperAdmin}
-                  onClick={handleResetDraft}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-xs font-medium text-slate-600 transition hover:border-[#E2E8F0] hover:bg-[#F3F6FA] hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  重置
-                </button>
-                <button
-                  type="button"
-                  disabled={!canSaveGrants}
-                  onClick={() => void handleSaveGrants()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2356D8] px-3.5 text-xs font-semibold text-white shadow-[0_1px_2px_rgba(35,86,216,0.22)] transition hover:bg-[#1B44B0] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
-                >
-                  {saving ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
+              {activeSubTab !== 'overrides' ? (
+                <div className="flex shrink-0 items-center gap-2">
+                  {isDirty && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" />
+                      未保存
+                    </span>
                   )}
-                  保存权限配置
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    disabled={!isDirty || saving || selectedIsSuperAdmin}
+                    onClick={handleResetDraft}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-xs font-medium text-slate-600 transition hover:border-[#E2E8F0] hover:bg-[#F3F6FA] hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    重置
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canSaveGrants}
+                    onClick={() => void handleSaveGrants()}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2356D8] px-3.5 text-xs font-semibold text-white shadow-[0_1px_2px_rgba(35,86,216,0.22)] transition hover:bg-[#1B44B0] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-slate-400 disabled:ring-1 disabled:ring-inset disabled:ring-[#E2E8F0] disabled:shadow-none"
+                  >
+                    {saving ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    保存权限配置
+                  </button>
+                </div>
+              ) : (
+                isDirty && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveSubTab('menus')}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80 transition hover:bg-amber-100/70"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" />
+                    角色权限有未保存修改
+                  </button>
+                )
+              )}
             </header>
 
             {/* 2. 内部 3 个分段页签条 */}
@@ -1929,7 +1995,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                   },
                   {
                     value: 'overrides',
-                    label: '个人特例授权',
+                    label: '个人特例（全公司生效）',
                     count: userActionOverrides.length,
                   },
                 ]}
@@ -2002,6 +2068,11 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="inline-flex items-center gap-1.5 pr-1 text-[11px] text-slate-500">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" />
+                        敏感操作
+                      </span>
+                      <span className="h-3.5 w-px bg-[#E2E8F0]" />
                       <button
                         type="button"
                         onClick={handleToggleExpandAll}
@@ -2614,8 +2685,9 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             </button>
             <button
               type="button"
+              disabled={!overrideUserId}
               onClick={handleSubmitOverride}
-              className="h-8 rounded-lg bg-[#2356D8] px-4 text-xs font-semibold text-white transition hover:bg-[#1B44B0]"
+              className="h-8 rounded-lg bg-[#2356D8] px-4 text-xs font-semibold text-white transition hover:bg-[#1B44B0] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-slate-400 disabled:ring-1 disabled:ring-inset disabled:ring-[#E2E8F0]"
             >
               确认保存
             </button>
@@ -2750,9 +2822,9 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             </button>
             <button
               type="button"
-              disabled={memberSaving}
+              disabled={!memberDirty || memberSaving || (selectedIsSuperAdmin && memberDraftIds.size === 0)}
               onClick={() => void handleSaveRoleMembers()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2356D8] px-4 text-xs font-semibold text-white transition hover:bg-[#1B44B0] disabled:opacity-60"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2356D8] px-4 text-xs font-semibold text-white transition hover:bg-[#1B44B0] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-slate-400 disabled:ring-1 disabled:ring-inset disabled:ring-[#E2E8F0]"
             >
               {memberSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               保存成员
@@ -2781,13 +2853,23 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             )}
           </div>
 
-          <div className="max-h-72 divide-y divide-[#EDF2F7] overflow-y-auto rounded-lg border border-[#E2E8F0]">
+          <div className="max-h-[282px] divide-y divide-[#EDF2F7] overflow-y-auto rounded-lg border border-[#E2E8F0]">
             {filteredModalUsers.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-400">未找到在职员工</div>
             ) : (
               filteredModalUsers.map((u) => {
                 const checked = memberDraftIds.has(u.id);
+                const lockedPrimary = selectedIsSuperAdmin && checked && isPrimaryAdminAccount(u);
+                const lockedLastSuper = selectedIsSuperAdmin && checked && memberDraftIds.size <= 1;
+                const isLockedSuperMember = lockedPrimary || lockedLastSuper;
+                const lockReason = lockedPrimary
+                  ? '内置主管理员不可移出'
+                  : '超级管理员至少需保留 1 位成员';
                 const toggleUser = () => {
+                  if (isLockedSuperMember) {
+                    notify(lockReason, 'warning');
+                    return;
+                  }
                   setMemberDraftIds((prev) => {
                     const next = new Set(prev);
                     if (next.has(u.id)) next.delete(u.id);
@@ -2799,30 +2881,44 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                   <div
                     key={u.id}
                     onClick={toggleUser}
-                    className={`flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 transition-colors ${
-                      checked ? 'bg-[#EEF3FF]/45' : 'bg-white hover:bg-[#F8FAFC]'
+                    title={isLockedSuperMember ? lockReason : undefined}
+                    className={`flex h-[56px] items-center justify-between gap-3 px-3.5 transition-colors ${
+                      isLockedSuperMember
+                        ? 'cursor-not-allowed bg-[#F8FAFC] opacity-80'
+                        : checked
+                        ? 'cursor-pointer bg-[#EEF3FF]/45'
+                        : 'cursor-pointer bg-white hover:bg-[#F8FAFC]'
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <MatrixCheckbox
                         state={checked ? 'checked' : 'unchecked'}
+                        disabled={isLockedSuperMember}
                         onChange={toggleUser}
                         ariaLabel={`选择成员 ${u.name}`}
                       />
                       <AvatarChip name={u.name} size="sm" />
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-semibold text-slate-900">
+                        <div className="truncate text-xs font-semibold leading-4 text-slate-900">
                           {u.name}
                         </div>
-                        <div className="truncate text-[11px] text-slate-400">
+                        <div className="mt-0.5 truncate text-[11px] leading-4 text-slate-400">
                           {u.deptName || '未分配部门'}
                           {u.title ? ` · ${u.title}` : ''}
                         </div>
                       </div>
                     </div>
-                    <span className="shrink-0 font-mono text-[11px] text-slate-400">
-                      @{u.username}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {isLockedSuperMember && (
+                        <Tooltip title={lockReason}>
+                          <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 ring-1 ring-inset ring-slate-200/80">
+                            <Lock className="h-2.5 w-2.5" />
+                            不可移除
+                          </span>
+                        </Tooltip>
+                      )}
+                      <span className="font-mono text-[11px] text-slate-400">@{u.username}</span>
+                    </div>
                   </div>
                 );
               })

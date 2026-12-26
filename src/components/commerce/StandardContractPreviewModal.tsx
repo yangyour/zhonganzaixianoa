@@ -128,24 +128,25 @@ const ElectronicContractSealSvg: React.FC<{ sealNo: string }> = ({ sealNo }) => 
  */
 const PerforationSealSvg: React.FC = () => (
   <svg
-    viewBox="0 0 46 130"
-    className="h-28 w-10 select-none"
+    viewBox="0 0 52 120"
+    className="h-28 w-12 select-none"
     aria-label="电子骑缝章"
   >
-    <g transform="translate(46, 65)">
-      <circle cx="0" cy="0" r="42" fill="rgba(220,38,38,0.04)" stroke="#C81E1E" strokeWidth="3" />
-      <circle cx="0" cy="0" r="36" fill="none" stroke="#C81E1E" strokeWidth="1" strokeOpacity="0.65" />
+    <g transform="translate(52, 60)">
+      <circle cx="0" cy="0" r="46" fill="rgba(220,38,38,0.04)" stroke="#C81E1E" strokeWidth="2.8" />
+      <circle cx="0" cy="0" r="40" fill="none" stroke="#C81E1E" strokeWidth="1" strokeOpacity="0.65" />
       <text
-        x="-18"
+        x="-15"
         y="0"
         fill="#C81E1E"
-        fontSize="10"
+        fontSize="6.8"
         fontWeight="700"
         textAnchor="middle"
-        transform="rotate(-90 -18 0)"
-        letterSpacing="2.2"
+        dominantBaseline="central"
+        transform="rotate(-90 -15 0)"
+        letterSpacing="0.5"
       >
-        骑缝章 · 众安信息
+        骑缝章·众安信息
       </text>
     </g>
   </svg>
@@ -224,7 +225,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
             no: 2,
             brand: '技术服务',
             isService: true,
-            name: '现场安装部署、系统联调及 7×24 原厂级维保支持',
+            name: '现场安装部署、系统联调及 7×24 原厂维保',
             spec: '含项目交付验收文档及首年安全巡检服务',
             qty: 1,
             unit: '项',
@@ -537,13 +538,13 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
                     {it.no}
                   </td>
                   <td className="border border-[#CBD5E1] px-2.5 py-2">
-                    <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                    <div className="flex items-start gap-1.5 font-semibold leading-snug text-slate-900">
                       {it.isService || it.brand === '众安在线' || it.brand === '技术服务' ? (
-                        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]">
+                        <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]">
                           <Wrench className="h-2.5 w-2.5" />
                         </span>
                       ) : (
-                        <VendorLogo brand={it.brand} size="xs" />
+                        <VendorLogo brand={it.brand} size="xs" className="mt-0.5 shrink-0" />
                       )}
                       <span>{it.name}</span>
                     </div>

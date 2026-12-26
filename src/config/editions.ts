@@ -227,7 +227,7 @@ export const EDITION_PACKAGES: Record<EditionId, EditionPackageConfig> = {
     badge: '全功能',
     priceHint: '¥10,000 / 档',
     teamScale: '50 人以上企业',
-    summary: '涵盖全部业财人服模块、组织人效分析及 ERP / MSP / 企微集成',
+    summary: '覆盖全业务、人财模块、人效分析及外部集成',
     features: buildFlags(ENTERPRISE_KEYS),
   },
 };

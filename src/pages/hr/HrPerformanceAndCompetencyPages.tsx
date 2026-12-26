@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -83,6 +83,17 @@ const GRADES: HrPerformanceGrade[] = ['S', 'A', 'B+', 'B', 'C'];
 export const HrPerformancePage: React.FC = () => {
   const navigate = useNavigate();
   const { isFeatureEnabled } = useOAStore();
+  const channelEnabled = isFeatureEnabled('basics.channel');
+  const formatEvidenceSummary = useCallback(
+    (text: string) => {
+      if (channelEnabled) return text;
+      return text
+        .replace(/、渠道\s*\d+\s*家/g, '')
+        .replace(/渠道\s*\d+\s*家、/g, '')
+        .replace(/渠道\s*\d+\s*家/g, '');
+    },
+    [channelEnabled]
+  );
   const {
     employees,
     getLiveOaMetrics,
@@ -207,9 +218,10 @@ export const HrPerformancePage: React.FC = () => {
     setDraftNote(emp.evaluatorNote);
   };
 
-  const handleSaveCalibrate = () => {
+  const handleSaveCalibrate = async () => {
     if (!calibEmp) return;
-    calibrateEmployeePerf(calibEmp.id, draftGrade, draftScore, draftNote);
+    const ok = await calibrateEmployeePerf(calibEmp.id, draftGrade, draftScore, draftNote);
+    if (!ok) return;
     setCalibEmp(null);
   };
 
@@ -462,8 +474,10 @@ export const HrPerformancePage: React.FC = () => {
                     emp.track === '销售序列'
                       ? [
                           { label: '客户', value: `${live.clientCount}家` },
-                          { label: '渠道', value: `${live.channelCount}家`, tone: 'brand' },
-                          { label: '项目', value: `${live.projectCount}个`, tone: 'emerald' },
+                          ...(channelEnabled
+                            ? [{ label: '渠道', value: `${live.channelCount}家`, tone: 'brand' as const }]
+                            : []),
+                          { label: '项目', value: `${live.projectCount}个`, tone: 'emerald' as const },
                         ]
                       : emp.track === '售前方案'
                       ? [
@@ -673,7 +687,7 @@ export const HrPerformancePage: React.FC = () => {
                     </div>
                   </div>
                   <div className="mt-1.5 text-[11px] text-slate-500">
-                    依据：{calibAnalysis.evidenceSummary}
+                    依据：{formatEvidenceSummary(calibAnalysis.evidenceSummary)}
                   </div>
                   {calibAnalysis.biasWarning && (
                     <div
@@ -910,7 +924,7 @@ export const HrPerformancePage: React.FC = () => {
                                       评分与实绩吻合
                                     </span>
                                     <div className="mt-1 max-w-[260px] truncate text-[11px] text-slate-400">
-                                      {analysis.evidenceSummary}
+                                      {formatEvidenceSummary(analysis.evidenceSummary)}
                                     </div>
                                   </div>
                                 )}
@@ -965,7 +979,29 @@ const DIMENSION_SUGGESTIONS: Record<HrRoleTrack, string[]> = {
 };
 
 export const CompetencyAssessPage: React.FC = () => {
-  const { pushToast } = useOAStore();
+  const { pushToast, isFeatureEnabled } = useOAStore();
+  const channelEnabled = isFeatureEnabled('basics.channel');
+  const formatDimLabel = useCallback(
+    (label: string) => {
+      if (channelEnabled) return label;
+      if (label === '新渠道开拓') return '新业务开拓';
+      if (label === '渠道赋能度') return '生态协同度';
+      return label;
+    },
+    [channelEnabled]
+  );
+  const getDimSuggestions = useCallback(
+    (track: HrRoleTrack) => {
+      const base = DIMENSION_SUGGESTIONS[track];
+      if (channelEnabled) return base;
+      return base.map((item) => {
+        if (item === '新开渠道') return '新业务开拓';
+        if (item === '渠道技术赋能') return '生态技术赋能';
+        return item;
+      });
+    },
+    [channelEnabled]
+  );
   const {
     employees,
     portraitMolds,
@@ -1047,26 +1083,27 @@ export const CompetencyAssessPage: React.FC = () => {
   }, [selectedEmp]);
 
   const [contribOpen, setContribOpen] = useState(false);
-  const [cDim, setCDim] = useState('新开渠道');
+  const [cDim, setCDim] = useState(channelEnabled ? '新开渠道' : '新业务开拓');
   const [cTitle, setCTitle] = useState('');
   const [cMetric, setCMetric] = useState('');
   const [cPoints, setCPoints] = useState(20);
 
   const openContribModal = () => {
     if (selectedEmp) {
-      setCDim(DIMENSION_SUGGESTIONS[selectedEmp.track][0]);
+      setCDim(getDimSuggestions(selectedEmp.track)[0]);
     }
     setContribOpen(true);
   };
 
-  const handleAddContrib = () => {
+  const handleAddContrib = async () => {
     if (!selectedEmp || !cTitle.trim()) return;
-    addContributionItem(selectedEmp.id, {
+    const ok = await addContributionItem(selectedEmp.id, {
       dimension: cDim,
       title: cTitle,
       metricText: cMetric || '经业务部门核验有效',
       points: cPoints,
     });
+    if (!ok) return;
     setCTitle('');
     setCMetric('');
     setContribOpen(false);
@@ -1082,15 +1119,15 @@ export const CompetencyAssessPage: React.FC = () => {
   const radarAxes = useMemo(() => {
     if (!selectedEmp) return [];
     const labels = TRACK_DIMENSION_LABELS[selectedEmp.track];
-    return labels.map((label, idx) => {
+    return labels.map((rawLabel, idx) => {
       const k = `d${idx + 1}` as keyof CompetencyFiveScores;
       return {
-        label,
+        label: formatDimLabel(rawLabel),
         primary: draftScores[k],
         secondary: selectedMoldBench[k],
       };
     });
-  }, [selectedEmp, draftScores, selectedMoldBench]);
+  }, [selectedEmp, draftScores, selectedMoldBench, formatDimLabel]);
 
   const liveDraftComposite = useMemo(() => {
     if (!selectedEmp) return 85;
@@ -1247,8 +1284,10 @@ export const CompetencyAssessPage: React.FC = () => {
                   const contribChips: { label: string; value: string; accent?: boolean }[] =
                     emp.track === '销售序列'
                       ? [
-                          { label: '渠道', value: `${live.channelCount}家`, accent: true },
-                          { label: '客户', value: `${live.clientCount}家` },
+                          ...(channelEnabled
+                            ? [{ label: '渠道', value: `${live.channelCount}家`, accent: true }]
+                            : []),
+                          { label: '客户', value: `${live.clientCount}家`, accent: !channelEnabled },
                           { label: '立项', value: `${live.projectCount}个` },
                         ]
                       : emp.track === '售前方案'
@@ -1389,14 +1428,14 @@ export const CompetencyAssessPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    saveCompetencyAssessment(
+                  onClick={async () => {
+                    const ok = await saveCompetencyAssessment(
                       selectedEmp.id,
                       draftScores,
                       draftNote,
                       draftAction
                     );
-                    setAnchoredAdvisory(false);
+                    if (ok) setAnchoredAdvisory(false);
                   }}
                   className="oa-btn-brand h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
                 >
@@ -1456,7 +1495,8 @@ export const CompetencyAssessPage: React.FC = () => {
 
               {/* 5 维可实时拖拽评分条（带标杆差值指示） */}
               <div className="space-y-2.5 border-t border-[#EDF2F7] pt-3">
-                {TRACK_DIMENSION_LABELS[selectedEmp.track].map((dimName, idx) => {
+                {TRACK_DIMENSION_LABELS[selectedEmp.track].map((rawDimName, idx) => {
+                  const dimName = formatDimLabel(rawDimName);
                   const key = `d${idx + 1}` as keyof CompetencyFiveScores;
                   return (
                     <MetricSliderRow
@@ -1574,7 +1614,7 @@ export const CompetencyAssessPage: React.FC = () => {
           (() => {
             const curPts = selectedEmp.contributions.reduce((s, c) => s + c.points, 0);
             const nextPts = curPts + cPoints;
-            const dims = DIMENSION_SUGGESTIONS[selectedEmp.track];
+            const dims = getDimSuggestions(selectedEmp.track);
             return (
               <div className="space-y-4">
                 <LivePreviewStrip
@@ -1632,7 +1672,11 @@ export const CompetencyAssessPage: React.FC = () => {
                   <input
                     value={cTitle}
                     onChange={(e) => setCTitle(e.target.value)}
-                    placeholder="如：新开拓 2 家制造行业核心渠道伙伴 / 输出零信任标准方案集"
+                    placeholder={
+                      channelEnabled
+                        ? '如：新开拓 2 家制造行业核心渠道伙伴 / 输出零信任标准方案集'
+                        : '如：新开拓 2 家制造行业标杆客户 / 输出零信任标准方案集'
+                    }
                     className="oa-input w-full"
                   />
                 </FormField>
@@ -1682,9 +1726,9 @@ export const CompetencyAssessPage: React.FC = () => {
                 {visibleItems.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => {
-                      visibleItems.forEach((item) =>
-                        addContributionItem(
+                    onClick={async () => {
+                      for (const item of visibleItems) {
+                        await addContributionItem(
                           item.empId,
                           {
                             dimension: item.dimension,
@@ -1693,8 +1737,8 @@ export const CompetencyAssessPage: React.FC = () => {
                             points: item.points,
                           },
                           item.key
-                        )
-                      );
+                        );
+                      }
                     }}
                     className="oa-btn-brand h-8 px-3 text-xs"
                   >

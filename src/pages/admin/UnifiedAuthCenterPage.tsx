@@ -11,6 +11,7 @@ import {
 } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import {
+  ArrowRight,
   Check,
   ExternalLink,
   KeyRound,
@@ -20,7 +21,6 @@ import {
 } from 'lucide-react';
 import {
   EDITION_LIST,
-  EDITION_PACKAGES,
   FEATURE_META_LIST,
   countEnabledFeatures,
   type EditionId,
@@ -165,7 +165,9 @@ export const UnifiedAuthCenterPage: React.FC = () => {
   const [apps, setApps] = useState<PortalAppItem[]>(INITIAL_PORTAL_APPS);
   const [sessions, setSessions] = useState<OnlineSessionRecord[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [batchKicking, setBatchKicking] = useState(false);
   const [sessionKeyword, setSessionKeyword] = useState('');
+  const [sessionPage, setSessionPage] = useState(1);
   const [syncingKey, setSyncingKey] = useState<string | null>(null);
 
   // 合并批量菜单权限更新触发的重复提示，保留工作台单条明确保存反馈
@@ -204,7 +206,6 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     });
   }, [loadSessions]);
 
-  const activeEdition = EDITION_PACKAGES[editionConfig.editionId];
   const enabledCount = countEnabledFeatures(editionConfig.features);
   const enabledAppsCount = useMemo(() => apps.filter((a) => a.enabled).length, [apps]);
 
@@ -291,6 +292,11 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     pushToast('应用接入状态已更新', 'success');
   };
 
+  const otherSessions = useMemo(
+    () => sessions.filter((item) => !item.isCurrent),
+    [sessions]
+  );
+
   const handleKickSession = async (session: OnlineSessionRecord) => {
     if (session.isCurrent) return;
     try {
@@ -299,6 +305,37 @@ export const UnifiedAuthCenterPage: React.FC = () => {
       pushToast(`已强制下线 ${session.user}（${session.ip}）`, 'warning');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '强制下线失败', 'error');
+    }
+  };
+
+  const handleKickOtherSessions = async () => {
+    const targets = sessions.filter((item) => !item.isCurrent);
+    if (targets.length === 0 || batchKicking) return;
+    setBatchKicking(true);
+    const kickedIds = new Set<string>();
+    let failedCount = 0;
+    try {
+      for (const item of targets) {
+        try {
+          await authApi.kickSession(item.id);
+          kickedIds.add(item.id);
+        } catch {
+          failedCount += 1;
+        }
+      }
+      if (kickedIds.size > 0) {
+        setSessions((prev) => prev.filter((item) => !kickedIds.has(item.id)));
+        setSessionPage(1);
+      }
+      if (failedCount === 0) {
+        pushToast(`已下线其他 ${kickedIds.size} 条会话`, 'success');
+      } else if (kickedIds.size > 0) {
+        pushToast(`已下线 ${kickedIds.size} 条会话，${failedCount} 条失败`, 'warning');
+      } else {
+        pushToast('下线其他会话失败，请稍后重试', 'error');
+      }
+    } finally {
+      setBatchKicking(false);
     }
   };
 
@@ -318,24 +355,22 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     return list.sort((a, b) => Number(Boolean(b.isCurrent)) - Number(Boolean(a.isCurrent)));
   }, [sessions, sessionKeyword]);
 
+  const sessionTotalPages = Math.max(1, Math.ceil(filteredSessions.length / 6));
+  const safeSessionPage = Math.min(sessionPage, sessionTotalPages);
+
   const sessionColumns: TableProps<OnlineSessionRecord>['columns'] = [
     {
       title: '在线用户',
       key: 'user',
-      width: 200,
+      width: '18%',
       render: (_, s) => (
         <div className="flex items-center gap-2">
           <AvatarChip name={s.user} size="sm" />
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="font-semibold text-slate-900">{s.user}</span>
-              {s.isCurrent && (
-                <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
-                  当前
-                </span>
-              )}
-            </div>
-            {s.username && <div className="font-mono text-[11px] text-slate-400">@{s.username}</div>}
+            <div className="truncate font-semibold text-slate-900">{s.user}</div>
+            {s.username && (
+              <div className="truncate font-mono text-[11px] text-slate-400">@{s.username}</div>
+            )}
           </div>
         </div>
       ),
@@ -344,7 +379,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
       title: '岗位角色',
       dataIndex: 'role',
       key: 'role',
-      width: 184,
+      width: '21%',
       render: (role: string, s) => (
         <div className="min-w-0">
           <div className="truncate text-xs font-medium text-slate-700">{role.split('（')[0]}</div>
@@ -356,23 +391,24 @@ export const UnifiedAuthCenterPage: React.FC = () => {
       title: '认证方式',
       dataIndex: 'method',
       key: 'method',
-      width: 132,
+      width: '13%',
       render: (method: string) => <CodeChip value={method} copyable={false} />,
     },
     {
       title: '终端与 IP',
       key: 'terminal',
+      width: '23%',
       render: (_, s) => {
         const deviceLabel = formatDeviceUA(s.device);
         return (
           <div
-            className="flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-600"
+            className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs text-slate-600"
             title={s.device}
           >
-            <span className="font-mono text-[11.5px] font-medium tabular-nums text-slate-800">
+            <span className="shrink-0 font-mono text-[11.5px] font-medium tabular-nums text-slate-800">
               {s.ip}
             </span>
-            <span className="text-slate-300">·</span>
+            <span className="shrink-0 text-slate-300">·</span>
             <span className="truncate text-slate-600">{deviceLabel}</span>
           </div>
         );
@@ -382,7 +418,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
       title: '登录时间',
       dataIndex: 'loginAt',
       key: 'loginAt',
-      width: 156,
+      width: '14%',
       render: (t: string) => (
         <span className="whitespace-nowrap font-mono text-[11.5px] tabular-nums text-slate-500">
           {formatSessionTime(t)}
@@ -392,11 +428,11 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     {
       title: '会话控制',
       key: 'action',
-      width: 116,
+      width: '11%',
       align: 'right',
       render: (_, s) =>
         s.isCurrent ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11.5px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
+          <span className="inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#EEF3FF] px-2.5 text-[11.5px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />
             当前会话
           </span>
@@ -408,30 +444,22 @@ export const UnifiedAuthCenterPage: React.FC = () => {
             okButtonProps={{ danger: true }}
             onConfirm={() => handleKickSession(s)}
           >
-            <Button
-              size="small"
-              danger
-              icon={<LogOut className="h-3 w-3" />}
-              className="inline-flex items-center text-[11.5px]"
+            <button
+              type="button"
+              className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-md border border-[#DCE3EE] bg-white px-2 text-[11.5px] font-medium text-slate-600 transition-colors duration-150 hover:border-rose-300 hover:bg-rose-50 hover:text-[#DC2626]"
             >
-              强制下线
-            </Button>
+              <LogOut className="h-3 w-3" />
+              <span>强制下线</span>
+            </button>
           </Popconfirm>
         ),
     },
   ];
 
-  const toolbarStatusText =
-    tab === 'rbac'
-      ? `${roleCount} 个角色 · ${userActionOverrides.length} 条个人特例`
-      : tab === 'edition'
-      ? `${activeEdition.name} · ${enabledCount}/${FEATURE_META_LIST.length} 模块`
-      : `${sessions.length} 在线会话 · ${enabledAppsCount}/${apps.length} 单点应用`;
-
   return (
     <PageShell>
       {/* 单行工具条承载 3 个清晰视角，顶部零大标题横幅 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
+      <FilterToolbar className="flex flex-wrap items-center gap-2.5">
         <SegmentedTabs
           layoutId="unified-auth-tabs"
           value={tab}
@@ -442,10 +470,6 @@ export const UnifiedAuthCenterPage: React.FC = () => {
             { value: 'security', label: '登录安全与在线会话', count: sessions.length },
           ]}
         />
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF3FF] px-3 py-1 text-xs font-semibold tabular-nums text-[#1D46B8] ring-1 ring-[#C7D8FE]">
-          <ShieldCheck className="h-3.5 w-3.5 text-[#2356D8]" />
-          {toolbarStatusText}
-        </span>
       </FilterToolbar>
 
       {/* 视角 1：角色权限管理（默认首屏即用，最大化视口利用率） */}
@@ -482,10 +506,10 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                   type="button"
                   disabled={isLoading}
                   onClick={() => void handleSwitchEdition(ed.id)}
-                  className={`group flex flex-col justify-between rounded-xl border p-4 text-left transition ${
+                  className={`group flex flex-col justify-between rounded-xl border p-4 text-left transition-all duration-150 ${
                     active
                       ? 'border-[#2356D8] bg-[#EEF3FF]/55 shadow-[0_4px_14px_rgba(35,86,216,0.08)] ring-1 ring-[#2356D8]'
-                      : 'border-[#E2E8F0] bg-white hover:border-[#9BB8FD]'
+                      : 'border-[#E2E8F0] bg-white hover:border-[#9BB8FD] hover:shadow-[0_4px_14px_rgba(35,86,216,0.06)]'
                   }`}
                 >
                   <div>
@@ -513,15 +537,20 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                       {ed.summary}
                     </p>
                   </div>
-                  <div className="mt-3 flex items-center justify-between border-t border-[#E8EDF5] pt-2.5 text-[11px] font-semibold">
-                    <span
-                      className={
-                        active ? 'text-[#2356D8]' : 'text-slate-400 group-hover:text-[#2356D8]'
-                      }
-                    >
-                      {active ? '当前版本' : '切换版本'}
-                    </span>
-                    {active && <Check className="h-3.5 w-3.5 text-[#2356D8]" />}
+                  <div className="mt-3 flex items-center justify-between border-t border-[#E8EDF5] pt-2.5">
+                    {active ? (
+                      <>
+                        <span className="inline-flex h-6 items-center text-[11.5px] font-semibold text-[#2356D8]">
+                          当前版本
+                        </span>
+                        <Check className="h-3.5 w-3.5 text-[#2356D8]" />
+                      </>
+                    ) : (
+                      <span className="inline-flex h-6 items-center gap-1 rounded-md border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 text-[11.5px] font-medium text-slate-600 transition-all duration-150 group-hover:border-[#9BB8FD] group-hover:bg-[#EEF3FF] group-hover:text-[#2356D8]">
+                        <span>{isLoading ? '切换中...' : '切换版本'}</span>
+                        <ArrowRight className="h-3 w-3 transition-transform duration-150 group-hover:translate-x-0.5" />
+                      </span>
+                    )}
                   </div>
                 </button>
               );
@@ -554,12 +583,6 @@ export const UnifiedAuthCenterPage: React.FC = () => {
             ) : (
               <div className="divide-y divide-[#EDF2F7]">
                 {groupedFeatures.map(([groupName, items]) => {
-                  const groupGridCols =
-                    items.length === 1
-                      ? 'grid-cols-1'
-                      : items.length === 3
-                      ? 'grid-cols-1 md:grid-cols-3'
-                      : 'grid-cols-1 md:grid-cols-2';
                   const groupEnabled = items.filter((i) => editionConfig.features[i.key]).length;
                   return (
                     <div key={groupName}>
@@ -569,73 +592,69 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                           已开 {groupEnabled} / {items.length}
                         </span>
                       </div>
-                      <div className={`grid gap-px bg-[#EDF2F7] ${groupGridCols}`}>
-                        {items.map((item, idx) => {
-                          const on = Boolean(editionConfig.features[item.key]);
-                          const loading = syncingKey === `feat:${item.key}`;
-                          const spanFullOnOddLast =
-                            items.length > 3 &&
-                            items.length % 2 === 1 &&
-                            idx === items.length - 1;
-                          const isOptionalOffDefault =
-                            item.key === 'basics.channel' || item.key === 'commerce.loan';
+                      <div className="overflow-hidden bg-white">
+                        <div className="-mb-px -mr-px grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
+                          {items.map((item) => {
+                            const on = Boolean(editionConfig.features[item.key]);
+                            const loading = syncingKey === `feat:${item.key}`;
+                            const isOptionalOffDefault =
+                              item.key === 'basics.channel' || item.key === 'commerce.loan';
 
-                          return (
-                            <div
-                              key={item.key}
-                              onClick={() => void handleToggleFeature(item.key)}
-                              className={`flex cursor-pointer items-start justify-between gap-4 px-5 py-3.5 transition-colors ${
-                                spanFullOnOddLast ? 'md:col-span-2' : ''
-                              } ${
-                                on
-                                  ? 'bg-white hover:bg-[#F8FAFF]'
-                                  : 'bg-[#FCFDFE] hover:bg-[#F8FAFC]'
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span
-                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                      on ? 'bg-[#2356D8]' : 'bg-slate-300'
-                                    }`}
-                                  />
-                                  <span
-                                    className={`text-[12.5px] font-semibold ${
-                                      on ? 'text-slate-900' : 'text-slate-500'
-                                    }`}
-                                  >
-                                    {item.label}
-                                  </span>
-                                  {isOptionalOffDefault && (
+                            return (
+                              <div
+                                key={item.key}
+                                onClick={() => void handleToggleFeature(item.key)}
+                                className={`flex cursor-pointer items-start justify-between gap-3 border-b border-r border-[#EDF2F7] px-5 py-3.5 transition-colors ${
+                                  on
+                                    ? 'bg-white hover:bg-[#F8FAFF]'
+                                    : 'bg-[#FCFDFE] hover:bg-[#F8FAFC]'
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
                                     <span
-                                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${
-                                        on
-                                          ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
-                                          : 'bg-amber-50 text-[#B45309] ring-amber-200'
+                                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                        on ? 'bg-[#2356D8]' : 'bg-slate-300'
+                                      }`}
+                                    />
+                                    <span
+                                      className={`text-[12.5px] font-semibold ${
+                                        on ? 'text-slate-900' : 'text-slate-500'
                                       }`}
                                     >
-                                      {on ? '已开启' : '默认关闭'}
+                                      {item.label}
                                     </span>
-                                  )}
+                                    {isOptionalOffDefault && (
+                                      <span
+                                        className={`rounded px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset ${
+                                          on
+                                            ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+                                            : 'bg-amber-50 text-[#B45309] ring-amber-200'
+                                        }`}
+                                      >
+                                        {on ? '已开启' : '默认关闭'}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-1 pl-3.5 text-[11.5px] leading-snug text-slate-500">
+                                    {item.desc}
+                                  </div>
                                 </div>
-                                <div className="mt-1 pl-3.5 text-[11.5px] leading-snug text-slate-500">
-                                  {item.desc}
-                                </div>
+                                <span
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="mt-0.5 shrink-0"
+                                >
+                                  <Switch
+                                    size="small"
+                                    checked={on}
+                                    loading={loading}
+                                    onChange={() => void handleToggleFeature(item.key)}
+                                  />
+                                </span>
                               </div>
-                              <span
-                                onClick={(e) => e.stopPropagation()}
-                                className="mt-0.5 shrink-0"
-                              >
-                                <Switch
-                                  size="small"
-                                  checked={on}
-                                  loading={loading}
-                                  onChange={() => void handleToggleFeature(item.key)}
-                                />
-                              </span>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
                   );
@@ -648,13 +667,14 @@ export const UnifiedAuthCenterPage: React.FC = () => {
 
       {/* 视角 3：登录安全与在线会话 */}
       {tab === 'security' && (
-        <div className="space-y-4 px-4 py-4 pb-6 lg:px-6">
+        <div className="space-y-3.5 px-4 py-3.5 pb-5 lg:px-6">
           {/* 在线登录会话（当前会话置顶保护） */}
           <SurfaceCard
             title="在线登录会话"
             badge={`${filteredSessions.length} 在线`}
             icon={<ShieldCheck className="h-3.5 w-3.5" />}
             noPadding
+            className="[&_.ant-table-thead_th::before]:!hidden [&_.ant-table-tbody>tr>td]:!py-1.5 [&_.ant-table-pagination]:!my-2 [&_.ant-table-pagination]:!px-4"
             extra={
               <div className="flex items-center gap-2">
                 <Input
@@ -663,9 +683,30 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                   prefix={<SearchOutlined className="text-slate-400" />}
                   placeholder="搜索用户、角色、IP 或终端"
                   value={sessionKeyword}
-                  onChange={(e) => setSessionKeyword(e.target.value)}
-                  style={{ width: 228 }}
+                  onChange={(e) => {
+                    setSessionKeyword(e.target.value);
+                    setSessionPage(1);
+                  }}
+                  style={{ width: 220 }}
                 />
+                <Popconfirm
+                  title={`确认下线其余 ${otherSessions.length} 条在线会话？`}
+                  okText="确认下线"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  disabled={otherSessions.length === 0 || batchKicking || sessionsLoading}
+                  onConfirm={() => void handleKickOtherSessions()}
+                >
+                  <Button
+                    size="small"
+                    icon={<LogOut className="h-3 w-3" />}
+                    loading={batchKicking}
+                    disabled={otherSessions.length === 0 || sessionsLoading}
+                    className="inline-flex items-center hover:!border-rose-300 hover:!bg-rose-50 hover:!text-[#DC2626] disabled:hover:!border-[#d9d9d9] disabled:hover:!bg-transparent disabled:hover:!text-[rgba(0,0,0,0.25)]"
+                  >
+                    下线其他会话
+                  </Button>
+                </Popconfirm>
                 <Button
                   size="small"
                   icon={<ReloadOutlined />}
@@ -680,12 +721,23 @@ export const UnifiedAuthCenterPage: React.FC = () => {
             <Table<OnlineSessionRecord>
               size="small"
               rowKey="id"
-              loading={sessionsLoading}
+              loading={sessionsLoading || batchKicking}
               columns={sessionColumns}
               dataSource={filteredSessions}
               rowClassName={(record) => (record.isCurrent ? 'bg-[#F5F8FF]/65' : '')}
-              pagination={filteredSessions.length > 10 ? { pageSize: 10, size: 'small' } : false}
-              scroll={{ x: 820 }}
+              pagination={
+                filteredSessions.length > 0
+                  ? {
+                      current: safeSessionPage,
+                      pageSize: 6,
+                      size: 'small',
+                      showSizeChanger: false,
+                      showTotal: (total) => `共 ${total} 条会话`,
+                      onChange: (page) => setSessionPage(page),
+                    }
+                  : false
+              }
+              scroll={{ x: 960 }}
               locale={{
                 emptyText: (
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前无在线会话记录" />
@@ -694,9 +746,9 @@ export const UnifiedAuthCenterPage: React.FC = () => {
             />
           </SurfaceCard>
 
-          {/* 单点登录应用 (SSO) */}
+          {/* 单点登录应用 */}
           <SurfaceCard
-            title="单点登录应用 (SSO)"
+            title="单点登录应用"
             badge={`${enabledAppsCount} / ${apps.length} 启用`}
             icon={<KeyRound className="h-3.5 w-3.5" />}
             noPadding
@@ -705,13 +757,13 @@ export const UnifiedAuthCenterPage: React.FC = () => {
               {apps.map((app) => (
                 <div
                   key={app.id}
-                  className={`flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-[#F8FAFF] ${
+                  className={`flex flex-wrap items-center justify-between gap-4 px-5 py-2.5 transition-colors hover:bg-[#F8FAFF] ${
                     app.enabled ? '' : 'opacity-65'
                   }`}
                 >
-                  <div className="flex min-w-[260px] flex-1 items-center gap-3.5">
+                  <div className="flex min-w-[260px] flex-1 items-center gap-3">
                     <span
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${app.tone}`}
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${app.tone}`}
                     >
                       <KeyRound className="h-4 w-4" />
                     </span>
@@ -722,7 +774,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                           {app.category}
                         </span>
                       </div>
-                      <div className="mt-1 truncate font-mono text-[11px] text-slate-400">
+                      <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
                         {app.entryUrl}
                       </div>
                     </div>

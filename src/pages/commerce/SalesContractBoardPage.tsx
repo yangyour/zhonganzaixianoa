@@ -168,7 +168,7 @@ export const SalesContractBoardPage: React.FC = () => {
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<ContractSubTab>('main');
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewContractId, setPreviewContractId] = useState<string | null>(null);
 
   // 远程数据源与防风暴刷新版本号
   const [remoteContracts, setRemoteContracts] = useState<HubRow[] | null>(null);
@@ -444,6 +444,15 @@ export const SalesContractBoardPage: React.FC = () => {
         ? remoteFulfillment.contract
         : null),
     [contracts, activeId, remoteFulfillment]
+  );
+
+  const previewContract = useMemo(
+    () =>
+      previewContractId
+        ? contracts.find((c) => c.id === previewContractId) ||
+          (activeContract?.id === previewContractId ? activeContract : null)
+        : null,
+    [previewContractId, contracts, activeContract]
   );
 
   const activeContractId = activeContract?.id ?? null;
@@ -1349,10 +1358,7 @@ export const SalesContractBoardPage: React.FC = () => {
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              setActiveId(row.id);
-                              setPreviewOpen(true);
-                            }}
+                            onClick={() => setPreviewContractId(row.id)}
                             className="rounded-full px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-[#EDF2F7] hover:text-[#2356D8]"
                           >
                             制式
@@ -1399,7 +1405,7 @@ export const SalesContractBoardPage: React.FC = () => {
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setPreviewOpen(true)}
+                onClick={() => setPreviewContractId(activeContract.id)}
                 className="oa-btn-ghost h-7 px-2.5 text-[11.5px]"
               >
                 <FileCheck2 className="h-3.5 w-3.5 text-[#2356D8]" />
@@ -1531,7 +1537,7 @@ export const SalesContractBoardPage: React.FC = () => {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setPreviewOpen(true)}
+                            onClick={() => setPreviewContractId(activeContract.id)}
                             className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#DCE7FE]"
                           >
                             待电子用印
@@ -2523,7 +2529,7 @@ export const SalesContractBoardPage: React.FC = () => {
                                   <div className="flex shrink-0 items-center gap-1.5">
                                     <button
                                       type="button"
-                                      onClick={() => setPreviewOpen(true)}
+                                      onClick={() => setPreviewContractId(activeContract.id)}
                                       className="rounded-lg bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8] transition hover:bg-[#DCE7FE]"
                                     >
                                       预览
@@ -2562,9 +2568,9 @@ export const SalesContractBoardPage: React.FC = () => {
       </Drawer>
 
       <StandardContractPreviewModal
-        open={previewOpen}
-        onClose={() => setPreviewOpen(false)}
-        contract={activeContract}
+        open={Boolean(previewContract)}
+        onClose={() => setPreviewContractId(null)}
+        contract={previewContract}
         onSigned={(snapshot) => {
           setSignedOverrides((prev) => ({ ...prev, [snapshot.contractId]: snapshot }));
           setRemoteContracts((prev) =>

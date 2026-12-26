@@ -1649,15 +1649,40 @@ export function recommendCustomerHandoverSuccessor(params: {
   employees: HrEmployeeArchive[];
 }): HandoverSuccessorRec[] {
   const { fromOwner, targetCustomers, allCustomers, projects, employees } = params;
-  const targetCusNames = new Set(targetCustomers.map((c) => c.name));
+  const targetCusTerms = targetCustomers
+    .flatMap((c) => [c.name, c.shortName])
+    .filter((v): v is string => Boolean(v && v.trim().length >= 2))
+    .map((v) => v.trim());
   const relatedBrands = new Set<string>();
+
+  const collectVendorsFromText = (text?: string) => {
+    if (!text) return;
+    KNOWN_VENDORS.forEach((v) => {
+      if (v.patterns.some((p) => p.test(text))) {
+        relatedBrands.add(v.brand);
+      }
+    });
+  };
 
   targetCustomers.forEach((c) => {
     (c.purchasePreference || []).forEach((b) => relatedBrands.add(normalizeVendorBrand(b)));
+    collectVendorsFromText(c.workPlanSummary);
+    collectVendorsFromText(c.ironTriangleAdmissionNote);
   });
   projects.forEach((p) => {
-    if (targetCusNames.has(p.customerName) && p.brand) {
-      relatedBrands.add(normalizeVendorBrand(p.brand));
+    const pCusTerms = [p.customerName, p.customerShortName]
+      .filter((v): v is string => Boolean(v && v.trim().length >= 2))
+      .map((v) => v.trim());
+    const matchedCustomer =
+      pCusTerms.some((pCus) =>
+        targetCusTerms.some((term) => term === pCus || term.includes(pCus) || pCus.includes(term))
+      );
+    if (matchedCustomer) {
+      if (p.brand) relatedBrands.add(normalizeVendorBrand(p.brand));
+      collectVendorsFromText(p.name);
+      (p.items || []).forEach((it) => {
+        if (it.brand) relatedBrands.add(normalizeVendorBrand(it.brand));
+      });
     }
   });
 
@@ -1671,21 +1696,28 @@ export function recommendCustomerHandoverSuccessor(params: {
   return salesPool
     .map((e) => {
       const currentClients = allCustomers.filter((c) => c.salesOwner === e.name).length;
-      const empVendors = e.certificates
-        .filter((c) => c.vendor)
-        .map((c) => normalizeVendorBrand(c.vendor));
-      const matchedVendors = Array.from(
-        new Set(empVendors.filter((v) => relatedBrands.has(v)))
+      const empVendors = Array.from(
+        new Set(
+          e.certificates
+            .filter((c) => c.vendor)
+            .map((c) => normalizeVendorBrand(c.vendor))
+            .filter(Boolean)
+        )
       );
+      const strictMatched = empVendors.filter((v) => relatedBrands.has(v));
+      const matchedVendors = strictMatched.length > 0 ? strictMatched : empVendors.slice(0, 2);
       const score =
-        matchedVendors.length * 14 +
+        strictMatched.length * 14 +
+        (strictMatched.length === 0 && empVendors.length > 0 ? 4 : 0) +
         e.currentPerfScore * 0.45 +
         e.competencyScores.d3 * 0.35 -
         currentClients * 3.5;
 
       const reason =
-        (matchedVendors.length > 0
-          ? `持 ${matchedVendors.join('/')} 对应认证 · `
+        (strictMatched.length > 0
+          ? `持 ${strictMatched.join('/')} 对应认证 · `
+          : matchedVendors.length > 0
+          ? `持 ${matchedVendors.join('/')} 认证 · `
           : '') +
         `绩效 ${e.currentPerfGrade} 级 · 现管 ${currentClients} 家负荷适中`;
 

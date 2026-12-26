@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -55,6 +55,7 @@ import {
 } from '@/components/ui/TableKit';
 import { calcPortraitMatchScore } from '@/mock/hrSeedData';
 import { useHRStore } from '@/store/HRStoreContext';
+import { useOAStore } from '@/store/OAStoreContext';
 import type {
   CompetencyFiveScores,
   HrPerformanceGrade,
@@ -189,6 +190,17 @@ const PORTRAIT_TRACKS: { value: PortraitTrackKey; short: string }[] = [
 
 export const TalentReviewPortraitPage: React.FC = () => {
   const navigate = useNavigate();
+  const { isFeatureEnabled } = useOAStore();
+  const channelEnabled = isFeatureEnabled('basics.channel');
+  const formatDimLabel = useCallback(
+    (label: string) => {
+      if (channelEnabled) return label;
+      if (label === '渠道赋能度') return '生态协同度';
+      if (label === '新渠道开拓') return '新业务开拓';
+      return label;
+    },
+    [channelEnabled]
+  );
   const {
     employees,
     portraitMolds,
@@ -250,15 +262,15 @@ export const TalentReviewPortraitPage: React.FC = () => {
     setEditMoldOpen(true);
   };
 
-  const handleSaveMold = () => {
-    updatePortraitMold(activePortraitTrack, {
+  const handleSaveMold = async () => {
+    const ok = await updatePortraitMold(activePortraitTrack, {
       educationReq: mEdu.trim() || activeMold.educationReq,
       expReq: mExp.trim() || activeMold.expReq,
       coreVendors: mVendors.length ? mVendors : activeMold.coreVendors,
       hiringTraits: mTraits.length ? mTraits : activeMold.hiringTraits,
       benchmarkScores: { ...mScores },
     });
-    setEditMoldOpen(false);
+    if (ok) setEditMoldOpen(false);
   };
 
   const evaluatedEmployees = useMemo(() => {
@@ -336,15 +348,15 @@ export const TalentReviewPortraitPage: React.FC = () => {
         ? Math.round(trackEmps.reduce((s, e) => s + e.competencyScores[key], 0) / trackEmps.length)
         : 80;
 
-    return activeMold.dimensionLabels.map((label, idx) => {
+    return activeMold.dimensionLabels.map((rawLabel, idx) => {
       const k = `d${idx + 1}` as keyof CompetencyFiveScores;
       return {
-        label,
+        label: formatDimLabel(rawLabel),
         primary: activeMold.benchmarkScores[k],
         secondary: avg(k),
       };
     });
-  }, [employees, activePortraitTrack, activeMold]);
+  }, [employees, activePortraitTrack, activeMold, formatDimLabel]);
 
   const cellPy = rowPadY(density);
 
@@ -951,10 +963,10 @@ export const TalentReviewPortraitPage: React.FC = () => {
             <div className="grid grid-cols-1 items-center gap-5 md:grid-cols-12">
               <div className="md:col-span-6">
                 <DualPortraitRadar
-                  axes={activeMold.dimensionLabels.map((label, idx) => {
+                  axes={activeMold.dimensionLabels.map((rawLabel, idx) => {
                     const k = `d${idx + 1}` as keyof CompetencyFiveScores;
                     return {
-                      label,
+                      label: formatDimLabel(rawLabel),
                       primary: mScores[k],
                       secondary: portraitRadarAxes[idx]?.secondary ?? 80,
                     };
@@ -965,7 +977,8 @@ export const TalentReviewPortraitPage: React.FC = () => {
                 />
               </div>
               <div className="space-y-3 md:col-span-6">
-                {activeMold.dimensionLabels.map((label, idx) => {
+                {activeMold.dimensionLabels.map((rawLabel, idx) => {
+                  const label = formatDimLabel(rawLabel);
                   const key = `d${idx + 1}` as keyof CompetencyFiveScores;
                   return (
                     <MetricSliderRow
@@ -1083,14 +1096,14 @@ export const TalentReviewPortraitPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  updatePortraitMold(activePortraitTrack, {
+                onClick={async () => {
+                  const ok = await updatePortraitMold(activePortraitTrack, {
                     benchmarkScores: minedProfile.recommendedScores,
                     coreVendors: Array.from(
                       new Set([...activeMold.coreVendors, ...minedProfile.newVendorsToInclude])
                     ),
                   });
-                  setMineOpen(false);
+                  if (ok) setMineOpen(false);
                 }}
                 className="oa-btn-brand text-xs"
               >
@@ -1122,7 +1135,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
           >
             <DualPortraitRadar
               axes={minedProfile.dimensionDiffs.map((d) => ({
-                label: d.label,
+                label: formatDimLabel(d.label),
                 primary: d.recommended,
                 secondary: d.currentBench,
               }))}
@@ -1133,7 +1146,9 @@ export const TalentReviewPortraitPage: React.FC = () => {
             <div className="mt-3 divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
               {minedProfile.dimensionDiffs.map((d) => (
                 <div key={d.label} className="flex items-center justify-between gap-3 py-2.5">
-                  <span className="w-24 shrink-0 font-semibold text-slate-800">{d.label}</span>
+                  <span className="w-24 shrink-0 font-semibold text-slate-800">
+                    {formatDimLabel(d.label)}
+                  </span>
                   <div className="hidden flex-1 sm:block">
                     <BulletBar
                       value={d.recommended}

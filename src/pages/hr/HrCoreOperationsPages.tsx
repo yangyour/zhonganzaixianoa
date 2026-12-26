@@ -104,7 +104,9 @@ import {
   canManageCompensation,
   filterAuthorizedPayrolls,
   filterAuthorizedSalaryLogs,
+  hrApi,
   maskSalaryDisplay,
+  type OrgAccountOption,
 } from '@/services/api/hr.api';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
@@ -139,7 +141,7 @@ const VENDOR_CERT_CHOICES = ['华为', '深信服', 'IP-guard', '腾讯云', '�
  * 1. 组织人事系统 —— 员工全周期档案（入职至离职留底 · 简历 · 证书 · 历年薪绩荣誉）
  * ========================================================================== */
 export const EmployeeArchivePage: React.FC = () => {
-  const { pushToast, hasPermission } = useOAStore();
+  const { user, pushToast, hasPermission } = useOAStore();
   const {
     employees,
     portraitMolds,
@@ -165,6 +167,9 @@ export const EmployeeArchivePage: React.FC = () => {
 
   const [newOpen, setNewOpen] = useState(false);
   const [inspectOpen, setInspectOpen] = useState(false);
+  const [fEmployeeId, setFEmployeeId] = useState('');
+  const [unarchivedAccounts, setUnarchivedAccounts] = useState<OrgAccountOption[]>([]);
+  const [creatingEmp, setCreatingEmp] = useState(false);
   const [fName, setFName] = useState('');
   const [fDept, setFDept] = useState(DEPT_OPTIONS[0]);
   const [fTitle, setFTitle] = useState('高级客户经理');
@@ -179,6 +184,18 @@ export const EmployeeArchivePage: React.FC = () => {
   const [fResumeSummary, setFResumeSummary] = useState('');
   const [fVendors, setFVendors] = useState<string[]>([]);
   const [fParsedScores, setFParsedScores] = useState<CompetencyFiveScores | undefined>(undefined);
+
+  useEffect(() => {
+    if (!newOpen || !user?.isAdmin) return;
+    let active = true;
+    const existingIds = new Set(employees.map((e) => e.id));
+    void hrApi.listOrgUnarchivedUsers(existingIds).then((list) => {
+      if (active) setUnarchivedAccounts(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [newOpen, user?.isAdmin, employees]);
 
   const inspectAlertCount = useMemo(
     () => auditOrgCredentials(employees, portraitMolds).expiringCerts.length,
@@ -281,33 +298,44 @@ export const EmployeeArchivePage: React.FC = () => {
   );
   const cellPy = rowPadY(density);
 
-  const handleCreate = () => {
-    if (!fName.trim() || !fTitle.trim()) return;
-    addEmployee({
-      name: fName,
-      dept: fDept,
-      title: fTitle,
-      track: fTrack,
-      education: fEdu,
-      school: fSchool,
-      major: fMajor,
-      workYears: fYears,
-      phone: fPhone,
-      baseMonthlySalary: fSalary,
-      previousCompany: fLastCo || undefined,
-      resumeSummary: fResumeSummary || undefined,
-      vendorCerts: fVendors.length > 0 ? fVendors : undefined,
-      competencyScores: fParsedScores,
-    });
-    setFName('');
-    setFSchool('');
-    setFMajor('');
-    setFPhone('');
-    setFLastCo('');
-    setFResumeSummary('');
-    setFVendors([]);
-    setFParsedScores(undefined);
-    setNewOpen(false);
+  const handleCreate = async () => {
+    if (!fName.trim() || !fTitle.trim() || creatingEmp) return;
+    setCreatingEmp(true);
+    try {
+      const selectedAcc = unarchivedAccounts.find((a) => a.id === fEmployeeId);
+      const ok = await addEmployee({
+        employeeId: selectedAcc?.id || fEmployeeId || undefined,
+        deptId: selectedAcc?.deptId || undefined,
+        username: selectedAcc?.username || undefined,
+        name: fName,
+        dept: fDept,
+        title: fTitle,
+        track: fTrack,
+        education: fEdu,
+        school: fSchool,
+        major: fMajor,
+        workYears: fYears,
+        phone: fPhone,
+        baseMonthlySalary: fSalary,
+        previousCompany: fLastCo || undefined,
+        resumeSummary: fResumeSummary || undefined,
+        vendorCerts: fVendors.length > 0 ? fVendors : undefined,
+        competencyScores: fParsedScores,
+      });
+      if (!ok) return;
+      setFEmployeeId('');
+      setFName('');
+      setFSchool('');
+      setFMajor('');
+      setFPhone('');
+      setFLastCo('');
+      setFResumeSummary('');
+      setFVendors([]);
+      setFParsedScores(undefined);
+      setNewOpen(false);
+    } finally {
+      setCreatingEmp(false);
+    }
   };
 
   return (
@@ -775,6 +803,35 @@ export const EmployeeArchivePage: React.FC = () => {
 
           <DrawerSection title="基础身份与岗位归属" icon={<Briefcase className="h-3.5 w-3.5" />}>
             <div className="space-y-3.5">
+              {unarchivedAccounts.length > 0 && (
+                <FormField label="关联已有在职账号">
+                  <select
+                    value={fEmployeeId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setFEmployeeId(nextId);
+                      const acc = unarchivedAccounts.find((a) => a.id === nextId);
+                      if (acc) {
+                        setFName(acc.name);
+                        if (acc.title) setFTitle(acc.title);
+                        if (acc.phone) setFPhone(acc.phone);
+                        const matchedDept = DEPT_OPTIONS.find(
+                          (d) => d === acc.deptName || (acc.deptName && d.includes(acc.deptName))
+                        );
+                        if (matchedDept) setFDept(matchedDept);
+                      }
+                    }}
+                    className="oa-input w-full"
+                  >
+                    <option value="">自动开通新系统账号并建档</option>
+                    {unarchivedAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}（{acc.username}）{acc.deptName ? ` · ${acc.deptName}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+              )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <FormField label="员工姓名" required>
                   <input
@@ -929,7 +986,8 @@ const FUNNEL_STAGE_COLORS = [
 
 export const RecruitmentPage: React.FC = () => {
   const navigate = useNavigate();
-  const { pushToast } = useOAStore();
+  const { pushToast, isFeatureEnabled } = useOAStore();
+  const channelEnabled = isFeatureEnabled('basics.channel');
   const {
     employees,
     candidates,
@@ -1044,18 +1102,19 @@ export const RecruitmentPage: React.FC = () => {
   const previewMold = portraitMolds[trackFilter === '全部' ? '售前方案' : trackFilter];
   const cellPy = rowPadY(density);
 
-  const handleConfirmOnboard = () => {
+  const handleConfirmOnboard = async () => {
     if (!onboardTargetCand) return;
-    const createdEmpId = onboardCandidate(onboardTargetCand.id);
+    const createdEmpId = await onboardCandidate(onboardTargetCand.id);
+    if (!createdEmpId) return;
     setOnboardTargetId(null);
-    if (open360AfterOnboard && createdEmpId) {
+    if (open360AfterOnboard) {
       openEmployee360(createdEmpId);
     }
   };
 
-  const handleAddCandidate = () => {
+  const handleAddCandidate = async () => {
     if (!cName.trim() || !cTitle.trim()) return;
-    addCandidate({
+    const ok = await addCandidate({
       name: cName,
       applyTitle: cTitle,
       track: cTrack,
@@ -1070,6 +1129,7 @@ export const RecruitmentPage: React.FC = () => {
       interviewer: cInterviewer,
       candScores: cParsedScores,
     });
+    if (!ok) return;
     setCName('');
     setCSchool('');
     setCLastCo('');
@@ -1560,7 +1620,9 @@ export const RecruitmentPage: React.FC = () => {
                 detail={
                   estScore >= 85
                     ? '高度契合岗位标杆模具，请面试官人工复核后推进'
-                    : '基础匹配，建议在初筛中重点核验原厂方案或渠道履历'
+                    : channelEnabled
+                    ? '基础匹配，建议在初筛中重点核验原厂方案或渠道履历'
+                    : '基础匹配，建议在初筛中重点核验原厂方案或客户项目履历'
                 }
                 right={
                   <RingGauge
@@ -2404,11 +2466,24 @@ export const AttendancePage: React.FC = () => {
   const totalOvertimeHours = enrichedAttendance.reduce((s, a) => s + a.overtimeHours, 0);
   const cellPy = rowPadY(density);
 
-  const handleCreateLeave = () => {
+  const handleCreateLeave = async () => {
     if (!rReason.trim()) return;
-    submitLeaveRequest({
-      empName: user?.name || '王海洋',
-      dept: user?.department || '销售一部（政企与制造）',
+    const selfEmp = employees.find(
+      (e) =>
+        (user?.id && e.id === user.id) ||
+        (user?.username &&
+          (e.username.toLowerCase() === user.username.toLowerCase() ||
+            e.id.toLowerCase() === `user:${user.username.toLowerCase()}`)) ||
+        (user?.name && e.name === user.name)
+    );
+    const employeeId =
+      selfEmp?.id ||
+      user?.id ||
+      (user?.username ? `user:${user.username.trim().toLowerCase()}` : undefined);
+    const ok = await submitLeaveRequest({
+      employeeId,
+      empName: user?.name || selfEmp?.name || '王海洋',
+      dept: user?.department || selfEmp?.dept || '销售一部（政企与制造）',
       type: rType,
       startDate: rStart,
       endDate: rEnd,
@@ -2416,6 +2491,7 @@ export const AttendancePage: React.FC = () => {
       reason: rReason.trim(),
       approver: user?.managerName || '陈志远',
     });
+    if (!ok) return;
     setRReason('');
     setReqOpen(false);
     setTab('requests');
@@ -2969,7 +3045,8 @@ export const AttendancePage: React.FC = () => {
  * 4. 薪酬管理系统 —— 薪酬结构可视化 + 月度工资条精算 + 年度调薪与荣誉登记
  * ========================================================================== */
 export const CompensationPage: React.FC = () => {
-  const { user } = useOAStore();
+  const { user, isFeatureEnabled } = useOAStore();
+  const channelEnabled = isFeatureEnabled('basics.channel');
   const {
     employees,
     payrollSlips,
@@ -3125,15 +3202,16 @@ export const CompensationPage: React.FC = () => {
     if (found) setAfterSalary(found.baseMonthlySalary + 1800);
   };
 
-  const handleSaveAdjust = () => {
+  const handleSaveAdjust = async () => {
     if (!hasCompManageAccess || !reason.trim()) return;
-    recordSalaryOrHonor({
+    const ok = await recordSalaryOrHonor({
       empId: selEmpId,
       changeType,
       afterSalary,
       honorTitle,
       reason,
     });
+    if (!ok) return;
     setHonorTitle('');
     setReason('');
     setAdjustOpen(false);
@@ -3785,7 +3863,12 @@ export const CompensationPage: React.FC = () => {
                     className="oa-input w-full"
                   />
                   <QuickPresetChips
-                    options={['年度新渠道开拓先锋', '金牌解决方案架构师', 'MSP 服务卓越之星', '技术创新突破金奖']}
+                    options={[
+                      channelEnabled ? '年度新渠道开拓先锋' : '年度新业务开拓先锋',
+                      '金牌解决方案架构师',
+                      'MSP 服务卓越之星',
+                      '技术创新突破金奖',
+                    ]}
                     activeValue={honorTitle}
                     onSelect={setHonorTitle}
                   />
@@ -3797,7 +3880,11 @@ export const CompensationPage: React.FC = () => {
                   rows={3}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  placeholder="填写关键业绩达成、新开渠道/客户或产品方案贡献事迹"
+                  placeholder={
+                    channelEnabled
+                      ? '填写关键业绩达成、新开渠道/客户或产品方案贡献事迹'
+                      : '填写关键业绩达成、新开客户或产品方案贡献事迹'
+                  }
                   className="oa-input w-full py-2"
                 />
               </FormField>

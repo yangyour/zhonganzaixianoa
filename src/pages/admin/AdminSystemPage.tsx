@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   DatePicker,
@@ -210,9 +210,7 @@ function mapComponentStatusLabel(status: RuntimeComponentStatus['status']): stri
 export const AdminSystemPage: React.FC = () => {
   const { sub = 'common-setting' } = useParams();
   const navigate = useNavigate();
-  const { watermarkEnabled, toggleWatermark, pushToast } = useOAStore();
-  const watermarkRef = useRef(watermarkEnabled);
-  watermarkRef.current = watermarkEnabled;
+  const { watermarkEnabled, setWatermarkEnabled, pushToast } = useOAStore();
   const [watermarkSaving, setWatermarkSaving] = useState(false);
 
   useEffect(() => {
@@ -328,13 +326,11 @@ export const AdminSystemPage: React.FC = () => {
     try {
       const data = await getSystemSettings();
       setSettings(data);
-      if (data.security.watermarkEnabled !== watermarkRef.current) {
-        toggleWatermark();
-      }
+      setWatermarkEnabled(data.security.watermarkEnabled);
     } catch (e) {
       pushToast(e instanceof Error ? e.message : '加载系统配置失败', 'error');
     }
-  }, [pushToast, toggleWatermark]);
+  }, [pushToast, setWatermarkEnabled]);
 
   const loadAdmins = useCallback(async () => {
     setAdminsLoading(true);
@@ -680,10 +676,8 @@ export const AdminSystemPage: React.FC = () => {
   const handleToggleWatermarkSetting = useCallback(
     async (checked: boolean) => {
       if (watermarkSaving) return;
-      const prevChecked = watermarkRef.current;
-      if (checked !== prevChecked) {
-        toggleWatermark();
-      }
+      const prevChecked = settings ? settings.security.watermarkEnabled : watermarkEnabled;
+      setWatermarkEnabled(checked);
       setSettings((prev) =>
         prev ? { ...prev, security: { ...prev.security, watermarkEnabled: checked } } : prev
       );
@@ -701,14 +695,10 @@ export const AdminSystemPage: React.FC = () => {
           },
         });
         setSettings(updated);
-        if (updated.security.watermarkEnabled !== watermarkRef.current) {
-          toggleWatermark();
-        }
+        setWatermarkEnabled(updated.security.watermarkEnabled);
         pushToast(checked ? '防泄密暗水印已开启' : '防泄密暗水印已关闭', 'success');
       } catch (e) {
-        if (watermarkRef.current !== prevChecked) {
-          toggleWatermark();
-        }
+        setWatermarkEnabled(prevChecked);
         setSettings((prev) =>
           prev ? { ...prev, security: { ...prev.security, watermarkEnabled: prevChecked } } : prev
         );
@@ -717,7 +707,7 @@ export const AdminSystemPage: React.FC = () => {
         setWatermarkSaving(false);
       }
     },
-    [pushToast, settings, toggleWatermark, watermarkSaving]
+    [pushToast, setWatermarkEnabled, settings, watermarkEnabled, watermarkSaving]
   );
 
   const handleSaveCommonSettings = async () => {
@@ -1368,7 +1358,7 @@ export const AdminSystemPage: React.FC = () => {
                 setAuditDetail(rec);
               }}
             >
-              Diff
+              变更详情
             </ActionPill>
           </span>
         ),
@@ -1550,7 +1540,7 @@ export const AdminSystemPage: React.FC = () => {
     <div className="flex h-full w-full overflow-hidden bg-[#F7F9FC]">
       {!isMenuDomain && !isDictDomain && !isAuthDomain && !isMethodologyDomain && !isAiAgentsDomain && (
         <AdminSidebar
-          title={isConnectDomain ? '通知与接口' : '系统与审计'}
+          title={isConnectDomain ? '通知与接口' : '系统审计'}
           icon={isConnectDomain ? 'Plug' : 'SlidersHorizontal'}
           accentGradient="from-[#2356D8] to-[#1B44B0]"
           layoutId={isConnectDomain ? 'admin-connect-nav' : 'admin-sys-nav'}
@@ -1580,7 +1570,7 @@ export const AdminSystemPage: React.FC = () => {
         {sub === 'common-setting' && settings && (
           <div>
             <FilterToolbar>
-              <div className="flex w-full max-w-5xl flex-wrap items-center justify-between gap-2.5">
+              <div className="flex w-full flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-3">
                   <StatusBadge value="生效中" />
                   <span className="text-xs tabular-nums text-slate-400">
@@ -1600,7 +1590,7 @@ export const AdminSystemPage: React.FC = () => {
             </FilterToolbar>
 
             <div className="px-4 py-5 lg:px-6">
-              <div className="max-w-5xl space-y-5 text-xs">
+              <div className="w-full space-y-5 text-xs">
               <SurfaceCard title="企业与组织同步">
                 <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                   <div>

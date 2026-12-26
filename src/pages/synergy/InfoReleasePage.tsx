@@ -9,12 +9,14 @@ import {
   ChevronUp,
   Eye,
   FolderOpen,
+  Loader2,
   Megaphone,
   Pin,
   Plus,
   Users,
 } from 'lucide-react';
 import { getLeafChipStyle, getNavIcon } from '@/config/navIcons';
+import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import {
@@ -152,6 +154,10 @@ function hashSeed(str: string): number {
 
 export const InfoReleasePage: React.FC = () => {
   const { articles, addArticle, markArticleRead, user, pushToast } = useOAStore();
+  const isRemote = API_MODE === 'remote';
+  const [remoteArticles, setRemoteArticles] = useState<InfoArticle[]>([]);
+  const [loadingRemote, setLoadingRemote] = useState<boolean>(isRemote);
+  const [remoteLoadError, setRemoteLoadError] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<CatalogKey>('全部');
   const [readFilter, setReadFilter] = useState<'all' | 'unread' | 'read'>('all');
   const [keyword, setKeyword] = useState('');
@@ -170,14 +176,42 @@ export const InfoReleasePage: React.FC = () => {
   const [newSummary, setNewSummary] = useState('');
   const [newContent, setNewContent] = useState('');
 
-  // 与后端文章列表探活联动（remote 模式加载最新列表，mock 模式直接使用 Store）
+  const loadRemoteArticles = useCallback(
+    async (signal?: AbortSignal, options?: { silent?: boolean }) => {
+      if (!isRemote) return;
+      if (!options?.silent) setLoadingRemote(true);
+      try {
+        const res = await synergyApi.listArticles({}, [], signal);
+        if (signal?.aborted) return;
+        setRemoteArticles(res.data);
+        setRemoteLoadError(null);
+      } catch (err) {
+        if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        const message = err instanceof Error ? err.message : '加载资讯列表失败';
+        setRemoteLoadError(message);
+        if (!options?.silent) {
+          pushToast(`加载资讯失败：${message}`, 'error');
+        }
+      } finally {
+        if (!signal?.aborted && !options?.silent) {
+          setLoadingRemote(false);
+        }
+      }
+    },
+    [isRemote, pushToast]
+  );
+
+  // remote 模式直接加载并消费真实数据库文章列表
   useEffect(() => {
+    if (!isRemote) return;
     const controller = new AbortController();
-    void synergyApi
-      .listArticles({ keyword: keyword.trim() || undefined }, articles, controller.signal)
-      .catch(() => {});
+    void loadRemoteArticles(controller.signal);
     return () => controller.abort();
-  }, [articles, keyword]);
+  }, [isRemote, loadRemoteArticles, user?.id]);
+
+  const displayArticles = isRemote ? remoteArticles : articles;
 
   const computeReceiptStats = useCallback(
     (art: InfoArticle) => {
@@ -225,9 +259,9 @@ export const InfoReleasePage: React.FC = () => {
   // 构建 antd Tree 二级分类目录树
   const catalogTreeData: TreeDataNode[] = useMemo(() => {
     const countByCat = (cats: InfoArticle['category'][]) =>
-      articles.filter((a) => cats.includes(a.category)).length;
+      displayArticles.filter((a) => cats.includes(a.category)).length;
     const unreadByCat = (cats: InfoArticle['category'][]) =>
-      articles.filter((a) => cats.includes(a.category) && a.unread).length;
+      displayArticles.filter((a) => cats.includes(a.category) && a.unread).length;
 
     const renderNodeTitle = (
       key: CatalogKey,
@@ -292,8 +326,8 @@ export const InfoReleasePage: React.FC = () => {
         title: renderNodeTitle(
           '全部',
           '全部资讯',
-          articles.length,
-          articles.filter((a) => a.unread).length
+          displayArticles.length,
+          displayArticles.filter((a) => a.unread).length
         ),
       },
       ...groups.map((gKey) => {
@@ -314,7 +348,7 @@ export const InfoReleasePage: React.FC = () => {
         };
       }),
     ];
-  }, [articles, selectedKey]);
+  }, [displayArticles, selectedKey]);
 
   const activeCategoryLabel = useMemo(() => {
     if (selectedKey === '全部') return '全部资讯';
@@ -326,7 +360,7 @@ export const InfoReleasePage: React.FC = () => {
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    const base = articles.filter((a) => {
+    const base = displayArticles.filter((a) => {
       if (selectedKey !== '全部') {
         if (selectedKey in GROUP_CHILDREN) {
           const cats = GROUP_CHILDREN[selectedKey as keyof typeof GROUP_CHILDREN];
@@ -368,7 +402,7 @@ export const InfoReleasePage: React.FC = () => {
     });
 
     return sorted;
-  }, [articles, selectedKey, readFilter, keyword, sortState]);
+  }, [displayArticles, selectedKey, readFilter, keyword, sortState]);
 
   const avgReadRate = useMemo(() => {
     if (filtered.length === 0) return 0;
@@ -377,8 +411,8 @@ export const InfoReleasePage: React.FC = () => {
   }, [filtered, computeReceiptStats]);
 
   const readingArticle = useMemo(
-    () => articles.find((a) => a.id === readingId) || null,
-    [articles, readingId]
+    () => displayArticles.find((a) => a.id === readingId) || null,
+    [displayArticles, readingId]
   );
 
   const readingFilteredIdx = readingArticle
@@ -396,14 +430,39 @@ export const InfoReleasePage: React.FC = () => {
   );
 
   const openArticle = useCallback(
-    (art: InfoArticle) => {
-      markArticleRead(art.id);
-      setLocalReadByMe((prev) => ({ ...prev, [art.id]: true }));
+    async (art: InfoArticle) => {
       setReadingId(art.id);
       setShowReceiptDetail(false);
-      void synergyApi.markArticleRead(art.id);
+      if (!isRemote) {
+        markArticleRead(art.id);
+        setLocalReadByMe((prev) => ({ ...prev, [art.id]: true }));
+        return;
+      }
+      const res = await synergyApi.markArticleRead(art.id);
+      if (res.ok === false || res.source === 'fallback') {
+        pushToast(res.error || res.fallbackReason || '记录已读回执失败', 'error');
+        return;
+      }
+      setLocalReadByMe((prev) => ({ ...prev, [art.id]: true }));
+      setRemoteArticles((prev) =>
+        prev.map((item) =>
+          item.id === art.id
+            ? {
+                ...item,
+                unread: false,
+                views:
+                  typeof res.data.views === 'number'
+                    ? res.data.views
+                    : item.unread
+                    ? item.views + 1
+                    : item.views,
+              }
+            : item
+        )
+      );
+      markArticleRead(art.id);
     },
-    [markArticleRead]
+    [isRemote, markArticleRead, pushToast]
   );
 
   const handlePublish = async () => {
@@ -428,26 +487,37 @@ export const InfoReleasePage: React.FC = () => {
 
     try {
       const res = await synergyApi.createArticle(draftPayload);
-      addArticle({
-        category: res.data.category,
-        title: res.data.title,
-        author: res.data.author,
-        targetAudience: res.data.targetAudience,
-        version: res.data.version,
-        date: res.data.date,
-        pinned: res.data.pinned,
-        unread: true,
-        summary: res.data.summary,
-        content: res.data.content,
-      });
-      if (res.source === 'fallback' && res.fallbackReason) {
-        pushToast(`已保存至本地列表（${res.fallbackReason}）`, 'info');
+      if (isRemote) {
+        const saved = res.data;
+        setRemoteArticles((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
+        pushToast(`已发布资讯「${saved.title}」`, 'success');
+        setNewTitle('');
+        setNewSummary('');
+        setNewContent('');
+        setNewPinned(false);
+        setCreateOpen(false);
+        void loadRemoteArticles(undefined, { silent: true });
+      } else {
+        addArticle({
+          category: res.data.category,
+          title: res.data.title,
+          author: res.data.author,
+          targetAudience: res.data.targetAudience,
+          version: res.data.version,
+          date: res.data.date,
+          pinned: res.data.pinned,
+          unread: true,
+          summary: res.data.summary,
+          content: res.data.content,
+        });
+        setNewTitle('');
+        setNewSummary('');
+        setNewContent('');
+        setNewPinned(false);
+        setCreateOpen(false);
       }
-      setNewTitle('');
-      setNewSummary('');
-      setNewContent('');
-      setNewPinned(false);
-      setCreateOpen(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '发布失败，请稍后重试', 'error');
     } finally {
       setPublishing(false);
     }
@@ -472,7 +542,7 @@ export const InfoReleasePage: React.FC = () => {
               资讯目录树
             </span>
             <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#1D46B8]">
-              未读 {articles.filter((a) => a.unread).length}
+              未读 {displayArticles.filter((a) => a.unread).length}
             </span>
           </div>
           <div className="flex-1 overflow-y-auto pr-0.5">
@@ -523,7 +593,7 @@ export const InfoReleasePage: React.FC = () => {
                   {
                     value: 'unread',
                     label: '未读',
-                    count: articles.filter((a) => a.unread).length,
+                    count: displayArticles.filter((a) => a.unread).length,
                   },
                   { value: 'read', label: '已读' },
                 ]}
@@ -581,7 +651,22 @@ export const InfoReleasePage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.length === 0 ? (
+                  {isRemote && loadingRemote && displayArticles.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-12 text-center text-xs text-slate-400">
+                        <span className="inline-flex items-center gap-2">
+                          <Loader2 className="h-4 w-4 animate-spin text-[#2356D8]" />
+                          正在加载资讯列表...
+                        </span>
+                      </td>
+                    </tr>
+                  ) : isRemote && remoteLoadError && displayArticles.length === 0 ? (
+                    <TableEmptyState
+                      colSpan={6}
+                      title={`加载失败：${remoteLoadError}`}
+                      onReset={() => void loadRemoteArticles()}
+                    />
+                  ) : filtered.length === 0 ? (
                     <TableEmptyState
                       colSpan={6}
                       title="暂无匹配资讯"
@@ -601,7 +686,7 @@ export const InfoReleasePage: React.FC = () => {
                       return (
                         <tr
                           key={art.id}
-                          onClick={() => openArticle(art)}
+                          onClick={() => void openArticle(art)}
                           className={`oa-row group cursor-pointer ${
                             art.unread ? 'bg-[#F8FAFF]/60 shadow-[inset_3px_0_0_#2356D8]' : ''
                           }`}
@@ -668,7 +753,7 @@ export const InfoReleasePage: React.FC = () => {
               </table>
             </div>
             <TableFooter
-              total={articles.length}
+              total={displayArticles.length}
               filteredTotal={filtered.length}
               summaryMetrics={[
                 {
@@ -703,10 +788,12 @@ export const InfoReleasePage: React.FC = () => {
               <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
                 {readingArticle.category}
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
-                <CheckCircle2 className="h-3 w-3" />
-                已确认阅读
-              </span>
+              {(!readingArticle.unread || Boolean(localReadByMe[readingArticle.id])) && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                  <CheckCircle2 className="h-3 w-3" />
+                  已确认阅读
+                </span>
+              )}
             </div>
           ) : undefined
         }
@@ -718,7 +805,7 @@ export const InfoReleasePage: React.FC = () => {
               <button
                 type="button"
                 disabled={!prevFilteredArt}
-                onClick={() => prevFilteredArt && openArticle(prevFilteredArt)}
+                onClick={() => prevFilteredArt && void openArticle(prevFilteredArt)}
                 className="oa-btn-ghost h-8 max-w-[42%] text-xs disabled:opacity-40"
               >
                 <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
@@ -732,7 +819,7 @@ export const InfoReleasePage: React.FC = () => {
               <button
                 type="button"
                 disabled={!nextFilteredArt}
-                onClick={() => nextFilteredArt && openArticle(nextFilteredArt)}
+                onClick={() => nextFilteredArt && void openArticle(nextFilteredArt)}
                 className="oa-btn-ghost h-8 max-w-[42%] text-xs disabled:opacity-40"
               >
                 <span className="truncate">

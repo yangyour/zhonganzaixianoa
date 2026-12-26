@@ -2114,7 +2114,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                           <ReportStatusBadge value={wp.status} />
                         </td>
                         <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right tabular-nums text-slate-400">
-                          {wp.createdAt}
+                          {wp.createdAt ? String(wp.createdAt).slice(0, 10) : '—'}
                         </td>
                       </tr>
                     ))

@@ -1,5 +1,6 @@
 import { BRAND_CONFIG } from '@/config/brand';
 import {
+  API_BASE_URL,
   API_MODE,
   GO_API_ENDPOINTS,
   getAuthToken,
@@ -49,6 +50,13 @@ const DEFAULT_ONLINE_SESSIONS: OnlineSessionRecord[] = [
 
 export function isRemoteApiMode(): boolean {
   return API_MODE === 'remote';
+}
+
+function hasRemoteAuthToken(): boolean {
+  const token = getAuthToken()?.trim();
+  return Boolean(
+    token && token !== 'null' && token !== 'undefined' && !token.startsWith('local-session-')
+  );
 }
 
 function isBackendUnavailableError(err: unknown): boolean {
@@ -264,11 +272,11 @@ export async function login(
 
 /** 退出登录并清理本地 JWT Token（POST /api/v1/auth/logout） */
 export async function logout(): Promise<ApiResponse<{ loggedOut: boolean }>> {
-  if (API_MODE === 'remote' && getAuthToken()) {
+  if (API_MODE === 'remote' && hasRemoteAuthToken()) {
     try {
       await request<unknown>('/auth/logout', { method: 'POST' });
     } catch {
-      // 忽略网络不可达或已失效会话
+      // 忽略网络不可达或已失效会话，确保本地态一定清理
     }
   }
   setAuthToken(null);
@@ -277,7 +285,7 @@ export async function logout(): Promise<ApiResponse<{ loggedOut: boolean }>> {
 
 /** 获取当前登录用户及权限快照（GET /api/v1/auth/me） */
 export async function getMe(): Promise<ApiResponse<UserProfile | null>> {
-  if (API_MODE === 'remote' && getAuthToken()) {
+  if (API_MODE === 'remote' && hasRemoteAuthToken()) {
     try {
       const res = await request<Record<string, unknown>>(GO_API_ENDPOINTS.auth.me, { method: 'GET' });
       const rawUser = (res.data?.user as Record<string, unknown> | undefined) || res.data;
@@ -291,26 +299,83 @@ export async function getMe(): Promise<ApiResponse<UserProfile | null>> {
 
 /** 修改当前账号密码（PUT /api/v1/auth/password） */
 export async function changePassword(
+  payload: ChangePasswordPayload
+): Promise<ApiResponse<{ updated: boolean }>>;
+export async function changePassword(
   oldPassword: string,
   newPassword: string
+): Promise<ApiResponse<{ updated: boolean }>>;
+export async function changePassword(
+  oldOrPayload: string | ChangePasswordPayload,
+  newPasswordArg?: string
 ): Promise<ApiResponse<{ updated: boolean }>> {
-  if (!oldPassword.trim() || newPassword.trim().length < 6) {
-    throw new Error('请输入原密码且新密码不少于 6 位');
+  const oldPassword =
+    typeof oldOrPayload === 'string' ? oldOrPayload : oldOrPayload.oldPassword;
+  const newPassword =
+    typeof oldOrPayload === 'string' ? newPasswordArg || '' : oldOrPayload.newPassword;
+
+  if (!oldPassword.trim()) {
+    throw new Error('请输入当前密码');
+  }
+  if (newPassword.trim().length < 6) {
+    throw new Error('新密码长度至少 6 位');
+  }
+  if (newPassword.length > 72) {
+    throw new Error('新密码长度不能超过 72 位');
   }
   if (oldPassword === newPassword) {
     throw new Error('新密码不能与原密码相同');
   }
-  if (API_MODE === 'remote' && getAuthToken()) {
+
+  if (API_MODE === 'remote') {
+    if (!hasRemoteAuthToken()) {
+      throw new Error('登录状态已失效，请重新登录后再修改密码');
+    }
+    const token = getAuthToken()!.trim();
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 15000);
     try {
-      await request<unknown>(GO_API_ENDPOINTS.auth.changePassword, {
+      const response = await fetch(`${API_BASE_URL}${GO_API_ENDPOINTS.auth.changePassword}`, {
         method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({ oldPassword, newPassword }),
+        signal: controller.signal,
       });
-      return okResponse({ updated: true });
+
+      let payload: ApiResponse<{ updated?: boolean }> | null = null;
+      try {
+        payload = (await response.json()) as ApiResponse<{ updated?: boolean }>;
+      } catch {
+        payload = null;
+      }
+
+      if (response.status === 401) {
+        setAuthToken(null);
+        window.dispatchEvent(new CustomEvent('oa:auth-expired'));
+        throw new Error(payload?.message || '登录状态已过期，请重新登录');
+      }
+
+      if (!response.ok || !payload || payload.code !== 0) {
+        throw new Error(payload?.message || `密码修改失败 (${response.status})`);
+      }
+
+      return okResponse({ updated: true }, payload.message || 'ok');
     } catch (err) {
-      if (!isBackendUnavailableError(err)) throw err;
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new Error('密码修改请求超时，请稍后重试');
+      }
+      if (err instanceof TypeError) {
+        throw new Error('无法连接认证服务，请稍后重试');
+      }
+      throw err instanceof Error ? err : new Error('密码修改失败，请稍后重试');
+    } finally {
+      window.clearTimeout(timer);
     }
   }
+
   return okResponse({ updated: true });
 }
 

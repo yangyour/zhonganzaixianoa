@@ -1042,7 +1042,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             className="overflow-hidden border-b border-[#E2E8F0] bg-[#FAFBFD]"
           >
             <div className="px-4 py-3 lg:px-6">
-              <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3 lg:grid-cols-6">
+              <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3 lg:grid-cols-5">
                 <select
                   value={deptFilter}
                   onChange={(e) => {
@@ -1119,15 +1119,18 @@ export const SalesProjectBoardPage: React.FC = () => {
                     </option>
                   ))}
                 </select>
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2.5 border-t border-[#EDF2F7] pt-2.5 text-xs">
                 {loanEnabled && (
-                  <select value={loanStatusFilter} onChange={(e) => setLoanStatusFilter(e.target.value)} className="oa-input h-8 py-1 text-xs">
+                  <select value={loanStatusFilter} onChange={(e) => setLoanStatusFilter(e.target.value)} className="oa-input h-8 w-36 py-1 text-xs">
                     <option value="全部">借测：全部</option>
                     <option value="无借测">无借测</option>
                     <option value="借测中">借测中</option>
                     <option value="已退库">已退库</option>
                   </select>
                 )}
-                <div className="flex items-center gap-1">
+                <span className="shrink-0 text-[11px] font-medium text-slate-500">预签周期</span>
+                <div className="inline-flex items-center gap-1">
                   {[
                     { label: '本月', start: rhythmDates.thisMonthStart, end: rhythmDates.thisMonthEnd },
                     { label: '本季', start: rhythmDates.quarterStart, end: rhythmDates.quarterEnd },
@@ -1142,7 +1145,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                           setDateStart(pre.start);
                           setDateEnd(pre.end);
                         }}
-                        className={`flex-1 rounded-md border py-1.5 text-[11px] font-medium transition ${
+                        className={`rounded-md border px-3 py-1.5 text-[11px] font-medium transition ${
                           active
                             ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
                             : 'border-[#DCE3EE] bg-white text-slate-600 hover:border-[#2356D8] hover:text-[#2356D8]'
@@ -1153,20 +1156,25 @@ export const SalesProjectBoardPage: React.FC = () => {
                     );
                   })}
                 </div>
-                <input
-                  type="date"
-                  value={dateStart}
-                  onChange={(e) => setDateStart(e.target.value)}
-                  className="oa-input h-8 py-1 text-xs tabular-nums"
-                  title="预签开始日期"
-                />
-                <input
-                  type="date"
-                  value={dateEnd}
-                  onChange={(e) => setDateEnd(e.target.value)}
-                  className="oa-input h-8 py-1 text-xs tabular-nums"
-                  title="预签结束日期"
-                />
+                <div className="inline-flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={dateStart}
+                    onChange={(e) => setDateStart(e.target.value)}
+                    className="oa-input h-8 w-[140px] py-1 text-xs tabular-nums"
+                    title="预签开始日期"
+                    aria-label="预签开始日期"
+                  />
+                  <span className="text-slate-400">~</span>
+                  <input
+                    type="date"
+                    value={dateEnd}
+                    onChange={(e) => setDateEnd(e.target.value)}
+                    className="oa-input h-8 w-[140px] py-1 text-xs tabular-nums"
+                    title="预签结束日期"
+                    aria-label="预签结束日期"
+                  />
+                </div>
               </div>
             </div>
           </motion.div>

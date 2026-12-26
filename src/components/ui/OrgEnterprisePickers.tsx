@@ -543,10 +543,10 @@ export const DeptTreePanel: React.FC<DeptTreePanelProps> = ({
           key: dept.id,
           title: editable ? (
             <Dropdown menu={menu} trigger={['contextMenu']}>
-              <div className="w-full">{nodeContent}</div>
+              <div className="min-w-0 w-full overflow-hidden">{nodeContent}</div>
             </Dropdown>
           ) : (
-            nodeContent
+            <div className="min-w-0 w-full overflow-hidden">{nodeContent}</div>
           ),
           children: dept.children?.length ? convert(dept.children, depth + 1) : undefined,
         };
@@ -664,6 +664,7 @@ export const DeptTreePanel: React.FC<DeptTreePanelProps> = ({
         ) : (
           <Tree
             blockNode
+            className="w-full [&_.ant-tree-treenode]:w-full [&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-node-content-wrapper]:flex-1 [&_.ant-tree-node-content-wrapper]:overflow-hidden [&_.ant-tree-title]:block [&_.ant-tree-title]:min-w-0 [&_.ant-tree-title]:overflow-hidden"
             showLine={{ showLeafIcon: false }}
             treeData={treeData}
             selectedKeys={selectedDeptId ? [selectedDeptId] : []}

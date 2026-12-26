@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -38,6 +38,7 @@ import { useOAStore } from '@/store/OAStoreContext';
 
 export const KaClientTargetPage: React.FC = () => {
   const {
+    user,
     visibleCustomers,
     visibleProjects,
     getVisibleHubRows,
@@ -45,8 +46,8 @@ export const KaClientTargetPage: React.FC = () => {
     updateKaClientTarget,
   } = useOAStore();
 
-  const visibleDeliveries = getVisibleHubRows('projectDelivery');
-  const visibleSalesContracts = getVisibleHubRows('salesContracts');
+  const visibleDeliveries = useMemo(() => getVisibleHubRows('projectDelivery'), [getVisibleHubRows]);
+  const visibleSalesContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
   const ironEnabled = isFeatureEnabled('sales.ironTriangle');
   const contractEnabled = isFeatureEnabled('commerce.salesContract');
 
@@ -85,6 +86,21 @@ export const KaClientTargetPage: React.FC = () => {
     ]
   );
 
+  const kaCtxRef = useRef({
+    customers: visibleCustomers,
+    projects: visibleProjects,
+    salesContracts: visibleSalesContracts,
+    deliveries: visibleDeliveries,
+    contractModuleEnabled: contractEnabled,
+  });
+  kaCtxRef.current = {
+    customers: visibleCustomers,
+    projects: visibleProjects,
+    salesContracts: visibleSalesContracts,
+    deliveries: visibleDeliveries,
+    contractModuleEnabled: contractEnabled,
+  };
+
   useEffect(() => {
     if (API_MODE !== 'remote') {
       setRemoteData(null);
@@ -93,31 +109,16 @@ export const KaClientTargetPage: React.FC = () => {
     const ac = new AbortController();
     listKaClientTargets(
       { tier: tierFilter, onlyIron: ironEnabled && onlyIron, keyword },
-      {
-        customers: visibleCustomers,
-        projects: visibleProjects,
-        salesContracts: visibleSalesContracts,
-        deliveries: visibleDeliveries,
-        contractModuleEnabled: contractEnabled,
-      },
+      kaCtxRef.current,
       ac.signal
     )
       .then((res) => {
+        if (ac.signal.aborted) return;
         if (res.source === 'remote') setRemoteData(res.data);
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [
-    tierFilter,
-    ironEnabled,
-    onlyIron,
-    keyword,
-    visibleCustomers,
-    visibleProjects,
-    visibleSalesContracts,
-    visibleDeliveries,
-    contractEnabled,
-  ]);
+  }, [tierFilter, ironEnabled, onlyIron, keyword, contractEnabled, user?.id]);
 
   const data = remoteData ?? localData;
   const { rows, summary } = data;
@@ -443,14 +444,14 @@ export const KaClientTargetPage: React.FC = () => {
                     铁三角 {summary.ironCount} 家
                   </td>
                   <td className="px-2 py-2.5 text-right tabular-nums">
-                    ¥{summary.totalTargetWan.toFixed(1)}万
+                    ¥{summary.totalTargetWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
                   </td>
                   <td className="px-2 py-2.5 text-right tabular-nums text-[#0F8A5F]">
-                    ¥{summary.totalSignedWan.toFixed(1)}万
+                    ¥{summary.totalSignedWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
                   </td>
                   <td className="px-2 py-2.5 text-right tabular-nums">
                     <span className={summary.isCoverageAlert ? 'text-[#DC2626]' : 'text-[#0F8A5F]'}>
-                      ¥{summary.totalMustWinWan.toFixed(1)}万 ·{' '}
+                      ¥{summary.totalMustWinWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万 ·{' '}
                       {summary.mustWinCoverage === null
                         ? '达标'
                         : `${summary.mustWinCoverage.toFixed(2)}x`}
