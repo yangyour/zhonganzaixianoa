@@ -75,6 +75,7 @@ type comment struct {
 func (comment) TableName() string { return "sal_lead_comments" }
 
 type project struct {
+	Items            []product  `json:"items,omitempty" gorm:"foreignKey:ProjectID"`
 	ID               string     `json:"id"`
 	ProjectNo        string     `json:"projectNo"`
 	Name             string     `json:"name"`
@@ -110,12 +111,25 @@ type project struct {
 
 func (project) TableName() string { return "sal_projects" }
 
+// EquipmentFields contains the public, non-cost fields of the equipment form.
+type EquipmentFields struct {
+	ProductName  string `json:"productName"`
+	InvoiceName  string `json:"invoiceName"`
+	Spec         string `json:"spec"`
+	Unit         string `json:"unit"`
+	ListPrice    money  `json:"listPrice"`
+	TaxRate      money  `json:"taxRate"`
+	ServiceYears int    `json:"serviceYears"`
+}
+
 type product struct {
+	EquipmentFields
+	LineNo       int    `json:"-"`
 	ID           string `json:"id"`
 	ProjectID    string `json:"projectId"`
-	VendorBrand  string `json:"vendorBrand"`
-	ProductModel string `json:"productModel"`
-	Quantity     int64  `json:"quantity"`
+	VendorBrand  string `json:"brand"`
+	ProductModel string `json:"model"`
+	Quantity     int64  `json:"qty"`
 	UnitPrice    money  `json:"unitPrice"`
 	Subtotal     money  `json:"subtotal"`
 	IsStrategic  bool   `json:"isStrategic"`
@@ -125,6 +139,7 @@ type product struct {
 func (product) TableName() string { return "sal_project_products" }
 
 type productInput struct {
+	EquipmentFields
 	VendorBrand  string `json:"vendorBrand"`
 	ProductModel string `json:"productModel"`
 	Quantity     int64  `json:"quantity"`
@@ -156,13 +171,15 @@ type projectInput struct {
 }
 
 type strategyPatch struct {
-	Name             *string `json:"name"`
-	ExpectedSignDate *string `json:"expectedSignDate"`
-	IsKeyProject     *bool   `json:"isKeyProject"`
-	WinStatus        *string `json:"winStatus,omitempty"`
-	RiskType         *string `json:"riskType,omitempty"`
-	StrategyPlan     *string `json:"strategyPlan,omitempty"`
-	NextPlan         *string `json:"nextPlan,omitempty"`
+	Items            []productInput `json:"items"`
+	Products         []productInput `json:"products"`
+	Name             *string        `json:"name"`
+	ExpectedSignDate *string        `json:"expectedSignDate"`
+	IsKeyProject     *bool          `json:"isKeyProject"`
+	WinStatus        *string        `json:"winStatus,omitempty"`
+	RiskType         *string        `json:"riskType,omitempty"`
+	StrategyPlan     *string        `json:"strategyPlan,omitempty"`
+	NextPlan         *string        `json:"nextPlan,omitempty"`
 }
 
 type Metric struct {

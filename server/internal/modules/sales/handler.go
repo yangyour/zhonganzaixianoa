@@ -254,7 +254,7 @@ func (s service) board(c *gin.Context) {
 		return
 	}
 	var rows []project
-	if failed(c, db.Order("expected_amount DESC,id").Find(&rows).Error) {
+	if failed(c, withEquipment(db).Order("expected_amount DESC,id").Find(&rows).Error) {
 		return
 	}
 	target, err := s.target(c, now.Year())

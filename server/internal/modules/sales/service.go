@@ -70,12 +70,16 @@ func productsFor(id string, items []productInput) ([]product, []string, money, e
 	rows := make([]product, 0, len(items))
 	brands := []string{}
 	var total money
-	for _, item := range items {
+	for i, item := range items {
 		qty := item.Quantity
 		if qty == 0 {
 			qty = item.Qty
 		}
-		brand, model := first(item.VendorBrand, item.Brand), first(item.ProductModel, item.Model)
+		brand, model := first(item.VendorBrand, item.Brand), first(item.ProductModel, item.Model, item.ProductName)
+		if item.TaxRate > 10000 || item.ServiceYears < 0 || item.ServiceYears > math.MaxInt32 {
+			return nil, nil, 0, invalid("请检查设备税率和服务年限")
+		}
+		item.ProductName = first(item.ProductName, model)
 		if qty <= 0 || qty > math.MaxInt32 || brand == "" || model == "" || item.UnitPrice < 0 {
 			return nil, nil, 0, invalid("请填写设备品牌、型号、正整数数量和有效单价")
 		}
@@ -89,6 +93,7 @@ func productsFor(id string, items []productInput) ([]product, []string, money, e
 		total += subtotal
 		rows = append(rows, product{
 			ID: uuid.NewString(), ProjectID: id, VendorBrand: brand, ProductModel: model,
+			EquipmentFields: item.EquipmentFields, LineNo: i + 1,
 			Quantity: qty, UnitPrice: item.UnitPrice, Subtotal: subtotal,
 			IsGift: item.IsGift, IsStrategic: item.IsStrategic,
 		})
@@ -199,6 +204,7 @@ func (s service) createProject(db *gorm.DB, u *shared.AuthUser, in projectInput,
 			if err := tx.Create(&rows).Error; err != nil {
 				return err
 			}
+			p.Items = rows
 		}
 		if leadID != "" {
 			if err := tx.Model(&lead{}).Where("id=?", leadID).Updates(map[string]any{"status": "已转立项", "converted_project_id": id}).Error; err != nil {
@@ -217,6 +223,12 @@ func (s service) projects(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 	return s.deps.Perm.ApplyDataScope(db.Model(&project{}), u, shared.ScopeColumns{
 		OwnerCol: "owner_id", DeptCol: "dept_id", SalesCol: "owner_id",
 		PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators",
+	})
+}
+
+func withEquipment(db *gorm.DB) *gorm.DB {
+	return db.Preload("Items", func(q *gorm.DB) *gorm.DB {
+		return q.Order("line_no,id")
 	})
 }
 
@@ -247,7 +259,17 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 			changes["expected_sign_date"] = date
 		}
 	}
-	if len(changes) == 0 {
+	if patch.Items != nil && patch.Products != nil {
+		return p, invalid("请只提交一份设备明细")
+	}
+	items := patch.Items
+	if items == nil {
+		items = patch.Products
+	}
+	if items != nil && len(items) == 0 {
+		return p, invalid("请至少保留一条设备明细")
+	}
+	if len(changes) == 0 && items == nil {
 		return p, invalid("请选择要更新的内容")
 	}
 	if patch.WinStatus != nil && !validPool(first(*patch.WinStatus)) {
@@ -261,14 +283,42 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 			return err
 		}
 		before := map[string]any{
+			"expected_amount": p.ExpectedAmount, "brands": p.VendorBrands,
 			"name": p.Name, "expected_sign_date": p.ExpectedSignDate, "is_key_project": p.IsKeyProject,
 			"win_status": p.WinStatus, "risk_type": p.RiskType,
 			"strategy_plan": p.StrategyPlan, "next_plan": p.NextPlan,
 		}
+		if items != nil {
+			if !p.StageActive || p.Stage == "4-1" || p.Stage == "lost" {
+				return invalid("只能修改跟进中项目的设备明细")
+			}
+			rows, brands, total, err := productsFor(id, items)
+			if err != nil {
+				return err
+			}
+			if err := tx.Where("project_id=?", id).Delete(&product{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Create(&rows).Error; err != nil {
+				return err
+			}
+			raw, err := json.Marshal(brands)
+			if err != nil {
+				return err
+			}
+			changes["vendor_brands_json"] = gorm.Expr("?::jsonb", string(raw))
+			changes["expected_amount"] = total
+			changes["price_approved"] = false
+			changes["equipment_changed_at"] = gorm.Expr("clock_timestamp()")
+		}
 		if err := tx.Model(&p).Updates(changes).Error; err != nil {
 			return err
 		}
+		if err := withEquipment(tx).Where("id=?", id).Take(&p).Error; err != nil {
+			return err
+		}
 		after := map[string]any{
+			"expected_amount": p.ExpectedAmount, "brands": p.VendorBrands,
 			"name": p.Name, "expected_sign_date": p.ExpectedSignDate, "is_key_project": p.IsKeyProject,
 			"win_status": p.WinStatus, "risk_type": p.RiskType,
 			"strategy_plan": p.StrategyPlan, "next_plan": p.NextPlan,

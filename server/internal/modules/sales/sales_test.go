@@ -249,7 +249,7 @@ func salesDB(t *testing.T) *gorm.DB {
 	if err := db.Raw("SELECT current_schema()").Scan(&current).Error; err != nil || current != schema {
 		t.Fatal("invalid schema", err)
 	}
-	for _, file := range []string{"002_edition_rbac.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "008_sales_leads_projects.sql"} {
+	for _, file := range []string{"002_edition_rbac.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "008_sales_leads_projects.sql", "030_project_equipment.sql", "030_project_equipment.sql"} {
 		raw, err := os.ReadFile("../../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -371,6 +371,40 @@ func TestPostgresSales(t *testing.T) {
 		}
 	})
 
+	t.Run("EquipmentReplacement", func(t *testing.T) {
+		path := "projects/sal-p-1"
+		body := `{"expectedAmount":9999,"items":[{"brand":"甲厂","productName":"交换机","model":"A","spec":"48口","invoiceName":"网络设备","qty":3,"unitPrice":12.34,"taxRate":13,"serviceYears":3,"listPrice":20,"costPrice":8,"isStrategic":true},{"brand":"乙厂","model":"B","qty":2,"unitPrice":11,"isGift":true}]}`
+		check(t, "fangm", "PATCH", path, body, 404)
+		check(t, "wanghy", "PATCH", path, `{"items":[]}`, 400)
+		check(t, "wanghy", "PATCH", path, `{"items":[{"brand":"甲","model":"A","qty":1,"taxRate":101}]}`, 400)
+		result := check(t, "wanghy", "PATCH", path, body, 200)
+		for _, s := range []string{`"expectedAmount":37.02`, `"vendorBrands":["甲厂","乙厂"]`, `"brand":"甲厂"`, `"productName":"交换机"`, `"qty":3`, `"subtotal":0.00`} {
+			if !strings.Contains(result, s) {
+				t.Fatal(s, result)
+			}
+		}
+		if strings.Contains(result, "costPrice") {
+			t.Fatal("cost leaked")
+		}
+		board := check(t, "wanghy", "GET", "projects/board?vendorBrand=甲厂", "", 200)
+		if !strings.Contains(board, "48口") || !strings.Contains(board, `"taxRate":13.00`) {
+			t.Fatal(board)
+		}
+		if err := db.Exec("ALTER TABLE sal_project_tracks ADD CONSTRAINT reject_equipment CHECK (project_id <> 'sal-p-1' OR action <> '更新策略') NOT VALID").Error; err != nil {
+			t.Fatal(err)
+		}
+		replacement := `{"products":[{"vendorBrand":"替换","productModel":"X","quantity":2,"unitPrice":0.01}]}`
+		check(t, "wanghy", "PATCH", path, replacement, 500)
+		if err := db.Exec("ALTER TABLE sal_project_tracks DROP CONSTRAINT reject_equipment").Error; err != nil {
+			t.Fatal(err)
+		}
+		if got := check(t, "wanghy", "GET", "projects/board?vendorBrand=甲厂", "", 200); !strings.Contains(got, "48口") {
+			t.Fatal("partial replacement")
+		}
+		if got := check(t, "wanghy", "PATCH", path, replacement, 200); !strings.Contains(got, `"expectedAmount":0.02`) || strings.Contains(got, "甲厂") {
+			t.Fatal(got)
+		}
+	})
 	t.Run("ReturnAndReclaim", func(t *testing.T) {
 		path := "leads/sal-l-3/"
 		check(t, "wanghy", "POST", path+"claim", "", 200)
