@@ -984,8 +984,9 @@ export async function uploadProjectAttachment(
         body: formData,
       }
     );
+    if (!res.data?.id) throw new Error('未收到附件编号');
     return {
-      data: { ...localItem, ...(res.data || {}) },
+      data: { ...localItem, ...res.data },
       source: 'remote',
     };
   } catch (err) {

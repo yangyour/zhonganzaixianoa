@@ -364,8 +364,7 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
       pushToast('请先填写下一步计划', 'warning');
       return;
     }
-    syncProjectNextPlanToDailyReport(project.id, trimmed);
-    await syncNextPlanToDailyReport(project.id, {
+    const result = await syncNextPlanToDailyReport(project.id, {
       planText: trimmed,
       projectName: project.name,
       customerShort: project.customerShortName || project.customerName.slice(0, 6),
@@ -373,6 +372,11 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
       owner: user?.name,
       dept: user?.department,
     });
+    if (result.source === 'fallback') {
+      pushToast('日报未同步，请重试', 'warning');
+      return;
+    }
+    if (result.source === 'mock') syncProjectNextPlanToDailyReport(project.id, trimmed);
     setPlanSyncedFlash(true);
     window.setTimeout(() => setPlanSyncedFlash(false), 1800);
   };
@@ -381,6 +385,10 @@ export const ProjectAnalysisView: React.FC<ProjectAnalysisViewProps> = ({
     setUploadingFile(true);
     try {
       const res = await uploadProjectAttachment(project.id, file, user?.name || '向望俊');
+      if (res.source === 'fallback') {
+        pushToast('附件未上传，请检查文件或存储设置', 'warning');
+        return;
+      }
       updateProject(project.id, {
         analysisAttachments: [res.data, ...(project.analysisAttachments || [])],
       });

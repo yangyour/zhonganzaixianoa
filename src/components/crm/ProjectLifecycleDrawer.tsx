@@ -66,6 +66,7 @@ import {
   syncPriceFromQuotation,
   toggleCheckpoint,
   toggleStageSwitch,
+  uploadProjectAttachment,
   validateStageAdvanceGate,
 } from '@/services/api/methodology.api';
 import {
@@ -94,6 +95,7 @@ import type {
 interface ProjectLifecycleDrawerProps {
   projectId: string | null;
   projectOverride?: ProjectRecord | null;
+  methodologyOverride?: SalesMethodologyConfig;
   remoteProjects?: ProjectRecord[];
   onProjectPatched?: (id: string, patch: Partial<ProjectRecord>) => void;
   onClose: () => void;
@@ -256,7 +258,22 @@ const RemoteProjectAnalysisPanel: React.FC<{
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const pending = useRef(Promise.resolve());
-  const { pushToast } = useOAStore();
+  const { pushToast, user } = useOAStore();
+  const [uploading, setUploading] = useState(false);
+
+  const upload = async (file: File) => {
+    setUploading(true);
+    try {
+      const result = await uploadProjectAttachment(project.id, file, user?.name);
+      if (result.source !== 'remote') {
+        pushToast('附件未上传，请检查文件或存储设置', 'warning');
+        return;
+      }
+      pushToast(`已上传「${result.data.name}」`, 'success');
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const enabledItems = useMemo(
     () => methodologyConfig.analysisItems.filter((it) => it.enabled),
@@ -341,6 +358,18 @@ const RemoteProjectAnalysisPanel: React.FC<{
             <span className={`h-3.5 w-1 rounded-full ${barCls}`} />
             <span className="text-[13px] font-bold">{title}</span>
           </div>
+          {sectionKey === 'strategy' && (
+            <label className="ml-auto inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium">
+              <FileCheck2 className="h-3 w-3" />
+              {uploading ? '上传中...' : '上传分析附件'}
+              <input type="file" className="sr-only" disabled={isClosed || uploading}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = '';
+                  if (file) void upload(file);
+                }} />
+            </label>
+          )}
           <button
             type="button"
             onClick={() => onOpenCustomize(sectionKey)}
@@ -554,6 +583,7 @@ const RemoteProjectAnalysisPanel: React.FC<{
 export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
   projectId,
   projectOverride,
+  methodologyOverride,
   remoteProjects,
   onProjectPatched,
   onClose,
@@ -565,7 +595,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     hubData,
     dailyReports,
     genericData,
-    methodologyConfig,
+    methodologyConfig: storedConfig,
     isFeatureEnabled,
     isProjectPriceApproved,
     updateProject,
@@ -586,6 +616,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
     user,
   } = useOAStore();
 
+  const methodologyConfig = methodologyOverride ?? storedConfig;
   const [viewingId, setViewingId] = useState<string | null>(projectId);
   const [localOverrides, setLocalOverrides] = useState<Record<string, Partial<ProjectRecord>>>({});
 
@@ -782,7 +813,8 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
 
   if (!project) return null;
 
-  const isClosed = project.stageSwitchOpen === false || project.stage === '丢单/取消';
+  const paused = project.stageSwitchOpen === false && project.stage !== '丢单/取消';
+  const isClosed = paused || project.stage === '丢单/取消';
   const currentStageName: Exclude<ProjectStageName, '丢单/取消'> =
     project.stage === '丢单/取消' ? '需求挖掘' : project.stage;
   const activeStageKey = inspectStage || currentStageName;
@@ -1649,6 +1681,11 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
                   </span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
+              ) : paused ? (
+                <span className="inline-flex items-center gap-1 font-semibold text-[#DC2626]">
+                  <Lock className="h-4 w-4" />
+                  已暂停跟进
+                </span>
               ) : (
                 <span className="inline-flex items-center gap-1 font-semibold text-[#0F8A5F]">
                   <CheckCircle2 className="h-4 w-4" />
@@ -1707,7 +1744,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
               }`}
             >
               <Power className="h-3 w-3" />
-              {isClosed ? (API_MODE === 'remote' && project.stage !== '丢单/取消' ? '已暂停' : '已丢单') : '跟进中'}
+              {paused ? '已暂停' : isClosed ? '已丢单' : project.stage === '合同签约' ? '已签约' : '跟进中'}
             </button>
           </div>
         }
@@ -1766,7 +1803,7 @@ export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
 
             <div className="flex items-center gap-2 text-[11px] text-slate-500">
               {isIronActive && <KeyProjectBadge label="KA 铁三角" iron />}
-              <StatusBadge value={project.projectStatus} />
+              <StatusBadge value={paused ? '已暂停' : project.projectStatus} />
               <span className="font-bold tabular-nums text-[#2356D8]">
                 ¥{(project.expectedAmount / 10000).toFixed(2)}万
               </span>

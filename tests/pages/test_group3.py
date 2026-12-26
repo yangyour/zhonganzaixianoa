@@ -328,6 +328,21 @@ def test_m08_analysis_and_retry(page, login, base_url):
     with page.expect_response(api(path + "/analysis", "PUT")) as retried:
         button(page, "重新保存分析").click()
     assert note + "重试" in str(data(retried.value))
+    plan = page.locator('tr[id^="remote-analysis-row-"]').filter(has=button(page, "同步至日报")).first
+    with page.expect_response(api(path + "/analysis", "PUT")) as written:
+        plan.locator("textarea").fill(note + "日报")
+        plan.locator("textarea").press("Tab")
+    data(written.value)
+    with page.expect_response(api(path + "/sync-daily-report", "POST")) as daily:
+        button(plan, "同步至日报").click()
+    assert data(daily.value)["planText"] == note + "日报"
+    with page.expect_response(api(path + "/attachments", "POST")) as unavailable:
+        page.get_by_label("上传分析附件").set_input_files({
+            "name": "isolated.txt", "mimeType": "text/plain", "buffer": b"isolated example"
+        })
+    assert unavailable.value.status == 500
+    expect(page.get_by_text("附件未上传，请检查文件或存储设置")).to_be_visible()
+    expect(page.get_by_text("已上传「isolated.txt」")).to_have_count(0)
 
 
 def test_m08_pause_and_resume(page, login, base_url):
@@ -348,6 +363,7 @@ def test_m08_pause_and_resume(page, login, base_url):
     assert next(p for p in rows if p["id"] == project_id)["stageActive"] is False
     expect(button(page, "已暂停")).to_be_visible(timeout=12000)
     expect(page.get_by_role("button", name="推进至")).to_have_count(0)
+    expect(page.get_by_text("项目已归档锁定", exact=True)).to_have_count(0)
     capture(page, "M08-pause")
     with page.expect_response(api(path + "/stage-switch", "POST")) as resumed:
         button(page, "已暂停").click()
@@ -441,3 +457,39 @@ def test_m09_project_quote(page, login, base_url):
     assert data(synced.value)["syncedAmountYuan"] == price["salesTotal"]
     page.get_by_text(title, exact=True).scroll_into_view_if_needed()
     capture(page, "M09-project")
+
+
+def test_m08_config(page, login, base_url):
+    login(page, "admin")
+    path = "/sales/methodology/config"
+    settings = base_url + "/admin/system/sales-methodology"
+    with page.expect_response(api(path)) as initial:
+        page.goto(settings)
+    config = data(initial.value)
+    current = config["stages"][0]["title"]
+    stage = page.get_by_text("阶段名称", exact=True).locator("..").locator("input")
+    expect(stage).to_have_value(current)
+    page.get_by_role("button", name="合同签约").last.click()
+    expect(stage).to_be_disabled()
+    expect(stage).to_have_value("合同签约")
+    page.get_by_role("button", name=current).last.click()
+    updated = "核实需求" + uuid4().hex[:4]
+    stage.fill(updated)
+    with page.expect_response(api(path, "PUT")) as saved:
+        button(page, "保存并生效").click()
+    assert data(saved.value)["stages"][0]["title"] == updated
+    try:
+        page.evaluate("localStorage.removeItem('zhonganoa_sales_methodology_v1')")
+        with page.expect_response(api(path)) as loaded:
+            page.goto(base_url + BOARD)
+        assert data(loaded.value)["stages"][0]["title"] == updated
+        expect(page.get_by_text(updated, exact=False).first).to_be_visible()
+        capture(page, "M08-method")
+    finally:
+        with page.expect_response(api(path)):
+            page.goto(settings)
+        expect(stage).to_have_value(updated)
+        stage.fill(current)
+        with page.expect_response(api(path, "PUT")) as reverted:
+            button(page, "保存并生效").click()
+        assert data(reverted.value)["stages"][0]["title"] == current
