@@ -51,13 +51,14 @@ export interface PriceApprovalDecisionPanelProps {
 }
 
 function formatWan(amount: number): string {
+  if (Math.abs(amount) < 10000) return formatCurrency(amount);
   const sign = amount < 0 ? '-' : '';
   return `${sign}¥${(Math.abs(amount) / 10000).toFixed(2)}万`;
 }
 
 function formatCurrency(amount: number): string {
   const sign = amount < 0 ? '-' : '';
-  return `${sign}¥${Math.round(Math.abs(amount)).toLocaleString('zh-CN')}`;
+  return `${sign}¥${Math.abs(amount).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
 }
 
 export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProps> = (props) => {

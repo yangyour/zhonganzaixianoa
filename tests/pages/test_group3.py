@@ -397,6 +397,8 @@ def test_m09_quote(page, login, base_url):
         assert detail[key] == value
         expect(page.get_by_text(value, exact=True).first).to_be_visible()
     expect(page.get_by_text(reason, exact=True)).to_be_visible()
+    expect(page.get_by_text("¥37.45", exact=True).first).to_be_visible()
+    expect(page.get_by_text("赠品 1 项 · 成本 ¥37.45")).to_be_visible()
     capture(page, "M09-price")
 
 

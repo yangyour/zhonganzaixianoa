@@ -1318,7 +1318,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                           >
                             {priceMetrics.masked
                               ? '已隐藏'
-                              : `¥${Math.round(priceMetrics.purchaseAmount).toLocaleString('zh-CN')}`}
+                              : `¥${priceMetrics.purchaseAmount.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
                           </td>
                           <td
                             className={`whitespace-nowrap px-2 ${cellPy} text-right text-xs font-semibold tabular-nums text-[#1D46B8]`}
@@ -1334,9 +1334,9 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                           >
                             {priceMetrics.masked
                               ? '已隐藏'
-                              : `${priceMetrics.grossProfitAmount < 0 ? '-' : ''}¥${Math.round(
-                                  Math.abs(priceMetrics.grossProfitAmount)
-                                ).toLocaleString('zh-CN')}`}
+                              : `${priceMetrics.grossProfitAmount < 0 ? '-' : ''}¥${Math.abs(
+                                  priceMetrics.grossProfitAmount
+                                ).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
                           </td>
                           <td
                             className={`whitespace-nowrap px-2 ${cellPy} text-right text-xs font-bold tabular-nums`}
