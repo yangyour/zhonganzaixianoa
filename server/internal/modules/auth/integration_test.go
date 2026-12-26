@@ -63,6 +63,8 @@ func TestAuthIntegration(t *testing.T) {
 	}
 	exec(string(migration))
 	exec(string(migration))
+	exec("CREATE TABLE sys_configs(config_key text PRIMARY KEY,config_value text,is_builtin boolean)")
+	exec("INSERT INTO sys_configs VALUES ('security.session.timeout_minutes','30',true)")
 	var seeds []account
 	if err := tx.Table("sys_users").Find(&seeds).Error; err != nil || len(seeds) != 8 {
 		t.Fatalf("seeds: %d, %v", len(seeds), err)
@@ -126,6 +128,9 @@ func TestAuthIntegration(t *testing.T) {
 	request("POST", "login", "", `{"username":"admin","password":"wrong"}`, 401)
 	admin, _ := login("admin", "123")
 	user, sid := login("wanghy", "123")
+	if ttl, err := rdb.TTL(ctx, deps.RedisKey("session:"+sid)).Result(); err != nil || ttl > 30*time.Minute || ttl < 29*time.Minute {
+		t.Fatalf("session config TTL %v, %v", ttl, err)
+	}
 	if !strings.Contains(request("GET", "me", user, "", 200), "data:download") {
 		t.Fatal("missing role permission")
 	}

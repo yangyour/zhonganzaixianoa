@@ -124,7 +124,7 @@ func main() {
 	hrai.RegisterRoutes(authed, deps)
 
 	srv := &http.Server{Handler: r, ReadHeaderTimeout: 10 * time.Second}
-	for _, addr := range listenAddresses(cfg.ListenAddr) {
+	for _, addr := range cfg.ListenAddresses() {
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
 			log.Fatalf("listen failed: %v", err)
@@ -143,14 +143,4 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
-}
-
-// The OA host uses a legacy wildcard address. Limit it to local clients and the Docker gateway.
-func listenAddresses(addr string) []string {
-	switch addr {
-	case "0.0.0.0:18050", ":18050", "[::]:18050":
-		return []string{"127.0.0.1:18050", "172.17.0.1:18050"}
-	default:
-		return []string{addr}
-	}
 }

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -136,6 +137,13 @@ func (m *Module) write(module, action string, fn writeFunc) gin.HandlerFunc {
 }
 
 func saveSettings(tx *gorm.DB, r *mutation) (any, error) {
+	// Lock configuration rows before sys_settings, in the same order as saveConfig.
+	var securityConfigs []sysConfig
+	if tx.Migrator().HasTable(&sysConfig{}) {
+		if err := locked(tx).Where("is_builtin AND config_key IN ?", []string{"security.session.timeout_minutes", "security.watermark.enabled"}).Order("id").Find(&securityConfigs).Error; err != nil {
+			return nil, err
+		}
+	}
 	var v Settings
 	if err := locked(tx).First(&v, 1).Error; err != nil {
 		return nil, err
@@ -178,7 +186,10 @@ func saveSettings(tx *gorm.DB, r *mutation) (any, error) {
 	}
 	var input struct {
 		OrgSync  struct{ Mode, CorpName string }
-		Security struct{ WatermarkEnabled *bool }
+		Security struct {
+			WatermarkEnabled      *bool
+			SessionTimeoutMinutes *int
+		}
 	}
 	if err := r.decode(&input); err != nil {
 		return nil, err
@@ -191,6 +202,24 @@ func saveSettings(tx *gorm.DB, r *mutation) (any, error) {
 	}
 	if input.Security.WatermarkEnabled != nil {
 		v.WatermarkEnabled = *input.Security.WatermarkEnabled
+	}
+	for _, cfg := range securityConfigs {
+		val := strconv.FormatBool(v.WatermarkEnabled)
+		if cfg.ConfigKey == "security.session.timeout_minutes" {
+			minutes := input.Security.SessionTimeoutMinutes
+			if minutes == nil {
+				continue
+			}
+			if *minutes < 1 || *minutes > 480 {
+				return nil, bad("会话时长须为 1 至 480 分钟的整数")
+			}
+			val = strconv.Itoa(*minutes)
+		}
+		if cfg.ConfigValue != val {
+			if err := tx.Model(&cfg).Updates(map[string]any{"config_value": val, "updated_by": r.actorID}).Error; err != nil {
+				return nil, err
+			}
+		}
 	}
 	if strings.TrimSpace(v.CompanyName) == "" || v.OrgSyncMode == "" {
 		return nil, bad("请填写企业名称和同步方式")
@@ -444,7 +473,7 @@ func (m *Module) runtime(c *gin.Context) {
 	apiListen := "127.0.0.1:18050"
 	if cfg := d.Cfg; cfg != nil {
 		if cfg.ListenAddr != "" {
-			apiListen = cfg.ListenAddr
+			apiListen = strings.Join(cfg.ListenAddresses(), ", ")
 		}
 		if d.MinIO != nil {
 			exists, e := d.MinIO.BucketExists(ctx, cfg.MinioBucket)

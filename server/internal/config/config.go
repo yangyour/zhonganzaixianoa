@@ -100,3 +100,14 @@ func envOr(k, fallback string) string {
 	}
 	return fallback
 }
+
+// The OA host uses a legacy wildcard address. Limit it to local clients and the Docker gateway.
+func (cfg *Config) ListenAddresses() []string {
+	addr := cfg.ListenAddr
+	switch addr {
+	case "0.0.0.0:18050", ":18050", "[::]:18050":
+		return []string{"127.0.0.1:18050", "172.17.0.1:18050"}
+	default:
+		return []string{addr}
+	}
+}

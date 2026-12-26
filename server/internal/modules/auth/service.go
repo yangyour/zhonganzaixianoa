@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,11 +54,21 @@ func (m *Module) startSession(ctx context.Context, a account, entry loginLog) (s
 	if _, err := rand.Read(id[:]); err != nil {
 		return session{}, "", err
 	}
+	// Use the same absolute expiry for the signed token, database session and Redis key.
+	var minutes string
+	if err := m.deps.DB.WithContext(ctx).Table("sys_configs").Select("config_value").
+		Where("config_key=? AND is_builtin", "security.session.timeout_minutes").Limit(1).Scan(&minutes).Error; err != nil {
+		return session{}, "", err
+	}
+	lifetime := sessionLifetime
+	if n, err := strconv.Atoi(minutes); err == nil && n > 0 && n <= 480 {
+		lifetime = time.Duration(n) * time.Minute
+	}
 	now := time.Now().Truncate(time.Second)
 	s := session{
 		ID: hex.EncodeToString(id[:]), UserID: a.ID, Username: a.Username, DisplayName: a.Name,
 		RoleName: a.RoleName, AuthMethod: "账号密码", IP: entry.IP, Device: entry.UserAgent,
-		CreatedAt: now, ExpiresAt: now.Add(sessionLifetime),
+		CreatedAt: now, ExpiresAt: now.Add(lifetime),
 	}
 	token, err := m.signToken(s)
 	if err != nil {

@@ -98,6 +98,18 @@ func TestAdminFoundationPostgres(t *testing.T) {
 		actor.IsAdmin = true
 		request("GET", p, "", 200)
 	}
+	request("PUT", "/configs/config:security.session.timeout_minutes", `{"configValue":"0"}`, 400)
+	request("PUT", "/configs/config:security.session.timeout_minutes", `{"configValue":"60"}`, 200)
+	var mins int
+	check(tx.Raw("SELECT (general #>> '{security,sessionTimeoutMinutes}')::integer FROM sys_settings WHERE id=1").Row().Scan(&mins))
+	if mins != 60 {
+		t.Fatal("settings mismatch", mins)
+	}
+	request("PUT", "/system/settings", `{"security":{"sessionTimeoutMinutes":30,"watermarkEnabled":true}}`, 200)
+	check(tx.Raw("SELECT config_value::integer FROM sys_configs WHERE config_key='security.session.timeout_minutes'").Row().Scan(&mins))
+	if mins != 30 {
+		t.Fatal("config mismatch", mins)
+	}
 	var fieldID string
 	check(tx.Table("sys_menus").Select("id").Where("perms = ? AND menu_type = ? AND status = ?", "field:unmaskPhone", "F", "active").Limit(1).Row().Scan(&fieldID))
 	body, err := json.Marshal(map[string]any{"menuIds": []string{fieldID}, "dataScope": "DEPT_AND_SUB"})

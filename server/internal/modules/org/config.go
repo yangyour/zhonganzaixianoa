@@ -2,6 +2,7 @@ package org
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,6 +80,19 @@ func (v *sysConfig) apply(r *mutation) error {
 	if v.ConfigKey == "" || v.ConfigName == "" || v.ConfigGroup == "" {
 		return bad("请填写参数键名、名称和分组")
 	}
+	if v.IsBuiltin {
+		switch v.ConfigKey {
+		case "security.session.timeout_minutes":
+			n, err := strconv.Atoi(v.ConfigValue)
+			if err != nil || n < 1 || n > 480 || v.ValueType != "number" {
+				return bad("会话时长须为 1 至 480 分钟的整数")
+			}
+		case "security.watermark.enabled":
+			if v.ValueType != "boolean" {
+				return bad("暗水印须为布尔值")
+			}
+		}
+	}
 	switch v.ValueType {
 	case "string":
 	case "number":
@@ -128,5 +142,18 @@ func saveConfig(tx *gorm.DB, r *mutation) (any, error) {
 	v.ID, v.UpdatedBy = r.id, r.actorID
 	r.detail["summary"] = "保存参数 " + v.ConfigKey
 	r.detail["afterData"] = v.auditFields()
-	return &v, r.persist(tx, &v)
+	if err := r.persist(tx, &v); err != nil {
+		return nil, err
+	}
+	if v.IsBuiltin {
+		switch v.ConfigKey {
+		case "security.watermark.enabled":
+			return &v, tx.Model(&Settings{}).Where("id=1").Update("watermark_enabled", v.ConfigValue == "true").Error
+		case "security.session.timeout_minutes":
+			minutes, _ := strconv.Atoi(v.ConfigValue)
+			return &v, tx.Exec(`UPDATE sys_settings SET general = jsonb_set(general,'{security}',
+                COALESCE(general->'security','{}'::jsonb) || jsonb_build_object('sessionTimeoutMinutes',?::int)) WHERE id=1`, minutes).Error
+		}
+	}
+	return &v, nil
 }
