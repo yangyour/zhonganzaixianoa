@@ -1868,7 +1868,7 @@ export async function pushWarrantyRenewalLead(
 
 export interface CustomerServiceHistory {
   customerId: string;
-  tickets: HubRow[];
+  tickets: (HubRow & { workHours?: number })[];
   msp: MspSyncedTicket[];
   ticketHours: number;
 }
@@ -1892,7 +1892,7 @@ export async function getCustomerServiceHistory(
   ]);
   return {
     customerId,
-    tickets: [...tickets.map(mapBackendTicketToHubRow), ...inspections.map(mapBackendInspectionToHubRow)]
+    tickets: [...tickets.map(t => ({ ...mapBackendTicketToHubRow(t), workHours: t.workHours })), ...inspections.map(mapBackendInspectionToHubRow)]
       .sort((left, right) => right.date.localeCompare(left.date)),
     msp: msp.map(mapBackendMspTicket),
     ticketHours: tickets.reduce((sum, ticket) => sum + Number(ticket.workHours ?? 0), 0),

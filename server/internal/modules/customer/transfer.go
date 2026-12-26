@@ -102,6 +102,7 @@ func (h handler) handover(c *gin.Context, syncActiveProjects bool, tx *gorm.DB, 
 	if err := tx.Table("crm_customer_claim_requests").Where("customer_id=? AND status='pending'", row.ID).Update("status", "superseded").Error; err != nil {
 		return err
 	}
+	var synced int64
 	if syncActiveProjects {
 		if h.Perm == nil || !h.enabled(c, "sales.projects") || !h.allowed(c, "sales.projects", "update") {
 			return denied
@@ -109,15 +110,17 @@ func (h handler) handover(c *gin.Context, syncActiveProjects bool, tx *gorm.DB, 
 		projects := h.Perm.ApplyDataScope(tx.Table("sal_projects"), shared.CurrentUser(c), shared.ScopeColumns{
 			OwnerCol: "owner_id", DeptCol: "dept_id", SalesCol: "owner_id", PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators",
 		})
-		if err := projects.Where("customer_id=? AND owner_id=? AND stage_active AND stage NOT IN ('4-1','lost')", row.ID, row.OwnerID).Updates(map[string]any{
+		moved := projects.Where("customer_id=? AND owner_id=? AND stage_active AND stage NOT IN ('4-1','lost')", row.ID, row.OwnerID).Updates(map[string]any{
 			"owner_id": to.ID, "owner_name": to.Name, "dept_id": to.DeptID, "dept_name": to.DeptName, "updated_at": time.Now(),
-		}).Error; err != nil {
-			return err
+		})
+		if moved.Error != nil {
+			return moved.Error
 		}
+		synced = moved.RowsAffected
 	}
 	return tx.Table("crm_customer_transfer_logs").Create(map[string]any{
 		"customer_id": row.ID, "from_owner_id": row.OwnerID, "to_owner_id": to.ID, "operator_id": operator,
-		"reason": reason, "batch_id": batch, "request_id": requestID,
+		"reason": reason, "batch_id": batch, "request_id": requestID, "synced_project_count": synced,
 	}).Error
 }
 
@@ -303,4 +306,36 @@ func (h handler) transfer(c *gin.Context) {
 		return
 	}
 	response.OK(c, gin.H{"batchId": batch, "transferredCount": len(in.CustomerIDs), "customerIds": in.CustomerIDs, "toOwner": in.ToOwner, "transferredAt": time.Now()})
+}
+
+// Former owners retain the receipt of their own handover, never the new owner's private dossier.
+func (h handler) transfers(c *gin.Context) {
+	db := h.db(c)
+	u := shared.CurrentUser(c)
+	var logs []struct {
+		ID                 string `json:"id"`
+		CustomerID         string `json:"customerId"`
+		CustomerName       string `json:"customerName"`
+		FromOwner          string `json:"fromOwner"`
+		ToOwner            string `json:"toOwner"`
+		Operator           string `json:"operator"`
+		ReasonType         string `json:"reasonType"`
+		SyncedProjectCount *int   `json:"syncedProjectCount"`
+		TransferredAt      string `json:"transferredAt"`
+	}
+	q := db.Table("crm_customer_transfer_logs l").Joins("JOIN crm_customers c ON c.id=l.customer_id").
+		Joins("LEFT JOIN sys_users f ON f.id=l.from_owner_id LEFT JOIN sys_users t ON t.id=l.to_owner_id LEFT JOIN sys_users o ON o.id=l.operator_id")
+	q = q.Where("l.from_owner_id=? OR l.to_owner_id=? OR l.operator_id=? OR l.customer_id IN (?)", u.ID, u.ID, u.ID, h.scoped(db, u).Select("id"))
+	if err := q.Select(`l.id::text,l.customer_id,c.name AS customer_name,coalesce(f.name,l.from_owner_id) AS from_owner,
+ coalesce(t.name,l.to_owner_id) AS to_owner,coalesce(o.name,l.operator_id) AS operator,
+ l.reason AS reason_type,l.synced_project_count,to_char(l.created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI') AS transferred_at`).
+		Order("l.created_at DESC,l.id DESC").Scan(&logs).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	if logs == nil {
+		response.OK(c, []any{})
+		return
+	}
+	response.OK(c, logs)
 }

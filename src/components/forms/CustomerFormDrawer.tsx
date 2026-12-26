@@ -87,7 +87,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
 
   const sourceOptions = methodologyConfig.options.customerSources;
   const tierLabels = methodologyConfig.tierLabels;
-  const meName = user?.name || '向望俊';
+  const meName = user?.name || '';
 
   const [name, setName] = useState('');
   const [shortName, setShortName] = useState('');
@@ -102,9 +102,9 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   const [industry1, setIndustry1] = useState(isRemoteApiMode() ? '' : '先进制造');
   const [industry2, setIndustry2] = useState(isRemoteApiMode() ? '' : '智能装备与电子');
   const [salesOwner, setSalesOwner] = useState(meName);
-  const [preSalesOwner, setPreSalesOwner] = useState('李嘉豪');
-  const [afterSalesOwner, setAfterSalesOwner] = useState('何志伟');
-  const [operationOwner, setOperationOwner] = useState('吴思琪');
+  const [preSalesOwner, setPreSalesOwner] = useState('');
+  const [afterSalesOwner, setAfterSalesOwner] = useState('');
+  const [operationOwner, setOperationOwner] = useState('');
   const [address, setAddress] = useState('');
   const [attachments, setAttachments] = useState<{ id: string; name: string; size: string }[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -149,13 +149,13 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   ]);
 
   const activeEmployees = useMemo(
-    () => ORG_EMPLOYEES.filter((e) => e.status === '在职'),
+    () => isRemoteApiMode() ? [] : ORG_EMPLOYEES.filter((e) => e.status === '在职'),
     []
   );
 
   const empMap = useMemo(() => {
     const map = new Map<string, (typeof ORG_EMPLOYEES)[number]>();
-    ORG_EMPLOYEES.forEach((e) => map.set(e.name, e));
+    if (!isRemoteApiMode()) ORG_EMPLOYEES.forEach((e) => map.set(e.name, e));
     return map;
   }, []);
 
@@ -164,6 +164,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   );
 
   useEffect(() => {
+    setRemoteDirectoryCustomers(null);
     if (!open || !isRemoteApiMode() || existingCustomers) return;
     const controller = new AbortController();
     void customerApi
@@ -179,9 +180,9 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [open, existingCustomers, meName]);
+  }, [open, existingCustomers, user?.id, meName]);
 
-  const collisionPool = existingCustomers ?? remoteDirectoryCustomers ?? customers;
+  const collisionPool = existingCustomers ?? remoteDirectoryCustomers ?? (isRemoteApiMode() ? [] : customers);
 
   // 实时企业全称 & 统一社会信用代码防撞单检测
   const collision = useMemo(
@@ -189,9 +190,12 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     [name, creditCode, collisionPool]
   );
 
-  const collisionOwnerEmp = collision ? empMap.get(collision.customer.salesOwner) : undefined;
-  const collisionIsMine = collision ? collision.customer.salesOwner === meName : false;
-  const collisionOwnerResigned = collisionOwnerEmp?.status === '已离职';
+  const collisionOwnerEmp = !isRemoteApiMode() && collision ? empMap.get(collision.customer.salesOwner) : undefined;
+  const collisionOwner = collision?.customer as (CustomerRecord & { ownerId?: string; ownerResigned?: boolean; followStatus?: string }) | undefined;
+  const collisionIsMine = !!collisionOwner && (isRemoteApiMode()
+    ? collisionOwner.ownerId === user?.id
+    : collisionOwner.salesOwner === meName);
+  const collisionOwnerResigned = collisionOwner?.ownerResigned || collisionOwnerEmp?.status === '已离职';
   const normalizedCredit = normalizeCreditCode(creditCode);
   const creditFormatValid = normalizedCredit.length === 18 && isValidCreditCode(normalizedCredit);
 
@@ -284,7 +288,6 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     setQixinLoading(true);
     try {
       const res = await customerApi.queryQixinBusinessInfo(query, {
-        existingCustomers: collisionPool,
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
@@ -306,7 +309,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
       if (hit) {
         pushToast(`客户库已存在「${hit.customer.name}」，可发起归属划转`, 'warning');
       } else {
-        pushToast('已补全工商登记信息', 'success');
+        pushToast('已填入工商缓存资料', 'success');
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -326,7 +329,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     const approverName =
       collisionOwnerEmp?.manager && collisionOwnerEmp.manager !== '-'
         ? collisionOwnerEmp.manager
-        : '陈志远';
+        : '';
     setClaimSubmitting(true);
     try {
       const res = await customerApi.submitClaimOrTransferRequest({
@@ -385,7 +388,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
 
     setSubmitting(true);
     try {
-      const today = getTodayStr();
+      const today = isRemoteApiMode() ? '' : getTodayStr();
       const baseCustomer: Omit<CustomerRecord, 'id'> = {
         name: name.trim(),
         shortName: shortName.trim() || undefined,
@@ -393,24 +396,24 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
         industry1,
         industry2,
         salesOwner,
-        projectOwner: '赵建国',
+        projectOwner: '',
         preSalesOwner,
         afterSalesOwner,
         operationOwner,
         coopCount: 0,
-        visitCount: 1,
+        visitCount: 0,
         deliveryCount: 0,
         operationStatus: '待经营',
-        satisfaction: 5.0,
+        satisfaction: 0,
         isListed: isListed ?? '否',
         lastVisitAt: today,
         unfollowedDays: 0,
-        profileCompleteness: normalizedCredit ? 86 : 74,
+        profileCompleteness: 0,
         projectCount: 0,
         source,
         scale,
         address: address.trim(),
-        activeStatus: '高活跃',
+        activeStatus: isRemoteApiMode() ? '低活跃' : '高活跃',
         totalAmount: 0,
         contacts: contacts
           .filter((c) => c.name.trim())
@@ -591,7 +594,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-[#C7D8FE] bg-[#F5F8FF] px-3 py-2 text-[11.5px] text-slate-600 sm:col-span-2 lg:col-span-3">
                 <span className="inline-flex items-center gap-1 font-semibold text-[#1D46B8]">
                   <CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
-                  工商核验通过
+                  工商缓存资料
                 </span>
                 {qixinMeta.legalRepresentative && <span>法定代表人：{qixinMeta.legalRepresentative}</span>}
                 {qixinMeta.registeredCapital && <span className="tabular-nums">注册资本：{qixinMeta.registeredCapital}</span>}
@@ -630,7 +633,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                             ? '原负责人已离职'
                             : (collision.customer.unfollowedDays ?? 0) >= 30
                             ? `沉默 ${collision.customer.unfollowedDays} 天`
-                            : '跟进中'}
+                            : collisionOwner?.followStatus || '—'}
                         </span>
                       </div>
                     </div>
@@ -686,7 +689,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
                         <strong className="ml-1 text-[#1D46B8]">
                           {collisionOwnerEmp?.manager && collisionOwnerEmp.manager !== '-'
                             ? collisionOwnerEmp.manager
-                            : '陈志远'}
+                            : '有审批权限的主管'}
                         </strong>
                       </div>
                     </div>
