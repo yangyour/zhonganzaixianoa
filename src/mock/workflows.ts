@@ -28,7 +28,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
   { id: 'tpl-com-3', code: 'wf_sales_loan', name: '销售借测申请', category: '商务管理', description: '客户 POC 测试设备借用申请、备货出库与到期归还跟踪', iconColor: 'bg-amber-500', avgDays: '1.5天', featureKey: 'commerce.loan' },
   { id: 'tpl-com-4', code: 'wf_purchase_loan', name: '采购借测流程', category: '商务管理', description: '向原厂或总代申请样机/测试设备借调流程', iconColor: 'bg-orange-500', avgDays: '2.0天', featureKey: 'commerce.loan' },
   { id: 'tpl-com-5', code: 'wf_stock_in', name: '入库单业务流程', category: '商务管理', description: '采购到货验收入库、序列号核对及库位登记', iconColor: 'bg-yellow-600', avgDays: '0.8天', featureKey: 'commerce.purchase', hidden: true },
-  { id: 'tpl-com-6', code: 'wf_stock_out', name: '出库业务流', category: '商务管理', description: '销售发货、项目领料与借测设备出库放行审批', iconColor: 'bg-amber-700', avgDays: '0.8天', featureKey: 'commerce.purchase', hidden: true },
+  { id: 'tpl-com-6', code: 'wf_stock_out', name: '出库业务流', category: '商务管理', description: '销售发货与项目领料出库放行审批', iconColor: 'bg-amber-700', avgDays: '0.8天', featureKey: 'commerce.purchase', hidden: true },
   { id: 'tpl-com-7', code: 'wf_sales_return', name: '销售退还', category: '商务管理', description: '客户退换货申请、质检复核与冲红结算审批', iconColor: 'bg-orange-700', avgDays: '2.5天', featureKey: 'commerce.purchase', hidden: true },
   { id: 'tpl-com-8', code: 'wf_sales_purchase_return', name: '销售采购退还', category: '商务管理', description: '销采联动退货与上游供应商退换货同步处理', iconColor: 'bg-red-500', avgDays: '3.0天', featureKey: 'commerce.purchase', hidden: true },
 

@@ -29,7 +29,36 @@ import { getNowDateTimeStr, getTodayStr } from '@/utils/date';
 
 export const COVERAGE_ALERT_THRESHOLD = 1.5;
 
-export const ANALYTICS_KPI_ENDPOINTS = {
+export function isShapeCompatible<T>(remote: unknown, local: T): remote is T {
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return false;
+  if (!local || typeof local !== 'object' || Array.isArray(local)) return true;
+  const r = remote as Record<string, unknown>;
+  for (const [k, lv] of Object.entries(local as Record<string, unknown>)) {
+    const rv = r[k];
+    if (lv === null || lv === undefined) continue;
+    if (Array.isArray(lv)) {
+      if (!Array.isArray(rv)) return false;
+    } else if (typeof lv === 'object') {
+      if (!rv || typeof rv !== 'object' || Array.isArray(rv)) return false;
+      const rSub = rv as Record<string, unknown>;
+      for (const [sk, slv] of Object.entries(lv as Record<string, unknown>)) {
+        if (slv === null || slv === undefined) continue;
+        if (Array.isArray(slv) ? !Array.isArray(rSub[sk]) : typeof rSub[sk] !== typeof slv) {
+          return false;
+        }
+      }
+    } else if (typeof rv !== typeof lv) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function pickSafePayload<T>(remote: unknown, local: T): T {
+  return isShapeCompatible(remote, local) ? remote : local;
+}
+
+const ANALYTICS_KPI_ENDPOINTS = {
   targets: {
     salesSandbox: '/targets/sales-sandbox',
     salesUpsert: '/targets/sales',
@@ -399,7 +428,7 @@ export async function getSalesTargetSandbox(
       `${ANALYTICS_KPI_ENDPOINTS.targets.salesSandbox}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: res.data || local, source: 'remote' };
+    return { data: pickSafePayload(res.data, local), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -629,7 +658,7 @@ export async function listKaClientTargets(
       `${ANALYTICS_KPI_ENDPOINTS.targets.kaClients}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: res.data || local, source: 'remote' };
+    return { data: pickSafePayload(res.data, local), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -985,7 +1014,7 @@ export async function getBusinessAnalyticsMatrix(
       `${ANALYTICS_KPI_ENDPOINTS.analytics.businessMatrix}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: res.data || local, source: 'remote' };
+    return { data: pickSafePayload(res.data, local), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -1246,7 +1275,7 @@ export async function getRealtimeProgress(
       `${ANALYTICS_KPI_ENDPOINTS.analytics.realtimeProgress}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: res.data || local, source: 'remote' };
+    return { data: pickSafePayload(res.data, local), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -1540,7 +1569,7 @@ export async function getCommandScreenSnapshot(
       `${ANALYTICS_KPI_ENDPOINTS.analytics.commandScreen}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: res.data || local, source: 'remote' };
+    return { data: pickSafePayload(res.data, local), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -2218,7 +2247,7 @@ export async function listKpiEvaluations(
       `${ANALYTICS_KPI_ENDPOINTS.kpi.evaluations}${qs}`,
       { method: 'GET', signal }
     );
-    return { data: res.data || local, source: 'remote' };
+    return { data: pickSafePayload(res.data, local), source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };

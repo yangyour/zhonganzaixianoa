@@ -48,7 +48,7 @@ export const PMP_DELIVERY_CHECK_ITEMS: readonly PmpChecklistItemDef[] = [
 
 export const PMP_TEST_CHECK_ITEMS: readonly PmpChecklistItemDef[] = [
   { key: 'kickoffMeeting', phase: '1.启动', label: '召开 POC 测试启动会并确认成功标准' },
-  { key: 'stakeholderNotified', phase: '1.启动', label: '确认客户测试环境、接口人与借测设备发运' },
+  { key: 'stakeholderNotified', phase: '1.启动', label: '确认客户测试环境、接口人与测试样机发运' },
   { key: 'topoUploaded', phase: '1.启动', label: '输出 POC 旁路/串联接入拓扑与回退预案' },
   { key: 'hardwareArrived', phase: '2.执行', label: '测试样机/云授权就绪并完成初始化部署' },
   { key: 'envReady', phase: '2.执行', label: '完成测试流量镜像/策略接入配置' },

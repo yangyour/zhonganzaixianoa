@@ -21,4 +21,5 @@ func (m *Module) RegisterRoutes(public *gin.RouterGroup, authed *gin.RouterGroup
 	group.GET("/sessions", adminOnly, m.sessions)
 	group.DELETE("/sessions/:id", adminOnly, m.forceLogout)
 	group.GET("/login-logs", adminOnly, m.loginLogs)
+	authed.GET("/admin/system/login-logs", adminOnly, m.loginLogs)
 }

@@ -1302,13 +1302,27 @@ export async function getChannelAnalytics(
       { method: 'GET', signal }
     );
     const local = computeLocal();
+    const rd = res.data;
+    const validSummary =
+      rd?.summary &&
+      typeof rd.summary.totalTarget === 'number' &&
+      typeof rd.summary.totalActual === 'number' &&
+      typeof rd.summary.attainmentRate === 'number' &&
+      typeof rd.summary.partnerCount === 'number' &&
+      typeof rd.summary.activePartnerCount === 'number';
+    const validRegions =
+      Array.isArray(rd?.regionBreakdown) &&
+      rd.regionBreakdown.every((r) => r && typeof r.actual === 'number' && typeof r.region === 'string');
+    const validBrands =
+      Array.isArray(rd?.brandBreakdown) &&
+      rd.brandBreakdown.every((b) => b && typeof b.actual === 'number' && typeof b.brand === 'string');
     return {
-      summary: res.data?.summary ?? local.summary,
-      regionBreakdown: res.data?.regionBreakdown ?? local.regionBreakdown,
-      brandBreakdown: res.data?.brandBreakdown ?? local.brandBreakdown,
-      activityBreakdown: res.data?.activityBreakdown ?? local.activityBreakdown,
-      monthlyTrend: res.data?.monthlyTrend ?? local.monthlyTrend,
-      partnerRows: res.data?.partnerRows ?? local.partnerRows,
+      summary: validSummary ? rd!.summary! : local.summary,
+      regionBreakdown: validRegions ? rd!.regionBreakdown! : local.regionBreakdown,
+      brandBreakdown: validBrands ? rd!.brandBreakdown! : local.brandBreakdown,
+      activityBreakdown: Array.isArray(rd?.activityBreakdown) && rd.activityBreakdown.length > 0 ? rd.activityBreakdown : local.activityBreakdown,
+      monthlyTrend: Array.isArray(rd?.monthlyTrend) && rd.monthlyTrend.length > 0 ? rd.monthlyTrend : local.monthlyTrend,
+      partnerRows: Array.isArray(rd?.partnerRows) && rd.partnerRows.length > 0 ? rd.partnerRows : local.partnerRows,
       source: 'remote',
     };
   } catch (err) {

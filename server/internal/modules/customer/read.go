@@ -212,7 +212,15 @@ func (h handler) profile(c *gin.Context) {
 	history := []transferEvent{}
 	// Hold a shared lock so a handover cannot change access between reads.
 	err := h.db(c).Transaction(func(tx *gorm.DB) error {
-		err := h.scoped(tx, shared.CurrentUser(c)).Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", c.Param("id")).Take(&row).Error
+		reqID := strings.TrimSpace(c.Param("id"))
+		q := h.scoped(tx, shared.CurrentUser(c)).Clauses(clause.Locking{Strength: "SHARE"})
+		if strings.HasPrefix(reqID, "cus-") {
+			altID := "crm:" + strings.TrimPrefix(reqID, "cus-")
+			q = q.Where("id = ? OR id = ?", reqID, altID)
+		} else {
+			q = q.Where("id = ?", reqID)
+		}
+		err := q.Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return denied
 		}

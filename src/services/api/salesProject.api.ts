@@ -1020,7 +1020,23 @@ export async function queryProjectsBoard(
       method: 'GET',
       signal,
     });
-    return { data: res.data || localSnapshot, source: 'remote' };
+    const rd = res.data as Partial<ProjectsBoardResponse> | undefined;
+    const hasValidShape = Boolean(
+      rd &&
+        rd.metrics &&
+        typeof rd.metrics.totalAmount === 'number' &&
+        rd.escalation &&
+        Array.isArray(rd.escalation.over30) &&
+        Array.isArray(rd.escalation.over14) &&
+        Array.isArray(rd.escalation.ironActive) &&
+        Array.isArray(rd.escalation.healthyActive) &&
+        Array.isArray(rd.funnel) &&
+        rd.pools &&
+        Array.isArray(rd.pools.mustWin) &&
+        Array.isArray(rd.pools.controllable) &&
+        Array.isArray(rd.pools.participate)
+    );
+    return { data: hasValidShape ? (rd as ProjectsBoardResponse) : localSnapshot, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return {

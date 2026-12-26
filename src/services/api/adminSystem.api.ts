@@ -1715,7 +1715,7 @@ export async function listLoginLogs(query?: LoginLogsQuery): Promise<LoginLogRec
     if (query?.keyword) qs.set('keyword', query.keyword);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     const res = await request<LoginLogRecord[] | { items: LoginLogRecord[] }>(
-      `/admin/system/login-logs${suffix}`
+      `/auth/login-logs${suffix}`
     );
     return Array.isArray(res.data) ? res.data : res.data?.items || [];
   }

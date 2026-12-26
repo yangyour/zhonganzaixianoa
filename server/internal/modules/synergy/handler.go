@@ -98,7 +98,12 @@ func (m *Module) changeStatus(c *gin.Context) {
 		finish(c, nil, errInvalid)
 		return
 	}
-	result := m.db(c.Request.Context()).Table("syn_daily_reports").Where("id=? AND owner_id=?", c.Param("id"), shared.CurrentUser(c).ID).Update("status", status)
+	u := shared.CurrentUser(c)
+	q := m.db(c.Request.Context()).Table("syn_daily_reports").Where("id=?", c.Param("id"))
+	if !u.IsAdmin {
+		q = q.Where("owner_id=?", u.ID)
+	}
+	result := q.Update("status", status)
 	if result.Error == nil && result.RowsAffected == 0 {
 		finish(c, nil, errDenied)
 		return

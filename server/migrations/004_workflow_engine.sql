@@ -90,7 +90,7 @@ WITH catalog(code,name,category,description,sla_hours,is_hot,sort_order,feature_
         ('wf_sales_loan','销售借测申请','商务管理','客户 POC 测试设备借用申请、备货出库与到期归还跟踪',36,false,13,'commerce.loan','借测风险评估'),
         ('wf_purchase_loan','采购借测流程','商务管理','向原厂或总代申请样机/测试设备借调流程',48,false,14,'commerce.loan','借测备货审核'),
         ('wf_stock_in','入库单业务流程','商务管理','采购到货验收入库、序列号核对及库位登记',19,false,15,'commerce.purchase','仓管验收'),
-        ('wf_stock_out','出库业务流','商务管理','销售发货、项目领料与借测设备出库放行审批',19,false,16,'commerce.purchase','仓管与商务放行'),
+        ('wf_stock_out','出库业务流','商务管理','销售发货与项目领料出库放行审批',19,false,16,'commerce.purchase','仓管与商务放行'),
         ('wf_sales_return','销售退还','商务管理','客户退换货申请、质检复核与冲红结算审批',60,false,17,'commerce.purchase','退货质检复核'),
         ('wf_sales_purchase_return','销售采购退还','商务管理','销采联动退货与上游供应商退换货同步处理',72,false,18,'commerce.purchase','销采退货复核'),
         ('wf_receipt_flow','收付款流水登记','商务管理','银行对公回款/付款流水登记与合同认领',12,false,19,'commerce.finance','财务登记复核'),
