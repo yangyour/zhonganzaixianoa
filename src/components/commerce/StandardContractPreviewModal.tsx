@@ -15,7 +15,6 @@ import { VendorLogo } from '@/components/common/VendorLogo';
 import {
   clearPersistedSealSnapshot,
   downloadStandardContractPdf,
-  extractRemoteSealSnapshot,
   formatContractDate,
   formatContractDateTime,
   getPersistedSealSnapshot,
@@ -165,7 +164,10 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
   onSigned,
 }) => {
   const [detail, setDetail] = useState<SalesContractFulfillmentAggregate | null>(null);
-  const contract = initialContract && detail?.contract?.id === initialContract.id ? detail.contract : initialContract;
+  const [loadFailed, setLoadFailed] = useState(false);
+  const remote = API_MODE === 'remote';
+  const currentDetail = initialContract && detail?.contract?.id === initialContract.id ? detail : null;
+  const contract = currentDetail?.contract ?? initialContract;
   const { user, projects, customers, hasPermission, pushToast } = useOAStore();
   const [templateType, setTemplateType] = useState<'sales' | 'service'>('sales');
   const [includePerforation, setIncludePerforation] = useState(true);
@@ -176,7 +178,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
 
   useEffect(() => {
     if (!open || !contract) return;
-    const saved = getPersistedSealSnapshot(contract.id) || extractRemoteSealSnapshot(contract);
+    const saved = remote ? currentDetail?.sealedSnapshot : getPersistedSealSnapshot(contract.id);
     if (saved) {
       setSealSnapshot(saved);
       setTemplateType(saved.templateType || 'sales');
@@ -186,30 +188,36 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
       setTemplateType(contract.title.includes('续保') || contract.title.includes('维保') ? 'service' : 'sales');
       setIncludePerforation(true);
     }
-  }, [open, contract]);
+  }, [open, contract, currentDetail, remote]);
 
   useEffect(() => {
     setDetail(null);
-    if (!open || !contract || API_MODE !== 'remote') return;
+    setLoadFailed(false);
+    if (!open || !initialContract || !remote) return;
     const controller = new AbortController();
-    void getSalesContractFulfillment(contract.id, {}, controller.signal).then(({ data }) => {
-      if (!controller.signal.aborted) {
-        setDetail(data);
-        setSealSnapshot(data.sealedSnapshot);
-        if (data.sealedSnapshot) {
-          setTemplateType(data.sealedSnapshot.templateType);
-          setIncludePerforation(data.sealedSnapshot.includePerforationSeal);
-        }
+    void getSalesContractFulfillment(initialContract.id, {}, controller.signal).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      if (data.contract?.id !== initialContract.id || !data.items?.length) {
+        setLoadFailed(true);
+        return;
       }
+      setDetail(data);
     }).catch(() => {
-      if (!controller.signal.aborted) pushToast('合同明细加载失败', 'error');
+      if (!controller.signal.aborted) setLoadFailed(true);
     });
     return () => controller.abort();
-  }, [open, contract?.id]);
+  }, [open, initialContract?.id, remote]);
 
   if (!contract) return null;
-  const remote = API_MODE === 'remote';
-
+  if (remote && !currentDetail) {
+    return (
+      <Modal open={open} onClose={onClose} title={`${contract.code} · 制式电子合同`} maxWidthClass="max-w-4xl">
+        <div role="status" className="py-12 text-center text-sm text-slate-500">
+          {loadFailed ? '未能读取合同明细，请重新打开' : '正在读取合同明细…'}
+        </div>
+      </Modal>
+    );
+  }
 
   const canDownload = hasPermission('data:download');
   const linkedProject = remote ? undefined : projects.find(
@@ -224,7 +232,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
     contract.deliveryAddress || matchedCustomer?.address || '深圳市南山区高新科技园核心数据中心机房';
 
   const lineItems =
-    remote ? (detail?.items || []).map((line, index) => ({
+    remote ? (currentDetail?.items || []).map((line, index) => ({
       no: index + 1, brand: contract?.brand || '', isService: false, name: line.productName,
       spec: '', unit: '件', qty: line.quantity, unitPrice: line.unitPrice, taxRate: null,
       subtotal: Math.round(line.unitPrice * 100) * line.quantity / 100,
@@ -268,7 +276,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           },
         ];
 
-  const isStamped = Boolean(sealSnapshot);
+  const isStamped = sealSnapshot?.contractId === contract.id;
   const isRemotelyArchived =
     remote && isStamped;
   const formattedDateIso = formatContractDate(contract.date, 'iso', '-');
@@ -307,9 +315,11 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         deliveryAddress: remote ? undefined : deliveryAddr,
       });
       setSealSnapshot(res.data);
+      setTemplateType(res.data.templateType);
+      setIncludePerforation(res.data.includePerforationSeal);
       onSigned?.(res.data);
       pushToast(
-        includePerforation ? '已加盖电子合同专用章及骑缝章' : '已加盖电子合同专用章',
+        res.data.includePerforationSeal ? '已加盖电子合同专用章及骑缝章' : '已加盖电子合同专用章',
         'success'
       );
       window.requestAnimationFrame(() => {
@@ -356,9 +366,9 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!signing) onClose(); }}
       title={`${contract.code} · 制式电子合同`}
-      subtitle={`${contract.customer} · 签订日期 ${formattedDateIso}`}
+      subtitle={`${contract.customer} · ${remote ? '创建日期' : '签订日期'} ${formattedDateIso}`}
       icon={<FileSignature className="h-4 w-4" />}
       badge={
         isStamped ? (
@@ -368,7 +378,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           </span>
         ) : (
           <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-amber-200/80">
-            待盖章
+            {remote && !saleApproved(contract) ? '待审批' : '待盖章'}
           </span>
         )
       }
@@ -518,8 +528,8 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           </h2>
           <div className="mt-2.5 flex flex-wrap items-center justify-center gap-5 text-[11px] text-slate-500 tabular-nums">
             <span>合同编号：{contract.code}</span>
-            <span>签订日期：{formattedDateZh}</span>
-            <span>签订地点：广东省深圳市</span>
+            <span>{remote ? '创建日期' : '签订日期'}：{formattedDateZh}</span>
+            {!remote && <span>签订地点：广东省深圳市</span>}
           </div>
         </div>
 
@@ -663,9 +673,9 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
             <div className="text-[12.5px] font-bold text-slate-900">
               乙方（盖章）：深圳市众安信息技术有限公司
             </div>
-            <div className="text-slate-600">授权代表签字：{contract.owner}</div>
+            <div className="text-slate-600">授权代表签字：{remote ? sealSnapshot?.signerName || '_______________________' : contract.owner}</div>
             <div className="text-slate-500 tabular-nums">
-              签章日期：{formattedSealDateZh}
+              签章日期：{remote && !isStamped ? '______ 年 ____ 月 ____ 日' : formattedSealDateZh}
             </div>
 
             <AnimatePresence>
