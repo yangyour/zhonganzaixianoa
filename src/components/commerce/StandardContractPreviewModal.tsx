@@ -20,6 +20,9 @@ import {
   formatContractDateTime,
   getPersistedSealSnapshot,
   signStandardContract,
+  getSalesContractFulfillment,
+  type SalesContractFulfillmentAggregate,
+  saleApproved,
   type ContractSealSnapshot,
   type NormalizedSalesContractRow,
 } from '@/services/api/commerce.api';
@@ -38,8 +41,10 @@ function toChineseRmb(amount: number): string {
   const digits = ['零', '壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖'];
   const units = ['', '拾', '佰', '仟'];
   const bigUnits = ['', '万', '亿'];
-  const num = Math.round(Math.max(0, amount));
-  if (num === 0) return '零元整';
+  const cents = Math.round(Math.max(0, amount) * 100);
+  const num = Math.floor(cents / 100);
+  const jiao = Math.floor(cents / 10) % 10;
+  const fen = cents % 10;
   let result = '';
   let str = String(num);
   let groupIndex = 0;
@@ -66,7 +71,8 @@ function toChineseRmb(amount: number): string {
     }
     groupIndex += 1;
   }
-  return `${result}元整`;
+  const fraction = (jiao ? digits[jiao] + '角' : fen ? '零' : '') + (fen ? digits[fen] + '分' : '');
+  return `${result || '零'}元${fraction || '整'}`;
 }
 
 /**
@@ -155,9 +161,11 @@ const PerforationSealSvg: React.FC = () => (
 export const StandardContractPreviewModal: React.FC<StandardContractPreviewModalProps> = ({
   open,
   onClose,
-  contract,
+  contract: initialContract,
   onSigned,
 }) => {
+  const [detail, setDetail] = useState<SalesContractFulfillmentAggregate | null>(null);
+  const contract = initialContract && detail?.contract?.id === initialContract.id ? detail.contract : initialContract;
   const { user, projects, customers, hasPermission, pushToast } = useOAStore();
   const [templateType, setTemplateType] = useState<'sales' | 'service'>('sales');
   const [includePerforation, setIncludePerforation] = useState(true);
@@ -180,13 +188,34 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
     }
   }, [open, contract]);
 
+  useEffect(() => {
+    setDetail(null);
+    if (!open || !contract || API_MODE !== 'remote') return;
+    const controller = new AbortController();
+    void getSalesContractFulfillment(contract.id, {}, controller.signal).then(({ data }) => {
+      if (!controller.signal.aborted) {
+        setDetail(data);
+        setSealSnapshot(data.sealedSnapshot);
+        if (data.sealedSnapshot) {
+          setTemplateType(data.sealedSnapshot.templateType);
+          setIncludePerforation(data.sealedSnapshot.includePerforationSeal);
+        }
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) pushToast('合同明细加载失败', 'error');
+    });
+    return () => controller.abort();
+  }, [open, contract?.id]);
+
   if (!contract) return null;
+  const remote = API_MODE === 'remote';
+
 
   const canDownload = hasPermission('data:download');
-  const linkedProject = projects.find(
+  const linkedProject = remote ? undefined : projects.find(
     (p) => p.id === contract.linkedProjectId || p.customerName === contract.customer
   );
-  const matchedCustomer = customers.find((c) => c.name === contract.customer);
+  const matchedCustomer = remote ? undefined : customers.find((c) => c.name === contract.customer);
   const amount = contract.amount || 0;
   const downPay = Math.round(amount * 0.3);
   const arrivePay = Math.round(amount * 0.6);
@@ -195,7 +224,11 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
     contract.deliveryAddress || matchedCustomer?.address || '深圳市南山区高新科技园核心数据中心机房';
 
   const lineItems =
-    linkedProject?.items && linkedProject.items.length > 0
+    remote ? (detail?.items || []).map((line, index) => ({
+      no: index + 1, brand: contract?.brand || '', isService: false, name: line.productName,
+      spec: '', unit: '件', qty: line.quantity, unitPrice: line.unitPrice, taxRate: null,
+      subtotal: Math.round(line.unitPrice * 100) * line.quantity / 100,
+    })) : linkedProject?.items && linkedProject.items.length > 0
       ? linkedProject.items.map((it, idx) => ({
           no: idx + 1,
           brand: it.brand,
@@ -237,7 +270,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
 
   const isStamped = Boolean(sealSnapshot);
   const isRemotelyArchived =
-    API_MODE === 'remote' && Boolean((contract as NormalizedSalesContractRow).sealed);
+    remote && isStamped;
   const formattedDateIso = formatContractDate(contract.date, 'iso', '-');
   const formattedDateZh = formatContractDate(contract.date, 'zh', '-');
   const formattedSealDateZh = formatContractDate(
@@ -271,7 +304,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         templateType,
         includePerforationSeal: includePerforation,
         signerName: user?.name || contract.owner,
-        deliveryAddress: deliveryAddr,
+        deliveryAddress: remote ? undefined : deliveryAddr,
       });
       setSealSnapshot(res.data);
       onSigned?.(res.data);
@@ -283,7 +316,8 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         sealSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       });
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '电子用印失败，请重试', 'error');
+      pushToast(err instanceof Error && /\(5\d\d\)/.test(err.message)
+        ? '签章失败，请检查文件服务后重试' : '未确认签章结果，请刷新核对', 'error');
     } finally {
       setSigning(false);
     }
@@ -365,7 +399,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           ) : (
             <button
               type="button"
-              disabled={signing}
+              disabled={signing || (remote && (!saleApproved(contract) || !lineItems.length))}
               onClick={handleToggleSign}
               className={`text-xs ${
                 isStamped
@@ -388,7 +422,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           </button>
           <button
             type="button"
-            disabled={!canDownload || downloading}
+            disabled={!canDownload || downloading || (remote && !isStamped)}
             onClick={handleDownloadPdf}
             className="oa-btn-brand text-xs"
           >
@@ -412,6 +446,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
               <button
                 key={opt.value}
                 type="button"
+                disabled={signing || isRemotelyArchived}
                 onClick={() => setTemplateType(opt.value)}
                 className={`rounded-[6px] px-2.5 py-1 text-xs transition ${
                   templateType === opt.value
@@ -428,6 +463,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
         <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-600 select-none">
           <input
             type="checkbox"
+            disabled={signing || isRemotelyArchived}
             checked={includePerforation}
             onChange={(e) => {
               const checked = e.target.checked;
@@ -487,7 +523,14 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           </div>
         </div>
 
-        {/* 甲乙双方签约主体信息 */}
+        {remote ? (
+          <div className="mt-5 space-y-1">
+            <div className="font-semibold">{contract.title}</div>
+            <div>{contract.customer}</div>
+            <div>账期 {(contract as NormalizedSalesContractRow).paymentTermDays || 0} 天</div>
+          </div>
+        ) : (
+        <>{/* 甲乙双方签约主体信息 */}
         <div className="mt-5 grid grid-cols-1 gap-4 border-b border-[#E2E8F0] pb-5 sm:grid-cols-2">
           <div className="space-y-1">
             <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
@@ -513,6 +556,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           </div>
         </div>
 
+        </>)}
         {/* 第一条 产品配置及价款明细 */}
         <div className="mt-5">
           <div className="mb-2.5 text-[12.5px] font-bold text-slate-900">
@@ -554,7 +598,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
                     {it.qty} {it.unit}
                   </td>
                   <td className="border border-[#CBD5E1] px-2 py-2 text-center tabular-nums text-slate-500">
-                    {it.taxRate}%
+                    {it.taxRate === null ? '—' : it.taxRate + '%'}
                   </td>
                   <td className="border border-[#CBD5E1] px-2 py-2 text-right tabular-nums">
                     ¥{it.unitPrice.toLocaleString('zh-CN')}
@@ -579,6 +623,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           </table>
         </div>
 
+        {!remote && <>
         {/* 核心法务条款 */}
         <div className="mt-5 space-y-2.5 text-[11.5px] leading-[1.75] text-slate-700">
           <div>
@@ -600,6 +645,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           </div>
         </div>
 
+        </>}
         {/* 落款与电子签章区 */}
         <div
           ref={sealSectionRef}

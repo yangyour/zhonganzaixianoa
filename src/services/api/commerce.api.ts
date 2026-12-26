@@ -163,6 +163,9 @@ export interface SalesContractFulfillmentAggregate {
   cashFlows: CashFlowRecord[];
   checklist: ContractFulfillmentCheckItem[];
   availableTabs: ContractDetailTabDef[];
+  items?: { productName: string; quantity: number; unitPrice: number }[];
+  priceApprovals?: { code: string; status: string; amount: number }[];
+  purchaseInvoiceRecords?: ContractExecRecord[];
   sealedSnapshot: ContractSealSnapshot | null;
 }
 
@@ -369,7 +372,7 @@ function buildQueryString(params: Record<string, string | number | boolean | und
   return qs ? `?${qs}` : '';
 }
 
-function generateIdempotencyKey(prefix: string): string {
+export function generateIdempotencyKey(prefix: string): string {
   const rand =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID().slice(0, 12)
@@ -385,14 +388,6 @@ async function runIdempotent<T>(key: string, fn: () => Promise<T>): Promise<T> {
   });
   inFlightMap.set(key, promise);
   return promise;
-}
-
-function getErrMessage(err: unknown): string {
-  return err instanceof Error ? err.message : '服务暂不可用，已使用本地数据';
-}
-
-function isAbortError(err: unknown): boolean {
-  return err instanceof DOMException && err.name === 'AbortError';
 }
 
 function readSealStore(): Record<string, ContractSealSnapshot> {
@@ -416,6 +411,7 @@ function writeSealSnapshot(snapshot: ContractSealSnapshot): void {
 }
 
 export function getPersistedSealSnapshot(contractId: string): ContractSealSnapshot | null {
+  if (API_MODE === 'remote') return null;
   const saved = readSealStore()[contractId];
   if (!saved) return null;
   return {
@@ -559,6 +555,9 @@ export function validateReceiptAmount(
   alreadyReceived: number
 ): AmountValidationResult {
   const remaining = Math.max(0, Number((contractTotal - alreadyReceived).toFixed(2)));
+  if (Number(inputAmount.toFixed(2)) !== inputAmount) {
+    return { ok: false, remaining, excess: 0, message: '金额最多保留两位小数' };
+  }
   if (!Number.isFinite(inputAmount) || inputAmount <= 0) {
     return { ok: false, remaining, excess: 0, message: '请输入大于 0 的核销金额' };
   }
@@ -586,6 +585,9 @@ export function validatePaymentAmount(
   alreadyPaid: number
 ): AmountValidationResult {
   const remaining = Math.max(0, Number((orderTotal - alreadyPaid).toFixed(2)));
+  if (Number(inputAmount.toFixed(2)) !== inputAmount) {
+    return { ok: false, remaining, excess: 0, message: '金额最多保留两位小数' };
+  }
   if (!Number.isFinite(inputAmount) || inputAmount <= 0) {
     return { ok: false, remaining, excess: 0, message: '请输入大于 0 的付款金额' };
   }
@@ -613,6 +615,9 @@ export function validateInvoiceAmount(
   alreadyInvoiced: number
 ): AmountValidationResult {
   const remaining = Math.max(0, Number((contractTotal - alreadyInvoiced).toFixed(2)));
+  if (Number(inputAmount.toFixed(2)) !== inputAmount) {
+    return { ok: false, remaining, excess: 0, message: '金额最多保留两位小数' };
+  }
   if (!Number.isFinite(inputAmount) || inputAmount <= 0) {
     return { ok: false, remaining, excess: 0, message: '请输入大于 0 的开票金额' };
   }
@@ -749,6 +754,9 @@ export type NormalizedSalesContractRow = HubRow & {
   paymentTermDays?: number;
   warning?: string;
   sealed?: boolean;
+  templateType?: 'sales' | 'service';
+  includePerforationSeal?: boolean;
+  sealedPdfKey?: string;
   sealedAt?: string;
   signerName?: string;
 };
@@ -774,11 +782,11 @@ export function extractRemoteSealSnapshot(row: HubRow | null | undefined): Contr
     contractId: row.id,
     contractCode: code,
     sealNo: '4403050892118',
-    templateType: 'sales',
-    includePerforationSeal: true,
+    templateType: ext.templateType || 'sales',
+    includePerforationSeal: ext.includePerforationSeal !== false,
     signedAt,
     signerName: ext.signerName || row.owner || '系统签署',
-    verifyCode: `ESIGN-${code.slice(-6) || 'SEALED'}`,
+    verifyCode: ext.sealedPdfKey ? `ESIGN-${ext.sealedPdfKey.replace(/^commerce\/seals\//, '').replace(/\.pdf$/, '')}` : '',
     pdfDownloadPath: COMMERCE_API_ENDPOINTS.standardContractPdf(row.id),
   };
 }
@@ -991,6 +999,7 @@ function normalizeExecRecord(
   return {
     id,
     kind,
+    ...(r.purchaseOrderId ? { purchaseOrderId: String(r.purchaseOrderId) } : {}),
     code: String(r.code ?? id),
     date: toDateOnly(r.date ?? r.createdAt, getTodayStr()),
     amount: toOptionalNumber(r.amount),
@@ -1110,6 +1119,9 @@ export function normalizeSalesContractRow(raw: unknown): NormalizedSalesContract
     paymentTermDays,
     warning: warning || undefined,
     sealed: Boolean(r.sealed),
+    templateType: r.templateType === 'service' ? 'service' : 'sales',
+    includePerforationSeal: r.includePerforationSeal !== false,
+    sealedPdfKey: String(r.sealedPdfKey || ''),
     sealedAt: r.sealedAt ? formatContractDateTime(r.sealedAt, '') || undefined : undefined,
     signerName: typeof r.signerName === 'string' ? r.signerName : undefined,
   };
@@ -1250,28 +1262,23 @@ export async function listSalesContracts(
     return { data: buildLocal(fallbackRows), source: 'mock' };
   }
 
-  try {
-    const qs = buildQueryString({
-      subGroup: normalizeAlertSubGroup(params.subGroup),
-      stageNode: params.stageNode,
-      businessType: params.businessType,
-      erpStatus: params.erpStatus,
-      keyword: params.keyword?.trim(),
-      page,
-      pageSize,
-    });
-    const res = await request<unknown>(
-      `${COMMERCE_API_ENDPOINTS.salesContracts}${qs}`,
-      { method: 'GET', signal }
-    );
-    return {
-      data: normalizeSalesContractListResponse(res.data, page, pageSize),
-      source: 'remote',
-    };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: buildLocal(fallbackRows), source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const qs = buildQueryString({
+    subGroup: normalizeAlertSubGroup(params.subGroup),
+    stageNode: params.stageNode,
+    businessType: params.businessType,
+    erpStatus: params.erpStatus,
+    keyword: params.keyword?.trim(),
+    page,
+    pageSize,
+  });
+  const res = await request<unknown>(
+    `${COMMERCE_API_ENDPOINTS.salesContracts}${qs}`,
+    { method: 'GET', signal }
+  );
+  return {
+    data: normalizeSalesContractListResponse(res.data, page, pageSize),
+    source: 'remote',
+  };
 }
 
 /**
@@ -1385,73 +1392,70 @@ export async function getSalesContractFulfillment(
     return { data: buildLocal(), source: 'mock' };
   }
 
-  try {
-    const res = await request<unknown>(
-      COMMERCE_API_ENDPOINTS.salesContractFulfillment(id),
-      { method: 'GET', signal }
-    );
-    const local = buildLocal();
-    const raw = (res.data && typeof res.data === 'object' ? res.data : {}) as Record<string, unknown>;
-    const normalizedContract = raw.contract ? normalizeSalesContractRow(raw.contract) : local.contract;
-    const rawLinked =
-      raw.linkedPurchase && typeof raw.linkedPurchase === 'object'
-        ? (raw.linkedPurchase as Record<string, unknown>)
-        : null;
-    const normalizedLinkedPurchase: HubRow | null = rawLinked
-      ? normalizePurchaseOrderRow(
-          {
-            ...rawLinked,
-            linkedContractCode: rawLinked.linkedContractCode ?? normalizedContract?.code,
-            brand: rawLinked.brand ?? normalizedContract?.brand,
-          },
-          normalizedContract?.owner || '王海燕'
-        )
-      : local.linkedPurchase;
+  const res = await request<unknown>(
+    COMMERCE_API_ENDPOINTS.salesContractFulfillment(id),
+    { method: 'GET', signal }
+  );
+  const raw = (res.data && typeof res.data === 'object' ? res.data : {}) as Record<string, unknown>;
+  const normalizedContract = raw.contract ? normalizeSalesContractRow(raw.contract) : null;
+  const rawLinked =
+    raw.linkedPurchase && typeof raw.linkedPurchase === 'object'
+      ? (raw.linkedPurchase as Record<string, unknown>)
+      : null;
+  const normalizedLinkedPurchase: HubRow | null = rawLinked
+    ? normalizePurchaseOrderRow(
+        {
+          ...rawLinked,
+          linkedContractCode: rawLinked.linkedContractCode ?? normalizedContract?.code,
+          brand: rawLinked.brand ?? normalizedContract?.brand,
+        },
+        normalizedContract?.owner || '王海燕'
+      )
+    : null;
 
-    const rawSeal =
-      raw.sealedSnapshot && typeof raw.sealedSnapshot === 'object'
-        ? (raw.sealedSnapshot as Record<string, unknown>)
-        : null;
-    const normalizedSeal: ContractSealSnapshot | null = rawSeal
-      ? {
-          contractId: String(rawSeal.contractId ?? id),
-          contractCode: String(rawSeal.contractCode ?? normalizedContract?.code ?? id),
-          sealNo: String(rawSeal.sealNo ?? '4403050892118'),
-          templateType: rawSeal.templateType === 'service' ? 'service' : 'sales',
-          includePerforationSeal: rawSeal.includePerforationSeal !== false,
-          signedAt: formatContractDateTime(rawSeal.signedAt, getTodayStr()),
-          signerName: String(rawSeal.signerName ?? normalizedContract?.owner ?? ''),
-          verifyCode: String(
-            rawSeal.verifyCode ?? `ESIGN-${String(rawSeal.contractCode ?? id).slice(-6)}`
-          ),
-          pdfDownloadPath: String(
-            rawSeal.pdfDownloadPath ?? COMMERCE_API_ENDPOINTS.standardContractPdf(id)
-          ),
-        }
-      : extractRemoteSealSnapshot(normalizedContract) ?? local.sealedSnapshot;
+  const rawSeal =
+    raw.sealedSnapshot && typeof raw.sealedSnapshot === 'object'
+      ? (raw.sealedSnapshot as Record<string, unknown>)
+      : null;
+  const normalizedSeal: ContractSealSnapshot | null = rawSeal
+    ? {
+        contractId: String(rawSeal.contractId ?? id),
+        contractCode: String(rawSeal.contractCode ?? normalizedContract?.code ?? id),
+        sealNo: String(rawSeal.sealNo ?? '4403050892118'),
+        templateType: rawSeal.templateType === 'service' ? 'service' : 'sales',
+        includePerforationSeal: rawSeal.includePerforationSeal !== false,
+        signedAt: formatContractDateTime(rawSeal.signedAt, getTodayStr()),
+        signerName: String(rawSeal.signerName ?? normalizedContract?.owner ?? ''),
+        verifyCode: String(
+          rawSeal.verifyCode ?? `ESIGN-${String(rawSeal.contractCode ?? id).slice(-6)}`
+        ),
+        pdfDownloadPath: String(
+          rawSeal.pdfDownloadPath ?? COMMERCE_API_ENDPOINTS.standardContractPdf(id)
+        ),
+      }
+    : extractRemoteSealSnapshot(normalizedContract);
 
-    return {
-      data: {
-        contract: normalizedContract,
-        linkedPurchase: normalizedLinkedPurchase,
-        inboundRecords: normalizeExecRecordList(raw.inboundRecords, 'inbound'),
-        outboundRecords: normalizeExecRecordList(raw.outboundRecords, 'outbound'),
-        invoiceRecords: normalizeExecRecordList(raw.invoiceRecords, 'invoice'),
-        returnRecords: normalizeExecRecordList(raw.returnRecords, 'return'),
-        addressRecords: normalizeExecRecordList(raw.addressRecords, 'address'),
-        cashFlows: normalizeCashFlowList(raw.cashFlows),
-        checklist: Array.isArray(raw.checklist)
-          ? (raw.checklist as ContractFulfillmentCheckItem[])
-          : local.checklist,
-        availableTabs: getVisibleContractTabs(fallbackContext.isFeatureEnabled),
-        sealedSnapshot: normalizedSeal,
-      },
-      source: 'remote',
-    };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: buildLocal(), source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  return {
+    data: {
+      items: Array.isArray(raw.items) ? raw.items : [],
+      priceApprovals: Array.isArray(raw.priceApprovals) ? raw.priceApprovals : [],
+      purchaseInvoiceRecords: normalizeExecRecordList(raw.purchaseInvoiceRecords, 'invoice'),
+      contract: normalizedContract,
+      linkedPurchase: normalizedLinkedPurchase,
+      inboundRecords: normalizeExecRecordList(raw.inboundRecords, 'inbound'),
+      outboundRecords: normalizeExecRecordList(raw.outboundRecords, 'outbound'),
+      invoiceRecords: normalizeExecRecordList(raw.invoiceRecords, 'invoice'),
+      returnRecords: normalizeExecRecordList(raw.returnRecords, 'return'),
+      addressRecords: normalizeExecRecordList(raw.addressRecords, 'address'),
+      cashFlows: normalizeCashFlowList(raw.cashFlows),
+      checklist: Array.isArray(raw.checklist)
+        ? (raw.checklist as ContractFulfillmentCheckItem[])
+        : [],
+      availableTabs: getVisibleContractTabs(fallbackContext.isFeatureEnabled),
+      sealedSnapshot: normalizedSeal,
+    },
+    source: 'remote',
+  };
 }
 
 /**
@@ -1483,36 +1487,31 @@ export async function signStandardContract(
       return { data: localSnapshot, source: 'mock' };
     }
 
-    try {
-      const res = await request<Record<string, unknown>>(
-        COMMERCE_API_ENDPOINTS.signStandardContract(id),
-        {
-          method: 'POST',
-          headers: { 'Idempotency-Key': key },
-          body: JSON.stringify({ ...payload, idempotencyKey: key }),
-        }
-      );
-      const raw = res.data && typeof res.data === 'object' ? res.data : {};
-      const snapshot: ContractSealSnapshot = {
-        contractId: String(raw.contractId ?? id),
-        contractCode: String(raw.contractCode ?? contractCode),
-        sealNo: String(raw.sealNo ?? localSnapshot.sealNo),
-        templateType: payload.templateType,
-        includePerforationSeal: payload.includePerforationSeal !== false,
-        signedAt: formatContractDateTime(raw.signedAt, nowStr),
-        signerName: String(raw.signerName ?? localSnapshot.signerName),
-        verifyCode: String(raw.verifyCode ?? localSnapshot.verifyCode),
-        pdfDownloadPath: String(raw.pdfDownloadPath ?? localSnapshot.pdfDownloadPath),
-      };
-      writeSealSnapshot(snapshot);
-      return { data: snapshot, source: 'remote' };
-    } catch (err) {
-      if (err instanceof Error && /\(400\)|审批/.test(err.message)) {
-        throw err;
+    const res = await request<Record<string, unknown>>(
+      COMMERCE_API_ENDPOINTS.signStandardContract(id),
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({ ...payload, idempotencyKey: key }),
       }
-      writeSealSnapshot(localSnapshot);
-      return { data: localSnapshot, source: 'fallback', fallbackReason: getErrMessage(err) };
+    );
+    const raw = res.data && typeof res.data === 'object' ? res.data : {};
+    if (raw.contractId !== id || !raw.sealed || !raw.verifyCode || !raw.signedAt) {
+      throw new Error('未获取签章记录');
     }
+    const snapshot: ContractSealSnapshot = {
+      contractId: String(raw.contractId ?? id),
+      contractCode: String(raw.contractCode ?? contractCode),
+      sealNo: String(raw.sealNo ?? localSnapshot.sealNo),
+      templateType: raw.templateType === 'service' ? 'service' : 'sales',
+      includePerforationSeal: raw.includePerforationSeal !== false,
+      signedAt: formatContractDateTime(raw.signedAt, nowStr),
+      signerName: String(raw.signerName ?? localSnapshot.signerName),
+      verifyCode: String(raw.verifyCode ?? localSnapshot.verifyCode),
+      pdfDownloadPath: String(raw.pdfDownloadPath ?? localSnapshot.pdfDownloadPath),
+    };
+
+    return { data: snapshot, source: 'remote' };
   });
 }
 
@@ -1553,24 +1552,20 @@ export async function urgeContractNode(
     return { data: localResult, source: 'mock' };
   }
 
-  try {
-    const res = await request<UrgeContractNodeResult>(
-      COMMERCE_API_ENDPOINTS.urgeContractNode(id),
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          node,
-          contractCode: payload.contractCode,
-          targetOwner,
-          channel: payload.channel || 'wecom',
-          note: payload.note?.trim() || '',
-        }),
-      }
-    );
-    return { data: res.data || localResult, source: 'remote' };
-  } catch (err) {
-    return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const res = await request<UrgeContractNodeResult>(
+    COMMERCE_API_ENDPOINTS.urgeContractNode(id),
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        node,
+        contractCode: payload.contractCode,
+        targetOwner,
+        channel: payload.channel || 'wecom',
+        note: payload.note?.trim() || '',
+      }),
+    }
+  );
+  return { data: res.data, source: 'remote' };
 }
 
 /**
@@ -1633,27 +1628,22 @@ export async function listPurchaseOrders(
     return { data: buildLocal(fallbackRows), source: 'mock' };
   }
 
-  try {
-    const qs = buildQueryString({
-      status: params.status,
-      brand: params.brand,
-      erpStatus: params.erpStatus,
-      keyword: params.keyword?.trim(),
-      page,
-      pageSize,
-    });
-    const res = await request<unknown>(
-      `${COMMERCE_API_ENDPOINTS.purchaseOrders}${qs}`,
-      { method: 'GET', signal }
-    );
-    return {
-      data: normalizePurchaseOrderListResponse(res.data, page, pageSize),
-      source: 'remote',
-    };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: buildLocal(fallbackRows), source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const qs = buildQueryString({
+    status: params.status,
+    brand: params.brand,
+    erpStatus: params.erpStatus,
+    keyword: params.keyword?.trim(),
+    page,
+    pageSize,
+  });
+  const res = await request<unknown>(
+    `${COMMERCE_API_ENDPOINTS.purchaseOrders}${qs}`,
+    { method: 'GET', signal }
+  );
+  return {
+    data: normalizePurchaseOrderListResponse(res.data, page, pageSize),
+    source: 'remote',
+  };
 }
 
 /**
@@ -1691,19 +1681,16 @@ export async function createPurchaseOrder(
       return { data: localPo, source: 'mock' };
     }
 
-    try {
-      const res = await request<unknown>(COMMERCE_API_ENDPOINTS.purchaseOrders, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': key },
-        body: JSON.stringify({ ...payload, idempotencyKey: key }),
-      });
-      return {
-        data: res.data ? normalizePurchaseOrderRow(res.data, localPo.owner) : localPo,
-        source: 'remote',
-      };
-    } catch (err) {
-      return { data: localPo, source: 'fallback', fallbackReason: getErrMessage(err) };
-    }
+    const res = await request<unknown>(COMMERCE_API_ENDPOINTS.purchaseOrders, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({ ...payload, idempotencyKey: key }),
+    });
+    requireApproval(res.data);
+    return {
+      data: normalizePurchaseOrderRow(res.data),
+      source: 'remote',
+    };
   });
 }
 
@@ -1719,9 +1706,8 @@ export async function createInboundOrder(
     const today = payload.date || getTodayStr();
     const warehouse = payload.warehouse?.trim() || '深圳总部主仓';
     const warrantyYears = Math.max(1, Math.min(10, Math.round(Number(payload.warrantyYears) || 1)));
-    const snCodes = payload.snCodes.length
-      ? payload.snCodes
-      : [`SN-${payload.contractCode.slice(-4)}-${Date.now().toString().slice(-3)}`];
+    if (!payload.snCodes.length) throw new Error('请填写设备 SN 码');
+    const snCodes = payload.snCodes;
     const serviceEnd = computeWarrantyEndDate(today, warrantyYears);
 
     const record: ContractExecRecord = {
@@ -1754,16 +1740,13 @@ export async function createInboundOrder(
       return { data: localResult, source: 'mock' };
     }
 
-    try {
-      const res = await request<InboundOrderResult>(COMMERCE_API_ENDPOINTS.inboundOrders, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': key },
-        body: JSON.stringify({ ...payload, snCodes, warehouse, warrantyYears, idempotencyKey: key }),
-      });
-      return { data: res.data || localResult, source: 'remote' };
-    } catch (err) {
-      return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
-    }
+    const res = await request<InboundOrderResult>(COMMERCE_API_ENDPOINTS.inboundOrders, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({ ...payload, snCodes, warehouse, warrantyYears, idempotencyKey: key }),
+    });
+    if (!res.data) throw new Error('未收到登记结果');
+    return { data: res.data, source: 'remote' };
   });
 }
 
@@ -1779,9 +1762,8 @@ export async function createOutboundWithSn(
     const today = payload.date || getTodayStr();
     const warrantyYears = Math.max(1, Math.min(10, Math.round(Number(payload.warrantyYears) || 3)));
     const serviceEnd = computeWarrantyEndDate(today, warrantyYears);
-    const snCodes = payload.snCodes.length
-      ? payload.snCodes
-      : [`SN-${payload.contractCode.slice(-4)}-${Date.now().toString().slice(-3)}`];
+    if (!payload.snCodes.length) throw new Error('请填写设备 SN 码');
+    const snCodes = payload.snCodes;
 
     const detailParts = [
       `维保 ${warrantyYears} 年（至 ${serviceEnd}）`,
@@ -1827,23 +1809,20 @@ export async function createOutboundWithSn(
       return { data: localResult, source: 'mock' };
     }
 
-    try {
-      const res = await request<OutboundWithSnResult>(COMMERCE_API_ENDPOINTS.outboundOrders, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': key },
-        body: JSON.stringify({
-          ...payload,
-          snCodes,
-          warrantyYears,
-          serviceStart: today,
-          serviceEnd,
-          idempotencyKey: key,
-        }),
-      });
-      return { data: res.data || localResult, source: 'remote' };
-    } catch (err) {
-      return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
-    }
+    const res = await request<OutboundWithSnResult>(COMMERCE_API_ENDPOINTS.outboundOrders, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({
+        ...payload,
+        snCodes,
+        warrantyYears,
+        serviceStart: today,
+        serviceEnd,
+        idempotencyKey: key,
+      }),
+    });
+    if (!res.data) throw new Error('未收到登记结果');
+    return { data: res.data, source: 'remote' };
   });
 }
 
@@ -1879,30 +1858,25 @@ export async function listCashFlows(
     return { data: filterLocal(base), source: 'mock' };
   }
 
-  try {
-    const qs = buildQueryString({
-      contractNo: params.contractNo,
-      counterparty: params.counterparty,
-      direction: params.direction && params.direction !== 'all' ? params.direction : undefined,
-      keyword: params.keyword?.trim(),
-    });
-    const res = await request<unknown>(`${COMMERCE_API_ENDPOINTS.cashFlows}${qs}`, {
-      method: 'GET',
-      signal,
-    });
-    const rawList = Array.isArray(res.data)
-      ? res.data
-      : res.data && typeof res.data === 'object' && Array.isArray((res.data as Record<string, unknown>).items)
-      ? (res.data as Record<string, unknown>).items
-      : null;
-    return {
-      data: rawList ? normalizeCashFlowList(rawList) : filterLocal(base),
-      source: 'remote',
-    };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: filterLocal(base), source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const qs = buildQueryString({
+    contractNo: params.contractNo,
+    counterparty: params.counterparty,
+    direction: params.direction && params.direction !== 'all' ? params.direction : undefined,
+    keyword: params.keyword?.trim(),
+  });
+  const res = await request<unknown>(`${COMMERCE_API_ENDPOINTS.cashFlows}${qs}`, {
+    method: 'GET',
+    signal,
+  });
+  const rawList = Array.isArray(res.data)
+    ? res.data
+    : res.data && typeof res.data === 'object' && Array.isArray((res.data as Record<string, unknown>).items)
+    ? (res.data as Record<string, unknown>).items
+    : null;
+  return {
+    data: rawList ? normalizeCashFlowList(rawList) : [],
+    source: 'remote',
+  };
 }
 
 /**
@@ -1941,19 +1915,16 @@ export async function createReceiptVerification(
       return { data: localResult, source: 'mock' };
     }
 
-    try {
-      const res = await request<ReceiptVerificationResult>(
-        COMMERCE_API_ENDPOINTS.receiptVerifications,
-        {
-          method: 'POST',
-          headers: { 'Idempotency-Key': key },
-          body: JSON.stringify({ ...payload, idempotencyKey: key }),
-        }
-      );
-      return { data: res.data || localResult, source: 'remote' };
-    } catch (err) {
-      return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
-    }
+    const res = await request<ReceiptVerificationResult>(
+      COMMERCE_API_ENDPOINTS.receiptVerifications,
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({ ...payload, idempotencyKey: key }),
+      }
+    );
+    if (!res.data) throw new Error('未收到登记结果');
+    return { data: res.data, source: 'remote' };
   });
 }
 
@@ -1993,19 +1964,16 @@ export async function createPaymentVerification(
       return { data: localResult, source: 'mock' };
     }
 
-    try {
-      const res = await request<PaymentVerificationResult>(
-        COMMERCE_API_ENDPOINTS.paymentVerifications,
-        {
-          method: 'POST',
-          headers: { 'Idempotency-Key': key },
-          body: JSON.stringify({ ...payload, idempotencyKey: key }),
-        }
-      );
-      return { data: res.data || localResult, source: 'remote' };
-    } catch (err) {
-      return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
-    }
+    const res = await request<PaymentVerificationResult>(
+      COMMERCE_API_ENDPOINTS.paymentVerifications,
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': key },
+        body: JSON.stringify({ ...payload, idempotencyKey: key }),
+      }
+    );
+    if (!res.data) throw new Error('未收到登记结果');
+    return { data: res.data, source: 'remote' };
   });
 }
 
@@ -2055,21 +2023,18 @@ export async function createInvoice(
       return { data: localResult, source: 'mock' };
     }
 
-    try {
-      const res = await request<InvoiceResult>(COMMERCE_API_ENDPOINTS.invoices, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': key },
-        body: JSON.stringify({
-          ...payload,
-          invoiceType,
-          taxRate,
-          idempotencyKey: key,
-        }),
-      });
-      return { data: res.data || localResult, source: 'remote' };
-    } catch (err) {
-      return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
-    }
+    const res = await request<InvoiceResult>(COMMERCE_API_ENDPOINTS.invoices, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key },
+      body: JSON.stringify({
+        ...payload,
+        invoiceType,
+        taxRate,
+        idempotencyKey: key,
+      }),
+    });
+    if (!res.data) throw new Error('未收到登记结果');
+    return { data: res.data, source: 'remote' };
   });
 }
 
@@ -2088,3 +2053,31 @@ export const commerceApi = {
   createPaymentVerification,
   createInvoice,
 };
+
+export function saleApproved(row: HubRow): boolean {
+  return ['履约中', '已审批', '已完成'].includes(row.status) && row.contractStageNode !== '待审批';
+}
+
+function requireApproval(data: unknown) {
+  const row = data as { id?: string; workflowId?: string };
+  if (!row?.id || !row.workflowId) throw new Error('未收到审批单号，请刷新后核对');
+}
+
+export async function submitSalesContract(payload: {
+  title: string; customerId: string; amount: number; brand: string; businessType: string;
+  paymentTermDays: number; idempotencyKey: string;
+}) {
+  const res = await request<unknown>(COMMERCE_API_ENDPOINTS.salesContracts, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': payload.idempotencyKey },
+    body: JSON.stringify(payload),
+  });
+  requireApproval(res.data);
+}
+
+export async function registerReturn(kind: 'salesContracts' | 'purchaseOrders', id: string, amount: number, remark: string) {
+  const res = await request<{ id: string }>(`${COMMERCE_API_ENDPOINTS[kind]}/${encodeURIComponent(id)}/returns`, {
+    method: 'POST', body: JSON.stringify({ amount, remark }),
+  });
+  if (!res.data?.id) throw new Error('未收到退还单号');
+}
