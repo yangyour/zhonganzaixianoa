@@ -208,7 +208,7 @@ export const AppShell: React.FC = () => {
         pushToast(`已切换至「${pkg.name}」套餐并保存`, 'success');
         setUserMenuOpen(false);
       } catch (err) {
-        pushToast(err instanceof Error ? err.message : '商业套餐切换失败，请稍后重试', 'error');
+        pushToast('套餐切换未确认，请刷新核对', 'error');
       } finally {
         setEditionSwitchingId(null);
       }
@@ -838,10 +838,9 @@ export const AppShell: React.FC = () => {
                         })}
                       </div>
                       </>)}
-                      <div className="mt-2 border-t border-[#E8EDF5] pt-2">
-                        <div className="mb-1.5 flex items-center justify-between px-1 text-[10.5px] font-semibold text-slate-400">
-                          <span>商业套餐版本（1全+3精简）</span>
-                          <span className="text-[10px] text-[#0F8A5F]">不断链</span>
+                      {(API_MODE !== 'remote' || user?.isAdmin) && <div className="mt-2 pt-2">
+                        <div className="mb-1.5 px-1 text-[11px] font-semibold text-slate-500">
+                          <span>切换套餐</span>
                         </div>
                         <div className="grid grid-cols-2 gap-1">
                           {EDITION_LIST.map((ed) => {
@@ -865,7 +864,7 @@ export const AppShell: React.FC = () => {
                             );
                           })}
                         </div>
-                      </div>
+                      </div>}
                     </div>
                     <div className="p-1.5 text-xs space-y-0.5">
                       {user?.isAdmin && (

@@ -2,6 +2,7 @@ package sales
 
 import (
 	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -29,18 +30,18 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 			}
 		}
 	}
-	leads := sales.Group("/leads")
+	leads := sales.Group("/leads", rbac.RequireMenu(deps, "sales", "sales-core", "projectClueManage"))
 	leads.GET("", access("sales.leads", "view"), s.listLeads)
 	leads.POST("", access("sales.leads", "create"), s.addLead)
 	leads.POST("/:id/comments", access("sales.leads", "comment"), s.addComment)
 	leads.POST("/:id/claim", access("sales.leads", "claim"), s.claimLead)
 	leads.POST("/:id/return", access("sales.leads", "claim"), s.returnLead)
-	leads.POST("/:id/convert", access("sales.leads", "convert"), access("sales.projects", "create"), s.addProject)
-	projects := sales.Group("/projects")
+	leads.POST("/:id/convert", rbac.RequireMenu(deps, "projectManage"), access("sales.leads", "convert"), access("sales.projects", "create"), s.addProject)
+	projects := sales.Group("/projects", rbac.RequireMenu(deps, "sales", "sales-core", "projectManage"))
 	projects.GET("/board", access("sales.projects", "view"), s.board)
 	projects.POST("", access("sales.projects", "create"), s.addProject)
 	projects.PATCH("/:id/quick-strategy", access("sales.projects", "update"), s.quickStrategy)
 	projects.PATCH("/:id", access("sales.projects", "update"), s.quickStrategy)
-	sales.GET("/funnel", access("sales.projects", "view"), s.getFunnel)
-	sales.GET("/warnings", access("sales.projects", "view"), s.warnings)
+	sales.GET("/funnel", rbac.RequireMenu(deps, "sales", "sales-insight", "projectTargetStep"), access("sales.projects", "view"), s.getFunnel)
+	sales.GET("/warnings", rbac.RequireMenu(deps, "sales", "sales-insight", "productDistributionWarn"), access("sales.projects", "view"), s.warnings)
 }

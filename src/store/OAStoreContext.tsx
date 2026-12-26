@@ -1140,6 +1140,7 @@ function isSameEditionConfig(
   b: EditionStateConfig
 ): boolean {
   if (!a || a.editionId !== b.editionId) return false;
+  if (a.deniedMenuKeys?.join('\n') !== b.deniedMenuKeys?.join('\n')) return false;
   const aKeys = Object.keys(a.features || {}) as FeatureKey[];
   const bKeys = Object.keys(b.features || {}) as FeatureKey[];
   if (aKeys.length !== bKeys.length) return false;
@@ -1312,6 +1313,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           : 'enterprise';
       const normalized: EditionStateConfig = {
         editionId,
+        deniedMenuKeys: remoteEdition.deniedMenuKeys,
         features: {
           ...EDITION_PACKAGES[editionId].features,
           ...(remoteEdition.features || {}),
@@ -1496,7 +1498,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           features: { ...pkg.features },
         },
       }));
-      pushToast(`已切换至「${pkg.name}」套餐（已开启模块保持 100% 自洽打通）`, 'success');
+      pushToast(`已切换至「${pkg.name}」`, 'success');
     },
     [pushToast]
   );
@@ -1600,10 +1602,11 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const getCurrentDisabledMenus = useCallback((): string[] => {
+    if (API_MODE === 'remote') return state.editionConfig.deniedMenuKeys ?? [];
     const pid = state.user?.personaId;
     if (!pid || state.user?.isAdmin) return [];
     return state.roleDeniedMenus?.[pid] || [];
-  }, [state.user, state.roleDeniedMenus]);
+  }, [state.user, state.roleDeniedMenus, state.editionConfig.deniedMenuKeys]);
 
   const canViewRecord = useCallback(
     (record: {

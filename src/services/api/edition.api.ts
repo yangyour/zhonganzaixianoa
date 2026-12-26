@@ -49,20 +49,10 @@ function okResponse<T>(data: T, message = 'ok'): ApiResponse<T> {
   return { code: 0, message, data };
 }
 
-function isBackendUnavailableError(err: unknown): boolean {
-  if (!(err instanceof Error)) return true;
-  const msg = err.message || '';
-  return (
-    err.name === 'AbortError' ||
-    err.name === 'TypeError' ||
-    /Failed to fetch|NetworkError|Load failed|fetch|ECONNREFUSED/i.test(msg) ||
-    /接口请求失败 \((404|405|502|503|504)\)/.test(msg) ||
-    /Unexpected token|is not valid JSON/i.test(msg)
-  );
-}
-
 function canCallRemote(): boolean {
-  return API_MODE === 'remote' && Boolean(getAuthToken());
+  if (API_MODE !== 'remote') return false;
+  if (!getAuthToken()) throw new Error('请重新登录');
+  return true;
 }
 
 function readLocalRbacSnapshot(): RbacMatrixSnapshot {
@@ -121,26 +111,18 @@ function readLocalRbacSnapshot(): RbacMatrixSnapshot {
  */
 export async function getEditionState(): Promise<ApiResponse<EditionStateConfig>> {
   if (canCallRemote()) {
-    try {
-      const res = await request<Partial<EditionStateConfig>>('/admin/rbac/edition', {
-        method: 'GET',
-      });
-      const editionId: EditionId =
-        res.data?.editionId && EDITION_PACKAGES[res.data.editionId]
-          ? res.data.editionId
-          : 'enterprise';
-      return okResponse({
-        editionId,
-        features: {
-          ...EDITION_PACKAGES[editionId].features,
-          ...(res.data?.features || {}),
-        },
-      });
-    } catch (err) {
-      if (!isBackendUnavailableError(err)) {
-        throw err;
-      }
+    const res = await request<Partial<EditionStateConfig>>('/admin/rbac/edition', {
+      method: 'GET',
+    });
+    const editionId = res.data?.editionId;
+    if (!editionId || !EDITION_PACKAGES[editionId] || !res.data.features) {
+      throw new Error('套餐读取失败，请重试');
     }
+    return okResponse({
+      editionId,
+      features: res.data.features,
+      deniedMenuKeys: res.data.deniedMenuKeys ?? [],
+    });
   }
 
   return okResponse(readLocalRbacSnapshot().edition);
@@ -159,23 +141,14 @@ export async function switchEdition(
   };
 
   if (canCallRemote()) {
-    try {
-      const res = await request<Partial<EditionStateConfig>>('/admin/rbac/edition', {
-        method: 'PUT',
-        body: JSON.stringify({ editionId: pkg.id }),
-      });
-      return okResponse({
-        editionId: res.data?.editionId || pkg.id,
-        features: {
-          ...pkg.features,
-          ...(res.data?.features || {}),
-        },
-      });
-    } catch (err) {
-      if (!isBackendUnavailableError(err)) {
-        throw err;
-      }
+    const res = await request<Partial<EditionStateConfig>>('/admin/rbac/edition', {
+      method: 'PUT',
+      body: JSON.stringify({ editionId: pkg.id }),
+    });
+    if (res.data?.editionId !== pkg.id || !res.data.features) {
+      throw new Error('套餐切换未确认，请刷新核对');
     }
+    return okResponse({ editionId: pkg.id, features: res.data.features });
   }
 
   return okResponse(nextState);
@@ -189,25 +162,20 @@ export async function toggleFeature(
   enabled: boolean
 ): Promise<ApiResponse<{ key: FeatureKey; enabled: boolean; features?: FeatureFlagsMap }>> {
   if (canCallRemote()) {
-    try {
-      const res = await request<{ features?: FeatureFlagsMap }>('/admin/rbac/features', {
-        method: 'PUT',
-        body: JSON.stringify({
-          key,
-          enabled,
-          features: { [key]: enabled },
-        }),
-      });
-      return okResponse({
+    const res = await request<{ features?: FeatureFlagsMap }>('/admin/rbac/features', {
+      method: 'PUT',
+      body: JSON.stringify({
         key,
         enabled,
-        features: res.data?.features,
-      });
-    } catch (err) {
-      if (!isBackendUnavailableError(err)) {
-        throw err;
-      }
-    }
+        features: { [key]: enabled },
+      }),
+    });
+    if (res.data?.features?.[key] !== enabled) throw new Error('模块设置未保存');
+    return okResponse({
+      key,
+      enabled,
+      features: res.data?.features,
+    });
   }
 
   return okResponse({ key, enabled });
@@ -218,40 +186,34 @@ export async function toggleFeature(
  */
 export async function getRbacMatrix(): Promise<ApiResponse<RbacMatrixSnapshot>> {
   if (canCallRemote()) {
-    try {
-      const res = await request<Partial<RbacMatrixSnapshot>>('/admin/rbac/matrix', {
-        method: 'GET',
-      });
-      const local = readLocalRbacSnapshot();
-      const editionId: EditionId =
-        res.data?.edition?.editionId && EDITION_PACKAGES[res.data.edition.editionId]
-          ? res.data.edition.editionId
-          : local.edition.editionId;
-      return okResponse({
-        edition: {
-          editionId,
-          features: {
-            ...EDITION_PACKAGES[editionId].features,
-            ...(res.data?.edition?.features || local.edition.features),
-          },
+    const res = await request<Partial<RbacMatrixSnapshot>>('/admin/rbac/matrix', {
+      method: 'GET',
+    });
+    const local = readLocalRbacSnapshot();
+    const editionId: EditionId =
+      res.data?.edition?.editionId && EDITION_PACKAGES[res.data.edition.editionId]
+        ? res.data.edition.editionId
+        : local.edition.editionId;
+    return okResponse({
+      edition: {
+        editionId,
+        features: {
+          ...EDITION_PACKAGES[editionId].features,
+          ...(res.data?.edition?.features || local.edition.features),
         },
-        roleDataScopes: {
-          ...local.roleDataScopes,
-          ...(res.data?.roleDataScopes || {}),
-        },
-        roleDeniedMenus: {
-          ...local.roleDeniedMenus,
-          ...(res.data?.roleDeniedMenus || {}),
-        },
-        userActionOverrides: Array.isArray(res.data?.userActionOverrides)
-          ? res.data.userActionOverrides
-          : local.userActionOverrides,
-      });
-    } catch (err) {
-      if (!isBackendUnavailableError(err)) {
-        throw err;
-      }
-    }
+      },
+      roleDataScopes: {
+        ...local.roleDataScopes,
+        ...(res.data?.roleDataScopes || {}),
+      },
+      roleDeniedMenus: {
+        ...local.roleDeniedMenus,
+        ...(res.data?.roleDeniedMenus || {}),
+      },
+      userActionOverrides: Array.isArray(res.data?.userActionOverrides)
+        ? res.data.userActionOverrides
+        : local.userActionOverrides,
+    });
   }
 
   return okResponse(readLocalRbacSnapshot());
@@ -267,17 +229,11 @@ export async function saveRoleMenus(
   const uniqueDenied = Array.from(new Set(deniedMenus));
 
   if (canCallRemote()) {
-    try {
-      await request<unknown>(`/admin/rbac/roles/${encodeURIComponent(roleId)}/menus`, {
-        method: 'PUT',
-        body: JSON.stringify({ roleId, deniedMenus: uniqueDenied }),
-      });
-      return okResponse({ roleId, deniedMenus: uniqueDenied });
-    } catch (err) {
-      if (!isBackendUnavailableError(err)) {
-        throw err;
-      }
-    }
+    await request<unknown>(`/admin/rbac/roles/${encodeURIComponent(roleId)}/menus`, {
+      method: 'PUT',
+      body: JSON.stringify({ roleId, deniedMenus: uniqueDenied }),
+    });
+    return okResponse({ roleId, deniedMenus: uniqueDenied });
   }
 
   return okResponse({ roleId, deniedMenus: uniqueDenied });
@@ -291,17 +247,11 @@ export async function saveRoleDataScope(
   scope: DataScopeMode
 ): Promise<ApiResponse<{ roleId: string; scope: DataScopeMode }>> {
   if (canCallRemote()) {
-    try {
-      await request<unknown>(`/admin/rbac/roles/${encodeURIComponent(roleId)}/data-scope`, {
-        method: 'PUT',
-        body: JSON.stringify({ roleId, scope }),
-      });
-      return okResponse({ roleId, scope });
-    } catch (err) {
-      if (!isBackendUnavailableError(err)) {
-        throw err;
-      }
-    }
+    await request<unknown>(`/admin/rbac/roles/${encodeURIComponent(roleId)}/data-scope`, {
+      method: 'PUT',
+      body: JSON.stringify({ roleId, scope }),
+    });
+    return okResponse({ roleId, scope });
   }
 
   return okResponse({ roleId, scope });
@@ -314,17 +264,11 @@ export async function upsertUserActionOverride(
   override: UpsertUserActionOverridePayload
 ): Promise<ApiResponse<UpsertUserActionOverridePayload>> {
   if (canCallRemote()) {
-    try {
-      await request<unknown>('/admin/rbac/user-overrides', {
-        method: 'PUT',
-        body: JSON.stringify(override),
-      });
-      return okResponse(override);
-    } catch (err) {
-      if (!isBackendUnavailableError(err)) {
-        throw err;
-      }
-    }
+    await request<unknown>('/admin/rbac/user-overrides', {
+      method: 'PUT',
+      body: JSON.stringify(override),
+    });
+    return okResponse(override);
   }
 
   return okResponse(override);

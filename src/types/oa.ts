@@ -61,6 +61,7 @@ export interface UserProfile {
 }
 
 export interface EditionStateConfig {
+  deniedMenuKeys?: string[];
   editionId: EditionId;
   features: FeatureFlagsMap;
 }

@@ -54,6 +54,40 @@ def test_m01_login(page, base_url, login):
     expect(page.get_by_text("登录安全与在线会话")).to_have_count(0)
 
 
+def test_m01_edition_and_denied_menu(page, login, base_url):
+    login(page, "admin")
+    api_root = base_url + "/api/v1"
+    admin = {"Authorization": "Bearer " + page.evaluate("localStorage.getItem('zhonganoa_jwt_token')")}
+    edition = api_root + "/admin/rbac/edition"
+    current = page.request.get(edition, headers=admin).json()["data"]
+    assert current["editionId"] == "enterprise"
+    page.locator("header button").last.click()
+    page.route("**/admin/rbac/edition", lambda route: route.abort("connectionreset")
+               if route.request.method == "PUT" else route.continue_())
+    page.get_by_role("button", name="基础版", exact=True).click()
+    expect(page.get_by_text("套餐切换未确认，请刷新核对")).to_be_visible()
+    assert page.request.get(edition, headers=admin).json()["data"]["editionId"] == "enterprise"
+    page.unroute("**/admin/rbac/edition")
+
+    matrix = page.request.get(api_root + "/admin/rbac/matrix", headers=admin).json()["data"]
+    previous = matrix["roleDeniedMenus"]["sales"] or []
+    endpoint = api_root + "/admin/rbac/roles/sales/menus"
+    try:
+        denied = list(set(previous + ["projectManage"]))
+        assert page.request.put(endpoint, headers=admin, data={"deniedMenus": denied}).ok
+        page.evaluate("localStorage.clear()")
+        login(page, "wanghy")
+        user = {"Authorization": "Bearer " + page.evaluate("localStorage.getItem('zhonganoa_jwt_token')")}
+        assert "projectManage" in page.request.get(edition, headers=user).json()["data"]["deniedMenuKeys"]
+        assert page.request.get(api_root + "/sales/projects/board", headers=user).status == 403
+        assert page.request.get(edition, headers=admin).json()["data"]["deniedMenuKeys"] == []
+        page.get_by_text("销售管理", exact=True).first.click()
+        expect(page.get_by_text("线索管理", exact=True).first).to_be_visible()
+        expect(page.get_by_text("项目管理", exact=True)).to_have_count(0)
+    finally:
+        assert page.request.put(endpoint, headers=admin, data={"deniedMenus": previous}).ok
+
+
 def test_m01_matrix(page, login, base_url):
     login(page, "admin")
     with page.expect_response(api("/admin/rbac/matrix")) as matrix:

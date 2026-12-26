@@ -2,6 +2,7 @@ package methodology
 
 import (
 	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -37,7 +38,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	projects := sales.Group("", feature("sales.projects"))
 	projects.GET("/methodology/config", s.getConfig)
 	projects.PUT("/methodology/config", s.putConfig)
-	p := projects.Group("/projects/:id")
+	p := projects.Group("/projects/:id", rbac.RequireMenu(deps, "sales", "sales-core", "projectManage"))
 	p.GET("/analysis", requireAction("sales.projects", "view"), s.withProject(s.analysis))
 	p.GET("/attachments", requireAction("sales.projects", "view"), s.withProject(s.attachments))
 	p.GET("/attachments/:file", requireAction("sales.projects", "view"), s.downloadAttachment)
@@ -49,12 +50,13 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	p.POST("/advance-stage", s.withProject(s.advanceStage))
 	p.PUT("/analysis", s.withProject(s.analysis))
 	p.POST("/stage-switch", s.withProject(s.stageSwitch))
-	p.POST("/sync-daily-report", feature("synergy.dailyReport"), s.withProject(s.syncReport))
-	p.POST("/sync-quotation", feature("sales.priceApproval"), s.withProject(s.syncQuotation))
+	p.POST("/sync-daily-report", rbac.RequireMenu(deps, "synergy", "syn-portals", "workReportDashboard"), feature("synergy.dailyReport"), s.withProject(s.syncReport))
+	p.POST("/sync-quotation", rbac.RequireMenu(deps, "priceApprovalAnalysis"), feature("sales.priceApproval"), s.withProject(s.syncQuotation))
 	p.POST("/follow-logs", s.withProject(s.follow))
 	p.POST("/attachments", s.uploadAttachment)
 	p.POST("/closing-summary", s.withProject(s.closeProject))
 	registerPriceRoutes := func(group *gin.RouterGroup) {
+		group.Use(rbac.RequireMenu(deps, "sales", "sales-core", "priceApprovalAnalysis"))
 		group.GET("", s.listApprovals)
 		group.POST("", requireAction("sales.priceApproval", "submitPrice"), s.postApproval)
 		group.POST("/calculate", s.calculatePreview)

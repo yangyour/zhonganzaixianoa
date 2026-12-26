@@ -99,6 +99,23 @@ func TestAccessPostgres(t *testing.T) {
 	}
 	call("PUT", "rbac/features", `{"key":"analysis.bi","enabled":false}`, 200)
 	call("PUT", "rbac/roles/sales/menus", `{"deniedMenus":["sales"]}`, 200)
+	admin := actor
+	actor = peer
+	editionResponse := func() string {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/admin/rbac/edition", nil))
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("套餐与菜单读取失败", w.Code)
+		}
+		return w.Body.String()
+	}
+	if !strings.Contains(editionResponse(), `"deniedMenuKeys":["sales"]`) {
+		t.Fatal("销售账号未读到角色禁用菜单")
+	}
+	actor = admin
+	if !strings.Contains(editionResponse(), `"deniedMenuKeys":[]`) {
+		t.Fatal("不同账号不能共用菜单限制")
+	}
 	if !MenuDenied(m, peer, "sales", "projectManage") || MenuDenied(m, peer, "synergy", "workReportDashboard") {
 		t.Fatal("role menu snapshot")
 	}

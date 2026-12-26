@@ -2,6 +2,7 @@ package assetchannel
 
 import (
 	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -34,6 +35,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 		}
 	}
 	assets := group("/assets", "basics.asset")
+	assets.Use(rbac.RequireMenu(deps, "basics", "bas-crm", "lx_client_property"))
 	assets.GET("/grouped-by-customer", s.grouped)
 	assets.GET("/export", require("data", "export"), s.exportAssets)
 	assets.GET("/sn-lookup", s.lookup)
@@ -52,6 +54,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	channels.GET("/export", require("data", "export"), s.export)
 
 	suppliers := group("/master/suppliers", "commerce.purchase")
+	suppliers.Use(rbac.RequireMenu(deps, "basics", "bas-master", "lx_supplier_info"))
 	suppliers.GET("", s.suppliers)
 	suppliers.DELETE("/:id", require("commerce.supplier", "delete"), s.deleteMaster(&supplier{}, "supplier"))
 	suppliers.Use(require("commerce.supplier", "edit"))
@@ -59,6 +62,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	suppliers.PUT("/:id", s.saveSupplier)
 	suppliers.PUT("", s.saveSupplier)
 	products := group("/master/products", "basics.customer")
+	products.Use(rbac.RequireMenu(deps, "basics", "bas-master", "lx_product_info"))
 	products.GET("", s.products)
 	products.DELETE("/:id", require("commerce.product", "delete"), s.deleteMaster(&product{}, "product"))
 	products.Use(require("commerce.product", "edit"))

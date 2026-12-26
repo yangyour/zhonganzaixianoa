@@ -3,6 +3,7 @@ package rbac
 import (
 	"errors"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,7 +28,23 @@ func respond(c *gin.Context, data any, err error) {
 
 func (m *Module) getEdition(c *gin.Context) {
 	cfg, err := m.activeEdition(c.Request.Context())
-	respond(c, cfg, err)
+	// 套餐由全公司共用，个人菜单只能在响应时附加，不写入套餐缓存。
+	user := shared.CurrentUser(c)
+	denied := []string{}
+	if user != nil && !user.IsAdmin {
+		m.policyMu.RLock()
+		for _, role := range user.RoleIDs {
+			denied = append(denied, m.deniedMenus[roleSubject(role)]...)
+		}
+		m.policyMu.RUnlock()
+		slices.Sort(denied)
+		denied = slices.Compact(denied)
+	}
+	c.Header("Cache-Control", "no-store")
+	respond(c, struct {
+		EditionConfig
+		Denied []string `json:"deniedMenuKeys"`
+	}{cfg, denied}, err)
 }
 
 func (m *Module) putEdition(c *gin.Context) {

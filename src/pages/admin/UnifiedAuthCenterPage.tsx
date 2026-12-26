@@ -149,6 +149,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     toasts,
     dismissToast,
     editionConfig: storedEdition,
+    syncEditionConfig,
     switchEdition,
     toggleFeature,
     userActionOverrides,
@@ -249,8 +250,11 @@ export const UnifiedAuthCenterPage: React.FC = () => {
         });
         if (data.editionId !== editionId) throw new Error('套餐切换失败');
         setMatrix(prev => prev && { ...prev, edition: data });
+        syncEditionConfig(data);
+        pushToast('套餐已切换', 'success');
+      } else {
+        switchEdition(editionId);
       }
-      switchEdition(editionId);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '套餐同步失败', 'warning');
     } finally {
@@ -269,8 +273,10 @@ export const UnifiedAuthCenterPage: React.FC = () => {
         });
         if (data.features[key] !== nextEnabled) throw new Error('模块开关保存失败');
         setMatrix(prev => prev && { ...prev, edition: data });
+        syncEditionConfig(data);
+      } else {
+        toggleFeature(key);
       }
-      toggleFeature(key);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '模块开关同步失败', 'warning');
     } finally {
