@@ -619,6 +619,7 @@ export function isValidCreditCode(code?: string): boolean {
 export function registerCustomerCreditCode(customerKey: string, creditCode?: string): void {
   const normalized = normalizeCreditCode(creditCode);
   if (!customerKey || !normalized) return;
+  if (isRemoteApiMode()) return;
   creditCodeMemoryMap.set(customerKey, normalized);
   const store = loadCreditCodeStore();
   store[customerKey] = normalized;
@@ -626,9 +627,10 @@ export function registerCustomerCreditCode(customerKey: string, creditCode?: str
 }
 
 /**
- * 为客户档案生成稳定的 18 位统一社会信用代码（仅在远端未返回独立字段时兜底使用）
+ * 仅演示模式生成示例信用代码，真实档案缺失时留空。
  */
-export function getCustomerCreditCode(customer: Pick<CustomerRecord, 'id' | 'code' | 'name'>): string {
+export function getCustomerCreditCode(customer: Pick<CustomerRecord, 'id' | 'code' | 'name'> & { creditCode?: string }): string {
+  if (isRemoteApiMode()) return customer.creditCode || '';
   const cachedById = creditCodeMemoryMap.get(customer.id);
   if (cachedById) return cachedById;
   const cachedByName = creditCodeMemoryMap.get(customer.name);
@@ -678,7 +680,7 @@ export function normalizeCompanyName(name?: string): string {
 }
 
 /**
- * 客户全称 & 统一社会信用代码防撞单校验（自动合并远端目录缓存，防止 mock/remote 双源漏判）
+ * 客户全称 & 统一社会信用代码防撞单校验（仅使用本次授权的记录）
  */
 export function findCustomerCollision(
   input: { name?: string; creditCode?: string; excludeId?: string },
@@ -687,7 +689,6 @@ export function findCustomerCollision(
   const normCredit = normalizeCreditCode(input.creditCode);
   const normName = normalizeCompanyName(input.name);
 
-  // 合并远端缓存 + 传入列表（remote 模式下远端真实记录优先）
   const merged: CustomerRecord[] = [];
   const seenNames = new Set<string>();
   const addPool = (list: Iterable<CustomerRecord>) => {
@@ -698,9 +699,6 @@ export function findCustomerCollision(
       merged.push(c);
     }
   };
-  if (isRemoteApiMode() && remoteCustomerCache.size > 0) {
-    addPool(remoteCustomerCache.values());
-  }
   addPool(existingCustomers);
 
   if (normCredit.length >= 15) {
@@ -1220,13 +1218,13 @@ export async function getCustomer360(
     });
     const raw = res.data;
     if (!raw || typeof raw !== 'object') {
-      return { data: fallbackData, source: 'remote' };
+      throw new Error('未收到客户资料');
     }
     const rawCustomer = (raw.customer ?? (raw.id ? raw : null)) as Record<string, unknown> | null;
     const rawContacts = Array.isArray(raw.contacts) ? (raw.contacts as unknown[]) : undefined;
     const adaptedCustomer = rawCustomer
       ? normalizeRemoteCustomer(rawCustomer, rawContacts)
-      : fallbackData.customer;
+      : null;
 
     if (adaptedCustomer) {
       cacheRemoteCustomers([adaptedCustomer]);
@@ -1296,7 +1294,7 @@ export async function createCustomer(
   }
 
   try {
-    const res = await request<Partial<CustomerRecord>>(CUSTOMER_API_ENDPOINTS.list, {
+    const res = await requestCustomerJson<Partial<CustomerRecord>>(CUSTOMER_API_ENDPOINTS.list, {
       method: 'POST',
       body: JSON.stringify({
         ...customerFields,
@@ -1307,10 +1305,11 @@ export async function createCustomer(
           : {}),
       }),
     });
+    if (!res.data?.id) throw new Error('未收到客户编号，请刷新后核对');
     const created: CustomerRecord = {
       ...localRecord,
       ...(res.data || {}),
-      id: res.data?.id || localRecord.id,
+      id: res.data.id,
       code: res.data?.code || localRecord.code,
     };
     if (creditCode) {
@@ -1520,47 +1519,27 @@ export async function queryQixinBusinessInfo(
     existingCustomers?: CustomerRecord[];
     signal?: AbortSignal;
   }
-): Promise<CustomerApiResult<QixinBusinessInfo>> {
-  const localInfo = synthesizeQixinInfo(keyword, options?.existingCustomers);
-
+): Promise<CustomerApiResult<Partial<QixinBusinessInfo> & { name: string }>> {
   if (!isRemoteApiMode()) {
-    return { data: localInfo, source: 'mock' };
+    return { data: synthesizeQixinInfo(keyword, options?.existingCustomers), source: 'mock' };
   }
-
-  try {
-    const qs = buildQueryString({ keyword: keyword.trim() });
-    // 同步通过全司目录查重接口预热缓存，确保撞单查重覆盖真实库记录
-    void searchCustomerDirectory(
-      { keyword: keyword.trim() },
-      { fallbackCustomers: options?.existingCustomers, signal: options?.signal }
-    ).catch(() => {});
-
-    const res = await request<Partial<QixinBusinessInfo> & { industry?: string; legalPerson?: string }>(
-      `${CUSTOMER_API_ENDPOINTS.qixinLookup}${qs}`,
-      { method: 'GET', signal: options?.signal }
-    );
-    const remote = res.data;
-    if (!remote || !remote.name) {
-      return { data: localInfo, source: 'remote' };
-    }
-    const merged: QixinBusinessInfo = {
-      ...localInfo,
-      ...remote,
-      name: remote.name,
-      shortName: remote.shortName || deriveCompanyShortName(remote.name),
-      creditCode:
-        (remote.creditCode && normalizeCreditCode(remote.creditCode)) ||
-        getCustomerCreditCode({ id: `qixin-${normalizeCompanyName(remote.name)}`, name: remote.name }),
-      legalRepresentative:
-        remote.legalRepresentative || remote.legalPerson || localInfo.legalRepresentative,
-      industry1: remote.industry1 || remote.industry || localInfo.industry1,
-      industry2: remote.industry2 || remote.industry || localInfo.industry2,
-    };
-    return { data: merged, source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: localInfo, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const qs = buildQueryString({ keyword: keyword.trim() });
+  const res = await requestCustomerJson<Partial<QixinBusinessInfo> & { industry?: string; legalPerson?: string }>(
+    `${CUSTOMER_API_ENDPOINTS.qixinLookup}${qs}`,
+    { method: 'GET', signal: options?.signal }
+  );
+  const info = res.data;
+  if (!info?.name?.trim()) throw new Error('暂无该企业的工商信息');
+  return {
+    source: 'remote',
+    data: {
+      ...info,
+      name: info.name.trim(),
+      creditCode: normalizeCreditCode(info.creditCode),
+      legalRepresentative: info.legalRepresentative || info.legalPerson,
+      industry1: info.industry1 || info.industry,
+    },
+  };
 }
 
 // ============================================================================

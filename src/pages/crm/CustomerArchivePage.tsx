@@ -306,7 +306,7 @@ const CustomerArchiveContent: React.FC = () => {
     canViewRecord,
   ]);
 
-  const archiveCustomers: RemoteCustomerRecord[] = remoteDirectoryBase ?? customers;
+  const archiveCustomers: RemoteCustomerRecord[] = remoteDirectoryBase ?? (remote ? [] : customers);
 
   const empMap = useMemo(() => {
     const map = new Map<string, (typeof ORG_EMPLOYEES)[number]>();
@@ -326,10 +326,8 @@ const CustomerArchiveContent: React.FC = () => {
     isResignedOwner(c.salesOwner);
 
   const canViewArchiveCustomer = (c: RemoteCustomerRecord): boolean => {
+    if (remote) return remoteScopedIds?.has(c.id) ?? false;
     if (user?.isAdmin) return true;
-    if (remoteScopedIds !== null) {
-      return remoteScopedIds.has(c.id) || c.salesOwner === meName;
-    }
     return canViewRecord(c);
   };
 

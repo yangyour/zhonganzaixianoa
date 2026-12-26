@@ -1,3 +1,4 @@
+import { isRemoteApiMode } from '@/services/api/auth.api';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { InputNumber, Select } from 'antd';
@@ -168,7 +169,7 @@ export const CustomerOperationPage: React.FC = () => {
     return () => controller.abort();
   }, [user?.id, reloadSeq]);
 
-  const effectiveVisibleCustomers: RemoteCustomerRecord[] = remoteCustomers ?? visibleCustomers;
+  const effectiveVisibleCustomers: RemoteCustomerRecord[] = remoteCustomers ?? (isRemoteApiMode() ? [] : visibleCustomers);
 
   const empDeptMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -535,7 +536,7 @@ export const CustomerOperationPage: React.FC = () => {
         : undefined;
     setPromoteSubmitting(true);
     try {
-      await Promise.all(
+      const results = await Promise.all(
         selectedIds.map((id) =>
           customerApi.promoteToIronTriangle(id, {
             preSalesOwner: promotePreSales.trim(),
@@ -545,6 +546,13 @@ export const CustomerOperationPage: React.FC = () => {
           })
         )
       );
+      const failed = results.find((item) => item.source === 'fallback');
+      if (failed) {
+        setSelectedIds(selectedIds.filter((_, i) => results[i].source === 'fallback'));
+        setReloadSeq((n) => n + 1);
+        pushToast(failed.fallbackReason || '部分客户未保存', 'warning');
+        return;
+      }
       promoteCustomersToIronTriangle(selectedIds, {
         preSalesOwner: promotePreSales.trim(),
         afterSalesOwner: promoteAfterSales.trim(),
