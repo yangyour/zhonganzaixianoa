@@ -1,0 +1,256 @@
+package assetchannel
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+	"zhonganoa-server/internal/config"
+	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/modules/rbac"
+	"zhonganoa-server/internal/shared"
+)
+
+func TestCustomerGrouping(t *testing.T) {
+	today := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	rows := []Asset{
+		{CustomerID: "a", CustomerName: "甲", VendorBrand: "IPG", Quantity: 10, ServiceEnd: "2027-12-26"},
+		{CustomerID: "b", CustomerName: "乙", VendorBrand: "华三", Quantity: 4, ServiceEnd: "2026-12-25"},
+		{CustomerID: "a", CustomerName: "甲", VendorBrand: "H3C", Quantity: 2, ServiceEnd: "2027-01-01"},
+		{CustomerID: "a", CustomerName: "甲", VendorBrand: "IP-guard", Quantity: 1, ServiceEnd: "2027-05-01"},
+	}
+	groups := groupAssets(rows, today, "", "")
+	if len(groups) != 2 || len(groups[0].Items) != 3 || groups[0].TotalUnits != 13 || groups[1].TotalUnits != 4 ||
+		groups[0].NearestExpiry != "2027-01-01" || !slices.Equal(groups[0].Brands, []string{"IP-guard", "华三"}) ||
+		groups[0].WarrantySummary["expiring90"] != 2 || groups[0].WarrantySummary["active"] != 11 || groups[1].WarrantySummary["expired"] != 4 {
+		t.Fatalf("客户聚合有误: %+v", groups)
+	}
+	filtered := groupAssets(rows, today, "H3C", "expiring90")
+	if len(filtered) != 1 || filtered[0].CustomerID != "a" || filtered[0].TotalUnits != 2 || len(filtered[0].Items) != 1 {
+		t.Fatalf("交叉筛选有误: %+v", filtered)
+	}
+}
+
+func TestWarrantyCalendarBoundaries(t *testing.T) {
+	today := businessDay(time.Date(2028, 2, 28, 16, 1, 0, 0, time.UTC))
+	if today.Format(time.DateOnly) != "2028-02-29" {
+		t.Fatal(today)
+	}
+	for _, tc := range []struct {
+		days   int
+		status string
+	}{{-1, "expired"}, {0, "expiring90"}, {1, "expiring90"}, {90, "expiring90"}, {91, "active"}} {
+		a := Asset{ServiceStart: "2027-01-01", ServiceEnd: Date(today.AddDate(0, 0, tc.days).Format(time.DateOnly))}
+		got := warranty(a, today)
+		if got.RemainingDays != tc.days || got.WarrantyStatus != tc.status || got.InWarranty != (tc.days >= 0) {
+			t.Errorf("剩余 %d 天: %+v", tc.days, got)
+		}
+	}
+	if warranty(Asset{ServiceStart: "2028-03-01", ServiceEnd: "2028-12-31"}, today).InWarranty {
+		t.Fatal("尚未起保")
+	}
+}
+
+func TestBrandAliases(t *testing.T) {
+	if got := brands([]string{" ipg ", "IP-guard", "h3c", "华三", "长亭"}); !slices.Equal(got, []string{"IP-guard", "华三", "长亭"}) {
+		t.Fatal(got)
+	}
+}
+
+type denied struct{ shared.PermissionEnforcer }
+
+func (denied) HasAction(_ context.Context, _ *shared.AuthUser, resource, action string) bool {
+	return resource != "data" || action != "export"
+}
+
+func router(deps *shared.Deps, u *shared.AuthUser) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	RegisterRoutes(r.Group("/api/v1", func(c *gin.Context) { c.Set(shared.ContextUserKey, u) }), deps)
+	return r
+}
+
+func request(t *testing.T, r *gin.Engine, method, path, body string, want int) string {
+	t.Helper()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body)))
+	if w.Code != want {
+		t.Fatalf("%s %s: 期望 %d，收到 %d %s", method, path, want, w.Code, w.Body.String())
+	}
+	return w.Body.String()
+}
+
+type phonePolicy struct{ shared.PermissionEnforcer }
+
+func (phonePolicy) MaskPhone(u *shared.AuthUser, phone string) string {
+	if u.IsAdmin {
+		return phone
+	}
+	return phone[:3] + "****" + phone[7:]
+}
+
+func TestChannelPhoneMask(t *testing.T) {
+	s := service{&shared.Deps{Perm: phonePolicy{}}}
+	p := partner{ContactPhone: "13800001001"}
+	if got := s.partnerView(&shared.AuthUser{ID: "sales"}, p).ContactPhone; got != "138****1001" {
+		t.Fatal(got)
+	}
+	if got := s.partnerView(&shared.AuthUser{ID: "admin", IsAdmin: true}, p).ContactPhone; got != "13800001001" {
+		t.Fatal(got)
+	}
+}
+
+func TestExportDeniedBeforeQuery(t *testing.T) {
+	r := router(&shared.Deps{Perm: denied{}}, &shared.AuthUser{ID: "sales", Permissions: []string{"data:export"}})
+	request(t, r, "GET", "/channels/export", "", 403)
+}
+
+type auditLog []string
+
+func (a *auditLog) Record(_ context.Context, _ *shared.AuthUser, _, action, _ string, _ map[string]any, _ string) {
+	*a = append(*a, action)
+}
+
+// 显式启用实库验证，所有 DDL 和业务数据随外层事务回滚。
+func TestPostgres(t *testing.T) {
+	if os.Getenv("M06_TEST_POSTGRES") != "1" {
+		t.Skip("设置 M06_TEST_POSTGRES=1 运行 OA 库集成测试")
+	}
+	cfg := config.Load()
+	if cfg.PGDatabase != "zhonganoa" || cfg.PGUser != "zhonganoa_app" {
+		t.Fatal("仅限 OA 专用库和账号")
+	}
+	db, err := database.ConnectPostgres(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx := db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Begin()
+	defer tx.Rollback()
+	exec := func(sql string) {
+		t.Helper()
+		if err := tx.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	schema := fmt.Sprintf("be7_test_%d", time.Now().UnixNano())
+	exec("CREATE SCHEMA " + schema)
+	exec("SET LOCAL search_path TO " + schema)
+	for _, name := range []string{"001_auth_sessions", "002_edition_rbac", "003_org_dict_audit", "006_crm_customers_360", "007_assets_channels_master", "007_assets_channels_master"} {
+		raw, err := os.ReadFile("../../../migrations/" + name + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(raw))
+	}
+	var audits auditLog
+	deps := &shared.Deps{DB: tx, Audit: &audits}
+	if _, err := rbac.NewModule(deps); err != nil {
+		t.Fatal(err)
+	}
+	u := &shared.AuthUser{ID: "user:wanghy", RoleIDs: []string{"role:sales"}, DeptID: "dept:sales-1"}
+	r := router(deps, u)
+	get := func(path string) string { return request(t, r, "GET", path, "", 200) }
+	check := func(body string, parts ...string) {
+		t.Helper()
+		for _, p := range parts {
+			if !strings.Contains(body, p) {
+				t.Fatalf("缺少 %s: %s", p, body)
+			}
+		}
+	}
+
+	t.Run("渠道列表与导出脱敏", func(t *testing.T) {
+		for _, path := range []string{"/channels", "/channels/export"} {
+			body := get(path)
+			check(body, "138****1001")
+			if strings.Contains(body, "13800001001") || strings.Contains(body, "QD-002") {
+				t.Fatal("手机号或同级数据泄露")
+			}
+		}
+	})
+	check(get("/assets/grouped-by-customer?vendorBrand=IPG&keyword=25087&warrantyStatus=expired"), "IP-guard", `"totalUnits":100`)
+	start := time.Now()
+	check(get("/assets/sn-lookup?q=GW-SL-01"), "SF-AF-26016", `"remainingDays":90`, `"inWarranty":true`)
+	t.Logf("网关 ID 反查含权限检查 %s", time.Since(start))
+	start = time.Now()
+	check(get("/assets/sn-lookup?q=SF-AF-26016"), "GW-SL-01")
+	t.Logf("SN 反查含权限检查 %s", time.Since(start))
+	request(t, r, "GET", "/assets/sn-lookup?q=GW-HQ-01", "", 404)
+	request(t, r, "GET", "/assets/sn-lookup?q=SF-AF", "", 404)
+	request(t, r, "POST", "/channels/chn-001/follow-ups", `{"content":"确认授权续期"}`, 200)
+	request(t, r, "POST", "/channels/chn-002/follow-ups", `{"content":"越权"}`, 404)
+	check(get("/channels/analytics"), "华南大区", "华三", "active", "6280000")
+	exec("UPDATE crm_customers SET owner_id='user:fangm' WHERE id='crm:002082'")
+	request(t, r, "GET", "/assets/sn-lookup?q=GW-SL-01", "", 404)
+	request(t, r, "POST", "/assets", `{"customerId":"crm:002082","snCode":"denied"}`, 404)
+	u.ID = "user:fangm"
+	check(get("/assets/sn-lookup?q=GW-SL-01"), "SF-AF-26016")
+	request(t, r, "GET", "/channels/export", "", 403)
+	u.ID = "user:lijh"
+	u.RoleIDs = []string{"role:presales"}
+	check(get("/assets/sn-lookup?q=GW-HQ-01"), "TOP-NG-26052")
+	u.ID = "user:chenzy"
+	u.RoleIDs = []string{"role:director"}
+	u.IsDeptLead = true
+	check(get("/channels/export"), "13800001001")
+	request(t, r, "POST", "/channels/handover", `{"channelIds":["chn-001","missing"],"toOwnerId":"user:fangm"}`, 404)
+	check(get("/channels?keyword=QD-001"), "user:wanghy")
+	if slices.Contains(audits, "channel.handover") {
+		t.Fatal("失败交接写入审计")
+	}
+	request(t, r, "POST", "/channels/handover", `{"channelIds":["chn-001","chn-003"],"toOwnerId":"user:fangm"}`, 200)
+	check(get("/channels?keyword=QD-001"), "user:fangm")
+	var count int64
+	if err := tx.Model(&handoverLog{}).Where("from_owner_id = ? AND to_owner_id = ?", "user:wanghy", "user:fangm").Count(&count).Error; err != nil || count != 2 || !slices.Contains(audits, "channel.handover") {
+		t.Fatalf("交接日志错误 %d %v %v", count, audits, err)
+	}
+
+	u.IsAdmin = true
+	for _, tc := range []struct{ path, create, update, want string }{
+		{"/assets", `{"customerId":"crm:002082","customerName":"甲","productModel":"AF","vendorBrand":"IPG","snCode":"S1","serviceStart":"2026-01-01","serviceEnd":"2027-10-01"}`, `{"quantity":3}`, `"quantity":3`},
+		{"/channels", `{"code":"NEW","name":"新渠道","region":"华南大区","level":"认证伙伴","brands":["H3C"]}`, `{"creditLimit":123.45}`, `"creditLimit":123.45`},
+		{"/master/suppliers", `{"code":"SUP","name":"新供应商","brandLines":["IPG"]}`, `{"status":"停用"}`, "停用"},
+		{"/master/products", `{"vendorBrand":"H3C","category":"交换机","model":"S1","listPrice":123.45,"isStrategic":true}`, `{"isStrategic":false,"listPrice":0}`, `"isStrategic":false`},
+	} {
+		body := request(t, r, "POST", tc.path, tc.create, 200)
+		var result struct{ Data Record }
+		if json.Unmarshal([]byte(body), &result) != nil || result.Data.ID == "" {
+			t.Fatal(body)
+		}
+		check(request(t, r, "PUT", tc.path+"/"+result.Data.ID, tc.update, 200), tc.want)
+		path := tc.path
+		if path == "/assets" {
+			path += "/grouped-by-customer"
+		}
+		check(get(path), result.Data.ID, tc.want)
+	}
+	a := Asset{Record: Record{OwnerID: "user:wanghy", DeptID: "dept:sales-1"}, SNCode: "OUT-1", CustomerID: "crm:002082", CustomerName: "甲", ProductModel: "S1", VendorBrand: "H3C", Quantity: 1, ContractNo: "XS-001", ServiceStart: "2026-12-01", ServiceEnd: "2027-12-01"}
+	exec("SAVEPOINT outbound")
+	for _, end := range []Date{"2027-12-01", "2028-12-01"} {
+		a.ServiceEnd = end
+		if err := UpsertAssetFromOutbound(tx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.CustomerID = "other"
+	if err := UpsertAssetFromOutbound(tx, a); err == nil {
+		t.Fatal("跨客户覆盖 SN")
+	}
+	check(get("/assets/sn-lookup?q=OUT-1"), "2028-12-01", "华三", `"customerId":"crm:002082"`)
+	exec("ROLLBACK TO SAVEPOINT outbound")
+	request(t, r, "GET", "/assets/sn-lookup?q=OUT-1", "", 404)
+}
