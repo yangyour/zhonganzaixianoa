@@ -27,6 +27,7 @@ import {
   FilterToolbar,
   MetricBand,
   MetricTile,
+  EmptyState,
   PageShell,
   ProgressBar,
   SegmentedTabs,
@@ -44,7 +45,8 @@ import {
   type RemoteMatrixGroup,
   type WorkPlanRecord,
 } from '@/services/api/dailyReport.api';
-import { getMonthCalendarDays } from '@/utils/date';
+import { API_MODE } from '@/services/http';
+import { getTodayStr, getMonthCalendarDays } from '@/utils/date';
 
 const SHORT_MONTHS_ZH = [
   '1月',
@@ -213,7 +215,7 @@ const QUICK_REVIEW_PRESETS = [
 
 type NaturalReportStatus = '已完成' | '跟进中' | '未填' | '已批复' | '待批复';
 
-type MatrixCellState = 'unreviewed' | 'reviewed' | 'missing' | 'offday';
+type MatrixCellState = 'following' | 'unreviewed' | 'reviewed' | 'missing' | 'offday';
 
 interface MatrixHoverTip {
   kind: 'cell' | 'day';
@@ -506,11 +508,13 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
   const getCellInfo = (owner: string, dayObj: MatrixDay) => {
     const items = byOwnerDay.get(`${owner}::${dayObj.day}`) || [];
     if (items.length > 0) {
-      const hasUnreviewed = items.some((r) => !r.reviewed);
+      const pending = items.filter((r) => !r.reviewed);
+      const state: MatrixCellState = !pending.length ? 'reviewed'
+        : pending.some((r) => r.status === '已闭环') ? 'unreviewed' : 'following';
       return {
         items,
         count: items.length,
-        state: (hasUnreviewed ? 'unreviewed' : 'reviewed') as MatrixCellState,
+        state,
       };
     }
     if (dayObj.isWeekend || dayObj.isFuture) {
@@ -628,6 +632,10 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
               <span className="font-semibold tabular-nums text-[#0F8A5F]">{totalReviewed}</span>
             </button>
 
+            <span className="inline-flex items-center gap-1.5 px-2 py-1 text-slate-500">
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-[#2356D8]" />
+              跟进中
+            </span>
             <button
               type="button"
               onClick={() => toggleSpotlight('missing')}
@@ -1055,10 +1063,9 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                                   selectedCell?.owner === emp.name && selectedCell?.day === d.day;
                                 const isColActive = selectedDay === d.day || hoveredDay === d.day;
                                 const isWeekStart = d.weekday === 1 && idx > 0;
-                                const dimmed =
-                                  spotlight !== 'all' && !isSelected && meta.state !== spotlight;
-                                const isSpotlightMatch =
-                                  spotlight !== 'all' && meta.state === spotlight;
+                                const isSpotlightMatch = spotlight === meta.state ||
+                                  (spotlight === 'unreviewed' && meta.state === 'following');
+                                const dimmed = spotlight !== 'all' && !isSelected && !isSpotlightMatch;
 
                                 const colBg = isColActive
                                   ? 'bg-[#EEF3FF]/45'
@@ -1117,7 +1124,9 @@ const RefinedReportMatrix: React.FC<RefinedReportMatrixProps> = ({
                                       className={`group/cell relative flex items-center justify-center rounded-[6px] transition-all duration-150 ${tileBoxCls} ${
                                         dimmed ? 'scale-90 opacity-15' : 'opacity-100'
                                       } ${
-                                        meta.state === 'unreviewed'
+                                        meta.state === 'following'
+                                          ? 'bg-[#2356D8] font-semibold text-white hover:bg-[#1B44B0]'
+                                          : meta.state === 'unreviewed'
                                           ? `${
                                               meta.count >= 2
                                                 ? 'bg-[#BE123C] shadow-[0_2px_5px_rgba(190,18,60,0.34)]'
@@ -1269,7 +1278,13 @@ export const WorkReportDashboardPage: React.FC = () => {
   } = useOAStore();
 
   const [viewMode, setViewMode] = useState<'matrix' | 'plan'>('matrix');
-  const [selectedMonth, setSelectedMonth] = useState('2026-12');
+  const remote = API_MODE === 'remote';
+  const [selectedMonth, setSelectedMonth] = useState(() => remote ? getTodayStr().slice(0, 7) : '2026-12');
+  const [retry, setRetry] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [planFailed, setPlanFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false);
   const [selectedDept, setSelectedDept] = useState('全部部门');
   const [selectedOwner, setSelectedOwner] = useState('全部成员');
   const [selectedCell, setSelectedCell] = useState<{ owner: string; day: number } | null>(null);
@@ -1286,7 +1301,7 @@ export const WorkReportDashboardPage: React.FC = () => {
   const [workType, setWorkType] = useState<DailyReportRow['workType']>('客户拜访');
   const [workMode, setWorkMode] = useState<DailyReportRow['workMode']>('现场上门');
   const [createStatus, setCreateStatus] = useState<DailyReportRow['status']>('已闭环');
-  const [customerShort, setCustomerShort] = useState('华强智造');
+  const [customerShort, setCustomerShort] = useState(remote ? '' : '华强智造');
   const [plan, setPlan] = useState('');
   const [result, setResult] = useState('');
 
@@ -1311,58 +1326,44 @@ export const WorkReportDashboardPage: React.FC = () => {
     });
   }, [selectedMonth]);
 
-  // remote 模式自动同步月度矩阵，异常自动回落本地数据
+  // 只在服务端授权的月度数据内筛选，空结果和断线均不使用演示名单。
   useEffect(() => {
+    if (!remote) return;
     const controller = new AbortController();
-    let active = true;
-    dailyReportApi
-      .getMonthlyMatrix(
-        selectedMonth,
-        selectedDept,
-        selectedOwner,
-        visibleDailyReports,
-        controller.signal
-      )
+    const { signal } = controller;
+    setLoadFailed(false);
+    setRemoteReports(null);
+    setRemoteGroups(null);
+    dailyReportApi.getMonthlyMatrix(selectedMonth, undefined, undefined, [], signal)
       .then((res) => {
-        if (!active) return;
-        if (res.source === 'remote') {
-          setRemoteReports(res.data.reports);
-          setRemoteGroups(
-            Array.isArray(res.data.groups) && res.data.groups.length > 0 ? res.data.groups : null
-          );
-        } else {
-          setRemoteReports(null);
-          setRemoteGroups(null);
+        if (signal.aborted) return;
+        if (!res.ok) {
+          setLoadFailed(true);
+          return;
         }
+        setRemoteReports(res.data.reports);
+        setRemoteGroups(res.data.groups ?? []);
       })
-      .catch(() => {});
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [selectedMonth, selectedDept, selectedOwner, visibleDailyReports]);
+      .catch(() => { if (!signal.aborted) setLoadFailed(true); });
+    return () => controller.abort();
+  }, [remote, selectedMonth, user?.id, retry]);
 
-  // 加载月度工作计划
   useEffect(() => {
     const controller = new AbortController();
-    let active = true;
-    dailyReportApi
-      .listWorkPlans(
-        { month: selectedMonth, dept: selectedDept, owner: selectedOwner },
-        undefined,
-        controller.signal
-      )
-      .then((res) => {
-        if (active) setWorkPlans(res.data);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [selectedMonth, selectedDept, selectedOwner]);
+    const { signal } = controller;
+    setWorkPlans([]);
+    setPlanFailed(false);
+    dailyReportApi.listWorkPlans({ month: selectedMonth }, undefined, signal)
+      .then((res) => { if (!signal.aborted) setWorkPlans(res.data); })
+      .catch(() => { if (!signal.aborted) setPlanFailed(true); });
+    return () => controller.abort();
+  }, [selectedMonth, user?.id, retry]);
 
-  const effectiveReports = remoteReports ?? visibleDailyReports;
+  const effectiveReports = remote ? remoteReports ?? [] : visibleDailyReports;
+  const filteredPlans = workPlans.filter((item) =>
+    (selectedDept === '全部部门' || item.dept === selectedDept) &&
+    (selectedOwner === '全部成员' || item.owner === selectedOwner)
+  );
 
   // 按所选月份、部门、成员过滤
   const monthScopedReports = useMemo(
@@ -1378,8 +1379,8 @@ export const WorkReportDashboardPage: React.FC = () => {
 
   // 可见成员池（remote 模式下优先以服务端组织矩阵名单为准，避免与本地演示名单错位）
   const visibleMemberPool = useMemo(() => {
-    if (remoteGroups && remoteGroups.length > 0) {
-      return remoteGroups.flatMap((g) =>
+    if (remote) {
+      return (remoteGroups ?? []).flatMap((g) =>
         g.members.map((m) => ({
           id: m.id,
           name: m.name,
@@ -1394,7 +1395,7 @@ export const WorkReportDashboardPage: React.FC = () => {
     return visibleMembers.length
       ? visibleMembers
       : ORG_EMPLOYEES.filter((emp) => emp.name === user?.name);
-  }, [canViewRecord, remoteGroups, user?.name]);
+  }, [canViewRecord, remote, remoteGroups, user?.name]);
 
   // 确保默认选中的单元格始终落在当前可见成员范围内，避免空表（激活状态聚焦时不覆盖）
   useEffect(() => {
@@ -1492,11 +1493,12 @@ export const WorkReportDashboardPage: React.FC = () => {
   const canReviewRow = useCallback(
     (row: DailyReportRow) => {
       if (!user || row.owner === user.name) return false;
+      if (remote) return user.isAdmin || user.dataScope === 'DEPT_AND_SUB';
       if (user.isAdmin || user.personaId === 'director' || user.dataScope === 'ALL') return true;
       if (user.dataScope === 'DEPT_AND_SUB') return true;
       return ORG_EMPLOYEES.some((e) => e.name === row.owner && e.manager === user.name);
     },
-    [user]
+    [remote, user]
   );
 
   // 下半区联动日报明细
@@ -1525,7 +1527,7 @@ export const WorkReportDashboardPage: React.FC = () => {
 
   const unreviewedTotal = monthScopedReports.filter((r) => !r.reviewed).length;
   const reviewedTotal = monthScopedReports.filter((r) => r.reviewed).length;
-  const onsiteTotal = monthScopedReports.filter((r) => r.workMode === '现场上门').length;
+  const onsiteTotal = monthScopedReports.filter((r) => r.workMode === '现场上门' && r.status === '已闭环').length;
   const onsitePct = monthScopedReports.length
     ? Math.round((onsiteTotal / monthScopedReports.length) * 100)
     : 0;
@@ -1557,59 +1559,66 @@ export const WorkReportDashboardPage: React.FC = () => {
     setCreateOpen(true);
   };
 
-  const handleQuickInlineReview = useCallback(
-    (row: DailyReportRow, comment = '已阅，按计划推进。') => {
-      if (!canReviewRow(row)) return;
-      reviewDailyReport(row.id, comment);
-      if (remoteReports) {
-        setRemoteReports((prev) =>
-          prev
-            ? prev.map((item) =>
-                item.id === row.id
-                  ? {
-                      ...item,
-                      reviewed: true,
-                      reviewer: user?.name || '主管',
-                      reviewComment: comment,
-                      readByOwner: false,
-                    }
-                  : item
-              )
-            : prev
-        );
-      }
-      void dailyReportApi.reviewDailyReport(row.id, comment);
-    },
-    [canReviewRow, remoteReports, reviewDailyReport, user?.name]
-  );
+  const save = async (commit: () => Promise<void>, failure: string) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    try {
+      await commit();
+    } catch {
+      pushToast(failure, 'error');
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+    }
+  };
 
-  const handleConfirmRead = useCallback(
-    (row: DailyReportRow) => {
-      markDailyReportRead(row.id);
-      if (remoteReports) {
-        setRemoteReports((prev) =>
-          prev ? prev.map((it) => (it.id === row.id ? { ...it, readByOwner: true } : it)) : prev
-        );
-      }
-      void dailyReportApi.markReadReceipt(row.id);
-    },
-    [markDailyReportRead, remoteReports]
-  );
+  const updateRow = (id: string, fields: Partial<DailyReportRow>) => {
+    setRemoteReports((rows) => rows?.map((row) => row.id === id ? { ...row, ...fields } : row) ?? null);
+  };
 
-  const handleToggleStatus = useCallback(
-    (row: DailyReportRow) => {
-      const nextStatus: DailyReportRow['status'] =
-        row.status === '已闭环' ? '存在未闭环' : '已闭环';
-      toggleDailyReportStatus(row.id);
-      if (remoteReports) {
-        setRemoteReports((prev) =>
-          prev ? prev.map((it) => (it.id === row.id ? { ...it, status: nextStatus } : it)) : prev
-        );
+  const handleQuickInlineReview = (row: DailyReportRow, comment = '已阅，按计划推进。') => {
+    if (!canReviewRow(row) || row.reviewed) return;
+    void save(async () => {
+      if (remote) {
+        const res = await dailyReportApi.reviewDailyReport(row.id, comment);
+        if (!res.ok) {
+          pushToast(res.status === 409 ? '日报已变更，请刷新后查看' : '批复失败，请重试', 'error');
+          return;
+        }
+        updateRow(row.id, { ...res.data, readByOwner: false });
+        pushToast('已批复', 'success');
+      } else {
+        reviewDailyReport(row.id, comment);
       }
-      void dailyReportApi.toggleReportStatus(row.id, nextStatus);
-    },
-    [remoteReports, toggleDailyReportStatus]
-  );
+      setReviewTarget(null);
+      setReviewDraft('');
+    }, '批复失败，请重试');
+  };
+
+  const handleConfirmRead = (row: DailyReportRow) => {
+    if (row.owner !== user?.name || !row.reviewed || row.readByOwner) return;
+    void save(async () => {
+      if (!remote) return markDailyReportRead(row.id);
+      const res = await dailyReportApi.markReadReceipt(row.id);
+      if (!res.ok) throw new Error();
+      updateRow(row.id, { readByOwner: true });
+    }, '回执保存失败，请重试');
+  };
+
+  const canChangeStatus = (row: DailyReportRow) =>
+    !remote || user?.isAdmin || row.owner === user?.name;
+
+  const handleToggleStatus = (row: DailyReportRow) => {
+    if (!canChangeStatus(row)) return;
+    void save(async () => {
+      if (!remote) return toggleDailyReportStatus(row.id);
+      const nextStatus = row.status === '已闭环' ? '存在未闭环' : '已闭环';
+      const res = await dailyReportApi.toggleReportStatus(row.id, nextStatus);
+      if (!res.ok) throw new Error();
+      updateRow(row.id, { status: res.data.status });
+    }, '状态更新失败，请重试');
+  };
 
   const handleCreate = async () => {
     if (!plan.trim() || !result.trim()) {
@@ -1630,21 +1639,25 @@ export const WorkReportDashboardPage: React.FC = () => {
       status: createStatus,
     };
 
-    const res = await dailyReportApi.createDailyReport(payload);
-    addDailyReport({
-      ...payload,
-      reviewed: false,
-      readByOwner: false,
-    });
-    if (remoteReports) {
-      setRemoteReports((prev) => (prev ? [res.data, ...prev] : prev));
-    }
-    setSelectedCell({ owner: payload.owner, day: createDay });
-    setSelectedDay(null);
-    setPlan('');
-    setResult('');
-    setCreateStatus('已闭环');
-    setCreateOpen(false);
+    await save(async () => {
+      if (remote) {
+        const { data } = await dailyReportApi.createDailyReport(payload);
+        setRemoteReports((prev) => [data, ...(prev ?? [])]);
+        pushToast('日报已提交', 'success');
+      } else {
+        addDailyReport({ ...payload, reviewed: false, readByOwner: false });
+      }
+      setSelectedDept('全部部门');
+      setSelectedOwner('全部成员');
+      setSpotlight('all');
+      setSelectedCell({ owner: payload.owner, day: createDay });
+      setSelectedDay(null);
+      setPlan('');
+      setResult('');
+      setCustomerShort('');
+      setCreateStatus('已闭环');
+      setCreateOpen(false);
+    }, '日报提交失败，请重试');
   };
 
   const handleCreatePlan = async () => {
@@ -1652,21 +1665,41 @@ export const WorkReportDashboardPage: React.FC = () => {
       pushToast('请填写计划标题', 'warning');
       return;
     }
-    const res = await dailyReportApi.createWorkPlan({
-      title: newPlanTitle.trim(),
-      owner: user?.name || '王海洋',
-      dept: user?.department || '销售一部（政企与制造）',
-      progress: newPlanProgress,
-      targetMonth: selectedMonth,
-    });
-    setWorkPlans((prev) => [res.data, ...prev]);
-    setNewPlanTitle('');
-    setNewPlanProgress(30);
-    setPlanCreateOpen(false);
-    pushToast('工作计划已新增', 'success');
+    await save(async () => {
+      const res = await dailyReportApi.createWorkPlan({
+        title: newPlanTitle.trim(),
+        owner: user?.name || '王海洋',
+        dept: user?.department || '销售一部（政企与制造）',
+        progress: newPlanProgress,
+        targetMonth: selectedMonth,
+      });
+      setWorkPlans((prev) => [res.data, ...prev]);
+      setNewPlanTitle('');
+      setNewPlanProgress(30);
+      setPlanCreateOpen(false);
+      pushToast('工作计划已新增', 'success');
+      setSelectedDept('全部部门');
+      setSelectedOwner('全部成员');
+    }, '计划保存失败，请重试');
   };
 
-  const activeFillDay = selectedCell?.day ?? selectedDay ?? Math.min(23, monthDays.length);
+  const activeFillDay = selectedCell?.day ?? selectedDay ?? Math.min(new Date().getDate(), monthDays.length);
+  const canFill = !selectedCell || selectedCell.owner === user?.name;
+
+  if (remote && !remoteReports) {
+    return (
+      <PageShell>
+        <EmptyState
+          title={loadFailed ? '日报加载失败' : '加载中…'}
+          action={loadFailed && (
+            <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
+              重试
+            </button>
+          )}
+        />
+      </PageShell>
+    );
+  }
 
   return (
     <PageShell>
@@ -1682,7 +1715,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               {
                 value: 'plan',
                 label: '工作计划',
-                count: workPlans.length,
+                count: filteredPlans.length,
               },
             ]}
           />
@@ -1837,7 +1870,11 @@ export const WorkReportDashboardPage: React.FC = () => {
             selectedCell={selectedCell}
             selectedDay={selectedDay}
             spotlight={spotlight}
-            onSpotlightChange={setSpotlight}
+            onSpotlightChange={(value) => {
+              setSelectedCell(null);
+              setSelectedDay(null);
+              setSpotlight(value);
+            }}
             onSelectCell={handleSelectCell}
             onSelectDay={handleSelectDay}
             onQuickFill={openQuickFill}
@@ -1881,6 +1918,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                   </button>
                   <button
                     type="button"
+                    disabled={!canFill}
                     onClick={() => openQuickFill(activeFillDay)}
                     className="oa-btn-brand h-7 px-2.5 text-[11px]"
                   >
@@ -1929,6 +1967,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                           </div>
                           <button
                             type="button"
+                            disabled={!canFill}
                             onClick={() => openQuickFill(activeFillDay)}
                             className="oa-btn-brand h-8 px-3 text-xs"
                           >
@@ -1975,8 +2014,9 @@ export const WorkReportDashboardPage: React.FC = () => {
                           <td className="whitespace-nowrap px-3 py-3">
                             <button
                               type="button"
+                              disabled={saving || !canChangeStatus(row)}
                               onClick={() => handleToggleStatus(row)}
-                              title="切换完成状态"
+                              title={canChangeStatus(row) ? '切换完成状态' : undefined}
                             >
                               <ReportStatusBadge
                                 value={row.status === '已闭环' ? '已完成' : '跟进中'}
@@ -2001,19 +2041,12 @@ export const WorkReportDashboardPage: React.FC = () => {
                           <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right">
                             {allowReview ? (
                               row.reviewed ? (
-                                <ActionPill
-                                  variant="neutral"
-                                  onClick={() => {
-                                    setReviewTarget(row);
-                                    setReviewDraft(row.reviewComment || '');
-                                  }}
-                                >
-                                  追加批复
-                                </ActionPill>
+                                <span className="text-xs text-slate-400">已批复</span>
                               ) : (
                                 <div className="inline-flex items-center gap-1.5">
                                   <ActionPill
                                     variant="brand"
+                                    disabled={saving}
                                     onClick={() => handleQuickInlineReview(row)}
                                   >
                                     <Check className="h-3 w-3" />
@@ -2033,7 +2066,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                                 </div>
                               )
                             ) : isOwnRow && row.reviewed && !row.readByOwner ? (
-                              <ActionPill variant="brand" onClick={() => handleConfirmRead(row)}>
+                              <ActionPill variant="brand" disabled={saving} onClick={() => handleConfirmRead(row)}>
                                 确认已阅
                               </ActionPill>
                             ) : (
@@ -2060,7 +2093,7 @@ export const WorkReportDashboardPage: React.FC = () => {
           {/* 月度重点工作计划 */}
           <SurfaceCard
             title="月度重点工作计划"
-            badge={`${workPlans.length} 项`}
+            badge={`${filteredPlans.length} 项`}
             icon={<ClipboardList className="h-3.5 w-3.5" />}
             tone="brand"
             noPadding
@@ -2080,10 +2113,12 @@ export const WorkReportDashboardPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {workPlans.length === 0 ? (
+                  {planFailed ? (
+                    <TableEmptyState colSpan={7} title="计划加载失败" onReset={() => setRetry((n) => n + 1)} />
+                  ) : filteredPlans.length === 0 ? (
                     <TableEmptyState colSpan={7} title="当月暂无重点工作计划" />
                   ) : (
-                    workPlans.map((wp) => (
+                    filteredPlans.map((wp) => (
                       <tr
                         key={wp.id}
                         className="transition-colors duration-100 hover:bg-[#F5F8FF]"
@@ -2114,7 +2149,7 @@ export const WorkReportDashboardPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-            <TableFooter total={workPlans.length} />
+            <TableFooter total={filteredPlans.length} />
           </SurfaceCard>
 
           {/* 日报跟进中事项 */}
@@ -2163,10 +2198,10 @@ export const WorkReportDashboardPage: React.FC = () => {
                           <ReportStatusBadge value="跟进中" />
                         </td>
                         <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right">
-                          <ActionPill variant="brand" onClick={() => handleToggleStatus(r)}>
+                          {canChangeStatus(r) && <ActionPill variant="brand" disabled={saving} onClick={() => handleToggleStatus(r)}>
                             <Check className="h-3 w-3" />
                             标记完成
-                          </ActionPill>
+                          </ActionPill>}
                         </td>
                       </tr>
                     ))
@@ -2182,12 +2217,13 @@ export const WorkReportDashboardPage: React.FC = () => {
       {/* 主管批复意见弹窗 */}
       <Modal
         open={Boolean(reviewTarget)}
-        onClose={() => setReviewTarget(null)}
+        onClose={() => !saving && setReviewTarget(null)}
         title={reviewTarget ? `批复日报 · ${reviewTarget.owner}（${reviewTarget.date}）` : ''}
         footer={
           <>
             <button
               type="button"
+              disabled={saving}
               onClick={() => setReviewTarget(null)}
               className="oa-btn-ghost text-xs"
             >
@@ -2195,14 +2231,13 @@ export const WorkReportDashboardPage: React.FC = () => {
             </button>
             <button
               type="button"
+              disabled={saving}
               onClick={() => {
                 if (!reviewTarget) return;
                 handleQuickInlineReview(
                   reviewTarget,
                   reviewDraft.trim() || '已阅，按计划推进。'
                 );
-                setReviewTarget(null);
-                setReviewDraft('');
               }}
               className="oa-btn-brand text-xs"
             >
@@ -2249,7 +2284,7 @@ export const WorkReportDashboardPage: React.FC = () => {
       {/* 新增/补填日报抽屉 */}
       <Drawer
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => !saving && setCreateOpen(false)}
         title={`填报工作日报（${selectedMonth}-${String(createDay).padStart(2, '0')}）`}
         badge={
           <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
@@ -2262,6 +2297,7 @@ export const WorkReportDashboardPage: React.FC = () => {
           <div className="ml-auto flex gap-2">
             <button
               type="button"
+              disabled={saving}
               onClick={() => setCreateOpen(false)}
               className="oa-btn-ghost text-xs"
             >
@@ -2269,6 +2305,7 @@ export const WorkReportDashboardPage: React.FC = () => {
             </button>
             <button
               type="button"
+              disabled={saving}
               onClick={() => void handleCreate()}
               className="oa-btn-brand text-xs"
             >
@@ -2376,12 +2413,13 @@ export const WorkReportDashboardPage: React.FC = () => {
       {/* 新建工作计划弹窗 */}
       <Modal
         open={planCreateOpen}
-        onClose={() => setPlanCreateOpen(false)}
+        onClose={() => !saving && setPlanCreateOpen(false)}
         title={`新建工作计划（${selectedMonth}）`}
         footer={
           <>
             <button
               type="button"
+              disabled={saving}
               onClick={() => setPlanCreateOpen(false)}
               className="oa-btn-ghost text-xs"
             >
@@ -2389,6 +2427,7 @@ export const WorkReportDashboardPage: React.FC = () => {
             </button>
             <button
               type="button"
+              disabled={saving}
               onClick={() => void handleCreatePlan()}
               className="oa-btn-brand text-xs"
             >
