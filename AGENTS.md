@@ -56,3 +56,16 @@
 
 - **严禁直接用 `read_file` 读取 `.docx` / `.doc` 文件**：直接调用 `read_file` 会将原始 `.docx` 二进制附件注入模型上下文，若文档含非标准 ZIP 路径（如 `word\_rels/`、`word\theme/`）或格式不被服务端媒体解析器兼容，会触发 `HTTP 400 INVALID_ARGUMENT` 并导致当前对话永久中断。
 - **统一改用脚本提取纯文本**：需查阅 `docs/` 下的 `.docx` 资料时，必须通过命令行脚本（如 PowerShell `System.IO.Compression.ZipFile` 或 Python `zipfile` 解析 `word/document.xml`）提取纯文本输出或转为 `.md`/`.txt` 后再阅读。
+
+## 8. 远程阿里云开发与存量组件强制复用规范（最高工程红线）
+
+- **远程实机开发主阵地**：本系统后续前后端联调、Go 后端开发、数据库迁移与构建部署**统一在远程阿里云服务器**（`Ubuntu 24.04.5 LTS` · `8 vCPU / 14 GiB RAM` · **`Swap: 0B`**）上执行；SSH 连接凭据仅允许从本地 `.gitignore` 保护的 `远程.txt` 或受保护环境变量读取，**严禁在任何代码、Markdown 文档或提交记录中硬编码明文服务器密码、数据库密码与中间件密钥**。
+- **工具链与中间件 100% 强制复用（严禁重复安装或另起重复实例）**：
+  1. **编译工具链复用**：统一通过 `export PATH=/opt/mssp-dev/tools/go/bin:/opt/mssp-dev/tools/bin:$PATH` 直接复用宿主机已安装的 **Go `1.26.12`**、**Node.js `v22.22.0`**、**npm**、**Python `3.12.3`** 与 **Docker `29.9.3`**，严禁重复下载安装多套 Go/Node SDK。
+  2. **PostgreSQL + `pgvector` 复用**：直接复用在跑容器 `mop-lan-postgres`（`127.0.0.1:12060 -> 5432/tcp`，已内置 `pgvector`），仅创建并连接独立数据库 **`zhonganoa`** 与最小权限账号 **`zhonganoa_app`**，严禁另启 PostgreSQL/MySQL 容器。
+  3. **Redis 缓存与会话锁复用**：直接复用在跑容器 `mop-lan-redis`（`127.0.0.1:12070 -> 6379/tcp`，`redis:7.4.9-alpine`），使用独立空闲逻辑库（如 `DB 6`）并强制所有 Key 以 **`zhonganoa:`** 为前缀；**严禁执行 `FLUSHALL` / `FLUSHDB` / `KEYS *`**。
+  4. **MinIO 对象存储复用**：直接复用在跑容器 `mop-lan-minio`（S3 API `127.0.0.1:19000` / Console `127.0.0.1:19001`），仅创建并读写独立 Bucket **`zhonganoa-files`**（存放制式合同签章 PDF、流程附件、企微故障截图、员工证书简历）。
+  5. **RabbitMQ 消息队列复用**：直接复用在跑容器 `mop-lan-rabbitmq`（AMQP `127.0.0.1:5673` / 管理端 `127.0.0.1:15673`），仅使用独立 Virtual Host **`/zhonganoa`** 与 `zhonganoa.*` 队列前缀处理异步任务（ERP Outbox、企微截图 OCR、邮件通知、报表导出）。
+  6. **本地知识向量模型复用**：直接复用宿主机 `mop-kb-embedding.service`（`http://127.0.0.1:11434/v1/embeddings`，模型 `qwen3-embedding:0.6b`）；因宿主机 `Swap: 0B`，**严禁另行启动 `ollama`、`llama-server` 或本地大模型进程**，防止触发 OOM Killer 影响同机服务。
+  7. **Web 容器与网关复用**：直接复用现有容器 `zhonganoa-web-10005`（`0.0.0.0:10005 -> 80/tcp`，挂载 `/opt/zhonganoa-web/dist` 与 `/opt/zhonganoa-web/default.conf`，Docker `bridge` 网关 `172.17.0.1`）；Go 后端部署于 `/opt/zhonganoa-server`（`zhonganoa-api.service`），监听内网 `127.0.0.1:18050` 与 `172.17.0.1:18050`，由 `default.conf` 将 `/api/v1/` 反代至 `http://172.17.0.1:18050`，前端每次更新前必须备份 `/opt/zhonganoa-web/dist_backup_YYYYMMDD_HHMMSS`。
+- **同机兄弟业务零干扰铁律**：严禁停止、重启、重建或修改同机共存的 `mop-lan-*`、`mssp-live-*`、`mssp-dev-*` 容器、Systemd 服务、数据库、Bucket 与 VHost，严禁抢占已占用端口。

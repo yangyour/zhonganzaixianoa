@@ -98,9 +98,18 @@ flowchart TD
 
 ---
 
-## 4. 面向 Go 后端的前后端解耦架构规范
+## 4. 面向远程阿里云实机与 Go 后端的解耦及组件复用规范
 
-本次前端复刻已按 **Go 后端（推荐 Gin / Fiber + GORM + PostgreSQL/MySQL + Redis）** 的工程标准分层设计：
+本系统开发与部署统一在**远程阿里云服务器**（`Ubuntu 24.04.5 LTS`）上进行，按 **Go 后端（Gin + GORM）** 标准分层设计，并 **100% 强制复用远程阿里云宿主机已运行的中间件组件**（通过独立库/Bucket/VHost/Key 前缀逻辑隔离，零重复安装、零资源浪费）：
+
+0. **远程阿里云既有组件复用映射**：
+   - **编译运行时**：复用 `/opt/mssp-dev/tools/go/bin/go`（`go1.26.12`）与 `/opt/mssp-dev/tools/bin/node`（`v22.22.0`）；
+   - **关系库与向量库**：复用 `mop-lan-postgres`（`127.0.0.1:12060`，内置 `pgvector`）→ 独立库 `zhonganoa`；
+   - **缓存与会话**：复用 `mop-lan-redis`（`127.0.0.1:12070`）→ 独立逻辑 DB + `zhonganoa:` 前缀；
+   - **对象存储**：复用 `mop-lan-minio`（`127.0.0.1:19000`）→ 独立 Bucket `zhonganoa-files`；
+   - **消息队列**：复用 `mop-lan-rabbitmq`（`127.0.0.1:5673`）→ 独立 VHost `/zhonganoa`；
+   - **本地 Embedding**：复用 `mop-kb-embedding.service`（`127.0.0.1:11434` `qwen3-embedding:0.6b`）；
+   - **前端与反代入口**：复用 `zhonganoa-web-10005`（`0.0.0.0:10005`，挂载 `/opt/zhonganoa-web`）反代 `/api/v1/` 至宿主机 Go 服务 `172.17.0.1:18050`。
 
 1. **统一响应信封 (`src/services/http.ts`)**：
    ```json

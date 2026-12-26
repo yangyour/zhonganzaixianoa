@@ -193,5 +193,5 @@
 - [x] **可配置销售方法论（`C631S`）与三环赢单分析**：`MethodologyConfigPanel.tsx` 支持企业按自身话术自定义前 6 步阶段名、推进三要素与三环提问引导语（第 7 步 `合同签约` 锁定）；`ProjectLifecycleDrawer.tsx` 与 `ProjectAnalysisView.tsx` 落地「项目信息 / 项目分析 / 日报记录 / 历史项目」视图、下一步计划一键同步日报、产品清单同步报价单价格、`xWyF` 量化得分与 `C-3F1W-S` 三环交互转盘及赢丢单总结。
 - [x] **AI 数字助理、渠道体系与全屏指挥大屏**：上线 6 大部门智能体工作台（`AiAssistantPage.tsx` + `AiAgentConfigPanel.tsx`）、渠道档案/经营/分析三视图及 `/screen/command` 暗/亮双模实时经营指挥大屏。
 
-### 5.2 下一阶段执行指引：按 `M01 ~ M16` 分模块单点服务化与 Go 后端落地
-前端全量 UI 与本地持久化状态机已验证通过（`tsc --noEmit` 0 Error）；下一阶段前端 `src/services/api/*.api.ts` 双模服务解耦、Go 后端（`Gin + GORM + PostgreSQL + Redis`）工程建设及 ERP/财务/MSP/企微真实网关对接，请统一按照 **[`docs/MODULAR_DEV_PROMPTS_AND_CONSTRAINTS.md`](MODULAR_DEV_PROMPTS_AND_CONSTRAINTS.md)** 中的 **16 个原子模块点（提示词 + 硬性约束 + 独立验收清单）** 逐点推进。
+### 5.2 下一阶段执行指引：在远程阿里云实机按 `M01 ~ M16` 分模块单点服务化与 Go 后端落地
+前端全量 UI 与本地持久化状态机已验证通过（`tsc --noEmit` 0 Error）；下一阶段统一在**远程阿里云机器**开发联调，**100% 强制复用阿里云宿主机既有 Go/Node 工具链、`mop-lan-postgres`（`:12060` 独立库 `zhonganoa` + `pgvector`）、`mop-lan-redis`（`:12070` `zhonganoa:` 前缀）、`mop-lan-minio`（`:19000` `zhonganoa-files` 桶）、`mop-lan-rabbitmq`（`:5673` `/zhonganoa` vhost）、`mop-kb-embedding`（`:11434` `qwen3-embedding:0.6b`）与 `zhonganoa-web-10005`（`:10005` 反代 `:18050`）**，严格按照 **[`docs/MODULAR_DEV_PROMPTS_AND_CONSTRAINTS.md`](MODULAR_DEV_PROMPTS_AND_CONSTRAINTS.md)** 中的 **16 个原子模块点（提示词 + 硬性约束 + 独立验收清单）** 逐点推进。

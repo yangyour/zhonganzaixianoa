@@ -15,9 +15,9 @@ pnpm dev
 ## 品牌占位与 Go 后端切换
 
 1. **一行替换品牌名与版权**：修改 `src/config/brand.ts` 即可全局替换系统名称、英文标识、租户列表、防泄密水印与页脚版权。
-2. **无缝对接 Go 后端**：
-   - 复制 `.env.example` 为 `.env`
-   - 将 `VITE_API_MODE=remote` 并设置 `VITE_API_BASE_URL=http://localhost:8080/api/v1`
+2. **远程阿里云开发与存量组件复用对接**：
+   - 开发、联调与部署统一在**远程阿里云机器**（连接凭据存放于本地未跟踪文件 `远程.txt`，严禁入库）执行；
+   - **100% 复用远程阿里云宿主机既有工具链与中间件**：工具链 `/opt/mssp-dev/tools/{go/bin,bin}`（Go `1.26.12` / Node `v22.22.0`）、PostgreSQL+`pgvector`（`mop-lan-postgres` `127.0.0.1:12060` → 独立库 `zhonganoa`）、Redis 7（`mop-lan-redis` `127.0.0.1:12070` → 独立 DB + `zhonganoa:` 前缀）、MinIO（`mop-lan-minio` `127.0.0.1:19000` → 独立桶 `zhonganoa-files`）、RabbitMQ 4（`mop-lan-rabbitmq` `127.0.0.1:5673` → 独立 vhost `/zhonganoa`）、本地向量服务（`127.0.0.1:11434` `qwen3-embedding:0.6b`）及 Web 网关容器 `zhonganoa-web-10005`（`0.0.0.0:10005` → 反代 `/api/v1/` 至本机 Go 服务 `18050`）；
    - 所有接口路由与 `{ code, message, data, meta }` 统一响应结构定义于 `src/services/http.ts` 与 `src/types/oa.ts`。
 
 ## 全量功能域覆盖

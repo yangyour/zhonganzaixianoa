@@ -4,6 +4,7 @@ import { Lock } from 'lucide-react';
 import { OAStoreProvider, useOAStore } from '@/store/OAStoreContext';
 import { HRStoreProvider } from '@/store/HRStoreContext';
 import { ErrorBoundary, ForbiddenPage, NotFoundPage, RouteFallback } from '@/components/common/ErrorBoundary';
+import { AntdThemeProvider } from '@/components/ui/AntdThemeProvider';
 import { LoginPage } from '@/pages/LoginPage';
 import { EDITION_PACKAGES, FEATURE_META_LIST, type FeatureKey } from '@/config/editions';
 import { lazyNamed } from '@/utils/lazyRetry';
@@ -116,6 +117,7 @@ const FeatureRouteGuard: React.FC<{ featureKey: FeatureKey; children: React.Reac
 
 export const App: React.FC = () => {
   return (
+    <AntdThemeProvider>
     <ErrorBoundary>
       <OAStoreProvider>
         <HRStoreProvider>
@@ -462,6 +464,7 @@ export const App: React.FC = () => {
         </HRStoreProvider>
       </OAStoreProvider>
     </ErrorBoundary>
+    </AntdThemeProvider>
   );
 };
 

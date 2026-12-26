@@ -29,6 +29,10 @@
      - `人事人才`（员工全周期档案 + `Employee360Drawer`、招聘与画像选才、假勤管理、薪酬与调薪、绩效考核、五维能力与 OA 贡献自动发现、九宫格 IDP 与 4 套标杆画像反推，以及 [`src/utils/hrAiEngine.ts`](../src/utils/hrAiEngine.ts) 五大跨系统「业财人服」AI 引擎）。
 3. **原始低代码元数据只读存档（100% 就绪）**：
    - [`docs/legacy-raw-data/`](legacy-raw-data/README.md) 已完整归档原 CloudPivot 平台 11 个应用、**62 张业务主表（1,966 个主表字段 + 50 张明细子表）**、**103 组系统数据字典**、**15 个部门与 20 个组织角色**、**15 个后端业务回调接口定义**，可直接作为 Go GORM 建模与 SQL DDL 权威基准。
+4. **远程阿里云开发机与既有基础设施组件（100% 就绪 · 强制直接复用）**：
+   - 宿主机基线：`Ubuntu 24.04.5 LTS`（`8 vCPU / 14 GiB RAM / 295 GiB Disk / Swap: 0B`，连接凭据保存在本地 `.gitignore` 忽略的 `远程.txt` 中）；
+   - 已预装工具链：`/opt/mssp-dev/tools/go/bin/go`（**Go `1.26.12`**）、`/opt/mssp-dev/tools/bin/node`（**Node.js `v22.22.0`**）、`/usr/bin/python3`（**Python `3.12.3`**）、`/usr/bin/docker`（**Docker `29.9.3`**）；
+   - 已运行共享中间件容器与服务：`mop-lan-postgres`（`127.0.0.1:12060` PostgreSQL + `pgvector`）、`mop-lan-redis`（`127.0.0.1:12070` Redis `7.4.9`）、`mop-lan-minio`（`127.0.0.1:19000/19001` MinIO S3）、`mop-lan-rabbitmq`（`127.0.0.1:5673/15673` RabbitMQ `4.3.2`）、`mop-kb-embedding.service`（`127.0.0.1:11434` `qwen3-embedding:0.6b`）以及当前前端生产容器 `zhonganoa-web-10005`（`0.0.0.0:10005 -> 80/tcp`，挂载 `/opt/zhonganoa-web/dist` 与 `/opt/zhonganoa-web/default.conf`）。
 
 ### 1.2 当前核心工程缺口与下一阶段分模块开发重点
 
@@ -36,7 +40,7 @@
 | :--- | :--- | :--- |
 | **1. 前端 API 服务层尚未接入** | [`src/services/http.ts`](../src/services/http.ts) 中的 `API_MODE` 与 `request<T>` 在整个 `src/` 业务层引用数为 **0**；全部业务读写耦合在 `localStorage` 单体状态机中。 | 按 `M01 ~ M16` 逐模块建立 `src/services/api/<module>.api.ts`，通过 `VITE_API_MODE=mock \| remote` 双模适配器解耦：既保留离线 `mock` 完整演示能力，又实现 `remote` 模式零改造直连 Go 后端。 |
 | **2. 单体巨型 Store 与大组件膨胀风险** | [`src/store/OAStoreContext.tsx`](../src/store/OAStoreContext.tsx) 已达 **5,208 行**，[`src/components/crm/ProjectLifecycleDrawer.tsx`](../src/components/crm/ProjectLifecycleDrawer.tsx) **2,690 行**，[`src/components/crm/Customer360Drawer.tsx`](../src/components/crm/Customer360Drawer.tsx) **1,755 行**。 | 严禁继续往 `OAStoreContext.tsx` 堆砌新内联逻辑；按模块抽离独立 Domain Hook / API Service / 子面板组件，严格执行「模块文件白名单边界」。 |
-| **3. Go 后端工程（`zhonganoa-server`）待从 0 到 1 落地** | 当前工作区尚无 Go 后端代码、PostgreSQL 迁移脚本与 Redis 缓存层；四层行级数据权限、审批状态机与 `FeatureGate` 旁路规则仅存在于前端内存。 | 建立 `server/`（或独立 `zhonganoa-server` 仓库，`Gin + GORM + PostgreSQL 16 + Redis 7`），按 `M01 ~ M16` 依序交付 SQL Migration、GORM 模型、服务端强制 `RowScope` 鉴权与 RESTful 接口。 |
+| **3. Go 后端工程（`zhonganoa-server`）待在远程阿里云落地** | 当前尚未建立 Go 后端服务与 `zhonganoa` 独立库表；四层行级数据权限、审批状态机与 `FeatureGate` 旁路规则仅存在于前端内存。 | 直接在**远程阿里云机器** `/opt/zhonganoa-server` 建立 Go 工程，**100% 复用阿里云宿主机既有 Postgres(`12060`)/Redis(`12070`)/MinIO(`19000`)/RabbitMQ(`5673`)/Embedding(`11434`)/Nginx(`10005`)**，按 `M01 ~ M16` 依序交付。 |
 | **4. 外部生态网关仍处于前端仿真态** | 内部 ERP/财务同步、外部 MSP 工单同步、企微群 Webhook 截图 OCR 建单、启信工商查验、AI 在线大模型连接目前均为前端本地仿真动作。 | 在对应业务模块（`M05 / M10 / M12 / M16`）的 Go 后端 `internal/integration/*` 中落地带签名校验、幂等去重、超时熔断与审计日志的真实外部网关适配器。 |
 | **5. 存量 Schema 静态描述残留** | [`src/pages/GenericModulePage.tsx`](../src/pages/GenericModulePage.tsx) 与 [`src/mock/schemas.ts`](../src/mock/schemas.ts) 的部分 Schema 对象仍保留未渲染的工程师腔 `subtitle` 字段（如“全量 77 家…”）。 | 在触达对应通用台账模块时同步清理冗余 `subtitle` 字符串，确保代码与 UI 双重契合 [`AGENTS.md`](../AGENTS.md) 产品文案铁律。 |
 
@@ -44,7 +48,7 @@
 
 ## 二、 全局通用硬性约束宪章（Global Hard Constraints）
 
-> **执行准则**：以下 7 条全局约束（`C-GLOBAL-01 ~ C-GLOBAL-07`）对 **所有 `M01 ~ M16` 模块** 具有一票否决权。任何单模块开发提示词执行时均默认继承本宪章，违反任意一条即判定该模块交付不合格。
+> **执行准则**：以下 8 条全局约束（`C-GLOBAL-01 ~ C-GLOBAL-08`）对 **所有 `M01 ~ M16` 模块** 具有一票否决权。任何单模块开发提示词执行时均默认继承本宪章，违反任意一条即判定该模块交付不合格。
 
 ### `C-GLOBAL-01` · 前端 UI 布局与商务蓝铂视觉红线（对齐 `AGENTS.md`）
 1. **严禁顶部标题横幅与解释性副标题**：业务页面内容区顶部**严禁**出现 `<h1>` 大标题条、独立 `PageHeader` 组件（严禁在 `StripeKit.tsx` 中恢复 `PageHeader`）或“全量 XX 条 / 分层追踪…”等解释性废话文案；所有主次操作按钮（`+ 新建`、`导出`、`保存` 等）必须并入单行 `FilterToolbar`（`44px~48px`）右侧；无筛选条的纯看板页首屏直出 `MetricBand` 或 `SurfaceCard`。
@@ -89,6 +93,22 @@
 ### `C-GLOBAL-07` · AI 辅助功能与研发智能体安全红线
 1. **Human-in-the-Loop（人机协同边界）**：所有 AI 能力（简历/证书解析、STAR 追问、铁三角组队推荐、交付派工推荐、绩效偏差提示、企微截图建单识别、数字助理问答）输出内容均须显式标识辅助属性，**必须经人工点击确认或提交后方可写入正式业务单据**；模型输出绝不直接作为权限变更、价格过审或工单自动结单的授权依据；关闭 AI 或大模型离线时，确定性规则引擎与主业务闭环必须 100% 正常可用。
 2. **Office 文档读取防崩溃约束**：研发智能体查阅 `docs/` 下 `.docx` / `.doc` 文档时，**严禁直接调用 `read_file`**（防二进制注入导致 `HTTP 400 INVALID_ARGUMENT` 会话中断），必须统一使用脚本解析 `word/document.xml` 提取纯文本。
+
+### `C-GLOBAL-08` · 远程阿里云实机开发与存量基础设施 100% 强制复用红线
+1. **远程实机为唯一开发、构建与联调环境**：
+   - 所有模块的前后端联调、Go 服务编译测试、数据库迁移与发布均在**远程阿里云机器**（`Ubuntu 24.04.5 LTS` · `8C14G` · **`Swap: 0B`**）上直接完成；前端源码与构建目录位于 `/opt/zhonganoa-web`（源码工作区 `/opt/zhonganoa/web`），Go 后端位于 `/opt/zhonganoa-server`（或 `/opt/zhonganoa/server`）。
+   - **凭据零入库安全铁律**：SSH 主机与密码仅允许从本地 `.gitignore` 保护的 `远程.txt` 读取，远端数据库/Redis/MinIO/RabbitMQ 连接串仅通过服务器 `/opt/zhonganoa-server/.env`（权限 `0600`）注入，**严禁将任何明文 IP+密码、密钥写入代码库或 Markdown 文档**。
+2. **远程阿里云存量组件 100% 复用与逻辑隔离清单（严禁重复安装或另起容器/进程）**：
+
+   | 基础设施类别 | 阿里云宿主机既有实例（直接复用） | 内网连接端点 | 本项目专属逻辑隔离命名空间 | 绝对禁止红线（违反即事故） |
+   | :--- | :--- | :--- | :--- | :--- |
+   | **编译运行工具链** | `/opt/mssp-dev/tools/go/bin/go` (`1.26.12`)<br>`/opt/mssp-dev/tools/bin/node` (`v22.22.0`) | `export PATH=/opt/mssp-dev/tools/go/bin:/opt/mssp-dev/tools/bin:$PATH` | 独立 Go Module `zhonganoa-server` | 严禁在服务器重复下载安装第二套 Go / Node / NVM 工具链 |
+   | **关系库 + 向量库** | Docker 容器 `mop-lan-postgres`<br>(`mop-ai-10005:postgres-vector`) | `127.0.0.1:12060` | 独立数据库 **`zhonganoa`**<br>独立最小权限角色 **`zhonganoa_app`** | 严禁另起 Postgres/MySQL 容器；严禁访问/修改 `mop*`、`mssp*`、`zabbix*` 库或重启该容器 |
+   | **缓存与分布式锁** | Docker 容器 `mop-lan-redis`<br>(`redis:7.4.9-alpine`) | `127.0.0.1:12070` | 独立空闲逻辑库（如 **`DB 6`**）<br>强制全局 Key 前缀 **`zhonganoa:`** | 严禁另起 Redis 容器；**严禁执行 `FLUSHALL`、`FLUSHDB`、`KEYS *`** |
+   | **对象存储 (S3)** | Docker 容器 `mop-lan-minio` | API `127.0.0.1:19000`<br>Console `127.0.0.1:19001` | 独立 Bucket **`zhonganoa-files`**<br>独立 AccessKey/Policy 仅限该桶 | 严禁另起 MinIO；严禁读写或删除其他系统的 Bucket |
+   | **消息队列 (AMQP)** | Docker 容器 `mop-lan-rabbitmq`<br>(`rabbitmq:4.3.2-management`) | AMQP `127.0.0.1:5673`<br>UI `127.0.0.1:15673` | 独立 VHost **`/zhonganoa`**<br>交换机/队列前缀 **`zhonganoa.*`** | 严禁另起 MQ；严禁操作默认 `/` 或其他业务 VHost 的队列 |
+   | **本地向量 Embedding** | Systemd `mop-kb-embedding.service`<br>(`llama-server` `qwen3-embedding:0.6b`) | `http://127.0.0.1:11434/v1/embeddings` | 仅在 `zhonganoa` 库的 `pgvector` 表存储向量 | 宿主机 `Swap: 0B`，**严禁另起 `ollama`、`llama-server` 或本地模型进程防 OOM** |
+   | **Web 与反向代理** | Docker 容器 `zhonganoa-web-10005` + Systemd `zhonganoa-api.service` | 外网 `0.0.0.0:10005`<br>Go 后端 `127.0.0.1:18050` & `172.17.0.1:18050` | `/opt/zhonganoa-web/{dist,default.conf}` 反代 `/api/v1/` → `http://172.17.0.1:18050` | 严禁触碰 `80/443/10001/10010/10020/18010/18020~18022` 等同机已占端口；发版前必留 `dist_backup_*` |
 
 ---
 
@@ -211,12 +231,13 @@ flowchart TD
    - 为 `ApplyDataScope` 与 `HasActionPermission` 编写表驱动单元测试 `internal/perm/perm_test.go`。
 
 ### 三、硬性约束（违反任一条即失败）
+- **远程阿里云实机开发与组件复用**：全程在远程阿里云机器（凭据读本地 `远程.txt`，严禁入库）开发调试；直接使用 `/opt/mssp-dev/tools/go/bin/go` 与 `/opt/mssp-dev/tools/bin/node`；直接复用 `mop-lan-postgres`（`127.0.0.1:12060`）创建独立库 `zhonganoa` 与账号 `zhonganoa_app`，复用 `mop-lan-redis`（`127.0.0.1:12070`）独立逻辑库与强制前缀 `zhonganoa:`（严禁 `FLUSHDB/FLUSHALL` 或另启数据库/Redis 容器）；Go 服务部署为 `/opt/zhonganoa-server`（监听 `127.0.0.1:18050` 与 Docker 网桥 `172.17.0.1:18050`），复用现有 `zhonganoa-web-10005` 容器在 `/opt/zhonganoa-web/default.conf` 新增 `location ^~ /api/v1/ { proxy_pass http://172.17.0.1:18050; }` 反代。
 - 严禁修改 `src/config/editions.ts` 中已有的 28 个 `FeatureKey` 字面量；严禁在任何业务页添加 `<h1>` 标题横幅或 `PageHeader`。
 - 严禁破坏 `mock` 模式下的本地角色一键切换（演示视角切换器）与离线可运行性。
 - 所有接口响应必须符合 `{ code: 0, message: "ok", data, meta }` 统一信封。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `cd server && go test ./...`，确保 0 编译错误、单元测试全绿，并验证：① 切换 `basic/elite/pro/enterprise` 四套餐导航无死链；② 王海洋与方明同级互不可见、陈志远可看下属、李嘉豪仅看关联业务、方明单独禁用下载生效。
+在远程阿里云机器上加载 `PATH=/opt/mssp-dev/tools/go/bin:/opt/mssp-dev/tools/bin:$PATH`，执行 `pnpm typecheck`、`pnpm build` 与 `cd /opt/zhonganoa-server && go test ./...`，通过 `zhonganoa-web-10005`（`:10005`）实测验证：① 切换 `basic/elite/pro/enterprise` 四套餐导航无死链；② 王海洋与方明同级互不可见、陈志远可看下属、李嘉豪仅看关联业务、方明单独禁用下载生效；③ 同机 `mop-lan-*` 与 `mssp-live-*` 服务零受影响。
 ````
 
 #### 4. 单点独立验收标准
@@ -280,9 +301,10 @@ flowchart TD
 - 4 类个人看板首屏直出指标带与图表，严禁在页面顶部渲染任何标题条或欢迎口号横幅。
 - 全站比率计算强制除零保护（分母 `<=0` 时返回 `0`），金额与比率列全部启用 `tabular-nums`。
 - 费用报销列表与详情必须严格经过 `M01` 的 `ApplyDataScope` 过滤（普通员工仅看本人报销，主管看本部门及下级，财务/管理员看全局）。
+- **远程阿里云开发与组件复用**：直接在远程阿里云机器开发构建，复用 `/opt/mssp-dev/tools` 下的 Go/Node 工具链、`mop-lan-postgres`（`127.0.0.1:12060` 独立库 `zhonganoa`）、`mop-lan-redis`（`127.0.0.1:12070` `zhonganoa:` 前缀缓存门户热点指标）及 `mop-lan-minio`（`127.0.0.1:19000` 独立桶 `zhonganoa-files` 存储资讯/报销票据附件），严禁另起中间件。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/synergy/...`，切换年度/季度与 4 类角色看板验证 ECharts 零控制台警告、分母为 0 时无 `NaN%`、基础版关闭合同模块后门户实绩仍正常联动。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build`（备份 `dist_backup_*` 后同步至 `/opt/zhonganoa-web/dist`）与 `go test ./internal/domain/synergy/...`，通过 `:10005` 实测切换年度/季度与 4 类角色看板验证 ECharts 零警告、分母为 0 时无 `NaN%`、基础版关闭合同模块后门户实绩仍正常联动。
 ````
 
 #### 4. 单点独立验收标准
@@ -338,9 +360,10 @@ flowchart TD
 - 状态文案必须使用自然人话（`已完成 / 跟进中 / 未填 / 已批复 / 待批复`），严禁出现技术术语。
 - 严格执行 `ApplyDataScope`：普通销售登录后矩阵只能出现自己 1 行，同级成员日报 0 泄露；严禁员工自批自阅。
 - 单行 `FilterToolbar` 整合视图切换（`工作日报总览 | 工作计划`）、月份、部门、成员筛选、状态快筛图例与 `+ 新增报告`，禁止双层顶栏。
+- **远程阿里云开发与组件复用**：在远程阿里云机器上使用既有 `/opt/mssp-dev/tools` Go/Node 工具链开发，表与索引直接迁移至复用的 `mop-lan-postgres`（`127.0.0.1:12060` 独立库 `zhonganoa`），矩阵短期缓存复用 `mop-lan-redis`（`127.0.0.1:12070` `zhonganoa:daily_matrix:*`），严禁新装数据库或缓存实例。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/dailyreport/...`，分别以普通销售（王海洋）和部门主管（陈志远）身份验证矩阵可见行数、行内批复红转绿联动及已读回执更新。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/dailyreport/...`，经 `:10005` 网关分别以普通销售（王海洋）和部门主管（陈志远）身份验证矩阵可见行数、行内批复红转绿联动及已读回执更新。
 ````
 
 #### 4. 单点独立验收标准
@@ -404,9 +427,10 @@ flowchart TD
 - 严禁引入任何低代码动态表单设计器或垃圾测试模板（仅保留 33 条纯净业务流程）。
 - 审批按钮点击必须具备乐观防抖与服务端 `version` 乐观锁双重幂等保护，并发双击「同意」下游派生单据数恒为 `1`。
 - 审批详情抽屉中若单据为《项目价格审批》，必须无缝挂载 `PriceApprovalDecisionPanel` 损益决策头部（与 `M09` 保持插槽契约稳定）。
+- **远程阿里云开发与组件复用**：在远程阿里云机器上开发联调，复用 `mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库）承载审批状态机事务、复用 `mop-lan-redis`（`127.0.0.1:12070` `zhonganoa:wf_lock:*`）做审批分布式防重锁、复用 `mop-lan-minio`（`127.0.0.1:19000` `zhonganoa-files` 桶）存储流程附件与电子签章、复用 `mop-lan-rabbitmq`（`127.0.0.1:5673` `/zhonganoa` vhost）异步投递催办与抄送通知。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/workflow/...`，验证：① 待办审批通过后角标即时 `-1`、转入我的已办且关联业务单据状态同步更新；② 待阅批量已阅生效；③ 循环委托被拦截；④ 并发重复提交任务返回幂等安全响应。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/workflow/...`，验证：① 待办审批通过后角标即时 `-1`、转入我的已办且关联业务单据状态同步更新；② 待阅批量已阅生效；③ 循环委托被拦截；④ 并发重复提交任务返回幂等安全响应。
 ````
 
 #### 4. 单点独立验收标准
@@ -469,9 +493,10 @@ flowchart TD
 - 严禁在 `directory` 查重接口中泄露他人名下客户的联系人电话、报价、合同金额或跟进纪要。
 - `CustomerOperationPage` 切换部门或销售个人时，顶部三张指标图表与下方表格数据必须 100% 同步重算，零静态假数据。
 - 关闭 `basics.customerOp`（如 `basic` 套餐）时，客户档案列表与新建/360° 核心主信息必须独立顺畅可用。
+- **远程阿里云开发与组件复用**：全程在远程阿里云机器开发联调，复用 `/opt/mssp-dev/tools` Go/Node 工具链、`mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库）、`mop-lan-redis`（`127.0.0.1:12070` `zhonganoa:qixin:*` 缓存工商查验结果）与 `mop-lan-minio`（`127.0.0.1:19000` `zhonganoa-files` 桶存储客户拓扑与资信附件）。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/customer/...`，验证：① 王海洋可在客户总库查到方明名下客户的归属人并发起划转申请，但无法点开方明客户的 360° 敏感详情；② 陈志远切换销售一部与具体销售人员时看板同频联动；③ 重名客户新建被唯一约束友好拦截。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/customer/...`，经 `:10005` 实测验证：① 王海洋可在客户总库查到方明名下客户的归属人并发起划转申请，但无法点开方明客户的 360° 敏感详情；② 陈志远切换销售一部与具体销售人员时看板同频联动；③ 重名客户新建被唯一约束友好拦截。
 ````
 
 #### 4. 单点独立验收标准
@@ -524,9 +549,10 @@ flowchart TD
 - 严禁把客户资产台账改回按品牌一级分组或扁平无聚合单表；所有原厂必须渲染 `VendorLogo`。
 - 渠道手机号掩码与 CSV 导出按钮必须同时经过前端 `hasPermission` 与后端 `HasActionPermission`（含个人 `Override`）双重校验。
 - 关闭 `basics.channel` 时，导航中的「渠道经营 / 渠道经营分析」同步自动隐藏且不影响客户与直销业务。
+- **远程阿里云开发与组件复用**：在远程阿里云机器直接复用既有 Go/Node 工具链、`mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库）与 `mop-lan-minio`（`127.0.0.1:19000` `zhonganoa-files` 桶存储资产验收单与渠道代理资质扫描件），严禁另建存储组件。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/asset/... ./internal/domain/channel/...`，验证客户资产按公司折叠展开、品牌筛选、SN 秒级反查及渠道批量交接留痕全部通过。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/asset/... ./internal/domain/channel/...`，验证客户资产按公司折叠展开、品牌筛选、SN 秒级反查及渠道批量交接留痕全部通过。
 ````
 
 #### 4. 单点独立验收标准
@@ -585,9 +611,10 @@ flowchart TD
 - 必签/可控/参与三栏必须维持同屏横向手风琴 + 单栏全屏交互，切换任意筛选项时三栏汇总金额、顶部三卡与漏斗图必须同源瞬时联动。
 - 新建项目风险类型为必填项；所有金额统一保留规范精度并启用 `tabular-nums`。
 - 严格执行 `ApplyDataScope`：售前登录仅可见本人参与支持的商机项目，同级销售项目 0 泄露。
+- **远程阿里云开发与组件复用**：在远程阿里云机器上使用 `/opt/mssp-dev/tools` Go/Node 工具链开发，线索抢单与三栏项目池直接落库复用的 `mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库），漏斗聚合短期热点缓存复用 `mop-lan-redis`（`127.0.0.1:12070` `zhonganoa:funnel:*`），严禁另建数据库或缓存。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/sales/...`，验证：① 并发线索认领仅 1 人成功；② 线索转立项无缝进入项目管理「需求挖掘」阶段；③ 12 维筛选与本周/下周/本月节奏桶过滤精准联动三栏手风琴。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/sales/...`，经 `:10005` 实测验证：① 并发线索认领仅 1 人成功；② 线索转立项无缝进入项目管理「需求挖掘」阶段；③ 12 维筛选与本周/下周/本月节奏桶过滤精准联动三栏手风琴。
 ````
 
 #### 4. 单点独立验收标准
@@ -647,9 +674,10 @@ flowchart TD
 - 禁止向 `ProjectLifecycleDrawer.tsx` 堆砌新的冗长内联数据处理逻辑（计算与请求全部下沉至 `methodology.api.ts`）。
 - 阶段暂停开关关闭（红色冻结态）时，禁止推进阶段，直至重新开启或提交丢单/取消总结。
 - 当 `sales.ironTriangle` 关闭时，自动隐藏铁三角专属 ATI/ATB 评审与角色分工卡；当 `sales.priceApproval` 关闭时，签约门禁自动旁路放行。
+- **远程阿里云开发与组件复用**：在远程阿里云机器开发联调，企业自定义方法论 JSONB 与三环分析表存储于复用的 `mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库），表 3 项目分析上传附件统一存入复用的 `mop-lan-minio`（`127.0.0.1:19000` `zhonganoa-files` 桶），严禁写本地临时盘或另起对象存储。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/methodology/...`，验证：① 自定义修改方法论话术前台即时呈现；② 未勾选必填要素时推进阶段给出清晰缺项提示；③ 三环转盘扇区点击与表1/表2/表3、`xWyF` 得分实时联动；④ 同步日报与赢丢单归档全链路正常。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/methodology/...`，经 `:10005` 验证：① 自定义修改方法论话术前台即时呈现；② 未勾选必填要素时推进阶段给出清晰缺项提示；③ 三环转盘扇区点击与表1/表2/表3、`xWyF` 得分实时联动；④ 同步日报、附件上传 MinIO 与赢丢单归档全链路正常。
 ````
 
 #### 4. 单点独立验收标准
@@ -704,9 +732,10 @@ flowchart TD
 - 严禁前端单方面计算毛利入库而后端不复核；赠送行采购成本必须 100% 计入成本扣减毛利。
 - 采购底价与毛利率必须受 `field:unmaskAmount` 与审批干系人权限严格保护。
 - 关闭 `sales.priceApproval` 特性开关后，价格审批菜单隐藏且项目推进至 `合同签约` 零阻碍放行。
+- **远程阿里云开发与组件复用**：在远程阿里云机器开发测试，报价明细高精度 `NUMERIC(18,2)` 表部署在复用的 `mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库），原厂特价批文扫描件存入复用的 `mop-lan-minio`（`127.0.0.1:19000` `zhonganoa-files` 桶）。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/pricing/...`，验证：① 含赠送设备与费用报销预估的报价单毛利计算分毫不差；② 低于红线自动高亮差值并追加高管审批节点；③ 审批通过即时解锁对应商机签约并支持一键同步报价回项目。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/pricing/...`，验证：① 含赠送设备与费用报销预估的报价单毛利计算分毫不差；② 低于红线自动高亮差值并追加高管审批节点；③ 审批通过即时解锁对应商机签约并支持一键同步报价回项目。
 ````
 
 #### 4. 单点独立验收标准
@@ -765,9 +794,10 @@ flowchart TD
 - `commerce.loan` 默认关闭态下全站必须 0 借测入口残留，且合同/项目流转对借测状态 0 耦合。
 - 财务核销与开票写操作必须加行级排他锁（`SELECT ... FOR UPDATE`），杜绝并发核销导致实收金额超合同总额。
 - 合同采购成本与上游供应商底价受 `field:unmaskAmount` 与角色权限严格隔离。
+- **远程阿里云开发与组件复用**：在远程阿里云机器开发联调，销采合同与核销事务复用 `mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库），制式电子签章生成的正式 PDF 与发票附件统一归档至复用的 `mop-lan-minio`（`127.0.0.1:19000` `zhonganoa-files` 桶），催办提醒异步投递复用 `mop-lan-rabbitmq`（`127.0.0.1:5673` `/zhonganoa` vhost）。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/commerce/...`，验证：① 销售合同从签约生成→制式预览盖章→采购→出入库（自动写入客户资产 SN）→收款核销→开票全链路数据贯通；② 超额核销被精准拦截；③ `elite` 套餐下合同抽屉无死链子页签。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/commerce/...`，经 `:10005` 验证：① 销售合同从签约生成→制式预览盖章落存 MinIO→采购→出入库（自动写入客户资产 SN）→收款核销→开票全链路贯通；② 超额核销被精准拦截；③ `elite` 套餐下合同抽屉无死链子页签。
 ````
 
 #### 4. 单点独立验收标准
@@ -823,9 +853,10 @@ flowchart TD
 - 保持「一屏看清已完成 / 未完成」的极简清单体验，严禁堆砌多余边框盒或使用 `✓/○/★` 原始字符。
 - 存在未解除的 `高风险 / 阻塞风险` 且未填写应对措施时，推进至 `收尾` 阶段须给出明确风险确认提示。
 - 严格执行 `ApplyDataScope`：交付/售前工程师在 `BUSINESS_RELATED` 策略下仅见本人负责或协同参与的交付/测试单。
+- **远程阿里云开发与组件复用**：在远程阿里云机器开发测试，PMP 状态机与五维评价表落于复用的 `mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库），现网拓扑图/HLD 方案/终验签字件存入复用的 `mop-lan-minio`（`127.0.0.1:19000` `zhonganoa-files` 桶），启动会干系人邮件群发队列复用 `mop-lan-rabbitmq`（`127.0.0.1:5673` `/zhonganoa` vhost）。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/delivery/...`，验证项目交付（14 项 + KCP1~4）与项目测试（10 项）全流程推进、干系人通知、风险上报及五维星级评价闭环。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/delivery/...`，验证项目交付（14 项 + KCP1~4）与项目测试（10 项）全流程推进、干系人队列通知、风险上报及五维星级评价闭环。
 ````
 
 #### 4. 单点独立验收标准
@@ -882,9 +913,10 @@ flowchart TD
 - 企微消息重复回调产生重复工单数必须为 `0`；跨客户群聊绑定必须校验客户存在性与操作人权限。
 - SN 码反查若发现资产已过保，必须在建单界面明确提示维保到期日期并支持一键转续费提醒。
 - 彻底废弃旧低代码错误技服计算逻辑，MSP 服务统计统一以 `srv_msp_synced_tickets` 权威同步表为准。
+- **远程阿里云开发与组件复用**：在远程阿里云机器开发联调，企微故障原图统一存入复用的 `mop-lan-minio`（`127.0.0.1:19000` `zhonganoa-files` 桶），Webhook 异步 OCR 解析与群回复重试队列复用 `mop-lan-rabbitmq`（`127.0.0.1:5673` `/zhonganoa` vhost），`msg_id` 短期防重锁结合 `mop-lan-redis`（`127.0.0.1:12070` `zhonganoa:wecom_msg:*`）与 `zhonganoa` 库唯一索引；严禁触碰或干扰同机运行的 `mssp-live-*` 原有服务进程与数据库。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/serviceticket/... ./internal/integration/...`，验证：① 企微截图识别归类建单与群回复闭环；② 相同 `msg_id` 二次回调 0 重复建单；③ SN 反查在保/过保精准识别；④ MSP 工单在交付中心与客户 360° 同源展示。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/serviceticket/... ./internal/integration/...`，验证：① 企微截图存入 MinIO、OCR 识别归类建单与群回复闭环；② 相同 `msg_id` 二次回调 0 重复建单；③ SN 反查在保/过保精准识别；④ MSP 工单在交付中心与客户 360° 同源展示。
 ````
 
 #### 4. 单点独立验收标准
@@ -939,9 +971,10 @@ flowchart TD
 - 20 家原厂销量矩阵严禁掺入任何虚拟注水基数；所有原厂 Logo 统一由 `VendorLogo.tsx` 渲染。
 - 续费 Cron 每日重复执行时，同一资产同一年度派生续费单数恒为 `1`（严格幂等）。
 - 关闭 `hr.core` 时自动隐藏持证保级诊断入口，零报错。
+- **远程阿里云开发与组件复用**：在远程阿里云机器开发验证，续费派生定时调度器使用 `mop-lan-redis`（`127.0.0.1:12070` `zhonganoa:cron:renewal_lock`）分布式锁防多实例重复跑批，20 家原厂矩阵聚合直接在复用的 `mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库）单次 SQL 完成。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/operation/...`，验证：① 90 天临期资产幂等派生续费单并落入三栏工作台；② 新增一张深信服/IP-guard 销售合同后原厂矩阵签约额即时增长；③ 批量转线索/派工单真实落库。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/operation/...`，验证：① 90 天临期资产幂等派生续费单并落入三栏工作台；② 新增一张深信服/IP-guard 销售合同后原厂矩阵签约额即时增长；③ 批量转线索/派工单真实落库。
 ````
 
 #### 4. 单点独立验收标准
@@ -1004,9 +1037,10 @@ flowchart TD
 - `KaClientTargetPage` 与三级折叠 BI 透视接口严禁出现 `N+1` 查询，P99 延迟必须 `< 50ms`。
 - 透视矩阵所有金额、目标、完成率列必须严格右对齐 `tabular-nums`，吸底固定全司合计行；严禁回退高饱和黄蓝拼色表头。
 - 行为自动取数指标严禁开放人工手改原始实绩值，主管校准必须保留原始系统采集值与校准原因双轨审计。
+- **远程阿里云开发与组件复用**：在远程阿里云机器开发联调，KA 产值物化聚合视图直接建在复用的 `mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库），BI 透视与指挥大屏秒级热点快照复用 `mop-lan-redis`（`127.0.0.1:12070` `zhonganoa:bi_cache:*`），大批量报表异步导出复用 `mop-lan-rabbitmq`（`/zhonganoa`）与 `mop-lan-minio`（`zhonganoa-files`）。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/kpi/... ./internal/domain/analytics/...`，验证：① 目标倒推缺口与覆盖倍数 `<1.5x` 预警准确；② 权重非 100% 保存被拦截；③ 新签一张合同或新增一条上门日报后，KPI 考核台实绩与穿透抽屉证据链即时同步增加。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/kpi/... ./internal/domain/analytics/...`，实测 `KaClientTargetPage` 接口响应 `< 50ms`、权重非 100% 保存被拦截、新签合同或上门日报后 KPI 考核台实绩与穿透抽屉证据链即时同步增加。
 ````
 
 #### 4. 单点独立验收标准
@@ -1073,9 +1107,10 @@ flowchart TD
 - 严禁引入任何在线学习、视频课程、题库考试等已被明确裁剪的模块。
 - 所有原厂认证证书（华为/深信服/IP-guard/腾讯云/阿里云等）必须通过 `VendorLogo.tsx` 渲染矢量图标。
 - 薪酬与个人人力成本接口必须独立强鉴权，严禁复用普通部门公开列表权限导致薪资外泄。
+- **远程阿里云开发与组件复用**：在远程阿里云机器开发联调，13 张轻量人事表部署于复用的 `mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库），候选人简历附件与原厂资质证书原件存入复用的 `mop-lan-minio`（`127.0.0.1:19000` `zhonganoa-files` 桶），离职员工会话即时吊销直接操作复用的 `mop-lan-redis`（`127.0.0.1:12070` `zhonganoa:session:*`）。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/hr/...`，验证：① 候选人一键入职自动出现在员工档案、假勤与薪酬列表；② 调薪与荣誉登记即时写入员工 360° 成长轨迹；③ 绩效与五维能力打分实时驱动九宫格位置；④ 办理销售离职时原子化移交全部名下客户与商机零孤儿单；⑤ 普通账号越权查他人薪资返回 `403`。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/domain/hr/...`，验证：① 候选人一键入职自动出现在员工档案、假勤与薪酬列表；② 调薪与荣誉登记即时写入员工 360° 成长轨迹；③ 绩效与五维能力打分实时驱动九宫格位置；④ 办理销售离职时原子化移交全部名下客户与商机并即时吊销 Redis 会话；⑤ 普通账号越权查他人薪资返回 `403`。
 ````
 
 #### 4. 单点独立验收标准
@@ -1132,9 +1167,10 @@ flowchart TD
 - 严禁 AI 数字助理绕过 `ApplyDataScope` 读取提问人无权访问的客户、项目、采购底价或员工薪酬数据（必须编写越权提问拦截单测）。
 - 严禁明文凭据进入前端未掩码响应或 `sys_audit_logs / ai_call_ledgers`。
 - `/admin` 必须保持纯粹企业原生治理形态，零低代码设计器残留。
+- **远程阿里云开发与全组件复用（重点）**：全程在远程阿里云机器开发验证，**直接复用宿主机 `mop-kb-embedding.service`（`http://127.0.0.1:11434/v1/embeddings`，模型 `qwen3-embedding:0.6b`）+ `mop-lan-postgres`（`127.0.0.1:12060` `zhonganoa` 库已内置 `pgvector`）实现制度知识库向量检索**（宿主机 `Swap: 0B`，**绝对禁止另起 `ollama` / `llama-server` / 本地大模型进程防 OOM**！）；文件存储直接对齐 `mop-lan-minio`（`127.0.0.1:19000` `zhonganoa-files` 桶），ERP/财务 Outbox 异步重试消费者直接复用 `mop-lan-rabbitmq`（`127.0.0.1:5673` `/zhonganoa` vhost）。
 
 ### 四、自检与交付验证
-执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/ai/... ./internal/domain/admin/... ./internal/integration/erp_finance/...`，验证：① 普通销售向 AI 提问自身待办/商机可精准返回富组件卡片，提问同级同事私海或他人薪资被严格隔离；② 103 组数据字典在线增补即时生效；③ 审计日志哈希链校验通过；④ ERP Outbox 断网重试与幂等回写正常。
+在远程阿里云机器执行 `pnpm typecheck`、`pnpm build` 与 `go test ./internal/ai/... ./internal/domain/admin/... ./internal/integration/erp_finance/...`，验证：① 复用本机 `:11434` Embedding + `pgvector` 知识检索正常且零新增模型进程；② 普通销售向 AI 提问自身待办/商机可精准返回富组件卡片，提问同级同事私海或他人薪资被严格隔离；③ 103 组数据字典在线增补即时生效；④ 审计日志哈希链校验通过；⑤ ERP Outbox 经 RabbitMQ `/zhonganoa` 断网重试与幂等回写正常。
 ````
 
 #### 4. 单点独立验收标准
@@ -1157,15 +1193,15 @@ flowchart TD
 | **Wave 2（打单业财交付并行）** | **`M07`**（线索与三栏项目看板） → **`M08`**（C631S方法论与三环分析） → **`M09`**（价格审批损益舱） → **`M10`**（制式合同与业财核销） ∥ **`M11`**（PMP与KCP交付） ∥ **`M12`**（400/企微截图/MSP工单） | 打通从线索→立项七步法→毛利过审→制式合同签章→出入库核销→PMP交付→400/MSP售后的核心主干 |
 | **Wave 3（经营BI与AI赋能并行）** | **`M13`**（续费与20家原厂矩阵） ∥ **`M14`**（目标倒推/三级BI/KPI行为取数/大屏） ∥ **`M15`**（轻量人事7视图与五大跨系统AI） ∥ **`M16`**（AI数字助理/管理后台/ERP网关） | 完成存量续费、老板目标倒推与自动 KPI 考核、业财人服 AI 护城河及 ERP/财务生产级集成 |
 
-### 5.2 单模块点（One-Point）标准 5 步开发作业流
+### 5.2 远程阿里云实机单模块点（One-Point）标准 5 步开发作业流
 
-每次启动任意单模块 `Mxx` 开发时，严格按以下 5 步闭环，不跳步、不跨模块越界：
+每次启动任意单模块 `Mxx` 开发时，严格在**远程阿里云机器**按以下 5 步闭环，不跳步、不跨模块越界、不新建重复中间件：
 
-1. **Step 1 · 建分支与读基线**：基于最新主干切出独立模块分支（如 `feat/m05-customer-360`），仅加载 [`AGENTS.md`](../AGENTS.md) 与该模块提示词中指定的「必读上下文文件」。
-2. **Step 2 · 落地后端表与服务层（带权限与套餐门禁）**：执行 `migrations/0XX_*.sql`，实现 Go `Handler -> Service -> Repository`，强制挂载 `M01` 的 `ApplyDataScope`、`HasActionPermission` 与 `FeatureGate.IsEnabled` 旁路判断，编写该模块 Go 单元测试。
+1. **Step 1 · 远端会话初始化与环境复用核验**：从本地未入库的 `远程.txt` 读取凭据连接远程阿里云服务器，加载既有工具链 `export PATH=/opt/mssp-dev/tools/go/bin:/opt/mssp-dev/tools/bin:$PATH`，切出模块分支（如 `feat/m05-customer-360`），仅阅读 [`AGENTS.md`](../AGENTS.md)（含第 8 条远程复用红线）与该模块提示词指定的必读文件，确认 `mop-lan-{postgres,redis,minio,rabbitmq}` 及 `zhonganoa-web-10005` 状态健康（严禁重启或改动其他容器）。
+2. **Step 2 · 在既有 Postgres/中间件隔离空间落地后端服务**：在 `mop-lan-postgres`（`127.0.0.1:12060`）的独立库 **`zhonganoa`** 执行 `migrations/0XX_*.sql`，在 `/opt/zhonganoa-server` 实现 Go `Handler -> Service -> Repository`（统一复用 Redis `127.0.0.1:12070` `zhonganoa:` 前缀、MinIO `127.0.0.1:19000` `zhonganoa-files` 桶、RabbitMQ `127.0.0.1:5673` `/zhonganoa` vhost、本地 Embedding `127.0.0.1:11434`），强制挂载 `M01` 的 `ApplyDataScope`、`HasActionPermission` 与 `FeatureGate.IsEnabled` 旁路判断并跑通 `go test`。
 3. **Step 3 · 抽离前端双模 API Service**：在 `src/services/api/<module>.api.ts` 实现 `mock | remote` 双模接口适配，将对应页面或 Store Action 切换至该 API Service，严格限制修改文件在本模块白名单内。
-4. **Step 4 · UI、文案与编译自检**：逐项核查 `C-GLOBAL-01`（零顶部 `<h1>` 标题横幅、单行 `FilterToolbar`、商务蓝铂色阶、`VendorLogo`、`tabular-nums`）与 `C-GLOBAL-02`（零工程师腔/PRD 腔），执行 `pnpm typecheck && pnpm build` 与 `go test ./...` 直至 **0 Error / 0 Warning**。
-5. **Step 5 · 双模与套餐关闭验收合入**：在 `VITE_API_MODE=mock` 与 `VITE_API_MODE=remote` 下各跑通一遍核心增删改查，并在 `/admin/system/portal-auth` 切换 `basic / elite / pro / enterprise` 验证本模块开启/关闭时均无死链与报错后方可合并主干。
+4. **Step 4 · 远端编译、备份与热更新发布**：在远程阿里云机器核查 `C-GLOBAL-01`（零顶部 `<h1>` 横幅、单行 `FilterToolbar`、商务蓝铂、`VendorLogo`、`tabular-nums`）与 `C-GLOBAL-02`（零工程师腔），执行 `pnpm typecheck && pnpm build` 与 `go test ./...` 直至 **0 Error**；先将现网 `/opt/zhonganoa-web/dist` 备份为 `dist_backup_YYYYMMDD_HHMMSS`，再同步新 `dist` 并平滑重启 `zhonganoa-api.service`（`18050`）。
+5. **Step 5 · `:10005` 实机双模与四套餐不断链验收合入**：通过 `zhonganoa-web-10005`（`:10005`）实测本模块接口读写，在 `/admin/system/portal-auth` 切换 `basic / elite / pro / enterprise` 验证本模块开启/关闭时均无死链与报错，并确认同机 `mop-lan-*` / `mssp-live-*` 零受影响后合并主干。
 
 ### 5.3 四套商业版本（「1 全 + 3 精简版」）全链路不断链总验收矩阵
 
