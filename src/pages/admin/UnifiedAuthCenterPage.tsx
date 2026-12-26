@@ -38,9 +38,10 @@ import {
 import { PermissionMatrixStudio } from '@/components/ui/PermissionMatrixStudio';
 import { CodeChip } from '@/components/ui/TableKit';
 import { authApi, type OnlineSessionRecord } from '@/services/api/auth.api';
-import { editionApi } from '@/services/api/edition.api';
+import type { RbacMatrixSnapshot } from '@/services/api/edition.api';
+import { API_MODE, request } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
-import type { DataScopeMode, PermissionCode } from '@/types/oa';
+import type { DataScopeMode, PermissionCode, UserActionOverride, EditionStateConfig } from '@/types/oa';
 
 function formatDeviceUA(ua?: string): string {
   const raw = (ua || '').trim();
@@ -147,7 +148,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     user,
     toasts,
     dismissToast,
-    editionConfig,
+    editionConfig: storedEdition,
     switchEdition,
     toggleFeature,
     userActionOverrides,
@@ -159,6 +160,9 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     pushToast,
   } = useOAStore();
 
+  const remote = API_MODE === 'remote';
+  const [matrix, setMatrix] = useState<RbacMatrixSnapshot | null>(null);
+  const editionConfig = matrix?.edition ?? storedEdition;
   const [tab, setTab] = useState<'rbac' | 'edition' | 'security'>('rbac');
   const [roleCount, setRoleCount] = useState<number>(20);
   const [featureKeyword, setFeatureKeyword] = useState('');
@@ -193,6 +197,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
       const res = await authApi.listOnlineSessions();
       setSessions(res.data || []);
     } catch (err) {
+      setSessions([]);
       pushToast(err instanceof Error ? err.message : '会话列表加载失败', 'error');
     } finally {
       setSessionsLoading(false);
@@ -201,10 +206,15 @@ export const UnifiedAuthCenterPage: React.FC = () => {
 
   useEffect(() => {
     void loadSessions();
-    void editionApi.getRbacMatrix().catch(() => {
-      // 后端未就绪时保持本地状态
+    if (!remote) return;
+    let active = true;
+    void request<RbacMatrixSnapshot>('/admin/rbac/matrix').then(({ data }) => {
+      if (active) setMatrix({ ...data, userActionOverrides: data.userActionOverrides ?? [] });
+    }).catch(() => {
+      if (active) pushToast('权限配置加载失败，请刷新重试', 'error');
     });
-  }, [loadSessions]);
+    return () => { active = false; };
+  }, [loadSessions, pushToast, remote]);
 
   const enabledCount = countEnabledFeatures(editionConfig.features);
   const enabledAppsCount = useMemo(() => apps.filter((a) => a.enabled).length, [apps]);
@@ -230,11 +240,17 @@ export const UnifiedAuthCenterPage: React.FC = () => {
   }, [featureKeyword]);
 
   const handleSwitchEdition = async (editionId: EditionId) => {
-    if (editionConfig.editionId === editionId) return;
-    switchEdition(editionId);
+    if (syncingKey || (remote && !matrix) || editionConfig.editionId === editionId) return;
     setSyncingKey(`ed:${editionId}`);
     try {
-      await editionApi.switchEdition(editionId);
+      if (remote) {
+        const { data } = await request<EditionStateConfig>('/admin/rbac/edition', {
+          method: 'PUT', body: JSON.stringify({ editionId }),
+        });
+        if (data.editionId !== editionId) throw new Error('套餐切换失败');
+        setMatrix(prev => prev && { ...prev, edition: data });
+      }
+      switchEdition(editionId);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '套餐同步失败', 'warning');
     } finally {
@@ -243,11 +259,18 @@ export const UnifiedAuthCenterPage: React.FC = () => {
   };
 
   const handleToggleFeature = async (key: FeatureKey) => {
+    if (syncingKey || (remote && (!matrix || key === 'basics.channel' || key === 'commerce.loan'))) return;
     const nextEnabled = !editionConfig.features[key];
-    toggleFeature(key);
     setSyncingKey(`feat:${key}`);
     try {
-      await editionApi.toggleFeature(key, nextEnabled);
+      if (remote) {
+        const { data } = await request<EditionStateConfig>('/admin/rbac/features', {
+          method: 'PUT', body: JSON.stringify({ key, enabled: nextEnabled }),
+        });
+        if (data.features[key] !== nextEnabled) throw new Error('模块开关保存失败');
+        setMatrix(prev => prev && { ...prev, edition: data });
+      }
+      toggleFeature(key);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '模块开关同步失败', 'warning');
     } finally {
@@ -262,17 +285,25 @@ export const UnifiedAuthCenterPage: React.FC = () => {
     effect: 'ALLOW' | 'DENY' | 'CLEAR',
     reason?: string
   ) => {
-    setUserActionOverride(userId, userName, permission, effect, reason);
     try {
-      await editionApi.upsertUserActionOverride({
-        userId,
-        userName,
-        permission,
-        effect,
-        reason,
-      });
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : '个人权限同步失败', 'warning');
+      if (remote) {
+        if (!matrix) throw new Error('请刷新权限配置后再试');
+        const { data } = await request<Omit<UserActionOverride, 'effect'> & { effect: typeof effect }>(
+          '/admin/rbac/user-overrides',
+          { method: 'PUT', body: JSON.stringify({ userId, userName, permission, effect }) }
+        );
+        if (data.effect !== effect || data.permission !== permission) throw new Error('个人权限保存失败');
+        const remaining = matrix.userActionOverrides.filter(item =>
+          item.userId !== data.userId || item.permission !== permission
+        );
+        if (effect !== 'CLEAR') remaining.unshift({ ...data, effect });
+        setMatrix(prev => prev && { ...prev, userActionOverrides: remaining });
+      }
+      setUserActionOverride(userId, userName, permission, effect, reason);
+      return true;
+    } catch {
+      pushToast('个人权限保存失败，请重试', 'error');
+      return false;
     }
   };
 
@@ -479,12 +510,10 @@ export const UnifiedAuthCenterPage: React.FC = () => {
             currentPersonaId={user?.personaId}
             editionFeatures={editionConfig.features}
             roleDataScopes={roleDataScopes}
-            userActionOverrides={userActionOverrides}
+            userActionOverrides={remote ? matrix?.userActionOverrides ?? [] : userActionOverrides}
             roleDeniedMenus={roleDeniedMenus}
             onRoleGrantsSaved={handleRoleGrantsSaved}
-            onSetUserActionOverride={(uid, name, perm, effect, reason) =>
-              void handleSetUserActionOverride(uid, name, perm, effect, reason)
-            }
+            onSetUserActionOverride={handleSetUserActionOverride}
             onRolesLoaded={setRoleCount}
             onNotify={pushToast}
           />
@@ -504,7 +533,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                 <button
                   key={ed.id}
                   type="button"
-                  disabled={isLoading}
+                  disabled={!!syncingKey || (remote && !matrix)}
                   onClick={() => void handleSwitchEdition(ed.id)}
                   className={`group flex flex-col justify-between rounded-xl border p-4 text-left transition-all duration-150 ${
                     active
@@ -647,6 +676,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                                   <Switch
                                     size="small"
                                     checked={on}
+                                    disabled={!!syncingKey || (remote && (!matrix || isOptionalOffDefault))}
                                     loading={loading}
                                     onChange={() => void handleToggleFeature(item.key)}
                                   />
@@ -747,7 +777,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
           </SurfaceCard>
 
           {/* 单点登录应用 */}
-          <SurfaceCard
+          {!remote && <SurfaceCard
             title="单点登录应用"
             badge={`${enabledAppsCount} / ${apps.length} 启用`}
             icon={<KeyRound className="h-3.5 w-3.5" />}
@@ -803,7 +833,7 @@ export const UnifiedAuthCenterPage: React.FC = () => {
                 </div>
               ))}
             </div>
-          </SurfaceCard>
+          </SurfaceCard>}
         </div>
       )}
     </PageShell>

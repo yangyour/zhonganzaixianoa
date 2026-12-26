@@ -59,18 +59,6 @@ function hasRemoteAuthToken(): boolean {
   );
 }
 
-function isBackendUnavailableError(err: unknown): boolean {
-  if (!(err instanceof Error)) return true;
-  const msg = err.message || '';
-  return (
-    err.name === 'AbortError' ||
-    err.name === 'TypeError' ||
-    /Failed to fetch|NetworkError|Load failed|fetch|ECONNREFUSED/i.test(msg) ||
-    /接口请求失败 \((404|405|502|503|504)\)/.test(msg) ||
-    /Unexpected token|is not valid JSON/i.test(msg)
-  );
-}
-
 function okResponse<T>(data: T, message = 'ok'): ApiResponse<T> {
   return { code: 0, message, data };
 }
@@ -98,34 +86,32 @@ function resolvePersonaId(raw: {
 }
 
 function normalizeUserProfile(raw: Record<string, unknown> | null | undefined): UserProfile {
-  const username = String(raw?.username || 'admin');
+  if (!raw?.id || !raw.username || !raw.name || typeof raw.isAdmin !== 'boolean') {
+    throw new Error('账号信息不完整，请重新登录');
+  }
+  const username = String(raw.username);
   const personaId = resolvePersonaId({
     personaId: raw?.personaId ? String(raw.personaId) : undefined,
     username,
     isAdmin: Boolean(raw?.isAdmin),
     dataScope: raw?.dataScope ? String(raw.dataScope) : undefined,
   });
-  const fallback =
-    BRAND_CONFIG.demoPersonas.find((p) => p.id === personaId) || BRAND_CONFIG.demoPersonas[0];
-  const name = String(raw?.name || fallback.name);
-
+  const name = String(raw.name);
   return {
-    id: String(raw?.id || `u-${fallback.id}`),
+    id: String(raw.id),
     username,
     name,
-    phone: String(raw?.phone || fallback.phone),
-    email: String(raw?.email || fallback.email),
-    department: String(raw?.department || fallback.department),
-    role: String(raw?.role || fallback.role),
-    avatarText: String(raw?.avatarText || name.slice(0, 1) || fallback.avatarText),
-    isAdmin: typeof raw?.isAdmin === 'boolean' ? raw.isAdmin : fallback.isAdmin,
+    phone: String(raw.phone || ''),
+    email: String(raw.email || ''),
+    department: String(raw.department || ''),
+    role: String(raw.role || ''),
+    avatarText: name.slice(0, 1),
+    isAdmin: raw.isAdmin,
     personaId,
-    dataScope: (raw?.dataScope as DataScopeMode) || fallback.dataScope,
-    managerName: raw?.managerName ? String(raw.managerName) : fallback.managerName,
-    authMethod: (raw?.authMethod as UserProfile['authMethod']) || '账号密码',
-    permissions: Array.isArray(raw?.permissions)
-      ? (raw.permissions as PermissionCode[])
-      : [...fallback.permissions],
+    dataScope: (raw.dataScope as DataScopeMode) || 'SELF_ONLY',
+    managerName: raw.managerName ? String(raw.managerName) : undefined,
+    authMethod: '账号密码',
+    permissions: Array.isArray(raw.permissions) ? (raw.permissions as PermissionCode[]) : [],
   };
 }
 
@@ -226,7 +212,7 @@ function runLocalLogin(username: string, password: string): ApiResponse<LoginRes
 }
 
 /**
- * 账号密码登录（remote 对接 POST /api/v1/auth/login 并保存 JWT；后端未就绪时自动回退本地状态）
+ * 账号密码登录（remote 对接 POST /api/v1/auth/login 并保存 JWT）
  */
 export async function login(
   username: string,
@@ -245,12 +231,13 @@ export async function login(
       });
       const data = res.data || {};
       const token = String(data.token || data.accessToken || data.access_token || '');
-      if (token) setAuthToken(token);
+      if (!token.trim()) throw new Error('登录凭证缺失，请重试');
       const rawUser =
         (data.user as Record<string, unknown> | undefined) ||
         (data.profile as Record<string, unknown> | undefined) ||
         data;
       const user = normalizeUserProfile({ ...rawUser, username: rawUser?.username || trimmedUser });
+      setAuthToken(token);
       return okResponse({
         token,
         expiresIn: typeof data.expiresIn === 'number' ? data.expiresIn : undefined,
@@ -259,7 +246,9 @@ export async function login(
         source: 'remote',
       });
     } catch (err) {
-      if (isBackendUnavailableError(err)) return runLocalLogin(trimmedUser, password);
+      if (err instanceof TypeError || (err instanceof Error && err.name === 'AbortError')) {
+        throw new Error('无法连接认证服务，请稍后重试');
+      }
       if (err instanceof Error && err.message === '登录状态已过期，请重新登录') {
         throw new Error('账号或密码错误，请核对后重新输入');
       }
@@ -285,14 +274,10 @@ export async function logout(): Promise<ApiResponse<{ loggedOut: boolean }>> {
 
 /** 获取当前登录用户及权限快照（GET /api/v1/auth/me） */
 export async function getMe(): Promise<ApiResponse<UserProfile | null>> {
-  if (API_MODE === 'remote' && hasRemoteAuthToken()) {
-    try {
-      const res = await request<Record<string, unknown>>(GO_API_ENDPOINTS.auth.me, { method: 'GET' });
-      const rawUser = (res.data?.user as Record<string, unknown> | undefined) || res.data;
-      return okResponse(rawUser ? normalizeUserProfile(rawUser) : null);
-    } catch (err) {
-      if (!isBackendUnavailableError(err)) throw err;
-    }
+  if (API_MODE === 'remote') {
+    if (!hasRemoteAuthToken()) return okResponse(null);
+    const res = await request<Record<string, unknown>>(GO_API_ENDPOINTS.auth.me);
+    return okResponse(normalizeUserProfile(res.data));
   }
   return okResponse(readStoredUser());
 }
@@ -381,13 +366,9 @@ export async function changePassword(
 
 /** 查询当前在线会话列表（GET /api/v1/auth/sessions） */
 export async function listOnlineSessions(): Promise<ApiResponse<OnlineSessionRecord[]>> {
-  if (API_MODE === 'remote' && getAuthToken()) {
-    try {
-      const res = await request<unknown>('/auth/sessions', { method: 'GET' });
-      return okResponse(normalizeRemoteSessions(res.data));
-    } catch (err) {
-      if (!isBackendUnavailableError(err)) throw err;
-    }
+  if (API_MODE === 'remote') {
+    const res = await request<unknown>('/auth/sessions');
+    return okResponse(normalizeRemoteSessions(res.data));
   }
   return okResponse(readLocalSessions());
 }
@@ -396,13 +377,10 @@ export async function listOnlineSessions(): Promise<ApiResponse<OnlineSessionRec
 export async function kickSession(
   id: string
 ): Promise<ApiResponse<{ sessionId: string; kicked: boolean }>> {
-  if (API_MODE === 'remote' && getAuthToken()) {
-    try {
-      await request<unknown>(`/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      return okResponse({ sessionId: id, kicked: true });
-    } catch (err) {
-      if (!isBackendUnavailableError(err)) throw err;
-    }
+  if (API_MODE === 'remote') {
+    const res = await request<{ sessionId: string }>(`/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (res.data?.sessionId !== id) throw new Error('下线结果异常，请刷新会话列表');
+    return okResponse({ sessionId: id, kicked: true });
   }
   const next = readLocalSessions().filter((item) => item.id !== id);
   writeLocalSessions(next);
