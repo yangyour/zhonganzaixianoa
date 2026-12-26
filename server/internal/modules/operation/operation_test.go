@@ -314,6 +314,8 @@ func TestOperationPostgres(t *testing.T) {
 	exec(migration(t, "004"))
 	exec(migration(t, "038"))
 	exec(migration(t, "038"))
+	exec(migration(t, "039"))
+	exec(migration(t, "039"))
 	cfg.RedisKeyPrefix = "zhonganoa:" + schema + ":"
 	client, err := infra.ConnectRedis(cfg)
 	if err != nil {
@@ -502,6 +504,12 @@ func TestOperationPostgres(t *testing.T) {
 	if err := tx.Raw("SELECT sn_code FROM srv_tickets_400 WHERE sn_code<>''").Scan(&sn).Error; err != nil || sn != "SN0" {
 		t.Fatal("设备 SN 未写入工单", sn)
 	}
+	first := call("POST", "/brand-actions", `{"actionType":"lead","idempotencyKey":"retry","items":[{"id":"a0"},{"id":"a30"}]}`, 200)
+	retryAction := call("POST", "/brand-actions", `{"actionType":"lead","idempotencyKey":"retry","items":[{"id":"a30"},{"id":"a0"},{"id":"a0"}]}`, 200)
+	if fmt.Sprint(first["createdIds"]) != fmt.Sprint(retryAction["createdIds"]) {
+		t.Fatal("retry duplicated leads")
+	}
+	call("POST", "/brand-actions", `{"actionType":"lead","idempotencyKey":"retry","items":[{"id":"a30"}]}`, 409)
 	newOp := call("POST", "/customer-operations", `{"customerId":"c","title":"终端续保","brand":"ipg","amount":800}`, 200)
 	p := "/customer-operations/" + newOp["id"].(string)
 	call("PATCH", p, `{"title":"续保核对","amount":900}`, 200)

@@ -102,6 +102,8 @@ export const ProductBrandOperationPage: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [tableSort, setTableSort] = useState<SortState | null>(null);
   const [submittingAction, setSubmittingAction] = useState<BrandBatchActionType | null>(null);
+  const [matrixFailed, setMatrixFailed] = useState(false);
+  const [revision, reload] = useState(0);
   const [remoteMatrix, setRemoteMatrix] = useState<UpstreamVendorMatrixData | null>(null);
 
   // hr.core 被关闭时自动关闭诊断抽屉，确保零报错与无残留状态
@@ -165,6 +167,7 @@ export const ProductBrandOperationPage: React.FC = () => {
       return;
     }
     const controller = new AbortController();
+    setMatrixFailed(false);
     getUpstreamVendorMatrix(
       {
         sortBy,
@@ -181,14 +184,15 @@ export const ProductBrandOperationPage: React.FC = () => {
         if (res.source === 'remote') {
           setRemoteMatrix(res.data);
         } else {
+          setMatrixFailed(true);
           setRemoteMatrix(null);
         }
       })
       .catch(() => {
-        // 取消或异常时保持本地实时聚合结果
+        if (!controller.signal.aborted) { setRemoteMatrix(null); setMatrixFailed(true); }
       });
     return () => controller.abort();
-  }, [sortBy, matrixPage, selectedBrand, sourceType, keyword, user?.id]);
+  }, [sortBy, matrixPage, selectedBrand, sourceType, keyword, user?.id, revision]);
 
   const matrix = remoteMatrix ?? localMatrix;
 
@@ -469,7 +473,8 @@ export const ProductBrandOperationPage: React.FC = () => {
     try {
       const res = await batchConvertBrandCustomers({
         actionType,
-        operator: user?.name || '向望俊',
+        operator: user?.name || '',
+        operatorId: user?.id,
         items: targets.map((t) => ({
           id: t.id,
           code: t.code,
@@ -484,6 +489,17 @@ export const ProductBrandOperationPage: React.FC = () => {
 
       if (res.data.duplicateInFlight) {
         pushToast(res.data.message, 'info');
+        return;
+      }
+
+      if (API_MODE === 'remote') {
+        if (res.source !== 'remote') {
+          pushToast('提交未确认，请保留选择并重试', 'warning');
+          return;
+        }
+        pushToast(`已处理 ${res.data.processedCount} 条记录`, 'success');
+        setSelectedIds([]);
+        reload(n => n + 1);
         return;
       }
 
@@ -557,6 +573,15 @@ export const ProductBrandOperationPage: React.FC = () => {
 
   const hasDetailFilter =
     selectedBrand !== '全部' || sourceType !== 'all' || keyword.trim() !== '';
+
+  if (API_MODE === 'remote' && !remoteMatrix) {
+    return <PageShell>
+      <div className="flex items-center justify-center gap-3 py-12 text-sm text-slate-600" role="status">
+        {matrixFailed ? '原厂矩阵加载失败' : '正在读取原厂矩阵'}
+        {matrixFailed && <button className="oa-btn-ghost" onClick={() => reload(n => n+1)}>重新加载</button>}
+      </div>
+    </PageShell>;
+  }
 
   return (
     <PageShell>

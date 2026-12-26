@@ -25,7 +25,7 @@ import {
   validateQuarterRatios,
   type QuarterRatioConfig,
 } from '@/services/api/analyticsKpi.api';
-import { API_MODE } from '@/services/http';
+import { API_MODE, request } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 
 const RATIO_PRESETS: { label: string; ratios: QuarterRatioConfig }[] = [
@@ -38,32 +38,46 @@ export const TargetRatioPage: React.FC = () => {
   const { targetRatios, visibleSalesTargets, updateTargetRatios, pushToast } = useOAStore();
   const [draft, setDraft] = useState<QuarterRatioConfig>(targetRatios);
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(API_MODE === 'remote');
+  const [loadError, setLoadError] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [annualTotal, setAnnualTotal] = useState<number | null>(null);
 
   useEffect(() => {
-    setDraft(targetRatios);
+    if (API_MODE !== 'remote') setDraft(targetRatios);
   }, [targetRatios]);
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
     const ac = new AbortController();
-    getQuarterRatios(targetRatios, ac.signal)
-      .then((res) => {
-        if (res.source === 'remote') {
-          setDraft(res.data);
-        }
-      })
-      .catch(() => {});
+    setLoading(true);
+    setLoadError(false);
+    getQuarterRatios(targetRatios, ac.signal).then((res) => {
+      if (ac.signal.aborted) return;
+      if (res.source === 'remote') setDraft(res.data);
+      else setLoadError(true);
+      setLoading(false);
+    }).catch(() => {
+      if (!ac.signal.aborted) {
+        setLoadError(true);
+        setLoading(false);
+      }
+    });
+    request<{summary: {totalTargetWan: number}}>('/targets/sales-sandbox?period=YEAR', {signal: ac.signal})
+      .then(({data}) => {
+        if (!ac.signal.aborted && Number.isFinite(data.summary.totalTargetWan)) setAnnualTotal(data.summary.totalTargetWan);
+      }).catch(() => {});
     return () => ac.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [revision]);
 
   const annualTargetWan = useMemo(() => {
+    if (API_MODE === 'remote') return annualTotal ?? 0;
     const sum = visibleSalesTargets.reduce(
       (s, t) => s + (t.productTargetWan || 0) + (t.renewTargetWan || 0),
       0
     );
     return sum > 0 ? sum : 6200;
-  }, [visibleSalesTargets]);
+  }, [visibleSalesTargets, annualTotal]);
 
   const validation = useMemo(() => validateQuarterRatios(draft), [draft]);
 
@@ -77,6 +91,7 @@ export const TargetRatioPage: React.FC = () => {
   };
 
   const handleSave = async () => {
+    if (loading || saving || loadError) return;
     if (!validation.ok) {
       pushToast(validation.message || 'Q1~Q4 季度权重合计必须严格等于 100%', 'warning');
       return;
@@ -173,6 +188,15 @@ export const TargetRatioPage: React.FC = () => {
     };
   }, [annualTargetWan, draft]);
 
+  if (loading || loadError) {
+    return <PageShell>
+      <div className="flex items-center justify-center gap-3 py-12 text-sm text-slate-600" role="status">
+        {loading ? '正在读取季度权重' : '季度权重加载失败'}
+        {loadError && <button className="oa-btn-ghost" onClick={() => setRevision(v => v + 1)}>重新加载</button>}
+      </div>
+    </PageShell>;
+  }
+
   return (
     <PageShell>
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
@@ -199,6 +223,7 @@ export const TargetRatioPage: React.FC = () => {
               <button
                 key={preset.label}
                 type="button"
+                disabled={saving}
                 onClick={() => setDraft(preset.ratios)}
                 className="rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-[#9BB8FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
               >
@@ -234,7 +259,7 @@ export const TargetRatioPage: React.FC = () => {
       <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-12 lg:p-6">
         <SurfaceCard
           title="Q1~Q4 季度权重分配"
-          badge={`基准 ¥${annualTargetWan.toLocaleString('zh-CN')}万`}
+          badge={API_MODE === 'remote' && annualTotal === null ? '目标暂不可用' : `基准 ¥${annualTargetWan.toLocaleString('zh-CN')}万`}
           icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
           tone="brand"
           className="lg:col-span-5"
@@ -274,6 +299,7 @@ export const TargetRatioPage: React.FC = () => {
                     </span>
                     <input
                       type="number"
+                      disabled={saving}
                       min={0}
                       max={100}
                       value={draft[key]}
@@ -290,9 +316,10 @@ export const TargetRatioPage: React.FC = () => {
                 </div>
                 <input
                   type="range"
+                  disabled={saving}
                   min={0}
-                  max={60}
-                  value={Math.min(60, draft[key])}
+                  max={100}
+                  value={draft[key]}
                   onChange={(e) =>
                     setDraft((prev) => ({ ...prev, [key]: Math.max(0, Number(e.target.value) || 0) }))
                   }

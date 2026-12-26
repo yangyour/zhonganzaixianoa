@@ -46,6 +46,7 @@ import {
   type RenewalExpiryFilter,
   type RenewalItemView,
   type RenewalPoolKey,
+  type UpdateRenewalPayload,
 } from '@/services/api/operation.api';
 import { API_MODE } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
@@ -177,12 +178,14 @@ export const RenewProjectBoardPage: React.FC = () => {
           setForbiddenReason(res.fallbackReason || '请联系管理员开通续费管理查看权限');
           setRemoteBoard(createEmptyRenewalBoardData());
         } else {
-          setForbiddenReason(null);
+          setForbiddenReason('续费项目加载失败，请刷新重试');
           setRemoteBoard(createEmptyRenewalBoardData());
         }
       })
       .catch(() => {
-        // 取消请求时静默忽略
+        if (controller.signal.aborted) return;
+        setForbiddenReason('续费项目加载失败，请刷新重试');
+        setRemoteBoard(createEmptyRenewalBoardData());
       });
     return () => controller.abort();
   }, [expiryFilter, brandFilter, keyword, refreshNonce, user?.id]);
@@ -281,70 +284,66 @@ export const RenewProjectBoardPage: React.FC = () => {
     );
   };
 
+  const updating = useRef(new Set<string>());
+  const [savingNote, setSavingNote] = useState(false);
+  const persist = async (item: RenewalItemView, patch: UpdateRenewalPayload) => {
+    if (API_MODE !== 'remote') return true;
+    if (updating.current.has(item.id)) {
+      pushToast('请等待本次保存完成', 'info');
+      return false;
+    }
+    updating.current.add(item.id);
+    try {
+      const res = await updateRenewalPoolOrStage(item.id, patch);
+      if (res.source !== 'remote' || res.data.id !== item.id) {
+        pushToast('保存未确认，请刷新核对后重试', 'warning');
+        return false;
+      }
+      setRefreshNonce(n => n + 1);
+      return true;
+    } finally {
+      updating.current.delete(item.id);
+    }
+  };
+
   const handleMovePool = async (item: RenewalItemView, nextPool: RenewalPoolKey) => {
-    if (item.pool === nextPool) return;
-    if (remoteBoard) {
-      patchRemoteItem(item.id, (cur) => ({ ...cur, pool: nextPool }));
-    }
-    if (renewRows.some((r) => r.id === item.id)) {
-      updateHubRow('renewProject', item.id, { status: nextPool });
-    }
-    const res = await updateRenewalPoolOrStage(item.id, { status: nextPool });
-    if (res.source === 'remote') {
-      setRefreshNonce((n) => n + 1);
-    }
-    pushToast(`已将 ${item.code} 调入「${nextPool}」续费池`, 'info');
+    if (item.pool === nextPool || item.isWon || !await persist(item, { status: nextPool })) return;
+    if (API_MODE === 'remote') patchRemoteItem(item.id, cur => ({ ...cur, pool: nextPool }));
+    else updateHubRow('renewProject', item.id, { status: nextPool });
+    pushToast(`已调入「${nextPool}」续费池`, 'info');
   };
 
   const handleStageProgress = async (item: RenewalItemView, progress: number, label: string) => {
-    if (item.isWon) return;
-    if (remoteBoard) {
-      patchRemoteItem(item.id, (cur) => ({ ...cur, progress }));
-    }
-    if (renewRows.some((r) => r.id === item.id)) {
-      updateHubRow('renewProject', item.id, { progress });
-    }
-    const res = await updateRenewalPoolOrStage(item.id, { progress });
-    if (res.source === 'remote') {
-      setRefreshNonce((n) => n + 1);
-    }
-    pushToast(`${item.code} 阶段已更新为「${label}」(${progress}%)`, 'success');
+    if (item.isWon || !await persist(item, { progress })) return;
+    if (API_MODE === 'remote') patchRemoteItem(item.id, cur => ({ ...cur, progress }));
+    else updateHubRow('renewProject', item.id, { progress });
+    pushToast(`阶段已更新为「${label}」`, 'success');
   };
 
   const handleToggleCheck = async (item: RenewalItemView, idx: number) => {
     const nextChecks = [...item.renewalChecks];
     nextChecks[idx] = !nextChecks[idx];
-    if (remoteBoard) {
-      patchRemoteItem(item.id, (cur) => ({
-        ...cur,
-        renewalChecks: nextChecks,
-        checksDone: nextChecks.filter(Boolean).length,
+    if (item.isWon || !await persist(item, { renewalChecks: nextChecks })) return;
+    if (API_MODE === 'remote') {
+      patchRemoteItem(item.id, cur => ({
+        ...cur, renewalChecks: nextChecks, checksDone: nextChecks.filter(Boolean).length,
       }));
-    }
-    if (renewRows.some((r) => r.id === item.id)) {
-      toggleRenewalCheck(item.id, idx);
-    }
-    const res = await updateRenewalPoolOrStage(item.id, { renewalChecks: nextChecks });
-    if (res.source === 'remote') {
-      setRefreshNonce((n) => n + 1);
-    }
+    } else toggleRenewalCheck(item.id, idx);
   };
 
   const handleSaveNote = async () => {
-    if (!activeItem) return;
+    if (!activeItem || savingNote) return;
     const clean = noteDraft.trim();
-    if (remoteBoard) {
-      patchRemoteItem(activeItem.id, (cur) => ({ ...cur, extra: clean }));
+    setSavingNote(true);
+    try {
+      if (!await persist(activeItem, { extra: clean })) return;
+      if (API_MODE === 'remote') patchRemoteItem(activeItem.id, cur => ({ ...cur, extra: clean }));
+      else updateHubRow('renewProject', activeItem.id, { extra: clean });
+      setNoteDirty(false);
+      pushToast('续费跟进备注已保存', 'success');
+    } finally {
+      setSavingNote(false);
     }
-    if (renewRows.some((r) => r.id === activeItem.id)) {
-      updateHubRow('renewProject', activeItem.id, { extra: clean });
-    }
-    const res = await updateRenewalPoolOrStage(activeItem.id, { extra: clean });
-    if (res.source === 'remote') {
-      setRefreshNonce((n) => n + 1);
-    }
-    setNoteDirty(false);
-    pushToast('续费跟进备注已保存', 'success');
   };
 
   const handleScanExpiring = async () => {
@@ -365,6 +364,8 @@ export const RenewProjectBoardPage: React.FC = () => {
           created > 0 ? 'success' : 'info'
         );
         setRefreshNonce((n) => n + 1);
+      } else if (API_MODE === 'remote') {
+        pushToast('扫描未完成，请重试', 'warning');
       } else {
         autoGenerateExpiringRenewals();
       }
@@ -374,7 +375,7 @@ export const RenewProjectBoardPage: React.FC = () => {
   };
 
   const handleConfirmWin = async (item: RenewalItemView) => {
-    if (confirmingWin) return;
+    if (confirmingWin || updating.current.has(item.id)) return;
     if (!item.renewalChecks.every(Boolean)) {
       const missing = RENEWAL_CHECK_LABELS.filter((_, i) => !item.renewalChecks[i]);
       pushToast(`请先核实「${missing[0]}」，再确认续签`, 'warning');
@@ -1325,6 +1326,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                 noteDirty ? (
                   <button
                     type="button"
+                    disabled={savingNote}
                     onClick={handleSaveNote}
                     className="oa-btn-brand h-7 px-2.5 text-[11px]"
                   >
@@ -1335,6 +1337,7 @@ export const RenewProjectBoardPage: React.FC = () => {
             >
               <textarea
                 rows={3}
+                disabled={savingNote}
                 value={noteDraft}
                 onChange={(e) => {
                   setNoteDraft(e.target.value);

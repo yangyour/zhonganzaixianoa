@@ -642,7 +642,7 @@ export async function listRenewalBoard(
     );
     if (Array.isArray(res.data)) {
       return {
-        data: buildRenewalBoardSnapshot(params, { ...fallbackContext, renewRows: res.data }),
+        data: buildRenewalBoardSnapshot(params, { assets: [], salesContracts: [], renewRows: res.data }),
         source: 'remote',
       };
     }
@@ -653,7 +653,7 @@ export async function listRenewalBoard(
       const env = res.data as RemoteRenewalBoardEnvelope;
       const snap = buildRenewalBoardSnapshot(
         {},
-        { ...fallbackContext, renewRows: env.items || [] }
+        { assets: [], salesContracts: [], renewRows: env.items || [] }
       );
       const masked = Boolean(env.amountMasked) || Boolean(snap.metrics.amountMasked);
       return {
@@ -721,7 +721,8 @@ export async function updateRenewalPoolOrStage(
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
-    return { data: res.data || localResult, source: 'remote' };
+    if (res.data?.id !== id || !res.data.updatedAt) throw new Error('未收到有效的保存结果');
+    return { data: res.data, source: 'remote' };
   } catch (err) {
     return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -750,7 +751,8 @@ export async function scanExpiringRenewals(
       OPERATION_API_ENDPOINTS.scanExpiringRenewals,
       { method: 'POST' }
     );
-    return { data: res.data || localResult, source: 'remote' };
+    if (!Number.isInteger(res.data?.createdCount) || res.data.createdCount < 0) throw new Error('未收到有效的保存结果');
+    return { data: res.data, source: 'remote' };
   } catch (err) {
     return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -784,7 +786,8 @@ export async function confirmRenewalWinApi(
         }),
       }
     );
-    return { data: res.data || localResult, source: 'remote' };
+    if (res.data?.id !== id || res.data.progress !== 100) throw new Error('未收到有效的保存结果');
+    return { data: res.data, source: 'remote' };
   } catch (err) {
     return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -880,6 +883,7 @@ export interface BatchConvertTargetItem {
 }
 
 export interface BatchConvertBrandCustomersPayload {
+  operatorId?: string;
   actionType: BrandBatchActionType;
   items: BatchConvertTargetItem[];
   operator?: string;
@@ -1217,7 +1221,9 @@ export async function batchConvertBrandCustomers(
     brand: normalizeUpstreamBrand(item.brand) || item.brand,
   }));
 
-  const dedupKey = `${payload.actionType}:${normalizedItems.map((i) => i.id).sort().join(',')}`;
+  const dedupKey = JSON.stringify([payload.operatorId, payload.actionType,
+    normalizedItems.map(i => [i.sourceType, i.id]).sort()]);
+  const receipt = 'oa:brand-action:' + dedupKey;
   if (inFlightBatchKeys.has(dedupKey)) {
     return {
       data: {
@@ -1250,6 +1256,10 @@ export async function batchConvertBrandCustomers(
       return { data: localResult, source: 'mock' };
     }
 
+    // Retain the operation identifier across a lost response, retry and reload.
+    const requestId = payload.idempotencyKey || sessionStorage.getItem(receipt) ||
+      generateIdempotencyKey(`brand-${payload.actionType}`);
+    sessionStorage.setItem(receipt, requestId);
     try {
       const res = await request<BatchConvertBrandCustomersResult>(
         OPERATION_API_ENDPOINTS.brandActions,
@@ -1259,12 +1269,15 @@ export async function batchConvertBrandCustomers(
             actionType: payload.actionType,
             items: normalizedItems,
             operator: payload.operator,
-            idempotencyKey:
-              payload.idempotencyKey || generateIdempotencyKey(`brand-${payload.actionType}`),
+            idempotencyKey: requestId,
           }),
         }
       );
-      return { data: res.data || localResult, source: 'remote' };
+      if (res.data?.actionType !== payload.actionType ||
+          !Array.isArray(res.data.createdIds) || res.data.createdIds.length !== normalizedItems.length ||
+          res.data.processedCount !== normalizedItems.length) throw new Error('批量处理结果不完整');
+      sessionStorage.removeItem(receipt);
+      return { data: res.data, source: 'remote' };
     } catch (err) {
       return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
     }

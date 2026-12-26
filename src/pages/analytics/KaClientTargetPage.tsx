@@ -39,6 +39,7 @@ import { useOAStore } from '@/store/OAStoreContext';
 export const KaClientTargetPage: React.FC = () => {
   const {
     user,
+    pushToast,
     visibleCustomers,
     visibleProjects,
     getVisibleHubRows,
@@ -54,6 +55,8 @@ export const KaClientTargetPage: React.FC = () => {
   const [tierFilter, setTierFilter] = useState('全部');
   const [onlyIron, setOnlyIron] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const [revision, reload] = useState(0);
+  const [failed, setFailed] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [annualDraft, setAnnualDraft] = useState('');
   const [quarterDraft, setQuarterDraft] = useState('');
@@ -107,6 +110,8 @@ export const KaClientTargetPage: React.FC = () => {
       return;
     }
     const ac = new AbortController();
+    setFailed(false);
+    setRemoteData(null);
     listKaClientTargets(
       { tier: tierFilter, onlyIron: ironEnabled && onlyIron, keyword },
       kaCtxRef.current,
@@ -115,18 +120,30 @@ export const KaClientTargetPage: React.FC = () => {
       .then((res) => {
         if (ac.signal.aborted) return;
         if (res.source === 'remote') setRemoteData(res.data);
+        else setFailed(true);
       })
-      .catch(() => {});
+      .catch(() => { if (!ac.signal.aborted) setFailed(true); });
     return () => ac.abort();
-  }, [tierFilter, ironEnabled, onlyIron, keyword, contractEnabled, user?.id]);
+  }, [tierFilter, ironEnabled, onlyIron, keyword, contractEnabled, user?.id, revision]);
 
+  if (API_MODE === 'remote' && !remoteData) {
+    return <PageShell>
+      <div className="flex items-center justify-center gap-3 py-12 text-sm text-slate-600" role="status">
+        {failed ? '客户目标加载失败' : '正在读取客户目标'}
+        {failed && <button type="button" className="oa-btn-ghost" onClick={() => reload(n => n + 1)}>重新加载</button>}
+      </div>
+    </PageShell>;
+  }
   const data = remoteData ?? localData;
+  const validDraft = [annualDraft, quarterDraft].every(value =>
+    /^\d+(?:\.\d)?$/.test(value.trim()) && Number(value) < 1e10
+  );
   const { rows, summary } = data;
 
   const commitInlineEdit = async (customerId: string) => {
-    if (savingId) return;
-    const ann = Math.max(0, Number(annualDraft) || 0);
-    const qtr = Math.max(0, Number(quarterDraft) || Math.round(ann * 0.3));
+    if (savingId || !validDraft) return;
+    const ann = Number(annualDraft);
+    const qtr = Number(quarterDraft);
     setSavingId(customerId);
     try {
       const res = await upsertKaClientTarget({
@@ -134,7 +151,16 @@ export const KaClientTargetPage: React.FC = () => {
         annualTargetWan: ann,
         quarterTargetWan: qtr,
       });
-      updateKaClientTarget(res.data.customerId, res.data.annualTargetWan, res.data.quarterTargetWan);
+      if (API_MODE === 'remote') {
+        if (res.source !== 'remote') {
+          pushToast('保存未确认，请刷新核对后重试', 'warning');
+          return;
+        }
+        reload(n => n + 1);
+        pushToast('客户目标已保存', 'success');
+      } else {
+        updateKaClientTarget(res.data.customerId, res.data.annualTargetWan, res.data.quarterTargetWan);
+      }
       setEditingId(null);
     } finally {
       setSavingId(null);
@@ -300,7 +326,7 @@ export const KaClientTargetPage: React.FC = () => {
                             <input
                               type="number"
                               min={0}
-                              value={annualDraft}
+                              value={annualDraft} disabled={savingId !== null}
                               onChange={(e) => setAnnualDraft(e.target.value)}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') commitInlineEdit(c.id);
@@ -313,7 +339,7 @@ export const KaClientTargetPage: React.FC = () => {
                             <input
                               type="number"
                               min={0}
-                              value={quarterDraft}
+                              value={quarterDraft} disabled={savingId !== null}
                               onChange={(e) => setQuarterDraft(e.target.value)}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') commitInlineEdit(c.id);
@@ -402,7 +428,7 @@ export const KaClientTargetPage: React.FC = () => {
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
-                              disabled={savingId === c.id}
+                              disabled={!validDraft || savingId !== null}
                               onClick={() => commitInlineEdit(c.id)}
                               className="oa-btn-brand h-7 px-2.5 text-[11px] disabled:opacity-60"
                             >
@@ -413,7 +439,7 @@ export const KaClientTargetPage: React.FC = () => {
                               type="button"
                               onClick={() => setEditingId(null)}
                               className="oa-btn-ghost h-7 w-7 justify-center px-0"
-                              aria-label="取消"
+                              aria-label="取消" disabled={savingId !== null}
                             >
                               <X className="h-3 w-3" />
                             </button>

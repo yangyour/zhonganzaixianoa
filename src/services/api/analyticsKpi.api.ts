@@ -158,6 +158,9 @@ function buildQueryString(params: Record<string, string | number | boolean | und
  * ========================================================================== */
 
 export function validateQuarterRatios(ratios: QuarterRatioConfig): WeightValidationResult {
+  if (![ratios.q1, ratios.q2, ratios.q3, ratios.q4].every(Number.isInteger)) {
+    return { ok: false, sum: 0, diff: 0, message: '季度权重须为整数' };
+  }
   const q1 = safeNumber(ratios.q1, 0);
   const q2 = safeNumber(ratios.q2, 0);
   const q3 = safeNumber(ratios.q3, 0);
@@ -780,79 +783,37 @@ function adaptRemoteKaClients(
   ctx: KaClientTargetsContext,
   local: KaClientTargetsData
 ): KaClientTargetsData {
-  if (!remote) return local;
+
   if (!Array.isArray(remote)) {
     if (isShapeCompatible(remote, local)) return remote;
-    return local;
+    throw new Error('客户目标数据不完整');
   }
 
   const tierFilter = params.tier || '全部';
   const onlyIron = Boolean(params.onlyIron);
   const kw = (params.keyword || '').trim().toLowerCase();
 
-  const mapped: KaClientTargetRow[] = remote.map((rawItem, idx) => {
-    const item = (rawItem || {}) as Record<string, unknown>;
-    const customerId = String(item.customerId || `ka-${idx}`);
-    const customerName = String(item.customerName || '重点客户');
-    const matched = ctx.customers.find((c) => c.id === customerId || c.name === customerName);
-
-    const rawAnnual = safeNumber(item.annualTarget);
-    const rawOutput = safeNumber(item.outputAmount);
-    const annualTargetWan = safeRound(rawAnnual / 10000, 1);
-    const signedWan = safeRound(rawOutput / 10000, 1);
-    const quarterTargetWan = matched?.quarterTargetWan
-      ? safeRound(safeNumber(matched.quarterTargetWan), 1)
-      : safeRound(annualTargetWan * 0.3, 1);
-
-    const customer: CustomerRecord = matched
-      ? {
-          ...matched,
-          annualTargetWan,
-          quarterTargetWan,
-        }
-      : {
-          id: customerId,
-          code: customerId,
-          name: customerName,
-          shortName: customerName.slice(0, 10),
-          industry1: String(item.industry || '政企客户'),
-          industry2: '',
-          tier: (String(item.tier || '常规客户') as CustomerRecord['tier']),
-          operationStatus: '经营中',
-          customerAgeType: '老客户',
-          salesOwner: String(item.ownerName || '客户经理'),
-          projectOwner: String(item.ownerName || '客户经理'),
-          preSalesOwner: '李嘉豪',
-          operationOwner: '吴思琪',
-          afterSalesOwner: '赵建国',
-          isIronTriangle: Boolean(item.isIronTriangle),
-          annualTargetWan,
-          quarterTargetWan,
-          projectCount: 0,
-          coopCount: 1,
-          visitCount: 0,
-          deliveryCount: 0,
-          isListed: '否',
-          totalAmount: rawOutput,
-          satisfaction: 4.7,
-          lastVisitAt: getTodayStr(),
-          revenueHistory: { y2024: 0, y2025: 0, y2026: signedWan, yoyRate: 0 },
-        };
-
+  const mapped: KaClientTargetRow[] = remote.map((item) => {
+    if (!item?.customerId || !item.customerName || !Number.isFinite(item.annualTarget) ||
+        !Number.isFinite(item.outputAmount)) throw new Error('客户目标数据不完整');
+    const annualTargetWan = safeRound(item.annualTarget / 10000, 1);
+    const signedWan = safeRound(item.outputAmount / 10000, 1);
+    const quarterTargetWan = safeRound(safeNumber(item.quarterTargetWan), 1);
+    // The remote row is authoritative. A display name is not a customer identity.
+    const customer: CustomerRecord = {
+      id: item.customerId, code: item.customerId, name: item.customerName,
+      shortName: item.customerName.slice(0, 10), industry1: item.industry || '', industry2: '',
+      tier: item.tier || '常规客户', operationStatus: '经营中', customerAgeType: '老客户',
+      salesOwner: item.ownerName || '', projectOwner: item.ownerName || '',
+      preSalesOwner: item.preSalesOwner || '—', operationOwner: '', afterSalesOwner: item.afterSalesOwner || '—',
+      isIronTriangle: Boolean(item.isIronTriangle), annualTargetWan, quarterTargetWan,
+      projectCount: 0, coopCount: 0, visitCount: 0, deliveryCount: safeNumber(item.activeDeliveryCount),
+      isListed: '否', totalAmount: item.outputAmount, satisfaction: 0, lastVisitAt: '',
+      revenueHistory: { y2024: 0, y2025: 0, y2026: signedWan, yoyRate: 0 },
+    };
     const gapWan = safeRound(Math.max(0, annualTargetWan - signedWan), 1);
-    const activeProjects = ctx.projects.filter(
-      (p) => p.customerName === customer.name && p.projectStatus === '跟单中'
-    );
-    const pipelineWan = safeRound(
-      activeProjects.reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0),
-      1
-    );
-    const mustWinWan = safeRound(
-      activeProjects
-        .filter((p) => p.winStatus === '必签')
-        .reduce((s, p) => s + safeNumber(p.expectedAmount) / 10000, 0),
-      1
-    );
+    const pipelineWan = safeRound(safeNumber(item.pipelineWan), 1);
+    const mustWinWan = safeRound(safeNumber(item.mustWinWan), 1);
     const mustWinCoverage = gapWan > 0 ? safeDivide(mustWinWan, gapWan, 0, 2) : null;
     const isCoverageAlert = gapWan > 0 && (mustWinCoverage ?? 0) < COVERAGE_ALERT_THRESHOLD;
     const achievePct = safeRound(
@@ -862,10 +823,8 @@ function adaptRemoteKaClients(
       1
     );
     const isLagging = annualTargetWan > 0 && achievePct < 60;
-    const ironProjectCount = activeProjects.filter((p) => p.operationMode === 'ironTriangle').length;
-    const activeDeliveryCount = ctx.deliveries.filter(
-      (d) => d.customer === customer.name && d.status !== '完成'
-    ).length;
+    const ironProjectCount = safeNumber(item.ironProjectCount);
+    const activeDeliveryCount = safeNumber(item.activeDeliveryCount);
 
     return {
       customer,
@@ -980,19 +939,22 @@ export async function upsertKaClientTarget(
     return { data: normalized, source: 'mock' };
   }
   try {
-    await request<unknown>(
+    const { data } = await request<UpsertKaClientTargetPayload>(
       ANALYTICS_KPI_ENDPOINTS.targets.kaClientUpsert(normalized.customerId),
       {
         method: 'PUT',
         body: JSON.stringify({
           customerId: normalized.customerId,
-          year: 2026,
           annualTarget: safeRound(normalized.annualTargetWan * 10000, 2),
           annualTargetWan: normalized.annualTargetWan,
           quarterTargetWan: normalized.quarterTargetWan,
         }),
       }
     );
+    if (data?.customerId !== normalized.customerId ||
+        data.annualTargetWan !== normalized.annualTargetWan || data.quarterTargetWan !== normalized.quarterTargetWan) {
+      throw new Error('客户目标与请求不一致');
+    }
     return { data: normalized, source: 'remote' };
   } catch (err) {
     return { data: normalized, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -1017,17 +979,12 @@ export async function getQuarterRatios(
     });
     const d = res.data;
     if (d && typeof d === 'object') {
-      const candidate: QuarterRatioConfig = {
-        q1: safeNumber(d.q1, fallback.q1),
-        q2: safeNumber(d.q2, fallback.q2),
-        q3: safeNumber(d.q3, fallback.q3),
-        q4: safeNumber(d.q4, fallback.q4),
-      };
+      const candidate = { q1: d.q1, q2: d.q2, q3: d.q3, q4: d.q4 } as QuarterRatioConfig;
       if (validateQuarterRatios(candidate).ok) {
         return { data: candidate, source: 'remote' };
       }
     }
-    return { data: fallback, source: 'remote' };
+    throw new Error('季度比例数据不完整');
   } catch (err) {
     if (isAbortError(err)) throw err;
     return { data: fallback, source: 'fallback', fallbackReason: getErrMessage(err) };
@@ -1045,24 +1002,20 @@ export async function saveQuarterRatios(
   if (!check.ok) {
     throw new Error(check.message || '季度权重合计必须等于 100%');
   }
-  const normalized: QuarterRatioConfig = {
-    q1: Math.round(ratios.q1),
-    q2: Math.round(ratios.q2),
-    q3: Math.round(ratios.q3),
-    q4: Math.round(ratios.q4),
-  };
-
-  if (API_MODE !== 'remote') {
-    return { data: normalized, source: 'mock' };
-  }
+  if (API_MODE !== 'remote') return { data: ratios, source: 'mock' };
   try {
-    await request<unknown>(ANALYTICS_KPI_ENDPOINTS.targets.quarterRatios, {
+    const { data } = await request<QuarterRatioConfig>(ANALYTICS_KPI_ENDPOINTS.targets.quarterRatios, {
       method: 'PUT',
-      body: JSON.stringify({ year: 2026, ...normalized }),
+      body: JSON.stringify(ratios),
     });
-    return { data: normalized, source: 'remote' };
+    if (!data || !validateQuarterRatios(data).ok ||
+        (['q1', 'q2', 'q3', 'q4'] as const).some(k => data[k] !== ratios[k])) {
+      throw new Error('季度比例与提交内容不一致');
+    }
+    return { data: ratios, source: 'remote' };
   } catch (err) {
-    return { data: normalized, source: 'fallback', fallbackReason: getErrMessage(err) };
+    if (getErrMessage(err).includes("403")) throw new Error('没有修改季度权重的权限');
+    throw new Error('保存未确认，请刷新核对后重试');
   }
 }
 

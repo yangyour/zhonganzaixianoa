@@ -226,7 +226,7 @@ func newCustomerOp(u *shared.AuthUser, customerID, name, brand, title string, am
 }
 
 // 只接受来源主键。客户、品牌和设备均从有权查看的原始记录读取。
-func (s service) convert(db *gorm.DB, u *shared.AuthUser, action string, items []brandItem) ([]string, error) {
+func (s service) convert(db *gorm.DB, u *shared.AuthUser, action string, items []brandItem, key string) ([]string, error) {
 	ids := map[string][]string{}
 	seen := map[brandItem]bool{}
 	for _, item := range items {
@@ -241,8 +241,15 @@ func (s service) convert(db *gorm.DB, u *shared.AuthUser, action string, items [
 			seen[item] = true
 		}
 	}
+	for _, list := range ids {
+		sort.Strings(list)
+	}
+	sources, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
 	var created []string
-	err := db.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		var assets, contracts []brandSource
 		if list := ids["asset"]; len(list) > 0 {
 			if err := s.assets(tx, u).Select("id,customer_id,customer_name,vendor_brand,sn_code,service_end::text AS service_end").
@@ -268,6 +275,27 @@ func (s service) convert(db *gorm.DB, u *shared.AuthUser, action string, items [
 		}
 		if len(assets)+len(contracts) != len(seen) {
 			return gorm.ErrRecordNotFound
+		}
+		// Recheck the current scope even on retries. Serialize before the receipt lookup.
+		if key != "" {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "zhonganoa:brand-action:"+u.ID+":"+key).Error; err != nil {
+				return err
+			}
+			var saved struct {
+				Matches bool
+				Result  string
+			}
+			result := tx.Raw(`SELECT action_type=? AND sources=?::jsonb AS matches,created_ids::text AS result
+                FROM op_brand_action_requests WHERE actor_id=? AND request_key=?`, action, string(sources), u.ID, key).Scan(&saved)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 0 {
+				if !saved.Matches {
+					return errReplayConflict
+				}
+				return json.Unmarshal([]byte(saved.Result), &created)
+			}
 		}
 		for _, src := range append(assets, contracts...) {
 			brand := NormalizeVendorBrand(src.VendorBrand)
@@ -297,9 +325,19 @@ func (s service) convert(db *gorm.DB, u *shared.AuthUser, action string, items [
 			}
 			created = append(created, id)
 		}
+		if key != "" {
+			result, err := json.Marshal(created)
+			if err != nil {
+				return err
+			}
+			return tx.Exec(`INSERT INTO op_brand_action_requests(actor_id,request_key,action_type,sources,created_ids)
+                VALUES(?,?,?,?::jsonb,?::jsonb)`, u.ID, key, action, string(sources), string(result)).Error
+		}
 		return nil
 	})
 	return created, err
 }
 
 var errInvalidItem = errors.New("请选择有效的合同、资产或经营机会")
+
+var errReplayConflict = errors.New("本次提交内容已变更，请重新选择")

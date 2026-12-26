@@ -274,15 +274,41 @@ func (m module) kaClients(c *gin.Context) {
 		output = `SELECT customer_id,sum(total_amount) output_amount FROM com_sales_contracts,cfg
  WHERE owner_id IN (SELECT id FROM people) AND ` + signed + ` AND extract(year FROM coalesce(sealed_at,created_at) AT TIME ZONE 'Asia/Shanghai')=yr GROUP BY customer_id`
 	}
-	sql := `WITH people AS (?),cfg AS (SELECT ?::int yr,?::int current_year),o AS (` + output + `),
+	projects := `SELECT ''::text customer_id,0 pipeline_wan,0 must_win_wan,0 iron_count WHERE false`
+	deliveries := `SELECT ''::text customer_id,0 delivery_count WHERE false`
+	if m.enabled(c.Request.Context(), "sales.projects") {
+		projects = `SELECT customer_id,sum(expected_amount)/10000 pipeline_wan,
+            sum(expected_amount) FILTER(WHERE win_status='必签')/10000 must_win_wan,
+            count(*) FILTER(WHERE is_iron_triangle) iron_count FROM sal_projects
+            WHERE owner_id IN (SELECT id FROM people) AND stage_active AND stage NOT IN ('4-1','lost') GROUP BY customer_id`
+	}
+	if m.enabled(c.Request.Context(), "consign.pmpDelivery") {
+		deliveries = `SELECT customer_id,count(*) AS delivery_count FROM del_pmp_orders
+            WHERE owner_id IN (SELECT id FROM people) AND order_type='DELIVERY' AND pmp_stage<>'完成' GROUP BY customer_id`
+	}
+	sql := `WITH people AS (?),cfg AS (SELECT ?::int yr,?::int current_year),o AS MATERIALIZED (` + output + `),
+    projects AS MATERIALIZED (` + projects + `), deliveries AS MATERIALIZED (` + deliveries + `),
+ facts AS (
+    SELECT customer_id,sum(output_amount) output_amount,sum(pipeline_wan) pipeline_wan,
+      sum(must_win_wan) must_win_wan,sum(iron_count) iron_count,sum(delivery_count) delivery_count
+    FROM (
+        SELECT customer_id, output_amount,0 AS pipeline_wan,0 AS must_win_wan,0 AS iron_count,0 AS delivery_count FROM o
+        UNION ALL SELECT customer_id,0,pipeline_wan,must_win_wan,iron_count,0 FROM projects
+        UNION ALL SELECT customer_id,0,0,0,0,delivery_count FROM deliveries
+    ) facts_by_source GROUP BY customer_id
+ ),
  clients AS (SELECT c.id customer_id,c.name customer_name,c.owner_id,
  coalesce(nullif(c.owner_name,''),u.name) owner_name,coalesce(c.industry,'') industry,
  coalesce(c.tier,'') tier,coalesce(c.is_iron_triangle,false) is_iron_triangle,yr AS year,
  CASE WHEN yr=current_year THEN c.annual_target ELSE t.annual_target END annual_target,
- t.quarter_target_wan,coalesce(o.output_amount,0) output_amount
+ t.quarter_target_wan,coalesce(o.output_amount,0) output_amount,
+ coalesce(o.pipeline_wan,0) AS pipeline_wan,coalesce(o.must_win_wan,0) AS must_win_wan,
+ coalesce(o.iron_count,0) AS iron_project_count,coalesce(o.delivery_count,0) AS active_delivery_count,
+ coalesce(ps.name,'') AS pre_sales_owner,coalesce(ds.name,'') AS after_sales_owner
  FROM cfg CROSS JOIN crm_customers c JOIN people u ON u.id=c.owner_id
+ LEFT JOIN sys_users ps ON ps.id=c.pre_sales_owner_id LEFT JOIN sys_users ds ON ds.id=c.delivery_owner_id
  LEFT JOIN tgt_ka_client_targets t ON t.customer_id=c.id AND t.year=yr
- LEFT JOIN o ON o.customer_id=c.id WHERE t.customer_id IS NOT NULL OR (yr=current_year AND c.annual_target>0))
+ LEFT JOIN facts o ON o.customer_id=c.id WHERE t.customer_id IS NOT NULL OR (yr=current_year AND c.annual_target>0))
  SELECT *,coalesce(round(100*output_amount/nullif(annual_target,0),2),0) achieve_pct FROM clients
  WHERE (?='' OR tier=?) AND (NOT ? OR is_iron_triangle)
  AND concat_ws(' ',customer_name,industry,owner_name) ILIKE ? ORDER BY customer_id`

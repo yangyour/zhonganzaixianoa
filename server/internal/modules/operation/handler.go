@@ -75,7 +75,7 @@ func failed(c *gin.Context, err error) bool {
 		response.NotFound(c, "记录不存在或无权访问")
 	case errors.Is(err, errContractDenied):
 		response.Forbidden(c, err.Error())
-	case errors.Is(err, errBusy), errors.Is(err, errContractExists):
+	case errors.Is(err, errBusy), errors.Is(err, errContractExists), errors.Is(err, errReplayConflict):
 		response.Fail(c, http.StatusConflict, 40901, err.Error())
 	case errors.Is(err, errInvalidItem):
 		response.BadRequest(c, err.Error())
@@ -647,6 +647,7 @@ func (s service) vendorMatrix(c *gin.Context) {
 func (s service) brandActions(c *gin.Context) {
 	var in struct {
 		ActionType string      `json:"actionType"`
+		RequestKey string      `json:"idempotencyKey"`
 		Items      []brandItem `json:"items"`
 	}
 	if c.ShouldBindJSON(&in) != nil || len(in.Items) == 0 {
@@ -663,7 +664,19 @@ func (s service) brandActions(c *gin.Context) {
 		response.Forbidden(c, "无权创建目标记录")
 		return
 	}
-	ids, err := s.convert(s.db(c), u, in.ActionType, in.Items)
+	key := strings.TrimSpace(in.RequestKey)
+	if header := strings.TrimSpace(c.GetHeader("Idempotency-Key")); header != "" {
+		if key != "" && key != header {
+			response.BadRequest(c, "提交标识不一致")
+			return
+		}
+		key = header
+	}
+	if len(key) > 256 {
+		response.BadRequest(c, "提交标识过长")
+		return
+	}
+	ids, err := s.convert(s.db(c), u, in.ActionType, in.Items, key)
 	if failed(c, err) {
 		return
 	}
