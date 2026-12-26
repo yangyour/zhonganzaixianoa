@@ -152,12 +152,16 @@ func (s service) checkpoint(c *gin.Context, tx *gorm.DB, u *shared.AuthUser, p p
 }
 
 func (s service) advanceStage(c *gin.Context, tx *gorm.DB, u *shared.AuthUser, p project) (any, error) {
-	var in struct{ CurrentStage, TargetStage string }
+	var in struct{ CurrentStage, TargetStage, ContractID string }
 	if c.Request.ContentLength != 0 && c.ShouldBindJSON(&in) != nil {
 		return nil, invalid("请检查目标阶段")
 	}
-	next, err := s.advance(c.Request.Context(), tx, u, p, in.CurrentStage, in.TargetStage)
-	return gin.H{"ok": true, "projectId": p.ID, "stage": next, "updatedAt": time.Now()}, err
+	next, err := s.advance(c.Request.Context(), tx, u, &p, in.CurrentStage, in.TargetStage, strings.TrimSpace(in.ContractID))
+	out := gin.H{"ok": true, "projectId": p.ID, "stage": next, "updatedAt": time.Now()}
+	if p.ContractID != "" {
+		out["contractId"] = p.ContractID
+	}
+	return out, err
 }
 
 func (s service) analysis(c *gin.Context, tx *gorm.DB, _ *shared.AuthUser, p project) (any, error) {

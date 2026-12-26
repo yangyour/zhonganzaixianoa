@@ -25,6 +25,9 @@ func validateConfig(cfg Config) error {
 	if presets[cfg.PresetID] == "" || len(cfg.Stages) != len(stageKeys) {
 		return invalid("请选择有效预设并保留完整七步，最后一步为合同签约（100%）")
 	}
+	if cfg.StageWarnDays < 0 || cfg.StageEscalationDays < 0 || cfg.StageEscalationDays > 0 && cfg.StageWarnDays > cfg.StageEscalationDays {
+		return invalid("请核对分析会与平台会预警天数")
+	}
 	codes := map[string]bool{}
 	for i, s := range cfg.Stages {
 		if s.StageKey != stageKeys[i] || strings.TrimSpace(s.Title) == "" || strings.TrimSpace(s.Code) == "" || codes[s.Code] {
@@ -86,7 +89,7 @@ func (s service) projects(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 
 func (s service) lockProject(tx *gorm.DB, u *shared.AuthUser, id string) (project, error) {
 	var p project
-	err := s.projects(tx, u).Select("p.id,p.owner_id,p.name,p.customer_name,p.stage,p.stage_active,p.is_iron_triangle,p.price_approved,p.next_plan").
+	err := s.projects(tx, u).Select("p.id,p.owner_id,p.name,p.customer_id,p.customer_name,p.expected_amount,p.stage,p.stage_active,p.is_iron_triangle,p.price_approved,p.next_plan").
 		Where("p.id=?", id).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&p).Error
 	return p, err
 }
@@ -176,43 +179,65 @@ func logChange(tx *gorm.DB, id, user, action, content string) error {
 	return tx.Exec("INSERT INTO sal_project_follow_logs(project_id,actor_id,action,content) VALUES (?,?,?,?)", id, user, action, content).Error
 }
 
-func (s service) advance(ctx context.Context, tx *gorm.DB, u *shared.AuthUser, p project, current, target string) (string, error) {
-	idx, err := activeIndex(p)
+func (s service) ready(ctx context.Context, tx *gorm.DB, p *project, current, target string) (Stage, error) {
+	idx, err := activeIndex(*p)
 	if err != nil {
-		return "", err
+		return Stage{}, err
 	}
 	next := stageKeys[idx+1]
-	if current != "" && current != p.Stage && current != stageKeys[idx] || target != "" && target != next && target != stageCodes[idx+1] {
-		return "", invalid("阶段已变化，请刷新后逐步推进")
+	if current != "" && current != p.Stage && current != stageKeys[idx] || target != "" && target != next && target != stageCodes[idx+1] && !(idx == 5 && target == "4-0") {
+		return Stage{}, invalid("阶段已变化，请刷新后逐步推进")
 	}
 	cfg, err := currentConfig(tx)
 	if err != nil {
-		return "", err
+		return Stage{}, err
 	}
 	stage := cfg.Stages[idx]
 	var keys []string
 	if err = tx.Table("sal_project_checkpoints").Where("project_id=? AND stage_code=? AND checked", p.ID, stage.Code).Pluck("checkpoint_key", &keys).Error; err != nil {
-		return "", err
+		return Stage{}, err
 	}
 	checked := map[string]bool{}
 	for _, key := range keys {
 		checked[key] = true
 	}
-	if err = checkStage(p, stage, idx, checked, p.IsIronTriangle && s.deps.Features.IsEnabled(ctx, "sales.ironTriangle")); err != nil {
+	if err = checkStage(*p, stage, idx, checked, p.IsIronTriangle && s.deps.Features.IsEnabled(ctx, "sales.ironTriangle")); err != nil {
+		return Stage{}, err
+	}
+	if next == "合同签约" {
+		if err = s.CheckProjectPricingGate(ctx, tx, p); err != nil {
+			return Stage{}, err
+		}
+	}
+	return cfg.Stages[idx+1], nil
+}
+
+func (s service) advance(ctx context.Context, tx *gorm.DB, u *shared.AuthUser, p *project, current, target, contractID string) (string, error) {
+	nextStage, err := s.ready(ctx, tx, p, current, target)
+	if err != nil {
 		return "", err
 	}
-	fields := map[string]any{"stage": stageCodes[idx+1], "win_rate": cfg.Stages[idx+1].WinRate,
+	idx := slices.Index(stageCodes[:], p.Stage)
+	next := nextStage.StageKey
+	detail := stageKeys[idx] + " → " + next
+	fields := map[string]any{"stage": stageCodes[idx+1], "win_rate": nextStage.WinRate,
 		"stage_entered_at": gorm.Expr("clock_timestamp()"), "updated_at": gorm.Expr("clock_timestamp()")}
 	if next == "合同签约" {
-		if err = s.CheckProjectPricingGate(ctx, tx, &p); err != nil {
-			return "", err
+		if s.deps.Features.IsEnabled(ctx, "commerce.salesContract") {
+			p.ContractID, err = s.signedContract(tx, u, *p, contractID)
+			if err != nil {
+				return "", err
+			}
+			detail += " · " + p.ContractID
+		} else if contractID != "" {
+			return "", invalid("当前套餐未开通销售合同")
 		}
 		fields["price_approved"] = p.PriceApproved
 	}
 	if err = tx.Table("sal_projects").Where("id=?", p.ID).Updates(fields).Error; err != nil {
 		return "", err
 	}
-	return next, logChange(tx, p.ID, u.ID, "advance", stageKeys[idx]+" → "+next)
+	return next, logChange(tx, p.ID, u.ID, "advance", detail)
 }
 
 func scoreAnalysis(cfg Config, a *Analysis) error {
@@ -251,6 +276,14 @@ func scoreAnalysis(cfg Config, a *Analysis) error {
 		}
 	}
 	a.WinGrade = fmt.Sprintf("%dW%dF", a.WCount, a.FCount)
+	switch {
+	case a.WCount >= 1 && a.FCount >= 2:
+		a.WinLevel = "高赢率"
+	case a.WCount >= 1 || a.FCount >= 2:
+		a.WinLevel = "中赢率"
+	default:
+		a.WinLevel = "低赢率"
+	}
 	return nil
 }
 

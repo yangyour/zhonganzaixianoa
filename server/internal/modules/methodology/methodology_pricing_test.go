@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/modules/commerce"
 	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/shared"
@@ -168,11 +169,37 @@ func TestLockedSigningStage(t *testing.T) {
 
 type features struct {
 	shared.FeatureChecker
-	price bool
+	price   bool
+	edition string
 }
 
 func (f *features) IsEnabled(_ context.Context, key string) bool {
-	return key != "sales.priceApproval" || f.price
+	switch key {
+	case "commerce.salesContract":
+		return f.edition == "elite" || f.edition == "pro" || f.edition == "enterprise"
+	case "commerce.purchase", "commerce.finance", "consign.pmpDelivery", "sales.ironTriangle":
+		return f.edition == "" || f.edition == "pro" || f.edition == "enterprise"
+	case "sales.priceApproval":
+		return f.price
+	case "integration.erp":
+		return f.edition == "enterprise"
+	}
+	return true
+}
+
+func (f *features) RequireFeature(key string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !f.IsEnabled(c.Request.Context(), key) {
+			c.AbortWithStatus(403)
+		}
+	}
+}
+func (p *testPerm) RequireAction(resource, action string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !p.HasAction(c.Request.Context(), shared.CurrentUser(c), resource, action) {
+			c.AbortWithStatus(403)
+		}
+	}
 }
 
 func TestStageGates(t *testing.T) {
@@ -219,7 +246,7 @@ func TestWinGrade(t *testing.T) {
 	for _, item := range cfg.AnalysisItems {
 		a.Entries[item.ID] = Entry{Achieved: true}
 	}
-	if err := scoreAnalysis(cfg, &a); err != nil || a.WinGrade != "1W3F" {
+	if err := scoreAnalysis(cfg, &a); err != nil || a.WinGrade != "1W3F" || a.WinLevel != "高赢率" {
 		t.Fatalf("grade %s: %v", a.WinGrade, err)
 	}
 	for i, d := range cfg.AnalysisItems {
@@ -227,7 +254,7 @@ func TestWinGrade(t *testing.T) {
 			cfg.AnalysisItems[i].Enabled = false
 		}
 	}
-	if err := scoreAnalysis(cfg, &a); err != nil || a.WinGrade != "0W3F" {
+	if err := scoreAnalysis(cfg, &a); err != nil || a.WinGrade != "0W3F" || a.WinLevel != "中赢率" {
 		t.Fatalf("disabled: %s %v", a.WinGrade, err)
 	}
 }
@@ -274,7 +301,7 @@ func TestPostgresRoutes(t *testing.T) {
 	}
 	schema := "be9_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	run("CREATE SCHEMA " + schema + "; SET LOCAL search_path=" + schema)
-	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql", "028_price_details.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql"} {
+	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql", "010_commerce_contracts_finance.sql", "025_commerce_fulfillment.sql", "028_price_details.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql"} {
 		b, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -292,6 +319,7 @@ func TestPostgresRoutes(t *testing.T) {
 	group := router.Group("/api/v1", func(c *gin.Context) { c.Set(shared.ContextUserKey, u) })
 	RegisterRoutes(group, deps)
 	workflow.NewModule(deps).RegisterRoutes(group)
+	commerce.RegisterRoutes(group, deps)
 	call := func(method, path, body string, status int) string {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -392,6 +420,7 @@ func TestPostgresRoutes(t *testing.T) {
 		})
 	}
 	call("POST", base+"sync-quotation", "{}", 200)
+	testContractEditions(t, tx, flags, u, deps, call, run)
 	// 使用 M07 的实际项目表沿七步法推进，检查业务人员无法自行通过 ATI/ATB。
 	run(`UPDATE sal_projects SET owner_id='owner',is_iron_triangle=true WHERE id='sal-p-1'`)
 	iron := "sales/projects/sal-p-1/"

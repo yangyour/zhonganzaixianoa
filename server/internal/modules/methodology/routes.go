@@ -42,6 +42,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	p.Use(requireAction("sales.projects", "update"))
 	p.POST("/checkpoints", s.withProject(s.checkpoint))
 	p.PUT("/checkpoints", s.withProject(s.checkpoint))
+	p.POST("/sales-contract", feature("commerce.salesContract"), requireAction("commerce.salesContract", "edit"), s.startSalesContract)
 	p.POST("/advance-stage", s.withProject(s.advanceStage))
 	p.PUT("/analysis", s.withProject(s.analysis))
 	p.POST("/stage-switch", s.withProject(s.stageSwitch))

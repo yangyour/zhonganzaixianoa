@@ -13,9 +13,11 @@ type invalid string
 func (e invalid) Error() string { return string(e) }
 
 type Config struct {
-	PresetID      string      `json:"presetId"`
-	Stages        []Stage     `json:"stages"`
-	AnalysisItems []Dimension `json:"analysisItems"`
+	StageWarnDays       int         `json:"stageWarnDays"`
+	StageEscalationDays int         `json:"stageEscalationDays"`
+	PresetID            string      `json:"presetId"`
+	Stages              []Stage     `json:"stages"`
+	AnalysisItems       []Dimension `json:"analysisItems"`
 }
 type Stage struct {
 	StageKey    string       `json:"stageKey"`
@@ -49,13 +51,16 @@ type Analysis struct {
 	Strategy  map[string]Entry `json:"strategy" gorm:"column:strategy_json;serializer:json"`
 	WCount    int              `json:"wCount"`
 	FCount    int              `json:"fCount"`
+	WinLevel  string           `json:"winLevel" gorm:"-"`
 	WinGrade  string           `json:"winGrade"`
 	UpdatedAt time.Time        `json:"updatedAt"`
 	Entries   map[string]Entry `json:"entries" gorm:"-"`
 }
 type project struct {
-	ID, Name, CustomerName, OwnerID, Stage, NextPlan string
-	StageActive, IsIronTriangle, PriceApproved       bool
+	ID, Name, CustomerID, CustomerName, OwnerID, Stage, NextPlan string
+	ExpectedAmount                                               json.Number
+	ContractID                                                   string `gorm:"-"`
+	StageActive, IsIronTriangle, PriceApproved                   bool
 }
 
 type PriceItem struct {
