@@ -273,7 +273,7 @@ func TestPostgresRoutes(t *testing.T) {
 	}
 	schema := "be9_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	run("CREATE SCHEMA " + schema + "; SET LOCAL search_path=" + schema)
-	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql", "024_price_details.sql", "024_price_details.sql"} {
+	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql", "028_price_details.sql", "028_price_details.sql"} {
 		b, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)

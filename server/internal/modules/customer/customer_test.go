@@ -168,7 +168,7 @@ func TestCustomerPostgres(t *testing.T) {
 	schema := fmt.Sprintf("customer_test_%d", time.Now().UnixNano())
 	exec("CREATE SCHEMA " + schema)
 	exec("SET LOCAL search_path TO " + schema)
-	for _, name := range []string{"001_auth_sessions.sql", "002_edition_rbac.sql", "003_org_dict_audit.sql", "006_crm_customers_360.sql", "006_crm_customers_360.sql", "007_assets_channels_master.sql", "008_sales_leads_projects.sql", "010_commerce_contracts_finance.sql", "024_asset_details.sql", "024_customer_profile.sql", "024_customer_profile.sql"} {
+	for _, name := range []string{"001_auth_sessions.sql", "002_edition_rbac.sql", "003_org_dict_audit.sql", "006_crm_customers_360.sql", "006_crm_customers_360.sql", "007_assets_channels_master.sql", "008_sales_leads_projects.sql", "010_commerce_contracts_finance.sql", "020_asset_details.sql", "024_customer_profile.sql", "024_customer_profile.sql"} {
 		sql, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)

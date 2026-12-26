@@ -111,7 +111,7 @@ func fixture(t *testing.T) *shared.Deps {
 		must(t, err)
 		exec(string(raw))
 		exec(string(raw))
-		change, e := os.ReadFile("../../../migrations/025_serviceticket_records.sql")
+		change, e := os.ReadFile("../../../migrations/029_serviceticket_records.sql")
 		must(t, e)
 		exec(string(change))
 		exec(string(change))
