@@ -1,7 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
-import { BarChart3, Check, SlidersHorizontal } from 'lucide-react';
-import { useOAStore } from '@/store/OAStoreContext';
+import {
+  AlertTriangle,
+  BarChart3,
+  Check,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react';
 import {
   EChart,
   OA_CHART_COLORS,
@@ -14,15 +19,78 @@ import {
   PageShell,
   SurfaceCard,
 } from '@/components/ui/StripeKit';
+import {
+  getQuarterRatios,
+  saveQuarterRatios,
+  validateQuarterRatios,
+  type QuarterRatioConfig,
+} from '@/services/api/analyticsKpi.api';
+import { API_MODE } from '@/services/http';
+import { useOAStore } from '@/store/OAStoreContext';
 
-const ANNUAL_TARGET_WAN = 6200;
+const RATIO_PRESETS: { label: string; ratios: QuarterRatioConfig }[] = [
+  { label: '前低后高 15/15/30/40', ratios: { q1: 15, q2: 15, q3: 30, q4: 40 } },
+  { label: '四季均衡 25/25/25/25', ratios: { q1: 25, q2: 25, q3: 25, q4: 25 } },
+  { label: '旺季冲刺 15/20/25/40', ratios: { q1: 15, q2: 20, q3: 25, q4: 40 } },
+];
 
 export const TargetRatioPage: React.FC = () => {
-  const { targetRatios, updateTargetRatios, pushToast } = useOAStore();
-  const [draft, setDraft] = useState(targetRatios);
+  const { targetRatios, visibleSalesTargets, updateTargetRatios, pushToast } = useOAStore();
+  const [draft, setDraft] = useState<QuarterRatioConfig>(targetRatios);
+  const [saving, setSaving] = useState(false);
 
-  const sum = draft.q1 + draft.q2 + draft.q3 + draft.q4;
-  const isValid = Math.abs(sum - 100) < 0.01;
+  useEffect(() => {
+    setDraft(targetRatios);
+  }, [targetRatios]);
+
+  useEffect(() => {
+    if (API_MODE !== 'remote') return;
+    const ac = new AbortController();
+    getQuarterRatios(targetRatios, ac.signal)
+      .then((res) => {
+        if (res.source === 'remote') {
+          setDraft(res.data);
+        }
+      })
+      .catch(() => {});
+    return () => ac.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const annualTargetWan = useMemo(() => {
+    const sum = visibleSalesTargets.reduce(
+      (s, t) => s + (t.productTargetWan || 0) + (t.renewTargetWan || 0),
+      0
+    );
+    return sum > 0 ? sum : 6200;
+  }, [visibleSalesTargets]);
+
+  const validation = useMemo(() => validateQuarterRatios(draft), [draft]);
+
+  const handleAutoBalanceQ4 = () => {
+    const used = draft.q1 + draft.q2 + draft.q3;
+    if (used > 100) {
+      pushToast('Q1~Q3 合计已超过 100%，请先调低前三个季度比例', 'warning');
+      return;
+    }
+    setDraft((prev) => ({ ...prev, q4: Number((100 - used).toFixed(1)) }));
+  };
+
+  const handleSave = async () => {
+    if (!validation.ok) {
+      pushToast(validation.message || 'Q1~Q4 季度权重合计必须严格等于 100%', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await saveQuarterRatios(draft);
+      updateTargetRatios(res.data);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '季度权重保存失败', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const option: EChartsOption = useMemo(() => {
     const vals = [draft.q1, draft.q2, draft.q3, draft.q4];
@@ -40,9 +108,9 @@ export const TargetRatioPage: React.FC = () => {
         valueFormatter: (v) => `${v}%`,
         footerFormatter: (items) => {
           const val = Number(items[0]?.value ?? 0);
-          const amt = Math.round((ANNUAL_TARGET_WAN * val) / 100);
+          const amt = Math.round((annualTargetWan * val) / 100);
           return `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;">
-            <span style="color:#64748B;">对应年度拆解 (6,200万)</span>
+            <span style="color:#64748B;">对应年度拆解 (${annualTargetWan.toLocaleString('zh-CN')}万)</span>
             <span style="font-weight:700;color:#2356D8;font-variant-numeric:tabular-nums;">¥${amt.toLocaleString('zh-CN')}万</span>
           </div>`;
         },
@@ -57,7 +125,7 @@ export const TargetRatioPage: React.FC = () => {
       },
       yAxis: {
         type: 'value',
-        max: 60,
+        max: Math.max(60, Math.ceil(Math.max(...vals, 25) / 10) * 10 + 10),
         axisLabel: { formatter: '{value}%', color: OA_CHART_COLORS.muted, fontSize: 11 },
         splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
       },
@@ -102,38 +170,73 @@ export const TargetRatioPage: React.FC = () => {
         },
       ],
     };
-  }, [draft]);
+  }, [annualTargetWan, draft]);
 
   return (
     <PageShell>
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ring-1 ring-inset ${
-            isValid
-              ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
-              : 'bg-rose-50 text-[#BE123C] ring-rose-200/80'
-          }`}
-        >
-          {isValid && <Check className="h-3.5 w-3.5" />}
-          季度权重合计 {sum}%{isValid ? '' : '（需等于 100%）'}
-        </span>
-        <button
-          type="button"
-          onClick={() => {
-            if (!isValid) {
-              pushToast(`四个季度权重合计需为 100%（当前 ${sum}%）`, 'warning');
-              return;
-            }
-            updateTargetRatios(draft);
-          }}
-          className="oa-btn-brand h-8 px-4 text-xs"
-        >
-          保存配置
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ring-1 ring-inset ${
+              validation.ok
+                ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
+                : 'bg-rose-50 text-[#BE123C] ring-rose-200/80'
+            }`}
+          >
+            {validation.ok ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <AlertTriangle className="h-3.5 w-3.5" />
+            )}
+            季度权重合计 {validation.sum}%
+            {!validation.ok &&
+              ` · ${validation.diff > 0 ? `还差 ${validation.diff}%` : `超出 ${Math.abs(validation.diff)}%`}`}
+          </span>
+
+          <div className="hidden items-center gap-1.5 md:flex">
+            {RATIO_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => setDraft(preset.ratios)}
+                className="rounded-lg border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-[#9BB8FD] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {!validation.ok && (
+            <button
+              type="button"
+              onClick={handleAutoBalanceQ4}
+              className="oa-btn-ghost h-8 px-3 text-xs"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              自动补齐 Q4
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!validation.ok || saving}
+            onClick={handleSave}
+            className="oa-btn-brand h-8 px-4 text-xs disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {saving ? '保存中...' : '保存配置'}
+          </button>
+        </div>
       </FilterToolbar>
 
-      <div className="grid grid-cols-1 gap-4 p-6 lg:grid-cols-12">
-        <SurfaceCard title="季度权重滑块" icon={<SlidersHorizontal className="h-3.5 w-3.5" />} tone="brand" className="lg:col-span-5">
+      <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-12 lg:p-6">
+        <SurfaceCard
+          title="Q1~Q4 季度权重分配"
+          badge={`基准 ¥${annualTargetWan.toLocaleString('zh-CN')}万`}
+          icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+          tone="brand"
+          className="lg:col-span-5"
+        >
           <CategoryBar
             className="mb-4"
             height={8}
@@ -159,14 +262,19 @@ export const TargetRatioPage: React.FC = () => {
                   <span className="font-semibold text-slate-700">{label}</span>
                   <div className="flex items-center gap-1.5">
                     <span className="mr-1 text-[11px] tabular-nums text-slate-400">
-                      ¥{Math.round((ANNUAL_TARGET_WAN * draft[key]) / 100).toLocaleString('zh-CN')}万
+                      ¥{Math.round((annualTargetWan * draft[key]) / 100).toLocaleString('zh-CN')}万
                     </span>
                     <input
                       type="number"
                       min={0}
                       max={100}
                       value={draft[key]}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, [key]: Number(e.target.value) || 0 }))}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          [key]: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                        }))
+                      }
                       className="oa-input h-7 w-16 py-0 text-right font-semibold tabular-nums"
                     />
                     <span className="text-slate-400">%</span>
@@ -176,8 +284,10 @@ export const TargetRatioPage: React.FC = () => {
                   type="range"
                   min={0}
                   max={60}
-                  value={draft[key]}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, [key]: Number(e.target.value) || 0 }))}
+                  value={Math.min(60, draft[key])}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, [key]: Math.max(0, Number(e.target.value) || 0) }))
+                  }
                   className="mt-2 w-full accent-[#2356D8]"
                 />
               </div>
@@ -185,7 +295,12 @@ export const TargetRatioPage: React.FC = () => {
           </div>
         </SurfaceCard>
 
-        <SurfaceCard title="季度权重分布" icon={<BarChart3 className="h-3.5 w-3.5" />} tone="emerald" className="lg:col-span-7">
+        <SurfaceCard
+          title="季度权重分布"
+          icon={<BarChart3 className="h-3.5 w-3.5" />}
+          tone="emerald"
+          className="lg:col-span-7"
+        >
           <EChart option={option} height={328} />
         </SurfaceCard>
       </div>

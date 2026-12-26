@@ -22,26 +22,36 @@ import {
 } from 'lucide-react';
 import { EChart, areaFade, hGradient, vGradient } from '@/components/common/EChart';
 import { BRAND_CONFIG } from '@/config/brand';
+import {
+  computeCommandScreenSnapshot,
+  getCommandScreenSnapshot,
+  type CommandScreenSnapshot,
+} from '@/services/api/analyticsKpi.api';
+import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 import { getNowDateTimeStr } from '@/utils/date';
 
-const REGION_FACTOR: Record<string, { baseDirect: number; target: number; trendScale: number }> = {
-  全部大区: { baseDirect: 6322, target: 11800, trendScale: 1 },
-  华南大区: { baseDirect: 2514, target: 5200, trendScale: 0.44 },
-  华东大区: { baseDirect: 1980, target: 3500, trendScale: 0.29 },
-  华北大区: { baseDirect: 1190, target: 2000, trendScale: 0.17 },
-  西南大区: { baseDirect: 638, target: 1100, trendScale: 0.1 },
-};
+const REGIONS = ['全部大区', '华南大区', '华东大区', '华北大区', '西南大区'] as const;
 
 export const CommandScreenPage: React.FC = () => {
   const navigate = useNavigate();
-  const { channels, projects, hubData, liveEvents, todoCount } = useOAStore();
+  const {
+    channels,
+    projects,
+    hubData,
+    salesTargets,
+    liveEvents,
+    todoCount,
+    isFeatureEnabled,
+  } = useOAStore();
+
   const [nowText, setNowText] = useState(() => getNowDateTimeStr());
   const [darkMode, setDarkMode] = useState(true);
   const [liveOn, setLiveOn] = useState(true);
-  const [isFs, setIsFs] = useState(false);
+  const [isFs, setIsFs] = useState(() => Boolean(document.fullscreenElement));
   const [pulseDelta, setPulseDelta] = useState(0);
   const [activeRegion, setActiveRegion] = useState<string>('全部大区');
+  const [remoteSnapshot, setRemoteSnapshot] = useState<CommandScreenSnapshot | null>(null);
 
   useEffect(() => {
     const clock = window.setInterval(() => {
@@ -53,104 +63,103 @@ export const CommandScreenPage: React.FC = () => {
     return () => window.clearInterval(clock);
   }, [liveOn]);
 
+  useEffect(() => {
+    const onFsChange = () => setIsFs(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen?.().catch(() => {});
-      setIsFs(true);
     } else {
       document.exitFullscreen?.().catch(() => {});
-      setIsFs(false);
     }
   };
 
-  const regionConf = REGION_FACTOR[activeRegion] || REGION_FACTOR['全部大区'];
-  const scopedChannels = useMemo(
-    () => (activeRegion === '全部大区' ? channels : channels.filter((c) => c.region === activeRegion)),
-    [channels, activeRegion]
+  const localSnapshot = useMemo(
+    () =>
+      computeCommandScreenSnapshot({
+        activeRegion,
+        pulseDelta,
+        channels,
+        projects,
+        salesContracts: hubData.salesContracts || [],
+        projectDeliveries: hubData.projectDelivery || [],
+        salesTargets,
+        liveEvents,
+        todoCount,
+        isFeatureEnabled,
+      }),
+    [
+      activeRegion,
+      pulseDelta,
+      channels,
+      projects,
+      hubData.salesContracts,
+      hubData.projectDelivery,
+      salesTargets,
+      liveEvents,
+      todoCount,
+      isFeatureEnabled,
+    ]
   );
 
-  // 实时汇总在手销售合同签约额与已回款额（单位：万元）
-  const liveContractStats = useMemo(() => {
-    const contracts = hubData.salesContracts || [];
-    const signedWan = contracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000;
-    const receivedWan =
-      contracts.reduce(
-        (s, c) => s + (c.receivedAmount ?? Math.round(((c.amount || 0) * (c.progress || 0)) / 100)),
-        0
-      ) / 10000;
-    const uncollectedWan = Math.max(0, signedWan - receivedWan);
-    return { signedWan, receivedWan, uncollectedWan };
-  }, [hubData.salesContracts]);
+  useEffect(() => {
+    if (API_MODE !== 'remote') {
+      setRemoteSnapshot(null);
+      return;
+    }
+    const ac = new AbortController();
+    getCommandScreenSnapshot(
+      {
+        activeRegion,
+        pulseDelta,
+        channels,
+        projects,
+        salesContracts: hubData.salesContracts || [],
+        projectDeliveries: hubData.projectDelivery || [],
+        salesTargets,
+        liveEvents,
+        todoCount,
+        isFeatureEnabled,
+      },
+      ac.signal
+    )
+      .then((res) => {
+        if (res.source === 'remote') setRemoteSnapshot(res.data);
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [
+    activeRegion,
+    pulseDelta,
+    channels,
+    projects,
+    hubData.salesContracts,
+    hubData.projectDelivery,
+    salesTargets,
+    liveEvents,
+    todoCount,
+    isFeatureEnabled,
+  ]);
 
-  const channelTotal = useMemo(
-    () => scopedChannels.reduce((s, c) => s + c.actualAmount, 0),
-    [scopedChannels]
-  );
-  const liveDirectAdd = Math.round(liveContractStats.signedWan * regionConf.trendScale);
-  const directTotal = regionConf.baseDirect + liveDirectAdd;
-  const grandTotal = directTotal + channelTotal;
-  const targetTotal = regionConf.target;
-  const achieveRate = Number(((grandTotal / Math.max(1, targetTotal)) * 100).toFixed(1));
-  const directRatio = grandTotal > 0 ? Math.round((directTotal / grandTotal) * 100) : 50;
-
-  // 实时回款达成率（结合历史已结基础盘与在手合同实收回款）
-  const collectRateNum = useMemo(() => {
-    const baseSigned = regionConf.baseDirect;
-    const baseCollected = regionConf.baseDirect * 0.905;
-    const totalS = baseSigned + liveContractStats.signedWan * regionConf.trendScale;
-    const totalR = baseCollected + liveContractStats.receivedWan * regionConf.trendScale;
-    return Number(((totalR / Math.max(1, totalS)) * 100).toFixed(1));
-  }, [regionConf, liveContractStats]);
-
-  // 动态风险预警雷达（直连合同待收、渠道超期未访、交付缺失验收件）
-  const liveRiskAlerts = useMemo(() => {
-    const alerts: { name: string; status: string; cls: string }[] = [];
-    (hubData.salesContracts || []).forEach((sc) => {
-      const rec = sc.receivedAmount ?? Math.round(((sc.amount || 0) * (sc.progress || 0)) / 100);
-      const rem = Math.max(0, (sc.amount || 0) - rec);
-      if (rem > 0 && (sc.extra?.includes('逾期') || sc.subGroup?.includes('预警'))) {
-        alerts.push({
-          name: `${sc.customer.slice(0, 6)}待收尾款`,
-          status: `待收 ¥${(rem / 10000).toFixed(1)}万`,
-          cls: 'bg-rose-500/15 text-rose-400',
-        });
-      }
-    });
-    channels
-      .filter((c) => c.overdueFollowDays > 14)
-      .forEach((c) => {
-        alerts.push({
-          name: `${c.name.slice(0, 8)}渠道跟进`,
-          status: `超 ${c.overdueFollowDays} 天未访`,
-          cls: 'bg-amber-500/15 text-amber-300',
-        });
-      });
-    (hubData.projectDelivery || [])
-      .filter((d) => d.status !== '完成' && d.deliveryChecks && !d.deliveryChecks.every(Boolean))
-      .forEach((d) => {
-        const doneDocs = d.deliveryChecks!.filter(Boolean).length;
-        alerts.push({
-          name: `${d.title.slice(0, 9)}`,
-          status: `验收件 ${doneDocs}/4`,
-          cls: 'bg-sky-500/15 text-sky-300',
-        });
-      });
-    return alerts.slice(0, 4);
-  }, [hubData.salesContracts, hubData.projectDelivery, channels]);
+  const snap = remoteSnapshot ?? localSnapshot;
 
   const inkPrimary = darkMode ? '#F8FAFC' : '#0F172A';
   const inkMuted = darkMode ? '#94A3B8' : '#64748B';
   const gridLine = darkMode ? 'rgba(148,163,184,0.13)' : '#E2E8F0';
 
-  const gaugeOption: EChartsOption = useMemo(
-    () => ({
+  const gaugeOption: EChartsOption = useMemo(() => {
+    const safeAchieve = Number.isFinite(snap.achieveRate) ? Math.max(0, snap.achieveRate) : 0;
+    return {
       series: [
         {
           type: 'gauge',
           startAngle: 210,
           endAngle: -30,
           min: 0,
-          max: 140,
+          max: Math.max(140, Math.ceil(safeAchieve / 20) * 20),
           radius: '94%',
           center: ['50%', '58%'],
           progress: {
@@ -161,7 +170,10 @@ export const CommandScreenPage: React.FC = () => {
           },
           axisLine: {
             roundCap: true,
-            lineStyle: { width: 15, color: [[1, darkMode ? 'rgba(148,163,184,0.16)' : '#E2E8F0']] },
+            lineStyle: {
+              width: 15,
+              color: [[1, darkMode ? 'rgba(148,163,184,0.16)' : '#E2E8F0']],
+            },
           },
           pointer: { show: false },
           axisTick: { show: false },
@@ -180,21 +192,37 @@ export const CommandScreenPage: React.FC = () => {
             fontSize: 11.5,
             color: inkMuted,
           },
-          data: [{ value: achieveRate, name: `${activeRegion}目标达成率` }],
+          data: [{ value: safeAchieve, name: `${snap.activeRegion}目标达成率` }],
         },
       ],
-    }),
-    [achieveRate, activeRegion, darkMode, inkMuted]
-  );
+    };
+  }, [snap.achieveRate, snap.activeRegion, darkMode, inkMuted]);
 
   const trendOption: EChartsOption = useMemo(() => {
-    const s = regionConf.trendScale;
-    const signed = [620, 740, 910, 980, 1120, 1290, 1080, 1160, 1340, 1280, 1390, 1520 + pulseDelta * 2].map((v) =>
-      Math.round(v * s)
-    );
-    const collected = [510, 620, 780, 840, 930, 1090, 960, 1020, 1180, 1140, 1240, 1365 + pulseDelta].map((v) =>
-      Math.round(v * s)
-    );
+    const series: EChartsOption['series'] = [
+      {
+        name: snap.contractEnabled ? '累计签约' : '商机赢单',
+        type: 'line',
+        smooth: 0.36,
+        symbolSize: 6,
+        data: snap.monthlySigned,
+        lineStyle: { width: 2.5, color: '#38BDF8' },
+        itemStyle: { color: '#38BDF8' },
+        areaStyle: { color: areaFade('56, 189, 248', darkMode ? 0.28 : 0.18, 0.01) },
+      },
+    ];
+    if (snap.contractEnabled) {
+      series.push({
+        name: '实际回款',
+        type: 'line',
+        smooth: 0.36,
+        symbolSize: 6,
+        data: snap.monthlyCollected,
+        lineStyle: { width: 2.5, color: '#10B981' },
+        itemStyle: { color: '#10B981' },
+        areaStyle: { color: areaFade('16, 185, 129', darkMode ? 0.24 : 0.14, 0.01) },
+      });
+    }
     return {
       tooltip: {
         trigger: 'axis',
@@ -215,33 +243,34 @@ export const CommandScreenPage: React.FC = () => {
         axisLabel: { color: inkMuted, fontSize: 11, formatter: '{value}万' },
         splitLine: { lineStyle: { color: gridLine, type: 'dashed' } },
       },
-      series: [
-        {
-          name: '累计签约',
-          type: 'line',
-          smooth: 0.36,
-          symbolSize: 6,
-          data: signed,
-          lineStyle: { width: 2.5, color: '#38BDF8' },
-          itemStyle: { color: '#38BDF8' },
-          areaStyle: { color: areaFade('56, 189, 248', darkMode ? 0.28 : 0.18, 0.01) },
-        },
-        {
-          name: '实际回款',
-          type: 'line',
-          smooth: 0.36,
-          symbolSize: 6,
-          data: collected,
-          lineStyle: { width: 2.5, color: '#10B981' },
-          itemStyle: { color: '#10B981' },
-          areaStyle: { color: areaFade('16, 185, 129', darkMode ? 0.24 : 0.14, 0.01) },
-        },
-      ],
+      series,
     };
-  }, [darkMode, gridLine, inkMuted, inkPrimary, pulseDelta, regionConf.trendScale]);
+  }, [darkMode, gridLine, inkMuted, inkPrimary, snap.contractEnabled, snap.monthlyCollected, snap.monthlySigned]);
 
   const dualTrackOption: EChartsOption = useMemo(() => {
-    const s = regionConf.trendScale;
+    const series: EChartsOption['series'] = [
+      {
+        name: '直签大客户',
+        type: 'bar',
+        stack: 'total',
+        barMaxWidth: 26,
+        data: snap.quarterDirect,
+        itemStyle: {
+          color: '#2356D8',
+          borderRadius: snap.channelEnabled ? [0, 0, 4, 4] : [4, 4, 4, 4],
+        },
+      },
+    ];
+    if (snap.channelEnabled) {
+      series.push({
+        name: '渠道伙伴',
+        type: 'bar',
+        stack: 'total',
+        barMaxWidth: 26,
+        data: snap.quarterChannel,
+        itemStyle: { color: '#38BDF8', borderRadius: [4, 4, 0, 0] },
+      });
+    }
     return {
       tooltip: {
         trigger: 'axis',
@@ -262,30 +291,13 @@ export const CommandScreenPage: React.FC = () => {
         axisLabel: { color: inkMuted, fontSize: 11 },
         splitLine: { lineStyle: { color: gridLine, type: 'dashed' } },
       },
-      series: [
-        {
-          name: '直签大客户',
-          type: 'bar',
-          stack: 'total',
-          barMaxWidth: 26,
-          data: [1220, 1580, 1940, 2188].map((v) => Math.round(v * s)),
-          itemStyle: { color: '#2356D8', borderRadius: [0, 0, 4, 4] },
-        },
-        {
-          name: '渠道代理伙伴',
-          type: 'bar',
-          stack: 'total',
-          barMaxWidth: 26,
-          data: [980, 1410, 1790, 2067].map((v) => Math.round(v * s)),
-          itemStyle: { color: '#38BDF8', borderRadius: [4, 4, 0, 0] },
-        },
-      ],
+      series,
     };
-  }, [darkMode, gridLine, inkMuted, inkPrimary, regionConf.trendScale]);
+  }, [darkMode, gridLine, inkMuted, inkPrimary, snap.channelEnabled, snap.quarterChannel, snap.quarterDirect]);
 
   const regionBarOption: EChartsOption = useMemo(() => {
-    const regions = ['西南大区', '华北大区', '华东大区', '华南大区'];
-    const vals = [1420, 2380, 3890, 5485];
+    const regions = snap.regionRanking.map((r) => r.region);
+    const vals = snap.regionRanking.map((r) => r.amountWan);
     return {
       tooltip: {
         trigger: 'axis',
@@ -294,7 +306,7 @@ export const CommandScreenPage: React.FC = () => {
         borderColor: darkMode ? '#1E3A6D' : '#DCE3EE',
         textStyle: { color: inkPrimary, fontSize: 12 },
       },
-      grid: { left: 6, right: 48, top: 8, bottom: 8, containLabel: true },
+      grid: { left: 6, right: 56, top: 8, bottom: 8, containLabel: true },
       xAxis: { type: 'value', show: false },
       yAxis: {
         type: 'category',
@@ -320,27 +332,29 @@ export const CommandScreenPage: React.FC = () => {
                   : '#CBD5E1',
             },
           })),
-          label: { show: true, position: 'right', formatter: '¥{c}万', color: inkMuted, fontSize: 11, fontWeight: 700 },
+          label: {
+            show: true,
+            position: 'right',
+            formatter: '¥{c}万',
+            color: inkMuted,
+            fontSize: 11,
+            fontWeight: 700,
+          },
         },
       ],
     };
-  }, [activeRegion, darkMode, inkMuted, inkPrimary]);
+  }, [activeRegion, darkMode, inkMuted, inkPrimary, snap.regionRanking]);
 
   const regionEvents = useMemo(
     () => ({
       click: (params: unknown) => {
         const name = (params as { name?: string })?.name;
-        if (name && REGION_FACTOR[name]) {
+        if (name && (REGIONS as readonly string[]).includes(name)) {
           setActiveRegion((prev) => (prev === name ? '全部大区' : name));
         }
       },
     }),
     []
-  );
-
-  const visibleEvents = useMemo(
-    () => (activeRegion === '全部大区' ? liveEvents : liveEvents.filter((e) => e.region === activeRegion)),
-    [activeRegion, liveEvents]
   );
 
   const panelShell = (extra = '') =>
@@ -350,6 +364,71 @@ export const CommandScreenPage: React.FC = () => {
         : 'border-[#DCE3EE] bg-white/95 backdrop-blur-sm shadow-[0_2px_12px_rgba(15,23,42,0.04)] hover:border-[#B6CBFE]'
     } ${extra}`;
 
+  const kpiCards = [
+    {
+      label: `${snap.activeRegion}累计签约`,
+      val: `¥${snap.grandTotalWan.toLocaleString('zh-CN')}万`,
+      trend: snap.isEmptyData ? '0.0%' : `${snap.achieveRate.toFixed(1)}%`,
+      sub: snap.targetTotalWan > 0 ? `年度目标 ¥${snap.targetTotalWan.toLocaleString('zh-CN')}万` : '暂未设置目标',
+      pct: Math.min(100, Math.max(0, Math.round(snap.achieveRate))),
+      accent: 'text-sky-300',
+      bar: 'from-[#2356D8] to-[#38BDF8]',
+    },
+    {
+      label: '直签大客户签约',
+      val: `¥${snap.directTotalWan.toLocaleString('zh-CN')}万`,
+      trend: `${snap.directRatio}%`,
+      sub: snap.grandTotalWan > 0 ? `占总盘 ${snap.directRatio}%` : '暂无签约数据',
+      pct: snap.directRatio,
+      accent: 'text-[#60A5FA]',
+      bar: 'from-[#2356D8] to-[#60A5FA]',
+    },
+    {
+      label: snap.channelEnabled ? '渠道代理贡献' : '渠道模块',
+      val: snap.channelEnabled ? `¥${snap.channelTotalWan.toLocaleString('zh-CN')}万` : '未启用',
+      trend: snap.channelEnabled ? `${snap.channelRatio}%` : '—',
+      sub: snap.channelEnabled
+        ? `${snap.activeChannelCount} 家活跃渠道伙伴`
+        : '当前版本未开启渠道体系',
+      pct: snap.channelEnabled ? snap.channelRatio : 0,
+      accent: 'text-emerald-400',
+      bar: 'from-[#0F8A5F] to-[#34D399]',
+    },
+    {
+      label: snap.contractEnabled ? '合同回款达成率' : '合同回款',
+      val: snap.contractEnabled ? `${snap.collectRate.toFixed(1)}%` : '—',
+      trend: snap.contractEnabled ? (snap.isEmptyData ? '0.0%' : '正常') : '商机口径',
+      sub: snap.contractEnabled
+        ? `待收尾款 ¥${snap.uncollectedWan.toFixed(1)}万`
+        : '按商机签约口径汇总',
+      pct: snap.contractEnabled ? Math.min(100, Math.max(0, Math.round(snap.collectRate))) : 0,
+      accent: 'text-amber-300',
+      bar: 'from-[#D97706] to-[#FBBF24]',
+    },
+    {
+      label: '在跟项目 / 待审单据',
+      val: `${snap.projectCount} / ${snap.todoCount}`,
+      trend: snap.todoCount > 0 ? `${snap.todoCount} 待办` : '已清零',
+      sub: snap.isEmptyData ? '暂无业务单据' : '全流程实时监测',
+      pct: snap.projectCount > 0 ? Math.min(100, Math.round((snap.projectCount / (snap.projectCount + 4)) * 100)) : 0,
+      accent: 'text-indigo-300',
+      bar: 'from-[#4338CA] to-[#818CF8]',
+    },
+  ];
+
+  const navShortcuts = [
+    { label: '实时进度', path: '/application/analysis/realtimeProgress', icon: Activity, enabled: true },
+    { label: '渠道分析', path: '/application/analysis/channelAnalytics', icon: GitMerge, enabled: snap.channelEnabled },
+    { label: '经营透视', path: '/application/analysis/salesBoardQuarterlyStatistics', icon: BarChart3, enabled: true },
+  ].filter((x) => x.enabled);
+
+  const riskToneClass = (tone: 'rose' | 'amber' | 'sky' | 'emerald') => {
+    if (tone === 'rose') return 'bg-rose-500/15 text-rose-400';
+    if (tone === 'amber') return 'bg-amber-500/15 text-amber-400';
+    if (tone === 'sky') return 'bg-sky-500/15 text-sky-400';
+    return 'bg-emerald-500/15 text-emerald-400';
+  };
+
   return (
     <div
       className={`relative flex min-h-screen w-full flex-col overflow-x-hidden transition-colors duration-300 ${
@@ -358,7 +437,6 @@ export const CommandScreenPage: React.FC = () => {
           : 'cockpit-grid-light bg-[#F3F6FA] text-slate-900'
       }`}
     >
-      {/* 顶部柔和钴蓝氛围光晕（暗色指挥模式） */}
       {darkMode && (
         <div
           aria-hidden="true"
@@ -386,7 +464,7 @@ export const CommandScreenPage: React.FC = () => {
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-emerald-400 ring-1 ring-emerald-500/35">
               <span className={`h-1.5 w-1.5 rounded-full bg-emerald-400 ${liveOn ? 'animate-ping' : ''}`} />
-              LIVE 实时监控
+              LIVE
             </span>
             {activeRegion !== '全部大区' && (
               <button
@@ -394,7 +472,7 @@ export const CommandScreenPage: React.FC = () => {
                 onClick={() => setActiveRegion('全部大区')}
                 className="inline-flex items-center gap-1 rounded-full bg-[#2356D8] px-2.5 py-0.5 text-[10.5px] font-semibold text-white transition hover:bg-[#1B44B0]"
               >
-                <span>区域钻取：{activeRegion}</span>
+                <span>{activeRegion}</span>
                 <RotateCcw className="h-3 w-3" />
               </button>
             )}
@@ -402,13 +480,8 @@ export const CommandScreenPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 text-xs">
-          {/* 快捷直达分析入口 */}
           <div className="mr-1 hidden items-center gap-1.5 xl:flex">
-            {[
-              { label: '实时进度报表', path: '/application/analysis/realtimeProgress', icon: Activity },
-              { label: '渠道分析', path: '/application/analysis/channelAnalytics', icon: GitMerge },
-              { label: '经营透视', path: '/application/analysis/salesBoardQuarterlyStatistics', icon: BarChart3 },
-            ].map((item) => {
+            {navShortcuts.map((item) => {
               const Icon = item.icon;
               return (
                 <button
@@ -459,9 +532,13 @@ export const CommandScreenPage: React.FC = () => {
                 ? 'border-[#1E3A6D] bg-[#0F2347] text-slate-200 hover:border-sky-400/50'
                 : 'border-[#CBD5E1] bg-[#F8FAFC] text-slate-700 hover:bg-white'
             }`}
-            title="切换深蓝暗黑 / 浅色投影模式"
+            title="切换暗色 / 亮色模式"
           >
-            {darkMode ? <Sun className="h-3.5 w-3.5 text-amber-300" /> : <Moon className="h-3.5 w-3.5 text-[#2356D8]" />}
+            {darkMode ? (
+              <Sun className="h-3.5 w-3.5 text-amber-300" />
+            ) : (
+              <Moon className="h-3.5 w-3.5 text-[#2356D8]" />
+            )}
             <span className="hidden sm:inline">{darkMode ? '浅色投影' : '深蓝暗黑'}</span>
           </button>
 
@@ -489,55 +566,9 @@ export const CommandScreenPage: React.FC = () => {
         </div>
       </header>
 
-      {/* 核心 KPI 顶带（含发光顶线、趋势胶囊与双轨占比条） */}
+      {/* 五联核心 KPI 指标顶带 */}
       <div className="relative z-10 grid grid-cols-2 gap-3.5 px-6 pt-4 lg:grid-cols-5">
-        {[
-          {
-            label: `${activeRegion}累计签约总额`,
-            val: `¥${grandTotal.toLocaleString('zh-CN')}万`,
-            trend: '+24.6%',
-            sub: `目标达成 ${achieveRate}%`,
-            pct: Math.min(100, Math.round(achieveRate)),
-            accent: 'text-sky-300',
-            bar: 'from-[#2356D8] to-[#38BDF8]',
-          },
-          {
-            label: '直签大客户签约',
-            val: `¥${directTotal.toLocaleString('zh-CN')}万`,
-            trend: '+18.2%',
-            sub: `占双轨总盘 ${directRatio}%`,
-            pct: directRatio,
-            accent: 'text-[#60A5FA]',
-            bar: 'from-[#2356D8] to-[#60A5FA]',
-          },
-          {
-            label: '渠道代理贡献额',
-            val: `¥${channelTotal.toLocaleString('zh-CN')}万`,
-            trend: '+31.4%',
-            sub: `${scopedChannels.length} 家活跃渠道伙伴`,
-            pct: 100 - directRatio,
-            accent: 'text-emerald-400',
-            bar: 'from-[#0F8A5F] to-[#34D399]',
-          },
-          {
-            label: '合同回款达成率',
-            val: `${collectRateNum}%`,
-            trend: '+3.8%',
-            sub: `在手合同待收 ¥${liveContractStats.uncollectedWan.toFixed(1)}万`,
-            pct: collectRateNum,
-            accent: 'text-amber-300',
-            bar: 'from-[#D97706] to-[#FBBF24]',
-          },
-          {
-            label: '在跟项目 / 待审单据',
-            val: `${projects.length} / ${todoCount}`,
-            trend: '4.9 分',
-            sub: '平均审批耗时 2.4h',
-            pct: 92,
-            accent: 'text-indigo-300',
-            bar: 'from-[#4338CA] to-[#818CF8]',
-          },
-        ].map((k, idx) => (
+        {kpiCards.map((k, idx) => (
           <motion.div
             key={k.label}
             initial={{ opacity: 0, y: 8 }}
@@ -552,7 +583,11 @@ export const CommandScreenPage: React.FC = () => {
               />
             )}
             <div className="flex items-center justify-between gap-2">
-              <span className={`truncate text-[11.5px] font-medium ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              <span
+                className={`truncate text-[11.5px] font-medium ${
+                  darkMode ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
                 {k.label}
               </span>
               <span
@@ -566,23 +601,29 @@ export const CommandScreenPage: React.FC = () => {
                 {k.trend}
               </span>
             </div>
-            <div className={`mt-1.5 text-2xl font-extrabold tracking-tight tabular-nums ${darkMode ? k.accent : 'text-[#1D46B8]'}`}>
+            <div
+              className={`mt-1.5 text-2xl font-extrabold tracking-tight tabular-nums ${
+                darkMode ? k.accent : 'text-[#1D46B8]'
+              }`}
+            >
               {k.val}
             </div>
             <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-500/20">
               <div
                 className={`h-full rounded-full bg-gradient-to-r ${k.bar} transition-all duration-500`}
-                style={{ width: `${Math.max(8, Math.min(100, k.pct))}%` }}
+                style={{ width: `${Math.max(0, Math.min(100, k.pct))}%` }}
               />
             </div>
-            <div className={`mt-1.5 text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>{k.sub}</div>
+            <div className={`mt-1.5 text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              {k.sub}
+            </div>
           </motion.div>
         ))}
       </div>
 
       {/* 三列大屏主体 */}
       <div className="relative z-10 grid flex-1 grid-cols-1 gap-4 px-6 py-4 lg:grid-cols-12">
-        {/* 左列：目标达成仪表盘 + 双轨柱图 */}
+        {/* 左列：目标达成仪表盘 + 双轨季度对比 */}
         <div className="flex flex-col gap-4 lg:col-span-3">
           <div className={panelShell()}>
             {darkMode && (
@@ -590,18 +631,37 @@ export const CommandScreenPage: React.FC = () => {
             )}
             <div className="mb-1 flex items-center justify-between text-xs font-semibold">
               <span>年度总目标达成率</span>
-              <span className="tabular-nums text-emerald-400">目标 ¥{targetTotal.toLocaleString('zh-CN')}万</span>
+              <span className="tabular-nums text-emerald-400">
+                目标 ¥{snap.targetTotalWan.toLocaleString('zh-CN')}万
+              </span>
             </div>
-            <EChart option={gaugeOption} height={206} theme={darkMode ? 'dark-command' : 'commercial-oa-2026'} />
-            <div className={`mt-1 grid grid-cols-2 gap-2 border-t pt-2.5 text-[11px] ${darkMode ? 'border-[#1E3A6D]/60' : 'border-[#E8EDF5]'}`}>
+            <EChart
+              option={gaugeOption}
+              height={206}
+              theme={darkMode ? 'dark-command' : 'commercial-oa-2026'}
+            />
+            <div
+              className={`mt-1 grid grid-cols-2 gap-2 border-t pt-2.5 text-[11px] ${
+                darkMode ? 'border-[#1E3A6D]/60' : 'border-[#E8EDF5]'
+              }`}
+            >
               <div>
                 <div className={darkMode ? 'text-slate-400' : 'text-slate-500'}>已完成签约</div>
-                <div className="mt-0.5 font-bold tabular-nums text-sky-400">¥{grandTotal.toLocaleString('zh-CN')}万</div>
+                <div className="mt-0.5 font-bold tabular-nums text-sky-400">
+                  ¥{snap.grandTotalWan.toLocaleString('zh-CN')}万
+                </div>
               </div>
               <div className="text-right">
-                <div className={darkMode ? 'text-slate-400' : 'text-slate-500'}>超额/差额</div>
-                <div className={`mt-0.5 font-bold tabular-nums ${grandTotal >= targetTotal ? 'text-emerald-400' : 'text-amber-400'}`}>
-                  {grandTotal >= targetTotal ? '+' : ''}¥{(grandTotal - targetTotal).toLocaleString('zh-CN')}万
+                <div className={darkMode ? 'text-slate-400' : 'text-slate-500'}>目标差额</div>
+                <div
+                  className={`mt-0.5 font-bold tabular-nums ${
+                    snap.grandTotalWan >= snap.targetTotalWan
+                      ? 'text-emerald-400'
+                      : 'text-amber-400'
+                  }`}
+                >
+                  {snap.grandTotalWan >= snap.targetTotalWan ? '+' : ''}¥
+                  {(snap.grandTotalWan - snap.targetTotalWan).toLocaleString('zh-CN')}万
                 </div>
               </div>
             </div>
@@ -609,14 +669,18 @@ export const CommandScreenPage: React.FC = () => {
 
           <div className={panelShell('flex-1')}>
             <div className="mb-2 flex items-center justify-between text-xs font-semibold">
-              <span>直签 × 渠道双轨季度对比</span>
-              <span className={darkMode ? 'text-slate-400' : 'text-slate-500'}>单位：万元</span>
+              <span>{snap.channelEnabled ? '直签 × 渠道季度对比' : '直签季度产出对比'}</span>
+              <span className={darkMode ? 'text-slate-400' : 'text-slate-500'}>万元</span>
             </div>
-            <EChart option={dualTrackOption} height={210} theme={darkMode ? 'dark-command' : 'commercial-oa-2026'} />
+            <EChart
+              option={dualTrackOption}
+              height={210}
+              theme={darkMode ? 'dark-command' : 'commercial-oa-2026'}
+            />
           </div>
         </div>
 
-        {/* 中列：月度签约回款趋势 + 可点击钻取的大区排行 */}
+        {/* 中列：月度趋势曲线 + 大区排行 */}
         <div className="flex flex-col gap-4 lg:col-span-6">
           <div className={panelShell()}>
             {darkMode && (
@@ -625,24 +689,28 @@ export const CommandScreenPage: React.FC = () => {
             <div className="mb-2 flex items-center justify-between text-xs font-semibold">
               <span className="flex items-center gap-1.5">
                 <Activity className="h-3.5 w-3.5 text-sky-400" />
-                2026 年度签约与回款月度实时曲线（{activeRegion}）
+                2026 年度签约与回款趋势 · {snap.activeRegion}
               </span>
               <button
                 type="button"
                 onClick={() => navigate('/application/analysis/realtimeProgress')}
                 className="text-[11px] font-semibold text-sky-400 transition hover:text-sky-300 hover:underline"
               >
-                查看实时进度明细 →
+                进度明细 →
               </button>
             </div>
-            <EChart option={trendOption} height={252} theme={darkMode ? 'dark-command' : 'commercial-oa-2026'} />
+            <EChart
+              option={trendOption}
+              height={252}
+              theme={darkMode ? 'dark-command' : 'commercial-oa-2026'}
+            />
           </div>
 
           <div className={panelShell('flex-1')}>
             <div className="mb-2 flex items-center justify-between text-xs font-semibold">
-              <span>全国各大区签约排行（点击柱条联动钻取）</span>
+              <span>各大区签约排行</span>
               <div className="flex items-center gap-1.5">
-                {['全部大区', '华南大区', '华东大区', '华北大区', '西南大区'].map((r) => (
+                {REGIONS.map((r) => (
                   <button
                     key={r}
                     type="button"
@@ -669,7 +737,7 @@ export const CommandScreenPage: React.FC = () => {
           </div>
         </div>
 
-        {/* 右列：实时播报墙 + 重点风险雷达 */}
+        {/* 右列：实时播报 + 风险雷达 */}
         <div className="flex flex-col gap-4 lg:col-span-3">
           <div className={panelShell('flex-1')}>
             {darkMode && (
@@ -678,54 +746,67 @@ export const CommandScreenPage: React.FC = () => {
             <div className="mb-3 flex items-center justify-between text-xs font-semibold">
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                实时经营动态播报
+                实时经营动态
               </span>
               <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-400">
                 STREAM
               </span>
             </div>
-            <div className="space-y-2 text-xs">
-              {visibleEvents.slice(0, 6).map((ev, idx) => {
-                const highlight = idx === pulseDelta % Math.max(1, Math.min(6, visibleEvents.length));
-                return (
-                  <div
-                    key={ev.id}
-                    className={`rounded-xl border p-2.5 transition-all duration-300 ${
-                      darkMode
-                        ? highlight
-                          ? 'border-sky-400/60 bg-[#122952] shadow-[0_0_16px_rgba(56,189,248,0.14)]'
-                          : 'border-[#1E3A6D]/55 bg-[#08162E]/90'
-                        : highlight
-                        ? 'border-[#9BB8FD] bg-[#EEF3FF]'
-                        : 'border-[#E8EDF5] bg-[#F8FAFC]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between text-[10.5px]">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`rounded px-1.5 py-0.5 font-semibold ${
-                            ev.tone === 'amber'
-                              ? 'bg-amber-500/20 text-amber-400'
-                              : ev.tone === 'emerald'
-                              ? 'bg-emerald-500/20 text-emerald-400'
-                              : ev.tone === 'indigo'
-                              ? 'bg-indigo-500/20 text-indigo-300'
-                              : 'bg-sky-500/20 text-sky-400'
-                          }`}
-                        >
-                          {ev.tag}
-                        </span>
-                        <span className="text-[10px] text-slate-400">{ev.region}</span>
+            {snap.visibleEvents.length === 0 ? (
+              <div
+                className={`flex h-44 items-center justify-center rounded-xl border border-dashed text-xs ${
+                  darkMode
+                    ? 'border-[#1E3A6D] text-slate-500'
+                    : 'border-[#DCE3EE] text-slate-400'
+                }`}
+              >
+                暂无经营动态记录
+              </div>
+            ) : (
+              <div className="space-y-2 text-xs">
+                {snap.visibleEvents.slice(0, 6).map((ev, idx) => {
+                  const poolLen = Math.min(6, snap.visibleEvents.length);
+                  const highlight = poolLen > 0 && idx === pulseDelta % poolLen;
+                  return (
+                    <div
+                      key={ev.id}
+                      className={`rounded-xl border p-2.5 transition-all duration-300 ${
+                        darkMode
+                          ? highlight
+                            ? 'border-sky-400/60 bg-[#122952] shadow-[0_0_16px_rgba(56,189,248,0.14)]'
+                            : 'border-[#1E3A6D]/55 bg-[#08162E]/90'
+                          : highlight
+                          ? 'border-[#9BB8FD] bg-[#EEF3FF]'
+                          : 'border-[#E8EDF5] bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[10.5px]">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-semibold ${
+                              ev.tone === 'amber'
+                                ? 'bg-amber-500/20 text-amber-400'
+                                : ev.tone === 'emerald'
+                                ? 'bg-emerald-500/20 text-emerald-400'
+                                : ev.tone === 'indigo'
+                                ? 'bg-indigo-500/20 text-indigo-300'
+                                : 'bg-sky-500/20 text-sky-400'
+                            }`}
+                          >
+                            {ev.tag}
+                          </span>
+                          <span className="text-[10px] text-slate-400">{ev.region}</span>
+                        </div>
+                        <span className="font-mono text-slate-400">{ev.time}</span>
                       </div>
-                      <span className="font-mono text-slate-400">{ev.time}</span>
+                      <p className={`mt-1.5 leading-snug ${darkMode ? 'text-slate-200' : 'text-slate-700'}`}>
+                        {ev.text}
+                      </p>
                     </div>
-                    <p className={`mt-1.5 leading-snug ${darkMode ? 'text-slate-200' : 'text-slate-700'}`}>
-                      {ev.text}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className={panelShell()}>
@@ -736,22 +817,33 @@ export const CommandScreenPage: React.FC = () => {
               </span>
               <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-emerald-400">
                 <ShieldCheck className="h-3 w-3" />
-                鉴权正常
+                运行正常
               </span>
             </div>
             <div className="space-y-2 text-[11.5px]">
-              {(liveRiskAlerts.length > 0
-                ? liveRiskAlerts
-                : [{ name: '全链路经营风控状态', status: '无异常预警', cls: 'bg-emerald-500/15 text-emerald-400' }]
+              {(snap.riskAlerts.length > 0
+                ? snap.riskAlerts
+                : [
+                    {
+                      id: 'risk-clear',
+                      name: '经营风控巡检',
+                      status: '无异常预警',
+                      tone: 'emerald' as const,
+                    },
+                  ]
               ).map((item) => (
                 <div
-                  key={item.name}
+                  key={item.id}
                   className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
                     darkMode ? 'bg-[#08162E]/80' : 'bg-[#F8FAFC]'
                   }`}
                 >
                   <span className={darkMode ? 'text-slate-300' : 'text-slate-700'}>{item.name}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${item.cls}`}>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold tabular-nums ${riskToneClass(
+                      item.tone
+                    )}`}
+                  >
                     {item.status}
                   </span>
                 </div>

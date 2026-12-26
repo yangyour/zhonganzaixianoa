@@ -54,6 +54,14 @@ interface OrgPerformanceMatrixProps {
   expandedNodes: Record<string, boolean>;
   onToggleNode: (id: string) => void;
   onToggleExpandAll: (expand: boolean) => void;
+  headerActions?: React.ReactNode;
+}
+
+function safeRate(actual: number, target: number): number {
+  const a = Number.isFinite(actual) ? Math.max(0, actual) : 0;
+  const t = Number.isFinite(target) ? target : 0;
+  if (t <= 0) return a > 0 ? 100 : 0;
+  return (a / t) * 100;
 }
 
 function getAttainmentTone(actual: number, target: number) {
@@ -65,7 +73,7 @@ function getAttainmentTone(actual: number, target: number) {
       text: 'text-slate-300',
     };
   }
-  const pct = target > 0 ? (actual / target) * 100 : 100;
+  const pct = safeRate(actual, target);
   if (pct >= 100) {
     return {
       bg: 'bg-emerald-50/75 hover:bg-emerald-50',
@@ -99,13 +107,16 @@ function getAttainmentTone(actual: number, target: number) {
 }
 
 const MatrixHoverTip: React.FC<{ tip: TipState }> = ({ tip }) => {
-  const width = 236;
+  const width = 240;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-  const left = Math.max(12, Math.min(vw - width - 12, tip.rect.left + tip.rect.width / 2 - width / 2));
+  const left = Math.max(
+    12,
+    Math.min(vw - width - 12, tip.rect.left + tip.rect.width / 2 - width / 2)
+  );
   const placeBelow = tip.rect.top < 164;
   const top = placeBelow ? tip.rect.bottom + 8 : tip.rect.top - 8;
 
-  const pct = tip.target > 0 ? (tip.actual / tip.target) * 100 : tip.actual > 0 ? 100 : 0;
+  const pct = safeRate(tip.actual, tip.target);
   const gap = tip.actual - tip.target;
 
   return createPortal(
@@ -180,6 +191,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
   expandedNodes,
   onToggleNode,
   onToggleExpandAll,
+  headerActions,
 }) => {
   const [viewMode, setViewMode] = useState<MatrixViewMode>('heat');
   const [tip, setTip] = useState<TipState | null>(null);
@@ -209,15 +221,15 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
     [allExpandableIds, expandedNodes]
   );
 
-  const gridTemplate = `minmax(216px, 1.35fr) minmax(138px, 1fr) repeat(${brands.length}, minmax(126px, 1fr))`;
+  const gridTemplate = `minmax(224px, 1.4fr) minmax(144px, 1fr) repeat(${brands.length}, minmax(132px, 1fr))`;
 
   const companyTotals = useMemo(() => {
     const perBrand: Record<string, OrgPivotCell> = {};
     let totalA = 0;
     let totalT = 0;
     brands.forEach((b) => {
-      const t = nodes.reduce((s, n) => s + n[b.key].t, 0);
-      const a = nodes.reduce((s, n) => s + n[b.key].a, 0);
+      const t = nodes.reduce((s, n) => s + (n[b.key]?.t || 0), 0);
+      const a = nodes.reduce((s, n) => s + (n[b.key]?.a || 0), 0);
       perBrand[b.key] = { t, a };
       totalT += t;
       totalA += a;
@@ -234,10 +246,11 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
       isTotalCol: boolean;
       rowTotalActual: number;
       emphasize?: boolean;
+      isFooter?: boolean;
     }
   ) => {
     const isEmpty = cell.t <= 0 && cell.a <= 0;
-    const pct = cell.t > 0 ? (cell.a / cell.t) * 100 : cell.a > 0 ? 100 : 0;
+    const pct = safeRate(cell.a, cell.t);
     const gap = cell.a - cell.t;
     const tone = getAttainmentTone(cell.a, cell.t);
     const sharePct =
@@ -259,15 +272,19 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
           });
         }}
         onMouseLeave={() => setTip(null)}
-        className={`flex items-center justify-end px-3.5 py-2.5 transition-colors ${
-          opts.isTotalCol ? 'border-r border-[#EDF2F7] bg-[#F8FAFF]/80' : ''
+        className={`flex items-center justify-end border-r border-[#F1F5F9] px-3 py-2 last:border-r-0 transition-colors ${
+          opts.isTotalCol
+            ? opts.isFooter
+              ? 'border-r-[#DCE3EE] bg-[#EAF0FF]'
+              : 'border-r-[#E2E8F0] bg-[#F7FAFF]'
+            : ''
         }`}
       >
         {isEmpty ? (
-          <span className="text-xs text-slate-300">—</span>
+          <span className="text-xs tabular-nums text-slate-300">—</span>
         ) : viewMode === 'heat' ? (
           <div
-            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 tabular-nums transition-colors ${tone.bg}`}
+            className={`flex w-full items-center justify-end gap-2 rounded-lg px-2.5 py-1.5 text-right tabular-nums transition-colors ${tone.bg}`}
           >
             <span
               className={`text-[12.5px] font-bold ${
@@ -277,14 +294,14 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
               {cell.a.toLocaleString('zh-CN')}
             </span>
             <span
-              className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ring-1 ring-inset ${tone.pill}`}
+              className={`min-w-[40px] rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold leading-none ring-1 ring-inset ${tone.pill}`}
             >
               {pct.toFixed(0)}%
             </span>
           </div>
         ) : viewMode === 'bullet' ? (
-          <div className="w-full space-y-1.5 tabular-nums">
-            <div className="flex items-baseline justify-between gap-1 text-[11.5px]">
+          <div className="w-full space-y-1.5 text-right tabular-nums">
+            <div className="flex items-baseline justify-end gap-1 text-[11.5px]">
               <span
                 className={`font-bold ${opts.emphasize ? 'text-[#2356D8]' : 'text-slate-900'}`}
               >
@@ -297,7 +314,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
             <BulletBar value={pct} target={100} color={tone.bar} height={6} />
           </div>
         ) : (
-          <div className="flex flex-col items-end tabular-nums">
+          <div className="flex flex-col items-end text-right tabular-nums">
             <span
               className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ring-inset ${
                 gap >= 0
@@ -309,7 +326,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
               {gap.toLocaleString('zh-CN')}
             </span>
             <span className="mt-0.5 text-[10px] text-slate-400">
-              实 {cell.a.toLocaleString('zh-CN')} · 标 {cell.t.toLocaleString('zh-CN')}
+              实 {cell.a.toLocaleString('zh-CN')} / 标 {cell.t.toLocaleString('zh-CN')}
             </span>
           </div>
         )}
@@ -321,8 +338,8 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
     const hasChildren = Boolean(node.children && node.children.length > 0);
     const isOpen = Boolean(expandedNodes[node.id]);
     const rowTotal = {
-      t: brands.reduce((s, b) => s + node[b.key].t, 0),
-      a: brands.reduce((s, b) => s + node[b.key].a, 0),
+      t: brands.reduce((s, b) => s + (node[b.key]?.t || 0), 0),
+      a: brands.reduce((s, b) => s + (node[b.key]?.a || 0), 0),
     };
 
     const rowBg =
@@ -333,10 +350,15 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
         : 'bg-white hover:bg-[#F8FAFF]';
 
     const stickyBg =
-      node.level === 'team' ? 'bg-[#FAFBFD] group-hover/row:bg-[#F3F7FF]' : 'bg-white group-hover/row:bg-[#F8FAFF]';
+      node.level === 'team'
+        ? 'bg-[#FAFBFD] group-hover/row:bg-[#F3F7FF]'
+        : 'bg-white group-hover/row:bg-[#F8FAFF]';
 
     return (
-      <div key={node.id} className={node.level === 'dept' ? 'border-b border-[#E2E8F0] last:border-b-0' : ''}>
+      <div
+        key={node.id}
+        className={node.level === 'dept' ? 'border-b border-[#E2E8F0] last:border-b-0' : ''}
+      >
         <div
           onClick={() => hasChildren && onToggleNode(node.id)}
           className={`group/row grid border-b border-[#F1F5F9] transition-colors ${
@@ -344,33 +366,25 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
           } ${rowBg}`}
           style={{ gridTemplateColumns: gridTemplate }}
         >
-          {/* 组织 / 成员层级左列 */}
+          {/* 组织 / 成员层级左列（吸左固定） */}
           <div
-            className={`sticky left-0 z-10 flex items-center gap-2 border-r border-[#EDF2F7] py-2.5 pr-3 transition-colors ${stickyBg} ${
-              node.level === 'dept'
-                ? 'pl-4'
-                : node.level === 'team'
-                ? 'pl-8'
-                : 'pl-12'
+            className={`sticky left-0 z-10 flex items-center gap-2 border-r border-[#E2E8F0] py-2.5 pr-3 transition-colors ${stickyBg} ${
+              node.level === 'dept' ? 'pl-4' : node.level === 'team' ? 'pl-8' : 'pl-12'
             }`}
           >
             {node.level === 'team' && (
-              <span
-                aria-hidden="true"
-                className="h-5 w-0.5 shrink-0 rounded-full bg-[#CBD5E1]"
-              />
+              <span aria-hidden="true" className="h-5 w-0.5 shrink-0 rounded-full bg-[#CBD5E1]" />
             )}
             {node.level === 'rep' && (
-              <span
-                aria-hidden="true"
-                className="h-4 w-0.5 shrink-0 rounded-full bg-[#E2E8F0]"
-              />
+              <span aria-hidden="true" className="h-4 w-0.5 shrink-0 rounded-full bg-[#E2E8F0]" />
             )}
 
             {hasChildren ? (
               <ChevronRight
                 className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
-                  isOpen ? 'rotate-90 text-[#2356D8]' : 'text-slate-400 group-hover/row:text-slate-700'
+                  isOpen
+                    ? 'rotate-90 text-[#2356D8]'
+                    : 'text-slate-400 group-hover/row:text-slate-700'
                 }`}
               />
             ) : (
@@ -408,7 +422,10 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
           {renderMetricCell(rowTotal, {
             nodeName: node.name,
             nodeLevel: node.level,
-            colLabel: brandFilterLabel && brandFilterLabel !== '全部品牌' ? `${brandFilterLabel}小计` : '总业绩',
+            colLabel:
+              brandFilterLabel && brandFilterLabel !== '全部品牌'
+                ? `${brandFilterLabel}小计`
+                : '总业绩',
             isTotalCol: true,
             rowTotalActual: rowTotal.a,
             emphasize: node.level === 'dept',
@@ -417,7 +434,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
           {/* 各品牌列 */}
           {brands.map((b) => (
             <React.Fragment key={b.key}>
-              {renderMetricCell(node[b.key], {
+              {renderMetricCell(node[b.key] || { t: 0, a: 0 }, {
                 nodeName: node.name,
                 nodeLevel: node.level,
                 colLabel: b.label,
@@ -428,7 +445,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
           ))}
         </div>
 
-        {/* 子层级平滑展开 */}
+        {/* 子层级平滑折叠展开 */}
         {hasChildren && node.children && (
           <AnimatePresence initial={false}>
             {isOpen && (
@@ -454,19 +471,18 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
   return (
     <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
       {/* 矩阵顶栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#FAFBFD] px-5 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/70">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]">
             <Layers className="h-3.5 w-3.5" />
           </span>
           <h2 className="text-[13.5px] font-semibold text-slate-900">{title}</h2>
           <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-500">
-            单位：万元
+            万元 · 部门 / 小组 / 个人
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* 热力色阶图例（热力模式下显示） */}
           {viewMode === 'heat' && (
             <div className="hidden items-center gap-2 text-[10.5px] text-slate-500 xl:flex">
               <span className="inline-flex items-center gap-1">
@@ -488,7 +504,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
             </div>
           )}
 
-          {/* 显示模式切换 */}
+          {/* 网格视图切换 */}
           <div className="inline-flex items-center rounded-lg bg-[#EEF2F7] p-0.5 text-[11px]">
             {(
               [
@@ -504,7 +520,9 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
                   type="button"
                   onClick={() => setViewMode(opt.value)}
                   className={`relative rounded-[6px] px-2.5 py-1 transition ${
-                    active ? 'font-semibold text-[#1D46B8]' : 'font-medium text-slate-500 hover:text-slate-800'
+                    active
+                      ? 'font-semibold text-[#1D46B8]'
+                      : 'font-medium text-slate-500 hover:text-slate-800'
                   }`}
                 >
                   {active && (
@@ -524,70 +542,86 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
             <button
               type="button"
               onClick={() => onToggleExpandAll(!isAllExpanded)}
-              title={isAllExpanded ? '全部折叠' : '全部展开'}
               className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#DCE3EE] bg-white px-2 text-[11px] font-medium text-slate-600 transition hover:border-[#BAC6D8] hover:bg-[#F8FAFC] hover:text-slate-900"
             >
               {isAllExpanded ? (
                 <>
                   <ChevronsDownUp className="h-3.5 w-3.5" />
-                  <span>收起</span>
+                  <span>全部收起</span>
                 </>
               ) : (
                 <>
                   <ChevronsUpDown className="h-3.5 w-3.5" />
-                  <span>展开</span>
+                  <span>全部展开</span>
                 </>
               )}
             </button>
           )}
+
+          {headerActions}
         </div>
       </div>
 
-      {/* 树形热力网格 */}
-      <div className="overflow-x-auto" onScroll={() => setTip(null)} onMouseLeave={() => setTip(null)}>
+      {/* 金融报表级滚动网格：吸顶表头 + 吸左组织列 + 吸底全司合计行 */}
+      <div
+        className="max-h-[540px] overflow-auto"
+        onScroll={() => setTip(null)}
+        onMouseLeave={() => setTip(null)}
+      >
         <div className="min-w-fit w-full">
-          {/* 表头 */}
+          {/* 吸顶表头（商务蓝铂冷灰，零高饱和黄蓝拼色） */}
           <div
-            className="grid border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11.5px] font-semibold text-slate-500"
+            className="sticky top-0 z-30 grid border-b border-[#CBD5E1] bg-[#F3F6FA] text-[11.5px] font-semibold text-slate-600 shadow-[0_1px_0_rgba(203,213,225,0.7)]"
             style={{ gridTemplateColumns: gridTemplate }}
           >
-            <div className="sticky left-0 z-20 flex items-center border-r border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5">
+            <div className="sticky left-0 z-40 flex items-center border-r border-[#DCE3EE] bg-[#F3F6FA] px-4 py-2.5 text-slate-700">
               组织层级 / 业务员
             </div>
-            <div className="flex items-center justify-end border-r border-[#E2E8F0] bg-[#EEF3FF]/55 px-3.5 py-2.5 text-[#1D46B8]">
-              {brandFilterLabel && brandFilterLabel !== '全部品牌' ? `${brandFilterLabel}小计` : '总业绩'}
+            <div className="flex items-center justify-end border-r border-[#DCE3EE] bg-[#EEF3FF] px-3 py-2.5 text-[#1D46B8]">
+              {brandFilterLabel && brandFilterLabel !== '全部品牌'
+                ? `${brandFilterLabel}小计`
+                : '全品牌合计'}
             </div>
             {brands.map((b) => (
-              <div key={b.key} className="flex items-center justify-end gap-1.5 px-3.5 py-2.5">
+              <div
+                key={b.key}
+                className="flex items-center justify-end gap-1.5 border-r border-[#E2E8F0] px-3 py-2.5 last:border-r-0"
+              >
                 <VendorLogo brand={b.label} size="xs" />
                 <span>{b.label}</span>
               </div>
             ))}
           </div>
 
-          {/* 递归树体 */}
+          {/* 部门 → 小组 → 个人三级折叠树体 */}
           {nodes.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-400">当前筛选条件下暂无业绩数据</div>
+            <div className="py-12 text-center text-xs text-slate-400">
+              当前筛选条件下暂无业绩数据
+            </div>
           ) : (
             nodes.map((dept) => renderNodeTree(dept))
           )}
 
-          {/* 全公司合计底栏 */}
+          {/* 吸底全公司合计行 */}
           {nodes.length > 0 && (
             <div
-              className="grid border-t border-[#DCE3EE] bg-[#F6F8FB]"
+              className="sticky bottom-0 z-20 grid border-t-2 border-[#CBD5E1] bg-[#F3F6FA] shadow-[0_-4px_12px_rgba(15,23,42,0.06)]"
               style={{ gridTemplateColumns: gridTemplate }}
             >
-              <div className="sticky left-0 z-10 flex items-center border-r border-[#E2E8F0] bg-[#F6F8FB] px-4 py-3 text-xs font-bold text-slate-900">
-                全公司合计
+              <div className="sticky left-0 z-30 flex items-center justify-between border-r border-[#DCE3EE] bg-[#F3F6FA] px-4 py-2.5 text-xs font-bold text-slate-900">
+                <span>全司合计</span>
+                <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#1D46B8] ring-1 ring-[#C7D8FE]">
+                  {safeRate(companyTotals.total.a, companyTotals.total.t).toFixed(1)}%
+                </span>
               </div>
               {renderMetricCell(companyTotals.total, {
                 nodeName: '全公司',
                 nodeLevel: 'total',
-                colLabel: '总业绩',
+                colLabel: '全品牌合计',
                 isTotalCol: true,
                 rowTotalActual: companyTotals.total.a,
                 emphasize: true,
+                isFooter: true,
               })}
               {brands.map((b) => (
                 <React.Fragment key={b.key}>
@@ -597,6 +631,7 @@ export const OrgPerformanceMatrix: React.FC<OrgPerformanceMatrixProps> = ({
                     colLabel: b.label,
                     isTotalCol: false,
                     rowTotalActual: companyTotals.total.a,
+                    isFooter: true,
                   })}
                 </React.Fragment>
               ))}

@@ -4,7 +4,6 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
-  Check,
   CheckCircle2,
   Clock,
   Download,
@@ -22,8 +21,9 @@ import {
   createRichAxisTooltip,
   vGradient,
 } from '@/components/common/EChart';
-import { StatusBadge } from '@/components/common/StatusBadge';
 import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
+import { maskAmount } from '@/components/common/PermissionGuard';
+import { StatusBadge } from '@/components/common/StatusBadge';
 import { RingGauge } from '@/components/ui/DataVizKit';
 import {
   AvatarChip,
@@ -38,29 +38,17 @@ import {
   SurfaceCard,
 } from '@/components/ui/StripeKit';
 import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
-import { useOAStore } from '@/store/OAStoreContext';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import {
+  computeRealtimeProgress,
+  getRealtimeProgress,
+  type RealtimeProgressData,
+  type RealtimeProgressRow,
+} from '@/services/api/analyticsKpi.api';
+import { API_MODE } from '@/services/http';
+import { useOAStore } from '@/store/OAStoreContext';
 import { getNowDateTimeStr, getTodayStr } from '@/utils/date';
 import { exportSafeCsv } from '@/utils/exportCsv';
-import { maskAmount } from '@/components/common/PermissionGuard';
-
-interface ProgressRow {
-  id: string;
-  sourceType: 'project' | 'delivery' | 'contract' | 'channel';
-  sourceId: string;
-  code: string;
-  title: string;
-  category: '销售商机' | '项目交付' | '合同回款' | '渠道合作';
-  department: string;
-  owner: string;
-  stage: string;
-  progress: number;
-  amount: number;
-  health: '正常推进' | '临期关注' | '风险预警' | '已完成';
-  dueDate: string;
-  updatedAt: string;
-  milestoneNote: string;
-}
 
 const MILESTONE_STEPS = ['立项启动', '方案/备货', '执行推进', '复核验收', '回款闭环'];
 
@@ -69,9 +57,15 @@ function computeDueBadge(dueDate: string, done: boolean): { text: string; cls: s
   const today = new Date(getTodayStr());
   const due = new Date(dueDate);
   const diffDays = Math.round((due.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-  if (Number.isNaN(diffDays)) return { text: dueDate, cls: 'bg-slate-100 text-slate-600 ring-slate-200' };
-  if (diffDays < 0) return { text: `逾期 ${Math.abs(diffDays)} 天`, cls: 'bg-rose-50 text-[#DC2626] ring-rose-200/80' };
-  if (diffDays <= 7) return { text: `剩 ${diffDays} 天`, cls: 'bg-amber-50 text-[#B45309] ring-amber-200/80' };
+  if (Number.isNaN(diffDays)) {
+    return { text: dueDate || '—', cls: 'bg-slate-100 text-slate-600 ring-slate-200' };
+  }
+  if (diffDays < 0) {
+    return { text: `逾期 ${Math.abs(diffDays)} 天`, cls: 'bg-rose-50 text-[#DC2626] ring-rose-200/80' };
+  }
+  if (diffDays <= 7) {
+    return { text: `剩 ${diffDays} 天`, cls: 'bg-amber-50 text-[#B45309] ring-amber-200/80' };
+  }
   return { text: dueDate, cls: 'bg-[#F8FAFC] text-slate-500 ring-[#E2E8F0]' };
 }
 
@@ -81,10 +75,12 @@ export const RealtimeProgressReportPage: React.FC = () => {
     channels,
     getVisibleHubRows,
     canViewRecord,
+    isFeatureEnabled,
     advanceRealtimeProgress,
     hasPermission,
     pushToast,
   } = useOAStore();
+
   const visibleDeliveries = getVisibleHubRows('projectDelivery');
   const visibleSalesContracts = getVisibleHubRows('salesContracts');
   const visibleChannels = useMemo(
@@ -94,14 +90,15 @@ export const RealtimeProgressReportPage: React.FC = () => {
   const canUnmaskAmount = hasPermission('field:unmaskAmount');
   const canExport = hasPermission('data:export');
 
-  const [categoryTab, setCategoryTab] = useState<'全部' | ProgressRow['category']>('全部');
-  const [healthFilter, setHealthFilter] = useState<'全部' | ProgressRow['health']>('全部');
+  const [categoryTab, setCategoryTab] = useState<'全部' | RealtimeProgressRow['category']>('全部');
+  const [healthFilter, setHealthFilter] = useState<'全部' | RealtimeProgressRow['health']>('全部');
   const [deptFilter, setDeptFilter] = useState<string>('全部');
   const [keyword, setKeyword] = useState('');
   const debouncedKw = useDebouncedValue(keyword, 180);
   const [liveMode, setLiveMode] = useState(true);
   const [lastSynced, setLastSynced] = useState(() => getNowDateTimeStr());
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
+  const [remoteProgress, setRemoteProgress] = useState<RealtimeProgressData | null>(null);
 
   useEffect(() => {
     if (!liveMode) return;
@@ -111,133 +108,69 @@ export const RealtimeProgressReportPage: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [liveMode]);
 
-  const rows: ProgressRow[] = useMemo(() => {
-    const todayMs = new Date(getTodayStr()).getTime();
-    const projectRows: ProgressRow[] = visibleProjects.slice(0, 8).map((p, idx) => {
-      const stageMap: Record<string, number> = {
-        需求挖掘: 20,
-        方案评估: 30,
-        项目立项: 50,
-        采购准备: 60,
-        采购执行: 70,
-        项目中标: 90,
-        合同签约: 100,
-        '丢单/取消': 0,
-      };
-      const pct = stageMap[p.stage] ?? 50;
-      const health: ProgressRow['health'] =
-        pct >= 100
-          ? '已完成'
-          : p.riskType !== '无风险' || (p.stagnantDays || 0) > 15
-          ? '风险预警'
-          : (p.stagnantDays || 0) > 7
-          ? '临期关注'
-          : '正常推进';
-      return {
-        id: `rp-prj-${p.id}`,
-        sourceType: 'project',
-        sourceId: p.id,
-        code: p.code,
-        title: p.name,
-        category: '销售商机',
-        department: idx % 2 === 0 ? '大客户销售部' : '销售一部',
-        owner: p.salesOwner,
-        stage: p.stage,
-        progress: pct,
-        amount: p.expectedAmount,
-        health,
-        dueDate: p.expectedSignDate,
-        updatedAt: lastSynced.slice(11),
-        milestoneNote: p.strategyPlan || '按七步法推进方案评审与报价确认。',
-      };
-    });
+  const localProgress = useMemo(
+    () =>
+      computeRealtimeProgress({
+        projects: visibleProjects,
+        deliveries: visibleDeliveries,
+        salesContracts: visibleSalesContracts,
+        channels: visibleChannels,
+        syncedAt: lastSynced,
+        isFeatureEnabled,
+      }),
+    [
+      visibleProjects,
+      visibleDeliveries,
+      visibleSalesContracts,
+      visibleChannels,
+      lastSynced,
+      isFeatureEnabled,
+    ]
+  );
 
-    const deliveryRows: ProgressRow[] = visibleDeliveries.map((d) => {
-      const pct = d.progress ?? 0;
-      const done = d.status === '完成' || pct >= 100;
-      const checked = (d.deliveryChecks || []).filter(Boolean).length;
-      const dueDiff = Math.round((new Date(d.date).getTime() - todayMs) / (1000 * 60 * 60 * 24));
-      const health: ProgressRow['health'] = done
-        ? '已完成'
-        : dueDiff < 0
-        ? '风险预警'
-        : dueDiff <= 7 || checked < 3
-        ? '临期关注'
-        : '正常推进';
-      return {
-        id: `rp-del-${d.id}`,
-        sourceType: 'delivery',
-        sourceId: d.id,
-        code: d.code,
-        title: d.title,
-        category: '项目交付',
-        department: '交付实施部',
-        owner: d.owner,
-        stage: `${d.status}（验收件 ${checked}/4）`,
-        progress: done ? 100 : pct,
-        amount: d.amount || 0,
-        health,
-        dueDate: d.date,
-        updatedAt: lastSynced.slice(11),
-        milestoneNote: d.extra || '按交付验收清单推进现场实施与终验签收。',
-      };
-    });
+  useEffect(() => {
+    if (API_MODE !== 'remote') {
+      setRemoteProgress(null);
+      return;
+    }
+    const ac = new AbortController();
+    getRealtimeProgress(
+      {
+        category: categoryTab,
+        health: healthFilter,
+        department: deptFilter,
+        keyword: debouncedKw,
+      },
+      {
+        projects: visibleProjects,
+        deliveries: visibleDeliveries,
+        salesContracts: visibleSalesContracts,
+        channels: visibleChannels,
+        syncedAt: lastSynced,
+        isFeatureEnabled,
+      },
+      ac.signal
+    )
+      .then((res) => {
+        if (res.source === 'remote') setRemoteProgress(res.data);
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [
+    categoryTab,
+    healthFilter,
+    deptFilter,
+    debouncedKw,
+    visibleProjects,
+    visibleDeliveries,
+    visibleSalesContracts,
+    visibleChannels,
+    lastSynced,
+    isFeatureEnabled,
+  ]);
 
-    const contractRows: ProgressRow[] = visibleSalesContracts.map((sc) => {
-      const total = sc.amount || 0;
-      const received = sc.receivedAmount ?? Math.round((total * (sc.progress || 0)) / 100);
-      const pct = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : sc.progress ?? 0;
-      const done = sc.status === '已完成' || pct >= 100;
-      const dueDiff = Math.round((new Date(sc.date).getTime() - todayMs) / (1000 * 60 * 60 * 24));
-      const health: ProgressRow['health'] = done
-        ? '已完成'
-        : dueDiff < 0 || sc.extra?.includes('逾期')
-        ? '风险预警'
-        : dueDiff <= 7 || sc.subGroup?.includes('预警')
-        ? '临期关注'
-        : '正常推进';
-      return {
-        id: `rp-con-${sc.id}`,
-        sourceType: 'contract',
-        sourceId: sc.id,
-        code: sc.code,
-        title: `${sc.title}（回款追踪）`,
-        category: '合同回款',
-        department: '商务与财务中心',
-        owner: sc.owner,
-        stage: done ? '全额核销' : `已收 ¥${(received / 10000).toFixed(1)}万`,
-        progress: pct,
-        amount: total,
-        health,
-        dueDate: sc.date,
-        updatedAt: lastSynced.slice(11),
-        milestoneNote: sc.extra || `合同总额 ¥${total.toLocaleString('zh-CN')}，尚待核销 ¥${Math.max(0, total - received).toLocaleString('zh-CN')}。`,
-      };
-    });
-
-    const channelRows: ProgressRow[] = visibleChannels.slice(0, 4).map((ch) => {
-      const pct = Math.min(100, Math.round((ch.actualAmount / Math.max(1, ch.annualTarget)) * 100));
-      return {
-        id: `rp-ch-${ch.id}`,
-        sourceType: 'channel',
-        sourceId: ch.id,
-        code: ch.code,
-        title: `${ch.name} 年度签约进度`,
-        category: '渠道合作',
-        department: ch.region,
-        owner: ch.owner,
-        stage: `${ch.tier} · ${ch.status}`,
-        progress: pct,
-        amount: ch.actualAmount * 10000,
-        health: pct >= 100 ? '已完成' : ch.overdueFollowDays > 14 ? '风险预警' : '正常推进',
-        dueDate: '2026-12-31',
-        updatedAt: lastSynced.slice(11),
-        milestoneNote: `已覆盖 ${ch.activeCustomers} 家终端客户，返点档位 ${ch.rebateRate}。`,
-      };
-    });
-
-    return [...projectRows, ...deliveryRows, ...contractRows, ...channelRows];
-  }, [visibleProjects, visibleDeliveries, visibleSalesContracts, visibleChannels, lastSynced]);
+  const progressData = remoteProgress ?? localProgress;
+  const { rows, stats, deptStats } = progressData;
 
   const activeRow = useMemo(
     () => rows.find((r) => r.id === activeRowId) || null,
@@ -263,21 +196,26 @@ export const RealtimeProgressReportPage: React.FC = () => {
     });
   }, [rows, categoryTab, healthFilter, deptFilter, debouncedKw]);
 
-  const stats = useMemo(() => {
-    const avg = rows.length ? Math.round(rows.reduce((s, r) => s + r.progress, 0) / rows.length) : 0;
-    const riskCount = rows.filter((r) => r.health === '风险预警').length;
-    const warnCount = rows.filter((r) => r.health === '临期关注').length;
-    const doneCount = rows.filter((r) => r.health === '已完成').length;
-    return { avg, riskCount, warnCount, doneCount };
-  }, [rows]);
+  const categoryOptions = useMemo(() => {
+    const opts: { value: string; label: string; count?: number }[] = [
+      { value: '全部', label: '全部', count: rows.length },
+      { value: '销售商机', label: '销售商机' },
+    ];
+    if (isFeatureEnabled('consign.pmpDelivery')) {
+      opts.push({ value: '项目交付', label: '项目交付' });
+    }
+    if (isFeatureEnabled('commerce.salesContract')) {
+      opts.push({ value: '合同回款', label: '合同回款' });
+    }
+    if (isFeatureEnabled('basics.channel')) {
+      opts.push({ value: '渠道合作', label: '渠道合作' });
+    }
+    return opts;
+  }, [isFeatureEnabled, rows.length]);
 
   const deptBarOption: EChartsOption = useMemo(() => {
-    const depts = ['大客户销售部', '销售一部', '交付实施部', '商务与财务中心', '华南大区', '华东大区'];
-    const values = depts.map((d) => {
-      const subset = rows.filter((r) => r.department === d);
-      if (!subset.length) return 76;
-      return Math.round(subset.reduce((s, r) => s + r.progress, 0) / subset.length);
-    });
+    const depts = deptStats.map((d) => d.department);
+    const values = deptStats.map((d) => d.avgProgress);
     return {
       tooltip: createRichAxisTooltip({ unit: '%', pointerType: 'shadow' }),
       grid: { left: 8, right: 16, top: 24, bottom: 16, containLabel: true },
@@ -299,20 +237,27 @@ export const RealtimeProgressReportPage: React.FC = () => {
                   : '#CBD5E1',
             },
           })),
-          label: { show: true, position: 'top', formatter: '{c}%', fontSize: 11, fontWeight: 700, color: '#1D46B8' },
+          label: {
+            show: true,
+            position: 'top',
+            formatter: '{c}%',
+            fontSize: 11,
+            fontWeight: 700,
+            color: '#1D46B8',
+          },
         },
       ],
     };
-  }, [rows, deptFilter]);
+  }, [deptStats, deptFilter]);
 
   const healthDonutData = useMemo(
     () => [
-      { name: '正常推进', value: rows.filter((r) => r.health === '正常推进').length, color: OA_CHART_COLORS.cobalt },
+      { name: '正常推进', value: stats.normalCount, color: OA_CHART_COLORS.cobalt },
       { name: '已完成', value: stats.doneCount, color: OA_CHART_COLORS.emerald },
       { name: '临期关注', value: stats.warnCount, color: OA_CHART_COLORS.amber },
       { name: '风险预警', value: stats.riskCount, color: OA_CHART_COLORS.crimson },
     ],
-    [rows, stats]
+    [stats]
   );
 
   const deptEvents = useMemo(
@@ -325,14 +270,14 @@ export const RealtimeProgressReportPage: React.FC = () => {
     []
   );
 
-  const advanceProgress = (row: ProgressRow, delta: number) => {
+  const advanceProgress = (row: RealtimeProgressRow, delta: number) => {
     advanceRealtimeProgress(row.sourceType, row.sourceId, delta);
     setLastSynced(getNowDateTimeStr());
   };
 
   const handleExport = () => {
     if (!canExport) {
-      pushToast('当前角色未授予报表导出权限', 'warning');
+      pushToast('当前账号无报表导出权限', 'warning');
       return;
     }
     exportSafeCsv(
@@ -351,7 +296,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
         r.dueDate,
       ])
     );
-    pushToast(`已安全导出 ${filteredRows.length} 条实时进度记录`, 'success');
+    pushToast(`已导出 ${filteredRows.length} 条实时进度记录`, 'success');
   };
 
   return (
@@ -362,27 +307,23 @@ export const RealtimeProgressReportPage: React.FC = () => {
             <SegmentedTabs
               layoutId="realtime-prog-cat"
               value={categoryTab}
-              onChange={(v) => setCategoryTab(v as '全部' | ProgressRow['category'])}
-              options={[
-                { value: '全部', label: '全部', count: rows.length },
-                { value: '销售商机', label: '销售商机' },
-                { value: '项目交付', label: '项目交付' },
-                { value: '合同回款', label: '合同回款' },
-                { value: '渠道合作', label: '渠道合作' },
-              ]}
+              onChange={(v) => setCategoryTab(v as '全部' | RealtimeProgressRow['category'])}
+              options={categoryOptions}
             />
             <SearchPillInput
               value={keyword}
               onChange={setKeyword}
-              placeholder="搜索编号、事项、负责人..."
+              placeholder="搜索编号、事项或负责人"
               className="w-48"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE3EE] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium tabular-nums text-slate-600">
-              <span className={`h-2 w-2 rounded-full ${liveMode ? 'animate-pulse bg-[#0F8A5F]' : 'bg-slate-400'}`} />
-              同步 {lastSynced.slice(11)}
+              <span
+                className={`h-2 w-2 rounded-full ${liveMode ? 'animate-pulse bg-[#0F8A5F]' : 'bg-slate-400'}`}
+              />
+              {lastSynced.slice(11)}
             </span>
             <button
               type="button"
@@ -390,13 +331,13 @@ export const RealtimeProgressReportPage: React.FC = () => {
               className="oa-btn-ghost h-8 px-2.5 text-xs"
             >
               {liveMode ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-              {liveMode ? '暂停轮询' : '开启实时'}
+              {liveMode ? '暂停' : '实时'}
             </button>
             <button
               type="button"
               onClick={() => {
                 setLastSynced(getNowDateTimeStr());
-                pushToast('已与全局业务台账同步最新进度', 'info');
+                pushToast('已同步最新进度', 'info');
               }}
               className="oa-btn-ghost h-8 px-2.5 text-xs"
             >
@@ -407,9 +348,9 @@ export const RealtimeProgressReportPage: React.FC = () => {
               <Printer className="h-3.5 w-3.5" />
               打印
             </button>
-            <button type="button" onClick={handleExport} className="oa-btn-primary h-8 px-3 text-xs">
+            <button type="button" onClick={handleExport} className="oa-btn-brand h-8 px-3 text-xs">
               <Download className="h-3.5 w-3.5" />
-              导出报表
+              导出
             </button>
           </div>
         </div>
@@ -439,9 +380,8 @@ export const RealtimeProgressReportPage: React.FC = () => {
       <MetricBand cols={4}>
         <MetricTile
           label="全链路综合进度"
-          value={`${stats.avg}%`}
-          trend="+4.2%"
-          sparkline={[58, 62, 66, 69, 72, stats.avg]}
+          value={`${stats.avgProgress}%`}
+          sparkline={[58, 62, 66, 69, 72, stats.avgProgress]}
           tone="brand"
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           onClick={() => setHealthFilter('全部')}
@@ -455,15 +395,15 @@ export const RealtimeProgressReportPage: React.FC = () => {
           onClick={() => setHealthFilter((p) => (p === '已完成' ? '全部' : '已完成'))}
         />
         <MetricTile
-          label="临期关注（7天内）"
+          label="临期关注"
           value={stats.warnCount}
-          unit="项"
+          unit="项 · 7 天内"
           tone="amber"
           icon={<Clock className="h-3.5 w-3.5" />}
           onClick={() => setHealthFilter((p) => (p === '临期关注' ? '全部' : '临期关注'))}
         />
         <MetricTile
-          label="高危风险预警"
+          label="风险预警"
           value={stats.riskCount}
           unit="项"
           tone="rose"
@@ -472,17 +412,23 @@ export const RealtimeProgressReportPage: React.FC = () => {
         />
       </MetricBand>
 
-      <div className="grid grid-cols-1 gap-4 px-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 px-4 lg:grid-cols-12 lg:px-6">
         <SurfaceCard
-          title="各业务部门实时推进进度（点击柱条筛选）"
+          title="各部门平均推进进度"
           icon={<Activity className="h-3.5 w-3.5" />}
           tone="brand"
           className="lg:col-span-7"
         >
-          <EChart option={deptBarOption} height={224} onEvents={deptEvents} />
+          {deptStats.length > 0 ? (
+            <EChart option={deptBarOption} height={224} onEvents={deptEvents} />
+          ) : (
+            <div className="flex h-[224px] items-center justify-center text-xs text-slate-400">
+              暂无部门推进记录
+            </div>
+          )}
         </SurfaceCard>
         <SurfaceCard
-          title="实时健康度分布（点击环段筛选）"
+          title="事项健康度分布"
           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
           tone="emerald"
           className="lg:col-span-5"
@@ -490,14 +436,16 @@ export const RealtimeProgressReportPage: React.FC = () => {
           <div className="flex min-h-[224px] items-center justify-center py-2">
             <DonutBreakdown
               data={healthDonutData}
-              centerValue={`${stats.avg}%`}
+              centerValue={`${stats.avgProgress}%`}
               centerLabel="综合进度"
               unit="项"
               layout="side"
               ringSize={156}
               activeName={healthFilter}
               onSelect={(name) =>
-                setHealthFilter((prev) => (prev === name ? '全部' : (name as ProgressRow['health'])))
+                setHealthFilter((prev) =>
+                  prev === name ? '全部' : (name as RealtimeProgressRow['health'])
+                )
               }
               className="w-full justify-center"
             />
@@ -511,14 +459,14 @@ export const RealtimeProgressReportPage: React.FC = () => {
             <thead>
               <tr>
                 <th className="pl-5 pr-3 py-2.5">编号</th>
-                <th className="px-3 py-2.5">业务事项名称</th>
+                <th className="px-3 py-2.5">业务事项</th>
                 <th className="px-3 py-2.5">条线</th>
-                <th className="px-3 py-2.5">责任部门 / 负责人</th>
+                <th className="px-3 py-2.5">部门 / 负责人</th>
                 <th className="px-3 py-2.5">当前阶段</th>
-                <th className="px-3 py-2.5 w-44">实时完成进度</th>
+                <th className="px-3 py-2.5 w-44 text-right">完成进度</th>
                 <th className="px-3 py-2.5 text-right">涉及金额</th>
-                <th className="px-3 py-2.5">健康状态</th>
-                <th className="pl-3 pr-5 py-2.5 text-right">SLA 倒计时</th>
+                <th className="px-3 py-2.5">状态</th>
+                <th className="pl-3 pr-5 py-2.5 text-right">截止时间</th>
               </tr>
             </thead>
             <tbody>
@@ -540,7 +488,9 @@ export const RealtimeProgressReportPage: React.FC = () => {
                     <tr
                       key={row.id}
                       onClick={() => setActiveRowId(row.id)}
-                      className={`group cursor-pointer ${row.health === '风险预警' ? 'oa-row-danger' : 'oa-row'}`}
+                      className={`group cursor-pointer ${
+                        row.health === '风险预警' ? 'oa-row-danger' : 'oa-row'
+                      }`}
                     >
                       <td className="pl-5 pr-3 py-3">
                         <CodeChip value={row.code} />
@@ -560,11 +510,18 @@ export const RealtimeProgressReportPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-3 py-3 text-slate-700">{row.stage}</td>
-                      <td className="px-3 py-3">
-                        <div className="flex items-center gap-2">
+                      <td className="px-3 py-3 text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
                           <ProgressBar
                             value={row.progress}
-                            tone={row.health === '风险预警' ? 'rose' : row.progress >= 90 ? 'emerald' : 'brand'}
+                            showLabel={false}
+                            tone={
+                              row.health === '风险预警'
+                                ? 'rose'
+                                : row.progress >= 90
+                                ? 'emerald'
+                                : 'brand'
+                            }
                           />
                           <span className="w-9 text-right font-bold tabular-nums text-slate-700">
                             {row.progress}%
@@ -605,7 +562,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
           total={rows.length}
           filteredTotal={filteredRows.length}
           summaryMetrics={[
-            { label: '综合进度', value: `${stats.avg}%`, tone: 'brand' },
+            { label: '综合进度', value: `${stats.avgProgress}%`, tone: 'brand' },
             { label: '风险预警', value: `${stats.riskCount} 项`, tone: 'rose' },
           ]}
         />
@@ -615,7 +572,9 @@ export const RealtimeProgressReportPage: React.FC = () => {
         open={Boolean(activeRow)}
         onClose={() => setActiveRowId(null)}
         title={activeRow?.title || ''}
-        subtitle={activeRow ? `${activeRow.code} · ${activeRow.category} · 实时同步 ${activeRow.updatedAt}` : ''}
+        subtitle={
+          activeRow ? `${activeRow.code} · ${activeRow.category} · ${activeRow.updatedAt}` : ''
+        }
         badge={activeRow ? <StatusBadge value={activeRow.stage} /> : undefined}
         tone={activeRow && activeRow.progress >= 100 ? 'emerald' : 'brand'}
         widthClass="max-w-2xl"
@@ -632,7 +591,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
                     onClick={() => advanceProgress(activeRow, 10)}
                     className="oa-btn-subtle text-xs"
                   >
-                    推进进度 +10%
+                    推进 +10%
                   </button>
                   <button
                     type="button"
@@ -670,9 +629,9 @@ export const RealtimeProgressReportPage: React.FC = () => {
                   className="flex-1"
                   items={[
                     { label: '责任部门', value: activeRow.department },
-                    { label: '第一责任人', value: <AvatarChip name={activeRow.owner} size="sm" /> },
+                    { label: '责任人', value: <AvatarChip name={activeRow.owner} size="sm" /> },
                     {
-                      label: '涉及合同/商机金额',
+                      label: '涉及金额',
                       value: (
                         <span className="tabular-nums text-[#2356D8]">
                           {maskAmount(activeRow.amount, canUnmaskAmount)}
@@ -680,7 +639,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
                       ),
                     },
                     {
-                      label: '最近同步时间',
+                      label: '最近同步',
                       value: <span className="tabular-nums text-slate-600">{activeRow.updatedAt}</span>,
                     },
                   ]}
@@ -694,7 +653,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
               completedAll={activeRow.progress >= 100}
             />
 
-            <DrawerSection title="最新进展说明" icon={<Activity className="h-3.5 w-3.5" />} tone="brand">
+            <DrawerSection title="最新进展" icon={<Activity className="h-3.5 w-3.5" />} tone="brand">
               <p className="leading-relaxed text-slate-600">{activeRow.milestoneNote}</p>
             </DrawerSection>
           </div>

@@ -1,5 +1,15 @@
-import React, { useMemo, useState } from 'react';
-import { Award, Check, Edit3, Shield, Target, TrendingUp } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Edit3,
+  Shield,
+  ShieldCheck,
+  Target,
+  TrendingUp,
+  X,
+} from 'lucide-react';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { IronTriangleBadge } from '@/components/common/VisualBadges';
 import { Customer360Drawer } from '@/components/crm/Customer360Drawer';
@@ -16,12 +26,29 @@ import {
   SearchPillInput,
 } from '@/components/ui/StripeKit';
 import { TableEmptyState, TableFooter } from '@/components/ui/TableKit';
+import {
+  COVERAGE_ALERT_THRESHOLD,
+  computeKaClientTargets,
+  listKaClientTargets,
+  upsertKaClientTarget,
+  type KaClientTargetsData,
+} from '@/services/api/analyticsKpi.api';
+import { API_MODE } from '@/services/http';
 import { useOAStore } from '@/store/OAStoreContext';
 
 export const KaClientTargetPage: React.FC = () => {
-  const { visibleCustomers, visibleProjects, getVisibleHubRows, updateKaClientTarget, pushToast } = useOAStore();
+  const {
+    visibleCustomers,
+    visibleProjects,
+    getVisibleHubRows,
+    isFeatureEnabled,
+    updateKaClientTarget,
+  } = useOAStore();
+
   const visibleDeliveries = getVisibleHubRows('projectDelivery');
   const visibleSalesContracts = getVisibleHubRows('salesContracts');
+  const ironEnabled = isFeatureEnabled('sales.ironTriangle');
+  const contractEnabled = isFeatureEnabled('commerce.salesContract');
 
   const [tierFilter, setTierFilter] = useState('全部');
   const [onlyIron, setOnlyIron] = useState(false);
@@ -29,89 +56,154 @@ export const KaClientTargetPage: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [annualDraft, setAnnualDraft] = useState('');
   const [quarterDraft, setQuarterDraft] = useState('');
+  const [savingId, setSavingId] = useState<string | null>(null);
   const [activeCustomerId, setActiveCustomerId] = useState<string | null>(null);
+  const [remoteData, setRemoteData] = useState<KaClientTargetsData | null>(null);
 
-  const getCustomerActualWan = (c: (typeof visibleCustomers)[number]) => {
-    const liveContractWan = visibleSalesContracts
-      .filter((sc) => sc.customer === c.name)
-      .reduce((s, sc) => s + (sc.amount || 0) / 10000, 0);
-    if (liveContractWan > 0) return Number(liveContractWan.toFixed(1));
-    return c.revenueHistory?.y2026 ?? Number(((c.totalAmount || 0) / 10000).toFixed(1));
-  };
+  const localData = useMemo(
+    () =>
+      computeKaClientTargets(
+        { tier: tierFilter, onlyIron: ironEnabled && onlyIron, keyword },
+        {
+          customers: visibleCustomers,
+          projects: visibleProjects,
+          salesContracts: visibleSalesContracts,
+          deliveries: visibleDeliveries,
+          contractModuleEnabled: contractEnabled,
+        }
+      ),
+    [
+      tierFilter,
+      ironEnabled,
+      onlyIron,
+      keyword,
+      visibleCustomers,
+      visibleProjects,
+      visibleSalesContracts,
+      visibleDeliveries,
+      contractEnabled,
+    ]
+  );
 
-  const filtered = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    return visibleCustomers.filter((c) => {
-      if (tierFilter !== '全部' && c.tier !== tierFilter) return false;
-      if (onlyIron && !c.isIronTriangle) return false;
-      if (
-        kw &&
-        !c.name.toLowerCase().includes(kw) &&
-        !c.salesOwner.toLowerCase().includes(kw) &&
-        !c.industry1.toLowerCase().includes(kw)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [visibleCustomers, tierFilter, onlyIron, keyword]);
+  useEffect(() => {
+    if (API_MODE !== 'remote') {
+      setRemoteData(null);
+      return;
+    }
+    const ac = new AbortController();
+    listKaClientTargets(
+      { tier: tierFilter, onlyIron: ironEnabled && onlyIron, keyword },
+      {
+        customers: visibleCustomers,
+        projects: visibleProjects,
+        salesContracts: visibleSalesContracts,
+        deliveries: visibleDeliveries,
+        contractModuleEnabled: contractEnabled,
+      },
+      ac.signal
+    )
+      .then((res) => {
+        if (res.source === 'remote') setRemoteData(res.data);
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [
+    tierFilter,
+    ironEnabled,
+    onlyIron,
+    keyword,
+    visibleCustomers,
+    visibleProjects,
+    visibleSalesContracts,
+    visibleDeliveries,
+    contractEnabled,
+  ]);
 
-  const metrics = useMemo(() => {
-    const totalTarget = filtered.reduce((s, c) => s + (c.annualTargetWan || 0), 0);
-    const totalActual = filtered.reduce((s, c) => s + getCustomerActualWan(c), 0);
-    const totalGap = Math.max(0, totalTarget - totalActual);
-    const lagCount = filtered.filter((c) => {
-      const t = c.annualTargetWan || 0;
-      return t > 0 && (getCustomerActualWan(c) / t) * 100 < 60;
-    }).length;
-    const pct = totalTarget > 0 ? Math.round((totalActual / totalTarget) * 100) : 0;
-    const ironCount = filtered.filter((c) => c.isIronTriangle).length;
-    const ironNames = new Set(filtered.filter((c) => c.isIronTriangle).map((c) => c.name));
-    const ironProjects = visibleProjects.filter(
-      (p) => ironNames.has(p.customerName) && p.operationMode === 'ironTriangle' && p.projectStatus === '跟单中'
-    ).length;
-    return { totalTarget, totalActual, totalGap, lagCount, pct, ironCount, ironProjects };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filtered, visibleProjects, visibleSalesContracts]);
+  const data = remoteData ?? localData;
+  const { rows, summary } = data;
 
-  const commitInlineEdit = (customerId: string) => {
+  const commitInlineEdit = async (customerId: string) => {
+    if (savingId) return;
     const ann = Math.max(0, Number(annualDraft) || 0);
     const qtr = Math.max(0, Number(quarterDraft) || Math.round(ann * 0.3));
-    updateKaClientTarget(customerId, ann, qtr);
-    setEditingId(null);
-    pushToast('目标已保存', 'success');
+    setSavingId(customerId);
+    try {
+      const res = await upsertKaClientTarget({
+        customerId,
+        annualTargetWan: ann,
+        quarterTargetWan: qtr,
+      });
+      updateKaClientTarget(res.data.customerId, res.data.annualTargetWan, res.data.quarterTargetWan);
+      setEditingId(null);
+    } finally {
+      setSavingId(null);
+    }
   };
 
   return (
     <PageShell>
-      {/* 顶部 3 栏 KA 客户产出目标指标带 */}
-      <MetricBand cols={3}>
+      {/* 四联目标倒推沙盘：KA 总目标 / 已签约实绩 / 待冲刺缺口 / 必签商机缺口覆盖倍数 */}
+      <MetricBand cols={4}>
         <MetricTile
-          label="年度总目标"
-          value={`¥${metrics.totalTarget.toFixed(0)}`}
-          unit={`万 · ${filtered.length} 家`}
+          label="KA 年度总目标"
+          value={`¥${summary.totalTargetWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}`}
+          unit={`万 · ${rows.length} 家`}
+          subLabel={`Q4 目标合计 ¥${summary.totalQuarterTargetWan.toFixed(0)}万`}
           icon={<Target className="h-3.5 w-3.5" />}
           tone="brand"
           highlight
         />
         <MetricTile
-          label="2026 实际产出 / 缺口"
-          value={`¥${metrics.totalActual.toFixed(1)}`}
-          unit={`万 · 缺口 ¥${metrics.totalGap.toFixed(1)}万`}
-          icon={<TrendingUp className="h-3.5 w-3.5" />}
+          label="已签约实绩"
+          value={`¥${summary.totalSignedWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}`}
+          unit={`万 · 达成 ${summary.achievePct.toFixed(1)}%`}
+          icon={<CheckCircle2 className="h-3.5 w-3.5" />}
           tone="emerald"
-          progress={metrics.pct}
+          progress={summary.achievePct}
         />
         <MetricTile
-          label="铁三角 / 滞后预警"
-          value={metrics.ironCount}
-          unit={`家KA · 滞后预警 ${metrics.lagCount} 家`}
-          icon={<Award className="h-3.5 w-3.5" />}
-          tone={metrics.lagCount > 0 ? 'rose' : 'amber'}
+          label="待冲刺缺口"
+          value={`¥${summary.totalGapWan.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}`}
+          unit={summary.totalGapWan > 0 ? '万待补齐' : '已达标'}
+          subLabel={
+            summary.lagCount > 0
+              ? `滞后预警 ${summary.lagCount} 家 · 铁三角 ${summary.ironCount} 家`
+              : `铁三角 KA ${summary.ironCount} 家`
+          }
+          icon={<TrendingUp className="h-3.5 w-3.5" />}
+          tone={summary.totalGapWan > 0 ? 'amber' : 'emerald'}
+        />
+        <MetricTile
+          label="必签商机缺口覆盖倍数"
+          value={
+            summary.mustWinCoverage === null
+              ? '已达标'
+              : `${summary.mustWinCoverage.toFixed(2)}x`
+          }
+          unit={
+            summary.mustWinCoverage === null
+              ? '缺口已清零'
+              : summary.isCoverageAlert
+              ? `低于 ${COVERAGE_ALERT_THRESHOLD}x 预警`
+              : `必签 ¥${summary.totalMustWinWan}万`
+          }
+          subLabel={
+            summary.alertCount > 0
+              ? `${summary.alertCount} 家客户覆盖低于 ${COVERAGE_ALERT_THRESHOLD}x · 在途 ¥${summary.totalPipelineWan}万`
+              : `在途商机合计 ¥${summary.totalPipelineWan}万`
+          }
+          icon={
+            summary.isCoverageAlert ? (
+              <AlertTriangle className="h-3.5 w-3.5" />
+            ) : (
+              <ShieldCheck className="h-3.5 w-3.5" />
+            )
+          }
+          tone={summary.isCoverageAlert ? 'rose' : 'emerald'}
         />
       </MetricBand>
 
-      {/* 单行筛选控制条 */}
+      {/* 单行筛选工具条 */}
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <FilterPillGroup
@@ -123,76 +215,67 @@ export const KaClientTargetPage: React.FC = () => {
               label: t,
             }))}
           />
-          <button
-            type="button"
-            onClick={() => setOnlyIron((v) => !v)}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${
-              onlyIron
-                ? 'border-indigo-300 bg-indigo-50 text-[#3730A3]'
-                : 'border-[#DCE3EE] bg-white text-slate-600 hover:bg-[#F8FAFC]'
-            }`}
-          >
-            <Shield className="h-3.5 w-3.5" />
-            仅看铁三角 KA
-          </button>
+          {ironEnabled && (
+            <button
+              type="button"
+              onClick={() => setOnlyIron((v) => !v)}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${
+                onlyIron
+                  ? 'border-indigo-300 bg-indigo-50 text-[#3730A3]'
+                  : 'border-[#DCE3EE] bg-white text-slate-600 hover:bg-[#F8FAFC]'
+              }`}
+            >
+              <Shield className="h-3.5 w-3.5" />
+              仅看铁三角 KA
+            </button>
+          )}
         </div>
 
         <SearchPillInput
           value={keyword}
           onChange={setKeyword}
           placeholder="搜索客户、行业或负责人"
-          widthClass="w-56"
+          widthClass="w-52"
         />
       </FilterToolbar>
 
-      {/* KA 客户年度产出目标主表（7 列紧致高密排版，兼容 1366px 及 125%-150% Windows 缩放零裁切） */}
+      {/* KA 客户年度产出目标主表 */}
       <DataTableCard>
         <div className="overflow-x-auto">
-          <table className="oa-table w-full text-xs">
+          <table className="oa-table w-full min-w-[820px] text-xs">
             <thead>
               <tr>
                 <th className="whitespace-nowrap pl-4 pr-2 py-2.5">KA 客户与等级</th>
-                <th className="whitespace-nowrap px-2 py-2.5">铁三角团队</th>
+                <th className="whitespace-nowrap px-2 py-2.5">协同团队</th>
                 <th className="whitespace-nowrap px-2 py-2.5 text-right">年 / Q4 目标</th>
-                <th className="whitespace-nowrap px-2 py-2.5 text-right">26实绩 / 缺口</th>
-                <th className="whitespace-nowrap px-2 py-2.5 text-right">在途/重点单</th>
-                <th className="whitespace-nowrap px-2 py-2.5">达成与预警</th>
+                <th className="whitespace-nowrap px-2 py-2.5 text-right">已签约 / 缺口</th>
+                <th className="whitespace-nowrap px-2 py-2.5 text-right">必签 / 覆盖倍数</th>
+                <th className="whitespace-nowrap px-2 py-2.5 text-right">达成率</th>
                 <th className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {rows.length === 0 ? (
                 <TableEmptyState colSpan={7} title="暂无匹配的 KA 客户目标记录" />
               ) : (
-                filtered.map((c) => {
-                  const actualWan = getCustomerActualWan(c);
-                  const targetWan = c.annualTargetWan || 0;
-                  const gapWan = Math.max(0, Number((targetWan - actualWan).toFixed(1)));
-                  const pct = targetWan > 0 ? Math.round((actualWan / targetWan) * 100) : 0;
-                  const isLagging = targetWan > 0 && pct < 60;
-                  const cusActiveProjects = visibleProjects.filter(
-                    (p) => p.customerName === c.name && p.projectStatus === '跟单中'
-                  );
-                  const pipelineWan = cusActiveProjects.reduce((s, p) => s + p.expectedAmount / 10000, 0);
-                  const ironPrjCount = cusActiveProjects.filter((p) => p.operationMode === 'ironTriangle').length;
-                  const activeDeliveries = visibleDeliveries.filter(
-                    (d) => d.customer === c.name && d.status !== '完成'
-                  ).length;
+                rows.map((row) => {
+                  const c = row.customer;
                   const isEditing = editingId === c.id;
-
                   return (
                     <tr
                       key={c.id}
                       onClick={() => !isEditing && setActiveCustomerId(c.id)}
                       className="oa-row group cursor-pointer"
                     >
-                      <td className="max-w-[185px] pl-4 pr-2 py-2.5">
+                      <td className="max-w-[200px] pl-4 pr-2 py-2.5">
                         <div className="flex items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                          <span className="truncate" title={c.name}>{c.name}</span>
-                          {c.isIronTriangle && (
+                          <span className="truncate" title={c.name}>
+                            {c.name}
+                          </span>
+                          {ironEnabled && c.isIronTriangle && (
                             <IronTriangleBadge
                               compact
-                              title={c.ironTriangleAdmissionNote || 'KA 铁三角协同'}
+                              title={c.ironTriangleAdmissionNote || 'KA 铁三角'}
                             />
                           )}
                         </div>
@@ -215,51 +298,95 @@ export const KaClientTargetPage: React.FC = () => {
                           <div className="flex items-center justify-end gap-1">
                             <input
                               type="number"
+                              min={0}
                               value={annualDraft}
                               onChange={(e) => setAnnualDraft(e.target.value)}
-                              title="年度目标(万)"
-                              className="oa-input h-7 w-14 px-1.5 py-0 text-right font-bold tabular-nums"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') commitInlineEdit(c.id);
+                                if (e.key === 'Escape') setEditingId(null);
+                              }}
+                              title="年度目标（万）"
+                              className="oa-input h-7 w-16 px-1.5 py-0 text-right font-bold tabular-nums"
                             />
                             <span className="text-slate-300">/</span>
                             <input
                               type="number"
+                              min={0}
                               value={quarterDraft}
                               onChange={(e) => setQuarterDraft(e.target.value)}
-                              title="Q4目标(万)"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') commitInlineEdit(c.id);
+                                if (e.key === 'Escape') setEditingId(null);
+                              }}
+                              title="Q4 目标（万）"
                               className="oa-input h-7 w-14 px-1.5 py-0 text-right tabular-nums"
                             />
                           </div>
                         ) : (
                           <div>
                             <div className="font-bold text-slate-900">
-                              {targetWan > 0 ? `¥${targetWan}万` : '未设'}
+                              {row.annualTargetWan > 0 ? `¥${row.annualTargetWan}万` : '未设'}
                             </div>
                             <div className="mt-0.5 text-[10px] text-slate-400">
-                              Q4 {c.quarterTargetWan ? `¥${c.quarterTargetWan}万` : '—'}
+                              Q4 {row.quarterTargetWan > 0 ? `¥${row.quarterTargetWan}万` : '—'}
                             </div>
                           </div>
                         )}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">
-                        <div className="font-bold text-[#0F8A5F]">¥{actualWan.toFixed(1)}万</div>
-                        <div className={`mt-0.5 text-[10px] ${gapWan > 0 ? 'text-[#B45309]' : 'text-slate-400'}`}>
-                          {gapWan > 0 ? `缺口 ¥${gapWan}万` : '已达标'}
+                        <div className="font-bold text-[#0F8A5F]">¥{row.signedWan.toFixed(1)}万</div>
+                        <div
+                          className={`mt-0.5 text-[10px] ${
+                            row.gapWan > 0 ? 'text-[#B45309]' : 'text-slate-400'
+                          }`}
+                        >
+                          {row.gapWan > 0 ? `缺口 ¥${row.gapWan.toFixed(1)}万` : '已达标'}
                         </div>
                       </td>
-                      <td className="whitespace-nowrap px-2 py-2.5 text-right font-semibold tabular-nums text-[#2356D8]">
-                        <div>¥{pipelineWan.toFixed(1)}万</div>
-                        <div className="mt-0.5 text-[10px] font-normal text-slate-400">
-                          重点{ironPrjCount} · 交付{activeDeliveries}
+                      <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <span className="font-semibold text-[#2356D8]">
+                            ¥{row.mustWinWan.toFixed(1)}万
+                          </span>
+                          {row.mustWinCoverage === null ? (
+                            <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0F8A5F] ring-1 ring-emerald-200">
+                              达标
+                            </span>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ring-1 ring-inset ${
+                                row.isCoverageAlert
+                                  ? 'bg-rose-50 text-[#DC2626] ring-rose-200'
+                                  : 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200'
+                              }`}
+                            >
+                              {row.isCoverageAlert && <AlertTriangle className="h-2.5 w-2.5" />}
+                              {row.mustWinCoverage.toFixed(2)}x
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-slate-400">
+                          在途 ¥{row.pipelineWan.toFixed(1)}万 · 交付 {row.activeDeliveryCount}
                         </div>
                       </td>
-                      <td className="whitespace-nowrap px-2 py-2.5">
-                        <div className="flex items-center gap-1.5">
+                      <td className="whitespace-nowrap px-2 py-2.5 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           <ProgressBar
-                            value={Math.min(100, pct)}
+                            value={Math.min(100, row.achievePct)}
+                            showLabel={false}
                             widthClass="w-10"
-                            tone={pct >= 100 ? 'emerald' : isLagging ? 'rose' : 'brand'}
+                            tone={
+                              row.achievePct >= 100
+                                ? 'emerald'
+                                : row.isLagging
+                                ? 'rose'
+                                : 'brand'
+                            }
                           />
-                          {isLagging && (
+                          <span className="w-11 text-right font-semibold tabular-nums text-slate-700">
+                            {row.achievePct.toFixed(1)}%
+                          </span>
+                          {row.isLagging && (
                             <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-[#DC2626] ring-1 ring-rose-200">
                               滞后
                             </span>
@@ -271,20 +398,31 @@ export const KaClientTargetPage: React.FC = () => {
                         onClick={(e) => e.stopPropagation()}
                       >
                         {isEditing ? (
-                          <button
-                            type="button"
-                            onClick={() => commitInlineEdit(c.id)}
-                            className="oa-btn-brand h-7 px-2.5 text-[11px]"
-                          >
-                            <Check className="h-3 w-3" />
-                            保存
-                          </button>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={savingId === c.id}
+                              onClick={() => commitInlineEdit(c.id)}
+                              className="oa-btn-brand h-7 px-2.5 text-[11px] disabled:opacity-60"
+                            >
+                              <Check className="h-3 w-3" />
+                              保存
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingId(null)}
+                              className="oa-btn-ghost h-7 w-7 justify-center px-0"
+                              aria-label="取消"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
                         ) : (
                           <ActionPill
                             onClick={() => {
                               setEditingId(c.id);
-                              setAnnualDraft(String(c.annualTargetWan || 0));
-                              setQuarterDraft(String(c.quarterTargetWan || 0));
+                              setAnnualDraft(String(row.annualTargetWan));
+                              setQuarterDraft(String(row.quarterTargetWan));
                             }}
                           >
                             <Edit3 className="h-3 w-3" />
@@ -297,9 +435,37 @@ export const KaClientTargetPage: React.FC = () => {
                 })
               )}
             </tbody>
+            {rows.length > 0 && (
+              <tfoot>
+                <tr className="border-t border-[#DCE3EE] bg-[#F6F8FB] font-bold text-slate-900">
+                  <td className="pl-4 pr-2 py-2.5">合计（{rows.length} 家）</td>
+                  <td className="px-2 py-2.5 text-[11px] font-normal text-slate-500">
+                    铁三角 {summary.ironCount} 家
+                  </td>
+                  <td className="px-2 py-2.5 text-right tabular-nums">
+                    ¥{summary.totalTargetWan.toFixed(1)}万
+                  </td>
+                  <td className="px-2 py-2.5 text-right tabular-nums text-[#0F8A5F]">
+                    ¥{summary.totalSignedWan.toFixed(1)}万
+                  </td>
+                  <td className="px-2 py-2.5 text-right tabular-nums">
+                    <span className={summary.isCoverageAlert ? 'text-[#DC2626]' : 'text-[#0F8A5F]'}>
+                      ¥{summary.totalMustWinWan.toFixed(1)}万 ·{' '}
+                      {summary.mustWinCoverage === null
+                        ? '达标'
+                        : `${summary.mustWinCoverage.toFixed(2)}x`}
+                    </span>
+                  </td>
+                  <td className="px-2 py-2.5 text-right tabular-nums text-[#2356D8]">
+                    {summary.achievePct.toFixed(1)}%
+                  </td>
+                  <td className="pl-2 pr-4 py-2.5" />
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
-        <TableFooter total={filtered.length} />
+        <TableFooter total={rows.length} />
       </DataTableCard>
 
       <Customer360Drawer customerId={activeCustomerId} onClose={() => setActiveCustomerId(null)} />
