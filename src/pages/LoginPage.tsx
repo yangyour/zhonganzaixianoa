@@ -314,7 +314,7 @@ export const LoginPage: React.FC = () => {
                 <UserCheck className="h-3.5 w-3.5 text-[#2356D8]" />
                 测试账号快捷填充
               </span>
-              <span className="font-mono text-[10.5px] text-slate-400">默认密码 zazx@2026</span>
+              <span className="font-mono text-[10.5px] text-slate-400">默认密码 123</span>
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {BRAND_CONFIG.demoPersonas.map((p) => {
@@ -600,7 +600,7 @@ export const LoginPage: React.FC = () => {
           <div className="mt-6 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3 lg:hidden">
             <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-600">
               <span>测试账号快捷填充</span>
-              <span className="font-mono font-normal text-slate-400">zazx@2026</span>
+              <span className="font-mono font-normal text-slate-400">123</span>
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {BRAND_CONFIG.demoPersonas.map((p) => (

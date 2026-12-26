@@ -157,7 +157,7 @@ const inboxJoin = "wf_tasks AS t JOIN wf_instances i ON i.id=t.instance_id"
 func (m *Module) tasks(c *gin.Context) {
 	page, e1 := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, e2 := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
-	if e1 != nil || e2 != nil || page < 1 || size < 1 || size > 100 || page > 10000000 {
+	if e1 != nil || e2 != nil || page < 1 || size < 1 || size > 500 || page > 10000000 {
 		finish(c, nil, errInvalid)
 		return
 	}
