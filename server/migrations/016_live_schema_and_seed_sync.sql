@@ -51,8 +51,8 @@ WHERE node_name LIKE '%借测%';
 
 -- 统一组织与角色分组品牌名为「龙讯智算」
 UPDATE sys_roles
-SET role_group = replace(role_group, '龙讯智数', '龙讯智算')
-WHERE role_group LIKE '%龙讯智数%';
+SET group_name = replace(group_name, '龙讯智数', '龙讯智算')
+WHERE group_name LIKE '%龙讯智数%';
 
 -- 统一历史 wf_instances / wf_tasks 用户 ID 前缀（admin -> user:admin）
 UPDATE wf_instances
