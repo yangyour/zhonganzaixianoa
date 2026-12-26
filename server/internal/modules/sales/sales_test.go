@@ -1,0 +1,306 @@
+package sales
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+	"zhonganoa-server/internal/config"
+	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/modules/rbac"
+	"zhonganoa-server/internal/shared"
+)
+
+func TestClaimResult(t *testing.T) {
+	for _, n := range []int64{0, 1, 2} {
+		err := claimResult(&gorm.DB{RowsAffected: n})
+		if (n == 1 && err != nil) || (n != 1 && !errors.Is(err, errClaimed)) {
+			t.Errorf("rows=%d: %v", n, err)
+		}
+	}
+	failure := errors.New("write failed")
+	if claimResult(&gorm.DB{Error: failure}) != failure {
+		t.Fatal("database error hidden as conflict")
+	}
+}
+
+func TestProducts(t *testing.T) {
+	var in projectInput
+	err := json.Unmarshal([]byte(`{"expectedAmount":999,"products":[
+ {"vendorBrand":"华为","productModel":"A","quantity":3,"unitPrice":0.1,"subtotal":700},
+ {"brand":"华为","model":"B","qty":2,"unitPrice":149.99},
+ {"vendorBrand":"深信服","productModel":"C","quantity":1,"unitPrice":123,"isGift":true}]}`), &in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, brands, total, err := productsFor("p", in.Products)
+	if err != nil || total != 30028 || len(brands) != 2 || rows[0].Subtotal != 30 || rows[2].Subtotal != 0 {
+		t.Fatalf("%+v %v %v %v", rows, brands, total, err)
+	}
+	for _, v := range []string{"0.001", "-1", "10000000000000000.00"} {
+		var amount money
+		if json.Unmarshal([]byte(v), &amount) == nil {
+			t.Errorf("accepted %s", v)
+		}
+	}
+	for _, qty := range []int64{0, -1, 2} {
+		if _, _, _, err := productsFor("p", []productInput{{Quantity: qty, UnitPrice: maxAmount, VendorBrand: "A", ProductModel: "B"}}); err == nil {
+			t.Errorf("invalid quantity/total %d", qty)
+		}
+	}
+}
+
+func TestEscalationAndRisks(t *testing.T) {
+	for days, want := range map[int]string{0: "none", 13: "none", 14: "meeting14", 29: "meeting14", 30: "platform30", 68: "platform30"} {
+		if escalation(days) != want {
+			t.Errorf("days=%d", days)
+		}
+	}
+	for risk, want := range map[string]string{"资金": "高风险", "流程风险": "高风险", "技术": "高风险", "时间风险": "冲刺", "竞争": "冲刺", "无风险": "其他"} {
+		if riskGroup(risk) != want {
+			t.Errorf("risk=%s", risk)
+		}
+	}
+	now := time.Date(2026, 12, 27, 23, 0, 0, 0, businessZone)
+	w := windows(now)
+	if w["this_week"].start.Day() != 21 || w["next_week"].start.Day() != 28 || w["this_month"].end.Year() != 2027 {
+		t.Fatal(w)
+	}
+}
+
+// 每条连接都限定到随机测试 schema，允许真实的并发提交，绝不回落到 public。
+func salesDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	if os.Getenv("SALES_TEST_POSTGRES") != "1" {
+		t.Skip("set SALES_TEST_POSTGRES=1 for PostgreSQL")
+	}
+	cfg := config.Load()
+	if cfg.PGDatabase != "zhonganoa" || cfg.PGUser != "zhonganoa_app" || cfg.PGHost != "127.0.0.1" || cfg.PGPort != "12060" {
+		t.Fatal("unexpected PostgreSQL configuration")
+	}
+	base, err := database.ConnectPostgres(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "sales_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err := base.Exec("CREATE SCHEMA " + schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := base.Exec("DROP SCHEMA " + schema + " CASCADE").Error; err != nil {
+			t.Error(err)
+		}
+		sqlDB, _ := base.DB()
+		sqlDB.Close()
+	})
+	dsn := url.URL{Scheme: "postgres", Host: cfg.PGHost + ":" + cfg.PGPort, Path: cfg.PGDatabase, User: url.UserPassword(cfg.PGUser, cfg.PGPassword)}
+	dsn.RawQuery = url.Values{"sslmode": {cfg.PGSSLMode}, "TimeZone": {"Asia/Shanghai"}, "search_path": {schema}}.Encode()
+	db, err := gorm.Open(postgres.Open(dsn.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { sqlDB.Close() })
+	var current string
+	if err := db.Raw("SELECT current_schema()").Scan(&current).Error; err != nil || current != schema {
+		t.Fatal("invalid schema", err)
+	}
+	for _, file := range []string{"002_edition_rbac.sql", "008_sales_leads_projects.sql", "008_sales_leads_projects.sql"} {
+		raw, err := os.ReadFile("../../../migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = db.Exec(string(raw)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+func TestPostgresSales(t *testing.T) {
+	db := salesDB(t)
+	deps := &shared.Deps{DB: db}
+	if _, err := rbac.NewModule(deps); err != nil {
+		t.Fatal(err)
+	}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	RegisterRoutes(router.Group("/sales-test", func(c *gin.Context) {
+		name := c.GetHeader("Actor")
+		role := "role:sales"
+		if name == "lijh" {
+			role = "role:presales"
+		}
+		c.Set(shared.ContextUserKey, &shared.AuthUser{ID: "user:" + name, Name: name, DeptID: "dept:sales-1", RoleIDs: []string{role}})
+	}), deps)
+	request := func(who, method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/sales-test/sales/"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Actor", who)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	check := func(t *testing.T, who, method, path, body string, status int) string {
+		t.Helper()
+		w := request(who, method, path, body)
+		if w.Code != status {
+			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	t.Run("SevenStageWeightedFunnel", func(t *testing.T) {
+		dbq, err := filtered(db.Model(&project{}), nil, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := funnel(dbq)
+		if err != nil || len(rows) != 7 {
+			t.Fatal(rows, err)
+		}
+		for i, row := range rows {
+			if row.Stage != stages[i] || row.Count != []int{1, 1, 1, 2, 1, 1, 1}[i] {
+				t.Fatal(rows)
+			}
+		}
+		if rows[3].Amount != 84200000 || rows[3].WeightedAmount != 50520000 {
+			t.Fatal(rows)
+		}
+		if err := db.Exec("UPDATE sal_projects SET win_rate=25 WHERE id='sal-p-1'; UPDATE sal_projects SET stage_active=false WHERE id='sal-p-7'").Error; err != nil {
+			t.Fatal(err)
+		}
+		body := check(t, "wanghy", "GET", "funnel", "", 200)
+		if !strings.Contains(body, `"weightedAmount":53000.00`) || !strings.Contains(body, `"totalCount":4`) {
+			t.Fatal(body)
+		}
+		if err := db.Exec("UPDATE sal_projects SET stage_active=true WHERE id='sal-p-7'").Error; err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("ScopeBoardAndWarnings", func(t *testing.T) {
+		body := check(t, "wanghy", "GET", "projects/board", "", 200)
+		if strings.Contains(body, "方明") || !strings.Contains(body, "迈瑞医疗") || !strings.Contains(body, `"achievementRate":null`) {
+			t.Fatal(body)
+		}
+		if err := db.Exec(`CREATE TABLE tgt_sales_targets(owner_id text,year int,product_target_wan numeric,renew_target_wan numeric);
+ INSERT INTO tgt_sales_targets VALUES('user:wanghy',extract(year from current_date),90,10),('user:fangm',extract(year from current_date),30,0)`).Error; err != nil {
+			t.Fatal(err)
+		}
+		body = check(t, "wanghy", "GET", "projects/board?deptId=dept:sales-1&ownerId=user:wanghy&customerId=sal-c-6&stage=3-3&winStatus=必签&riskType=无风险&isKeyProject=true&isIronTriangle=true&vendorBrand=深信服&signBucket=this_week&keyword=迈瑞", "", 200)
+		if !strings.Contains(body, `"targetAmount":1000000.00`) || !strings.Contains(body, `"thisWeek":{"count":1,"amount":588000.00}`) || strings.Contains(body, "鹏城医院") {
+			t.Fatal(body)
+		}
+		body = check(t, "lijh", "GET", "projects/board", "", 200)
+		if !strings.Contains(body, "同泰基金") || strings.Contains(body, "元征科技") {
+			t.Fatal(body)
+		}
+		check(t, "lijh", "POST", "leads/sal-l-2/claim", "", 403)
+		check(t, "fangm", "PATCH", "projects/sal-p-1/quick-strategy", `{"riskType":"竞争"}`, 404)
+		body = check(t, "wanghy", "GET", "warnings?stagnation=30d", "", 200)
+		if !strings.Contains(body, "鹏城医院") || strings.Contains(body, "思乐数据") || !strings.Contains(body, `"meeting14":[]`) {
+			t.Fatal(body)
+		}
+	})
+
+	t.Run("CreateAndPatch", func(t *testing.T) {
+		check(t, "wanghy", "POST", "projects", `{"riskType":"  "}`, 400)
+		body := check(t, "wanghy", "POST", "projects", `{"name":"分支升级","customerName":"星网","expectedAmount":99,"riskType":"流程","products":[{"vendorBrand":"A","productModel":"X","quantity":3,"unitPrice":1.23},{"vendorBrand":"B","productModel":"Y","quantity":2,"unitPrice":2.01}]}`, 200)
+		var out struct{ Data project }
+		if err := json.Unmarshal([]byte(body), &out); err != nil || out.Data.ExpectedAmount != 771 {
+			t.Fatal(body, err)
+		}
+		path := "projects/" + out.Data.ID + "/quick-strategy"
+		check(t, "wanghy", "PATCH", path, `{"riskType":" "}`, 400)
+		body = check(t, "wanghy", "PATCH", path, `{"riskType":"技术","strategyPlan":"安排测试","nextPlan":"回访","winStatus":"可控"}`, 200)
+		if !strings.Contains(body, "安排测试") || !strings.Contains(body, "高风险") {
+			t.Fatal(body)
+		}
+		var count int64
+		if err := db.Model(&track{}).Where("project_id=?", out.Data.ID).Count(&count).Error; err != nil || count != 2 {
+			t.Fatal(count, err)
+		}
+		body = check(t, "wanghy", "GET", "warnings?keyword=星网", "", 200)
+		if !strings.Contains(body, `"A":{"count":1,"amount":3.69}`) || !strings.Contains(body, `"B":{"count":1,"amount":4.02}`) {
+			t.Fatal(body)
+		}
+	})
+
+	t.Run("ConversionRollback", func(t *testing.T) {
+		// 在事务最后一步拒绝留痕，确认线索和两张项目表均未留下部分结果。
+		if err := db.Exec("ALTER TABLE sal_project_tracks ADD CONSTRAINT test_track CHECK (action <> '线索转立项')").Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := db.Exec("ALTER TABLE sal_project_tracks DROP CONSTRAINT test_track").Error; err != nil {
+				t.Error(err)
+			}
+		})
+		check(t, "wanghy", "POST", "leads/sal-l-4/convert", `{"name":"回滚检查","products":[{"vendorBrand":"A","productModel":"rollback","quantity":2,"unitPrice":1.5}]}`, 500)
+		var ok bool
+		err := db.Raw(`SELECT EXISTS(SELECT FROM sal_leads WHERE id='sal-l-4' AND status='跟进中' AND converted_project_id IS NULL)
+            AND NOT EXISTS(SELECT FROM sal_projects WHERE name='回滚检查')
+            AND NOT EXISTS(SELECT FROM sal_project_products WHERE product_model='rollback')`).Scan(&ok).Error
+		if err != nil || !ok {
+			t.Fatal("incomplete rollback", err)
+		}
+	})
+
+	t.Run("ConcurrentClaimAndConversion", func(t *testing.T) {
+		check(t, "wanghy", "POST", "leads", `{"title":"测试","customerName":"客户","source":"原厂","estimatedAmount":15.23}`, 200)
+		body := check(t, "wanghy", "GET", "leads?pool=public", "", 200)
+		if !strings.Contains(body, "sal-l-2") || strings.Contains(body, "sal-l-5") {
+			t.Fatal(body)
+		}
+		type result struct {
+			who  string
+			code int
+		}
+		ch := make(chan result, 12)
+		start := make(chan struct{})
+		for i := 0; i < cap(ch); i++ {
+			go func(who string) {
+				<-start
+				w := request(who, "POST", "leads/sal-l-1/claim", "")
+				ch <- result{who, w.Code}
+			}(fmt.Sprintf("seller%d", i))
+		}
+		close(start)
+		winner := ""
+		for i := 0; i < cap(ch); i++ {
+			r := <-ch
+			if r.code == 200 && winner == "" {
+				winner = r.who
+			} else if r.code != 409 {
+				t.Errorf("unexpected result: %+v", r)
+			}
+		}
+		if winner == "" {
+			t.Fatal("no winner")
+		}
+		check(t, "wanghy", "POST", "leads/sal-l-1/convert", "", 404)
+		check(t, winner, "POST", "leads/sal-l-1/comments", `{"content":"已预约"}`, 200)
+		body = check(t, winner, "GET", "leads?pool=mine", "", 200)
+		if !strings.Contains(body, "已预约") {
+			t.Fatal(body)
+		}
+		body = check(t, winner, "POST", "leads/sal-l-1/convert", "", 200)
+		if !strings.Contains(body, `"stage":"1-1"`) || !strings.Contains(body, `"winRate":20`) || !strings.Contains(body, `"expectedAmount":850000.00`) {
+			t.Fatal(body)
+		}
+		check(t, winner, "POST", "leads/sal-l-1/convert", "", 409)
+		check(t, "fangm", "POST", "leads/sal-l-2/claim", "", 200)
+	})
+}

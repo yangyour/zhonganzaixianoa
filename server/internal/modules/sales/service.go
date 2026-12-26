@@ -1,0 +1,355 @@
+package sales
+
+import (
+	"encoding/json"
+	"errors"
+	"math"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"zhonganoa-server/internal/shared"
+)
+
+type invalid string
+
+func (e invalid) Error() string { return string(e) }
+
+var errClaimed = errors.New("这条线索已被认领，请刷新公海")
+var errConverted = errors.New("该线索已转立项或已关闭")
+var stages = []string{"1-1", "2-1", "2-2", "3-1", "3-2", "3-3", "4-1"}
+var businessZone = time.FixedZone("CST", 8*3600)
+
+func first(values ...string) string {
+	for _, v := range values {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func number(prefix, id string) string {
+	return prefix + "-" + time.Now().In(businessZone).Format("20060102") + "-" + strings.ToUpper(strings.ReplaceAll(id, "-", "")[:16])
+}
+
+func claim(db *gorm.DB, id string, u *shared.AuthUser) (lead, error) {
+	var l lead
+	result := db.Raw(`UPDATE sal_leads SET owner_id=?,owner_name=?,dept_id=?,status='跟进中',updated_at=NOW()
+ WHERE id=? AND status='公海待认领' AND (owner_id IS NULL OR owner_id='') RETURNING *`, u.ID, u.Name, u.DeptID, id).Scan(&l)
+	return l, claimResult(result)
+}
+
+func claimResult(result *gorm.DB) error {
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errClaimed
+	}
+	return nil
+}
+
+// 跟进和转立项都只接受本人持有且仍在跟进的线索。先加行锁，避免重复生成项目。
+func lockLead(tx *gorm.DB, id, owner string) (lead, error) {
+	var l lead
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND owner_id=?", id, owner).Take(&l).Error
+	if err == nil && l.Status != "跟进中" {
+		err = errConverted
+	}
+	return l, err
+}
+
+func productsFor(id string, items []productInput) ([]product, []string, money, error) {
+	rows := make([]product, 0, len(items))
+	brands := []string{}
+	var total money
+	for _, item := range items {
+		qty := item.Quantity
+		if qty == 0 {
+			qty = item.Qty
+		}
+		brand, model := first(item.VendorBrand, item.Brand), first(item.ProductModel, item.Model)
+		if qty <= 0 || qty > math.MaxInt32 || brand == "" || model == "" || item.UnitPrice < 0 {
+			return nil, nil, 0, invalid("请填写设备品牌、型号、正整数数量和有效单价")
+		}
+		var subtotal money
+		if !item.IsGift {
+			if item.UnitPrice > (maxAmount-total)/money(qty) {
+				return nil, nil, 0, invalid("设备金额超出范围")
+			}
+			subtotal = money(qty) * item.UnitPrice
+		}
+		total += subtotal
+		rows = append(rows, product{
+			ID: uuid.NewString(), ProjectID: id, VendorBrand: brand, ProductModel: model,
+			Quantity: qty, UnitPrice: item.UnitPrice, Subtotal: subtotal,
+			IsGift: item.IsGift, IsStrategic: item.IsStrategic,
+		})
+		if !slices.Contains(brands, brand) {
+			brands = append(brands, brand)
+		}
+	}
+	return rows, brands, total, nil
+}
+
+func validPool(s string) bool { return s == "必签" || s == "可控" || s == "参与" }
+
+func writeTrack(tx *gorm.DB, u *shared.AuthUser, id, action string, detail any) error {
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		return err
+	}
+	return tx.Create(&track{ID: uuid.NewString(), ProjectID: id, ActorID: u.ID, ActorName: u.Name, Action: action, Detail: raw}).Error
+}
+
+func createProject(db *gorm.DB, u *shared.AuthUser, in projectInput, leadID string) (project, error) {
+	id := uuid.NewString()
+	p := project{ID: id, ProjectNo: number("PRJ", id), Name: first(in.Name, in.ProjectName),
+		CustomerID: in.CustomerID, CustomerName: first(in.CustomerName), OwnerID: u.ID, OwnerName: u.Name, DeptID: u.DeptID, DeptName: u.Department,
+		PreSalesOwnerID: in.PreSalesOwnerID, DeliveryOwnerID: in.DeliveryOwnerID, Collaborators: append([]string{}, in.Collaborators...),
+		WinStatus: first(in.WinStatus, "参与"), Stage: "1-1", WinRate: 20, StageEnteredAt: time.Now(), StageActive: true,
+		RiskType: first(in.RiskType), StrategyPlan: first(in.StrategyPlan), NextPlan: first(in.NextPlan), IsKeyProject: in.IsKeyProject, IsIronTriangle: in.IsIronTriangle}
+	if !validPool(p.WinStatus) {
+		return p, invalid("请选择必签、可控或参与")
+	}
+	if in.ExpectedSignDate != "" {
+		d, err := time.Parse(time.DateOnly, in.ExpectedSignDate)
+		if err != nil {
+			return p, invalid("预计签约日期格式不正确")
+		}
+		p.ExpectedSignDate = &d
+	}
+	if len(in.Products) == 0 {
+		in.Products = in.Items
+	}
+	if leadID == "" {
+		if p.RiskType == "" {
+			return p, invalid("请选择风险类型")
+		}
+		if p.Name == "" || p.CustomerName == "" {
+			return p, invalid("请填写项目名称和客户名称")
+		}
+		if len(in.Products) == 0 {
+			return p, invalid("请添加产品明细")
+		}
+	}
+	rows, brands, total, err := productsFor(id, in.Products)
+	if err != nil {
+		return p, err
+	}
+	p.VendorBrands, p.ExpectedAmount = brands, total
+	err = db.Transaction(func(tx *gorm.DB) error {
+		action := "立项"
+		if leadID != "" {
+			l, err := lockLead(tx, leadID, u.ID)
+			if err != nil {
+				return err
+			}
+			action = "线索转立项"
+			p.Name = first(p.Name, l.Title)
+			p.CustomerID, p.CustomerName = l.CustomerID, l.CustomerName
+			p.RiskType = first(p.RiskType, "待评估")
+			if len(rows) == 0 {
+				p.ExpectedAmount = l.EstimatedAmount
+				if l.VendorBrand != "" {
+					p.VendorBrands = []string{l.VendorBrand}
+				}
+			}
+		}
+		if err := tx.Create(&p).Error; err != nil {
+			return err
+		}
+		if len(rows) > 0 {
+			if err := tx.Create(&rows).Error; err != nil {
+				return err
+			}
+		}
+		if leadID != "" {
+			if err := tx.Model(&lead{}).Where("id=?", leadID).Updates(map[string]any{"status": "已转立项", "converted_project_id": id}).Error; err != nil {
+				return err
+			}
+		}
+		return writeTrack(tx, u, id, action, map[string]any{
+			"leadId": leadID, "stage": p.Stage, "winRate": p.WinRate,
+			"expectedAmount": p.ExpectedAmount, "riskType": p.RiskType, "winStatus": p.WinStatus,
+		})
+	})
+	return p, err
+}
+
+func (s service) projects(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
+	return s.deps.Perm.ApplyDataScope(db.Model(&project{}), u, shared.ScopeColumns{
+		OwnerCol: "owner_id", DeptCol: "dept_id", SalesCol: "owner_id",
+		PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators",
+	})
+}
+
+func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patch strategyPatch) (project, error) {
+	var p project
+	changes := map[string]any{}
+	for key, v := range map[string]*string{"risk_type": patch.RiskType, "win_status": patch.WinStatus, "strategy_plan": patch.StrategyPlan, "next_plan": patch.NextPlan} {
+		if v != nil {
+			changes[key] = strings.TrimSpace(*v)
+		}
+	}
+	if len(changes) == 0 {
+		return p, invalid("请选择要更新的内容")
+	}
+	if patch.WinStatus != nil && !validPool(first(*patch.WinStatus)) {
+		return p, invalid("请选择必签、可控或参与")
+	}
+	if changes["risk_type"] == "" {
+		return p, invalid("请选择风险类型")
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := s.projects(tx, u).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", id).Take(&p).Error; err != nil {
+			return err
+		}
+		before := map[string]string{
+			"win_status": p.WinStatus, "risk_type": p.RiskType,
+			"strategy_plan": p.StrategyPlan, "next_plan": p.NextPlan,
+		}
+		if err := tx.Model(&p).Updates(changes).Error; err != nil {
+			return err
+		}
+		after := map[string]string{
+			"win_status": p.WinStatus, "risk_type": p.RiskType,
+			"strategy_plan": p.StrategyPlan, "next_plan": p.NextPlan,
+		}
+		return writeTrack(tx, u, id, "更新策略", map[string]any{"before": before, "after": after})
+	})
+	return p, err
+}
+
+func riskGroup(risk string) string {
+	switch strings.TrimSuffix(risk, "风险") {
+	case "资金", "流程", "技术":
+		return "高风险"
+	case "时间", "竞争":
+		return "冲刺"
+	}
+	return "其他"
+}
+
+func escalation(days int) string {
+	if days >= 30 {
+		return "platform30"
+	}
+	if days >= 14 {
+		return "meeting14"
+	}
+	return "none"
+}
+
+func (p *project) describe(now time.Time) {
+	p.StageStayDays = max(0, int(now.Sub(p.StageEnteredAt)/(24*time.Hour)))
+	p.EscalationLevel = "none"
+	if p.StageActive && p.Stage != "lost" && p.Stage != "4-1" {
+		p.EscalationLevel = escalation(p.StageStayDays)
+	}
+	p.RiskGroup = riskGroup(p.RiskType)
+}
+
+type period struct{ start, end time.Time }
+
+func windows(now time.Time) map[string]period {
+	now = now.In(businessZone)
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, businessZone)
+	monday := day.AddDate(0, 0, -(int(day.Weekday())+6)%7)
+	month := day.AddDate(0, 0, 1-day.Day())
+	return map[string]period{
+		"this_week":  {monday, monday.AddDate(0, 0, 7)},
+		"next_week":  {monday.AddDate(0, 0, 7), monday.AddDate(0, 0, 14)},
+		"this_month": {month, month.AddDate(0, 1, 0)},
+	}
+}
+
+func filtered(db *gorm.DB, q url.Values, now time.Time) (*gorm.DB, error) {
+	db = db.Where("stage_active AND stage IN ?", stages)
+	for key, column := range map[string]string{
+		"deptId": "dept_id", "ownerId": "owner_id", "customerId": "customer_id",
+		"dept": "dept_name", "owner": "owner_name", "customer": "customer_name",
+		"stage": "stage", "winStatus": "win_status", "riskType": "risk_type",
+	} {
+		if v := first(q.Get(key)); v != "" && v != "全部" {
+			db = db.Where(column+" = ?", v)
+		}
+	}
+	for key, col := range map[string]string{"isKeyProject": "is_key_project", "isIronTriangle": "is_iron_triangle"} {
+		if v := q.Get(key); v != "" {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return nil, invalid("项目标记不正确")
+			}
+			db = db.Where(col+" = ?", b)
+		}
+	}
+	if q.Get("onlyKeyProject") == "true" {
+		db = db.Where("is_key_project")
+	}
+	if v := first(q.Get("vendorBrand"), q.Get("brand")); v != "" && v != "全部" {
+		db = db.Where("vendor_brands_json @> jsonb_build_array(?::text)", v)
+	}
+	if v := first(q.Get("keyword")); v != "" {
+		like := "%" + v + "%"
+		db = db.Where("(project_no ILIKE ? OR name ILIKE ? OR customer_name ILIKE ?)", like, like, like)
+	}
+	bucket := first(q.Get("signBucket"), q.Get("rhythmBucket"), q.Get("signRhythm"))
+	if bucket != "" && bucket != "all" {
+		if alias := map[string]string{"thisWeek": "this_week", "nextWeek": "next_week", "thisMonth": "this_month"}[bucket]; alias != "" {
+			bucket = alias
+		}
+		w, ok := windows(now)[bucket]
+		if !ok {
+			return nil, invalid("请选择正确的签约时段")
+		}
+		db = db.Where("expected_sign_date >= ? AND expected_sign_date < ?", w.start.Format(time.DateOnly), w.end.Format(time.DateOnly))
+	}
+	for key, op := range map[string]string{"dateStart": ">=", "dateEnd": "<="} {
+		if v := q.Get(key); v != "" {
+			if _, err := time.Parse(time.DateOnly, v); err != nil {
+				return nil, invalid("签约日期格式不正确")
+			}
+			db = db.Where("expected_sign_date "+op+" ?", v)
+		}
+	}
+	warn := first(q.Get("stagnation"), q.Get("warning"), q.Get("stagnant"))
+	if warn == "" && q.Get("onlyStagnant") == "true" {
+		warn = "14d"
+	}
+	if warn != "" {
+		days := map[string]int{"14d": 14, "30d": 30}[warn]
+		if days == 0 {
+			return nil, invalid("请选择14天或30天预警")
+		}
+		db = db.Where("stage <> '4-1' AND stage_entered_at <= ?", now.AddDate(0, 0, -days))
+	}
+	return db, nil
+}
+
+// 同一查询范围内按项目实际赢率加权，每个阶段汇总后再四舍五入到分。
+func funnel(db *gorm.DB) ([]funnelStage, error) {
+	var grouped []funnelStage
+	err := db.Select("stage, count(*) AS count, sum(expected_amount) AS amount, round(sum(expected_amount * win_rate) / 100, 2) AS weighted_amount").Group("stage").Scan(&grouped).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]funnelStage, len(stages))
+	for i, stage := range stages {
+		out[i].Stage = stage
+		for _, g := range grouped {
+			if g.Stage == stage {
+				out[i] = g
+				break
+			}
+		}
+	}
+	return out, nil
+}
