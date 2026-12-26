@@ -619,6 +619,12 @@ func (m module) matrix(c *gin.Context) {
 		return
 	}
 	out := grid(facts)
+	if mode == "productOp" || mode == "strategicTarget" || mode == "originalTarget" {
+		if err := m.brandDetails(c, b, contractType, out); err != nil {
+			fail(c, err)
+			return
+		}
+	}
 	if mode == "customerOp" {
 		custOp, err := m.queryCustomerOp(c, b)
 		if err != nil {
@@ -941,4 +947,56 @@ func (m module) realtime(c *gin.Context) {
 	response.OK(c, gin.H{"rows": rows, "deptStats": deptStats, "syncedAt": time.Now(), "stats": gin.H{
 		"avgProgress": divide(float64(total), float64(len(rows))), "doneCount": count["已完成"], "warnCount": count["临期关注"],
 		"riskCount": count["风险预警"], "normalCount": count["正常推进"]}})
+}
+
+// Use the report's authorized owner set and time bounds for the split. One union
+// keeps contract revenue independent of the number of projects for a customer.
+func (m module) brandDetails(c *gin.Context, b report, kind string, out gin.H) error {
+	contracts := `SELECT ''::text brand,''::text customer_id,0 fresh,0 renewal,0 pipeline WHERE false`
+	if b.Contracts {
+		contracts = `SELECT coalesce(nullif(brand,''),'未分配'),customer_id,
+          CASE WHEN true` + contractFilter("新购") + ` THEN total_amount ELSE 0 END,
+          CASE WHEN true` + contractFilter("续费") + ` THEN total_amount ELSE 0 END,0
+          FROM com_sales_contracts,cfg WHERE ` + signed + contractFilter(kind) + `
+          AND owner_id IN (SELECT id FROM people) AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi`
+	}
+	projects := `SELECT ''::text brand,''::text customer_id,0 fresh,0 renewal,0 pipeline WHERE false`
+	if b.Projects && b.Available["sal_project_products"] {
+		projects = `SELECT coalesce(nullif(i.vendor_brand,''),p.vendor_brands_json->>0,'未分配'),p.customer_id,0,0,
+          coalesce(i.subtotal,p.expected_amount)
+          FROM sal_projects p LEFT JOIN sal_project_products i ON i.project_id=p.id CROSS JOIN cfg
+          WHERE stage_active AND stage NOT IN ('4-1','lost') AND p.owner_id IN (SELECT id FROM people)
+          AND expected_sign_date>=first_day AND expected_sign_date<last_day`
+	}
+	customers := "0"
+	if b.Available["crm_customers"] {
+		customers = "(SELECT count(*) FROM crm_customers WHERE owner_id IN (SELECT id FROM people))"
+	}
+	q := `WITH people AS (?),cfg AS (SELECT ?::timestamptz lo,?::timestamptz hi,?::date first_day,?::date last_day),
+      details(brand,customer_id,fresh,renewal,pipeline) AS (` + contracts + " UNION ALL " + projects + `)
+      SELECT brand,grouping(brand)=1 AS overall, count(distinct nullif(customer_id,'')) AS client_count,
+        sum(fresh)/10000 AS new_wan,sum(renewal)/10000 AS renew_wan,sum(pipeline)/10000 AS pipeline_wan,
+        ` + customers + ` AS customer_base FROM details GROUP BY GROUPING SETS ((brand),())`
+	var rows []struct {
+		Brand        string  `json:"-"`
+		Overall      bool    `json:"-"`
+		ClientCount  int     `json:"clientCount"`
+		CustomerBase int     `json:"-"`
+		NewWan       float64 `json:"newWan"`
+		RenewWan     float64 `json:"renewWan"`
+		PipelineWan  float64 `json:"pipelineWan"`
+	}
+	if err := m.db(c).Raw(q, b.People, b.Start, b.End, b.Start.Format(time.DateOnly), b.End.Format(time.DateOnly)).Scan(&rows).Error; err != nil {
+		return err
+	}
+	stats := gin.H{}
+	for _, row := range rows {
+		if row.Overall {
+			out["customerBase"], out["coveredCustomers"] = row.CustomerBase, row.ClientCount
+		} else {
+			stats[row.Brand] = row
+		}
+	}
+	out["brandStats"] = stats
+	return nil
 }

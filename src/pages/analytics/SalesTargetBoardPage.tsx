@@ -94,6 +94,7 @@ export const SalesTargetBoardPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [newBrandName, setNewBrandName] = useState('安恒');
   const [revision,reload] = useState(0);
+  const [fetchFailed,setFetchFailed] = useState(false);
   const [remoteSandbox, setRemoteSandbox] = useState<SalesTargetSandboxData | null>(null);
   const [remoteRatios, setRemoteRatios] = useState<QuarterRatioConfig | null>(null);
 
@@ -144,6 +145,7 @@ export const SalesTargetBoardPage: React.FC = () => {
       setRemoteSandbox(null);
       return;
     }
+    setFetchFailed(false);
     const ac = new AbortController();
     getSalesTargetSandbox(
       { period, dept: deptFilter, keyword },
@@ -157,9 +159,11 @@ export const SalesTargetBoardPage: React.FC = () => {
       ac.signal
     )
       .then((res) => {
-        if (!ac.signal.aborted && res.source === 'remote') setRemoteSandbox(res.data);
+        if (ac.signal.aborted) return;
+        if (res.source === 'remote') setRemoteSandbox(res.data);
+        else setFetchFailed(true);
       })
-      .catch(() => {});
+      .catch(() => { if (!ac.signal.aborted) setFetchFailed(true); });
     return () => ac.abort();
   }, [
     revision,
@@ -280,6 +284,15 @@ export const SalesTargetBoardPage: React.FC = () => {
     };
   }, [enrichedRows]);
 
+  if (API_MODE === 'remote' && (fetchFailed || !remoteSandbox)) {
+    return <PageShell>
+      <div role="status" className="flex items-center justify-center gap-3 py-12 text-sm text-slate-600">
+        {fetchFailed ? '销售目标加载失败' : '正在读取数据'}
+        {fetchFailed && <button className="oa-btn-ghost" onClick={() => reload(n => n + 1)}>重新加载</button>}
+      </div>
+    </PageShell>;
+  }
+
   const handleSave = async () => {
     if (!editing || saving) return;
     if (!editing.owner.trim()) {
@@ -309,7 +322,7 @@ export const SalesTargetBoardPage: React.FC = () => {
       owner: '',
       dept: '销售一部（政企与制造）',
       leader: '陈志远',
-      year: 2026,
+      year: new Date().getFullYear(),
       productTargetWan: 600,
       renewTargetWan: 150,
       strategicTargetWan: 480,
@@ -609,7 +622,7 @@ export const SalesTargetBoardPage: React.FC = () => {
               <div>
                 <label className="mb-1 block font-medium text-slate-700">销售姓名</label>
                 <input
-                  value={editing.owner}
+                  value={editing.owner} readOnly={Boolean(editing.ownerId)}
                   onChange={(e) => setEditing({ ...editing, owner: e.target.value })}
                   className="oa-input"
                   placeholder="请输入姓名"

@@ -1504,10 +1504,10 @@ export async function listCustomerOperations(
     if (res.data && Array.isArray(res.data.items)) {
       return { data: res.data, source: 'remote' };
     }
-    return { data: local(), source: 'fallback', fallbackReason: '返回数据结构不完整' };
+    return { data: buildCustomerOperationsSnapshot(params, []), source: 'fallback', fallbackReason: '返回数据结构不完整' };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: local(), source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: buildCustomerOperationsSnapshot(params, []), source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
@@ -1537,7 +1537,10 @@ export async function updateCustomerOperationStage(
         body: JSON.stringify(payload),
       }
     );
-    return { data: res.data || localResult, source: 'remote' };
+    if (res.data?.id !== id || res.data.stage !== payload.stage || !res.data.updatedAt) {
+      throw new Error('未收到阶段变更结果');
+    }
+    return { data: res.data, source: 'remote' };
   } catch (err) {
     return { data: localResult, source: 'fallback', fallbackReason: getErrMessage(err) };
   }

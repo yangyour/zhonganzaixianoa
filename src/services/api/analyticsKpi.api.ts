@@ -445,6 +445,7 @@ function adaptRemoteSalesSandbox(
     const record: SalesTargetRecord = {
       id: String(recRaw.id || recRaw.ownerId || `remote-st-${idx}`),
       owner: ownerName,
+      ownerId: String(recRaw.ownerId || '') || undefined,
       dept: String(recRaw.dept || '—'),
       leader: String(recRaw.leader || '—'),
       year: safeNumber(recRaw.year, params.year || 2026),
@@ -608,7 +609,7 @@ export async function upsertSalesTarget(
   }
   try {
     const res = await request<SalesTargetRecord>(ANALYTICS_KPI_ENDPOINTS.targets.salesUpsert, {
-      method: 'PUT',
+      method: record.id.startsWith('st-') && !record.ownerId ? 'POST' : 'PUT',
       body: JSON.stringify(normalized),
     });
     if (!res.data?.id) throw new Error('未收到目标编号');

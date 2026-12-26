@@ -549,6 +549,15 @@ func TestAdminKPIAndReportContracts(t *testing.T) {
 		t.Fatal("receipt unit conversion missing")
 	}
 	request(t, self, "GET", strings.Replace(evidencePath, "wanghy", "fangm", 1), "", 404)
+	breakdown := decode[struct {
+		BrandStats map[string]struct {
+			NewWan, RenewWan float64
+			ClientCount      int
+		}
+	}](t, get("/analytics/bi-matrix?year=2026&mode=productOp&contractType=续费"))
+	if b := breakdown.BrandStats["测试原厂"]; b.ClientCount != 1 || b.NewWan != 0 || b.RenewWan != 1.2345 {
+		t.Fatalf("bad contract breakdown: %+v", b)
+	}
 	for _, mode := range []string{"salesTarget", "originalTarget", "customerOp", "productOp", "strategicTarget"} {
 		for _, kind := range []string{"新购", "续费"} {
 			matrix := decode[struct{ Total node }](t, get("/analytics/bi-matrix?year=2026&brand=测试原厂&mode="+mode+"&contractType="+kind))

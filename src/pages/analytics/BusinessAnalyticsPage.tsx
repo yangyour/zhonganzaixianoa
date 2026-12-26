@@ -512,6 +512,8 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
   const activeRatios = remoteRatios ?? targetRatios;
   const [ratioDraft, setRatioDraft] = useState<QuarterRatioConfig>(activeRatios);
   const [savingRatio, setSavingRatio] = useState(false);
+  const [fetchFailed,setFetchFailed] = useState(false);
+  const [revision, reload] = useState(0);
   const [remoteMatrix, setRemoteMatrix] = useState<BusinessAnalyticsMatrixData | null>(null);
 
   useEffect(() => {
@@ -584,6 +586,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       setRemoteMatrix(null);
       return;
     }
+    setFetchFailed(false);
     const ac = new AbortController();
     getBusinessAnalyticsMatrix(
       { mode, year, quarter, contractType, brandFilter },
@@ -593,8 +596,9 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       .then((res) => {
         if (ac.signal.aborted) return;
         if (res.source === 'remote') setRemoteMatrix(res.data);
+        else setFetchFailed(true);
       })
-      .catch(() => {});
+      .catch(() => { if (!ac.signal.aborted) setFetchFailed(true); });
     return () => ac.abort();
   }, [
     mode,
@@ -602,6 +606,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     quarter,
     contractType,
     brandFilter,
+    revision,
     activeRatios.q1,
     activeRatios.q2,
     activeRatios.q3,
@@ -796,6 +801,15 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     () => buildBrandComboOption(allBrandSummaries, false),
     [allBrandSummaries]
   );
+
+  if (API_MODE === 'remote' && (fetchFailed || !remoteMatrix)) {
+    return <PageShell>
+      <div role="status" className="flex items-center justify-center gap-3 py-12 text-sm text-slate-600">
+        {fetchFailed ? '分析报表加载失败' : '正在读取数据'}
+        {fetchFailed && <button className="oa-btn-ghost" onClick={() => reload(n => n + 1)}>重新加载</button>}
+      </div>
+    </PageShell>;
+  }
 
   // 客户经营分析视图（优先消费 /api/v1/analytics/bi-matrix?mode=customerOp 远端数据；结构产出与分层合计 100% 严格相等）
   if (mode === 'customerOp') {

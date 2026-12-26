@@ -30,6 +30,7 @@ export async function request<T>(
   options: HttpRequestOptions = {}
 ): Promise<ApiResponse<T>> {
   const { timeoutMs = 15000, signal: externalSignal, ...fetchOpts } = options;
+  externalSignal?.throwIfAborted();
   const token = getAuthToken();
   const isFormData = typeof FormData !== 'undefined' && fetchOpts.body instanceof FormData;
   const headers: HeadersInit = {
@@ -50,6 +51,8 @@ export async function request<T>(
       signal: controller.signal,
     });
 
+    // A late response for the previous account must never sign out or populate the next account.
+    if (getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
     if (response.status === 401) {
       setAuthToken(null);
       window.dispatchEvent(new CustomEvent('oa:auth-expired'));
@@ -61,6 +64,7 @@ export async function request<T>(
     }
 
     const payload = (await response.json()) as ApiResponse<T>;
+    if (getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
     if (payload.code !== 0) {
       throw new Error(payload.message || '业务请求异常');
     }

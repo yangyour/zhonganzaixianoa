@@ -776,6 +776,7 @@ export interface KpiTemplateConfig {
 }
 
 export interface SalesTargetRecord {
+  ownerId?: string;
   id: string;
   owner: string;
   dept: string;

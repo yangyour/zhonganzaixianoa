@@ -15,7 +15,7 @@ def api(route, method="GET"):
 def capture(page, name):
     if dest := os.environ.get("OA_EVIDENCE_DIR"):
         Path(dest).mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(Path(dest) / (name+".png")))
+        page.screenshot(path=str(Path(dest) / (name+".png")), animations="disabled")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
 
 def open_ratio(page):
@@ -197,4 +197,3 @@ def test_sales_target_failed_save_keeps_editor(page,login):
     expect(page.get_by_text(re.compile("保存未确认|保存失败")).first).to_be_visible(timeout=3500)
     expect(save).to_be_visible()
     capture(page,"M14-sales-failure")
-
