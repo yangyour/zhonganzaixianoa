@@ -55,6 +55,9 @@ def create_customer(page, base_url, name):
         button(page, "保存客户档案").click()
     record = data(saved.value)
     assert record["name"] == name
+    for key in ("isListed", "scale", "industry1", "industry2", "creditCode", "address"):
+        assert not saved.value.request.post_data_json.get(key)
+        assert not record.get(key)
     expect(field).to_be_hidden()
     return record
 
@@ -78,6 +81,15 @@ def test_m05_missing_business_info(page, login, base_url):
     button(page, "取消").click()
     button(page, "新增客户").click()
     expect(field).to_be_empty()
+    field.fill("思乐数据")
+    with page.expect_response(api("/customers/qixin-lookup")) as partial:
+        button(page, "工商补全").click()
+    info = data(partial.value)
+    expect(field).to_have_value(info["name"])
+    expect(address).to_be_empty()
+    expect(page.get_by_placeholder("18 位统一社会信用代码，自动查重")).to_be_empty()
+    expect(button(page, "保存客户档案")).to_be_disabled()
+    capture(page, "M05-cache")
 
 
 def test_m05_concurrent_customer(page, login, base_url):

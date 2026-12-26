@@ -940,9 +940,11 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
               {customer.isMspClient && mspEnabled && (
                 <MspBadge tenantCode={customer.mspTenantCode} />
               )}
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
-                {customer.isListed === '是' ? '上市企业' : '非上市'}
-              </span>
+              {(!isRemoteApiMode() || remote360?.customer?.listingKnown) && (
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                  {customer.isListed === '是' ? '上市企业' : '非上市'}
+                </span>
+              )}
               <span
                 className={`ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
                   (customer.unfollowedDays || 0) > 15
@@ -1149,7 +1151,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                         <div>
                           <span className="text-slate-400">企业规模：</span>
                           <span className="font-medium text-slate-800">
-                            {customer.scale || '1000人及以上'}
+                            {customer.scale || '—'}
                           </span>
                         </div>
                         <div>
@@ -1173,7 +1175,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                         <div className="col-span-2 sm:col-span-3">
                           <span className="text-slate-400">办公地址：</span>
                           <span className="text-slate-700">
-                            {customer.address || '深圳市南山区'}
+                            {customer.address || '—'}
                           </span>
                         </div>
                       </div>
