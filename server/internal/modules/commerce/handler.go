@@ -48,9 +48,9 @@ func (m module) unmasked(c *gin.Context) bool {
 }
 func (p *purchase) mask(allowed bool) {
 	if allowed {
-		p.Amount, p.Paid = p.TotalAmount, p.PaidAmount
+		p.Amount, p.Paid, p.InvoiceAmount = p.TotalAmount, p.PaidAmount, p.InvoicedAmount
 	} else {
-		p.Amount, p.Paid = "***", "***"
+		p.Amount, p.Paid, p.InvoiceAmount = "***", "***", "***"
 	}
 }
 
@@ -162,6 +162,9 @@ func (m module) purchaseQuery(c *gin.Context) *gorm.DB {
 }
 func (m module) purchases(c *gin.Context) {
 	q := m.purchaseQuery(c)
+	if state := c.Query("erpStatus"); state == "已同步" || state == "待同步" {
+		q = q.Where("p.erp_synced=?", state == "已同步")
+	}
 	if status := c.Query("status"); status != "" && status != "全部" {
 		q = q.Where("p.status=?", status)
 	}
@@ -177,16 +180,21 @@ func (m module) purchases(c *gin.Context) {
 		return
 	}
 	allowed := m.unmasked(c)
-	var total, paid money
+	var total, paid, invoiced money
+	synced := 0
 	for i := range rows {
 		rows[i].enrich()
 		rows[i].mask(allowed)
 		total += rows[i].TotalAmount
 		paid += rows[i].PaidAmount
+		invoiced += rows[i].InvoicedAmount
+		if rows[i].ERPSynced {
+			synced++
+		}
 	}
 	metrics := gin.H{}
 	if allowed {
-		metrics = gin.H{"totalAmt": total, "paidAmt": paid, "unpaidAmt": total - paid, "payRate": rate(paid, total)}
+		metrics = gin.H{"totalAmt": total, "paidAmt": paid, "unpaidAmt": total - paid, "payRate": rate(paid, total), "invAmt": invoiced, "invRate": rate(invoiced, total), "syncedCount": synced}
 	}
 	page, meta := pageRows(c, rows)
 	response.OK(c, gin.H{"items": page, "meta": meta, "metrics": metrics})
@@ -231,6 +239,13 @@ func (m module) book(kind string) gin.HandlerFunc {
 		if !bind(c, &in) {
 			return
 		}
+		if in.ContractNo == "" {
+			in.ContractNo = in.ContractCode
+		}
+		if kind == "开票" && (in.Hub == "purchaseContracts" || in.PurchaseOrderID != "") && (!m.flags(c.Request.Context()).purchase || !m.unmasked(c)) {
+			response.Forbidden(c, "无采购开票权限")
+			return
+		}
 		var data map[string]any
 		f := m.flags(c.Request.Context())
 		err := m.db(c).Transaction(func(tx *gorm.DB) error {
@@ -246,6 +261,13 @@ func (m module) addFlow(c *gin.Context) {
 	var in financeInput
 	if !bind(c, &in) {
 		return
+	}
+	if in.Direction == "付款" && !m.unmasked(c) {
+		response.Forbidden(c, "无付款权限")
+		return
+	}
+	if in.ContractNo == "" {
+		in.ContractNo = in.ContractCode
 	}
 	if in.Amount <= 0 || (in.Direction != "收款" && in.Direction != "付款") || in.Counterparty == "" || in.AccountName == "" {
 		response.BadRequest(c, "请填写收付方向、账户、往来单位和正数金额")
@@ -335,25 +357,18 @@ func snapshot(s contract) gin.H {
 	if s.SealedAt != nil && !s.SealedAt.IsZero() {
 		signedDate = formatDateOnly(*s.SealedAt)
 	}
-	tail := s.ContractNo
-	if len(tail) > 6 {
-		tail = tail[len(tail)-6:]
-	}
-	if tail == "" {
-		tail = "SEALED"
-	}
 	return gin.H{
-		"contractId":             s.ID,
-		"contractCode":           s.ContractNo,
-		"sealNo":                 "4403050892118",
-		"templateType":           "sales",
-		"includePerforationSeal": true,
+		"contractId":   s.ID,
+		"contractCode": s.ContractNo,
+		"sealNo":       "4403050892118",
+		"templateType": s.SealTemplate, "pdfDownloadPath": "/commerce/sales-contracts/" + s.ID + "/pdf",
+		"includePerforationSeal": s.PerforationSeal,
 		"signedAt":               signedAt,
 		"signedDate":             signedDate,
 		"signerName":             s.SignerName,
 		"sealedBy":               s.SealedBy,
 		"sealedPdfKey":           s.SealedPDFKey,
-		"verifyCode":             "ESIGN-" + tail,
+		"verifyCode":             sealCode(s),
 		"sealed":                 true,
 	}
 }
@@ -364,13 +379,17 @@ func (m module) sign(c *gin.Context) {
 	f := m.flags(ctx)
 	var s contract
 	var changed bool
+	var in sealInput
+	if c.Request.ContentLength != 0 && !bind(c, &in) {
+		return
+	}
 	err := m.db(c).Transaction(func(tx *gorm.DB) error {
 		current, err := m.lock(tx, u, c.Param("id"), "")
 		if err != nil {
 			return err
 		}
 		changed = !current.Sealed
-		s, err = m.seal(tx, u, current, f)
+		s, err = m.seal(tx, u, current, f, in)
 		return err
 	})
 	data := snapshot(s)
@@ -453,7 +472,7 @@ func (m module) fulfillment(c *gin.Context) {
 		SalesTotal money  `json:"amount"`
 	}
 	price := []approval{}
-	receipts, payments, flows, inbound, outbound, invoices, returns := empty, empty, empty, empty, empty, empty, empty
+	receipts, payments, flows, inbound, outbound, invoices, returns, purchaseInvoices := empty, empty, empty, empty, empty, empty, empty, empty
 	// 同一快照内读取各页签，避免核销入账后合同余额与明细来自不同时间。
 	err := m.db(c).Transaction(func(tx *gorm.DB) error {
 		if err := m.contracts(tx, u, f).Where("c.id=?", c.Param("id")).Take(&s).Error; err != nil {
@@ -465,7 +484,7 @@ func (m module) fulfillment(c *gin.Context) {
 			return err
 		}
 		var err error
-		if f.price {
+		if f.price && s.ProjectID != "" {
 			ok, err := exists(tx, "sal_price_approvals")
 			if err != nil {
 				return err
@@ -509,7 +528,7 @@ func (m module) fulfillment(c *gin.Context) {
 				kind string
 				dst  *[]json.RawMessage
 			}{{"inbound", &inbound}, {"outbound", &outbound}} {
-				*v.dst, err = records(related("com_"+v.kind+"_orders"), `jsonb_build_object('id',id,'kind','`+v.kind+`','code',id,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'purchaseOrderId',purchase_order_id,'productName',product_name,'snCodes',sn_codes_json,'warrantyMonths',warranty_months,'operator',operator_name,'remark',remark)`)
+				*v.dst, err = records(related("com_"+v.kind+"_orders"), `jsonb_build_object('id',id,'kind','`+v.kind+`','code',id,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'purchaseOrderId',purchase_order_id,'productName',product_name,'snCodes',sn_codes_json,'warrantyMonths',warranty_months,'warehouse',to_jsonb(com_`+v.kind+`_orders)->>'warehouse','logisticsNo',to_jsonb(com_`+v.kind+`_orders)->>'logistics_no','recipient',to_jsonb(com_`+v.kind+`_orders)->>'recipient','operator',operator_name,'remark',remark)`)
 				if err != nil {
 					return err
 				}
@@ -518,7 +537,7 @@ func (m module) fulfillment(c *gin.Context) {
 			if !allowed {
 				q = q.Where("kind='销售退还'")
 			}
-			returns, err = records(q, "jsonb_build_object('id',id,'kind','return','type',kind,'code',id,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'amount',amount,'remark',remark)")
+			returns, err = records(q, "jsonb_build_object('id',id,'kind','return','type',kind,'purchaseOrderId',purchase_order_id,'operator',operator_id,'code',id,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'amount',amount,'remark',remark)")
 			if err != nil {
 				return err
 			}
@@ -533,12 +552,16 @@ func (m module) fulfillment(c *gin.Context) {
 				return err
 			}
 			if f.purchase && allowed {
+				purchaseInvoices, err = records(related("fin_invoices").Where("purchase_order_id IS NOT NULL"), "jsonb_build_object('id',id,'purchaseOrderId',purchase_order_id,'kind','invoice','code',invoice_no,'invoiceType',invoice_type,'taxRate',tax_rate,'amount',amount,'operator',operator_id,'remark',remark,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'))")
+				if err != nil {
+					return err
+				}
 				payments, err = records(tx.Table("fin_payment_verifications").Where("purchase_order_id IN (SELECT id FROM com_purchase_orders WHERE contract_id=?)", s.ID).Order("created_at DESC"), "jsonb_build_object('id',id,'purchaseOrderId',purchase_order_id,'amount',amount,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'flowId',flow_id)")
 				if err != nil {
 					return err
 				}
 			}
-			invoices, err = records(related("fin_invoices"), "jsonb_build_object('id',id,'kind','invoice','code',invoice_no,'invoiceType',invoice_type,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'amount',amount,'operator',operator_id,'remark',remark)")
+			invoices, err = records(related("fin_invoices").Where("purchase_order_id IS NULL"), "jsonb_build_object('id',id,'kind','invoice','code',invoice_no,'invoiceType',invoice_type,'taxRate',tax_rate,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'amount',amount,'operator',operator_id,'remark',remark)")
 			if err != nil {
 				return err
 			}
@@ -569,5 +592,5 @@ func (m module) fulfillment(c *gin.Context) {
 	if f.delivery {
 		checks = append(checks, gin.H{"key": "delivery", "label": "交付签收", "done": s.DeliveredAt != nil, "owner": s.OwnerName})
 	}
-	response.OK(c, gin.H{"contract": s, "items": lines, "priceApprovals": price, "linkedPurchase": linked, "purchaseOrders": orders, "inboundRecords": inbound, "outboundRecords": outbound, "invoiceRecords": invoices, "returnRecords": returns, "addressRecords": s.AddressRecords, "attachments": s.Attachments, "cashFlows": flows, "receiptVerifications": receipts, "paymentVerifications": payments, "checklist": checks, "availableTabs": tabs, "sealedSnapshot": snapshot(s)})
+	response.OK(c, gin.H{"contract": s, "items": lines, "priceApprovals": price, "linkedPurchase": linked, "purchaseOrders": orders, "inboundRecords": inbound, "outboundRecords": outbound, "invoiceRecords": invoices, "purchaseInvoiceRecords": purchaseInvoices, "returnRecords": returns, "addressRecords": s.AddressRecords, "attachments": s.Attachments, "cashFlows": flows, "receiptVerifications": receipts, "paymentVerifications": payments, "checklist": checks, "availableTabs": tabs, "sealedSnapshot": snapshot(s)})
 }

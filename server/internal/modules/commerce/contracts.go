@@ -1,0 +1,231 @@
+package commerce
+
+import (
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+type salesInput struct {
+	Title, Customer, CustomerName, CustomerID, LinkedProjectID, ProjectID, Brand, BusinessType, ContractMode, ExpiryDate, DueDate string
+	Amount, TotalAmount                                                                                                           money
+	PaymentTermDays                                                                                                               int
+	Items                                                                                                                         []item
+}
+
+func (m module) saveSale(c *gin.Context) {
+	u := shared.CurrentUser(c)
+	id := c.Param("id")
+	f := m.flags(c.Request.Context())
+	var result contract
+	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		var old contract
+		var in salesInput
+		if id != "" {
+			var err error
+			old, err = m.lock(tx, u, id, "")
+			if err != nil {
+				return err
+			}
+			if old.Sealed || old.Status != "待审批" {
+				return badRequest("仅可修改待审批的未签章合同")
+			}
+			in = salesInput{Title: old.Title, Customer: old.CustomerName, CustomerID: old.CustomerID, LinkedProjectID: old.ProjectID, Brand: old.Brand, BusinessType: old.ContractMode, PaymentTermDays: old.PaymentTermDays, Amount: old.TotalAmount, ExpiryDate: old.DueDate}
+			if len(in.ExpiryDate) > 10 {
+				in.ExpiryDate = in.ExpiryDate[:10]
+			}
+		}
+		if c.ShouldBindJSON(&in) != nil {
+			return badRequest("请检查合同信息和金额")
+		}
+		if in.CustomerName != "" {
+			in.Customer = in.CustomerName
+		}
+		if in.ProjectID != "" {
+			in.LinkedProjectID = in.ProjectID
+		}
+		if in.ContractMode != "" {
+			in.BusinessType = in.ContractMode
+		}
+		if in.TotalAmount != 0 {
+			in.Amount = in.TotalAmount
+		}
+		if in.DueDate != "" {
+			in.ExpiryDate = in.DueDate
+		}
+		if in.BusinessType == "" {
+			in.BusinessType = "自产"
+		}
+		in.Title = strings.TrimSpace(in.Title)
+		if in.Title == "" || in.Amount <= 0 || in.PaymentTermDays < 0 || (in.BusinessType != "自产" && in.BusinessType != "过单") {
+			return badRequest("请检查合同名称、金额、账期和业务类型")
+		}
+		scope := shared.ScopeColumns{OwnerCol: "owner_id", SalesCol: "owner_id", PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators"}
+		var party struct{ CustomerID, CustomerName string }
+		if id != "" && in.LinkedProjectID == old.ProjectID && in.CustomerID == old.CustomerID && in.Customer == old.CustomerName {
+			party.CustomerID, party.CustomerName = old.CustomerID, old.CustomerName
+		} else if in.LinkedProjectID != "" {
+			q := m.deps.Perm.ApplyDataScope(tx.Table("sal_projects"), u, scope)
+			if err := q.Select("customer_id,customer_name").Where("id=?", in.LinkedProjectID).Take(&party).Error; err != nil {
+				return err
+			}
+			if in.CustomerID != "" && in.CustomerID != party.CustomerID {
+				return badRequest("项目与客户不一致")
+			}
+		} else {
+			q := m.deps.Perm.ApplyDataScope(tx.Table("crm_customers"), u, scope)
+			if in.CustomerID != "" {
+				q = q.Where("id=?", in.CustomerID)
+			} else if strings.TrimSpace(in.Customer) != "" {
+				q = q.Where("name=?", strings.TrimSpace(in.Customer))
+			} else {
+				return badRequest("请选择合同客户")
+			}
+			if err := q.Select("id AS customer_id,name AS customer_name").Take(&party).Error; err != nil {
+				return err
+			}
+		}
+		var due any
+		if in.ExpiryDate != "" {
+			if _, err := time.Parse(time.DateOnly, in.ExpiryDate); err != nil {
+				return badRequest("请检查到期日")
+			}
+			due = in.ExpiryDate
+		} else if in.PaymentTermDays > 0 {
+			due = time.Now().In(beijing).AddDate(0, 0, in.PaymentTermDays).Format(time.DateOnly)
+		}
+		data := map[string]any{"title": in.Title, "project_id": in.LinkedProjectID, "customer_id": party.CustomerID, "customer_name": party.CustomerName, "brand": in.Brand, "contract_mode": in.BusinessType, "total_amount": in.Amount, "payment_term_days": in.PaymentTermDays, "due_date": due}
+		if id == "" {
+			id = uuid.NewString()
+			data["id"], data["contract_no"] = id, "ZA-XS-"+time.Now().In(beijing).Format("20060102")+"-"+strings.ToUpper(id[:8])
+			data["owner_id"], data["owner_name"], data["dept_id"] = u.ID, u.Name, u.DeptID
+			if err := tx.Table("com_sales_contracts").Create(data).Error; err != nil {
+				return err
+			}
+			if len(in.Items) == 0 {
+				in.Items = []item{{in.Title, in.Amount, 1}}
+			}
+		} else {
+			if err := tx.Table("com_sales_contracts").Where("id=?", id).Updates(data).Error; err != nil {
+				return err
+			}
+			if in.Items == nil && in.Amount == old.TotalAmount && in.Title == old.Title {
+				return m.contracts(tx, u, f).Where("c.id=?", id).Take(&result).Error
+			}
+			if in.Items == nil {
+				if err := tx.Table("com_sales_contract_items").Where("contract_id=?", id).Find(&in.Items).Error; err != nil {
+					return err
+				}
+				if len(in.Items) == 1 && in.Items[0].Quantity == 1 {
+					in.Items[0].UnitPrice = in.Amount
+					if in.Items[0].ProductName == old.Title {
+						in.Items[0].ProductName = in.Title
+					}
+				}
+			}
+		}
+		if err := validateLines(in.Items, in.Amount); err != nil {
+			return err
+		}
+		if err := tx.Exec("DELETE FROM com_sales_contract_items WHERE contract_id=?", id).Error; err != nil {
+			return err
+		}
+		for _, line := range in.Items {
+			if err := tx.Table("com_sales_contract_items").Create(map[string]any{"id": uuid.NewString(), "contract_id": id, "product_name": line.ProductName, "quantity": line.Quantity, "unit_price": line.UnitPrice}).Error; err != nil {
+				return err
+			}
+		}
+		return m.contracts(tx, u, f).Where("c.id=?", id).Take(&result).Error
+	})
+	reply(c, result, err)
+}
+
+func validateLines(lines []item, total money) error {
+	for _, line := range lines {
+		if strings.TrimSpace(line.ProductName) == "" || line.Quantity <= 0 || line.UnitPrice > total/money(line.Quantity) {
+			return badRequest("请核对商品明细和金额")
+		}
+		total -= line.UnitPrice * money(line.Quantity)
+	}
+	if total != 0 {
+		return badRequest("明细合计与单据金额不符")
+	}
+	return nil
+}
+
+func (m module) addReturn(c *gin.Context) {
+	var in struct {
+		ContractID, PurchaseOrderID, Kind, Remark string
+		Amount                                    money
+	}
+	if !bind(c, &in) {
+		return
+	}
+	if strings.Contains(c.FullPath(), "/purchase-orders/") {
+		in.PurchaseOrderID = c.Param("id")
+	} else if c.Param("id") != "" {
+		in.ContractID = c.Param("id")
+	}
+	if in.Kind == "" {
+		in.Kind = "销售退还"
+		if in.PurchaseOrderID != "" {
+			in.Kind = "采购退款"
+		}
+	}
+	if (in.Kind != "销售退还" && in.Kind != "采购退款") || (in.Kind == "采购退款") != (in.PurchaseOrderID != "") {
+		response.BadRequest(c, "请核对退还类型和关联单据")
+		return
+	}
+	if in.PurchaseOrderID != "" && !m.unmasked(c) {
+		response.Forbidden(c, "无采购退款权限")
+		return
+	}
+	id := uuid.NewString()
+	u := shared.CurrentUser(c)
+	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		if in.PurchaseOrderID != "" {
+			var p purchase
+			if err := tx.Table("com_purchase_orders").Select("contract_id").Where("id=?", in.PurchaseOrderID).Take(&p).Error; err != nil {
+				return err
+			}
+			if in.ContractID != "" && in.ContractID != p.ContractID {
+				return badRequest("单据不匹配")
+			}
+			in.ContractID = p.ContractID
+		}
+		s, err := m.lock(tx, u, in.ContractID, "")
+		if err != nil {
+			return err
+		}
+		if s.Status == "待审批" {
+			return badRequest("请先完成合同审批")
+		}
+		total := s.TotalAmount
+		row := map[string]any{"id": id, "contract_id": s.ID, "amount": in.Amount, "kind": in.Kind, "remark": in.Remark, "operator_id": u.ID}
+		q := tx.Table("com_contract_returns").Where("contract_id=? AND kind=?", s.ID, in.Kind)
+		if in.PurchaseOrderID != "" {
+			var po purchase
+			if err := tx.Table("com_purchase_orders").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND contract_id=?", in.PurchaseOrderID, s.ID).Take(&po).Error; err != nil {
+				return err
+			}
+			row["purchase_order_id"] = po.ID
+			total = po.TotalAmount
+			q = q.Where("purchase_order_id=?", po.ID)
+		}
+		var used money
+		if err = q.Select("coalesce(sum(amount),0)::text").Row().Scan(&used); err != nil {
+			return err
+		}
+		if err = checkAmount(total, used, in.Amount, in.Kind); err != nil {
+			return err
+		}
+		return tx.Table("com_contract_returns").Create(row).Error
+	})
+	reply(c, gin.H{"id": id, "code": id, "kind": "return", "type": in.Kind, "amount": in.Amount, "remark": in.Remark, "operator": u.Name, "date": time.Now().In(beijing).Format(time.DateOnly)}, err)
+}

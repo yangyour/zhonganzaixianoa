@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"strings"
@@ -142,12 +144,41 @@ func (testPerm) RequireAction(_, _ string) gin.HandlerFunc {
 	}
 }
 
+// Exercise the MinIO client without writing to a shared bucket.
+type pdfTransport struct{ data []byte }
+
+func (p *pdfTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	var body []byte
+	if r.Method == "PUT" {
+		var err error
+		var src io.Reader = r.Body
+		if strings.Contains(r.Header.Get("X-Amz-Content-Sha256"), "STREAMING") {
+			src = httputil.NewChunkedReader(src)
+		}
+		p.data, err = io.ReadAll(src)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if r.Method == "GET" {
+		body = p.data
+	}
+	header := http.Header{}
+	header.Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+	header.Set("Content-Type", "application/pdf")
+	header.Set("Content-Length", fmt.Sprint(len(p.data)))
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body)), Header: header, ContentLength: int64(len(body)), Request: r}, nil
+}
+
 // 显式启用时只在独立 schema 内测试。多连接请求检验真实 PostgreSQL 行锁。
 func TestCommercePostgres(t *testing.T) {
 	if os.Getenv("COMMERCE_TEST_PG") != "1" {
 		t.Skip("设置 COMMERCE_TEST_PG=1 启用 PostgreSQL 集成验证")
 	}
 	cfg := config.Load()
+	if cfg.PGDatabase != "zhonganoa" || cfg.PGUser != "zhonganoa_app" {
+		t.Fatal("数据库配置不符")
+	}
 	schema := "be10_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	dsn := url.URL{Scheme: "postgres", User: url.UserPassword(cfg.PGUser, cfg.PGPassword), Host: cfg.PGHost + ":" + cfg.PGPort, Path: "/" + cfg.PGDatabase, RawQuery: "sslmode=" + cfg.PGSSLMode + "&search_path=" + schema}
 	db, err := gorm.Open(postgres.Open(dsn.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -173,6 +204,12 @@ func TestCommercePostgres(t *testing.T) {
 	}
 	exec(string(migration))
 	exec(string(migration))
+	change, err := os.ReadFile("../../../migrations/025_commerce_fulfillment.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(change))
+	exec(string(change))
 	f := testFeatures{"commerce.salesContract": true, "commerce.purchase": true, "commerce.finance": true, "sales.priceApproval": true, "consign.pmpDelivery": true}
 	audit := &testAudit{}
 	deps := &shared.Deps{DB: db, Perm: testPerm{}, Features: f, Audit: audit}
@@ -230,8 +267,19 @@ func TestCommercePostgres(t *testing.T) {
 	}
 	want(sales+"/sc10-1/seal", "{}", 400)
 	want(sales+"/sc10-2/urge", `{"node":"下发采购"}`, 200)
-	want(sales+"/sc10-2/seal", "{}", 200)
-	if deps.MinIO != nil {
+	realStorage := deps.MinIO != nil
+	if !realStorage {
+		want(sales+"/sc10-2/seal", "{}", 500)
+		deps.MinIO, err = minio.New("storage.invalid", &minio.Options{Region: "us-east-1", Transport: &pdfTransport{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sealed := want(sales+"/sc10-2/seal", `{"templateType":"service","includePerforationSeal":false}`, 200)
+	if !strings.Contains(sealed, `"templateType":"service"`) || !strings.Contains(sealed, `"includePerforationSeal":false`) {
+		t.Fatal(sealed)
+	}
+	if realStorage {
 		var key string
 		if err = db.Raw("SELECT sealed_pdf_key FROM com_sales_contracts WHERE id='sc10-2'").Row().Scan(&key); err != nil || !strings.HasPrefix(key, "commerce/seals/") {
 			t.Fatal("签章路径错误")
@@ -243,7 +291,7 @@ func TestCommercePostgres(t *testing.T) {
 			}
 		}()
 		obj, e := deps.MinIO.StatObject(ctx, cfg.MinioBucket, key, minio.StatObjectOptions{})
-		if e != nil || obj.Size == 0 || !strings.HasPrefix(obj.ContentType, "text/html") {
+		if e != nil || obj.Size == 0 || obj.ContentType != "application/pdf" {
 			t.Fatal("签章快照校验失败", e)
 		}
 		file, e := deps.MinIO.GetObject(ctx, cfg.MinioBucket, key, minio.GetObjectOptions{})
@@ -252,12 +300,19 @@ func TestCommercePostgres(t *testing.T) {
 		}
 		raw, e := io.ReadAll(file)
 		file.Close()
-		if e != nil || !bytes.Contains(raw, []byte("ZA-XS-2026-102")) || !bytes.Contains(raw, []byte("王海洋")) {
+		if e != nil || !bytes.HasPrefix(raw, []byte("%PDF-")) || !bytes.Contains(raw, []byte("738B6D776D0B")) {
 			t.Fatal("签章内容不符", e)
 		}
 		t.Logf("MinIO 签章快照 %d 字节", obj.Size)
 	}
 	want(sales+"/sc10-2/seal", "{}", 200)
+	pdf := call(sales+"/sc10-2/pdf", "", false)
+	if pdf.Code != 200 || pdf.Header().Get("Content-Type") != "application/pdf" || !bytes.HasPrefix(pdf.Body.Bytes(), []byte("%PDF-")) {
+		t.Fatal(pdf.Code, pdf.Body.Len())
+	}
+	if call(sales+"/sc10-2/pdf", "", true).Code != 403 {
+		t.Fatal("download permission")
+	}
 	if strings.Join(audit.actions, ",") != "urge,seal" {
 		t.Fatalf("audit: %v", audit.actions)
 	}
@@ -285,7 +340,14 @@ func TestCommercePostgres(t *testing.T) {
 	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-2'", "待出库")
 	exec("DELETE FROM crm_customer_assets WHERE id='other'")
 	f["consign.pmpDelivery"] = false
-	want("/commerce/outbound", stock, 200)
+	codesOut := make(chan int, 2)
+	for i := 0; i < 2; i++ {
+		go func() { codesOut <- call("/commerce/outbound", stock, false).Code }()
+	}
+	a, b := <-codesOut, <-codesOut
+	if !(a == 200 && b == 400 || b == 200 && a == 400) {
+		t.Fatalf("concurrent outbound: %d, %d", a, b)
+	}
 	check("SELECT count(*) FROM crm_customer_assets WHERE contract_no='ZA-XS-2026-102' AND service_end=service_start+interval '36 months'", "2")
 	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-2'", "待核销")
 	want("/finance/cash-flows", `{"contractId":"sc10-2","flowNo":"B1","direction":"收款","accountName":"银行","counterparty":"客户","amount":0.10}`, 200)
@@ -332,6 +394,37 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatal(got)
 	}
 	want(sales+"/sc10-2/urge", "{}", 400)
+	exec("CREATE TABLE crm_customers AS SELECT DISTINCT customer_id AS id,customer_name AS name,owner_id FROM com_sales_contracts")
+	create := want(sales, `{"customerId":"crm:002082","title":"新合同","amount":120.50,"status":"已完成","ownerId":"other"}`, 200)
+	var created struct{ Data contract }
+	if err := json.Unmarshal([]byte(create), &created); err != nil || created.Data.Status != "待审批" || created.Data.OwnerID != "user:wanghy" {
+		t.Fatal(create, err)
+	}
+	update := httptest.NewRequest("PUT", sales+"/"+created.Data.ID, strings.NewReader(`{"title":"修改合同","amount":123.40}`))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, update)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "修改合同") {
+		t.Fatal(w.Body)
+	}
+	check("SELECT unit_price FROM com_sales_contract_items WHERE contract_id='"+created.Data.ID+"'", "123.40")
+	want("/commerce/purchase-orders/po10-3/returns", `{"amount":100}`, 200)
+	want("/commerce/purchase-orders/po10-3/returns", `{"amount":97700}`, 400)
+	want("/commerce/sales-contracts/sc10-2/returns", `{"amount":101}`, 200)
+	want("/finance/invoices", `{"contractId":"po10-3","hub":"purchaseContracts","amount":9.99,"taxRate":6}`, 200)
+	check("SELECT invoiced_amount FROM com_purchase_orders WHERE id='po10-3'", "9.99")
+	check("SELECT invoiced_amount FROM com_sales_contracts WHERE id='sc10-3'", "0.00")
+	if !strings.Contains(want(sales+"/sc10-3/fulfillment", "", 200), `"purchaseInvoiceRecords":[{`) {
+		t.Fatal("missing purchase invoice")
+	}
+	if strings.Contains(call(sales+"/sc10-3/fulfillment", "", true).Body.String(), `"purchaseInvoiceRecords":[{`) {
+		t.Fatal("purchase invoice exposed")
+	}
+	if call("/finance/invoices", `{"contractId":"po10-3","hub":"purchaseContracts","amount":9.99}`, true).Code != 403 {
+		t.Fatal("purchase invoice permission")
+	}
+	if call("/finance/cash-flows", `{"direction":"付款"}`, true).Code != 403 {
+		t.Fatal("payment permission")
+	}
 	exec("DROP TABLE crm_customer_assets")
 	want("/commerce/outbound", `{"contractId":"sc10-4","snCodes":["ZA26-SN-10904"],"warrantyMonths":24}`, 200)
 	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-4'", "待核销")

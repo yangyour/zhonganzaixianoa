@@ -92,6 +92,8 @@ type contract struct {
 	SealedAt           *time.Time      `json:"-"`
 	SealedBy           string          `json:"sealedBy"`
 	SignerName         string          `json:"signerName"`
+	SealTemplate       string          `json:"templateType"`
+	PerforationSeal    bool            `json:"includePerforationSeal"`
 	SealedPDFKey       string          `json:"sealedPdfKey"`
 	DeliveredAt        *time.Time      `json:"-"`
 	ERPSynced          bool            `json:"erpSynced"`
@@ -146,6 +148,10 @@ type purchase struct {
 	OwnerName          string    `json:"-" gorm:"->;column:owner_name"`
 	Brand              string    `json:"brand"`
 	TotalAmount        money     `json:"-"`
+	InvoicedAmount     money     `json:"-"`
+	InvoiceAmount      any       `json:"invoiceAmount" gorm:"-"`
+	Remark             string    `json:"remark"`
+	ERPSynced          bool      `json:"erpSynced"`
 	PaidAmount         money     `json:"-"`
 	Amount             any       `json:"amount" gorm:"-"`
 	Paid               any       `json:"paidAmount" gorm:"-"`
@@ -225,17 +231,19 @@ type item struct {
 	Quantity    int    `json:"quantity"`
 }
 type purchaseInput struct {
-	ContractID, LinkedContractCode, Title, SupplierName, Brand string
-	Amount                                                     money
-	Items                                                      []item
+	ContractID, LinkedContractCode, Title, SupplierName, Brand, Remark string
+	Amount                                                             money
+	Items                                                              []item
 }
 type stockInput struct {
-	ContractID, PurchaseOrderID, Hub, Warehouse, ProductName, Remark string
-	SNCodes                                                          []string
-	WarrantyMonths, WarrantyYears                                    int
+	ContractID, PurchaseOrderID, Hub, Warehouse, ProductName, Remark, LogisticsNo, Recipient string
+	SNCodes                                                                                  []string
+	WarrantyMonths, WarrantyYears                                                            int
 }
 
 type financeInput struct {
+	Hub, ContractCode                                                string
+	TaxRate                                                          *float64
 	ContractID, ContractNo, PurchaseOrderID, CashFlowID, BankFlowNo  string
 	InvoiceNo, InvoiceType, Remark                                   string
 	FlowNo, Direction, AccountName, Counterparty, TradeDate, Summary string

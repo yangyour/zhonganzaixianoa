@@ -1,11 +1,10 @@
 package commerce
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"html"
 	"strings"
 	"time"
 
@@ -135,7 +134,11 @@ func checkAmount(total, used, amount money, action string) error {
 
 func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string, in financeInput) (map[string]any, error) {
 	var po purchase
-	if kind == "付款核销" {
+	if kind == "开票" && in.Hub == "purchaseContracts" && in.PurchaseOrderID == "" {
+		in.PurchaseOrderID = in.ContractID
+	}
+	purchaseInvoice := kind == "开票" && in.PurchaseOrderID != ""
+	if kind == "付款核销" || purchaseInvoice {
 		if err := tx.Table("com_purchase_orders").Select("contract_id").Where("id=?", in.PurchaseOrderID).Take(&po).Error; err != nil {
 			return nil, err
 		}
@@ -148,15 +151,18 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 	total, used, direction := s.TotalAmount, s.ReceivedAmount, "收款"
 	table, col, key, next := "fin_receipt_verifications", "received_amount", "contract_id", "nextReceivedAmount"
 	target := s.ID
-	switch kind {
-	case "付款核销":
+	if kind == "付款核销" || purchaseInvoice {
 		if err = tx.Table("com_purchase_orders").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND contract_id=?", in.PurchaseOrderID, s.ID).Take(&po).Error; err != nil {
 			return nil, err
 		}
 		total, used, direction = po.TotalAmount, po.PaidAmount, "付款"
 		table, col, key, next, target = "fin_payment_verifications", "paid_amount", "purchase_order_id", "nextPaidAmount", po.ID
-	case "开票":
+	}
+	if kind == "开票" {
 		table, col, next, used = "fin_invoices", "invoiced_amount", "nextInvoicedAmount", s.InvoicedAmount
+		if purchaseInvoice {
+			used = po.InvoicedAmount
+		}
 	}
 	if err = checkAmount(total, used, in.Amount, kind); err != nil {
 		return nil, err
@@ -165,7 +171,10 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 	now := time.Now()
 	row := map[string]any{"id": id, key: target, "amount": in.Amount, "operator_id": u.ID, "remark": in.Remark, "created_at": now}
 	result := map[string]any{"docNo": id, "contractId": s.ID, "amount": in.Amount, next: used + in.Amount, "remainingAmount": total - used - in.Amount, "verifiedAt": now.In(beijing).Format("2006-01-02 15:04"), "remark": in.Remark}
-	if kind == "付款核销" {
+	if purchaseInvoice {
+		row["contract_id"] = s.ID
+	}
+	if kind == "付款核销" || purchaseInvoice {
 		result["purchaseOrderId"] = po.ID
 	}
 	if kind == "开票" {
@@ -176,6 +185,17 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 			in.InvoiceType = "增值税专用发票"
 		}
 		row["invoice_no"], row["invoice_type"] = in.InvoiceNo, in.InvoiceType
+		rate := 13.0
+		if strings.Contains(in.InvoiceType, "6%") {
+			rate = 6
+		}
+		if in.TaxRate != nil {
+			rate = *in.TaxRate
+		}
+		if rate < 0 || rate > 100 {
+			return nil, badRequest("请检查税率")
+		}
+		row["tax_rate"], result["taxRate"] = rate, rate
 		result["invoiceType"] = in.InvoiceType
 		result["record"] = map[string]any{"id": id, "code": in.InvoiceNo, "kind": "invoice", "amount": in.Amount, "date": now.In(beijing).Format(time.DateOnly), "operator": u.Name, "remark": in.Remark}
 	} else if in.CashFlowID != "" || in.BankFlowNo != "" {
@@ -207,7 +227,7 @@ func (m module) finance(tx *gorm.DB, u *shared.AuthUser, f features, kind string
 		return nil, err
 	}
 	parent := "com_sales_contracts"
-	if kind == "付款核销" {
+	if kind == "付款核销" || purchaseInvoice {
 		parent = "com_purchase_orders"
 	}
 	if err = tx.Table(parent).Where("id=?", target).Update(col, used+in.Amount).Error; err != nil {
@@ -237,19 +257,12 @@ func (m module) createPurchase(tx *gorm.DB, u *shared.AuthUser, f features, in p
 	if len(in.Items) == 0 {
 		in.Items = []item{{in.Title, in.Amount, 1}}
 	}
-	remain := in.Amount
-	for _, line := range in.Items {
-		if line.ProductName == "" || line.Quantity <= 0 || line.UnitPrice > remain/money(line.Quantity) {
-			return p, badRequest("请核对采购明细和金额")
-		}
-		remain -= line.UnitPrice * money(line.Quantity)
-	}
-	if remain != 0 {
-		return p, badRequest("采购明细合计与订单金额不符")
+	if err = validateLines(in.Items, in.Amount); err != nil {
+		return p, err
 	}
 	now := time.Now()
 	orderNo := "ZA-CG-" + now.In(beijing).Format("20060102") + "-" + strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:6])
-	p = purchase{ID: uuid.NewString(), OrderNo: orderNo, ContractID: s.ID, Title: in.Title, SupplierName: in.SupplierName, Brand: in.Brand, TotalAmount: in.Amount, Status: "待入库", CreatedAt: now}
+	p = purchase{ID: uuid.NewString(), OrderNo: orderNo, ContractID: s.ID, Title: in.Title, SupplierName: in.SupplierName, Brand: in.Brand, Remark: in.Remark, TotalAmount: in.Amount, Status: "待入库", CreatedAt: now}
 	if err = tx.Table("com_purchase_orders").Omit("LinkedContractCode", "OwnerName", "InboundBatches", "InboundSnCount", "OutboundBatches").Create(&p).Error; err != nil {
 		return p, err
 	}
@@ -312,7 +325,7 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 		q = q.Where("id=?", in.PurchaseOrderID)
 	}
 	var orders []purchase
-	if err = q.Limit(2).Find(&orders).Error; err != nil {
+	if err = q.Clauses(clause.Locking{Strength: "UPDATE"}).Limit(2).Find(&orders).Error; err != nil {
 		return nil, err
 	}
 	if len(orders) != 1 {
@@ -335,6 +348,7 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 		}
 		row["warehouse"], result["warehouse"] = in.Warehouse, in.Warehouse
 	} else {
+		row["logistics_no"], row["recipient"] = in.LogisticsNo, in.Recipient
 		// 仅允许当前采购单已入库且尚未发出的 SN，最后一台发出才完成出库。
 		var remaining []string
 		if err = tx.Raw(`SELECT jsonb_array_elements_text(sn_codes_json) FROM com_inbound_orders WHERE purchase_order_id=?
@@ -375,7 +389,7 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 				if res.RowsAffected != 1 {
 					return nil, badRequest("设备 SN 码已归属其他客户")
 				}
-				assets = append(assets, map[string]any{"snCode": sn, "customerName": s.CustomerName, "contractNo": s.ContractNo, "vendorBrand": po.Brand, "productModel": in.ProductName, "serviceStart": date, "serviceEnd": end})
+				assets = append(assets, map[string]any{"snCode": sn, "brand": po.Brand, "productName": in.ProductName, "contractCode": s.ContractNo, "qty": 1, "status": "在使用", "customerName": s.CustomerName, "contractNo": s.ContractNo, "vendorBrand": po.Brand, "productModel": in.ProductName, "serviceStart": date, "serviceEnd": end})
 			}
 		}
 	}
@@ -389,7 +403,7 @@ func (m module) stock(tx *gorm.DB, u *shared.AuthUser, f features, in stockInput
 	return result, m.progress(tx, u, s.ID, f)
 }
 
-func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features) (contract, error) {
+func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features, in sealInput) (contract, error) {
 	if s.Sealed {
 		return s, nil
 	}
@@ -398,26 +412,29 @@ func (m module) seal(tx *gorm.DB, u *shared.AuthUser, s contract, f features) (c
 	}
 	now := time.Now().In(beijing)
 	s.Sealed, s.SealedAt, s.SealedBy, s.SignerName = true, &now, u.ID, u.Name
-	s.SealedPDFKey = "commerce/seals/" + uuid.NewString() + ".html"
-	if m.deps.MinIO != nil {
-		var lines []item
-		if err := tx.Table("com_sales_contract_items").Where("contract_id=?", s.ID).Order("id").Find(&lines).Error; err != nil {
-			return s, err
-		}
-		var b strings.Builder
-		escape := html.EscapeString
-		fmt.Fprintf(&b, `<!doctype html><meta charset="utf-8"><title>销售合同</title><h1>%s</h1><p>合同编号 %s</p><p>客户 %s</p><table><tr><th>产品</th><th>数量</th><th>含税单价（元）</th></tr>`, escape(s.Title), escape(s.ContractNo), escape(s.CustomerName))
-		for _, v := range lines {
-			fmt.Fprintf(&b, "<tr><td>%s</td><td>%d</td><td>%s</td></tr>", escape(v.ProductName), v.Quantity, v.UnitPrice)
-		}
-		fmt.Fprintf(&b, "</table><p>含税合计 %s 元</p><p>账期 %d 天</p><p>电子签章 %s（%s） %s</p>", s.TotalAmount, s.PaymentTermDays, escape(u.Name), escape(u.ID), now.Format("2006-01-02 15:04"))
-		ctx, cancel := context.WithTimeout(tx.Statement.Context, 10*time.Second)
-		defer cancel()
-		if _, err := m.deps.MinIO.PutObject(ctx, "zhonganoa-files", s.SealedPDFKey, strings.NewReader(b.String()), int64(b.Len()), minio.PutObjectOptions{ContentType: "text/html; charset=utf-8"}); err != nil {
-			return s, err
-		}
+	if in.TemplateType == "" {
+		in.TemplateType = "sales"
 	}
-	if err := tx.Table("com_sales_contracts").Where("id=?", s.ID).Updates(map[string]any{"sealed": true, "sealed_at": now, "sealed_by": u.ID, "signer_name": u.Name, "sealed_pdf_key": s.SealedPDFKey}).Error; err != nil {
+	if in.TemplateType != "sales" && in.TemplateType != "service" {
+		return s, badRequest("合同模板无效")
+	}
+	s.SealTemplate = in.TemplateType
+	s.PerforationSeal = in.IncludePerforationSeal == nil || *in.IncludePerforationSeal
+	s.SealedPDFKey = "commerce/seals/" + uuid.NewString() + ".pdf"
+	if m.deps.MinIO == nil {
+		return s, errors.New("签章文件服务不可用")
+	}
+	var lines []item
+	if err := tx.Table("com_sales_contract_items").Where("contract_id=?", s.ID).Order("id").Find(&lines).Error; err != nil {
+		return s, err
+	}
+	pdf := contractPDF(s, lines)
+	ctx, cancel := context.WithTimeout(tx.Statement.Context, 10*time.Second)
+	defer cancel()
+	if _, err := m.deps.MinIO.PutObject(ctx, "zhonganoa-files", s.SealedPDFKey, bytes.NewReader(pdf), int64(len(pdf)), minio.PutObjectOptions{ContentType: "application/pdf"}); err != nil {
+		return s, err
+	}
+	if err := tx.Table("com_sales_contracts").Where("id=?", s.ID).Updates(map[string]any{"sealed": true, "sealed_at": now, "sealed_by": u.ID, "signer_name": u.Name, "sealed_pdf_key": s.SealedPDFKey, "seal_template": s.SealTemplate, "perforation_seal": s.PerforationSeal}).Error; err != nil {
 		return s, err
 	}
 	return s, m.progress(tx, u, s.ID, f)
