@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,11 +14,13 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
 
 var errContractExists = errors.New("续约合同编号已占用，请核对合同")
+var errContractDenied = errors.New("请由有合同权限的续费负责人提交")
 var errChecksIncomplete = errors.New("请先完成两项续签核验，再确认赢单")
 
 func buildRenewalContractNo(renewalNo string) string {
@@ -70,6 +73,8 @@ func failed(c *gin.Context, err error) bool {
 		return false
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.NotFound(c, "记录不存在或无权访问")
+	case errors.Is(err, errContractDenied):
+		response.Forbidden(c, err.Error())
 	case errors.Is(err, errBusy), errors.Is(err, errContractExists):
 		response.Fail(c, http.StatusConflict, 40901, err.Error())
 	case errors.Is(err, errInvalidItem):
@@ -87,6 +92,10 @@ func (s service) audit(c *gin.Context, action, id string, detail gin.H) {
 }
 
 func (s service) generateRenewals(c *gin.Context) {
+	if !s.deps.Features.IsEnabled(c.Request.Context(), "basics.asset") {
+		response.Forbidden(c, "未开通客户资产")
+		return
+	}
 	count, err := s.generate(c.Request.Context(), shared.CurrentUser(c))
 	if failed(c, err) {
 		return
@@ -311,8 +320,8 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 	db := s.db(c)
 	now := time.Now()
 	var (
-		contractCode string
-		finalAmount  float64
+		contractCode, workflowID string
+		finalAmount              float64
 	)
 
 	err := db.Transaction(func(tx *gorm.DB) error {
@@ -327,10 +336,18 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 
 		// 行锁串行化赢单与更新。重复确认直接返回原合同，避免金额、时间与合同脱节。
 		if row.Stage == "已签约" {
-			if row.EstimatedAmount != nil && *row.EstimatedAmount > 0 {
-				contractCode = buildRenewalContractNo(row.RenewalNo)
-			}
 			now = row.UpdatedAt
+			if s.deps.Features.IsEnabled(c.Request.Context(), "commerce.salesContract") {
+				// A replay must return the linked document, not a guessed number.
+				var saved struct{ ContractNo, WorkflowID string }
+				err := tx.Raw(`SELECT c.contract_no,coalesce(w.id,'') AS workflow_id
+                    FROM com_sales_contracts c LEFT JOIN wf_instances w
+                    ON w.related_biz_type='salesContract' AND w.related_biz_id=c.id
+                    WHERE c.project_id=? AND c.contract_no=? ORDER BY w.created_at DESC LIMIT 1`,
+					row.ID, buildRenewalContractNo(row.RenewalNo)).Scan(&saved).Error
+				contractCode, workflowID = saved.ContractNo, saved.WorkflowID
+				return err
+			}
 			return nil
 		}
 		checks := row.RenewalChecks
@@ -377,15 +394,19 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 			return gorm.ErrRecordNotFound
 		}
 
-		if finalAmount > 0 {
+		if finalAmount > 0 && s.deps.Features.IsEnabled(c.Request.Context(), "commerce.salesContract") {
+			if u.ID != row.OwnerID || !s.deps.Perm.HasAction(c.Request.Context(), u, "commerce.salesContract", "edit") {
+				return errContractDenied
+			}
+			contractID := uuid.NewString()
 			contractCode = buildRenewalContractNo(row.RenewalNo)
 			brand := NormalizeVendorBrand(row.VendorBrand)
 			title := strings.TrimSpace(row.CustomerName + " " + brand + " 续约合同")
 			created := tx.Exec(`INSERT INTO com_sales_contracts
  (id,contract_no,title,project_id,customer_id,customer_name,owner_id,owner_name,dept_id,brand,contract_mode,total_amount,fulfillment_node,progress_pct,status)
- VALUES (?,?,?,?,?,?,?,?,?,?,'自产',?,'待审批',15,'履约中')
+ VALUES (?,?,?,?,?,?,?,?,?,?,'自产',?,'待审批',10,'待审批')
  ON CONFLICT (contract_no) DO NOTHING`,
-				uuid.NewString(), contractCode, title, row.ID, row.CustomerID, row.CustomerName,
+				contractID, contractCode, title, row.ID, row.CustomerID, row.CustomerName,
 				row.OwnerID, row.OwnerName, row.DeptID, brand, finalAmount)
 			if created.Error != nil {
 				return created.Error
@@ -393,6 +414,19 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 			if created.RowsAffected == 0 {
 				return errContractExists
 			}
+			// The renewal is priced as one service package; its equipment remains in op_renewal_items.
+			if err := tx.Exec(`INSERT INTO com_sales_contract_items(id,contract_id,product_name,quantity,unit_price)
+                SELECT ?,id,?,1,total_amount FROM com_sales_contracts WHERE id=?`, uuid.NewString(), brand+" 维保续费", contractID).Error; err != nil {
+				return err
+			}
+			instance, err := workflow.StartInTx(tx, s.deps, u, workflow.StartRequest{
+				TemplateCode: "wf_sales_contract", Title: title, RelatedBizType: "salesContract", RelatedBizID: contractID,
+				Amount: json.Number(strconv.FormatFloat(finalAmount, 'f', 2, 64)),
+			})
+			if err != nil {
+				return err
+			}
+			workflowID = instance.ID
 		}
 		return nil
 	})
@@ -407,6 +441,7 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 	data := gin.H{
 		"id":           id,
 		"contractCode": contractCode,
+		"workflowId":   workflowID,
 		"confirmedAt":  now.Format(time.RFC3339),
 		"winStatus":    "必签",
 		"stage":        "已签约",
@@ -801,4 +836,26 @@ func (s service) updateOp(c *gin.Context) {
 	}
 	s.audit(c, "customer.update", in.ID, gin.H{"from": op.Stage, "changes": patch})
 	response.OK(c, gin.H{"id": in.ID, "stage": in.Stage, "updatedAt": now})
+}
+
+// The original service period and serial number must remain traceable after a renewal is edited.
+func (s service) renewalItems(c *gin.Context) {
+	db := s.db(c)
+	var id string
+	if failed(c, s.scoped(db, shared.CurrentUser(c), "op_renewal_projects").Select("id").Where("id=?", c.Param("id")).Take(&id).Error) {
+		return
+	}
+	rows := []struct {
+		AssetID      string `json:"assetId"`
+		ProductModel string `json:"productModel"`
+		SNCode       string `json:"snCode" gorm:"column:sn_code"`
+		GatewayID    string `json:"gatewayId"`
+		ServiceStart string `json:"serviceStart"`
+		ServiceEnd   string `json:"serviceEnd"`
+		Quantity     int    `json:"quantity"`
+	}{}
+	if failed(c, db.Table("op_renewal_items").Select("asset_id, product_model, sn_code, gateway_id, service_start::text, service_end::text, quantity").Where("renewal_id=?", id).Order("asset_id").Find(&rows).Error) {
+		return
+	}
+	response.OK(c, gin.H{"items": rows})
 }

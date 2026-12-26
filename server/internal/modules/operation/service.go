@@ -34,6 +34,9 @@ var releaseLock = redis.NewScript(`if redis.call("get",KEYS[1]) == ARGV[1] then 
 
 // GenerateRenewals 供每日调度调用。手工触发另外限制到操作人的可见资产。
 func GenerateRenewals(ctx context.Context, deps *shared.Deps) (int64, error) {
+	if deps.Features == nil || !deps.Features.IsEnabled(ctx, renewalFeature) || !deps.Features.IsEnabled(ctx, "basics.asset") {
+		return 0, nil
+	}
 	return service{deps}.generate(ctx, nil)
 }
 
@@ -61,16 +64,36 @@ func (s service) generate(ctx context.Context, u *shared.AuthUser) (int64, error
 		assets = s.assets(db, u)
 	}
 	// 目标年度取到期年份。同一设备跨年反复扫描，也只生成一个续费单。
-	result := db.Exec(brandNamesSQL+` INSERT INTO op_renewal_projects
+	days := 90
+	if db.Migrator().HasTable("sys_configs") {
+		// The parameter can shorten the default window, never include assets beyond 90 days.
+		if err := db.Raw(`SELECT coalesce(max(CASE WHEN config_value ~ '^[0-9]{1,2}$'
+                THEN least(config_value::int,90) END),90)
+            FROM sys_configs WHERE config_key='operation.renewal.notice_days' AND is_builtin`).Row().Scan(&days); err != nil {
+			return 0, err
+		}
+	}
+	// Asset owner fields can predate a CRM handover. Always assign to the current owner.
+	result := db.Exec(brandNamesSQL+`, due AS (
+ SELECT a.*,c.owner_id AS current_owner,coalesce(nullif(c.dept_id,''),a.dept_id) AS current_dept,
+        c.name AS current_customer,coalesce(nullif(c.owner_name,''),u.name,'') AS current_name,
+        coalesce(v.display_name,a.vendor_brand) AS brand
+ FROM (?) a JOIN crm_customers c ON c.id=a.customer_id AND c.owner_id<>''
+ LEFT JOIN sys_users u ON u.id=c.owner_id
+ LEFT JOIN names v ON v.name=lower(btrim(a.vendor_brand))
+ WHERE a.service_start<=`+today+` AND a.service_end BETWEEN `+today+` AND `+today+` + ?::int
+ ), added AS (
+ INSERT INTO op_renewal_projects
  (id,renewal_no,asset_id,target_year,customer_id,customer_name,orig_contract_no,vendor_brand,
  sn_code,service_end,owner_id,owner_name,dept_id)
  SELECT gen_random_uuid()::text,'XF-'||to_char(a.service_end,'YYYY')||'-'||gen_random_uuid()::text,
- a.id,extract(year FROM a.service_end)::int,a.customer_id,a.customer_name,a.contract_no,
- coalesce(v.display_name,a.vendor_brand),a.sn_code,a.service_end,a.owner_id,coalesce(u.name,''),a.dept_id
- FROM (?) a LEFT JOIN sys_users u ON u.id=a.owner_id
- LEFT JOIN names v ON v.name=lower(btrim(a.vendor_brand))
- WHERE a.service_end BETWEEN `+today+` AND `+today+` + 90
- ORDER BY a.id ON CONFLICT (asset_id, target_year) DO NOTHING`, assets)
+ a.id,extract(year FROM a.service_end)::int,a.customer_id,a.current_customer,a.contract_no,
+ a.brand,coalesce(nullif(a.sn_code,''),a.gateway_id),a.service_end,a.current_owner,a.current_name,a.current_dept
+ FROM due a ORDER BY a.id ON CONFLICT (asset_id,target_year) DO NOTHING RETURNING id,asset_id
+ )
+ INSERT INTO op_renewal_items(renewal_id,asset_id,product_model,quantity,service_start,service_end,sn_code,gateway_id)
+ SELECT n.id,d.id,d.product_model,d.quantity,d.service_start,d.service_end,d.sn_code,d.gateway_id
+ FROM added n JOIN due d ON d.id=n.asset_id`, assets, days)
 	return result.RowsAffected, result.Error
 }
 

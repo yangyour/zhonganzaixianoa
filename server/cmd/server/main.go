@@ -137,9 +137,12 @@ func main() {
 		}()
 	}
 
+	jobs, stopJobs := context.WithCancel(context.Background())
+	go operation.RunRenewalSchedule(jobs, deps)
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
+	stopJobs()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)

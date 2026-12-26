@@ -311,6 +311,9 @@ func TestOperationPostgres(t *testing.T) {
 	exec(migration(t, "013"))
 	exec(migration(t, "021"))
 	exec(migration(t, "021"))
+	exec(migration(t, "004"))
+	exec(migration(t, "038"))
+	exec(migration(t, "038"))
 	cfg.RedisKeyPrefix = "zhonganoa:" + schema + ":"
 	client, err := infra.ConnectRedis(cfg)
 	if err != nil {
@@ -376,6 +379,7 @@ func TestOperationPostgres(t *testing.T) {
 		data, _ := env.Data.(map[string]any)
 		return data
 	}
+	exec("UPDATE crm_customer_assets SET owner_id='previous' WHERE id='a30'")
 	ctx := context.Background()
 	key := deps.RedisKey("cron:renewal_lock")
 	if err := client.Set(ctx, key, "other", time.Minute).Err(); err != nil {
@@ -393,6 +397,10 @@ func TestOperationPostgres(t *testing.T) {
 	if n, err := GenerateRenewals(ctx, deps); err != nil || n != 0 {
 		t.Fatalf("重复派生 %d %v", n, err)
 	}
+	var snapshots int64
+	if err := tx.Table("op_renewal_items i").Joins("JOIN op_renewal_projects r ON r.id=i.renewal_id").Where("r.owner_id='u' AND i.quantity=2").Count(&snapshots).Error; err != nil || snapshots != 6 {
+		t.Fatalf("renewal snapshot/owner: %d (%v)", snapshots, err)
+	}
 	if client.Exists(ctx, key).Val() != 0 {
 		t.Fatal("锁未释放")
 	}
@@ -406,6 +414,10 @@ func TestOperationPostgres(t *testing.T) {
 		t.Fatal("目标年度错误")
 	}
 	call("PATCH", "/renewals/"+id, `{"amount":88,"snCode":"SN-NEW","linkedContractCode":"HT-NEW","expiryDate":"2027-01-03","progress":30}`, 200)
+	items := call("GET", "/renewals/"+id+"/items", "", 200)["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["snCode"] != "SN30" {
+		t.Fatal("renewal source lost")
+	}
 	var saved renewal
 	if err := tx.Table("op_renewal_projects").Select("sn_code,orig_contract_no,estimated_amount,stage,service_end::text AS service_end").Where("id=?", id).Take(&saved).Error; err != nil || saved.SNCode != "SN-NEW" || saved.OrigContractNo != "HT-NEW" || *saved.EstimatedAmount != 88 || saved.Stage != "初谈摸底" || saved.ServiceEnd != "2027-01-03" {
 		t.Fatal(saved, err)
@@ -435,6 +447,18 @@ func TestOperationPostgres(t *testing.T) {
 	}
 	// confirm-win：未完成双项核验拦截 400，补齐双项核验后落库 200 且幂等不重复生成合同
 	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,false]}`, 400)
+	// A failed approval start rolls back the contract, its lines and the renewal state.
+	exec("SAVEPOINT before_approval")
+	exec("CREATE FUNCTION reject_start() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure'; END $$; CREATE TRIGGER reject_start BEFORE INSERT ON wf_instances FOR EACH ROW EXECUTE FUNCTION reject_start()")
+	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,true],"amount":128000}`, 500)
+	var count int64
+	if err := tx.Table("com_sales_contracts").Where("project_id=?", id).Count(&count).Error; err != nil || count != 0 {
+		t.Fatal("orphan contract", err, count)
+	}
+	if err := tx.Table("op_renewal_projects").Where("id=? AND stage='已签约'", id).Count(&count).Error; err != nil || count != 0 {
+		t.Fatal("renewal committed without workflow", err, count)
+	}
+	exec("ROLLBACK TO SAVEPOINT before_approval")
 	winData := call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,true],"amount":128000}`, 200)
 	if winData["progress"] != float64(100) || winData["winStatus"] != "必签" || winData["stage"] != "已签约" || winData["contractCode"] == "" {
 		t.Fatal("confirm-win response mismatch", winData)
@@ -442,7 +466,7 @@ func TestOperationPostgres(t *testing.T) {
 	// 幂等重复确认仍返回 200 且只存在一份续约合同
 	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,true]}`, 200)
 	retry := call("POST", "/renewals/"+id+"/confirm-win", `{"amount":98765}`, 200)
-	if retry["contractCode"] != winData["contractCode"] || retry["confirmedAt"] != winData["confirmedAt"] {
+	if winData["workflowId"] == "" || retry["workflowId"] != winData["workflowId"] || retry["contractCode"] != winData["contractCode"] || retry["confirmedAt"] != winData["confirmedAt"] {
 		t.Fatal("重复确认改变合同", retry)
 	}
 	call("PATCH", "/renewals/"+id, `{"status":"参与","progress":20}`, 409)
@@ -455,7 +479,15 @@ func TestOperationPostgres(t *testing.T) {
 	if err := tx.Table("com_sales_contracts").Where("contract_no=?", winData["contractCode"]).Count(&renewContractCount).Error; err != nil || renewContractCount != 1 {
 		t.Fatalf("expected 1 renewal contract, got %d (%v)", renewContractCount, err)
 	}
-	if got := call("GET", "/vendor-matrix?brand=ipg&sortBy=pipeline", "", 200)["detailRows"].([]any); len(got) != 10 {
+	var bound int64
+	if err := tx.Raw(`SELECT count(*) FROM com_sales_contracts c JOIN wf_instances w ON w.related_biz_id=c.id
+       JOIN com_sales_contract_items i ON i.contract_id=c.id
+       WHERE c.contract_no=? AND c.status='待审批' AND w.status='RUNNING' AND i.quantity*i.unit_price=c.total_amount
+       AND w.amount=c.total_amount AND w.id=?`, winData["contractCode"], winData["workflowId"]).Scan(&bound).Error; err != nil || bound != 1 {
+		t.Fatalf("missing renewal approval or lines: %d %v", bound, err)
+	}
+	// Only the previously active contract and eight assets belong in the matrix before approval.
+	if got := call("GET", "/vendor-matrix?brand=ipg&sortBy=pipeline", "", 200)["detailRows"].([]any); len(got) != 9 {
 		t.Fatal(got)
 	}
 	call("POST", "/brand-actions", `{"actionType":"lead","items":[{"id":"a0"},{"id":"unknown"}]}`, 404)
@@ -492,6 +524,7 @@ func TestOperationPostgres(t *testing.T) {
 	}
 	call("GET", "/customer-ops", "", 200)
 	u.ID = "x"
+	call("GET", "/renewals/"+id+"/items", "", 404)
 	call("PATCH", p, `{"note":"越权"}`, 404)
 	call("PATCH", "/renewals/"+id, `{"amount":9}`, 403)
 	if call("GET", "/renewals", "", 200)["total"] != float64(0) {
@@ -505,5 +538,19 @@ func TestOperationPostgres(t *testing.T) {
 		if v.(map[string]any)["contractAmount"] != nil {
 			t.Fatal("未隐藏金额")
 		}
+	}
+}
+
+func TestRenewalSchedule(t *testing.T) {
+	now := time.Date(2026, 12, 31, 17, 59, 0, 0, time.UTC)
+	first := nextRenewalScan(now)
+	if first.Sub(now) != time.Minute || first.Hour() != 2 || nextRenewalScan(first).Sub(first) != 24*time.Hour {
+		t.Fatal("unexpected China time", first)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	RunRenewalSchedule(ctx, nil)
+	if n, err := GenerateRenewals(ctx, &shared.Deps{Features: restrictedSalesAccess{}}); n != 0 || err != nil {
+		t.Fatal("disabled schedule touched storage")
 	}
 }
