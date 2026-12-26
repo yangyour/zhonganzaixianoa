@@ -169,3 +169,185 @@ def test_m15_disconnect_and_retry(page, login, base_url):
         retry.click()
     snapshot = data(event.value)
     expect(page.locator("tbody tr.oa-row")).to_have_count(len(snapshot["payroll"]))
+
+
+def open_ai(page, base_url, agent="agent-personal"):
+    with page.expect_response("**/api/v1/ai/agents") as event:
+        page.goto(f"{base_url}/application/synergy/aiAssistant?agent={agent}")
+    agents = data(event.value)
+    assert any(a["id"] == agent and a["enabled"] for a in agents)
+    box = page.locator("form textarea")
+    expect(box).to_be_visible()
+    return box
+
+
+def ask(page, box, question):
+    box.fill(question)
+    with page.expect_response("**/api/v1/ai/chat") as event:
+        box.press("Enter")
+    return event.value
+
+
+def test_m16_privacy_and_todo(page, login, base_url):
+    login(page, "wanghy")
+    box = open_ai(page, base_url)
+    expect(page.get_by_text("自定义知识", exact=True)).to_have_count(0)
+    box.fill("   ")
+    expect(page.locator('form button[type="submit"]')).to_be_disabled()
+    deny = ask(page, box, "公司谁工资最高？")
+    assert deny.status == 403 and deny.json()["code"] == 40301
+    expect(page.get_by_text("权限访问受限", exact=True)).to_be_visible()
+    reply = data(ask(page, box, "我今天有哪些待办审批？"))
+    if reply["mode"] == "live_todo":
+        expect(page.get_by_text(reply["answer"], exact=True)).to_be_visible()
+    else:
+        assert reply["sources"]
+        expect(page.get_by_text("来源 · " + reply["sources"][0]["title"], exact=True)).to_be_visible()
+    expect(page.get_by_text("立即展开", exact=True)).to_have_count(0)
+    capture(page, "m16-privacy-todo")
+
+
+def test_m16_knowledge_source(page, login, base_url):
+    login(page, "chenzy")
+    box = open_ai(page, base_url, "agent-hr-admin")
+    expect(page.get_by_role("button", name="转正申请暂未开通")).to_be_disabled()
+    page.get_by_text("制度词条", exact=True).click()
+    expect(page.get_by_placeholder("检索本助理制度词条...")).to_be_visible()
+    expect(page.get_by_text("维护 / 新增本部门制度")).to_have_count(0)
+    reply = data(ask(page, box, "合同用印、公章借用与固定资产申领"))
+    assert reply["sources"] and reply["answer"] == reply["sources"][0]["content"]
+    expect(page.get_by_text("来源 · " + reply["sources"][0]["title"], exact=True)).to_be_visible()
+    expect(page.get_by_text("立即展开", exact=True)).to_have_count(0)
+    capture(page, "m16-knowledge")
+    page.get_by_text("新对话", exact=True).click()
+    expect(page.get_by_text("来源 · " + reply["sources"][0]["title"], exact=True)).to_have_count(0)
+
+
+def test_m16_chat_retry(page, login, base_url):
+    login(page, "admin")
+    box = open_ai(page, base_url)
+    question = "我有哪些待办审批？"
+    page.route("**/api/v1/ai/chat", lambda route: route.abort("internetdisconnected"), times=1)
+    box.fill(question)
+    box.press("Enter")
+    expect(box).to_have_value(question)
+    expect(page.get_by_text("发送失败，请重试", exact=True)).to_be_visible()
+    expect(page.get_by_title("复制回答")).to_have_count(0)
+    with page.expect_response("**/api/v1/ai/chat") as event:
+        box.press("Enter")
+    reply = data(event.value)
+    expect(page.get_by_text(reply["answer"], exact=True)).to_be_visible()
+    expect(page.locator(".justify-end > .whitespace-pre-wrap").filter(has_text=question)).to_have_count(1)
+    assert reply["mode"] == "live_todo"
+    capture(page, "m16-retry")
+    page.get_by_text("查看待办", exact=True).last.click()
+    page.wait_for_url("**" + reply["actions"][0]["target"])
+
+
+def test_m16_model_unconfigured(page, login, base_url):
+    login(page, "admin")
+    open_ai(page, base_url)
+    page.route("**/api/v1/ai/llm-config", lambda route: route.abort("internetdisconnected"))
+    page.get_by_text("自定义知识", exact=True).click()
+    expect(page.get_by_text("配置加载失败")).to_be_visible()
+    expect(page.get_by_role("button", name="保存并生效")).to_have_count(0)
+    page.unroute("**/api/v1/ai/llm-config")
+    with page.expect_response("**/api/v1/ai/llm-config") as event:
+        page.get_by_role("button", name="重新加载").click()
+    config = data(event.value)
+    assert config["mode"] == "local_rag" and not config["hasApiKey"] and not config["endpointUrl"]
+    page.get_by_text("模型与数据接入", exact=True).click()
+    page.get_by_text("对接外部 / 私有化大模型 API", exact=True).click()
+    expect(page.locator('input[type="password"]')).to_have_value("")
+    expect(page.get_by_role("button", name="保存并生效")).to_be_disabled()
+    expect(page.get_by_text("请填写接口地址和密钥", exact=True)).to_be_visible()
+    capture(page, "m16-unconfigured")
+    page.get_by_text("企业内置知识与业务引擎（默认）", exact=True).click()
+    expect(page.locator('input[type="password"]')).to_have_count(0)
+
+
+def test_m16_knowledge_save_retry(page, login, base_url):
+    login(page, "admin")
+    open_ai(page, base_url)
+    page.get_by_text("自定义知识", exact=True).click()
+    page.get_by_role("button", name="新增知识问答").click()
+    title = f"制度试读{uuid4().hex[:10]}"
+    answer = f"请先核对归档号{uuid4().hex[:8]}"
+    field = page.locator("label").filter(has_text="知识标题").first.locator("..").locator("input")
+    field.fill(title)
+    page.locator("textarea[rows='5']").first.fill(answer)
+    save = page.get_by_role("button", name="保存并生效")
+    writes = []
+    page.on("request", lambda r: writes.append(r.url.split("/ai/")[1])
+            if "/api/v1/ai/" in r.url and r.method != "GET" else None)
+    path = "**/api/v1/ai/knowledge"
+    page.route(path, lambda route: route.abort("internetdisconnected"), times=1)
+    save.click()
+    expect(page.get_by_text("部分配置未保存，请重试", exact=True)).to_be_visible()
+    expect(field).to_have_value(title)
+    expect(page.get_by_text("已保存生效", exact=True)).to_have_count(0)
+    with page.expect_response(path) as event:
+        save.dblclick()
+    saved = data(event.value)
+    assert saved["title"] == title and saved["answer"] == answer
+    assert writes == ["knowledge", "knowledge"]
+    expect(field).to_be_hidden()
+    box = open_ai(page, base_url)
+    result = data(ask(page, box, title))
+    assert result["sources"][0]["id"] == saved["id"] and result["answer"] == answer
+    expect(page.get_by_text("来源 · " + title, exact=True)).to_be_visible()
+    expect(page.get_by_text(answer, exact=True).first).to_be_visible()
+    page.get_by_text("自定义知识", exact=True).click()
+    item = page.get_by_text(title, exact=True).last.locator("../..")
+    with page.expect_response("**/api/v1/ai/knowledge/" + saved["id"] + "?*") as deleted:
+        item.get_by_title("删除条目").click()
+    data(deleted.value)
+    with page.expect_response("**/api/v1/ai/agents") as refreshed:
+        page.reload()
+    assert all(k["id"] != saved["id"] for a in data(refreshed.value) for k in a["knowledgeItems"])
+
+
+def test_m16_switch_agents(page, login, base_url):
+    login(page, "admin")
+    page.set_viewport_size({"width": 1180, "height": 800})
+    with page.expect_response("**/api/v1/ai/agents") as event:
+        box = open_ai(page, base_url)
+    names = {a["id"]: a["name"] for a in data(event.value)}
+    for agent, question in (
+        ("agent-hr-admin", "请假考勤、出差与费用报销规范"),
+        ("agent-sales", "客户查重、归属申请与离职交接指引"),
+        ("agent-presales", "价值 POC 三会与客户签字规范"),
+        ("agent-commerce", "价格审批与 18% 毛利红线规则"),
+        ("agent-delivery", "三方交接与交付 KCP1–KCP4 质量把关"),
+    ):
+        page.get_by_role("button", name=re.compile(re.escape(names[agent]))).first.click()
+        response = ask(page, box, question)
+        assert response.request.post_data_json["agentId"] == agent
+        assert response.request.post_data_json["history"] == []
+        reply = data(response)
+        assert reply["sources"] and reply["sources"][0]["agentId"] == agent
+        expect(page.get_by_text("来源 · " + reply["sources"][0]["title"], exact=True)).to_be_visible()
+    expect(page.get_by_text("立即展开", exact=True)).to_have_count(0)
+    capture(page, "m16-small")
+
+
+def test_m16_cancel_and_recover(page, login, base_url):
+    login(page, "chenzy")
+    box = open_ai(page, base_url, "agent-hr-admin")
+    path = "**/api/v1/ai/chat"
+    held = []
+    page.route(path, lambda route: held.append(route))
+    box.fill("查询公章借用")
+    with page.expect_request(path):
+        box.press("Enter")
+    expect(page.get_by_text("思考中", exact=True)).to_be_visible()
+    page.get_by_text("新对话", exact=True).click()
+    expect(page.get_by_text("思考中", exact=True)).to_have_count(0)
+    assert len(held) == 1
+    held[0].abort()
+    page.unroute(path)
+    event = ask(page, box, "合同用印、公章借用与固定资产申领")
+    assert event.request.post_data_json["history"] == []
+    reply = data(event)
+    expect(page.get_by_text("来源 · " + reply["sources"][0]["title"], exact=True)).to_be_visible()
+    expect(page.get_by_text("查询公章借用", exact=True)).to_have_count(0)

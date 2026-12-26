@@ -40,6 +40,7 @@ import { AiReplyWidgetRenderer } from '@/components/ai/AiRichWidgets';
 import { AiContextInspector } from '@/components/ai/AiContextInspector';
 import { isRemoteApiMode } from '@/services/api/auth.api';
 import {
+  AI_AGENTS_CHANGED,
   aiAssistantApi,
   filterMyPendingTodos,
   isPermissionRestrictedMessage,
@@ -440,7 +441,7 @@ const AssistantReplyCard: React.FC<{
 
       <div className="p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span
               className={`flex h-6 w-6 items-center justify-center rounded-lg ring-1 ring-inset ${
                 isRestricted
@@ -470,7 +471,7 @@ const AssistantReplyCard: React.FC<{
                 ) : (
                   <BookOpen className="h-2.5 w-2.5 text-[#0F8A5F]" />
                 )}
-                <span>{msg.sourceTag}</span>
+                <span className="break-all">{msg.sourceTag}</span>
               </span>
             )}
             {isAdvisoryReply && (
@@ -649,7 +650,7 @@ const AssistantReplyCard: React.FC<{
                 <motion.button
                   key={act.label}
                   type="button"
-                  disabled={isActionBusy}
+                  disabled={isActionBusy || (isRemoteApiMode() && act.type === 'start_hr_conversion')}
                   whileHover={isActionBusy ? undefined : { y: -1 }}
                   whileTap={isActionBusy ? undefined : { scale: 0.97 }}
                   onClick={() => onAction(act)}
@@ -665,7 +666,8 @@ const AssistantReplyCard: React.FC<{
                     act.type === 'sync_daily_report' && <CalendarCheck2 className="h-3.5 w-3.5" />
                   )}
                   <span>
-                    {isActionBusy && act.type === 'sync_daily_report'
+                    {isRemoteApiMode() && act.type === 'start_hr_conversion' ? '转正申请暂未开通'
+                      : isActionBusy && act.type === 'sync_daily_report'
                       ? '写入中...'
                       : isActionBusy && act.type === 'start_hr_conversion'
                       ? '发起中...'
@@ -779,7 +781,6 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     articles,
     methodologyConfig,
     aiPlatformConfig,
-    updateAiPlatformConfig,
     activeAiAgentId,
     setActiveAiAgentId,
     aiPrefillPrompt,
@@ -798,9 +799,12 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     portraitMolds: hrPortraitMolds,
   } = useHRStore();
 
+  const [remoteAgents, setRemoteAgents] = useState<AiAgentProfile[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
   const normalizedAgents = useMemo(
-    () => normalizeAiAgentsList(aiPlatformConfig.agents, INITIAL_AI_PLATFORM_CONFIG.agents),
-    [aiPlatformConfig.agents]
+    () => isRemoteApiMode() ? remoteAgents ?? [] : normalizeAiAgentsList(aiPlatformConfig.agents),
+    [remoteAgents, aiPlatformConfig.agents]
   );
 
   const enabledAgents = useMemo(
@@ -814,7 +818,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   );
 
   const [histories, setHistories] = useState<Record<string, AiChatMessage[]>>({});
-  const [remoteTodos, setRemoteTodos] = useState<WorkflowTaskItem[] | null>(null);
+  const [remoteTodos, setRemoteTodos] = useState<{ items: WorkflowTaskItem[]; total: number } | null>(null);
+  const [todoError, setTodoError] = useState(false);
   const [latestStreamId, setLatestStreamId] = useState<string | null>(null);
   const [inputText, setInputText] = useState('');
   const [thinking, setThinking] = useState(false);
@@ -825,54 +830,56 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   const [leftRailOpen, setLeftRailOpen] = useState(true);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [railSearch, setRailSearch] = useState('');
-  const [probationChecked, setProbationChecked] = useState<string[]>(['c1', 'c3']);
+  const [probationChecked, setProbationChecked] = useState<string[]>(isRemoteApiMode() ? [] : ['c1', 'c3']);
   const chatAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!isRemoteApiMode()) return;
     const controller = new AbortController();
-    void aiAssistantApi
-      .listAiAgents(normalizedAgents, controller.signal)
+    const reload = () => setRevision((v) => v + 1);
+    window.addEventListener(AI_AGENTS_CHANGED, reload);
+    setLoadFailed(false);
+    void aiAssistantApi.listAiAgents(INITIAL_AI_PLATFORM_CONFIG.agents, controller.signal)
       .then((res) => {
-        if (res.source === 'remote' && res.data.length > 0) {
-          updateAiPlatformConfig(
-            (prev) => ({
-              ...prev,
-              agents: normalizeAiAgentsList(res.data, prev.agents),
-            }),
-            { silent: true }
-          );
-        }
+        if (controller.signal.aborted) return;
+        setRemoteAgents(res.data);
+        setLoadFailed(res.source !== 'remote');
       })
       .catch(() => {
-        // 远端未就绪时保持本地内置 6 大智能体
+        if (!controller.signal.aborted) setLoadFailed(true);
       });
-    return () => controller.abort();
-  }, []);
+    return () => {
+      window.removeEventListener(AI_AGENTS_CHANGED, reload);
+      controller.abort();
+    };
+  }, [revision, user?.id]);
 
   useEffect(() => {
     if (!isRemoteApiMode() || !user) {
       setRemoteTodos(null);
       return;
     }
-    let cancelled = false;
+    let sequence = 0;
     const loadRemoteTodos = () => {
+      const current = ++sequence;
+      setTodoError(false);
       void listTasks('todo', { pageSize: 20 }, { currentUserName: user.name })
         .then((res) => {
-          if (!cancelled) {
-            setRemoteTodos(Array.isArray(res.items) ? res.items : []);
+          if (current === sequence) {
+            setRemoteTodos({ items: res.items, total: res.meta.total ?? res.items.length });
           }
         })
         .catch(() => {
-          if (!cancelled) {
-            setRemoteTodos([]);
+          if (current === sequence) {
+            setRemoteTodos(null);
+            setTodoError(true);
           }
         });
     };
     loadRemoteTodos();
     window.addEventListener(WORKFLOW_MUTATED_EVENT, loadRemoteTodos);
     return () => {
-      cancelled = true;
+      sequence++;
       window.removeEventListener(WORKFLOW_MUTATED_EVENT, loadRemoteTodos);
     };
   }, [user?.id, user?.username, user?.name]);
@@ -936,32 +943,35 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   }, [inputText]);
 
   const myPendingTodos = useMemo(() => {
-    const source = isRemoteApiMode() && remoteTodos !== null ? remoteTodos : tasks;
-    return filterMyPendingTodos(source, user).map((t) => ({
+    // 服务端的本人待办包含有效委托，不能再按原处理人姓名删掉委托单。
+    const source = isRemoteApiMode() ? remoteTodos?.items ?? [] : filterMyPendingTodos(tasks, user);
+    return source.map((t) => ({
       ...t,
       title: formatTaskTitle(t.title),
     }));
   }, [remoteTodos, tasks, user]);
 
   // 实时个人状态微胶囊（用于个人助理零态快捷直达，待办数严格按本人过滤）
+  const todoCount = isRemoteApiMode() ? remoteTodos?.total : myPendingTodos.length;
   const livePersonalBadges = useMemo(() => {
-    const todoCnt = myPendingTodos.length;
+    const todoBadge = todoCount == null ? [] : [{ label: `待办审批 ${todoCount} 项`, prompt: '我今天有哪些待办审批和重点跟进项目？' }];
+    if (isRemoteApiMode()) return todoBadge;
     const activePrjCnt = visibleProjects.filter((p) => p.projectStatus === '跟单中').length;
     const warnDays = methodologyConfig.stageWarnDays || 14;
     const stagnantCnt = visibleProjects.filter(
       (p) => p.projectStatus === '跟单中' && (p.stageStayDays ?? p.stagnantDays ?? 0) >= warnDays
     ).length;
     return [
-      { label: `待办审批 ${todoCnt} 项`, prompt: '我今天有哪些待办审批和重点跟进项目？' },
+      ...todoBadge,
       { label: `在跟商机 ${activePrjCnt} 个`, prompt: '我的业绩目标达成怎么样？还差多少？' },
       { label: `滞留预警 ${stagnantCnt} 个`, prompt: '哪些项目停留超期需要提前预警？' },
     ];
-  }, [myPendingTodos.length, visibleProjects, methodologyConfig.stageWarnDays]);
+  }, [todoCount, visibleProjects, methodologyConfig.stageWarnDays]);
 
   const sendQuestion = async (rawQuestion: string, targetAgentOverride?: AiAgentProfile) => {
     const q = rawQuestion.trim();
     const targetAgent = targetAgentOverride || activeAgent;
-    if (!q || !targetAgent || thinking) return;
+    if (!q || !targetAgent || thinking || chatAbortRef.current) return;
 
     if (targetAgentOverride && targetAgentOverride.id !== activeAgent?.id) {
       setActiveAiAgentId(targetAgentOverride.id);
@@ -1008,7 +1018,6 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       hrPortraitMolds,
     };
 
-    chatAbortRef.current?.abort();
     const controller = new AbortController();
     chatAbortRef.current = controller;
 
@@ -1023,19 +1032,40 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
         signal: controller.signal,
       });
 
+      if (controller.signal.aborted) return;
       setReplyChannel(result.source);
       setLatestStreamId(result.data.id);
       setHistories((prev) => ({
         ...prev,
         [agentId]: [...(prev[agentId] || []), result.data],
       }));
-    } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
-        pushToast('助理响应超时，请稍后重试', 'warning');
-      }
+    } catch {
+      if (controller.signal.aborted) return;
+      setHistories((prev) => ({
+        ...prev,
+        [agentId]: (prev[agentId] || []).filter((msg) => msg.id !== userMsg.id),
+      }));
+      setInputText(q);
+      pushToast('发送失败，请重试', 'warning');
     } finally {
-      setThinking(false);
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+        setThinking(false);
+      }
     }
+  };
+
+  const chooseAgent = (id: string) => {
+    if (id !== activeAgent?.id) setInputText('');
+    setActiveAiAgentId(id);
+  };
+
+  const clearConversation = (agentId: string) => {
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
+    setThinking(false);
+    setInputText('');
+    setHistories((prev) => ({ ...prev, [agentId]: [] }));
   };
 
   const regenerateReply = async (assistantMsgId: string) => {
@@ -1081,6 +1111,11 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       return;
     }
     if (act.type === 'start_hr_conversion') {
+      // 共享发起函数当前绑定工作报告，不能冒充转正审批。
+      if (isRemoteApiMode()) {
+        pushToast('转正申请暂未开通', 'warning');
+        return;
+      }
       if (busyActionType) return;
       setBusyActionType('start_hr_conversion');
       try {
@@ -1143,7 +1178,16 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     }
   };
 
-  if (!activeAgent) return null;
+  if (!activeAgent) {
+    return (
+      <div role="status" className="flex items-center justify-center gap-3 p-8 text-sm text-slate-600">
+        {loadFailed ? '助理加载失败' : remoteAgents === null ? '正在加载助理…' : '暂无可用助理'}
+        {(loadFailed || remoteAgents !== null) && (
+          <button className="oa-btn-ghost" type="button" onClick={() => setRevision((v) => v + 1)}>重新加载</button>
+        )}
+      </div>
+    );
+  }
 
   const ActiveIcon = AGENT_ICON_MAP[activeAgent.icon] || Bot;
   const activeStyle = AGENT_ACCENT_MAP[activeAgent.accent] || AGENT_ACCENT_MAP.brand;
@@ -1250,12 +1294,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.92 }}
                 type="button"
-                onClick={() =>
-                  setHistories((prev) => ({
-                    ...prev,
-                    [activeAgent.id]: [],
-                  }))
-                }
+                onClick={() => clearConversation(activeAgent.id)}
                 className="oa-btn-ghost h-7 px-2.5 text-[11px]"
               >
                 <RotateCcw className="h-3 w-3" />
@@ -1434,7 +1473,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                         initial={{ opacity: 0, y: 8, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         transition={{ duration: 0.18, ease: EASE_OUT }}
-                        className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-gradient-to-br from-[#2356D8] to-[#1D46B8] px-4 py-2.5 text-[12.5px] leading-relaxed text-white shadow-[0_4px_14px_rgba(35,86,216,0.22)]"
+                        className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-gradient-to-br from-[#2356D8] to-[#1D46B8] px-4 py-2.5 text-[12.5px] leading-relaxed text-white shadow-[0_4px_14px_rgba(35,86,216,0.22)]"
                       >
                         {msg.content}
                       </motion.div>
@@ -1460,10 +1499,10 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                           onCloseDrawer?.();
                           const found =
                             myPendingTodos.find((t) => t.id === taskId) ||
-                            tasks.find((t) => t.id === taskId);
+                            (!isRemoteApiMode() && tasks.find((t) => t.id === taskId));
                           if (found) openTaskDetail(found);
                         }}
-                        onLaunchConversion={() => void launchHrConversionWorkflow()}
+                        onLaunchConversion={isRemoteApiMode() ? undefined : () => void launchHrConversionWorkflow()}
                       />
                     )}
                   </div>
@@ -1529,9 +1568,10 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
               ref={textareaRef}
               rows={1}
               value={inputText}
+              readOnly={thinking}
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void sendQuestion(inputText);
                 }
@@ -1582,7 +1622,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
               <button
                 key={ag.id}
                 type="button"
-                onClick={() => setActiveAiAgentId(ag.id)}
+                disabled={thinking}
+                onClick={() => chooseAgent(ag.id)}
                 title={ag.name}
                 className={`relative inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
                   active ? 'font-semibold text-white' : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
@@ -1619,7 +1660,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       <button
         key={ag.id}
         type="button"
-        onClick={() => setActiveAiAgentId(ag.id)}
+        disabled={thinking}
+        onClick={() => chooseAgent(ag.id)}
         className={`group relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors ${
           active ? 'text-[#1D46B8]' : 'text-slate-700 hover:bg-white/80'
         }`}
@@ -1839,7 +1881,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                   <Cpu className="h-3 w-3 shrink-0 text-[#2356D8]" />
                   <span className="truncate">
                     {replyChannel === 'remote'
-                      ? '云端智能引擎'
+                      ? '企业数字助理'
                       : aiPlatformConfig.llm.mode === 'custom_api'
                       ? '外部模型接入'
                       : '企业内置引擎'}
@@ -1874,6 +1916,9 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
         {rightPanelOpen && (
           <AiContextInspector
             activeAgent={activeAgent}
+            myTodos={myPendingTodos}
+            todoCount={todoCount}
+            todoError={todoError}
             probationChecked={probationChecked}
             onToggleProbationCheck={toggleProbationCheck}
             onAskPrompt={(prompt) => void sendQuestion(prompt)}

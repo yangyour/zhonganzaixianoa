@@ -30,6 +30,7 @@ export const AI_ASSISTANT_API_ENDPOINTS = {
   llmConfig: '/ai/llm-config',
 } as const;
 
+export const AI_AGENTS_CHANGED = 'oa:ai-agents-changed';
 export const MASKED_API_KEY = 'sk-****';
 export const PERMISSION_RESTRICTED_TAG = '权限访问受限';
 
@@ -72,7 +73,7 @@ export function maskApiKey(raw?: string | null): string {
 
 export function sanitizeLlmConfig(llm: AiLlmConfig): AiLlmConfig {
   const raw = (llm.apiKey || '').trim();
-  if (raw && !isMaskedApiKey(raw)) {
+  if (!isRemoteApiMode() && raw && !isMaskedApiKey(raw)) {
     sessionCustomApiKey = raw;
   }
   return {
@@ -165,18 +166,10 @@ export function normalizeAiAgentProfile(
       ? [...fallback.quickPrompts]
       : ['本部门日常审批流程怎么走？', '有哪些常见业务规范需要注意？'];
 
-  const hasRemoteKnowledgeArray = Array.isArray(raw?.knowledgeItems);
-  const normalizedRemoteKnowledge = hasRemoteKnowledgeArray
-    ? (raw!.knowledgeItems as RawAiKnowledgeEntry[]).map(normalizeKnowledgeEntry)
-    : null;
-  const knowledgeItems =
-    normalizedRemoteKnowledge !== null
-      ? normalizedRemoteKnowledge.length > 0 || !fallback?.knowledgeItems?.length
-        ? normalizedRemoteKnowledge
-        : [...fallback.knowledgeItems]
-      : fallback?.knowledgeItems
-      ? [...fallback.knowledgeItems]
-      : [];
+  // 空数组也是服务端按当前账号过滤后的结果。
+  const knowledgeItems = Array.isArray(raw?.knowledgeItems)
+    ? raw.knowledgeItems.map(normalizeKnowledgeEntry)
+    : isRemoteApiMode() ? [] : [...(fallback?.knowledgeItems || [])];
 
   return {
     id: id || fallback?.id || `agent-custom-${Date.now()}`,
@@ -216,6 +209,7 @@ export function normalizeAiAgentsList(
       ? fallbackAgents
       : INITIAL_AI_PLATFORM_CONFIG.agents;
   if (!Array.isArray(rawList) || rawList.length === 0) {
+    if (isRemoteApiMode()) return [];
     return safeFallback.map((a) => normalizeAiAgentProfile(a, safeFallback));
   }
   return rawList.map((item) => normalizeAiAgentProfile(item, safeFallback));
@@ -299,6 +293,7 @@ interface RemoteAiChatResponse {
   answer?: string;
   mode?: string;
   sourceTag?: string;
+  sources?: { title?: string }[];
   highlights?: { label: string; value: string }[];
   bullets?: string[];
   actions?: AiReplyAction[];
@@ -641,98 +636,39 @@ export async function sendAiChat(
     );
   };
 
-  // Remote 模式优先走 Go 后端统一 /api/v1/ai/chat 网关
+  // 远程模式只显示服务端授权后的结果。模型不可用时由网关返回本地检索结果。
   if (isRemoteApiMode()) {
-    try {
-      const { httpStatus, payload } = await postAiChatWithStatus(
-        {
-          agentId: safeAgent.id,
-          agentName: safeAgent.name,
-          department: safeAgent.department,
-          message: q,
-          history: history.slice(-8),
-          includeCompanyArticles: llm.includeCompanyArticles,
-          includeLiveBusinessData: llm.includeLiveBusinessData,
-        },
-        signal
-      );
-
-      // 核心安全红线：HTTP 403 或 code 40301 必须立即呈现权威拦截卡片，严禁 fallback 到 localReply！
-      if (httpStatus === 403 || payload?.code === 40301 || payload?.code === 403) {
-        return {
-          data: buildForbiddenReply(payload?.message),
-          source: 'remote',
-        };
-      }
-
-      if (httpStatus >= 200 && httpStatus < 300 && payload?.code === 0) {
-        // 双保险防线：若前端敏感规则命中越权查询，仍绝不放行敏感内容
-        const frontendGuard = buildPermissionRestrictedReply(q, liveContext);
-        if (frontendGuard) {
-          return { data: frontendGuard, source: 'remote' };
-        }
-
-        const remote = payload.data;
-        const text = (remote?.content || remote?.reply || remote?.answer || '').trim();
-        const isGenericEmpty = !text || text === '未找到相关知识';
-
-        if (!isGenericEmpty) {
-          const merged: AiChatMessage = {
-            id: remote?.id || `ai-remote-${Date.now()}`,
-            role: 'assistant',
-            content: text,
-            highlights: remote?.highlights?.length ? remote.highlights : undefined,
-            bullets: remote?.bullets?.length ? remote.bullets : undefined,
-            actions: remote?.actions?.length ? remote.actions : undefined,
-            widget: remote?.widget,
-            sourceTag: remote?.sourceTag || `${safeAgent.name} · 云端知识增强`,
-            timestamp: remote?.timestamp || nowTimeStr(),
-          };
-          return { data: merged, source: 'remote' };
-        }
-
-        const fallbackReply = computeSafeLocalReply();
-        return { data: fallbackReply, source: 'fallback', fallbackReason: '未命中云端条目，已切本地引擎' };
-      }
-
-      // 非 403 的后端异常才允许检查安全守卫后平滑降级
-      const guarded = buildPermissionRestrictedReply(q, liveContext);
-      if (guarded) {
-        return { data: guarded, source: 'remote' };
-      }
-      const localReply = computeSafeLocalReply();
-      return {
-        data: {
-          ...localReply,
-          sourceTag: localReply.sourceTag
-            ? `${localReply.sourceTag} · 本地引擎`
-            : `${safeAgent.name} · 本地引擎`,
-        },
-        source: 'fallback',
-        fallbackReason: payload?.message || `接口请求失败 (${httpStatus})`,
-      };
-    } catch (err) {
-      if (isAbortError(err)) throw err;
-      const errMsg = getErrMessage(err);
-      if (/\(403\)|40301|无权/.test(errMsg)) {
-        return { data: buildForbiddenReply(errMsg), source: 'remote' };
-      }
-      const guarded = buildPermissionRestrictedReply(q, liveContext);
-      if (guarded) {
-        return { data: guarded, source: 'fallback' };
-      }
-      const localReply = computeSafeLocalReply();
-      return {
-        data: {
-          ...localReply,
-          sourceTag: localReply.sourceTag
-            ? `${localReply.sourceTag} · 本地引擎`
-            : `${safeAgent.name} · 本地引擎`,
-        },
-        source: 'fallback',
-        fallbackReason: errMsg,
-      };
+    const { httpStatus, payload } = await postAiChatWithStatus({
+      agentId: safeAgent.id,
+      message: q,
+      history: history.slice(-8),
+    }, signal);
+    if (httpStatus === 403 || payload?.code === 40301 || payload?.code === 403) {
+      return { data: buildForbiddenReply(payload?.message), source: 'remote' };
     }
+    const remote = payload?.data;
+    const text = (remote?.content || remote?.reply || remote?.answer || '').trim();
+    if (httpStatus < 200 || httpStatus >= 300 || payload?.code !== 0 || !remote || !text) {
+      throw new Error('发送失败，请重试');
+    }
+    const guarded = buildPermissionRestrictedReply(q, liveContext);
+    if (guarded) return { data: guarded, source: 'remote' };
+    const title = remote.sources?.[0]?.title?.trim();
+    return {
+      source: 'remote',
+      data: {
+        id: remote.id || `ai-remote-${Date.now()}`,
+        role: 'assistant',
+        content: text,
+        highlights: remote.highlights?.length ? remote.highlights : undefined,
+        bullets: remote.bullets?.length ? remote.bullets : undefined,
+        actions: remote.actions?.length ? remote.actions : undefined,
+        widget: remote.widget,
+        sourceTag: title ? `来源 · ${title}` : remote.sourceTag ||
+          (text === '未找到相关知识' ? '企业知识库' : '业务数据'),
+        timestamp: remote.timestamp || nowTimeStr(),
+      },
+    };
   }
 
   // Mock 模式先执行严格权限校验，绝不放行越权提问
@@ -819,10 +755,10 @@ export async function listAiAgents(
         source: 'remote',
       };
     }
-    return { data: safeFallback, source: 'remote' };
+    return { data: [], source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
-    return { data: safeFallback, source: 'fallback', fallbackReason: getErrMessage(err) };
+    return { data: [], source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 
@@ -905,7 +841,8 @@ export async function saveAiKnowledgeEntry(
           agentId,
           ...normalized,
           content: normalized.answer,
-          visibility: 'public',
+          // 更新时由后端保留已有可见范围。
+          visibility: isNew ? 'public' : undefined,
         }),
       }
     );
@@ -988,10 +925,9 @@ export async function saveAiLlmConfig(params: {
   const trimmedNewKey = (newPlainApiKey || '').trim();
   const hasNewPlain = Boolean(trimmedNewKey && !isMaskedApiKey(trimmedNewKey));
 
-  if (clearApiKey) {
-    sessionCustomApiKey = '';
-  } else if (hasNewPlain) {
-    sessionCustomApiKey = trimmedNewKey;
+  if (!isRemoteApiMode()) {
+    if (clearApiKey) sessionCustomApiKey = '';
+    else if (hasNewPlain) sessionCustomApiKey = trimmedNewKey;
   }
 
   const hadExistingMasked = Boolean(llm.apiKey && isMaskedApiKey(llm.apiKey));
@@ -1027,9 +963,8 @@ export async function saveAiLlmConfig(params: {
         body: JSON.stringify(bodyPayload),
       }
     );
-    const remoteHasKey =
-      res.data?.hasApiKey ??
-      Boolean(res.data?.apiKeyMasked || res.data?.apiKey || finalHasKey);
+    if (!res.data || typeof res.data.hasApiKey !== 'boolean') throw new Error('未能核对模型配置');
+    const remoteHasKey = res.data.hasApiKey;
 
     return {
       data: {
@@ -1185,13 +1120,12 @@ interface RemoteRagEnvelope {
 export async function searchAiRag(
   params: RagSearchRequest
 ): Promise<AiApiCallResult<RagSearchHit[]>> {
-  const localHits = runLocalRagSearch(params);
   if (!params.query.trim()) {
     return { data: [], source: 'mock' };
   }
 
   if (!isRemoteApiMode()) {
-    return { data: localHits, source: 'mock' };
+    return { data: runLocalRagSearch(params), source: 'mock' };
   }
 
   try {
@@ -1231,14 +1165,10 @@ export async function searchAiRag(
       }));
       return { data: mapped, source: 'remote' };
     }
-    return { data: localHits, source: 'remote' };
+    throw new Error('未能读取检索结果');
   } catch (err) {
     if (isAbortError(err)) throw err;
-    const msg = getErrMessage(err);
-    if (/\(403\)|40301|无权/.test(msg)) {
-      return { data: [], source: 'remote', fallbackReason: msg };
-    }
-    return { data: localHits, source: 'fallback', fallbackReason: msg };
+    return { data: [], source: 'fallback', fallbackReason: getErrMessage(err) };
   }
 }
 

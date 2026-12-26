@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUpRight,
@@ -18,8 +18,6 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
 import type { AiAgentProfile } from '@/config/aiAgents';
 import { isRemoteApiMode } from '@/services/api/auth.api';
-import { filterMyPendingTodos } from '@/services/api/aiAssistant.api';
-import { WORKFLOW_MUTATED_EVENT, listTasks } from '@/services/api/workflow.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { WorkflowTaskItem } from '@/types/oa';
 
@@ -32,6 +30,9 @@ const HR_CHECK_ITEMS = [
 
 interface AiContextInspectorProps {
   activeAgent: AiAgentProfile;
+  myTodos: WorkflowTaskItem[];
+  todoCount?: number;
+  todoError: boolean;
   probationChecked: string[];
   onToggleProbationCheck: (id: string) => void;
   onAskPrompt: (prompt: string) => void;
@@ -40,6 +41,9 @@ interface AiContextInspectorProps {
 
 export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
   activeAgent,
+  myTodos,
+  todoCount,
+  todoError,
   probationChecked,
   onToggleProbationCheck,
   onAskPrompt,
@@ -47,7 +51,6 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
 }) => {
   const {
     user,
-    tasks,
     visibleProjects,
     visibleAssets,
     visibleSalesTargets,
@@ -57,57 +60,21 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
     launchHrConversionWorkflow,
   } = useOAStore();
 
+  const remote = isRemoteApiMode();
   const [tab, setTab] = useState<'overview' | 'knowledge'>('overview');
   const [kbQuery, setKbQuery] = useState('');
-  const [remoteTodos, setRemoteTodos] = useState<WorkflowTaskItem[] | null>(null);
   const [hrLaunching, setHrLaunching] = useState(false);
   const hrChecked = probationChecked;
   const toggleHrCheck = onToggleProbationCheck;
 
-  useEffect(() => {
-    if (!isRemoteApiMode() || !user) {
-      setRemoteTodos(null);
-      return;
-    }
-    let cancelled = false;
-    const loadRemoteTodos = () => {
-      void listTasks('todo', { pageSize: 20 }, { currentUserName: user.name })
-        .then((res) => {
-          if (!cancelled) {
-            setRemoteTodos(Array.isArray(res.items) ? res.items : []);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setRemoteTodos([]);
-          }
-        });
-    };
-    loadRemoteTodos();
-    window.addEventListener(WORKFLOW_MUTATED_EVENT, loadRemoteTodos);
-    return () => {
-      cancelled = true;
-      window.removeEventListener(WORKFLOW_MUTATED_EVENT, loadRemoteTodos);
-    };
-  }, [user?.id, user?.username, user?.name]);
-
-  // 严格按当前登录账号（id / username / name）过滤本人待办，绝不展示他人审批单
-  const myTodos = useMemo(() => {
-    const source = isRemoteApiMode() && remoteTodos !== null ? remoteTodos : tasks;
-    return filterMyPendingTodos(source, user).map((t) => ({
-      ...t,
-      title: t.title.replace(/POC(?:\s+POC)+/gi, 'POC'),
-    }));
-  }, [remoteTodos, tasks, user]);
-
   const targetMetrics = useMemo(() => {
     const targetWan =
-      visibleSalesTargets.reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0) || 1200;
+      visibleSalesTargets.reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0);
     const signedWan =
       visibleProjects
         .filter((p) => p.projectStatus === '签约')
         .reduce((s, p) => s + p.expectedAmount, 0) / 10000;
-    const pct = Math.min(100, Math.round((signedWan / Math.max(1, targetWan)) * 100));
+    const pct = targetWan > 0 ? Math.min(100, Math.round((signedWan / targetWan) * 100)) : 0;
     return { targetWan, signedWan, pct };
   }, [visibleSalesTargets, visibleProjects]);
 
@@ -188,7 +155,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
           value={tab}
           onChange={(v) => setTab(v as 'overview' | 'knowledge')}
           options={[
-            { value: 'overview', label: '业务速览' },
+            { value: 'overview', label: remote && activeAgent.kind === 'department' && activeAgent.id !== 'agent-hr-admin' ? '常用提问' : '业务速览' },
             {
               value: 'knowledge',
               label: '制度词条',
@@ -210,6 +177,17 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
               transition={{ duration: 0.16 }}
               className="space-y-3"
             >
+              {remote && activeAgent.kind !== 'personal' && activeAgent.id !== 'agent-hr-admin' && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-slate-900">{activeAgent.department}</div>
+                  {activeAgent.quickPrompts.map((prompt) => (
+                    <button key={prompt} type="button" onClick={() => onAskPrompt(prompt)}
+                      className="block w-full rounded-lg border border-[#E2E8F0] bg-white p-3 text-left text-xs text-slate-700 hover:text-[#2356D8]">
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              )}
               {/* 1. 行政人事智能体：转正自检环 + 薪酬占比 + 新人节奏 */}
               {activeAgent.id === 'agent-hr-admin' && (
                 <>
@@ -229,7 +207,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                         label={`${hrPct}%`}
                       />
                       <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-slate-500">
-                        到期前 15 个工作日提交申请，全部达标即可发起线上审批。
+                        {remote ? '请逐项核对转正条件' : '到期前 15 个工作日提交申请，全部达标即可发起线上审批。'}
                       </div>
                     </div>
                     <div className="mt-2.5 space-y-1.5">
@@ -260,7 +238,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                     </div>
                     <button
                       type="button"
-                      disabled={hrLaunching}
+                      disabled={remote || hrLaunching || hrPct !== 100}
                       onClick={async () => {
                         if (hrLaunching) return;
                         setHrLaunching(true);
@@ -273,10 +251,11 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                       className="oa-btn-brand mt-3 h-8 w-full justify-center text-[11.5px] disabled:opacity-60"
                     >
                       {hrLaunching && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      {hrLaunching ? '提交中...' : '发起试用期转正申请'}
+                      {remote ? '转正申请暂未开通' : hrLaunching ? '提交中...' : '发起试用期转正申请'}
                     </button>
                   </div>
 
+                  {!remote && <>
                   <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
                     <div className="mb-2.5 flex items-center justify-between">
                       <span className="text-xs font-bold text-slate-900">薪酬构成参考</span>
@@ -325,12 +304,14 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                       ))}
                     </div>
                   </div>
+                  </>}
                 </>
               )}
 
               {/* 2. 个人专属助理：实时业绩环 + 待办直达审批 */}
               {activeAgent.kind === 'personal' && (
                 <>
+                  {!remote && (
                   <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
                     <div className="mb-2.5 flex items-center justify-between">
                       <span className="text-xs font-bold text-slate-900">年度业绩达成</span>
@@ -342,6 +323,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                         缺口分析 →
                       </button>
                     </div>
+                    {!targetMetrics.targetWan ? <span className="text-xs text-slate-500">暂无年度目标</span> :
                     <div className="flex items-center gap-3">
                       <RingGauge
                         value={targetMetrics.pct}
@@ -359,17 +341,22 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                         </div>
                         <BulletBar value={targetMetrics.pct} target={100} height={7} />
                       </div>
-                    </div>
+                    </div>}
                   </div>
 
+                  )}
                   <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
                     <div className="mb-2 flex items-center justify-between">
                       <span className="text-xs font-bold text-slate-900">我的待办审批</span>
                       <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold tabular-nums text-[#DC2626]">
-                        {myTodos.length} 项
+                        {todoCount == null ? '—' : todoCount + ' 项'}
                       </span>
                     </div>
-                    {myTodos.length === 0 ? (
+                    {todoCount == null ? (
+                      <div className="py-3 text-center text-[11px] text-slate-500">
+                        {todoError ? '待办加载失败' : '正在加载待办…'}
+                      </div>
+                    ) : myTodos.length === 0 ? (
                       <div className="py-3 text-center text-[11px] text-slate-400">待办已全部清零</div>
                     ) : (
                       <div className="divide-y divide-[#EDF2F7]">
@@ -398,7 +385,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
               )}
 
               {/* 3. 销售部数字助理：商机阶段分布 BarList + 方法论摘要 */}
-              {activeAgent.id === 'agent-sales' && (
+              {!remote && activeAgent.id === 'agent-sales' && (
                 <>
                   <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
                     <div className="mb-2.5 flex items-center justify-between">
@@ -446,7 +433,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
               )}
 
               {/* 4. 技术售前助理：在途 POC 商机 */}
-              {activeAgent.id === 'agent-presales' && (
+              {!remote && activeAgent.id === 'agent-presales' && (
                 <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
                   <div className="mb-2 flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-900">待方案 / POC 项目</span>
@@ -479,7 +466,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
               )}
 
               {/* 5. 商务与财务助理：毛利红线 + 待审价格单 */}
-              {activeAgent.id === 'agent-commerce' && (
+              {!remote && activeAgent.id === 'agent-commerce' && (
                 <>
                   <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
                     <div className="mb-2 text-xs font-bold text-slate-900">标准回款节奏（3-6-1）</div>
@@ -522,7 +509,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
               )}
 
               {/* 6. 交付与技服助理：原厂临期/过保资产（复用 VendorLogo） */}
-              {activeAgent.id === 'agent-delivery' && (
+              {!remote && activeAgent.id === 'agent-delivery' && (
                 <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5">
                   <div className="mb-2 flex items-center justify-between">
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-900">
@@ -558,7 +545,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
               )}
 
               {/* 自定义部门助理通用概览卡 */}
-              {!['agent-hr-admin', 'agent-sales', 'agent-presales', 'agent-commerce', 'agent-delivery'].includes(
+              {!remote && !['agent-hr-admin', 'agent-sales', 'agent-presales', 'agent-commerce', 'agent-delivery'].includes(
                 activeAgent.id
               ) &&
                 activeAgent.kind !== 'personal' && (
@@ -595,9 +582,7 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
 
               {filteredKnowledge.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[#DCE3EE] bg-white/60 px-3 py-6 text-center text-[11px] text-slate-400">
-                  {activeAgent.kind === 'personal'
-                    ? '个人助理实时联动个人待办与商机，可按需添加常用话术。'
-                    : '暂无匹配词条，可点击下方补充贵司制度。'}
+                  暂无匹配词条
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -625,14 +610,14 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                 </div>
               )}
 
-              <button
+              {user?.isAdmin && <button
                 type="button"
                 onClick={onOpenConfig}
                 className="oa-btn-ghost h-8 w-full justify-center text-[11.5px]"
               >
                 <Settings2 className="h-3.5 w-3.5 text-[#2356D8]" />
                 维护 / 新增本部门制度
-              </button>
+              </button>}
             </motion.div>
           )}
         </AnimatePresence>
