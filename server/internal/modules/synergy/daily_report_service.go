@@ -1,0 +1,323 @@
+package synergy
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"zhonganoa-server/internal/shared"
+)
+
+var (
+	errInvalid = errors.New("请检查填写内容")
+	errDenied  = errors.New("无权操作该日报")
+	errPending = errors.New("日报尚未批复")
+	errAudit   = errors.New("批复审计不可用")
+)
+
+// 日报和个人台账没有协作人。业务关联角色也只能通过本人身份匹配。
+func (m *Module) owned(db *gorm.DB, u *shared.AuthUser, owner, dept string) *gorm.DB {
+	return m.deps.Perm.ApplyDataScope(db, u, shared.ScopeColumns{OwnerCol: owner, DeptCol: dept, SalesCol: owner, PreSalesCol: owner, AfterSalesCol: owner, CollabArrayCol: owner})
+}
+
+func (m *Module) roster(ctx context.Context, u *shared.AuthUser, month string) *gorm.DB {
+	q := m.db(ctx).Table("sys_users AS emp").Where("emp.status = 'active'")
+	if u.IsAdmin && month != "" {
+		// 历史日报可能早于账号导入。仅管理员可见没有对应账号的历史成员。
+		q = m.db(ctx).Table(`(SELECT id,name,dept_id,dept_name,title FROM sys_users WHERE status='active'
+   UNION ALL
+   (SELECT DISTINCT ON (r.owner_id) r.owner_id,r.owner_name,r.dept_id,r.dept_name,'' AS title
+   FROM syn_daily_reports r WHERE r.report_month=? AND NOT EXISTS(SELECT 1 FROM sys_users s WHERE s.id=r.owner_id)
+   ORDER BY r.owner_id,r.report_date DESC,r.created_at DESC,r.id)) AS emp`, month)
+	}
+	q = m.owned(q, u, "emp.id", "emp.dept_id")
+	if !u.IsAdmin {
+		if !u.IsDeptLead || u.DeptID == "" {
+			return q.Where("emp.id = ?", u.ID)
+		}
+		// 即使另有全公司数据权限，主管也不能查阅其他团队或自己的上级。
+		q = q.Where("emp.id <> ?", u.ManagerID).Where(`(emp.id=? OR emp.manager_id=? OR emp.dept_id=? OR emp.dept_id IN
+   (SELECT id FROM sys_depts WHERE ? = ANY(string_to_array(ancestors_path,'/'))))`, u.ID, u.ID, u.DeptID, u.DeptID)
+	}
+	return q
+}
+
+type dayRow struct {
+	Owner
+	Title, ParentID                 string
+	Day, Total, Reviewed, Following int
+	Details                         string
+}
+
+func (m *Module) matrix(ctx context.Context, u *shared.AuthUser, month, dept, owner string, now time.Time) (Matrix, error) {
+	start, err := time.ParseInLocation("2006-01", month, china)
+	if err != nil {
+		return Matrix{}, errInvalid
+	}
+	q := m.roster(ctx, u, month).Joins("LEFT JOIN sys_depts d ON d.id=emp.dept_id")
+	if dept != "" && dept != "全部部门" {
+		q = q.Where("(emp.dept_id=? OR COALESCE(d.name,emp.dept_name)=?)", dept, dept)
+	}
+	if owner != "" && owner != "全部成员" {
+		q = q.Where("(emp.id=? OR emp.name=?)", owner, owner)
+	}
+	var rows []dayRow
+	// 按人、日汇总。左连接保留整月未填的成员，明细和计数取自同一快照。
+	err = q.Joins("LEFT JOIN syn_daily_reports r ON r.owner_id=emp.id AND r.report_month=?", month).
+		Select(`emp.id owner_id,emp.name owner_name,emp.title,emp.dept_id,COALESCE(d.name,emp.dept_name) dept_name,d.parent_id,
+ COALESCE(EXTRACT(day FROM r.report_date),0)::int AS day,
+ count(r.id) total,count(*) FILTER(WHERE r.review_status='已批复') reviewed,
+ count(*) FILTER(WHERE r.review_status='未批复' AND r.status='跟进中') following,
+ COALESCE(json_agg(json_build_object(
+ 'id',r.id,'date',r.report_date,'workType',r.work_type,'workMode',r.work_mode,'customerShort',r.customer_short,
+ 'plan',r.plan_content,'result',r.result_content,'status',r.status,'reviewStatus',r.review_status,
+ 'reviewComment',r.review_comment,'reviewer',r.reviewer_name,'reviewerId',r.reviewer_id,'reviewedAt',r.reviewed_at,
+ 'readByOwner',r.read_by_owner,'sourceProjectId',r.source_project_id
+ ) ORDER BY r.created_at,r.id) FILTER (WHERE r.id IS NOT NULL),'[]')::text AS details`).
+		Group("emp.id,emp.name,emp.title,emp.dept_id,emp.dept_name,d.name,d.parent_id,d.ancestors_path,r.report_date").
+		Order("d.ancestors_path,emp.dept_id,emp.id,r.report_date").Scan(&rows).Error
+	if err != nil {
+		return Matrix{}, err
+	}
+	out, err := assemble(start, now, rows)
+	out.Dept, out.Owner = dept, owner
+	return out, err
+}
+
+func assemble(start, now time.Time, rows []dayRow) (Matrix, error) {
+	out := Matrix{Month: start.Format("2006-01"), Groups: []Group{}, Reports: []DailyReport{}}
+	today := now.In(china).Format(time.DateOnly)
+	blank := []Cell{}
+	for t := start; t.Month() == start.Month(); t = t.AddDate(0, 0, 1) {
+		date, w := t.Format(time.DateOnly), t.Weekday()
+		weekend := w == 0 || w == 6
+		out.Days = append(out.Days, Day{t.Day(), date, w, string([]rune("日一二三四五六")[w]), weekend, date > today, date == today})
+		state := "missing"
+		if weekend || date > today {
+			state = "offday"
+		}
+		blank = append(blank, Cell{Day: t.Day(), State: state})
+	}
+	var group *Group
+	var member *Member
+	for _, r := range rows {
+		if group == nil || group.DeptID != r.DeptID {
+			out.Groups = append(out.Groups, Group{DeptID: r.DeptID, DeptName: r.DeptName, ParentID: r.ParentID})
+			group = &out.Groups[len(out.Groups)-1]
+			member = nil
+		}
+		if member == nil || member.ID != r.OwnerID {
+			group.Members = append(group.Members, Member{ID: r.OwnerID, Name: r.OwnerName, Dept: r.DeptName, Title: r.Title, Cells: append([]Cell(nil), blank...)})
+			member = &group.Members[len(group.Members)-1]
+		}
+		if r.Day == 0 {
+			continue
+		}
+		counts := Counts{r.Total, r.Reviewed, r.Total - r.Reviewed}
+		// 同日有多条时，待批闭环项优先，其次为仍在跟进的待批项。
+		state := "reviewed"
+		if counts.Pending > r.Following {
+			state = "unreviewed"
+		} else if counts.Pending > 0 {
+			state = "following"
+		}
+		member.Cells[r.Day-1] = Cell{r.Day, state, counts}
+		member.add(counts)
+		group.add(counts)
+		out.add(counts)
+		var details []DailyReport
+		if err := json.Unmarshal([]byte(r.Details), &details); err != nil {
+			return Matrix{}, err
+		}
+		for _, v := range details {
+			v.Owner = r.Owner
+			v.Day = r.Day
+			v.Reviewed = v.ReviewStatus == "已批复"
+			if v.WorkMode == "现场上门" {
+				out.Summary.Onsite++
+			}
+			v.forPage()
+			out.Reports = append(out.Reports, v)
+		}
+	}
+	out.Summary.Counts = out.Counts
+	if out.Total > 0 {
+		out.Summary.ReviewRate = (out.Reviewed*100 + out.Total/2) / out.Total
+	}
+	return out, nil
+}
+
+// 保留前端 DailyReportRow 的状态名，同时提供数据库原值供新版客户端使用。
+func (v *DailyReport) forPage() {
+	v.Code = "RB-" + strings.ReplaceAll(v.Date, "-", "") + "-" + v.ID
+	v.ReportStatus = v.Status
+	if v.Status == "跟进中" {
+		v.Status = "存在未闭环"
+	}
+	if v.WorkMode == "远程电话" {
+		v.WorkMode = "电话沟通"
+	}
+}
+
+func statusValue(s string) string {
+	if s == "存在未闭环" {
+		return "跟进中"
+	}
+	if s == "已闭环" || s == "跟进中" {
+		return s
+	}
+	return ""
+}
+
+func (m *Module) saveReport(ctx context.Context, u *shared.AuthUser, in ReportInput, project string) (string, error) {
+	if _, err := time.Parse(time.DateOnly, in.Date); err != nil || strings.TrimSpace(in.Plan) == "" || strings.TrimSpace(in.WorkType) == "" {
+		return "", errInvalid
+	}
+	switch in.WorkMode {
+	case "电话沟通", "远程会议":
+		in.WorkMode = "远程电话"
+	case "驻场实施":
+		in.WorkMode = "现场上门"
+	case "远程电话", "现场上门", "公司坐班":
+	default:
+		return "", errInvalid
+	}
+	if in.Status == "" {
+		in.Status = "跟进中"
+	}
+	if in.Status = statusValue(in.Status); in.Status == "" {
+		return "", errInvalid
+	}
+	var id string
+	// 手填记录来源为 NULL，允许同日多条；重复同步相同计划不抹掉已有结果和批复。
+	err := m.db(ctx).Raw(`INSERT INTO syn_daily_reports AS r
+ (id,report_date,report_month,owner_id,owner_name,dept_id,dept_name,work_type,work_mode,customer_short,plan_content,result_content,status,source_project_id)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?, ''))
+ ON CONFLICT(owner_id,report_date,source_project_id) DO UPDATE SET
+ work_type=excluded.work_type,work_mode=excluded.work_mode,customer_short=excluded.customer_short,
+ plan_content=excluded.plan_content
+ WHERE r.review_status='未批复' OR (r.work_type,r.work_mode,r.customer_short,r.plan_content) IS NOT DISTINCT FROM (excluded.work_type,excluded.work_mode,excluded.customer_short,excluded.plan_content)
+ RETURNING id`, newID("dr"), in.Date, in.Date[:7], u.ID, u.Name, u.DeptID, u.Department, in.WorkType, in.WorkMode, in.CustomerShort, in.Plan, in.Result, in.Status, project).Row().Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errDenied
+	}
+	return id, err
+}
+
+// UpsertFromProjectPlan 由项目模块校验项目归属后调用，日报归属当前操作者。
+func (m *Module) UpsertFromProjectPlan(ctx context.Context, u *shared.AuthUser, projectID string, in ReportInput) (string, error) {
+	if u == nil || u.ID == "" || strings.TrimSpace(projectID) == "" {
+		return "", errInvalid
+	}
+	if in.WorkType == "" {
+		in.WorkType = "客户经营"
+	}
+	if in.WorkMode == "" {
+		in.WorkMode = "公司坐班"
+	}
+	return m.saveReport(ctx, u, in, projectID)
+}
+
+// CountOnsiteDays 按自然日去重，供考勤与 KPI 取数。
+func (m *Module) CountOnsiteDays(userID, month string) (int64, error) {
+	if _, err := time.Parse("2006-01", month); err != nil || userID == "" {
+		return 0, errInvalid
+	}
+	var n int64
+	err := m.deps.DB.Table("syn_daily_reports").Where("owner_id=? AND report_month=? AND work_mode='现场上门'", userID, month).Distinct("report_date").Count(&n).Error
+	return n, err
+}
+
+func canReview(u *shared.AuthUser, owner string) bool {
+	return u.ID != owner && (u.IsAdmin || u.IsDeptLead)
+}
+
+type reviewRecord struct {
+	ID            string     `json:"id"`
+	OwnerID       string     `json:"-"`
+	Reviewed      bool       `json:"reviewed" gorm:"-"`
+	ReviewerID    string     `json:"reviewerId"`
+	ReviewerName  string     `json:"reviewer"`
+	ReviewStatus  string     `json:"reviewStatus"`
+	ReviewComment string     `json:"reviewComment"`
+	ReviewedAt    *time.Time `json:"reviewedAt"`
+	ReadByOwner   bool       `json:"readByOwner"`
+}
+
+func (m *Module) review(ctx context.Context, u *shared.AuthUser, id, comment, ip string) (reviewRecord, error) {
+	var r reviewRecord
+	if !u.IsAdmin && !u.IsDeptLead {
+		return r, errDenied
+	}
+	if strings.TrimSpace(comment) == "" {
+		return r, errInvalid
+	}
+	if m.deps.Audit == nil {
+		return r, errAudit
+	}
+	changed := false
+	err := m.db(ctx).Transaction(func(tx *gorm.DB) error {
+		q := tx.Table("syn_daily_reports").Where("id=?", id)
+		if u.IsAdmin {
+			q = m.owned(q, u, "owner_id", "dept_id")
+		} else {
+			q = q.Where("owner_id IN (?)", m.roster(ctx, u, "").Select("emp.id"))
+		}
+		// 锁住待批记录，重复点击既不重写回执，也不重复记审计。
+		res := q.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id,owner_id,reviewer_id,reviewer_name,review_status,review_comment,reviewed_at,read_by_owner").Limit(1).Find(&r)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 || !canReview(u, r.OwnerID) {
+			return errDenied
+		}
+		r.Reviewed = true
+		if r.ReviewStatus == "已批复" {
+			if r.ReviewerID == u.ID && r.ReviewComment == comment {
+				return nil
+			}
+			return errDenied
+		}
+		now := nowCN()
+		r.ReviewerID, r.ReviewerName, r.ReviewStatus, r.ReviewComment, r.ReviewedAt, r.ReadByOwner = u.ID, u.Name, "已批复", comment, &now, false
+		changed = true
+		return tx.Table("syn_daily_reports").Where("id=?", id).Select("reviewer_id", "reviewer_name", "review_status", "review_comment", "reviewed_at", "read_by_owner").Updates(&r).Error
+	})
+	if err == nil && changed {
+		m.deps.Audit.Record(context.WithoutCancel(ctx), u, "synergy", "daily-report.review", id, map[string]any{"ownerId": r.OwnerID}, ip)
+	}
+	return r, err
+}
+
+func receipt(u *shared.AuthUser, r *reviewRecord) error {
+	if u.ID != r.OwnerID || u.ID == r.ReviewerID {
+		return errDenied
+	}
+	if r.ReviewStatus != "已批复" {
+		return errPending
+	}
+	r.ReadByOwner = true
+	return nil
+}
+
+func (m *Module) acknowledge(ctx context.Context, u *shared.AuthUser, id string) error {
+	// 批复不可改写，回执重复提交始终保持已读。
+	q := m.db(ctx).Table("syn_daily_reports").Where("id=? AND owner_id=?", id, u.ID)
+	var r reviewRecord
+	res := q.Session(&gorm.Session{}).Select("owner_id,reviewer_id,review_status,read_by_owner").Limit(1).Find(&r)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errDenied
+	}
+	if err := receipt(u, &r); err != nil {
+		return err
+	}
+	return q.Where("review_status='已批复' AND reviewer_id<>?", u.ID).Update("read_by_owner", r.ReadByOwner).Error
+}
