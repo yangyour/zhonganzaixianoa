@@ -34,7 +34,8 @@ BEGIN
             'event','workflow.urge','instanceId',NEW.instance_id,'taskId',NEW.task_id,
             'actorId',NEW.actor_id,'assigneeId',t.assignee_id,'logId',NEW.id)
         FROM wf_tasks t WHERE t.id=NEW.task_id;
-    ELSE
+    ELSIF NOT EXISTS (SELECT 1 FROM wf_instances WHERE id=NEW.instance_id AND related_biz_type='deliveryRisk') THEN
+        -- Delivery risk CCs are private inbox entries, never outbound messages.
         INSERT INTO wf_event_outbox(message_id,instance_id,task_id,payload)
         VALUES('cc-'||NEW.id,NEW.instance_id,NEW.id,jsonb_build_object(
             'event','workflow.cc','instanceId',NEW.instance_id,'taskId',NEW.id,'assigneeId',NEW.assignee_id));

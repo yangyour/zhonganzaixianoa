@@ -22,7 +22,7 @@ func TestRiskInbox(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"001_auth_sessions", "002_edition_rbac", "003_org_dict_audit", "004_workflow_engine", "008_sales_leads_projects", "010_commerce_contracts_finance", "011_consign_pmp_delivery", "019_admin_menu_post_config"} {
+	for _, name := range []string{"001_auth_sessions", "002_edition_rbac", "003_org_dict_audit", "004_workflow_engine", "008_sales_leads_projects", "010_commerce_contracts_finance", "011_consign_pmp_delivery", "019_admin_menu_post_config", "034_workflow_dispatch", "034_workflow_dispatch"} {
 		raw, err := os.ReadFile("../../../migrations/" + name + ".sql")
 		if err != nil {
 			t.Fatal(err)
@@ -118,15 +118,22 @@ func TestRiskInbox(t *testing.T) {
 	call("POST", base+"/risks", fmt.Sprintf(`{"riskId":%q,"riskLevel":"中风险"}`, medium.ID), 400)
 	check("wf_instances", notices, 4)
 	check("wf_tasks", tasks, 8)
-	// 受托人只可看到待阅，不能通过传阅访问交付单。
+	// 审批委托不授予待阅或原单权限，风险只留在被选中的站内收件箱。
+	check("wf_event_outbox", tasks, 0)
 	exec(`INSERT INTO wf_delegations(id,delegator_id,delegator_name,delegatee_id,delegatee_name,delegation_type,start_date,end_date)
  VALUES('test','user:lead','lead','user:peer','peer','全部',current_date,current_date)`)
 	actor.ID = "user:peer"
 	inbox := call("GET", "/workflows/tasks?mode=unread", "", 200)
-	if !strings.Contains(inbox, "风险预警") || strings.Contains(inbox, "不应复制") {
-		t.Fatal("委托待阅异常")
+	if strings.Contains(inbox, "PMP-RISK-") || strings.Contains(inbox, "风险预警") || strings.Contains(inbox, "不应复制") {
+		t.Fatal("审批委托泄露风险待阅")
 	}
 	call("GET", base, "", 404)
+	call("GET", "/workflows/instances/"+item.InstanceID, "", 404)
+	actor.ID = "user:lead"
+	ownInbox := call("GET", "/workflows/tasks?mode=unread", "", 200)
+	if !strings.Contains(ownInbox, "风险预警") {
+		t.Fatal("授权人员未收到风险待阅")
+	}
 	actor.ID = "user:technician"
 	// 写入待阅失败时，上报及待阅一起回滚。
 	exec("ALTER TABLE wf_tasks ADD CONSTRAINT reject_cc CHECK(task_type<>'CC') NOT VALID")
