@@ -26,9 +26,9 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 			}
 		}
 	}
-	projectAction := func(action string) gin.HandlerFunc {
+	requireAction := func(resource, action string) gin.HandlerFunc {
 		return func(c *gin.Context) {
-			if !deps.Perm.HasAction(c.Request.Context(), shared.CurrentUser(c), "sales.projects", action) {
+			if !deps.Perm.HasAction(c.Request.Context(), shared.CurrentUser(c), resource, action) {
 				response.Forbidden(c, "无权操作此项目")
 				c.Abort()
 			}
@@ -38,8 +38,8 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	projects.GET("/methodology/config", s.getConfig)
 	projects.PUT("/methodology/config", s.putConfig)
 	p := projects.Group("/projects/:id")
-	p.GET("/analysis", projectAction("view"), s.withProject(s.analysis))
-	p.Use(projectAction("update"))
+	p.GET("/analysis", requireAction("sales.projects", "view"), s.withProject(s.analysis))
+	p.Use(requireAction("sales.projects", "update"))
 	p.POST("/checkpoints", s.withProject(s.checkpoint))
 	p.PUT("/checkpoints", s.withProject(s.checkpoint))
 	p.POST("/advance-stage", s.withProject(s.advanceStage))
@@ -51,7 +51,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	p.POST("/closing-summary", s.withProject(s.closeProject))
 	registerPriceRoutes := func(group *gin.RouterGroup) {
 		group.GET("", s.listApprovals)
-		group.POST("", projectAction("update"), s.postApproval)
+		group.POST("", requireAction("sales.priceApproval", "submitPrice"), s.postApproval)
 		group.POST("/calculate", s.calculatePreview)
 		group.GET("/latest-by-project/:projectId", s.latestApproval)
 		group.GET("/project/:projectId/latest", s.latestApproval)

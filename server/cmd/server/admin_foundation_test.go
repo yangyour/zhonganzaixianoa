@@ -77,6 +77,10 @@ func TestAdminFoundationPostgres(t *testing.T) {
 	sales := &shared.AuthUser{ID: "user:wanghy", RoleIDs: []string{"role:sales"}}
 	group := router.Group("/admin-test", func(c *gin.Context) { c.Set(shared.ContextUserKey, actor) })
 	check(org.NewModule(deps).RegisterRoutes(group))
+	check(tx.Exec(`UPDATE sys_role_permissions SET default_actions=default_actions || '["sales.projects:update"]'::jsonb WHERE role_id='role:sales';
+    INSERT INTO sys_role_menus(role_id,menu_id) SELECT 'role:sales',id FROM sys_menus WHERE menu_key='priceApprovalAnalysis.submitPrice' ON CONFLICT DO NOTHING`).Error)
+	migrate("031")
+	migrate("031")
 	policies, err := rbac.NewModule(deps)
 	check(err)
 	policies.RegisterRoutes(group)
@@ -114,6 +118,9 @@ func TestAdminFoundationPostgres(t *testing.T) {
 	check(tx.Table("sys_menus").Select("id").Where("perms = ? AND menu_type = ? AND status = ?", "field:unmaskPhone", "F", "active").Limit(1).Row().Scan(&fieldID))
 	body, err := json.Marshal(map[string]any{"menuIds": []string{fieldID}, "dataScope": "DEPT_AND_SUB"})
 	check(err)
+	if !policies.HasAction(context.Background(), sales, "sales.priceApproval", "submitPrice") {
+		t.Fatal("existing price grant lost")
+	}
 	request("PUT", grants, string(body), 200)
 	if !policies.HasAction(context.Background(), sales, "field", "unmaskPhone") || policies.HasAction(context.Background(), sales, "data", "export") {
 		t.Fatal("Casbin change missing")
@@ -129,6 +136,7 @@ func TestAdminFoundationPostgres(t *testing.T) {
 	}
 	request("PUT", grants, `{"menuIds":[]}`, 200)
 	migrate("019")
+	migrate("031")
 	var n int64
 	check(tx.Table("sys_role_menus").Where("role_id=?", "role:sales").Count(&n).Error)
 	if n != 0 || policies.HasAction(context.Background(), sales, "field", "unmaskPhone") {

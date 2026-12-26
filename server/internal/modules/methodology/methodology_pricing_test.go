@@ -234,11 +234,12 @@ func TestWinGrade(t *testing.T) {
 
 type testPerm struct {
 	shared.PermissionEnforcer
-	unmask bool
+	unmask    bool
+	canSubmit bool
 }
 
 func (p *testPerm) HasAction(_ context.Context, u *shared.AuthUser, r, a string) bool {
-	return u.IsAdmin || r == "sales.projects" && (a == "view" || a == "update" && u.ID == "owner") || r == "field" && a == "unmaskAmount" && p.unmask
+	return u.IsAdmin || r == "sales.priceApproval" && a == "submitPrice" && p.canSubmit && u.ID == "owner" || r == "sales.projects" && (a == "view" || a == "update" && u.ID == "owner") || r == "field" && a == "unmaskAmount" && p.unmask
 }
 func (p *testPerm) ApplyDataScope(db *gorm.DB, u *shared.AuthUser, cols shared.ScopeColumns) *gorm.DB {
 	return (&rbac.Module{}).ApplyDataScope(db, u, cols)
@@ -436,6 +437,10 @@ func TestPostgresRoutes(t *testing.T) {
 		t.Fatal(n, err)
 	}
 	path := "sales/price-approvals"
+	// Project edit alone must not confer submission rights through either alias.
+	call("POST", path, "{}", 403)
+	call("POST", "pricing/approvals", "{}", 403)
+	perm.canSubmit = true
 	call("POST", path, `{"projectId":"x","items":[{"quantity":1,"salesUnitPrice":100,"purchaseUnitPrice":97}]}`, 200)
 	call("POST", "sales/projects/x/advance-stage", "", 400)
 	flags.price = false
