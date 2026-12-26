@@ -21,6 +21,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
+	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -53,6 +54,15 @@ func FinanceWebhook(deps *shared.Deps) gin.HandlerFunc {
 	m := module{deps}
 	return func(c *gin.Context) {
 		secret := os.Getenv("FINANCE_WEBHOOK_SECRET")
+		var db *gorm.DB
+		if m.DB != nil {
+			db = m.DB.WithContext(c.Request.Context())
+		}
+		if cfg, err := org.LoadExternalGateway(db, "财税同步"); err != nil {
+			secret = ""
+		} else if cfg != nil {
+			secret = cfg.Secret
+		}
 		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
 		sig, e := hex.DecodeString(strings.TrimPrefix(c.GetHeader("X-Signature"), "sha256="))
 		if err != nil || e != nil || secret == "" || !hmac.Equal(signature(secret, body), sig) {
@@ -112,7 +122,14 @@ func FinanceWebhook(deps *shared.Deps) gin.HandlerFunc {
 			if state.Synced && !state.Advanced {
 				return nil
 			}
-			return changed(tx.Table(table).Where("id=?", id).Updates(changes))
+			if err := changed(tx.Table(table).Where("id=?", id).Updates(changes)); err != nil {
+				return err
+			}
+			// 只有已经走到核销的合同才能完结。提前收款不跳过采购、出库或交付。
+			if table == "com_sales_contracts" && amount != nil {
+				return tx.Exec("UPDATE com_sales_contracts SET fulfillment_node='已完成',progress_pct=100,status='已完成' WHERE id=? AND fulfillment_node='待核销' AND received_amount=total_amount", id).Error
+			}
+			return nil
 		})
 		result(c, data, err)
 	}
@@ -121,7 +138,7 @@ func FinanceWebhook(deps *shared.Deps) gin.HandlerFunc {
 func (m module) retry(c *gin.Context) {
 	id := c.Param("id")
 	err := changed(m.db(c).Exec("UPDATE int_erp_sync_outbox SET next_retry_at=now(),status='pending' WHERE id=? AND status<>'sent'", id))
-	if err == nil && os.Getenv("ERP_API_URL") != "" && os.Getenv("ERP_SIGNING_SECRET") != "" {
+	if err == nil {
 		err = m.deliver(c.Request.Context(), id)
 	}
 	if err != nil {
@@ -138,31 +155,78 @@ type order struct {
 	RetryCount                  int
 }
 
-func push(ctx context.Context, row order) bool {
-	url, secret := os.Getenv("ERP_API_URL"), os.Getenv("ERP_SIGNING_SECRET")
-	if url == "" || secret == "" {
-		return false
+var erpTransport http.RoundTripper = org.ExternalTransport{}
+
+func (m module) erpGateway(ctx context.Context) (*org.ExternalGateway, *http.Client) {
+	cfg, err := org.LoadExternalGateway(m.DB.WithContext(ctx), "ERP 订单")
+	if err != nil {
+		return nil, nil
 	}
+	client := *gatewayClient
+	if cfg == nil {
+		cfg = &org.ExternalGateway{Endpoint: os.Getenv("ERP_API_URL"), Secret: os.Getenv("ERP_SIGNING_SECRET")}
+	} else {
+		client.Transport = erpTransport
+	}
+	if cfg.Endpoint == "" || cfg.Secret == "" {
+		return nil, nil
+	}
+	return cfg, &client
+}
+
+func push(ctx context.Context, row order, cfg *org.ExternalGateway, client *http.Client) bool {
 	payload := []byte(row.Payload)
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, "POST", cfg.Endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", row.ID)
-	req.Header.Set("X-Signature", hex.EncodeToString(signature(secret, payload)))
-	res, err := gatewayClient.Do(req)
+	req.Header.Set("X-Signature", hex.EncodeToString(signature(cfg.Secret, payload)))
+	if cfg.Key != "" && cfg.AuthType == "内网令牌" {
+		req.Header.Set("Authorization", "Bearer "+cfg.Key)
+	} else if cfg.Key != "" {
+		req.Header.Set("X-API-Key", cfg.Key)
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return false
 	}
 	defer res.Body.Close()
-	return res.StatusCode >= 200 && res.StatusCode < 300
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated && res.StatusCode != http.StatusNoContent {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, 65537))
+	if err != nil || len(body) > 65536 {
+		return false
+	}
+	// 兼容旧网关的空成功响应。有业务回执时须明确成功，不能把 HTTP 200 的拒单当成已同步。
+	if len(bytes.TrimSpace(body)) == 0 {
+		return cfg.AuthType == "" || res.StatusCode == http.StatusNoContent
+	}
+	var ack struct {
+		Success *bool
+		Code    *int
+		OrderID string
+		BizID   string
+	}
+	if json.Unmarshal(body, &ack) != nil || ack.BizID != "" && ack.BizID != row.BizID {
+		return false
+	}
+	if ack.Success != nil && !*ack.Success || ack.Code != nil && *ack.Code != 0 && *ack.Code != 200 {
+		return false
+	}
+	return ack.Success != nil || ack.Code != nil || strings.TrimSpace(ack.OrderID) != ""
 }
 
 // The order ID is stable across crashes after HTTP acceptance and before
 // commit. SKIP LOCKED serializes manual and scheduled deliveries per order.
 func (m module) deliver(ctx context.Context, id string) error {
 	if m.Features == nil || !m.Features.IsEnabled(ctx, erpFeature) {
+		return nil
+	}
+	cfg, client := m.erpGateway(ctx)
+	if cfg == nil {
 		return nil
 	}
 	db := m.DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard})
@@ -192,7 +256,7 @@ func (m module) deliver(ctx context.Context, id string) error {
 		if !eligible {
 			return tx.Exec("UPDATE int_erp_sync_outbox SET status='failed',retry_count=retry_count+1,next_retry_at=now()+interval '1 hour',last_error='单据不存在或当前状态不可推送' WHERE id=?", row.ID).Error
 		}
-		if !push(ctx, row) {
+		if !push(ctx, row, cfg, client) {
 			delay := min(3600, 15<<min(row.RetryCount, 8))
 			return tx.Exec(`UPDATE int_erp_sync_outbox SET status='failed',retry_count=retry_count+1,
  next_retry_at=now()+make_interval(secs=>?),last_error='推送失败' WHERE id=?`, delay, id).Error
@@ -207,7 +271,7 @@ func (m module) deliver(ctx context.Context, id string) error {
 // Outbox is authoritative. Only IDs travel over the existing private vhost.
 // A broker outage leaves due rows available for the next polling cycle or direct delivery from PostgreSQL.
 func (m module) startERP() {
-	if m.DB == nil || m.Features == nil || os.Getenv("ERP_API_URL") == "" || os.Getenv("ERP_SIGNING_SECRET") == "" {
+	if m.DB == nil || m.Features == nil {
 		return
 	}
 	go func() {
@@ -224,6 +288,12 @@ func (m module) startERP() {
 }
 
 func (m module) dispatch(ctx context.Context, queue string) {
+	if m.Features == nil || !m.Features.IsEnabled(ctx, erpFeature) {
+		return
+	}
+	if cfg, _ := m.erpGateway(ctx); cfg == nil {
+		return
+	}
 	var ids []string
 	if err := m.DB.WithContext(ctx).Raw("SELECT id FROM int_erp_sync_outbox WHERE status<>'sent' AND next_retry_at<=now() ORDER BY next_retry_at LIMIT 10").Scan(&ids).Error; err != nil {
 		return

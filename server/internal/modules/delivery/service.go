@@ -42,24 +42,6 @@ func normalizeOrderType(raw string) (string, bool) {
 	}
 }
 
-func isValidChecklistKey(orderType, key string) bool {
-	for _, keys := range required[orderType] {
-		if slices.Contains(keys, key) {
-			return true
-		}
-	}
-	return false
-}
-
-func isValidKcpKey(key string) bool {
-	switch key {
-	case "kcp1", "kcp2", "kcp3", "kcp4":
-		return true
-	default:
-		return false
-	}
-}
-
 // 按工作台的阶段定义必做项。校验时从模板取键，缺失的键按未完成处理。
 var required = map[string]map[string][]string{
 	"DELIVERY": {

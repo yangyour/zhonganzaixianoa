@@ -305,7 +305,7 @@ func (h handler) checklist(c *gin.Context) {
 	}
 	var updated map[string]bool
 	err := h.change(c, "checklist", func(tx *gorm.DB, o *order) error {
-		if !isValidChecklistKey(o.OrderType, in.Key) {
+		if !slices.Contains(required[o.OrderType][o.PMPStage], in.Key) {
 			return inputError("请选择有效的检查项")
 		}
 		if o.Checklist == nil {
@@ -354,18 +354,12 @@ func (h handler) kcp(c *gin.Context) {
 	}
 	var updated map[string]bool
 	err := h.change(c, "kcp", func(tx *gorm.DB, o *order) error {
-		if !isValidKcpKey(key) {
+		idx := slices.Index(stages, o.PMPStage)
+		if o.OrderType != "DELIVERY" || key == "" || idx < 0 || idx+1 >= len(stages) || gateBefore[stages[idx+1]] != key {
 			return inputError("请选择有效的评审项")
 		}
 		if o.KCPGates == nil {
 			o.KCPGates = map[string]bool{"kcp1": false, "kcp2": false, "kcp3": false, "kcp4": false}
-		}
-		if !*in.Passed && o.KCPGates[key] {
-			for i, stage := range stages {
-				if gateBefore[stage] == key && i <= slices.Index(stages, o.PMPStage) {
-					return inputError("该评审已通过，不能撤销")
-				}
-			}
 		}
 		o.KCPGates[key] = *in.Passed
 		updated = o.KCPGates

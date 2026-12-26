@@ -74,8 +74,9 @@ type Ticket struct {
 func (Ticket) TableName() string { return "srv_tickets_400" }
 
 type screenshot struct {
-	Category  string `json:"category"`
-	IssueType string `json:"issueType"`
+	MSPTicketID string `json:"mspTicketId"`
+	Category    string `json:"category"`
+	IssueType   string `json:"issueType"`
 	TicketInput
 	ChatID        string `json:"chatId"`
 	MsgID         string `json:"msgId"`
