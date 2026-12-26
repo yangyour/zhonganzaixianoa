@@ -174,6 +174,7 @@ type projectInput struct {
 }
 
 type strategyPatch struct {
+	CustomerID       *string        `json:"customerId"`
 	Items            []productInput `json:"items"`
 	Products         []productInput `json:"products"`
 	Name             *string        `json:"name"`

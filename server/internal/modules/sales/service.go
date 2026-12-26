@@ -289,7 +289,7 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 	if items != nil && len(items) == 0 {
 		return p, invalid("请至少保留一条设备明细")
 	}
-	if len(changes) == 0 && items == nil {
+	if len(changes) == 0 && items == nil && patch.CustomerID == nil {
 		return p, invalid("请选择要更新的内容")
 	}
 	if patch.WinStatus != nil && !validPool(first(*patch.WinStatus)) {
@@ -299,10 +299,30 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 		return p, invalid("请选择风险类型")
 	}
 	err := db.Transaction(func(tx *gorm.DB) error {
+		// 与客户交接保持相同锁序。名称线索和历史项目允许一次性补关联，已绑定的客户不可改派。
+		var target project
+		if patch.CustomerID != nil {
+			target.CustomerID = strings.TrimSpace(*patch.CustomerID)
+			if target.CustomerID == "" {
+				return invalid("请选择客户")
+			}
+			if err := s.bindProjectCustomer(tx, u, &target); err != nil {
+				return err
+			}
+		}
 		if err := s.projects(tx, u).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", id).Take(&p).Error; err != nil {
 			return err
 		}
+		if patch.CustomerID != nil {
+			if !p.StageActive || p.Stage == "lost" || p.Stage == "4-1" || (p.CustomerID != "" && !strings.HasPrefix(p.CustomerID, "sal-c-")) {
+				return invalid("仅跟进中且未关联客户的项目可以补充客户")
+			}
+			changes["customer_id"], changes["customer_name"] = target.CustomerID, target.CustomerName
+			changes["price_approved"] = false
+			changes["equipment_changed_at"] = gorm.Expr("clock_timestamp()")
+		}
 		before := map[string]any{
+			"customer_id": p.CustomerID, "customer_name": p.CustomerName,
 			"expected_amount": p.ExpectedAmount, "brands": p.VendorBrands,
 			"name": p.Name, "expected_sign_date": p.ExpectedSignDate, "is_key_project": p.IsKeyProject,
 			"win_status": p.WinStatus, "risk_type": p.RiskType,
@@ -338,6 +358,7 @@ func (s service) updateStrategy(db *gorm.DB, u *shared.AuthUser, id string, patc
 			return err
 		}
 		after := map[string]any{
+			"customer_id": p.CustomerID, "customer_name": p.CustomerName,
 			"expected_amount": p.ExpectedAmount, "brands": p.VendorBrands,
 			"name": p.Name, "expected_sign_date": p.ExpectedSignDate, "is_key_project": p.IsKeyProject,
 			"win_status": p.WinStatus, "risk_type": p.RiskType,

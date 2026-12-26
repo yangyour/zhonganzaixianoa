@@ -492,6 +492,26 @@ func TestPostgresSales(t *testing.T) {
 		}
 	})
 
+	t.Run("BindConvertedProspect", func(t *testing.T) {
+		var lead struct{ Data struct{ ID string } }
+		raw := check(t, "wanghy", "POST", "leads", `{"title":"客户补录","customerName":"待补录线索","source":"展会"}`, 200)
+		if err := json.Unmarshal([]byte(raw), &lead); err != nil {
+			t.Fatal(err)
+		}
+		leadPath := "leads/" + lead.Data.ID
+		check(t, "wanghy", "POST", leadPath+"/claim", "", 200)
+		var converted struct{ Data struct{ ProjectID string } }
+		if err := json.Unmarshal([]byte(check(t, "wanghy", "POST", leadPath+"/convert", "", 200)), &converted); err != nil {
+			t.Fatal(err)
+		}
+		path := "projects/" + converted.Data.ProjectID
+		check(t, "wanghy", "PATCH", path, `{"customerId":"crm:002083"}`, 404)
+		body := check(t, "wanghy", "PATCH", path, `{"customerId":"crm:002082","customerName":"伪造名称"}`, 200)
+		if !strings.Contains(body, "深圳市思乐数据技术有限公司") || strings.Contains(body, "伪造名称") {
+			t.Fatal("CRM customer not linked")
+		}
+		check(t, "wanghy", "PATCH", path, `{"customerId":"crm:002082"}`, 400)
+	})
 	t.Run("ConcurrentClaimAndConversion", func(t *testing.T) {
 		check(t, "wanghy", "POST", "leads", `{"title":"测试","customerName":"客户","source":"原厂","estimatedAmount":15.23}`, 200)
 		body := check(t, "wanghy", "GET", "leads?pool=public", "", 200)
