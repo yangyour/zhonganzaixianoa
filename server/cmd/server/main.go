@@ -69,62 +69,10 @@ func main() {
 		RabbitMQ: mq,
 	}
 
-	r := gin.New()
-	r.Use(gin.Recovery(), gin.Logger())
-
-	v1 := r.Group("/api/v1")
-	v1.GET("/health", func(c *gin.Context) {
-		pgOK := false
-		if sqlDB, e := deps.DB.DB(); e == nil && sqlDB.Ping() == nil {
-			pgOK = true
-		}
-		redisOK := deps.Redis != nil && deps.Redis.Ping(c.Request.Context()).Err() == nil
-		response.OK(c, gin.H{
-			"status":   "ok",
-			"service":  "zhonganoa-api",
-			"postgres": pgOK,
-			"redis":    redisOK,
-			"minio":    deps.MinIO != nil,
-			"rabbitmq": deps.RabbitMQ != nil,
-			"time":     time.Now().Format(time.RFC3339),
-		})
-	})
-
-	// Wave 1 Foundation modules (strict dependency order: auth -> org -> rbac -> workflow -> synergy)
-	authModule := auth.NewModule(deps)
-	public := v1.Group("")
-	authed := v1.Group("", authModule.AuthMiddleware())
-	authModule.RegisterRoutes(public, authed)
-
-	orgModule := org.NewModule(deps)
-	if err := orgModule.RegisterRoutes(authed); err != nil {
-		log.Fatalf("org module init failed: %v", err)
-	}
-
-	rbacModule, err := rbac.NewModule(deps)
+	r, err := newRouter(deps)
 	if err != nil {
-		log.Fatalf("rbac module init failed: %v", err)
+		log.Fatalf("module init failed: %v", err)
 	}
-	rbacModule.RegisterRoutes(authed)
-
-	bindDelivery(deps)
-	workflow.NewModule(deps).RegisterRoutes(authed)
-	synergy.NewModule(deps).RegisterRoutes(authed)
-
-	// Wave 2 CRM / Sales / C631S Methodology & Pricing / Commerce & Finance modules
-	customer.RegisterRoutes(authed, deps)
-	assetchannel.RegisterRoutes(authed, deps)
-	sales.RegisterRoutes(authed, deps)
-	methodology.RegisterRoutes(authed, deps)
-	commerce.RegisterRoutes(authed, deps)
-
-	// Wave 3 Delivery / 400+MSP / Renewal+20-Vendors / BI+KPI+Screen / Light HR + AI RAG + ERP Outbox
-	delivery.RegisterRoutes(authed, deps)
-	serviceticket.RegisterRoutesWithWebhooks(authed, public, deps)
-	operation.RegisterRoutes(authed, deps)
-	analytics.RegisterRoutes(authed, deps)
-	hrai.RegisterRoutesWithWebhook(authed, public, deps)
-
 	srv := &http.Server{Handler: r, ReadHeaderTimeout: 10 * time.Second}
 	for _, addr := range cfg.ListenAddresses() {
 		ln, err := net.Listen("tcp", addr)
@@ -154,4 +102,67 @@ func bindDelivery(deps *shared.Deps) {
 	deps.DispatchDelivery = func(tx *gorm.DB, contractID string) error {
 		return delivery.DispatchApprovedContract(tx, deps, contractID)
 	}
+}
+
+func newRouter(deps *shared.Deps) (*gin.Engine, error) {
+	r := gin.New()
+	r.Use(gin.Recovery())
+	if gin.Mode() != gin.TestMode {
+		r.Use(gin.Logger())
+	}
+
+	v1 := r.Group("/api/v1")
+	v1.GET("/health", func(c *gin.Context) {
+		pgOK := false
+		if sqlDB, e := deps.DB.DB(); e == nil && sqlDB.Ping() == nil {
+			pgOK = true
+		}
+		redisOK := deps.Redis != nil && deps.Redis.Ping(c.Request.Context()).Err() == nil
+		response.OK(c, gin.H{
+			"status":   "ok",
+			"service":  "zhonganoa-api",
+			"postgres": pgOK,
+			"redis":    redisOK,
+			"minio":    deps.MinIO != nil,
+			"rabbitmq": deps.RabbitMQ != nil,
+			"time":     time.Now().Format(time.RFC3339),
+		})
+	})
+
+	// Wave 1 Foundation modules (strict dependency order: auth -> org -> rbac -> workflow -> synergy)
+	authModule := auth.NewModule(deps)
+	public := v1.Group("")
+	authed := v1.Group("", authModule.AuthMiddleware())
+	authModule.RegisterRoutes(public, authed)
+
+	orgModule := org.NewModule(deps)
+	if err := orgModule.RegisterRoutes(authed); err != nil {
+		return nil, err
+	}
+
+	rbacModule, err := rbac.NewModule(deps)
+	if err != nil {
+		return nil, err
+	}
+	rbacModule.RegisterRoutes(authed)
+
+	bindDelivery(deps)
+	workflow.NewModule(deps).RegisterRoutes(authed)
+	synergy.NewModule(deps).RegisterRoutes(authed)
+
+	// Wave 2 CRM / Sales / C631S Methodology & Pricing / Commerce & Finance modules
+	customer.RegisterRoutes(authed, deps)
+	assetchannel.RegisterRoutes(authed, deps)
+	sales.RegisterRoutes(authed, deps)
+	methodology.RegisterRoutes(authed, deps)
+	commerce.RegisterRoutes(authed, deps)
+
+	// Wave 3 Delivery / 400+MSP / Renewal+20-Vendors / BI+KPI+Screen / Light HR + AI RAG + ERP Outbox
+	delivery.RegisterRoutes(authed, deps)
+	serviceticket.RegisterRoutesWithWebhooks(authed, public, deps)
+	operation.RegisterRoutes(authed, deps)
+	analytics.RegisterRoutes(authed, deps)
+	hrai.RegisterRoutesWithWebhook(authed, public, deps)
+
+	return r, nil
 }

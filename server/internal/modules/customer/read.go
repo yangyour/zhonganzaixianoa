@@ -300,7 +300,7 @@ func (h handler) lookup(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	key := "zhonganoa:qixin:" + keyword
-	if h.Cfg != nil && h.Cfg.RedisKeyPrefix == "zhonganoa:" {
+	if h.Cfg != nil && strings.HasPrefix(h.Cfg.RedisKeyPrefix, "zhonganoa:") {
 		key = h.RedisKey("qixin:" + keyword)
 	}
 	// Redis 故障时直接读取有效的工商档案，不再向故障连接回填。
