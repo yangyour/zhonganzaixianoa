@@ -253,7 +253,7 @@ type testFeatures struct {
 }
 
 func (f *testFeatures) IsEnabled(_ context.Context, key string) bool {
-	return key == "consign.pmpDelivery" || key == "sales.ironTriangle" && f.iron
+	return key == "commerce.finance" || key == "commerce.purchase" || key == "consign.pmpDelivery" || key == "sales.ironTriangle" && f.iron
 }
 
 type testPermissions struct{ rbac.Module }
@@ -296,7 +296,9 @@ func TestPostgresRoutes(t *testing.T) {
 	if err := tx.Exec(`
  CREATE TEMP TABLE crm_customers(id text,name text,owner_id text,pre_sales_owner_id text,delivery_owner_id text,collaborators jsonb,is_iron_triangle boolean);
  INSERT INTO crm_customers VALUES ('test','客户','test-owner','','','[]',false),('hidden','其他','other','','','[]',false);
- CREATE TEMP TABLE com_sales_contracts(id text,customer_id text,customer_name text,project_id text,status text,owner_id text,collaborators jsonb,total_amount numeric, delivered_at timestamptz);
+ CREATE TEMP TABLE com_sales_contracts(id text,customer_id text,customer_name text,project_id text,status text,owner_id text,collaborators jsonb,total_amount numeric(18,2), delivered_at timestamptz,received_amount numeric(18,2) DEFAULT 0,fulfillment_node text, progress_pct integer);
+ CREATE TEMP TABLE com_purchase_orders(contract_id text,order_no text,status text);
+ INSERT INTO com_purchase_orders VALUES ('test-c','test-c-po','待出库');
  INSERT INTO com_sales_contracts VALUES ('test-c','test','客户','','履约中','test-owner','[]',1000000,null),('hidden-c','test','客户','','履约中','other','[]',1000000,null);
  `).Error; err != nil {
 		t.Fatal(err)
@@ -424,6 +426,12 @@ func TestPostgresRoutes(t *testing.T) {
 			}
 			post("/advance", `{"fromStage":"过期"}`, 400)
 			post("/advance", `{"toStage":"跳过"}`, 400)
+			if next == "完成" && typ == "DELIVERY" {
+				post("/advance", "", 400)
+				if err := tx.Exec("UPDATE com_purchase_orders SET status='已出库' WHERE contract_id='test-c'").Error; err != nil {
+					t.Fatal(err)
+				}
+			}
 			if !strings.Contains(post("/advance", fmt.Sprintf(`{"fromStage":%q,"toStage":%q}`, stage, next), 200), next) {
 				t.Fatalf("expected %s", next)
 			}
@@ -431,7 +439,7 @@ func TestPostgresRoutes(t *testing.T) {
 		post("/advance", "", 400)
 		if typ == "DELIVERY" {
 			var n int64
-			if err := tx.Table("com_sales_contracts").Where("id='test-c' AND delivered_at IS NOT NULL").Count(&n).Error; err != nil || n != 1 {
+			if err := tx.Table("com_sales_contracts").Where("id='test-c' AND delivered_at IS NOT NULL AND fulfillment_node='待核销' AND progress_pct=95").Count(&n).Error; err != nil || n != 1 {
 				t.Fatal("missing contract delivery", err)
 			}
 		}

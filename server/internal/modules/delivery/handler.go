@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"zhonganoa-server/internal/modules/commerce"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -411,7 +412,10 @@ func (h handler) advance(c *gin.Context) {
 			return inputError("请按顺序推进")
 		}
 		if next == "完成" && o.OrderType == "DELIVERY" && o.ContractID != "" {
-			if err := tx.Table("com_sales_contracts").Where("id=? AND customer_id=? AND delivered_at IS NULL AND status<>?", o.ContractID, o.CustomerID, "待审批").Update("delivered_at", time.Now()).Error; err != nil {
+			if err := commerce.CompleteDelivery(tx, h.Deps, o.ContractID, o.CustomerID); err != nil {
+				if errors.Is(err, commerce.ErrDeliveryApproval) || errors.Is(err, commerce.ErrDeliveryStock) {
+					return inputError(err.Error())
+				}
 				return err
 			}
 		}
@@ -612,7 +616,7 @@ func (h handler) resolveLinks(tx *gorm.DB, u *shared.AuthUser, in *OrderInput) e
 		if linked.CustomerID != in.CustomerID || (in.ProjectID != "" && in.ProjectID != linked.ProjectID) {
 			return inputError("项目、客户与合同不匹配")
 		}
-		if linked.Status == "待审批" {
+		if linked.Status != "履约中" && linked.Status != "已审批" && linked.Status != "已完成" {
 			return inputError("请先完成合同审批")
 		}
 		in.CustomerName, in.ContractAmount, in.ProjectID = linked.CustomerName, linked.TotalAmount, linked.ProjectID
