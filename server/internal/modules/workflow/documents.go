@@ -21,6 +21,12 @@ func bindDocument(tx *gorm.DB, u *shared.AuthUser, r *StartRequest) error {
 	switch r.RelatedBizType {
 	case "project":
 		return nil
+	case "delivery":
+		if r.TemplateCode != "wf_delivery" {
+			return errInvalid
+		}
+		// Attach the order after inserting the instance, in the same transaction.
+		return nil
 	case "expense":
 		if r.TemplateCode != "wf_expense" {
 			return errInvalid
@@ -104,6 +110,11 @@ func (s *Service) finishDocument(tx *gorm.DB, i *Instance) error {
 			fields = map[string]any{"status": status, "fulfillment_node": node, "progress_pct": progress}
 		}
 		result = tx.Table("com_sales_contracts").Where("id=? AND owner_id IN ? AND total_amount=? AND status IN ('待审批','审批中')", i.RelatedBizID, idAliases(i.InitiatorID), i.Amount).Updates(fields)
+	case i.TemplateCode == "wf_delivery" && i.RelatedBizType == "delivery":
+		if i.Status == "RUNNING" {
+			return nil
+		}
+		return finishDeliveryApproval(tx, s.deps, i)
 	case i.TemplateCode == "wf_purchase_contract" && i.RelatedBizType == "purchaseContract":
 		if approved && !enabled("commerce.purchase") {
 			return errForbidden

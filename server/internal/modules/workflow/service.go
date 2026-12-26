@@ -145,6 +145,11 @@ func StartInTx(db *gorm.DB, deps *shared.Deps, u *shared.AuthUser, r StartReques
 		if err := tx.Create(&i).Error; err != nil {
 			return err
 		}
+		if i.RelatedBizType == "delivery" {
+			if err := startDeliveryApproval(tx, deps, u, &i); err != nil {
+				return err
+			}
+		}
 		if err := tx.Create(&ApprovalLog{InstanceID: i.ID, NodeIndex: 1, ActorID: uid, ActorName: u.Name, Action: "start", IdempotencyKey: r.IdempotencyKey}).Error; err != nil {
 			return err
 		}

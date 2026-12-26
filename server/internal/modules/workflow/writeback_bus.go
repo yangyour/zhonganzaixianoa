@@ -36,11 +36,13 @@ func (s *Service) record(tx *gorm.DB, i *Instance) (*workflowEvent, error) {
 			"wf_stock_in":          "commerce.updatedProductInfo",
 			"wf_purchase_contract": "commerce.updateFinalPayEndDate",
 			"wf_sales_contract":    "commerce.updateDataChannelRecipient",
-			"wf_delivery":          "consign.writeBackTestState",
 			"wf_price_approval":    "sales.unlockContract",
 			"wf_receipt_check":     "commerce.applyReceipt",
 			"wf_pay_check":         "commerce.applyPayment",
 		}[i.TemplateCode]
+		if i.TemplateCode == "wf_delivery" && i.RelatedBizType == "delivery" {
+			op = "consign.deliveryApproval"
+		}
 		if op == "" {
 			op = i.TemplateCode + ".approved"
 		}

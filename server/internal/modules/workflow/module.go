@@ -21,6 +21,7 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
 	g.GET("/templates", m.templates)
 	g.GET("/tasks", m.tasks)
 	g.GET("/instances/:id", m.detail)
+	g.GET("/delivery-orders/:id/approval", m.deliveryApproval)
 	g.POST("/instances", m.start)
 	g.POST("/tasks/:id/action", m.action)
 	g.POST("/tasks/batch-read", m.batch("read"))
