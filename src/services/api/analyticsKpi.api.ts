@@ -1774,23 +1774,23 @@ function formatRemoteDateTime(raw: unknown, fallback: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-function adaptRemoteRealtimeProgress(
-  remote: unknown,
-  local: RealtimeProgressData
-): RealtimeProgressData {
+function adaptRemoteRealtimeProgress(remote: unknown): RealtimeProgressData {
   if (!remote || typeof remote !== 'object' || Array.isArray(remote)) throw new Error('响应数据不完整');
   const raw = remote as Record<string, unknown>;
   if (!Array.isArray(raw.rows)) throw new Error('报表缺少明细');
 
-  const syncedAt = formatRemoteDateTime(raw.syncedAt, local.syncedAt);
-  const rows: RealtimeProgressRow[] = raw.rows.map((item, idx) => {
+  const syncedAt = formatRemoteDateTime(raw.syncedAt, '');
+  const rows: RealtimeProgressRow[] = raw.rows.map((item) => {
     const r = (item || {}) as Record<string, unknown>;
-    const sourceType = (String(r.sourceType || 'project') as RealtimeProgressRow['sourceType']);
-    const sourceId = String(r.sourceId || idx);
+    const sourceType = r.sourceType as RealtimeProgressRow['sourceType'];
+    const sourceId = String(r.sourceId ?? '');
+    if (!sourceId || !['project', 'contract', 'delivery', 'channel'].includes(sourceType)) {
+      throw new Error('缺少进度来源');
+    }
     const rawStage = String(r.stage || '推进中');
     const stage = PROJECT_STAGE_CODE_MAP[rawStage] || rawStage;
     const progress = Math.max(0, Math.min(100, Math.round(safeNumber(r.progress))));
-    const updatedFull = formatRemoteDateTime(r.updatedAt, syncedAt);
+    const updatedFull = formatRemoteDateTime(r.updatedAt, '');
     const rawHealth = String(r.health || '正常推进');
     const health: RealtimeProgressRow['health'] =
       rawHealth === '已完成' || rawHealth === '临期关注' || rawHealth === '风险预警'
@@ -1816,7 +1816,7 @@ function adaptRemoteRealtimeProgress(
       amount: safeNumber(r.amount),
       health,
       dueDate: String(r.dueDate || '').slice(0, 10),
-      updatedAt: updatedFull.slice(11) || syncedAt.slice(11),
+      updatedAt: updatedFull || '—',
       milestoneNote: String(r.milestoneNote || `${category} · 当前处于「${stage}」阶段`),
     };
   });
@@ -1886,26 +1886,20 @@ export async function getRealtimeProgress(
   ctx: RealtimeProgressContext,
   signal?: AbortSignal
 ): Promise<AnalyticsApiResult<RealtimeProgressData>> {
-  const local = computeRealtimeProgress(ctx);
   if (API_MODE !== 'remote') {
-    return { data: local, source: 'mock' };
+    return { data: computeRealtimeProgress(ctx), source: 'mock' };
   }
-  try {
-    const qs = buildQueryString({
-      category: params.category,
-      health: params.health,
-      department: params.department,
-      keyword: params.keyword?.trim(),
-    });
-    const res = await request<unknown>(
-      `${ANALYTICS_KPI_ENDPOINTS.analytics.realtimeProgress}${qs}`,
-      { method: 'GET', signal }
-    );
-    return { data: adaptRemoteRealtimeProgress(res.data, local), source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const qs = buildQueryString({
+    category: params.category,
+    health: params.health,
+    department: params.department,
+    keyword: params.keyword?.trim(),
+  });
+  const res = await request<unknown>(
+    `${ANALYTICS_KPI_ENDPOINTS.analytics.realtimeProgress}${qs}`,
+    { method: 'GET', signal }
+  );
+  return { data: adaptRemoteRealtimeProgress(res.data), source: 'remote' };
 }
 
 export interface CommandScreenRiskItem {
@@ -1930,7 +1924,8 @@ export interface CommandScreenSnapshot {
   channelRatio: number;
   collectRate: number;
   uncollectedWan: number;
-  activeChannelCount: number;
+  activeChannelCount?: number;
+  financeEnabled?: boolean;
   projectCount: number;
   todoCount: number;
   monthlySigned: number[];
@@ -2185,103 +2180,52 @@ export function computeCommandScreenSnapshot(ctx: CommandScreenContext): Command
   };
 }
 
-function adaptRemoteCommandScreen(
-  remote: unknown,
-  ctx: CommandScreenContext,
-  local: CommandScreenSnapshot
-): CommandScreenSnapshot {
+function adaptRemoteCommandScreen(remote: unknown, ctx: CommandScreenContext): CommandScreenSnapshot {
   if (!remote || typeof remote !== 'object' || Array.isArray(remote)) throw new Error('响应数据不完整');
   const r = remote as Record<string, unknown>;
-  if (typeof r.grandTotalWan !== 'number' && !Array.isArray(r.monthlySigned)) return local;
-
-  const activeRegion = REGION_WEIGHTS[ctx.activeRegion] ? ctx.activeRegion : '全部大区';
-  const regionScale = REGION_WEIGHTS[activeRegion]?.scale ?? 1;
-  const contractEnabled = typeof r.contractEnabled === 'boolean' ? r.contractEnabled : local.contractEnabled;
-  const channelEnabled = typeof r.channelEnabled === 'boolean' ? r.channelEnabled : local.channelEnabled;
-
-  const monthlySignedRaw = Array.isArray(r.monthlySigned)
-    ? r.monthlySigned.slice(0, 12).map((v) => safeRound(safeNumber(v) * regionScale, 1))
-    : local.monthlySigned;
-  const monthlySigned =
-    monthlySignedRaw.length === 12
-      ? monthlySignedRaw
-      : [...monthlySignedRaw, ...new Array(Math.max(0, 12 - monthlySignedRaw.length)).fill(0)];
-
-  const monthlyCollectedRaw = Array.isArray(r.monthlyCollected)
-    ? r.monthlyCollected.slice(0, 12).map((v) => safeRound(safeNumber(v) * regionScale, 1))
-    : local.monthlyCollected;
-  const monthlyCollected =
-    monthlyCollectedRaw.length === 12
-      ? monthlyCollectedRaw
-      : [...monthlyCollectedRaw, ...new Array(Math.max(0, 12 - monthlyCollectedRaw.length)).fill(0)];
-
-  const directTotalWan = safeRound(safeNumber(r.directTotalWan) * regionScale, 1);
-  const channelTotalWan = channelEnabled ? safeRound(safeNumber(r.channelTotalWan) * regionScale, 1) : 0;
-  const grandTotalWan = safeRound(directTotalWan + channelTotalWan, 1);
-  const targetTotalWan = safeRound(safeNumber(r.targetTotalWan) * regionScale, 1);
-  const achieveRate = safePercent(grandTotalWan, targetTotalWan, 1);
-  const directRatio = grandTotalWan > 0 ? Math.round((directTotalWan / grandTotalWan) * 100) : 0;
-  const channelRatio = grandTotalWan > 0 ? Math.max(0, 100 - directRatio) : 0;
-  const collectRate = contractEnabled ? safeRound(safeNumber(r.collectRate), 1) : 0;
-  const uncollectedWan = contractEnabled ? safeRound(safeNumber(r.uncollectedWan) * regionScale, 1) : 0;
-
-  const quarterDirect = Array.isArray(r.quarterDirect)
-    ? r.quarterDirect.slice(0, 4).map((v) => safeRound(safeNumber(v), 1))
-    : [0, 1, 2, 3].map((q) =>
-        safeRound(
-          monthlySigned[q * 3] + monthlySigned[q * 3 + 1] + monthlySigned[q * 3 + 2],
-          1
-        )
-      );
-  const quarterChannel = Array.isArray(r.quarterChannel)
-    ? r.quarterChannel.slice(0, 4).map((v) => safeRound(safeNumber(v), 1))
-    : channelEnabled
-    ? [0.15, 0.2, 0.3, 0.35].map((w) => safeRound(channelTotalWan * w, 1))
-    : [0, 0, 0, 0];
-
-  const baseGrand = safeNumber(r.grandTotalWan);
-  const regionRanking = Array.isArray(r.regionRanking)
-    ? (r.regionRanking as { region: string; amountWan: number }[])
-    : baseGrand > 0
-    ? [
-        { region: '西南大区', amountWan: safeRound(baseGrand * 0.1, 1) },
-        { region: '华北大区', amountWan: safeRound(baseGrand * 0.17, 1) },
-        { region: '华东大区', amountWan: safeRound(baseGrand * 0.29, 1) },
-        { region: '华南大区', amountWan: safeRound(baseGrand * 0.44, 1) },
-      ]
-    : local.regionRanking;
-
-  const visibleEvents = channelEnabled
-    ? local.visibleEvents
-    : local.visibleEvents.filter((e) => e.tag !== '渠道' && !e.text.includes('渠道'));
-  const riskAlerts = channelEnabled
-    ? local.riskAlerts
-    : local.riskAlerts.filter((a) => !a.id.startsWith('risk-ch-'));
-
+  if (!Number.isFinite(r.grandTotalWan) || !Array.isArray(r.monthlySigned) ||
+      typeof r.channelEnabled !== 'boolean' || typeof r.contractEnabled !== 'boolean') {
+    throw new Error('大屏数据不完整');
+  }
+  // 金额单位为万元，区域筛选由服务端处理。直签季度值只从返回的月度明细合计。
+  const series = (values: unknown, size: number) =>
+    Array.isArray(values) ? values.slice(0, size).map((v) => safeNumber(v)) : [];
+  const monthlySigned = series(r.monthlySigned, 12);
+  const quarterDirect = [0, 3, 6, 9].map((start) =>
+    safeRound(monthlySigned.slice(start, start + 3).reduce((sum, amount) => sum + amount, 0), 2)
+  );
+  const grandTotalWan = safeNumber(r.grandTotalWan);
+  const directTotalWan = safeNumber(r.directTotalWan);
+  const channelTotalWan = r.channelEnabled ? safeNumber(r.channelTotalWan) : 0;
+  const targetTotalWan = safeNumber(r.targetTotalWan);
+  const projectCount = safeNumber(r.projectCount);
+  const financeEnabled = r.contractEnabled && Number.isFinite(r.collectRate) && Number.isFinite(r.uncollectedWan);
   return {
-    ...local,
-    activeRegion,
-    isEmptyData: typeof r.isEmptyData === 'boolean' ? r.isEmptyData : grandTotalWan === 0 && safeNumber(r.projectCount) === 0,
-    channelEnabled,
-    contractEnabled,
+    activeRegion: ctx.activeRegion,
+    isEmptyData: typeof r.isEmptyData === 'boolean' ? r.isEmptyData : !grandTotalWan && !targetTotalWan && !projectCount,
+    contractEnabled: r.contractEnabled,
+    channelEnabled: r.channelEnabled,
+    deliveryEnabled: ctx.isFeatureEnabled?.('consign.pmpDelivery') ?? false,
+    financeEnabled,
     grandTotalWan,
     directTotalWan,
     channelTotalWan,
     targetTotalWan,
-    achieveRate,
-    directRatio,
-    channelRatio,
-    collectRate,
-    uncollectedWan,
-    projectCount: Math.round(safeNumber(r.projectCount, local.projectCount)),
+    achieveRate: safeNumber(r.achieveRate, safePercent(grandTotalWan, targetTotalWan)),
+    directRatio: safeRound(safeNumber(r.directRatio, safePercent(directTotalWan, grandTotalWan))),
+    channelRatio: r.channelEnabled ? safeRound(safeNumber(r.channelRatio, safePercent(channelTotalWan, grandTotalWan))) : 0,
+    collectRate: financeEnabled ? safeNumber(r.collectRate) : 0,
+    uncollectedWan: financeEnabled ? safeNumber(r.uncollectedWan) : 0,
+    projectCount,
+    todoCount: ctx.todoCount,
     monthlySigned,
-    monthlyCollected,
+    monthlyCollected: financeEnabled ? series(r.monthlyCollected, 12) : [],
     quarterDirect,
-    quarterChannel,
-    regionRanking,
-    visibleEvents,
-    riskAlerts,
-    syncedAt: formatRemoteDateTime(r.asOf || r.syncedAt, local.syncedAt),
+    quarterChannel: r.channelEnabled ? series(r.quarterChannel, 4) : [],
+    regionRanking: [],
+    visibleEvents: [],
+    riskAlerts: [],
+    syncedAt: formatRemoteDateTime(r.asOf || r.syncedAt, ''),
   };
 }
 
@@ -2293,21 +2237,15 @@ export async function getCommandScreenSnapshot(
   ctx: CommandScreenContext,
   signal?: AbortSignal
 ): Promise<AnalyticsApiResult<CommandScreenSnapshot>> {
-  const local = computeCommandScreenSnapshot(ctx);
   if (API_MODE !== 'remote') {
-    return { data: local, source: 'mock' };
+    return { data: computeCommandScreenSnapshot(ctx), source: 'mock' };
   }
-  try {
-    const qs = buildQueryString({ region: ctx.activeRegion });
-    const res = await request<unknown>(
-      `${ANALYTICS_KPI_ENDPOINTS.analytics.commandScreen}${qs}`,
-      { method: 'GET', signal }
-    );
-    return { data: adaptRemoteCommandScreen(res.data, ctx, local), source: 'remote' };
-  } catch (err) {
-    if (isAbortError(err)) throw err;
-    return { data: local, source: 'fallback', fallbackReason: getErrMessage(err) };
-  }
+  const qs = buildQueryString({ region: ctx.activeRegion });
+  const res = await request<unknown>(
+    `${ANALYTICS_KPI_ENDPOINTS.analytics.commandScreen}${qs}`,
+    { method: 'GET', signal }
+  );
+  return { data: adaptRemoteCommandScreen(res.data, ctx), source: 'remote' };
 }
 
 /* ============================================================================
