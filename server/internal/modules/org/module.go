@@ -94,6 +94,7 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 		return &v, db.First(&v, 1).Error
 	}))
 	sys.PUT("/settings", m.write("settings", "update", saveSettings))
+	sys.POST("/settings/test", m.testSettings)
 	sys.POST("/admins", m.write("admins", "create", saveAdmin))
 	for _, path := range []string{"/admins", "/admins/:id"} {
 		sys.GET(path, m.read(func(db *gorm.DB, c *gin.Context) (any, error) {

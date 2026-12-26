@@ -82,18 +82,12 @@ func probeExternal(ctx context.Context, endpoint string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", u.Hostname())
-	if err != nil || len(ips) == 0 {
-		return bad("无法解析服务地址")
-	}
-	for _, ip := range ips {
-		if !publicExternalIP(ip) {
-			return invalidEndpoint
-		}
+	target, err := publicTarget(ctx, u.Hostname(), 443, net.DefaultResolver.LookupNetIP)
+	if err != nil {
+		return err
 	}
 	// Pin the validated address while preserving the host for TLS verification.
 	// A fresh transport has no environment proxy, cookies or cached connections.
-	target := netip.AddrPortFrom(ips[0].Unmap(), 443).String()
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, target)
 	}}
@@ -115,4 +109,18 @@ func externalHead(ctx context.Context, u *url.URL, transport http.RoundTripper) 
 		return nil
 	}
 	return bad("外部服务未通过连通性测试")
+}
+
+// 校验全部解析结果后只连接选定的数字地址，避免建立连接时再次解析域名。
+func publicTarget(ctx context.Context, host string, port uint16, lookup func(context.Context, string, string) ([]netip.Addr, error)) (string, error) {
+	ips, err := lookup(ctx, "ip", host)
+	if err != nil || len(ips) == 0 {
+		return "", bad("无法解析服务地址")
+	}
+	for _, ip := range ips {
+		if !publicExternalIP(ip) {
+			return "", invalidEndpoint
+		}
+	}
+	return netip.AddrPortFrom(ips[0].Unmap(), port).String(), nil
 }

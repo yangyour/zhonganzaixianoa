@@ -267,7 +267,23 @@ func TestOrgPostgres(t *testing.T) {
 	call("GET", "system/settings", "", 403)
 	call("GET", "system/oauth-clients", "", 403)
 	call("GET", "org/users", "", 403)
+	call("POST", "system/settings/test?channel=mail", "", 403)
 	actor.IsAdmin = true
+	call("POST", "system/settings/test?channel=unknown", "", 400)
+	call("POST", "system/settings/test?channel=preview", `{"serviceUrl":"https://127.0.0.1"}`, 400)
+	for _, channel := range []string{"storage", "mail", "preview", "notify"} {
+		result := call("POST", "system/settings/test?channel="+channel, "", 200)
+		if result["ok"] != false || result["message"] == "" || result["latencyMs"] == nil || result["checkedAt"] == nil {
+			t.Fatal("missing channel reported success", channel)
+		}
+	}
+	call("PUT", "system/settings", `{"preview":{"enabled":true,"serviceUrl":"https://127.0.0.1"},"mail":{"smtpHost":"localhost","smtpPort":465,"useSsl":true},"notify":{"wecom":true}}`, 200)
+	for _, channel := range []string{"preview", "mail", "notify"} {
+		result := call("POST", "system/settings/test?channel="+channel, "{}", 200)
+		if result["ok"] != false {
+			t.Fatal("unsafe or unavailable channel accepted", channel)
+		}
+	}
 	call("GET", "org/depts", "", 200)
 	if os.Getenv("ORG_TEST_RUNTIME") == "1" {
 		if cfg.MinioBucket != "zhonganoa-files" || cfg.RabbitMQVHost != "/zhonganoa" || cfg.RedisKeyPrefix != "zhonganoa:" {
