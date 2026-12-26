@@ -1,3 +1,4 @@
+import { API_MODE } from '@/services/http';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { EChartsOption } from 'echarts';
@@ -29,6 +30,7 @@ import { BulletBar, Sparkline } from '@/components/ui/DataVizKit';
 import { BenchmarkRankChart, type BenchmarkRankItem } from '@/components/ui/BenchmarkRankChart';
 import {
   FilterToolbar,
+  EmptyState,
   PageShell,
   SegmentedTabs,
   SurfaceCard,
@@ -94,13 +96,14 @@ export const EnterprisePortalPage: React.FC = () => {
     pushToast,
   } = useOAStore();
 
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [period, setPeriod] = useState<PortalPeriod>('year');
   const [rankTab, setRankTab] = useState<'personal' | 'team'>('personal');
   const [rankDisplayMode, setRankDisplayMode] = useState<'chart' | 'list'>('chart');
   const [infoTab, setInfoTab] = useState<InfoArticle['category']>('公司公告');
   const [readingArticleId, setReadingArticleId] = useState<string | null>(null);
   const [remoteOverview, setRemoteOverview] = useState<PortalOverviewData | null>(null);
-  const [annualRates, setAnnualRates] = useState<{ sales: number; strategic: number } | null>(null);
   const [localReadIds, setLocalReadIds] = useState<Record<string, boolean>>({});
 
   const contractFeatureEnabled = isFeatureEnabled('commerce.salesContract');
@@ -298,61 +301,25 @@ export const EnterprisePortalPage: React.FC = () => {
     []
   );
 
-  // remote 模式优先拉取远程接口，异常优雅兜底
   useEffect(() => {
+    if (API_MODE !== 'remote') return;
     const controller = new AbortController();
-    let active = true;
-    synergyApi
-      .getPortalOverview(period, localOverview, controller.signal)
-      .then((res) => {
-        if (!active) return;
-        if (res.source === 'remote' && res.data.metrics.length > 0) {
-          setRemoteOverview(res.data);
-          if (period === 'year') {
-            const salesMetric = res.data.metrics.find((m) => m.key === 'sales');
-            const strategicMetric = res.data.metrics.find((m) => m.key === 'strategic');
-            const sRate = salesMetric
-              ? computeUnifiedRate(salesMetric.actualWan, salesMetric.targetWan, salesMetric.rate)
-              : 0;
-            const stRate = strategicMetric
-              ? computeUnifiedRate(
-                  strategicMetric.actualWan,
-                  strategicMetric.targetWan,
-                  strategicMetric.rate
-                )
-              : 0;
-            setAnnualRates({ sales: sRate, strategic: stRate });
-          }
-        } else {
-          setRemoteOverview(null);
-          if (period === 'year') {
-            const salesMetric = localOverview.metrics.find((m) => m.key === 'sales');
-            const strategicMetric = localOverview.metrics.find((m) => m.key === 'strategic');
-            const sRate = salesMetric
-              ? computeUnifiedRate(salesMetric.actualWan, salesMetric.targetWan, salesMetric.rate)
-              : 0;
-            const stRate = strategicMetric
-              ? computeUnifiedRate(
-                  strategicMetric.actualWan,
-                  strategicMetric.targetWan,
-                  strategicMetric.rate
-                )
-              : 0;
-            setAnnualRates({ sales: sRate, strategic: stRate });
-          }
-          if (res.source === 'fallback' && res.fallbackReason) {
-            pushToast(`门户数据已切换本地展示（${res.fallbackReason}）`, 'info');
-          }
+    setFailed(false);
+    setRemoteOverview(null);
+    synergyApi.getPortalOverview(period, undefined, controller.signal)
+      .then(({ source, data }) => {
+        if (controller.signal.aborted) return;
+        if (source !== 'remote' || data?.period !== period || !data.metrics?.length) {
+          setFailed(true);
+          return;
         }
+        setRemoteOverview(data);
       })
       .catch(() => {
-        // 取消请求时静默忽略
+        if (!controller.signal.aborted) setFailed(true);
       });
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [period, localOverview, pushToast, computeUnifiedRate]);
+    return () => controller.abort();
+  }, [period, retry]);
 
   const activeOverview = useMemo<PortalOverviewData>(() => {
     const base = remoteOverview ?? localOverview;
@@ -380,14 +347,15 @@ export const EnterprisePortalPage: React.FC = () => {
 
   // 合并远程资讯列表与本地已读态，并让置顶公告目标百分比与实时指标口径和谐一致
   const effectiveArticles = useMemo(() => {
-    const sourceList =
-      remoteOverview?.articles && remoteOverview.articles.length > 0
-        ? remoteOverview.articles
-        : articles;
+    if (API_MODE === 'remote') {
+      return (remoteOverview?.articles ?? []).map((art) =>
+        art.unread && localReadIds[art.id] ? { ...art, unread: false, views: art.views + 1 } : art
+      );
+    }
+    const sourceList = articles;
     const liveSalesRate =
-      annualRates?.sales ?? activeOverview.metrics.find((m) => m.key === 'sales')?.rate ?? 0;
+      activeOverview.metrics.find((m) => m.key === 'sales')?.rate ?? 0;
     const liveStrategicRate =
-      annualRates?.strategic ??
       activeOverview.metrics.find((m) => m.key === 'strategic')?.rate ??
       0;
 
@@ -412,7 +380,7 @@ export const EnterprisePortalPage: React.FC = () => {
         content,
       };
     });
-  }, [remoteOverview?.articles, articles, annualRates, activeOverview.metrics, localReadIds]);
+  }, [remoteOverview?.articles, articles, activeOverview.metrics, localReadIds]);
 
   const rankingItems: BenchmarkRankItem[] = useMemo(() => {
     const list =
@@ -649,13 +617,21 @@ export const EnterprisePortalPage: React.FC = () => {
       : null;
 
   const openArticle = useCallback(
-    (art: InfoArticle) => {
-      setLocalReadIds((prev) => ({ ...prev, [art.id]: true }));
-      markArticleRead(art.id);
+    async (art: InfoArticle) => {
       setReadingArticleId(art.id);
-      void synergyApi.markArticleRead(art.id);
+      if (!art.unread) return;
+      if (API_MODE === 'remote') {
+        const receipt = await synergyApi.markArticleRead(art.id);
+        if (!receipt.ok) {
+          pushToast('已读回执未保存，请重新打开资讯', 'error');
+          return;
+        }
+      } else {
+        markArticleRead(art.id);
+      }
+      setLocalReadIds((prev) => ({ ...prev, [art.id]: true }));
     },
-    [markArticleRead]
+    [markArticleRead, pushToast]
   );
 
   // 抽屉开启时支持键盘左右方向键流畅翻篇
@@ -673,6 +649,21 @@ export const EnterprisePortalPage: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [readingArticle, prevArticle, nextArticle, openArticle]);
+
+  if (API_MODE === 'remote' && (remoteOverview?.period !== period)) {
+    return (
+      <PageShell>
+        <EmptyState
+          title={failed ? '加载失败' : '加载中…'}
+          action={failed && (
+            <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
+              重试
+            </button>
+          )}
+        />
+      </PageShell>
+    );
+  }
 
   return (
     <PageShell>
@@ -1005,10 +996,10 @@ export const EnterprisePortalPage: React.FC = () => {
               <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
                 {readingArticle.category}
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+              {!readingArticle.unread && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
                 <CheckCircle2 className="h-3 w-3" />
                 已阅
-              </span>
+              </span>}
             </div>
           ) : undefined
         }
@@ -1018,11 +1009,14 @@ export const EnterprisePortalPage: React.FC = () => {
           readingArticle ? (
             <button
               type="button"
-              onClick={() => {
-                navigator.clipboard
-                  ?.writeText(`${readingArticle.title} - ${window.location.href}`)
-                  .catch(() => {});
-                pushToast('已复制链接', 'info');
+              onClick={async () => {
+                try {
+                  await navigator.clipboard
+                  .writeText(`${readingArticle.title} - ${window.location.href}`);
+                  pushToast('已复制链接', 'info');
+                } catch {
+                  pushToast('复制失败', 'error');
+                }
               }}
               className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-slate-700"
               title="复制链接"

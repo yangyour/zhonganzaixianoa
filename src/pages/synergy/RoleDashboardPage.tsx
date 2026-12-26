@@ -1,3 +1,4 @@
+import { API_MODE } from '@/services/http';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Select } from 'antd';
@@ -36,6 +37,7 @@ import {
 } from '@/components/ui/DataVizKit';
 import {
   FilterToolbar,
+  EmptyState,
   PageShell,
   ProgressBar,
   SegmentedTabs,
@@ -201,6 +203,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
     openStartWorkflow,
   } = useOAStore();
 
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [period, setPeriod] = useState<'year' | 'quarter' | 'month'>('year');
   const [ownerFilter, setOwnerFilter] = useState<string>('全部可见');
   const [showOverduePop, setShowOverduePop] = useState(false);
@@ -221,29 +225,34 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
 
   // remote 模式下同步拉取岗位看板聚合数据，快速切换自动中止旧请求
   useEffect(() => {
+    if (API_MODE !== 'remote') return;
+    setFailed(false);
+    setRemoteDashboard(null);
     const controller = new AbortController();
     let active = true;
     synergyApi
       .getRoleDashboard(role, { period, owner: ownerFilter }, undefined, controller.signal)
       .then((res) => {
         if (!active) return;
-        if (res.source === 'remote' && res.data && res.data.role === role) {
+        if (res.source === 'remote' && res.data?.role === role &&
+            res.data.period === period && res.data.owner === ownerFilter) {
           setRemoteDashboard(res.data);
           if (ownerFilter === '全部可见' && Array.isArray(res.data.ownerOptions)) {
             setRemoteOwnerCache(res.data.ownerOptions);
           }
         } else {
-          setRemoteDashboard(null);
+          setFailed(true);
         }
       })
-      .catch(() => {});
+      .catch(() => { if (active) setFailed(true); });
     return () => {
       active = false;
       controller.abort();
     };
-  }, [role, period, ownerFilter]);
+  }, [role, period, ownerFilter, retry]);
 
-  const isRemoteActive = Boolean(remoteDashboard && remoteDashboard.role === role);
+  const isRemoteActive = remoteDashboard?.role === role &&
+    remoteDashboard.period === period && remoteDashboard.owner === ownerFilter;
 
   const rawSalesContracts = useMemo(() => getVisibleHubRows('salesContracts'), [getVisibleHubRows]);
   const rawPurchaseContracts = useMemo(
@@ -900,20 +909,14 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
 
   // 4. 售后五维满意度与 SLA / 负荷指标
   const effectiveAfterSalesCustomers = useMemo(() => {
-    if (isRemoteActive && Array.isArray(remoteDashboard?.scopedCustomers)) {
-      return remoteDashboard.scopedCustomers.map(toCustomerRecord);
+    if (isRemoteActive) {
+      return (remoteDashboard?.scopedCustomers ?? []).map(toCustomerRecord);
     }
     return scopedCustomers;
   }, [isRemoteActive, remoteDashboard?.scopedCustomers, scopedCustomers]);
 
   const afterSalesScores = useMemo(() => {
-    if (
-      isRemoteActive &&
-      Array.isArray(remoteDashboard?.afterSalesScores) &&
-      remoteDashboard.afterSalesScores.length > 0
-    ) {
-      return remoteDashboard.afterSalesScores;
-    }
+    if (isRemoteActive) return remoteDashboard?.afterSalesScores ?? [];
     const reviewed = scopedDeliveries.filter(
       (d) => d.pmpReviewScores && d.pmpReviewScores.length > 0
     );
@@ -1013,6 +1016,21 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       ? remoteDashboard.salesContractCount
       : scopedSalesContracts.length;
 
+  if (API_MODE === 'remote' && (!isRemoteActive)) {
+    return (
+      <PageShell>
+        <EmptyState
+          title={failed ? '加载失败' : '加载中…'}
+          action={failed && (
+            <button type="button" className="oa-btn-ghost" onClick={() => setRetry((n) => n + 1)}>
+              重试
+            </button>
+          )}
+        />
+      </PageShell>
+    );
+  }
+
   return (
     <PageShell>
       {/* 单行口径与成员筛选栏 */}
@@ -1023,8 +1041,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             value={period}
             onChange={(v) => setPeriod(v as 'year' | 'quarter' | 'month')}
             options={[
-              { value: 'year', label: '2026 全年' },
-              { value: 'quarter', label: '2026 Q4' },
+              { value: 'year', label: '本年度' },
+              { value: 'quarter', label: '本季度' },
               { value: 'month', label: '本月' },
             ]}
           />
@@ -1324,14 +1342,6 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   unit="次"
                   subLabel="日报统计"
                   accent="blue"
-                  sparkline={[
-                    1,
-                    2,
-                    2,
-                    3,
-                    Math.max(1, salesStats.remoteCalls - 1),
-                    salesStats.remoteCalls,
-                  ]}
                 />
                 <KpiCard
                   label="现场上门拜访"
@@ -1339,14 +1349,6 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   unit="次"
                   subLabel="外勤拜访"
                   accent="emerald"
-                  sparkline={[
-                    1,
-                    2,
-                    3,
-                    4,
-                    Math.max(2, salesStats.onsiteVisits - 1),
-                    salesStats.onsiteVisits,
-                  ]}
                 />
                 <KpiCard
                   label="在途商机项目"
@@ -1354,7 +1356,6 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   unit="个"
                   subLabel={`有商机客户 ${salesStats.activeCustWithOpp} 家`}
                   accent="violet"
-                  sparkline={[4, 6, 7, 9, 10, effectiveProjectCount]}
                 />
                 <KpiCard
                   label="商机总金额"
@@ -1362,7 +1363,6 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   unit="万"
                   subLabel="在途商机总额"
                   accent="amber"
-                  sparkline={[640, 820, 980, 1200, 1450, salesStats.newProjWan]}
                 />
               </div>
             </div>
