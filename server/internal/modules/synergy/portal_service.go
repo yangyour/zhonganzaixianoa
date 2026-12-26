@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/shared"
 )
@@ -274,11 +275,27 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 	startStr, endStr := start.Format(time.DateOnly), end.Format(time.DateOnly)
 	data := dataSet{"renewalReminders": {}}
 
+	var visibleContracts, visibleCustomers *gorm.DB
 	for _, table := range tables {
 		cols := schema[table]
 		data[table] = []fact{}
+		switch table {
+		case "syn_daily_reports":
+			if rbac.MenuDenied(m.deps.Perm, u, "syn-portals", "workReportDashboard") {
+				continue
+			}
+		case "syn_expense_accounts":
+			if rbac.MenuDenied(m.deps.Perm, u, "syn-daily", "lx_expense_account") {
+				continue
+			}
+		case "syn_business_trainings":
+			if rbac.MenuDenied(m.deps.Perm, u, "syn-daily", "lx_business_cultivate") {
+				continue
+			}
+		}
 		if m.deps.Features != nil {
 			feature := map[string]string{
+				"sal_projects": "sales.projects", "crm_customers": "basics.customer",
 				"com_purchase_orders": "commerce.purchase", "srv_msp_synced_tickets": "integration.msp",
 				"srv_tickets_400": "consign.ticket400", "del_pmp_orders": "consign.pmpDelivery",
 				"del_customer_reviews": "consign.pmpDelivery", "syn_expense_accounts": "synergy.expense",
@@ -325,7 +342,12 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 				case "srv_tickets_400", "srv_msp_synced_tickets":
 					parent, foreignKey = "crm_customers", "customer_id"
 				}
-				if parent != "" {
+				if role == "aftersales" && parent == "crm_customers" && visibleCustomers != nil && cols[foreignKey] {
+					q = q.Where("customer_id IN (?)", visibleCustomers)
+				} else if table == "com_purchase_orders" && visibleContracts != nil && cols["contract_id"] {
+					// 采购单按自己的日期统计，销售合同仅限定归属和可见范围。
+					q = q.Where("contract_id IN (?)", visibleContracts)
+				} else if parent != "" {
 					// Never widen an empty parent result into an unfiltered child query.
 					ids := make([]string, 0, len(data[parent]))
 					for _, row := range data[parent] {
@@ -346,8 +368,18 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 					}
 				}
 
+				if table == "crm_customers" && role == "aftersales" && cols["id"] {
+					visibleCustomers = q.Session(&gorm.Session{}).Select("id")
+				}
 				if filter := c.Query("owner"); filter != "" && filter != "全部可见" {
-					if parent == "" {
+					// 售后按工单实际处理人统计，客户只决定当前账号可见的范围。
+					if role == "aftersales" && parent == "crm_customers" {
+						agent := firstColumn(cols, "assignee_id", "engineer_id", "assignee_name", "engineer_name", "engineer")
+						if agent == "" {
+							return nil, false
+						}
+						q = q.Where(agent+" IN ?", resolveFilterTokens(filter, userDir))
+					} else if parent == "" {
 						names := []string{}
 						added := map[string]bool{}
 						addCol := func(k string) {
@@ -379,6 +411,9 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 				}
 			}
 
+			if table == "com_sales_contracts" && role == "business" && cols["id"] {
+				visibleContracts = q.Session(&gorm.Session{}).Select("id")
+			}
 			if cols["year"] {
 				q = q.Where("year=?", now.Year())
 			}
@@ -412,6 +447,12 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 					} else {
 						q = q.Where(dateExpr+">=? AND "+dateExpr+"<?", startStr, endStr)
 					}
+				}
+			case "com_purchase_orders":
+				if date := firstColumn(cols, "order_date", "date"); date != "" {
+					q = q.Where(date+">=? AND "+date+"<?", startStr, endStr)
+				} else if cols["created_at"] {
+					q = q.Where("created_at>=? AND created_at<?", start, end)
 				}
 			case "syn_daily_reports":
 				if role == "aftersales" {
@@ -631,7 +672,7 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 		}
 	}
 
-	// 3. 采购单补齐合同账期与归属（010 采购单通过 contract_id 关联销售合同）
+	// 采购单沿用合同归属，供应商付款日不能借用客户回款日。
 	if len(data["com_purchase_orders"]) > 0 && len(data["com_sales_contracts"]) > 0 {
 		scByID := map[string]fact{}
 		for _, sc := range data["com_sales_contracts"] {
@@ -641,9 +682,7 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 		}
 		for _, po := range data["com_purchase_orders"] {
 			if sc, ok := scByID[po.text("contractId")]; ok {
-				if po.text("dueDate") == "" && sc.text("dueDate") != "" {
-					po["dueDate"] = sc.text("dueDate")
-				}
+
 				if po.text("ownerId") == "" && sc.text("ownerId") != "" {
 					po["ownerId"] = sc.text("ownerId")
 				}
@@ -662,7 +701,7 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 			if cid := p.text("customerId"); cid != "" {
 				projByCustID[cid]++
 			}
-			if cname := p.text("customerName"); cname != "" {
+			if cname := p.text("customerName"); cname != "" && p.text("customerId") == "" {
 				projByCustName[cname]++
 			}
 		}
@@ -716,7 +755,7 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 			}
 			if c["projectCount"] == nil {
 				cnt := projByCustID[cid]
-				if cnt == 0 {
+				if cid == "" {
 					cnt = projByCustName[c.text("name")]
 				}
 
@@ -948,7 +987,11 @@ func (m *Module) overview(c *gin.Context) {
 	}
 	out := portalStats(data, period, now)
 	out["renewalReminders"] = data["renewalReminders"]
-	out["articles"], err = m.articles(c, true)
+	if rbac.MenuDenied(m.deps.Perm, shared.CurrentUser(c), "syn-daily", "lx_info_release") {
+		out["articles"] = []Article{}
+	} else {
+		out["articles"], err = m.articles(c, true)
+	}
 	if err == nil {
 		var todo, unread int64
 		todo, unread, err = workflow.InboxCounts(m.db(c.Request.Context()), shared.CurrentUser(c))
@@ -1357,21 +1400,26 @@ func business(data dataSet, now time.Time) gin.H {
 		paid := []string{"receivedAmount", "paidAmount"}[i]
 		var amounts [2]float64
 		var counts [2]int
+		unknown := 0
 		for _, r := range rows {
 			due := r.text("dueDate")
-			if len(due) < 10 || r.done() || r.text("status") == "待审批" || r.text("status") == "审批中" {
-				continue
-			}
-			due = due[:10]
-			if !validDate(due) || due > limit {
+			if r.done() || r.text("status") == "待审批" || r.text("status") == "审批中" {
 				continue
 			}
 			amt := r.amount()
 			left := amt - r.num(paid)
 			if r[paid] == nil {
-				left = amt * (100 - r.progress()) / 100
+				left = amt
 			}
 			if left <= 0 {
+				continue
+			}
+			if len(due) < 10 || !validDate(due[:10]) {
+				unknown++
+				continue
+			}
+			due = due[:10]
+			if due > limit {
 				continue
 			}
 			idx := 0
@@ -1381,6 +1429,7 @@ func business(data dataSet, now time.Time) gin.H {
 			amounts[idx] += left
 			counts[idx]++
 		}
+		stats[prefix+"UndatedCnt"] = unknown
 		for j, suffix := range []string{"DueSoon", "Overdue"} {
 			k := prefix + suffix
 			wan := round1(amounts[j] / 10000)
@@ -1430,6 +1479,11 @@ func collectOwnerOptions(data dataSet) []string {
 
 func (m *Module) dashboard(c *gin.Context) {
 	role, period := c.Param("role"), c.DefaultQuery("period", "year")
+	page := map[string]string{"sales": "salesPersonalPortal", "presales": "preSalesPersonalPortal", "aftersales": "afterSalesPersonalPortal", "business": "businessPersonalBoard"}[role]
+	if rbac.MenuDenied(m.deps.Perm, shared.CurrentUser(c), page) {
+		finish(c, nil, errDenied)
+		return
+	}
 	if sourceList(role) == nil || role == "portal" || (period != "year" && period != "quarter" && period != "month") {
 		finish(c, nil, errInvalid)
 		return

@@ -45,7 +45,7 @@ func (m *Module) roster(ctx context.Context, u *shared.AuthUser, month string) *
 		}
 		// 即使另有全公司数据权限，主管也不能查阅其他团队或自己的上级。
 		q = q.Where("emp.id <> ?", u.ManagerID).Where(`(emp.id=? OR emp.manager_id=? OR emp.dept_id IN
-   (SELECT id FROM sys_depts WHERE ? = ANY(string_to_array(ancestors_path,'/'))))`, u.ID, u.ID, u.DeptID)
+   (SELECT id FROM sys_depts WHERE id<>? AND ? = ANY(string_to_array(ancestors_path,'/'))))`, u.ID, u.ID, u.DeptID, u.DeptID)
 	}
 	return q
 }

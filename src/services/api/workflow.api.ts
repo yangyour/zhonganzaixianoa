@@ -268,7 +268,7 @@ function mapBackendTaskState(
     case '处理中':
       return '处理中';
     default:
-      if (instanceStatus === 'APPROVED') return '已完成';
+      if (instanceStatus === 'APPROVED' || instanceStatus === 'REJECTED') return '已完成';
       if (instanceStatus === 'WITHDRAWN' || instanceStatus === 'CANCELLED') return '被取消';
       return '处理中';
   }
@@ -567,7 +567,9 @@ function mapBackendLogs(
       operator: l.operator || l.actorName || l.actorId || '系统',
       department: l.department || (l.action === 'start' ? defaultDept : ''),
       action: mapBackendLogAction(l.action),
-      comment: (l.comment || '').trim() || defaultLogComment(l),
+      comment: l.action === 'reject' && l.targetName
+        ? [`退回至${l.targetName}`, l.comment?.trim()].filter(Boolean).join(' · ')
+        : (l.comment || '').trim() || defaultLogComment(l),
       timestamp: l.timestamp || formatDateTime(l.createdAt),
     };
   });
@@ -618,7 +620,8 @@ export function mapBackendTaskItem(raw: BackendTaskRecord, mode?: WorkflowViewMo
     dueDate: raw.dueDate || formatDateTime(raw.slaDeadline),
     initiator: raw.initiator || raw.initiatorName || '系统',
     initiatorOrg: raw.initiatorOrg || raw.deptName || '',
-    assignee: raw.assignee || raw.assigneeName || (workflowStatus === '已完成' ? '已归档' : '-'),
+    assignee: !raw.taskType && ['已完成', '已作废', '流程异常'].includes(workflowStatus)
+      ? '-' : raw.assignee || raw.assigneeName || '-',
     source,
     receivedAt: raw.receivedAt || formatDateTime(raw.createdAt),
     handledAt: raw.handledAt || (raw.actedAt ? formatDateTime(raw.actedAt) : undefined),
@@ -636,7 +639,44 @@ export function mapBackendTaskItem(raw: BackendTaskRecord, mode?: WorkflowViewMo
   };
 }
 
-function mapBackendInstanceDetail(payload: BackendInstanceDetail | BackendTaskRecord): WorkflowTaskItem | null {
+export type WorkflowDetail = WorkflowTaskItem & {
+  priceApprovalId?: string;
+  returnNodes?: string[];
+  applicationFields?: { label: string; value: string }[];
+};
+
+function applicationFields(form: Record<string, unknown>) {
+  const fields: { label: string; value: string }[] = [];
+  const add = (label: string, value: unknown) => {
+    if (typeof value === 'string' && value.trim()) fields.push({ label, value });
+  };
+  add('报销日期', form.date);
+  add('供应商', form.supplierName);
+  add('销售合同', form.linkedContractCode);
+  if (!form.customerName) add('客户编号', form.customerId);
+  add('品牌', form.brand);
+  add('业务类型', form.businessType);
+  if (typeof form.paymentTermDays === 'number' && !form.supplierName) add('账期', `${form.paymentTermDays} 天`);
+  add('到期日期', form.expiryDate);
+  if (Array.isArray(form.items)) {
+    for (const row of form.items) {
+      if (!row || typeof row !== 'object') continue;
+      if (typeof row.category === 'string' && typeof row.amount === 'number') {
+        add(row.category, [`¥${row.amount.toFixed(2)}`, typeof row.remark === 'string' && row.remark !== form.remark ? row.remark : ''].filter(Boolean).join(' · '));
+      } else if (typeof row.productName === 'string') {
+        const quantity = row.qty ?? row.quantity;
+        const price = row.unitPrice;
+        if (typeof quantity !== 'number') continue;
+        const amount = (typeof price === 'number' || typeof price === 'string') && Number.isFinite(Number(price))
+          ? ` × ¥${Number(price).toFixed(2)}` : '';
+        add(row.productName, `${quantity}${amount}`);
+      }
+    }
+  }
+  return fields;
+}
+
+function mapBackendInstanceDetail(payload: BackendInstanceDetail | BackendTaskRecord): WorkflowDetail | null {
   if (!payload) return null;
   if ('instance' in payload && payload.instance) {
     const inst = payload.instance;
@@ -706,6 +746,12 @@ function mapBackendInstanceDetail(payload: BackendInstanceDetail | BackendTaskRe
       customerName,
       marginRate,
       linkedProjectId,
+      applicationFields: applicationFields(formObj),
+      returnNodes: rawNodes.flatMap((node, index) =>
+        index < activeIdx && node.label && (node.type === 'SUBMIT' || (node.type === 'APPROVE' &&
+          rawNodes.filter((n) => n.label === node.label).length === 1 &&
+          rawTasks.some((t) => t.nodeIndex === index && t.state === 'DONE' && t.result === '同意')))
+          ? [node.label] : []),
       nodes,
       logs,
     };
@@ -1012,7 +1058,7 @@ export async function getTaskDetail(
   id: string,
   fallbackTasks?: WorkflowTaskItem[],
   taskId?: string
-): Promise<(WorkflowTaskItem & { priceApprovalId?: string }) | null> {
+): Promise<WorkflowDetail | null> {
   if (API_MODE === 'remote') {
     const res = await request<BackendInstanceDetail | BackendTaskRecord>(
       `${GO_API_ENDPOINTS.workflows.instances}/${encodeURIComponent(id)}`

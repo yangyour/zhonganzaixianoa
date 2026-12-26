@@ -24,6 +24,7 @@ type Module struct {
 	engine      *casbin.Enforcer
 	scopes      map[string]shared.DataScopeMode
 	aliases     map[string]string
+	deniedMenus map[string][]string
 	appendAudit func(*gorm.DB, *shared.AuthUser, string, string, string, map[string]any, string) error
 }
 
@@ -83,6 +84,7 @@ func (m *Module) refresh(ctx context.Context, write func(*gorm.DB) error) error 
 	var next *casbin.Enforcer
 	scopes := make(map[string]shared.DataScopeMode)
 	aliases := make(map[string]string)
+	denied := make(map[string][]string)
 	err := m.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if write != nil {
 			if err := write(tx); err != nil {
@@ -107,12 +109,16 @@ func (m *Module) refresh(ctx context.Context, write func(*gorm.DB) error) error 
 				scopes[alias.RoleID] = role.DataScope
 			}
 			scopes[roleSubject(role.RoleID)] = role.DataScope
+			denied[roleSubject(role.RoleID)] = role.DeniedMenuKeys
+			if role.alias != "" {
+				denied[role.alias] = role.DeniedMenuKeys
+			}
 		}
 		next, err = loadEngine(tx, roles, overrides)
 		return err
 	})
 	if err == nil {
-		m.engine, m.scopes, m.aliases = next, scopes, aliases
+		m.engine, m.scopes, m.aliases, m.deniedMenus = next, scopes, aliases, denied
 	}
 	return err
 }

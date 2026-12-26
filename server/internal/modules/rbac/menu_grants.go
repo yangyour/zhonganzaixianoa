@@ -256,3 +256,30 @@ func replaceMenuGrants(tx *gorm.DB, role RolePermission, ids []string) error {
 		DoUpdates: clause.AssignmentColumns([]string{"role_name", "data_scope", "denied_menu_keys", "default_actions", "updated_at"}),
 	}).Create(&rows).Error
 }
+
+// 目录、分组、页面任一被显式禁用都不能直接访问。与角色权限在同一事务提交后刷新。
+func MenuDenied(perm shared.PermissionEnforcer, u *shared.AuthUser, keys ...string) bool {
+	m, ok := perm.(*Module)
+	if !ok || u == nil || u.IsAdmin {
+		return false
+	}
+	m.policyMu.RLock()
+	defer m.policyMu.RUnlock()
+	for _, role := range u.RoleIDs {
+		for _, key := range keys {
+			if slices.Contains(m.deniedMenus[roleSubject(role)], key) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func RequireMenu(deps *shared.Deps, keys ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if MenuDenied(deps.Perm, shared.CurrentUser(c), keys...) {
+			response.Forbidden(c, "无权访问此页面")
+			c.Abort()
+		}
+	}
+}

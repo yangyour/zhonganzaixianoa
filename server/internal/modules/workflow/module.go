@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -18,15 +19,18 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) {
 			c.Abort()
 		}
 	})
+	deps := m.service.deps
+	g.Use(rbac.RequireMenu(deps, "workflow-center"))
 	g.GET("/templates", m.templates)
 	g.GET("/tasks", m.tasks)
 	g.GET("/instances/:id", m.detail)
 	g.GET("/delivery-orders/:id/approval", m.deliveryApproval)
-	g.POST("/instances", m.start)
+	g.POST("/instances", rbac.RequireMenu(deps, "wf-core", "wf-start"), m.start)
 	g.POST("/instances/:id/retry-events", m.retry)
 	g.POST("/tasks/:id/action", m.action)
-	g.POST("/tasks/batch-read", m.batch("read"))
-	g.POST("/tasks/batch-approve", m.batch("approve"))
+	g.POST("/tasks/batch-read", rbac.RequireMenu(deps, "wf-core", "wf-unread"), m.batch("read"))
+	g.POST("/tasks/batch-approve", rbac.RequireMenu(deps, "wf-core", "wf-todo"), m.batch("approve"))
+	g.Use(rbac.RequireMenu(deps, "wf-manage", "wf-delegation"))
 	g.GET("/delegations", m.delegations)
 	g.POST("/delegations", m.delegate)
 	g.PUT("/delegations/:id", m.delegate)

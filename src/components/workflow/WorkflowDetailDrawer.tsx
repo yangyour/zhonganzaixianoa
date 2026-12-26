@@ -28,6 +28,7 @@ import {
   notifyWorkflowMutated,
   resolveCanonicalUserId,
   workflowApi,
+  type WorkflowDetail,
 } from '@/services/api/workflow.api';
 import { getPriceApprovalDetail, type PriceApprovalRecordMeta } from '@/services/api/pricing.api';
 import type { WorkflowTaskItem } from '@/types/oa';
@@ -84,14 +85,14 @@ export const WorkflowDetailDrawer: React.FC = () => {
   const [submittingAction, setSubmittingAction] = useState<string | null>(null);
   const [approvingOverlay, setApprovingOverlay] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<{ name: string; size: string } | null>(null);
-  const [hydratedTask, setHydratedTask] = useState<WorkflowTaskItem | null>(null);
+  const [hydratedTask, setHydratedTask] = useState<WorkflowDetail | null>(null);
   const [pricing, setPricing] = useState<PriceApprovalRecordMeta | null>(null);
   const [detailFailed, setDetailFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const approveTimerRef = useRef<number | null>(null);
 
-  const task = hydratedTask && activeTaskModal && hydratedTask.id === activeTaskModal.id
+  const task: WorkflowDetail | null = hydratedTask && activeTaskModal && hydratedTask.id === activeTaskModal.id
     ? hydratedTask
     : activeTaskModal;
 
@@ -163,7 +164,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
           merged.nodes.find((n) => n.label.includes('申请') || n.role.includes('发起'))?.label ||
           merged.nodes[0]?.label ||
           '提交申请';
-        setRejectNode(returnNode);
+        setRejectNode(detail.returnNodes?.[0] ?? returnNode);
       })
       .catch(() => {
         if (!cancelled) setDetailFailed(true);
@@ -192,6 +193,9 @@ export const WorkflowDetailDrawer: React.FC = () => {
   );
 
   const rejectNodeOptions = useMemo(() => {
+    if (task?.returnNodes) {
+      return task.returnNodes.map((value, index) => ({ value, label: `${index + 1}. ${value}` }));
+    }
     if (!task || safeNodes.length === 0) {
       return [{ value: '提交申请', label: '1. 提交申请' }];
     }
@@ -293,6 +297,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
       }
       setActivePanel('none');
     } catch (err) {
+      await refreshDetailAfterSubAction(task);
       pushToast(err instanceof Error ? err.message : '转办失败', 'error');
     } finally {
       setSubmittingAction(null);
@@ -321,6 +326,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
       }
       setActivePanel('none');
     } catch (err) {
+      await refreshDetailAfterSubAction(task);
       pushToast(err instanceof Error ? err.message : '加签失败', 'error');
     } finally {
       setSubmittingAction(null);
@@ -347,6 +353,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
       }
       setActivePanel('none');
     } catch (err) {
+      await refreshDetailAfterSubAction(task);
       pushToast(err instanceof Error ? err.message : '退回失败', 'error');
     } finally {
       setSubmittingAction(null);
@@ -409,6 +416,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
         if (kind === 'forceComplete') forceCompleteWorkflow(task.id, comment || '终审放行，流转归档。');
       }
     } catch (err) {
+      await refreshDetailAfterSubAction(task);
       pushToast(err instanceof Error ? err.message : '操作失败', 'error');
     } finally {
       setSubmittingAction(null);
@@ -1220,13 +1228,23 @@ export const WorkflowDetailDrawer: React.FC = () => {
                         </div>
                         <div className="border-b border-[#EDF2F7] pb-2.5">
                           <div className="text-slate-400">关联客户</div>
-                          <div className="mt-1 font-medium text-slate-900">{task.customerName || '内部事项'}</div>
+                          <div className="mt-1 font-medium text-slate-900">{task.customerName || '—'}</div>
                         </div>
                         <div className="border-b border-[#EDF2F7] pb-2.5">
                           <div className="text-slate-400">到期时间</div>
                           <div className="mt-1 tabular-nums text-slate-700">{task.dueDate}</div>
                         </div>
                       </div>
+                      {!!task.applicationFields?.length && (
+                        <dl className="divide-y divide-[#EDF2F7] text-xs">
+                          {task.applicationFields.map(({ label, value }, index) => (
+                            <div key={index} className="flex justify-between gap-6 py-2.5">
+                              <dt className="break-words text-slate-500">{label}</dt>
+                              <dd className="text-right font-medium tabular-nums text-slate-800">{value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      )}
                       {safeLogs[0] && (
                         <div className="border-t border-[#EDF2F7] pt-3 text-xs">
                           <div className="text-[11px] text-slate-400">申请说明</div>

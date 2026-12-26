@@ -182,4 +182,45 @@ func TestStartTemplateCatalog(t *testing.T) {
 		t.Fatal("final events", got)
 	}
 	t.Log("31 enabled templates reached final approval with exactly one event each")
+	actor = &shared.AuthUser{ID: "user:wanghy", RoleIDs: []string{"role:sales"}}
+	for _, i := range started {
+		if i.TemplateCode != "wf_purchase_contract" {
+			continue
+		}
+		if err := db.Exec(`UPDATE wf_instances SET form_data='{"marginRate":25,"items":[{"productName":"设备","quantity":2,"unitPrice":36,"costPrice":15}]}' WHERE id=?`, i.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		detail := string(request(t, http.MethodGet, "instances/"+i.ID, "", "", 200, 0))
+		if !strings.Contains(detail, `"amount":null`) || !strings.Contains(detail, "设备") || strings.Contains(detail, "marginRate") || strings.Contains(detail, "unitPrice") || strings.Contains(detail, "costPrice") {
+			t.Fatal("purchase snapshot mask")
+		}
+		mine := string(request(t, http.MethodGet, "tasks?mode=mine&templateCode=wf_purchase_contract", "", "", 200, 0))
+		if !strings.Contains(mine, `"amount":null`) {
+			t.Fatal("purchase list mask")
+		}
+		actor = &shared.AuthUser{ID: "user:admin", IsAdmin: true}
+		if !strings.Contains(string(request(t, http.MethodGet, "instances/"+i.ID, "", "", 200, 0)), "costPrice") {
+			t.Fatal("snapshot was changed")
+		}
+	}
+
+	if err := db.Exec(`UPDATE sys_role_permissions SET denied_menu_keys='["wf-start","wf-instance"]' WHERE role_id='role:sales'`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rbac.NewModule(deps); err != nil {
+		t.Fatal(err)
+	}
+	actor = &shared.AuthUser{ID: "user:wanghy", RoleIDs: []string{"role:sales"}}
+	request(t, http.MethodGet, "tasks?mode=query-instance", "", "", 403, 40301)
+	request(t, http.MethodGet, "tasks?mode=mine", "", "", 200, 0)
+	request(t, http.MethodPost, "instances", `{"templateCode":"wf_work_report","title":"禁止发起"}`, "disabled", 403, 40301)
+	actor = &shared.AuthUser{ID: "user:admin", IsAdmin: true}
+	if err := db.Exec("INSERT INTO sys_user_action_overrides(user_id,user_name,resource_code,action_code,effect) VALUES ('user:admin','管理员','workflow','batchApprove','DENY')").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rbac.NewModule(deps); err != nil {
+		t.Fatal(err)
+	}
+	request(t, http.MethodPost, "tasks/batch-approve", `{"taskIds":["demo-FYBX-202612-0412-3-admin"]}`, "denied", 403, 40301)
+	assertCount(t, db, "wf_tasks", "id='demo-FYBX-202612-0412-3-admin' AND state='PENDING'", 1)
 }

@@ -464,9 +464,12 @@ def test_m04_effective_delegation(page, login, base_url):
     try:
         request_data(page, TEMPLATES, lambda: page.goto(base_url + "/workflow-center/start-workflow"))
         text(page, "费用报销").first.click()
-        page.locator("form input[required]").fill(title)
-        page.get_by_placeholder("选填", exact=True).fill("20.50")
-        instance = request_data(page, INSTANCES, button(page, "提交审批").click, "POST")
+        page.locator("form input[required]").first.fill(title)
+        page.get_by_label("客户 *", exact=True).fill("受托报销客户")
+        page.get_by_placeholder("0.00", exact=True).fill("20.50")
+        expense = request_data(page, "/synergy/expenses", button(page, "提交审批").click, "POST")
+        assert expense["amount"] == 20.5 and expense["status"] == "审批中"
+        instance = {"id": expense["workflowId"]}
         switch_user(page, login, "wanghy")
         todo = wf_view(page, base_url, "todo", "my-unfinished-workitem")
         task, = [x for x in todo if x["instanceId"] == instance["id"]]
@@ -474,7 +477,13 @@ def test_m04_effective_delegation(page, login, base_url):
         assert task["assigneeId"] == created["delegateeId"]
         row = find_task(page, title)
         expect(button(row, "审批")).to_be_visible()
+        detail = request_data(page, INSTANCES + "/" + instance["id"], button(row, "审批").click)
+        assert detail["instance"]["relatedBizId"] == expense["id"]
+        assert detail["instance"]["formData"]["items"][0]["amount"] == 20.5
+        expect(page.locator("dd").filter(has_text="¥20.50")).to_be_visible()
         capture(page, "m04-delegated-todo")
+        page.keyboard.press("Escape")
+        expect(page.get_by_title("关闭 (Esc)")).to_have_count(0)
     finally:
         if page.locator("header button").last.filter(has_text="王海洋").count():
             switch_user(page, login, "admin")

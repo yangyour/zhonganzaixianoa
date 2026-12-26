@@ -187,6 +187,8 @@ export interface RoleBizStats {
   arDueSoonWan: number;
   arOverdueCnt: number;
   arOverdueWan: number;
+  apUndatedCnt?: number;
+  arUndatedCnt?: number;
   apDueSoonCnt: number;
   apDueSoonWan: number;
   apOverdueCnt: number;
@@ -265,6 +267,7 @@ export interface ArticleReadReceipt {
 }
 
 export interface ExpenseRecord {
+  workflowId?: string;
   id: string;
   docNo: string;
   date: string;
@@ -283,6 +286,7 @@ export interface ListExpensesParams {
 }
 
 export interface CreateExpenseInput {
+  idempotencyKey?: string;
   date: string;
   applicant: string;
   customer: string;
@@ -480,6 +484,7 @@ function normalizeExpense(raw: unknown): ExpenseRecord {
     docNo: String(r.docNo ?? id),
     date: String(r.date ?? '').slice(0, 10) || getTodayStr(),
     applicant: String(r.applicant ?? r.owner ?? ''),
+    workflowId: typeof r.workflowId === 'string' ? r.workflowId : undefined,
     customer: String(r.customer ?? ''),
     category: String(r.category ?? ''),
     amount: Number.isFinite(amountNum) ? amountNum : 0,
@@ -815,6 +820,7 @@ export async function createExpense(payload: CreateExpenseInput): Promise<ApiCal
 
   const res = await remoteJsonRequest<ExpenseRecord>(SYNERGY_API_ENDPOINTS.expenses, {
     method: 'POST',
+    headers: payload.idempotencyKey ? { 'Idempotency-Key': payload.idempotencyKey } : undefined,
     body: JSON.stringify(remotePayload),
   });
   if (!res.data || !res.data.id) {
