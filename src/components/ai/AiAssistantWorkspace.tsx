@@ -29,13 +29,14 @@ import {
   Zap,
 } from 'lucide-react';
 import {
-  buildEnterpriseAiReply,
   type AiAgentProfile,
   type AiChatMessage,
   type AiReplyAction,
 } from '@/config/aiAgents';
 import { AiReplyWidgetRenderer } from '@/components/ai/AiRichWidgets';
 import { AiContextInspector } from '@/components/ai/AiContextInspector';
+import { isRemoteApiMode } from '@/services/api/auth.api';
+import { aiAssistantApi } from '@/services/api/aiAssistant.api';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import { getTodayStr } from '@/utils/date';
@@ -356,7 +357,12 @@ const AssistantReplyCard: React.FC<{
 
   const isStreaming = visibleChars < msg.content.length;
   const shownText = isStreaming ? msg.content.slice(0, visibleChars) : msg.content;
-  const isLiveSource = Boolean(msg.sourceTag && /实时|待办|业绩|预警|查重|进度/.test(msg.sourceTag));
+  const isLiveSource = Boolean(
+    msg.sourceTag && /实时|待办|业绩|预警|查重|进度|云端/.test(msg.sourceTag)
+  );
+  const isAdvisoryReply = Boolean(
+    msg.sourceTag && /预警|巡检|人效|保留|调薪|画像|日报/.test(msg.sourceTag)
+  );
 
   const handleCopy = () => {
     const full = [
@@ -407,6 +413,11 @@ const AssistantReplyCard: React.FC<{
                   <BookOpen className="h-2.5 w-2.5 text-[#0F8A5F]" />
                 )}
                 <span>{msg.sourceTag}</span>
+              </span>
+            )}
+            {isAdvisoryReply && (
+              <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                辅助建议
               </span>
             )}
           </div>
@@ -666,12 +677,16 @@ const AiThinkingIndicator: React.FC<{ accentBar: string; agentTitle: string }> =
 
 interface AiAssistantWorkspaceProps {
   mode: 'drawer' | 'page';
+  initialPrompt?: string | null;
+  onInitialPromptConsumed?: () => void;
   onCloseDrawer?: () => void;
   onOpenConfigDrawer?: (agentId: string) => void;
 }
 
 export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   mode,
+  initialPrompt,
+  onInitialPromptConsumed,
   onCloseDrawer,
   onOpenConfigDrawer,
 }) => {
@@ -689,6 +704,7 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     articles,
     methodologyConfig,
     aiPlatformConfig,
+    updateAiPlatformConfig,
     activeAiAgentId,
     setActiveAiAgentId,
     aiPrefillPrompt,
@@ -721,10 +737,39 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
   const [latestStreamId, setLatestStreamId] = useState<string | null>(null);
   const [inputText, setInputText] = useState('');
   const [thinking, setThinking] = useState(false);
+  const [replyChannel, setReplyChannel] = useState<'remote' | 'mock' | 'fallback'>(
+    isRemoteApiMode() ? 'remote' : 'mock'
+  );
   const [leftRailOpen, setLeftRailOpen] = useState(true);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [railSearch, setRailSearch] = useState('');
   const [probationChecked, setProbationChecked] = useState<string[]>(['c1', 'c3']);
+  const chatAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!isRemoteApiMode()) return;
+    const controller = new AbortController();
+    void aiAssistantApi
+      .listAiAgents(aiPlatformConfig.agents, controller.signal)
+      .then((res) => {
+        if (res.source === 'remote' && res.data.length > 0) {
+          updateAiPlatformConfig((prev) => ({
+            ...prev,
+            agents: res.data,
+          }));
+        }
+      })
+      .catch(() => {
+        // 远端未就绪时保持本地内置 6 大智能体
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort();
+    };
+  }, []);
 
   const toggleProbationCheck = useCallback((id: string) => {
     setProbationChecked((prev) =>
@@ -812,6 +857,10 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
     };
 
     const agentId = targetAgent.id;
+    const prevHistory = (histories[agentId] || []).map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
     pinnedBottomRef.current = true;
     setHistories((prev) => ({
       ...prev,
@@ -839,61 +888,34 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       hrPortraitMolds,
     };
 
-    const localReply = buildEnterpriseAiReply(
-      targetAgent,
-      aiPlatformConfig.agents,
-      q,
-      liveContext,
-      aiPlatformConfig.llm.includeCompanyArticles,
-      aiPlatformConfig.llm.includeLiveBusinessData
-    );
+    chatAbortRef.current?.abort();
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
 
-    let finalReply = localReply;
-    const llm = aiPlatformConfig.llm;
-    if (llm.mode === 'custom_api' && llm.endpointUrl.trim() && llm.apiKey.trim()) {
-      try {
-        const resp = await fetch(llm.endpointUrl.trim(), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${llm.apiKey.trim()}`,
-          },
-          body: JSON.stringify({
-            model: llm.modelName || 'gpt-4o-mini',
-            messages: [
-              {
-                role: 'system',
-                content: `${targetAgent.systemPrompt}\n参考企业知识与实时数据：\n${localReply.content}`,
-              },
-              { role: 'user', content: q },
-            ],
-            temperature: 0.3,
-          }),
-        });
-        if (resp.ok) {
-          const data = await resp.json();
-          const llmText = data?.choices?.[0]?.message?.content;
-          if (typeof llmText === 'string' && llmText.trim()) {
-            finalReply = {
-              ...localReply,
-              content: llmText.trim(),
-              sourceTag: `${llm.providerName || llm.modelName} · 知识增强`,
-            };
-          }
-        }
-      } catch {
-        // 外部接口不可达时静默回退内置引擎
+    try {
+      const result = await aiAssistantApi.sendAiChat({
+        agent: targetAgent,
+        allAgents: aiPlatformConfig.agents,
+        question: q,
+        history: prevHistory,
+        liveContext,
+        llm: aiPlatformConfig.llm,
+        signal: controller.signal,
+      });
+
+      setReplyChannel(result.source);
+      setLatestStreamId(result.data.id);
+      setHistories((prev) => ({
+        ...prev,
+        [agentId]: [...(prev[agentId] || []), result.data],
+      }));
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        pushToast('助理响应超时，请稍后重试', 'warning');
       }
-    } else {
-      await new Promise((r) => window.setTimeout(r, 420));
+    } finally {
+      setThinking(false);
     }
-
-    setLatestStreamId(finalReply.id);
-    setHistories((prev) => ({
-      ...prev,
-      [agentId]: [...(prev[agentId] || []), finalReply],
-    }));
-    setThinking(false);
   };
 
   const regenerateReply = async (assistantMsgId: string) => {
@@ -913,6 +935,14 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
       void sendQuestion(prompt);
     }
   }, [aiPrefillPrompt, activeAgent?.id]);
+
+  useEffect(() => {
+    if (initialPrompt && activeAgent) {
+      const prompt = initialPrompt;
+      onInitialPromptConsumed?.();
+      void sendQuestion(prompt);
+    }
+  }, [initialPrompt, activeAgent?.id]);
 
   const openAgentConfig = () => {
     if (!activeAgent) return;
@@ -1639,12 +1669,16 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                 <span className="inline-flex items-center gap-1 truncate">
                   <Cpu className="h-3 w-3 shrink-0 text-[#2356D8]" />
                   <span className="truncate">
-                    {aiPlatformConfig.llm.mode === 'custom_api' ? '自定义大模型' : '企业内置引擎'}
+                    {replyChannel === 'remote'
+                      ? '云端智能引擎'
+                      : aiPlatformConfig.llm.mode === 'custom_api'
+                      ? '外部模型接入'
+                      : '企业内置引擎'}
                   </span>
                 </span>
                 <span className="inline-flex shrink-0 items-center gap-1 text-[#0F8A5F]">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#0F8A5F]" />
-                  就绪
+                  {replyChannel === 'fallback' ? '本地就绪' : '就绪'}
                 </span>
               </div>
               <motion.button

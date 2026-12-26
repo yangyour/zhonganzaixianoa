@@ -640,10 +640,13 @@ export const HrPerformancePage: React.FC = () => {
 
                 <div className="rounded-xl border border-[#DCE3EE] bg-[#FAFBFD] p-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                    <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-800">
                       <Sparkles className="h-3.5 w-3.5 text-[#2356D8]" />
                       <span>
                         实绩支撑参考：{calibAnalysis.recommendedGrade} 级（{calibAnalysis.recommendedScore} 分）
+                      </span>
+                      <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                        辅助建议
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -743,7 +746,7 @@ export const HrPerformancePage: React.FC = () => {
         open={calibAuditOpen}
         onClose={() => setCalibAuditOpen(false)}
         title="绩效与业务实绩对齐巡检"
-        subtitle={`参评 ${calibrationAudits.length} 人 · 实绩吻合 ${calibrationAudits.length - biasCount} 人 · 待复核 ${biasCount} 人`}
+        subtitle={`参评 ${calibrationAudits.length} 人 · 实绩吻合 ${calibrationAudits.length - biasCount} 人 · 待复核 ${biasCount} 人（辅助建议 · 人工校准后生效）`}
         tone={biasCount > 0 ? 'amber' : 'emerald'}
         widthClass="max-w-4xl"
         footer={
@@ -1025,12 +1028,14 @@ export const CompetencyAssessPage: React.FC = () => {
   const [draftAction, setDraftAction] = useState<HrEmployeeArchive['developmentAction']>(
     selectedEmp?.developmentAction || '核心激励保留'
   );
+  const [anchoredAdvisory, setAnchoredAdvisory] = useState(false);
 
   useEffect(() => {
     if (!selectedEmp) return;
     setDraftScores({ ...selectedEmp.competencyScores });
     setDraftNote(selectedEmp.evaluatorNote);
     setDraftAction(selectedEmp.developmentAction);
+    setAnchoredAdvisory(false);
   }, [selectedEmp]);
 
   const [contribOpen, setContribOpen] = useState(false);
@@ -1345,6 +1350,7 @@ export const CompetencyAssessPage: React.FC = () => {
                       setDraftScores({ ...selectedEmp.competencyScores });
                       setDraftNote(selectedEmp.evaluatorNote);
                       setDraftAction(selectedEmp.developmentAction);
+                      setAnchoredAdvisory(false);
                     }}
                     title="撤销未提交修改"
                     aria-label="撤销未提交修改"
@@ -1364,9 +1370,10 @@ export const CompetencyAssessPage: React.FC = () => {
                     setDraftScores(rec.suggestedScores);
                     setDraftAction(rec.suggestedAction);
                     setDraftNote(rec.draftNote);
-                    pushToast(`已按 ${selectedEmp.name} 的 OA 实绩与在档认证锚定参考分`, 'info');
+                    setAnchoredAdvisory(true);
+                    pushToast(`已填入 ${selectedEmp.name} 的实绩锚定建议，复核后点击保存生效`, 'info');
                   }}
-                  title="按 OA 实绩与在档认证锚定参考分"
+                  title="按 OA 实绩与在档认证锚定参考分（辅助建议）"
                   className="oa-btn-ghost h-7 shrink-0 whitespace-nowrap px-2 text-xs"
                 >
                   <Sparkles className="h-3 w-3 shrink-0 text-[#2356D8]" />
@@ -1374,14 +1381,15 @@ export const CompetencyAssessPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
                     saveCompetencyAssessment(
                       selectedEmp.id,
                       draftScores,
                       draftNote,
                       draftAction
-                    )
-                  }
+                    );
+                    setAnchoredAdvisory(false);
+                  }}
                   className="oa-btn-brand h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
                 >
                   <Save className="h-3.5 w-3.5 shrink-0" />
@@ -1392,6 +1400,16 @@ export const CompetencyAssessPage: React.FC = () => {
             className="self-start xl:sticky xl:top-4 xl:col-span-5"
           >
             <div className="space-y-4">
+              {anchoredAdvisory && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF]/70 px-3 py-2 text-[11px] text-[#1D46B8]">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      <strong>辅助建议</strong>：已按业务实绩预填五维参考分，请复核后点击「保存」生效
+                    </span>
+                  </span>
+                </div>
+              )}
               {/* 顶部实时综合分预览条 */}
               <div className="flex items-center justify-between gap-3 rounded-lg border border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5">
                 <div className="flex items-center gap-2.5">
@@ -1692,8 +1710,8 @@ export const CompetencyAssessPage: React.FC = () => {
               <LivePreviewStrip
                 tone="emerald"
                 icon={<Sparkles className="h-4 w-4" />}
-                title={`已识别 ${discoveredContribs.length} 项高价值业务实绩`}
-                detail="核验入账后直接计入个人贡献积分与综合能力评估分"
+                title={`已识别 ${discoveredContribs.length} 项高价值业务实绩（辅助建议）`}
+                detail="需人工核验并点击「核验入账」后计入个人贡献积分与综合能力评估分"
                 right={
                   <div className="text-right tabular-nums">
                     <div className="text-[10.5px] opacity-75">可计入总分</div>

@@ -8,14 +8,18 @@ import {
   ChevronDown,
   Compass,
   Cpu,
+  KeyRound,
+  Lock,
   PackageCheck,
   Plus,
   RotateCcw,
   Save,
+  Search,
   Sparkles,
   Trash2,
   TrendingUp,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { Drawer } from '@/components/common/Drawer';
 import { SegmentedTabs, SurfaceCard } from '@/components/ui/StripeKit';
@@ -26,6 +30,12 @@ import {
   type AiKnowledgeEntry,
   type AiPlatformConfig,
 } from '@/config/aiAgents';
+import {
+  MASKED_API_KEY,
+  aiAssistantApi,
+  sanitizePlatformConfig,
+  type RagSearchHit,
+} from '@/services/api/aiAssistant.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import { getTodayStr } from '@/utils/date';
 
@@ -61,10 +71,11 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   compact = false,
   onSaved,
 }) => {
-  const { aiPlatformConfig, updateAiPlatformConfig, resetAiPlatformConfig } = useOAStore();
+  const { articles, aiPlatformConfig, updateAiPlatformConfig, resetAiPlatformConfig, pushToast } =
+    useOAStore();
 
   const [draft, setDraft] = useState<AiPlatformConfig>(() =>
-    cloneAiPlatformConfig(aiPlatformConfig)
+    sanitizePlatformConfig(cloneAiPlatformConfig(aiPlatformConfig))
   );
   const [selectedAgentId, setSelectedAgentId] = useState<string>(
     initialAgentId || aiPlatformConfig.agents[1]?.id || aiPlatformConfig.agents[0]?.id || ''
@@ -72,9 +83,23 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   const [tab, setTab] = useState<'knowledge' | 'profile' | 'llm'>('knowledge');
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // API Key 严格掩码态：输入框永不回显明文，仅在用户主动输入新 Key 时提交更新
+  const [newApiKeyInput, setNewApiKeyInput] = useState('');
+  const [clearApiKeyFlag, setClearApiKeyFlag] = useState(false);
+
+  // 语义检索预览（/api/v1/ai/rag-search）
+  const [ragQuery, setRagQuery] = useState('');
+  const [ragScope, setRagScope] = useState<'current' | 'all'>('current');
+  const [ragLoading, setRagLoading] = useState(false);
+  const [ragHits, setRagHits] = useState<RagSearchHit[] | null>(null);
+  const [ragSourceLabel, setRagSourceLabel] = useState<string>('');
 
   useEffect(() => {
-    setDraft(cloneAiPlatformConfig(aiPlatformConfig));
+    setDraft(sanitizePlatformConfig(cloneAiPlatformConfig(aiPlatformConfig)));
+    setNewApiKeyInput('');
+    setClearApiKeyFlag(false);
   }, [aiPlatformConfig]);
 
   useEffect(() => {
@@ -83,6 +108,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
   const activeAgent =
     draft.agents.find((a) => a.id === selectedAgentId) || draft.agents[0];
+  const hasSavedApiKey = Boolean(draft.llm.apiKey) && !clearApiKeyFlag;
 
   const updateAgent = (agentId: string, patch: Partial<AiAgentProfile>) => {
     setDraft((prev) => ({
@@ -112,7 +138,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
           category: '部门规范',
           title: '部门核心协作与审批指引',
           keywords: ['流程', '规范', '审批', '部门'],
-          answer: '请在此维护贵司该部门的具体制度、标准话术或操作指引，保存后员工提问即刻生效。',
+          answer: '请在此维护本部门的具体制度、标准话术或操作指引，保存后即刻生效。',
           updatedAt: getTodayStr(),
         },
       ],
@@ -125,6 +151,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
   const removeAgent = (agentId: string) => {
     const nextAgents = draft.agents.filter((a) => a.id !== agentId || a.builtIn);
     setDraft((prev) => ({ ...prev, agents: nextAgents }));
+    void aiAssistantApi.deleteAiAgentApi(agentId);
     if (selectedAgentId === agentId) {
       setSelectedAgentId(nextAgents[0]?.id || '');
     }
@@ -160,14 +187,77 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
     updateAgent(activeAgent.id, {
       knowledgeItems: activeAgent.knowledgeItems.filter((k) => k.id !== entryId),
     });
+    void aiAssistantApi.deleteAiKnowledgeEntry(activeAgent.id, entryId);
     if (editingEntryId === entryId) setEditingEntryId(null);
   };
 
-  const handleSave = () => {
-    updateAiPlatformConfig(() => cloneAiPlatformConfig(draft));
-    setSavedFlash(true);
-    window.setTimeout(() => setSavedFlash(false), 1600);
-    onSaved?.();
+  const runRagPreview = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? ragQuery).trim();
+    if (!q) {
+      setRagHits(null);
+      return;
+    }
+    if (overrideQuery !== undefined) setRagQuery(overrideQuery);
+    setRagLoading(true);
+    try {
+      const res = await aiAssistantApi.searchAiRag({
+        query: q,
+        agentId: ragScope === 'current' ? activeAgent?.id : 'all',
+        agents: draft.agents,
+        articles,
+        includeArticles: draft.llm.includeCompanyArticles,
+        topK: 4,
+      });
+      setRagHits(res.data);
+      setRagSourceLabel(
+        res.source === 'remote' ? '向量语义检索' : '本地知识匹配'
+      );
+    } finally {
+      setRagLoading(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const llmRes = await aiAssistantApi.saveAiLlmConfig({
+        llm: draft.llm,
+        newPlainApiKey: newApiKeyInput,
+        clearApiKey: clearApiKeyFlag,
+      });
+
+      const prevIds = new Set(aiPlatformConfig.agents.map((a) => a.id));
+      const syncJobs: Promise<unknown>[] = [];
+      for (const ag of draft.agents) {
+        syncJobs.push(aiAssistantApi.saveAiAgent(ag, !prevIds.has(ag.id)));
+        const prevAg = aiPlatformConfig.agents.find((p) => p.id === ag.id);
+        const prevKbIds = new Set((prevAg?.knowledgeItems || []).map((k) => k.id));
+        for (const kb of ag.knowledgeItems) {
+          syncJobs.push(aiAssistantApi.saveAiKnowledgeEntry(ag.id, kb, !prevKbIds.has(kb.id)));
+        }
+      }
+      await Promise.allSettled(syncJobs);
+
+      const finalConfig = sanitizePlatformConfig({
+        ...cloneAiPlatformConfig(draft),
+        llm: llmRes.data,
+        updatedAt: getTodayStr(),
+      });
+
+      setDraft(finalConfig);
+      setNewApiKeyInput('');
+      setClearApiKeyFlag(false);
+      updateAiPlatformConfig(() => finalConfig);
+      setSavedFlash(true);
+      window.setTimeout(() => setSavedFlash(false), 1600);
+      if (newApiKeyInput.trim()) {
+        pushToast(`模型密钥已加密保存（掩码显示 ${MASKED_API_KEY}）`, 'success');
+      }
+      onSaved?.();
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -201,8 +291,11 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
           <button
             type="button"
             onClick={() => {
+              aiAssistantApi.clearSessionCustomApiKey();
               resetAiPlatformConfig();
-              setDraft(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG));
+              setDraft(sanitizePlatformConfig(cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG)));
+              setNewApiKeyInput('');
+              setClearApiKeyFlag(false);
             }}
             className="oa-btn-ghost h-8 px-2.5 text-xs"
           >
@@ -211,9 +304,10 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
           </button>
           <motion.button
             type="button"
+            disabled={saving}
             whileTap={{ scale: 0.97 }}
-            onClick={handleSave}
-            className="oa-btn-brand h-8 px-3.5 text-xs"
+            onClick={() => void handleSave()}
+            className="oa-btn-brand h-8 px-3.5 text-xs disabled:opacity-60"
           >
             {savedFlash ? (
               <>
@@ -223,7 +317,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             ) : (
               <>
                 <Save className="h-3.5 w-3.5" />
-                保存并生效
+                {saving ? '保存中...' : '保存并生效'}
               </>
             )}
           </motion.button>
@@ -477,6 +571,157 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             </div>
           )}
         </SurfaceCard>
+
+        {/* 语义检索效果预览（直连 /api/v1/ai/rag-search） */}
+        <div className="mt-4">
+          <SurfaceCard
+            title="知识命中与语义检索预览"
+            icon={<Search className="h-3.5 w-3.5" />}
+            tone="emerald"
+            badge={ragSourceLabel || undefined}
+            extra={
+              <div className="inline-flex items-center gap-1 rounded-lg bg-[#F1F5F9] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setRagScope('current')}
+                  className={`rounded-md px-2 py-0.5 font-medium transition ${
+                    ragScope === 'current'
+                      ? 'bg-white text-[#1D46B8] shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  仅当前助理
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRagScope('all')}
+                  className={`rounded-md px-2 py-0.5 font-medium transition ${
+                    ragScope === 'all'
+                      ? 'bg-white text-[#1D46B8] shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  全库检索
+                </button>
+              </div>
+            }
+          >
+            <div className="space-y-3">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void runRagPreview();
+                }}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <div className="relative min-w-[220px] flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={ragQuery}
+                    onChange={(e) => setRagQuery(e.target.value)}
+                    placeholder="输入员工常见问法测试知识命中，如：试用期怎么转正、18% 毛利红线..."
+                    className="oa-input h-8 w-full pl-8 pr-7 text-xs"
+                  />
+                  {ragQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRagQuery('');
+                        setRagHits(null);
+                      }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  disabled={!ragQuery.trim() || ragLoading}
+                  className="oa-btn-brand h-8 shrink-0 px-3 text-xs disabled:opacity-45"
+                >
+                  {ragLoading ? '检索中...' : '测试检索'}
+                </button>
+                <div className="flex flex-wrap items-center gap-1">
+                  {['转正条件', '发薪日', '毛利红线', 'KCP验收'].map((sample) => (
+                    <button
+                      key={sample}
+                      type="button"
+                      onClick={() => void runRagPreview(sample)}
+                      className="rounded-full border border-[#DCE3EE] bg-[#FAFBFD] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-[#2356D8] hover:bg-[#EEF3FF] hover:text-[#1D46B8]"
+                    >
+                      {sample}
+                    </button>
+                  ))}
+                </div>
+              </form>
+
+              {ragHits !== null && (
+                ragHits.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-[#DCE3EE] py-5 text-center text-xs text-slate-400">
+                    未命中匹配制度条目，建议补充对应知识问答或关键词
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+                    {ragHits.map((hit) => (
+                      <div
+                        key={`${hit.sourceType}-${hit.id}`}
+                        className="flex items-start justify-between gap-3 px-3.5 py-2.5 transition hover:bg-[#FAFBFD]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                hit.sourceType === 'knowledge'
+                                  ? 'bg-[#EEF3FF] text-[#1D46B8]'
+                                  : 'bg-emerald-50 text-[#0F8A5F]'
+                              }`}
+                            >
+                              {hit.sourceType === 'knowledge' ? hit.agentName : '企业公告库'}
+                            </span>
+                            <span className="text-xs font-bold text-slate-900">{hit.title}</span>
+                          </div>
+                          <p className="mt-1 line-clamp-2 text-[11.5px] leading-relaxed text-slate-500">
+                            {hit.snippet}
+                          </p>
+                          {hit.matchedTerms.length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {hit.matchedTerms.map((term) => (
+                                <span
+                                  key={term}
+                                  className="rounded bg-[#F3F6FA] px-1.5 py-0.5 text-[10px] text-slate-500"
+                                >
+                                  命中：{term}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1.5">
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[10.5px] font-bold text-[#0F8A5F] tabular-nums ring-1 ring-inset ring-emerald-200/80">
+                            相关度 {hit.score}%
+                          </span>
+                          {hit.sourceType === 'knowledge' && hit.agentId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedAgentId(hit.agentId!);
+                                setEditingEntryId(hit.id);
+                              }}
+                              className="text-[11px] font-semibold text-[#2356D8] hover:underline"
+                            >
+                              定位编辑
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              )}
+            </div>
+          </SurfaceCard>
+        </div>
         </motion.div>
       )}
 
@@ -555,7 +800,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block font-medium text-slate-600">
-                角色人设提示词（System Prompt）
+                角色人设提示词
               </label>
               <textarea
                 rows={2}
@@ -670,16 +915,44 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block font-medium text-slate-600">API Key</label>
-                      <input
-                        type="password"
-                        value={draft.llm.apiKey}
-                        onChange={(e) =>
-                          setDraft((p) => ({ ...p, llm: { ...p.llm, apiKey: e.target.value } }))
-                        }
-                        placeholder="sk-..."
-                        className="oa-input font-mono"
-                      />
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label className="font-medium text-slate-600">API Key</label>
+                        {hasSavedApiKey && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                            <Lock className="h-2.5 w-2.5" />
+                            已保存 {MASKED_API_KEY}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setClearApiKeyFlag(true);
+                                setNewApiKeyInput('');
+                              }}
+                              title="清除已保存密钥"
+                              className="ml-0.5 rounded-full text-emerald-700 hover:text-[#DC2626]"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </span>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <KeyRound className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={newApiKeyInput}
+                          onChange={(e) => {
+                            setNewApiKeyInput(e.target.value);
+                            if (clearApiKeyFlag) setClearApiKeyFlag(false);
+                          }}
+                          placeholder={
+                            hasSavedApiKey
+                              ? `已配置 ${MASKED_API_KEY}，输入新密钥可覆盖`
+                              : 'sk-（保存后严格掩码显示 sk-****）'
+                          }
+                          className="oa-input pl-8 font-mono"
+                        />
+                      </div>
                     </div>
                   </div>
                 </motion.div>

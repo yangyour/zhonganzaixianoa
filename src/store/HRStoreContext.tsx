@@ -9,6 +9,12 @@ import {
   INITIAL_SALARY_HONOR_LOGS,
   calcAvgCompetency,
 } from '@/mock/hrSeedData';
+import { isRemoteApiMode } from '@/services/api/auth.api';
+import {
+  canManageCompensation,
+  canViewEmployeeSalary,
+  hrApi,
+} from '@/services/api/hr.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import type {
   CompetencyFiveScores,
@@ -34,6 +40,12 @@ import {
 import { getTodayStr } from '@/utils/date';
 
 const HR_STORAGE_KEY = 'zhonganoa_hr_light_state_v1';
+
+let hrUidSeq = 0;
+function nextHrUid(prefix: string): string {
+  hrUidSeq += 1;
+  return `${prefix}-${Date.now()}-${hrUidSeq}`;
+}
 
 interface HrPersistedState {
   employees: HrEmployeeArchive[];
@@ -62,6 +74,8 @@ export interface EmployeeLiveOaMetrics {
 interface HRStoreValue extends HrPersistedState {
   activeEmployee360: HrEmployeeArchive | null;
   discoveredContribs: DiscoveredContributionSuggestion[];
+  canViewAllSalaries: boolean;
+  canViewSalaryOf: (target: { id?: string; empId?: string; name?: string; empName?: string; username?: string }) => boolean;
   openEmployee360: (idOrName: string) => void;
   closeEmployee360: () => void;
   getLiveOaMetrics: (emp: HrEmployeeArchive) => EmployeeLiveOaMetrics;
@@ -89,6 +103,13 @@ interface HRStoreValue extends HrPersistedState {
     detail: string,
     nextTitle?: string
   ) => void;
+  offboardEmployeeWithHandover: (payload: {
+    empId: string;
+    detail: string;
+    successorName?: string;
+    customerIds?: string[];
+    syncActiveProjects?: boolean;
+  }) => void;
   addCandidate: (payload: {
     name: string;
     applyTitle: string;
@@ -115,7 +136,7 @@ interface HRStoreValue extends HrPersistedState {
     }
   ) => void;
   advanceCandidateStage: (candId: string) => void;
-  onboardCandidate: (candId: string) => void;
+  onboardCandidate: (candId: string) => string | null;
   submitLeaveRequest: (payload: Omit<HrLeaveRequest, 'id' | 'code' | 'status'>) => void;
   decideLeaveRequest: (id: string, decision: '已通过' | '驳回') => void;
   releaseAllPendingPayrolls: () => void;
@@ -205,6 +226,32 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [state, setState] = useState<HrPersistedState>(() => loadInitialHrState());
   const [drawerEmpId, setDrawerEmpId] = useState<string | null>(null);
+
+  const canViewAllSalaries = useMemo(() => canManageCompensation(user), [user]);
+  const canViewSalaryOf = useCallback(
+    (target: { id?: string; empId?: string; name?: string; empName?: string; username?: string }) =>
+      canViewEmployeeSalary(user, target),
+    [user]
+  );
+
+  useEffect(() => {
+    if (!isRemoteApiMode()) return;
+    const controller = new AbortController();
+    void hrApi
+      .bootstrapHrState(undefined, controller.signal)
+      .then((res) => {
+        if (res.source === 'remote') {
+          setState((prev) => ({
+            ...prev,
+            ...res.data,
+          }));
+        }
+      })
+      .catch(() => {
+        // 忽略中断或远端未就绪时的静默降级
+      });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     try {
@@ -311,10 +358,10 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       competencyScores?: CompetencyFiveScores;
     }) => {
       const today = getTodayStr();
-      const newId = `emp-${Date.now()}`;
+      const newId = nextHrUid('emp');
       const codeNum = String(state.employees.length + 16).padStart(3, '0');
       const extraVendorCerts: EmployeeCertificate[] = (payload.vendorCerts || []).map((v, idx) => ({
-        id: `cert-v-${Date.now()}-${idx}`,
+        id: nextHrUid(`cert-v-${idx}`),
         name: `${v}原厂专业认证`,
         category: '原厂认证',
         vendor: v,
@@ -422,6 +469,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         attendanceList: [att, ...prev.attendanceList],
         payrollSlips: [slip, ...prev.payrollSlips],
       }));
+      void hrApi.createEmployee(payload, archive);
       pushToast(`已建立 ${archive.name} 的全周期员工档案`, 'success');
     },
     [state.employees.length, pushToast]
@@ -429,13 +477,14 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const addEmployeeCertificate = useCallback(
     (empId: string, cert: Omit<EmployeeCertificate, 'id'>) => {
-      const item: EmployeeCertificate = { ...cert, id: `cert-${Date.now()}` };
+      const item: EmployeeCertificate = { ...cert, id: nextHrUid('cert') };
       setState((prev) => ({
         ...prev,
         employees: prev.employees.map((e) =>
           e.id === empId ? { ...e, certificates: [item, ...e.certificates] } : e
         ),
       }));
+      void hrApi.addEmployeeCertificateApi(empId, cert, item);
       pushToast(`已归档证书：${cert.name}`, 'success');
     },
     [pushToast]
@@ -456,6 +505,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : e
         ),
       }));
+      void hrApi.renewEmployeeCertificateApi(empId, certId, nextExpireDate);
       pushToast(`证书有效期已更新至 ${nextExpireDate}`, 'success');
     },
     [pushToast]
@@ -474,7 +524,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         employees: prev.employees.map((e) => {
           if (e.id !== empId) return e;
           const milestone = {
-            id: `ms-${Date.now()}`,
+            id: nextHrUid('ms'),
             date: today,
             event: action,
             detail,
@@ -504,9 +554,24 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
         }),
       }));
+      void hrApi.applyLifecycleEventApi(empId, action, detail, nextTitle);
       pushToast(`已记录${action}并更新档案轨迹`, 'success');
     },
     [pushToast]
+  );
+
+  const offboardEmployeeWithHandover = useCallback(
+    (payload: {
+      empId: string;
+      detail: string;
+      successorName?: string;
+      customerIds?: string[];
+      syncActiveProjects?: boolean;
+    }) => {
+      applyLifecycleEvent(payload.empId, '离职归档', payload.detail);
+      void hrApi.offboardWithHandoverApi(payload);
+    },
+    [applyLifecycleEvent]
   );
 
   const addCandidate = useCallback(
@@ -531,7 +596,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const bench = state.portraitMolds[moldKey].benchmarkScores;
       const boost = payload.vendorCerts.length >= 2 ? 2 : -4;
       const cand: HrCandidateRecord = {
-        id: `cand-${Date.now()}`,
+        id: nextHrUid('cand'),
         code: `ZP-202612-${String(state.candidates.length + 6).padStart(2, '0')}`,
         name: payload.name.trim(),
         applyTitle: payload.applyTitle.trim(),
@@ -557,6 +622,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updatedAt: getTodayStr(),
       };
       setState((prev) => ({ ...prev, candidates: [cand, ...prev.candidates] }));
+      void hrApi.createCandidateApi(payload, cand);
       pushToast(`候选人 ${cand.name} 已录入并完成画像匹配`, 'success');
     },
     [state.candidates.length, state.portraitMolds, pushToast]
@@ -595,6 +661,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
         }),
       }));
+      void hrApi.updateCandidateInterviewApi(candId, patch);
       pushToast(
         nextStageLabel
           ? `已保存面试评估并推进至「${nextStageLabel}」`
@@ -607,36 +674,39 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const advanceCandidateStage = useCallback(
     (candId: string) => {
-      let nextLabel = '';
+      let nextStageValue: HrCandidateStage | '' = '';
       setState((prev) => ({
         ...prev,
         candidates: prev.candidates.map((c) => {
           if (c.id !== candId) return c;
           const idx = CANDIDATE_STAGE_FLOW.indexOf(c.stage);
           const next = CANDIDATE_STAGE_FLOW[Math.min(idx + 1, CANDIDATE_STAGE_FLOW.length - 2)];
-          nextLabel = next;
+          nextStageValue = next;
           return { ...c, stage: next, updatedAt: getTodayStr() };
         }),
       }));
-      if (nextLabel) pushToast(`候选人已推进至「${nextLabel}」`, 'success');
+      if (nextStageValue) {
+        void hrApi.advanceCandidateStageApi(candId, nextStageValue);
+        pushToast(`候选人已推进至「${nextStageValue}」`, 'success');
+      }
     },
     [pushToast]
   );
 
   const onboardCandidate = useCallback(
-    (candId: string) => {
+    (candId: string): string | null => {
       const cand = state.candidates.find((c) => c.id === candId);
-      if (!cand || cand.stage === '已入职') return;
+      if (!cand || cand.stage === '已入职') return null;
 
       const today = getTodayStr();
-      const newId = `emp-${Date.now()}`;
+      const newId = nextHrUid('emp');
       const codeNum = String(state.employees.length + 16).padStart(3, '0');
       const parsedK = parseInt(cand.expectedSalaryK, 10);
       const baseSalary = Number.isFinite(parsedK) && parsedK > 0 ? parsedK * 1000 : 18000;
 
       const certs: EmployeeCertificate[] = [
         {
-          id: `cert-edu-${Date.now()}`,
+          id: nextHrUid('cert-edu'),
           name: `${cand.education}学历学位证书`,
           category: '学历学位',
           level: `全日制${cand.education}`,
@@ -644,7 +714,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           issueDate: '2020-06-28',
         },
         ...cand.vendorCerts.map((v, idx) => ({
-          id: `cert-v-${Date.now()}-${idx}`,
+          id: nextHrUid(`cert-v-${idx}`),
           name: `${v}原厂专业技术/销售认证`,
           category: '原厂认证' as const,
           vendor: v,
@@ -696,7 +766,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ],
         milestones: [
           {
-            id: `ms-${Date.now()}`,
+            id: nextHrUid('ms'),
             date: today,
             event: '入职建档',
             detail: `Offer 录用入职 ${cand.dept}（面试官：${cand.interviewer}）`,
@@ -732,7 +802,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ],
         payrollSlips: [
           {
-            id: `pay-${Date.now()}`,
+            id: nextHrUid('pay'),
             month: '2026-12',
             empId: newId,
             empName: cand.name,
@@ -748,7 +818,9 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...prev.payrollSlips,
         ],
       }));
-      pushToast(`${cand.name} 已办理入职并生成员工全周期档案`, 'success');
+      void hrApi.onboardCandidateApi(candId, newEmp);
+      pushToast(`${cand.name} 已办理入职并生成员工全周期档案（${newEmp.empCode}）`, 'success');
+      return newId;
     },
     [state.candidates, state.employees.length, pushToast]
   );
@@ -757,11 +829,12 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     (payload: Omit<HrLeaveRequest, 'id' | 'code' | 'status'>) => {
       const req: HrLeaveRequest = {
         ...payload,
-        id: `lv-${Date.now()}`,
+        id: nextHrUid('lv'),
         code: `JQ-202612-${String(state.leaveRequests.length + 19).padStart(3, '0')}`,
         status: '待处理',
       };
       setState((prev) => ({ ...prev, leaveRequests: [req, ...prev.leaveRequests] }));
+      void hrApi.submitLeaveRequestApi(payload, req);
       pushToast('假勤申请已提交', 'success');
     },
     [state.leaveRequests.length, pushToast]
@@ -775,21 +848,31 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           r.id === id ? { ...r, status: decision } : r
         ),
       }));
+      void hrApi.decideLeaveRequestApi(id, decision);
       pushToast(`假勤单已${decision}`, decision === '已通过' ? 'success' : 'warning');
     },
     [pushToast]
   );
 
   const releaseAllPendingPayrolls = useCallback(() => {
+    if (!canViewAllSalaries) {
+      pushToast('仅人事或财务管理员可执行批量发薪', 'warning');
+      return;
+    }
     setState((prev) => ({
       ...prev,
       payrollSlips: prev.payrollSlips.map((p) => ({ ...p, status: '已发放' })),
     }));
+    void hrApi.releaseAllPayrollsApi(user);
     pushToast('本月待发工资条已全部确认发放', 'success');
-  }, [pushToast]);
+  }, [canViewAllSalaries, user, pushToast]);
 
   const releaseSinglePayroll = useCallback(
     (slipId: string) => {
+      if (!canViewAllSalaries) {
+        pushToast('仅人事或财务管理员可确认发放工资条', 'warning');
+        return;
+      }
       let empName = '';
       setState((prev) => ({
         ...prev,
@@ -799,9 +882,10 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           return { ...p, status: '已发放' };
         }),
       }));
+      void hrApi.releaseSinglePayrollApi(user, slipId);
       if (empName) pushToast(`已向 ${empName} 发放本月电子工资条`, 'success');
     },
-    [pushToast]
+    [canViewAllSalaries, user, pushToast]
   );
 
   const recordSalaryOrHonor = useCallback(
@@ -812,6 +896,10 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       honorTitle?: string;
       reason: string;
     }) => {
+      if (payload.changeType !== '荣誉表彰' && !canViewAllSalaries) {
+        pushToast('仅人事或财务管理员可登记调薪变动', 'warning');
+        return;
+      }
       const emp = state.employees.find((e) => e.id === payload.empId);
       if (!emp) return;
       const today = getTodayStr();
@@ -823,7 +911,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const raisePct = before > 0 ? Number((((after - before) / before) * 100).toFixed(1)) : 0;
 
       const logItem: HrSalaryHonorLog = {
-        id: `sh-${Date.now()}`,
+        id: nextHrUid('sh'),
         year: 2026,
         date: today,
         empId: emp.id,
@@ -894,7 +982,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
             milestones: [
               ...e.milestones,
               {
-                id: `ms-${Date.now()}`,
+                id: nextHrUid('ms'),
                 date: today,
                 event: payload.changeType === '荣誉表彰' ? '年度表彰' : '晋升调级',
                 detail: `${payload.changeType}${
@@ -905,9 +993,10 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
         }),
       }));
+      void hrApi.recordSalaryOrHonorApi(user, payload, logItem);
       pushToast(`已登记 ${emp.name} 的${payload.changeType}并记入个人成长档案`, 'success');
     },
-    [state.employees, pushToast]
+    [canViewAllSalaries, state.employees, user, pushToast]
   );
 
   const calibrateEmployeePerf = useCallback(
@@ -944,12 +1033,14 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           };
         }),
       }));
+      void hrApi.calibratePerformanceApi(empId, grade, score, note);
       pushToast('绩效核定结果已更新并联动人才九宫格', 'success');
     },
     [pushToast]
   );
 
   const archiveCyclePerfToFiles = useCallback(() => {
+    void hrApi.archiveCyclePerformanceApi(2026);
     pushToast('本周期全员绩效结果已归档至员工历年档案', 'success');
   }, [pushToast]);
 
@@ -973,6 +1064,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
             : e
         ),
       }));
+      void hrApi.saveCompetencyAssessmentApi(empId, scores, note, developmentAction);
       pushToast('年度能力评估已保存，九宫格与人才画像已刷新', 'success');
     },
     [pushToast]
@@ -985,7 +1077,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       autoKeyToDismiss?: string
     ) => {
       const rec: ContributionRecord = {
-        id: `ct-${Date.now()}`,
+        id: nextHrUid('ct'),
         year: 2026,
         dimension: item.dimension,
         title: item.title.trim(),
@@ -1003,6 +1095,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           e.id === empId ? { ...e, contributions: [rec, ...e.contributions] } : e
         ),
       }));
+      void hrApi.addContributionApi(empId, item, rec);
       pushToast(`已核验入账（+${item.points} 贡献值）`, 'success');
     },
     [user?.name, pushToast]
@@ -1017,12 +1110,14 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const saveEmployeeIdp = useCallback(
     (empId: string, plan: EmployeeIdpPlan) => {
+      const savedPlan = { ...plan, updatedAt: getTodayStr() };
       setState((prev) => ({
         ...prev,
         employees: prev.employees.map((e) =>
-          e.id === empId ? { ...e, idpPlan: { ...plan, updatedAt: getTodayStr() } } : e
+          e.id === empId ? { ...e, idpPlan: savedPlan } : e
         ),
       }));
+      void hrApi.saveEmployeeIdpApi(empId, savedPlan);
       pushToast('个人培养与导师带教方案已写入员工档案', 'success');
     },
     [pushToast]
@@ -1065,6 +1160,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           },
         },
       }));
+      void hrApi.updatePortraitMoldApi(track, patch);
       pushToast(`${track}标杆人才画像模具已保存`, 'success');
     },
     [pushToast]
@@ -1082,6 +1178,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
           },
         },
       }));
+      void hrApi.syncMoldToRecruitmentApi(track);
       pushToast(`已将「${track}」标杆画像同步至招聘选才标准`, 'success');
     },
     [pushToast]
@@ -1092,6 +1189,8 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ...state,
       activeEmployee360,
       discoveredContribs,
+      canViewAllSalaries,
+      canViewSalaryOf,
       openEmployee360,
       closeEmployee360,
       getLiveOaMetrics,
@@ -1099,6 +1198,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addEmployeeCertificate,
       renewEmployeeCertificate,
       applyLifecycleEvent,
+      offboardEmployeeWithHandover,
       addCandidate,
       updateCandidateInterview,
       advanceCandidateStage,
@@ -1121,6 +1221,8 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       state,
       activeEmployee360,
       discoveredContribs,
+      canViewAllSalaries,
+      canViewSalaryOf,
       openEmployee360,
       closeEmployee360,
       getLiveOaMetrics,
@@ -1128,6 +1230,7 @@ export const HRStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addEmployeeCertificate,
       renewEmployeeCertificate,
       applyLifecycleEvent,
+      offboardEmployeeWithHandover,
       addCandidate,
       updateCandidateInterview,
       advanceCandidateStage,

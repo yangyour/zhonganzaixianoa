@@ -16,6 +16,7 @@ import {
   Download,
   FileBadge2,
   GraduationCap,
+  Lock,
   MapPin,
   Plus,
   Printer,
@@ -93,6 +94,10 @@ import {
   type TableDensity,
 } from '@/components/ui/TableKit';
 import { calcPortraitMatchScore } from '@/mock/hrSeedData';
+import {
+  filterAuthorizedPayrolls,
+  filterAuthorizedSalaryLogs,
+} from '@/services/api/hr.api';
 import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import type {
@@ -125,7 +130,14 @@ const VENDOR_CERT_CHOICES = ['华为', '深信服', 'IP-guard', '腾讯云', '�
  * ========================================================================== */
 export const EmployeeArchivePage: React.FC = () => {
   const { pushToast, hasPermission } = useOAStore();
-  const { employees, portraitMolds, openEmployee360, getLiveOaMetrics, addEmployee } = useHRStore();
+  const {
+    employees,
+    portraitMolds,
+    canViewSalaryOf,
+    openEmployee360,
+    getLiveOaMetrics,
+    addEmployee,
+  } = useHRStore();
 
   const [statusFilter, setStatusFilter] = useState<'active' | 'probation' | 'resigned' | 'all'>('all');
   const [empViewMode, setEmpViewMode] = useState<'table' | 'org' | 'certs'>('table');
@@ -575,31 +587,38 @@ export const EmployeeArchivePage: React.FC = () => {
                         </div>
                       </td>
                       <td className={`px-3 ${cellPy}`}>
-                        <div className="flex items-center gap-2.5">
-                          <div className="space-y-0.5">
-                            <div className="flex items-center gap-1.5">
-                              <StatusBadge value={emp.currentPerfGrade} />
-                              {latestRec && latestRec.raisePercent > 0 && (
-                                <span className="text-[11px] font-semibold text-[#0F8A5F] tabular-nums">
-                                  +{latestRec.raisePercent}%
-                                </span>
+                        {(() => {
+                          const showSalary = canViewSalaryOf(emp);
+                          return (
+                            <div className="flex items-center gap-2.5">
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-1.5">
+                                  <StatusBadge value={emp.currentPerfGrade} />
+                                  {showSalary && latestRec && latestRec.raisePercent > 0 && (
+                                    <span className="text-[11px] font-semibold text-[#0F8A5F] tabular-nums">
+                                      +{latestRec.raisePercent}%
+                                    </span>
+                                  )}
+                                </div>
+                                {latestRec && latestRec.honors.length > 0 && (
+                                  <div className="flex items-center gap-1 text-[10.5px] font-medium text-[#B45309]">
+                                    <Award className="h-3 w-3 shrink-0" />
+                                    <span className="max-w-[120px] truncate">{latestRec.honors[0]}</span>
+                                  </div>
+                                )}
+                              </div>
+                              {showSalary && (
+                                <Sparkline
+                                  data={salaryPoints}
+                                  color={latestRec?.raisePercent ? '#0F8A5F' : '#94A3B8'}
+                                  width={48}
+                                  height={20}
+                                  showEndDot={false}
+                                />
                               )}
                             </div>
-                            {latestRec && latestRec.honors.length > 0 && (
-                              <div className="flex items-center gap-1 text-[10.5px] font-medium text-[#B45309]">
-                                <Award className="h-3 w-3 shrink-0" />
-                                <span className="max-w-[120px] truncate">{latestRec.honors[0]}</span>
-                              </div>
-                            )}
-                          </div>
-                          <Sparkline
-                            data={salaryPoints}
-                            color={latestRec?.raisePercent ? '#0F8A5F' : '#94A3B8'}
-                            width={48}
-                            height={20}
-                            showEndDot={false}
-                          />
-                        </div>
+                          );
+                        })()}
                       </td>
                       <td className={`px-3 ${cellPy}`}>
                         <div className="w-32 space-y-1">
@@ -838,6 +857,15 @@ export const EmployeeArchivePage: React.FC = () => {
                   />
                 </FormField>
               </div>
+
+              <FormField label="持有原厂认证（官方徽标多选）">
+                <VendorPickerGrid
+                  vendors={VENDOR_CERT_CHOICES}
+                  selected={fVendors}
+                  onChange={setFVendors}
+                  multiple
+                />
+              </FormField>
             </div>
           </DrawerSection>
         </div>
@@ -877,18 +905,28 @@ const FUNNEL_STAGE_COLORS = [
 export const RecruitmentPage: React.FC = () => {
   const navigate = useNavigate();
   const { pushToast } = useOAStore();
-  const { candidates, portraitMolds, addCandidate, advanceCandidateStage, onboardCandidate } =
-    useHRStore();
+  const {
+    employees,
+    candidates,
+    portraitMolds,
+    canViewAllSalaries,
+    openEmployee360,
+    addCandidate,
+    advanceCandidateStage,
+    onboardCandidate,
+  } = useHRStore();
 
   const [stageTab, setStageTab] = useState<'全部' | HrCandidateStage>('全部');
   const [recruitView, setRecruitView] = useState<'table' | 'kanban'>('table');
   const [trackFilter, setTrackFilter] = useState<'全部' | PortraitTrackKey>('全部');
   const [keyword, setKeyword] = useState('');
   const [sortState, setSortState] = useState<SortState | null>(null);
-  const [density, setDensity] = useState<TableDensity>('comfortable');
+  const [density] = useState<TableDensity>('comfortable');
 
   const [addOpen, setAddOpen] = useState(false);
   const [interviewCandId, setInterviewCandId] = useState<string | null>(null);
+  const [onboardTargetId, setOnboardTargetId] = useState<string | null>(null);
+  const [open360AfterOnboard, setOpen360AfterOnboard] = useState(true);
   const [cName, setCName] = useState('');
   const [cTitle, setCTitle] = useState('高级售前解决方案架构师');
   const [cTrack, setCTrack] = useState<HrRoleTrack>('售前方案');
@@ -906,6 +944,11 @@ export const RecruitmentPage: React.FC = () => {
   const activeInterviewCand = useMemo(
     () => candidates.find((c) => c.id === interviewCandId) || null,
     [candidates, interviewCandId]
+  );
+
+  const onboardTargetCand = useMemo(
+    () => candidates.find((c) => c.id === onboardTargetId) || null,
+    [candidates, onboardTargetId]
   );
 
   const enrichedCandidates = useMemo(() => {
@@ -971,8 +1014,13 @@ export const RecruitmentPage: React.FC = () => {
   const previewMold = portraitMolds[trackFilter === '全部' ? '售前方案' : trackFilter];
   const cellPy = rowPadY(density);
 
-  const toggleVendorChoice = (v: string) => {
-    setCVendors((prev) => (prev.includes(v) ? prev.filter((x) => x !== v) : [...prev, v]));
+  const handleConfirmOnboard = () => {
+    if (!onboardTargetCand) return;
+    const createdEmpId = onboardCandidate(onboardTargetCand.id);
+    setOnboardTargetId(null);
+    if (open360AfterOnboard && createdEmpId) {
+      openEmployee360(createdEmpId);
+    }
   };
 
   const handleAddCandidate = () => {
@@ -1235,7 +1283,7 @@ export const RecruitmentPage: React.FC = () => {
           candidates={filtered}
           onInspect={(id) => setInterviewCandId(id)}
           onAdvance={advanceCandidateStage}
-          onOnboard={onboardCandidate}
+          onOnboard={(id) => setOnboardTargetId(id)}
           onAddNew={() => setAddOpen(true)}
         />
       ) : (
@@ -1361,15 +1409,19 @@ export const RecruitmentPage: React.FC = () => {
                           面试辅助
                         </ActionPill>
                         {c.stage === 'Offer待入职' ? (
-                          <ActionPill onClick={() => onboardCandidate(c.id)}>
+                          <ActionPill onClick={() => setOnboardTargetId(c.id)}>
                             <UserCheck className="h-3.5 w-3.5" />
                             办理入职
                           </ActionPill>
                         ) : c.stage === '已入职' ? (
-                          <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#0F8A5F]">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            已转档案
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openEmployee360(c.name)}
+                            className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80 transition hover:bg-emerald-100"
+                          >
+                            <CheckCircle2 className="h-3 w-3" />
+                            查看档案
+                          </button>
                         ) : (
                           <ActionPill variant="neutral" onClick={() => advanceCandidateStage(c.id)}>
                             下一阶段
@@ -1463,10 +1515,10 @@ export const RecruitmentPage: React.FC = () => {
               <LivePreviewStrip
                 tone={estScore >= 85 ? 'emerald' : 'brand'}
                 icon={<Sparkles className="h-4 w-4" />}
-                title={`实时画像预估契合度 · ${cTrack}`}
+                title={`画像预估契合度（辅助建议）· ${cTrack}`}
                 detail={
                   estScore >= 85
-                    ? '高度契合公司标杆模具，建议直接推进业务面试'
+                    ? '高度契合岗位标杆模具，请面试官人工复核后推进'
                     : '基础匹配，建议在初筛中重点核验原厂方案或渠道履历'
                 }
                 right={
@@ -1596,6 +1648,105 @@ export const RecruitmentPage: React.FC = () => {
         candidate={activeInterviewCand}
         onClose={() => setInterviewCandId(null)}
       />
+
+      <Modal
+        open={Boolean(onboardTargetCand)}
+        onClose={() => setOnboardTargetId(null)}
+        title={onboardTargetCand ? `Offer 一键转入职 · ${onboardTargetCand.name}` : ''}
+        icon={<UserCheck className="h-4 w-4" />}
+        tone="emerald"
+        maxWidthClass="max-w-lg"
+        footerLeft="确认后生成员工 360° 档案、考勤台账与电子工资条"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setOnboardTargetId(null)}
+              className="oa-btn-ghost text-xs"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmOnboard}
+              className="oa-btn-brand text-xs"
+            >
+              <UserCheck className="h-3.5 w-3.5" />
+              确认办理入职
+            </button>
+          </>
+        }
+      >
+        {onboardTargetCand && (
+          <div className="space-y-4 text-xs">
+            <LivePreviewStrip
+              tone="emerald"
+              icon={<AvatarChip name={onboardTargetCand.name} size="sm" />}
+              title={`${onboardTargetCand.name} · ${onboardTargetCand.applyTitle}`}
+              detail={`${onboardTargetCand.dept} · 拟分配工号 ZA-${String(
+                employees.length + 16
+              ).padStart(3, '0')}`}
+              right={<TrackLevelChip track={onboardTargetCand.track} level="P6" compact />}
+            />
+
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3.5">
+              <div>
+                <div className="text-[11px] text-slate-400">学历与院校</div>
+                <div className="mt-0.5 font-semibold text-slate-800">
+                  {onboardTargetCand.education} · {onboardTargetCand.school}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-400">
+                  {canViewAllSalaries ? 'Offer 录用薪资' : '主面官'}
+                </div>
+                <div className="mt-0.5 font-semibold text-slate-800 tabular-nums">
+                  {canViewAllSalaries
+                    ? onboardTargetCand.expectedSalaryK
+                    : onboardTargetCand.interviewer}
+                </div>
+              </div>
+              <div className="col-span-2">
+                <div className="mb-1.5 text-[11px] text-slate-400">自动转入档案的原厂认证</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {onboardTargetCand.vendorCerts.length > 0 ? (
+                    onboardTargetCand.vendorCerts.map((v) => (
+                      <VendorLogo key={v} brand={v} size="xs" variant="pill" />
+                    ))
+                  ) : (
+                    <span className="text-slate-500">基础学历与岗位履历归档</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={open360AfterOnboard}
+              onClick={() => setOpen360AfterOnboard((v) => !v)}
+              className="flex w-full items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-left transition hover:bg-[#FAFBFD]"
+            >
+              <span className="font-medium text-slate-700">
+                办结入职后立即打开 {onboardTargetCand.name} 的 360° 员工档案
+              </span>
+              <span
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  open360AfterOnboard ? 'bg-[#0F8A5F]' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
+                    open360AfterOnboard ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                  }`}
+                />
+              </span>
+            </button>
+          </div>
+        )}
+      </Modal>
+
+      <Employee360Drawer />
     </PageShell>
   );
 };
@@ -2107,6 +2258,9 @@ export const AttendancePage: React.FC = () => {
                           )}
                           {conflict.tag}
                         </span>
+                        <span className="rounded bg-[#F3F6FA] px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                          辅助建议
+                        </span>
                         <span className="text-[11px] leading-snug text-slate-400">
                           {conflict.detail}
                         </span>
@@ -2255,17 +2409,28 @@ export const AttendancePage: React.FC = () => {
  * 4. 薪酬管理系统 —— 薪酬结构可视化 + 月度工资条精算 + 年度调薪与荣誉登记
  * ========================================================================== */
 export const CompensationPage: React.FC = () => {
+  const { user } = useOAStore();
   const {
     employees,
     payrollSlips,
     salaryHonorLogs,
     attendanceList,
+    canViewAllSalaries,
     getLiveOaMetrics,
     openEmployee360,
     releaseAllPendingPayrolls,
     releaseSinglePayroll,
     recordSalaryOrHonor,
   } = useHRStore();
+
+  const visiblePayrolls = useMemo(
+    () => filterAuthorizedPayrolls(payrollSlips, user),
+    [payrollSlips, user]
+  );
+  const visibleSalaryHonorLogs = useMemo(
+    () => filterAuthorizedSalaryLogs(salaryHonorLogs, user),
+    [salaryHonorLogs, user]
+  );
 
   const [tab, setTab] = useState<'payroll' | 'raises'>('payroll');
   const [keyword, setKeyword] = useState('');
@@ -2277,8 +2442,8 @@ export const CompensationPage: React.FC = () => {
   const [roiDrawerOpen, setRoiDrawerOpen] = useState(false);
   const [activePayslipId, setActivePayslipId] = useState<string | null>(null);
   const activePayslip: HrPayrollSlip | null = useMemo(
-    () => payrollSlips.find((p) => p.id === activePayslipId) || null,
-    [payrollSlips, activePayslipId]
+    () => visiblePayrolls.find((p) => p.id === activePayslipId) || null,
+    [visiblePayrolls, activePayslipId]
   );
   const activeEmps = useMemo(() => employees.filter((e) => e.status !== '已离职'), [employees]);
   const [selEmpId, setSelEmpId] = useState(activeEmps[0]?.id || 'emp-01');
@@ -2290,41 +2455,49 @@ export const CompensationPage: React.FC = () => {
   const [reason, setReason] = useState('');
 
   const totals = useMemo(() => {
-    const base = payrollSlips.reduce((s, p) => s + p.basePay, 0);
-    const perf = payrollSlips.reduce((s, p) => s + p.perfBonus, 0);
-    const contrib = payrollSlips.reduce((s, p) => s + p.contributionBonus, 0);
-    const net = payrollSlips.reduce((s, p) => s + p.netPay, 0);
-    const pending = payrollSlips.filter((p) => p.status === '待发放').length;
-    const releasedPct = Math.round(((payrollSlips.length - pending) / Math.max(1, payrollSlips.length)) * 100);
+    const base = visiblePayrolls.reduce((s, p) => s + p.basePay, 0);
+    const perf = visiblePayrolls.reduce((s, p) => s + p.perfBonus, 0);
+    const contrib = visiblePayrolls.reduce((s, p) => s + p.contributionBonus, 0);
+    const net = visiblePayrolls.reduce((s, p) => s + p.netPay, 0);
+    const pending = visiblePayrolls.filter((p) => p.status === '待发放').length;
+    const releasedPct = visiblePayrolls.length
+      ? Math.round(((visiblePayrolls.length - pending) / visiblePayrolls.length) * 100)
+      : 0;
     return { base, perf, contrib, incentive: perf + contrib, net, pending, releasedPct };
-  }, [payrollSlips]);
+  }, [visiblePayrolls]);
 
   const paySegments = useMemo(
     () => [
       {
         label: '固定基本薪资',
         value: totals.base,
-        displayValue: `¥${(totals.base / 10000).toFixed(2)}万`,
+        displayValue: canViewAllSalaries
+          ? `¥${(totals.base / 10000).toFixed(2)}万`
+          : `¥${totals.base.toLocaleString()}`,
         color: '#2356D8',
       },
       {
         label: '绩效浮动奖金',
         value: totals.perf,
-        displayValue: `¥${(totals.perf / 10000).toFixed(2)}万`,
+        displayValue: canViewAllSalaries
+          ? `¥${(totals.perf / 10000).toFixed(2)}万`
+          : `¥${totals.perf.toLocaleString()}`,
         color: '#0F8A5F',
       },
       {
         label: '突出贡献激励',
         value: totals.contrib,
-        displayValue: `¥${(totals.contrib / 10000).toFixed(2)}万`,
+        displayValue: canViewAllSalaries
+          ? `¥${(totals.contrib / 10000).toFixed(2)}万`
+          : `¥${totals.contrib.toLocaleString()}`,
         color: '#D97706',
       },
     ],
-    [totals]
+    [totals, canViewAllSalaries]
   );
 
   const filteredPayrolls = useMemo(() => {
-    const list = payrollSlips.filter((p) => {
+    const list = visiblePayrolls.filter((p) => {
       if (!keyword.trim()) return true;
       const kw = keyword.trim().toLowerCase();
       return (
@@ -2340,19 +2513,19 @@ export const CompensationPage: React.FC = () => {
       const bv = Number(b[key as keyof typeof b]) || 0;
       return dir === 'asc' ? av - bv : bv - av;
     });
-  }, [payrollSlips, keyword, sortState]);
+  }, [visiblePayrolls, keyword, sortState]);
 
   const filteredSalaryHonorLogs = useMemo(() => {
-    if (!keyword.trim()) return salaryHonorLogs;
+    if (!keyword.trim()) return visibleSalaryHonorLogs;
     const kw = keyword.trim().toLowerCase();
-    return salaryHonorLogs.filter(
+    return visibleSalaryHonorLogs.filter(
       (l) =>
         l.empName.toLowerCase().includes(kw) ||
         l.changeType.toLowerCase().includes(kw) ||
         (l.honorTitle && l.honorTitle.toLowerCase().includes(kw)) ||
         l.reason.toLowerCase().includes(kw)
     );
-  }, [salaryHonorLogs, keyword]);
+  }, [visibleSalaryHonorLogs, keyword]);
 
   const cellPy = rowPadY(density);
 
@@ -2386,142 +2559,216 @@ export const CompensationPage: React.FC = () => {
             value={tab}
             onChange={(v) => setTab(v as typeof tab)}
             options={[
-              { value: 'payroll', label: '12月工资条', count: payrollSlips.length },
-              { value: 'raises', label: '调薪与荣誉', count: salaryHonorLogs.length },
+              {
+                value: 'payroll',
+                label: canViewAllSalaries ? '12月工资条' : '我的电子工资条',
+                count: visiblePayrolls.length,
+              },
+              {
+                value: 'raises',
+                label: canViewAllSalaries ? '调薪与荣誉' : '荣誉与本人调薪',
+                count: visibleSalaryHonorLogs.length,
+              },
             ]}
           />
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜索姓名、部门..."
+            placeholder={canViewAllSalaries ? '搜索姓名、部门...' : '搜索记录...'}
             widthClass="w-40"
           />
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <DensityToggle value={density} onChange={setDensity} />
-          <button
-            type="button"
-            onClick={() => setRoiDrawerOpen(true)}
-            className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
-          >
-            <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
-            人效 ROI
-          </button>
-          <button
-            type="button"
-            onClick={() => setMeritDrawerOpen(true)}
-            className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
-            分位调薪
-          </button>
-          {totals.pending > 0 && (
-            <button
-              type="button"
-              onClick={releaseAllPendingPayrolls}
-              className="oa-btn-subtle h-8 whitespace-nowrap px-2.5 text-xs"
-            >
-              <Send className="h-3.5 w-3.5 shrink-0" />
-              批量发薪 ({totals.pending})
-            </button>
+          {canViewAllSalaries ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setRoiDrawerOpen(true)}
+                className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+              >
+                <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+                人效 ROI
+              </button>
+              <button
+                type="button"
+                onClick={() => setMeritDrawerOpen(true)}
+                className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+                分位调薪
+              </button>
+              {totals.pending > 0 && (
+                <button
+                  type="button"
+                  onClick={releaseAllPendingPayrolls}
+                  className="oa-btn-subtle h-8 whitespace-nowrap px-2.5 text-xs"
+                >
+                  <Send className="h-3.5 w-3.5 shrink-0" />
+                  批量发薪 ({totals.pending})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setAdjustOpen(true)}
+                className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
+              >
+                <Plus className="h-3.5 w-3.5 shrink-0" />
+                调薪 / 荣誉
+              </button>
+            </>
+          ) : (
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-xs font-medium text-slate-600">
+              <Lock className="h-3.5 w-3.5 text-[#2356D8]" />
+              仅本人薪酬可见
+            </span>
           )}
-          <button
-            type="button"
-            onClick={() => setAdjustOpen(true)}
-            className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5 shrink-0" />
-            调薪 / 荣誉
-          </button>
         </div>
       </FilterToolbar>
 
       <MetricBand cols={4}>
-        <MetricTile
-          label="本月实发总额"
-          value={`¥${(totals.net / 10000).toFixed(2)}`}
-          unit="万"
-          sparkline={[25.8, 26.4, 27.1, 27.9, Number((totals.net / 10000).toFixed(2))]}
-          subLabel={`已发放 ${payrollSlips.length - totals.pending} 人 · 待发 ${totals.pending} 人`}
-          icon={<Wallet className="h-3.5 w-3.5" />}
-          tone="brand"
-          highlight
-        />
-        <MetricTile
-          label="绩效与贡献激励池"
-          value={`¥${(totals.incentive / 10000).toFixed(2)}`}
-          unit="万"
-          trend={`占比 ${Math.round((totals.incentive / Math.max(1, totals.base + totals.incentive)) * 100)}%`}
-          subLabel="与绩效等级及能力贡献值联动"
-          icon={<TrendingUp className="h-3.5 w-3.5" />}
-          tone="emerald"
-        />
-        <MetricTile
-          label="本年调薪与荣誉"
-          value={salaryHonorLogs.length}
-          unit="笔"
-          subLabel="已归入员工年度成长档案"
-          icon={<Award className="h-3.5 w-3.5" />}
-          tone="amber"
-        />
-        <MetricTile
-          label="工资条发放进度"
-          value={totals.releasedPct}
-          unit="%"
-          progress={totals.releasedPct}
-          subLabel="支持单份核验与批量发放"
-          icon={<UserCheck className="h-3.5 w-3.5" />}
-          tone="teal"
-        />
+        {canViewAllSalaries ? (
+          <>
+            <MetricTile
+              label="本月实发总额"
+              value={`¥${(totals.net / 10000).toFixed(2)}`}
+              unit="万"
+              sparkline={[25.8, 26.4, 27.1, 27.9, Number((totals.net / 10000).toFixed(2))]}
+              subLabel={`已发放 ${visiblePayrolls.length - totals.pending} 人 · 待发 ${totals.pending} 人`}
+              icon={<Wallet className="h-3.5 w-3.5" />}
+              tone="brand"
+              highlight
+            />
+            <MetricTile
+              label="绩效与贡献激励池"
+              value={`¥${(totals.incentive / 10000).toFixed(2)}`}
+              unit="万"
+              trend={`占比 ${Math.round((totals.incentive / Math.max(1, totals.base + totals.incentive)) * 100)}%`}
+              subLabel="与绩效等级及能力贡献值联动"
+              icon={<TrendingUp className="h-3.5 w-3.5" />}
+              tone="emerald"
+            />
+            <MetricTile
+              label="本年调薪与荣誉"
+              value={visibleSalaryHonorLogs.length}
+              unit="笔"
+              subLabel="已归入员工年度成长档案"
+              icon={<Award className="h-3.5 w-3.5" />}
+              tone="amber"
+            />
+            <MetricTile
+              label="工资条发放进度"
+              value={totals.releasedPct}
+              unit="%"
+              progress={totals.releasedPct}
+              subLabel="支持单份核验与批量发放"
+              icon={<UserCheck className="h-3.5 w-3.5" />}
+              tone="teal"
+            />
+          </>
+        ) : (
+          <>
+            <MetricTile
+              label="本人本月实发"
+              value={`¥${totals.net.toLocaleString()}`}
+              subLabel={visiblePayrolls[0]?.status || '暂未生成工资条'}
+              icon={<Wallet className="h-3.5 w-3.5" />}
+              tone="brand"
+              highlight
+            />
+            <MetricTile
+              label="固定基本薪资"
+              value={`¥${totals.base.toLocaleString()}`}
+              subLabel="按当前定级薪档计发"
+              icon={<Briefcase className="h-3.5 w-3.5" />}
+              tone="slate"
+            />
+            <MetricTile
+              label="绩效与贡献激励"
+              value={`¥${totals.incentive.toLocaleString()}`}
+              trend={`占比 ${Math.round((totals.incentive / Math.max(1, totals.base + totals.incentive)) * 100)}%`}
+              icon={<TrendingUp className="h-3.5 w-3.5" />}
+              tone="emerald"
+            />
+            <MetricTile
+              label="年度荣誉与调薪"
+              value={visibleSalaryHonorLogs.length}
+              unit="条"
+              subLabel="他人薪资严格保密"
+              icon={<Award className="h-3.5 w-3.5" />}
+              tone="amber"
+            />
+          </>
+        )}
       </MetricBand>
 
-      {/* 上半区双栏：左各部门三层薪酬堆叠图 + 右全公司薪酬结构与发放环图 */}
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 xl:grid-cols-12">
-        <SurfaceCard
-          title="各部门薪酬构成堆叠对比（基本薪 / 绩效 / 贡献）"
-          icon={<Wallet className="h-3.5 w-3.5" />}
-          tone="brand"
-          className="xl:col-span-7"
-        >
-          <DeptPayrollStackedChart slips={payrollSlips} />
-        </SurfaceCard>
+      {/* 上半区：HR/财务展示部门堆叠对比 + 全公司发薪环；普通员工展示本人薪酬构成 */}
+      {canViewAllSalaries ? (
+        <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 xl:grid-cols-12">
+          <SurfaceCard
+            title="各部门薪酬构成堆叠对比（基本薪 / 绩效 / 贡献）"
+            icon={<Wallet className="h-3.5 w-3.5" />}
+            tone="brand"
+            className="xl:col-span-7"
+          >
+            <DeptPayrollStackedChart slips={visiblePayrolls} />
+          </SurfaceCard>
 
-        <SurfaceCard
-          title="全公司应发结构与发薪进度"
-          icon={<TrendingUp className="h-3.5 w-3.5" />}
-          tone="emerald"
-          extra={
-            <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
-              应发 ¥{((totals.base + totals.incentive) / 10000).toFixed(2)} 万
-            </span>
-          }
-          className="xl:col-span-5"
-        >
-          <div className="space-y-4">
-            <CategoryBar segments={paySegments} />
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3">
-              <div className="flex items-center gap-3">
-                <RingGauge
-                  value={totals.releasedPct}
-                  size={50}
-                  strokeWidth={4.6}
-                  color={totals.releasedPct === 100 ? '#0F8A5F' : '#2356D8'}
-                />
-                <div className="text-xs">
-                  <div className="font-semibold text-slate-900">本月电子工资条已发</div>
-                  <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                    已确认 {payrollSlips.length - totals.pending} / {payrollSlips.length} 份 · 待发{' '}
-                    {totals.pending} 份
+          <SurfaceCard
+            title="全公司应发结构与发薪进度"
+            icon={<TrendingUp className="h-3.5 w-3.5" />}
+            tone="emerald"
+            extra={
+              <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
+                应发 ¥{((totals.base + totals.incentive) / 10000).toFixed(2)} 万
+              </span>
+            }
+            className="xl:col-span-5"
+          >
+            <div className="space-y-4">
+              <CategoryBar segments={paySegments} />
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EDF2F7] bg-[#FAFBFD] px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <RingGauge
+                    value={totals.releasedPct}
+                    size={50}
+                    strokeWidth={4.6}
+                    color={totals.releasedPct === 100 ? '#0F8A5F' : '#2356D8'}
+                  />
+                  <div className="text-xs">
+                    <div className="font-semibold text-slate-900">本月电子工资条已发</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                      已确认 {visiblePayrolls.length - totals.pending} / {visiblePayrolls.length} 份 · 待发{' '}
+                      {totals.pending} 份
+                    </div>
                   </div>
                 </div>
+                {totals.pending > 0 && (
+                  <ActionPill onClick={releaseAllPendingPayrolls}>一键发薪</ActionPill>
+                )}
               </div>
-              {totals.pending > 0 && (
-                <ActionPill onClick={releaseAllPendingPayrolls}>一键发薪</ActionPill>
-              )}
             </div>
-          </div>
-        </SurfaceCard>
-      </div>
+          </SurfaceCard>
+        </div>
+      ) : (
+        <div className="px-4 lg:px-6">
+          <SurfaceCard
+            title="本人本月应发薪酬结构"
+            icon={<Wallet className="h-3.5 w-3.5" />}
+            tone="brand"
+            extra={
+              visiblePayrolls[0] && (
+                <ActionPill onClick={() => setActivePayslipId(visiblePayrolls[0].id)}>
+                  <Receipt className="h-3 w-3" />
+                  查看电子工资条
+                </ActionPill>
+              )
+            }
+          >
+            <CategoryBar segments={paySegments} />
+          </SurfaceCard>
+        </div>
+      )}
 
       {tab === 'payroll' ? (
         <DataTableCard>
@@ -2632,7 +2879,7 @@ export const CompensationPage: React.FC = () => {
             </table>
           </div>
           <TableFooter
-            total={payrollSlips.length}
+            total={visiblePayrolls.length}
             filteredTotal={filteredPayrolls.length}
             summaryMetrics={[
               {
@@ -2725,9 +2972,15 @@ export const CompensationPage: React.FC = () => {
             </table>
           </div>
           <TableFooter
-            total={salaryHonorLogs.length}
+            total={visibleSalaryHonorLogs.length}
             filteredTotal={filteredSalaryHonorLogs.length}
-            summaryMetrics={[{ label: '全量同步至员工 360° 档案', value: `${salaryHonorLogs.length} 条`, tone: 'emerald' }]}
+            summaryMetrics={[
+              {
+                label: canViewAllSalaries ? '已同步至员工 360° 档案' : '可见记录数',
+                value: `${visibleSalaryHonorLogs.length} 条`,
+                tone: 'emerald',
+              },
+            ]}
           />
         </DataTableCard>
       )}
@@ -2780,6 +3033,9 @@ export const CompensationPage: React.FC = () => {
                       <Sparkles className="h-3.5 w-3.5 text-[#2356D8]" />
                       <span className="font-semibold text-slate-800">
                         同序列分位 {meritPlan.compaRatioPct}%（{meritPlan.bandLabel}）
+                      </span>
+                      <span className="rounded-full bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                        辅助建议
                       </span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
@@ -2936,7 +3192,7 @@ export const CompensationPage: React.FC = () => {
                 <Printer className="h-3.5 w-3.5" />
                 打印凭证
               </button>
-              {activePayslip.status === '待发放' ? (
+              {canViewAllSalaries && activePayslip.status === '待发放' ? (
                 <button
                   type="button"
                   onClick={() => releaseSinglePayroll(activePayslip.id)}
@@ -3012,23 +3268,27 @@ export const CompensationPage: React.FC = () => {
         )}
       </Modal>
 
-      <TeamMeritMatrixDrawer
-        open={meritDrawerOpen}
-        onClose={() => setMeritDrawerOpen(false)}
-        onPickEmployeeForRaise={(plan) => {
-          setSelEmpId(plan.empId);
-          setChangeType('年度调薪');
-          setAfterSalary(plan.suggestedSalary);
-          setHonorTitle(plan.suggestedHonor);
-          setReason(plan.draftReason);
-          setAdjustOpen(true);
-        }}
-      />
+      {canViewAllSalaries && (
+        <>
+          <TeamMeritMatrixDrawer
+            open={meritDrawerOpen}
+            onClose={() => setMeritDrawerOpen(false)}
+            onPickEmployeeForRaise={(plan) => {
+              setSelEmpId(plan.empId);
+              setChangeType('年度调薪');
+              setAfterSalary(plan.suggestedSalary);
+              setHonorTitle(plan.suggestedHonor);
+              setReason(plan.draftReason);
+              setAdjustOpen(true);
+            }}
+          />
 
-      <TalentRoiAnalyticsDrawer
-        open={roiDrawerOpen}
-        onClose={() => setRoiDrawerOpen(false)}
-      />
+          <TalentRoiAnalyticsDrawer
+            open={roiDrawerOpen}
+            onClose={() => setRoiDrawerOpen(false)}
+          />
+        </>
+      )}
 
       <Employee360Drawer />
     </PageShell>

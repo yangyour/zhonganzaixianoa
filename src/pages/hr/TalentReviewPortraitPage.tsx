@@ -193,6 +193,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
   const {
     employees,
     portraitMolds,
+    canViewAllSalaries,
     getLiveOaMetrics,
     openEmployee360,
     updatePortraitMold,
@@ -402,14 +403,16 @@ export const TalentReviewPortraitPage: React.FC = () => {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <DensityToggle value={density} onChange={setDensity} />
-          <button
-            type="button"
-            onClick={() => setRoiOpen(true)}
-            className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
-          >
-            <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
-            人效 ROI
-          </button>
+          {canViewAllSalaries && (
+            <button
+              type="button"
+              onClick={() => setRoiOpen(true)}
+              className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+            >
+              <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+              人效 ROI
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setMineOpen(true)}
@@ -1029,7 +1032,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
         open={mineOpen}
         onClose={() => setMineOpen(false)}
         title={`高绩效标杆反推 · ${activeMold.moldName}`}
-        subtitle={`高绩样本：${minedProfile.starNames.join('、')} · 对比现行画像模具`}
+        subtitle={`高绩样本：${minedProfile.starNames.join('、')} · 辅助建议（人工采纳后更新模具）`}
         tone="emerald"
         widthClass="max-w-2xl"
         footer={
@@ -1161,10 +1164,12 @@ export const TalentReviewPortraitPage: React.FC = () => {
         onClose={() => setIdpEmpId(null)}
       />
 
-      <TalentRoiAnalyticsDrawer
-        open={roiOpen}
-        onClose={() => setRoiOpen(false)}
-      />
+      {canViewAllSalaries && (
+        <TalentRoiAnalyticsDrawer
+          open={roiOpen}
+          onClose={() => setRoiOpen(false)}
+        />
+      )}
 
       <Employee360Drawer />
     </PageShell>
