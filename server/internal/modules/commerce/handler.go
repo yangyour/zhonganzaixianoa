@@ -1,0 +1,521 @@
+package commerce
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+func reply(c *gin.Context, data any, err error) {
+	var bad badRequest
+	var pg *pgconn.PgError
+	switch {
+	case err == nil:
+		response.OK(c, data)
+	case errors.As(err, &bad):
+		response.BadRequest(c, bad.Error())
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		response.NotFound(c, "未找到该单据")
+	case errors.As(err, &pg) && pg.Code == "23505":
+		response.BadRequest(c, "单据编号已存在")
+	default:
+		_ = c.Error(err)
+		response.ServerError(c, "业务处理失败，请稍后重试")
+	}
+}
+
+func bind(c *gin.Context, v any) bool {
+	if err := c.ShouldBindJSON(v); err != nil {
+		response.BadRequest(c, "请检查请求参数，金额最多保留两位小数")
+		return false
+	}
+	return true
+}
+func (m module) db(c *gin.Context) *gorm.DB { return m.deps.DB.WithContext(c.Request.Context()) }
+func (m module) unmasked(c *gin.Context) bool {
+	return m.deps.Perm.HasAction(c.Request.Context(), shared.CurrentUser(c), "field", "unmaskAmount")
+}
+func (p *purchase) mask(allowed bool) {
+	if allowed {
+		p.Amount, p.Paid = p.TotalAmount, p.PaidAmount
+	} else {
+		p.Amount, p.Paid = "***", "***"
+	}
+}
+
+func pageRows[T any](c *gin.Context, rows []T) ([]T, gin.H) {
+	page, _ := strconv.Atoi(c.Query("page"))
+	size, _ := strconv.Atoi(c.Query("pageSize"))
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 500 {
+		size = 50
+	}
+	start := len(rows)
+	if page-1 <= len(rows)/size {
+		start = (page - 1) * size
+	}
+	return rows[start:min(len(rows), start+size)], gin.H{"page": page, "pageSize": size, "total": len(rows)}
+}
+func rate(part, total money) int {
+	if total == 0 {
+		return 0
+	}
+	return int(math.Round(float64(part) * 100 / float64(total)))
+}
+
+func (m module) sales(c *gin.Context) {
+	f := m.flags(c.Request.Context())
+	q := m.contracts(m.db(c), shared.CurrentUser(c), f)
+	mode := c.DefaultQuery("contractMode", c.Query("businessType"))
+	if mode != "" && mode != "全部" {
+		q = q.Where("c.contract_mode=?", mode)
+	}
+	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
+		q = q.Where("concat_ws(' ',c.title,c.contract_no,c.customer_name,c.brand) ILIKE ?", "%"+kw+"%")
+	}
+	switch c.Query("erpStatus") {
+	case "已同步":
+		q = q.Where("c.erp_synced AND c.finance_synced")
+	case "待同步":
+		q = q.Where("NOT (c.erp_synced AND c.finance_synced)")
+	}
+	var rows []contract
+	if err := q.Order("c.created_at DESC,c.id").Find(&rows).Error; err != nil {
+		reply(c, nil, err)
+		return
+	}
+	type counter struct {
+		Count  int   `json:"count"`
+		Amount money `json:"amount"`
+	}
+	counts := map[string]*counter{}
+	for _, n := range nodes {
+		counts[n] = &counter{}
+	}
+	var total, received, invoiced, purchased money
+	synced := 0
+	now := time.Now()
+	list := []contract{}
+	for _, s := range rows {
+		s.advance(f)
+		s.warn(now)
+		switch c.Query("subGroup") {
+		case "账期合同":
+			if s.PaymentTermDays == 0 {
+				continue
+			}
+		case "7天临期/超期预警", "7天临期与超期预警":
+			if s.Warning == "" {
+				continue
+			}
+		}
+		counts[s.FulfillmentNode].Count++
+		counts[s.FulfillmentNode].Amount += s.TotalAmount
+		if n := c.Query("stageNode"); n != "" && n != "全部" && n != s.FulfillmentNode {
+			continue
+		}
+		list = append(list, s)
+		if s.PurchaseAmount != nil {
+			purchased += *s.PurchaseAmount
+		}
+		total += s.TotalAmount
+		received += s.ReceivedAmount
+		invoiced += s.InvoicedAmount
+		if s.ERPSynced && s.FinanceSynced {
+			synced++
+		}
+	}
+	items, meta := pageRows(c, list)
+	metrics := gin.H{"totalSales": total, "totalReceived": received, "unreceived": total - received, "invoicedTotal": invoiced, "syncedCount": synced, "collectionRate": rate(received, total)}
+	if f.purchase && m.unmasked(c) {
+		metrics["totalPurchase"] = purchased
+	}
+	response.OK(c, gin.H{"items": items, "stageCounts": counts, "meta": meta, "metrics": metrics})
+}
+
+func (m module) purchaseQuery(c *gin.Context) *gorm.DB {
+	return m.scoped(m.db(c), shared.CurrentUser(c)).Joins("JOIN com_purchase_orders p ON p.contract_id=c.id").Select("p.*,c.contract_no AS linked_contract_code")
+}
+func (m module) purchases(c *gin.Context) {
+	q := m.purchaseQuery(c)
+	if status := c.Query("status"); status != "" && status != "全部" {
+		q = q.Where("p.status=?", status)
+	}
+	if brand := c.Query("brand"); brand != "" && brand != "全部" {
+		q = q.Where("p.brand=?", brand)
+	}
+	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
+		q = q.Where("concat_ws(' ',p.title,p.order_no,p.supplier_name,c.contract_no) ILIKE ?", "%"+kw+"%")
+	}
+	rows := []purchase{}
+	if err := q.Order("p.created_at DESC,p.id").Find(&rows).Error; err != nil {
+		reply(c, nil, err)
+		return
+	}
+	allowed := m.unmasked(c)
+	var total, paid money
+	for i := range rows {
+		rows[i].mask(allowed)
+		total += rows[i].TotalAmount
+		paid += rows[i].PaidAmount
+	}
+	metrics := gin.H{}
+	if allowed {
+		metrics = gin.H{"totalAmt": total, "paidAmt": paid, "unpaidAmt": total - paid, "payRate": rate(paid, total)}
+	}
+	page, meta := pageRows(c, rows)
+	response.OK(c, gin.H{"items": page, "meta": meta, "metrics": metrics})
+}
+
+func (m module) addPurchase(c *gin.Context) {
+	var in purchaseInput
+	if !bind(c, &in) {
+		return
+	}
+	var p purchase
+	f := m.flags(c.Request.Context())
+	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		var err error
+		p, err = m.createPurchase(tx, shared.CurrentUser(c), f, in)
+		return err
+	})
+	p.mask(m.unmasked(c))
+	reply(c, p, err)
+}
+
+func (m module) move(out bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var in stockInput
+		if !bind(c, &in) {
+			return
+		}
+		var data map[string]any
+		f := m.flags(c.Request.Context())
+		err := m.db(c).Transaction(func(tx *gorm.DB) error {
+			var err error
+			data, err = m.stock(tx, shared.CurrentUser(c), f, in, out)
+			return err
+		})
+		reply(c, data, err)
+	}
+}
+func (m module) book(kind string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var in financeInput
+		if !bind(c, &in) {
+			return
+		}
+		var data map[string]any
+		f := m.flags(c.Request.Context())
+		err := m.db(c).Transaction(func(tx *gorm.DB) error {
+			var err error
+			data, err = m.finance(tx, shared.CurrentUser(c), f, kind, in)
+			return err
+		})
+		reply(c, data, err)
+	}
+}
+
+func (m module) addFlow(c *gin.Context) {
+	var in financeInput
+	if !bind(c, &in) {
+		return
+	}
+	if in.Amount <= 0 || (in.Direction != "收款" && in.Direction != "付款") || in.Counterparty == "" || in.AccountName == "" {
+		response.BadRequest(c, "请填写收付方向、账户、往来单位和正数金额")
+		return
+	}
+	if in.TradeDate == "" {
+		in.TradeDate = time.Now().In(beijing).Format(time.DateOnly)
+	}
+	if _, err := time.Parse(time.DateOnly, in.TradeDate); err != nil {
+		response.BadRequest(c, "交易日期格式应为 YYYY-MM-DD")
+		return
+	}
+	if in.FlowNo == "" {
+		in.FlowNo = in.BankFlowNo
+	}
+	if in.FlowNo == "" {
+		in.FlowNo = "LS-" + uuid.NewString()
+	}
+	id := uuid.NewString()
+	u := shared.CurrentUser(c)
+	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		s, err := m.lock(tx, u, in.ContractID, in.ContractNo)
+		if err != nil {
+			return err
+		}
+		return tx.Table("fin_cash_flows").Create(map[string]any{"id": id, "flow_no": in.FlowNo, "contract_id": s.ID, "direction": in.Direction, "account_name": in.AccountName, "counterparty": in.Counterparty, "amount": in.Amount, "trade_date": in.TradeDate, "summary": in.Summary, "operator_name": u.Name}).Error
+	})
+	reply(c, gin.H{"id": id, "flowNo": in.FlowNo}, err)
+}
+
+func (m module) flows(c *gin.Context, db *gorm.DB, id string, allowed bool) ([]json.RawMessage, error) {
+	q := m.scoped(db, shared.CurrentUser(c)).Joins("JOIN fin_cash_flows f ON f.contract_id=c.id")
+	if !allowed {
+		q = q.Where("f.direction='收款'")
+	}
+	if id != "" {
+		q = q.Where("c.id=?", id)
+	} else {
+		if no := c.Query("contractNo"); no != "" {
+			q = q.Where("c.contract_no=?", no)
+		}
+		if customer := c.Query("counterparty"); customer != "" {
+			q = q.Where("f.counterparty=?", customer)
+		}
+		if kw := c.Query("keyword"); kw != "" {
+			q = q.Where("concat_ws(' ',f.flow_no,c.contract_no,f.counterparty,f.summary) ILIKE ?", "%"+kw+"%")
+		}
+		switch c.Query("direction") {
+		case "credit", "收款":
+			q = q.Where("f.direction='收款'")
+		case "debit", "付款":
+			q = q.Where("f.direction='付款'")
+		}
+	}
+	return records(q.Order("f.trade_date DESC,f.id"), `jsonb_build_object('id',f.id,'flowNo',f.flow_no,'accountName',f.account_name,'counterparty',f.counterparty,
+ 'contractNo',c.contract_no,'direction',f.direction,'tradeDate',f.trade_date,'amount',f.amount,'verifiedAmount',f.verified_amount,
+ 'credit',CASE WHEN f.direction='收款' THEN f.amount ELSE 0 END,'debit',CASE WHEN f.direction='付款' THEN f.amount ELSE 0 END,'verifier',f.operator_name,'summary',f.summary)`)
+}
+func (m module) cashFlows(c *gin.Context) {
+	data, err := m.flows(c, m.db(c), "", m.unmasked(c))
+	reply(c, data, err)
+}
+
+func records(q *gorm.DB, columns string) ([]json.RawMessage, error) {
+	rows, err := q.Select(columns).Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	data := []json.RawMessage{}
+	for rows.Next() {
+		var raw []byte
+		if err = rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		data = append(data, raw)
+	}
+	return data, rows.Err()
+}
+
+func snapshot(s contract) gin.H {
+	if !s.Sealed {
+		return nil
+	}
+	return gin.H{"contractId": s.ID, "contractCode": s.ContractNo, "signedAt": s.SealedAt, "signerName": s.SignerName, "sealedBy": s.SealedBy, "sealedPdfKey": s.SealedPDFKey, "sealed": true}
+}
+
+func (m module) sign(c *gin.Context) {
+	u := shared.CurrentUser(c)
+	ctx := c.Request.Context()
+	f := m.flags(ctx)
+	var s contract
+	var changed bool
+	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		current, err := m.lock(tx, u, c.Param("id"), "")
+		if err != nil {
+			return err
+		}
+		changed = !current.Sealed
+		s, err = m.seal(tx, u, current, f)
+		return err
+	})
+	data := snapshot(s)
+	if err == nil && changed && m.deps.Audit != nil {
+		m.deps.Audit.Record(ctx, u, "commerce", "seal", s.ID, data, c.ClientIP())
+	}
+	reply(c, data, err)
+}
+
+func (m module) urge(c *gin.Context) {
+	var in struct{ Node, Note string }
+	if c.Request.ContentLength != 0 && !bind(c, &in) {
+		return
+	}
+	ctx := c.Request.Context()
+	u := shared.CurrentUser(c)
+	f := m.flags(ctx)
+	var event gin.H
+	id := c.Param("id")
+	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		if _, err := m.lock(tx, u, id, ""); err != nil {
+			return err
+		}
+		var s contract
+		if err := m.contracts(tx, u, f).Where("c.id=?", id).Take(&s).Error; err != nil {
+			return err
+		}
+		s.advance(f)
+		if in.Node == "" {
+			in.Node = s.FulfillmentNode
+		}
+		target, ok := s.reminderTarget(in.Node, f)
+		if !ok {
+			return badRequest("请催办未完成的节点")
+		}
+		event = gin.H{"contractId": id, "node": in.Node, "targetOwner": target, "ownerId": s.OwnerID, "actorId": u.ID, "sentAt": time.Now(), "note": in.Note}
+		raw, err := json.Marshal(event)
+		if err != nil {
+			return err
+		}
+		return tx.Table("com_sales_contracts").Where("id=?", id).Update("last_reminder", string(raw)).Error
+	})
+	if err != nil {
+		reply(c, nil, err)
+		return
+	}
+	// 合同内提醒已经可见，队列不可用时不误报外部投递成功。
+	queued := false
+	if m.deps.RabbitMQ != nil {
+		err = m.notify(ctx, event)
+		queued = err == nil
+		if err != nil {
+			_ = c.Error(err)
+		}
+	}
+	event["queued"] = queued
+	event["message"] = "已在合同中提醒"
+	if queued {
+		event["message"] = "已发送催办提醒"
+	}
+	if m.deps.Audit != nil {
+		m.deps.Audit.Record(ctx, u, "commerce", "urge", id, event, c.ClientIP())
+	}
+	response.OK(c, event)
+}
+
+func (m module) fulfillment(c *gin.Context) {
+	f := m.flags(c.Request.Context())
+	allowed := m.unmasked(c)
+	u := shared.CurrentUser(c)
+	var s contract
+	var lines []item
+	orders := []purchase{}
+	var linked *purchase
+	empty := []json.RawMessage{}
+	type approval struct {
+		ID         string `json:"id"`
+		ApprovalNo string `json:"code"`
+		Status     string `json:"status"`
+		SalesTotal money  `json:"amount"`
+	}
+	price := []approval{}
+	receipts, payments, flows, inbound, outbound, invoices, returns := empty, empty, empty, empty, empty, empty, empty
+	// 同一快照内读取各页签，避免核销入账后合同余额与明细来自不同时间。
+	err := m.db(c).Transaction(func(tx *gorm.DB) error {
+		if err := m.contracts(tx, u, f).Where("c.id=?", c.Param("id")).Take(&s).Error; err != nil {
+			return err
+		}
+		s.advance(f)
+		s.warn(time.Now())
+		if err := tx.Table("com_sales_contract_items").Where("contract_id=?", s.ID).Order("id").Find(&lines).Error; err != nil {
+			return err
+		}
+		var err error
+		if f.price {
+			ok, err := exists(tx, "sal_price_approvals")
+			if err != nil {
+				return err
+			}
+			if ok {
+				err = tx.Table("sal_price_approvals").Select("id, approval_no, status, sales_total").Where("project_id=?", s.ProjectID).Order("created_at DESC,id DESC").Find(&price).Error
+				if err != nil {
+					return err
+				}
+			}
+		}
+		related := func(table string) *gorm.DB {
+			return tx.Table(table).Where("contract_id=?", s.ID).Order("created_at DESC,id")
+		}
+		if f.purchase {
+			if err = related("com_purchase_orders").Find(&orders).Error; err != nil {
+				return err
+			}
+			for i := range orders {
+				orders[i].LinkedContractCode = s.ContractNo
+				orders[i].mask(allowed)
+			}
+			if len(orders) > 0 {
+				linked = &orders[0]
+			}
+			for _, v := range []struct {
+				kind string
+				dst  *[]json.RawMessage
+			}{{"inbound", &inbound}, {"outbound", &outbound}} {
+				*v.dst, err = records(related("com_"+v.kind+"_orders"), `jsonb_build_object('id',id,'kind','`+v.kind+`','code',id,'date',created_at,'purchaseOrderId',purchase_order_id,'productName',product_name,'snCodes',sn_codes_json,'warrantyMonths',warranty_months,'operator',operator_name,'remark',remark)`)
+				if err != nil {
+					return err
+				}
+			}
+			q := related("com_contract_returns")
+			if !allowed {
+				q = q.Where("kind='销售退还'")
+			}
+			returns, err = records(q, "jsonb_build_object('id',id,'kind','return','type',kind,'code',id,'date',created_at,'amount',amount,'remark',remark)")
+			if err != nil {
+				return err
+			}
+		}
+		if f.finance {
+			flows, err = m.flows(c, tx, s.ID, allowed && f.purchase)
+			if err != nil {
+				return err
+			}
+			receipts, err = records(related("fin_receipt_verifications"), "jsonb_build_object('id',id,'date',created_at,'amount',amount,'flowId',flow_id,'operator',operator_id,'remark',remark)")
+			if err != nil {
+				return err
+			}
+			if f.purchase && allowed {
+				payments, err = records(tx.Table("fin_payment_verifications").Where("purchase_order_id IN (SELECT id FROM com_purchase_orders WHERE contract_id=?)", s.ID).Order("created_at DESC"), "jsonb_build_object('id',id,'purchaseOrderId',purchase_order_id,'amount',amount,'date',created_at,'flowId',flow_id)")
+				if err != nil {
+					return err
+				}
+			}
+			invoices, err = records(related("fin_invoices"), "jsonb_build_object('id',id,'kind','invoice','code',invoice_no,'invoiceType',invoice_type,'date',created_at,'amount',amount,'operator',operator_id,'remark',remark)")
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		reply(c, nil, err)
+		return
+	}
+	tabs, checks := []gin.H{}, []gin.H{}
+	tab := func(key, label string, enabled, done bool) {
+		if !enabled {
+			return
+		}
+		tabs = append(tabs, gin.H{"id": key, "label": label})
+		checks = append(checks, gin.H{"key": key, "label": label, "done": done, "owner": s.OwnerName})
+	}
+	tab("main", "主信息", true, true)
+	tab("price", "价格审批", f.price, len(price) > 0 && price[0].Status == "approved")
+	tab("payment", "收款核销", f.finance, s.ReceivedAmount == s.TotalAmount)
+	tab("purchase", "采购订单", f.purchase, len(orders) > 0)
+	tab("inbound", "入库单", f.purchase, len(orders) > 0 && s.PendingInbound == 0)
+	tab("outbound", "出库单", f.purchase, len(orders) > 0 && s.PendingOutbound == 0)
+	tab("invoice", "开票信息", f.finance, s.InvoicedAmount == s.TotalAmount)
+	tab("return", "销售退还", f.purchase, len(returns) > 0)
+	tab("files", "附件与变更", true, s.Sealed || len(s.Attachments) > 2 || len(s.AddressRecords) > 2)
+	if f.delivery {
+		checks = append(checks, gin.H{"key": "delivery", "label": "交付签收", "done": s.DeliveredAt != nil, "owner": s.OwnerName})
+	}
+	response.OK(c, gin.H{"contract": s, "items": lines, "priceApprovals": price, "linkedPurchase": linked, "purchaseOrders": orders, "inboundRecords": inbound, "outboundRecords": outbound, "invoiceRecords": invoices, "returnRecords": returns, "addressRecords": s.AddressRecords, "attachments": s.Attachments, "cashFlows": flows, "receiptVerifications": receipts, "paymentVerifications": payments, "checklist": checks, "availableTabs": tabs, "sealedSnapshot": snapshot(s)})
+}

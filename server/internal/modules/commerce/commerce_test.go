@@ -1,0 +1,348 @@
+package commerce
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/minio/minio-go/v7"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+	"zhonganoa-server/internal/config"
+	"zhonganoa-server/internal/infra"
+	"zhonganoa-server/internal/shared"
+)
+
+func TestFulfillment(t *testing.T) {
+	f := features{purchase: true, delivery: true, finance: true}
+	s := contract{Status: "待审批", TotalAmount: 100}
+	check := func(node string, pct int) {
+		t.Helper()
+		s.advance(f)
+		if s.FulfillmentNode != node || s.ProgressPct != pct {
+			t.Fatalf("want %s %d, got %s %d", node, pct, s.FulfillmentNode, s.ProgressPct)
+		}
+	}
+	check("待审批", 10)
+	s.Status = "已审批"
+	check("待采购", 30)
+	s.LinkedPurchaseCode, s.PendingInbound, s.PendingOutbound = "PO", 1, 1
+	check("待入库", 50)
+	s.PendingInbound = 0
+	check("待出库", 70)
+	s.PendingOutbound = 0
+	check("待交付", 90)
+	f.delivery = false
+	check("待核销", 95)
+	f.delivery = true
+	now := time.Now()
+	s.DeliveredAt = &now
+	s.ReceivedAmount = 99
+	check("待核销", 95)
+	s.ReceivedAmount = 100
+	check("已完成", 100)
+	f = features{}
+	s = contract{Status: "已审批", TotalAmount: 100}
+	check("已完成", 100)
+}
+
+func TestLimits(t *testing.T) {
+	for _, kind := range []string{"收款核销", "开票", "付款核销"} {
+		t.Run(kind, func(t *testing.T) {
+			if err := checkAmount(30, 10, 20, kind); err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range []money{0, -1, 21} {
+				if err := checkAmount(30, 10, v, kind); err == nil {
+					t.Fatalf("accepted %v", v)
+				}
+			}
+		})
+	}
+	var amount money
+	for _, bad := range []string{"0.001", "-1", "1e6", "10000000000000000", "null"} {
+		if json.Unmarshal([]byte(bad), &amount) == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	if err := json.Unmarshal([]byte("9999999999999999.99"), &amount); err != nil || amount.String() != "9999999999999999.99" {
+		t.Fatal(amount, err)
+	}
+}
+
+func TestDueWarning(t *testing.T) {
+	now := time.Date(2026, 12, 31, 16, 0, 1, 0, time.UTC)
+	for _, tc := range []struct {
+		date, want string
+		days       int
+	}{
+		{"2026-12-31", "超期", -1}, {"2027-01-01", "7天临期", 0}, {"2027-01-08", "7天临期", 7}, {"2027-01-09", "", 8},
+	} {
+		s := contract{PaymentTermDays: 30, DueDate: tc.date, TotalAmount: 1}
+		s.warn(now)
+		if s.Warning != tc.want || s.DaysToExpiry == nil || *s.DaysToExpiry != tc.days {
+			t.Errorf("%s: %+v", tc.date, s)
+		}
+		s.ReceivedAmount = 1
+		s.warn(now)
+		if s.Warning != "" || s.DaysToExpiry != nil {
+			t.Fatal("已结清合同不应预警")
+		}
+		s.PaymentTermDays, s.ReceivedAmount = 0, 0
+		s.warn(now)
+		if s.Warning != "" {
+			t.Fatal("无账期合同不应预警")
+		}
+	}
+}
+
+type testAudit struct{ actions []string }
+
+func (a *testAudit) Record(_ context.Context, _ *shared.AuthUser, _, action, _ string, _ map[string]any, _ string) {
+	a.actions = append(a.actions, action)
+}
+
+type testFeatures map[string]bool
+
+func (f testFeatures) IsEnabled(_ context.Context, k string) bool { return f[k] }
+func (f testFeatures) RequireFeature(k string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !f[k] {
+			c.AbortWithStatus(403)
+		}
+	}
+}
+
+type testPerm struct{ shared.PermissionEnforcer }
+
+func (testPerm) ApplyDataScope(db *gorm.DB, u *shared.AuthUser, cols shared.ScopeColumns) *gorm.DB {
+	if u.IsAdmin {
+		return db
+	}
+	return db.Where(cols.OwnerCol+"=?", u.ID)
+}
+func (testPerm) HasAction(_ context.Context, u *shared.AuthUser, _, _ string) bool { return u.IsAdmin }
+func (testPerm) RequireAction(_, _ string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !shared.CurrentUser(c).IsAdmin {
+			c.AbortWithStatus(403)
+		}
+	}
+}
+
+// 显式启用时只在独立 schema 内测试。多连接请求检验真实 PostgreSQL 行锁。
+func TestCommercePostgres(t *testing.T) {
+	if os.Getenv("COMMERCE_TEST_PG") != "1" {
+		t.Skip("设置 COMMERCE_TEST_PG=1 启用 PostgreSQL 集成验证")
+	}
+	cfg := config.Load()
+	schema := "be10_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	dsn := url.URL{Scheme: "postgres", User: url.UserPassword(cfg.PGUser, cfg.PGPassword), Host: cfg.PGHost + ":" + cfg.PGPort, Path: "/" + cfg.PGDatabase, RawQuery: "sslmode=" + cfg.PGSSLMode + "&search_path=" + schema}
+	db, err := gorm.Open(postgres.Open(dsn.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal("连接测试库失败")
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	exec := func(q string) {
+		t.Helper()
+		if err := db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE SCHEMA " + schema)
+	defer exec("DROP SCHEMA " + schema + " CASCADE")
+	migration, err := os.ReadFile("../../../migrations/010_commerce_contracts_finance.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(migration))
+	exec(string(migration))
+	f := testFeatures{"commerce.salesContract": true, "commerce.purchase": true, "commerce.finance": true, "sales.priceApproval": true, "consign.pmpDelivery": true}
+	audit := &testAudit{}
+	deps := &shared.Deps{DB: db, Perm: testPerm{}, Features: f, Audit: audit}
+	if os.Getenv("COMMERCE_TEST_MINIO") == "1" {
+		if cfg.MinioBucket != "zhonganoa-files" {
+			t.Fatal("测试桶配置错误")
+		}
+		deps.MinIO, err = infra.ConnectMinIO(cfg)
+		if err != nil {
+			t.Fatal("MinIO 不可用")
+		}
+	}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(shared.ContextUserKey, &shared.AuthUser{ID: "user:wanghy", Name: "王海洋", IsAdmin: c.GetHeader("Restricted") == ""})
+	})
+	RegisterRoutes(router.Group(""), deps)
+	call := func(path, body string, restricted bool) *httptest.ResponseRecorder {
+		method := "GET"
+		if body != "" {
+			method = "POST"
+		}
+		r := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		if restricted {
+			r.Header.Set("Restricted", "1")
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	want := func(path, body string, status int) string {
+		t.Helper()
+		w := call(path, body, false)
+		if w.Code != status {
+			t.Fatalf("%s: got %d, want %d: %s", path, w.Code, status, w.Body)
+		}
+		return w.Body.String()
+	}
+	const sales = "/commerce/sales-contracts"
+	if got := want(sales, "", 200); !strings.Contains(got, `"total":7`) || !strings.Contains(got, "7天临期") || !strings.Contains(got, "超期") {
+		t.Fatal(got)
+	}
+	if w := call(sales+"?contractMode=自产", "", true); w.Code != 200 || !strings.Contains(w.Body.String(), `"total":3`) || strings.Contains(w.Body.String(), "purchaseAmount") {
+		t.Fatal(w.Body)
+	}
+	if w := call("/finance/invoices", `{"contractId":"sc10-2","amount":0.01}`, true); w.Code != 404 {
+		t.Fatal(w.Code)
+	}
+	if w := call(sales+"/sc10-2/fulfillment", "", true); w.Code != 404 {
+		t.Fatal(w.Code)
+	}
+	if w := call("/commerce/purchase-orders", "", true); w.Code != 200 || !strings.Contains(w.Body.String(), "***") || strings.Contains(w.Body.String(), "97776") {
+		t.Fatal(w.Body)
+	}
+	want(sales+"/sc10-1/seal", "{}", 400)
+	want(sales+"/sc10-2/urge", `{"node":"下发采购"}`, 200)
+	want(sales+"/sc10-2/seal", "{}", 200)
+	if deps.MinIO != nil {
+		var key string
+		if err = db.Raw("SELECT sealed_pdf_key FROM com_sales_contracts WHERE id='sc10-2'").Row().Scan(&key); err != nil || !strings.HasPrefix(key, "commerce/seals/") {
+			t.Fatal("签章路径错误")
+		}
+		ctx := context.Background()
+		defer func() {
+			if e := deps.MinIO.RemoveObject(ctx, cfg.MinioBucket, key, minio.RemoveObjectOptions{}); e != nil {
+				t.Error(e)
+			}
+		}()
+		obj, e := deps.MinIO.StatObject(ctx, cfg.MinioBucket, key, minio.StatObjectOptions{})
+		if e != nil || obj.Size == 0 || !strings.HasPrefix(obj.ContentType, "text/html") {
+			t.Fatal("签章快照校验失败", e)
+		}
+		file, e := deps.MinIO.GetObject(ctx, cfg.MinioBucket, key, minio.GetObjectOptions{})
+		if e != nil {
+			t.Fatal(e)
+		}
+		raw, e := io.ReadAll(file)
+		file.Close()
+		if e != nil || !bytes.Contains(raw, []byte("ZA-XS-2026-102")) || !bytes.Contains(raw, []byte("王海洋")) {
+			t.Fatal("签章内容不符", e)
+		}
+		t.Logf("MinIO 签章快照 %d 字节", obj.Size)
+	}
+	want(sales+"/sc10-2/seal", "{}", 200)
+	if strings.Join(audit.actions, ",") != "urge,seal" {
+		t.Fatalf("audit: %v", audit.actions)
+	}
+	want(sales+"/sc10-2/fulfillment", "", 200)
+	want("/commerce/purchase-orders", `{"contractId":"sc10-2","supplierName":"原厂","amount":555.55}`, 200)
+	want(sales+"/sc10-2/urge", `{"node":"下发采购"}`, 400)
+	want("/commerce/inbound", `{"contractId":"sc10-2","snCodes":["ABC","DEF"]}`, 200)
+	assetsMigration, err := os.ReadFile("../../../migrations/007_assets_channels_master.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(assetsMigration))
+	exec(`INSERT INTO crm_customer_assets(id,customer_id,customer_name,vendor_brand,product_model,sn_code,service_start,service_end,owner_id,dept_id)
+ VALUES ('other','other','其他客户','华为','防火墙','DEF',current_date,current_date+1,'user:fangm','dept:sales-1')`)
+	stock := `{"contractId":"sc10-2","snCodes":["ABC","DEF"],"warrantyYears":3}`
+	want("/commerce/outbound", stock, 400)
+	check := func(query, expected string) {
+		t.Helper()
+		var got string
+		if err := db.Raw(query).Row().Scan(&got); err != nil || got != expected {
+			t.Fatalf("%s: %q want %q (%v)", query, got, expected, err)
+		}
+	}
+	check("SELECT count(*) FROM crm_customer_assets WHERE sn_code IN ('ABC','DEF')", "1")
+	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-2'", "待出库")
+	exec("DELETE FROM crm_customer_assets WHERE id='other'")
+	f["consign.pmpDelivery"] = false
+	want("/commerce/outbound", stock, 200)
+	check("SELECT count(*) FROM crm_customer_assets WHERE contract_no='ZA-XS-2026-102' AND service_end=service_start+interval '36 months'", "2")
+	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-2'", "待核销")
+	want("/finance/cash-flows", `{"contractId":"sc10-2","flowNo":"B1","direction":"收款","accountName":"银行","counterparty":"客户","amount":0.10}`, 200)
+	want("/finance/receipt-verifications", `{"contractId":"sc10-2","amount":0.11,"bankFlowNo":"B1"}`, 400)
+	want("/finance/receipt-verifications", `{"contractId":"sc10-2","amount":0.10,"bankFlowNo":"B1"}`, 200)
+	want("/finance/cash-flows", "", 200)
+	want("/finance/receipt-verifications", `{"contractId":"sc10-2","amount":0.01,"bankFlowNo":"B1"}`, 400)
+	want("/finance/invoices", `{"contractId":"sc10-2","amount":96000.01}`, 400)
+	want("/finance/invoices", `{"contractId":"sc10-2","amount":0.001}`, 400)
+	for _, tc := range []struct{ kind, body, table string }{
+		{"receipt-verifications", `{"contractId":"sc10-2","amount":95999.90}`, "fin_receipt_verifications"},
+		{"invoices", `{"contractId":"sc10-2","amount":96000}`, "fin_invoices"},
+		{"payment-verifications", `{"purchaseOrderId":"po10-3","amount":97776}`, "fin_payment_verifications"},
+	} {
+		var wg sync.WaitGroup
+		codes := make(chan int, 8)
+		start := make(chan struct{})
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() { defer wg.Done(); <-start; codes <- call("/finance/"+tc.kind, tc.body, false).Code }()
+		}
+		close(start)
+		wg.Wait()
+		close(codes)
+		ok, bad := 0, 0
+		for code := range codes {
+			if code == 200 {
+				ok++
+			} else if code == 400 {
+				bad++
+			}
+		}
+		if ok != 1 || bad != 7 {
+			t.Fatalf("%s: success=%d rejected=%d", tc.kind, ok, bad)
+		}
+		t.Logf("%s: %d 成功，%d 超额拦截", tc.table, ok, bad)
+	}
+	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-2'", "已完成")
+	check("SELECT received_amount+invoiced_amount FROM com_sales_contracts WHERE id='sc10-2'", "192000.00")
+	check("SELECT paid_amount FROM com_purchase_orders WHERE id='po10-3'", "97776.00")
+	detail := sales + "/sc10-2/fulfillment"
+	got := want(detail, "", 200)
+	if !strings.Contains(got, `"snCodes"`) || !strings.Contains(got, `"invoiceRecords":[{`) {
+		t.Fatal(got)
+	}
+	want(sales+"/sc10-2/urge", "{}", 400)
+	exec("DROP TABLE crm_customer_assets")
+	want("/commerce/outbound", `{"contractId":"sc10-4","snCodes":["ZA26-SN-10904"],"warrantyMonths":24}`, 200)
+	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-4'", "待核销")
+	f["commerce.purchase"], f["commerce.finance"] = false, false
+	for _, table := range []string{"com_purchase_orders", "com_inbound_orders", "com_outbound_orders", "com_contract_returns", "fin_cash_flows", "fin_invoices", "fin_receipt_verifications", "fin_payment_verifications"} {
+		exec(fmt.Sprintf("ALTER TABLE %s RENAME TO offline_%s", table, table))
+	}
+	got = want(detail, "", 200)
+	if strings.Contains(got, "采购订单") || strings.Contains(got, "收款核销") || strings.Contains(got, "借测") {
+		t.Fatal(got)
+	}
+	want("/commerce/purchase-orders", "", 403)
+	want("/finance/cash-flows", "", 403)
+}
