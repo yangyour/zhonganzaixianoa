@@ -338,7 +338,17 @@ func TestCustomerPostgres(t *testing.T) {
 		path := "/claim-requests/" + id + "/review"
 		call(t, "POST", path, `{"approved":true}`, 403)
 		actor = lead
-		call(t, "POST", path, `{"approved":true}`, 200)
+		exec(`INSERT INTO sal_projects(id,project_no,name,customer_id,customer_name,owner_id,owner_name,dept_id,dept_name,expected_amount,risk_type,stage)
+        SELECT x,x,x,'crm:002083','客户','user:fangm','方明','d','部门',123,'无风险',case when x='closed' then '4-1' else '1-1' end
+        FROM unnest(array['active','closed']) x`)
+		exec(`UPDATE sys_edition_config SET enabled_features=jsonb_set(enabled_features,'{sales.projects}','false')`)
+		call(t, "POST", path, `{"approved":true,"syncActiveProjects":true}`, 403)
+		exec(`UPDATE sys_edition_config SET enabled_features=jsonb_set(enabled_features,'{sales.projects}','true')`)
+		call(t, "POST", path, `{"approved":true,"syncActiveProjects":true}`, 200)
+		var moved []string
+		if err := tx.Table("sal_projects").Where("customer_id='crm:002083' AND owner_id='user:wanghy'").Pluck("id", &moved).Error; err != nil || len(moved) != 1 || moved[0] != "active" {
+			t.Fatal(moved, err)
+		}
 		call(t, "POST", path, `{"approved":true}`, 409)
 		actor = wang
 		if !strings.Contains(call(t, "GET", "/crm:002083/360", "", 200), `"fromOwnerId":"user:fangm"`) {

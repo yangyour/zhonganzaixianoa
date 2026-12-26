@@ -78,7 +78,7 @@ func (h handler) canManage(c *gin.Context, action string) bool {
 }
 
 // All callers lock the customer first, then update its applications in the same order.
-func handover(tx *gorm.DB, row customer, to employee, operator, reason, batch string, requestID *string) error {
+func (h handler) handover(c *gin.Context, syncActiveProjects bool, tx *gorm.DB, row customer, to employee, operator, reason, batch string, requestID *string) error {
 	if row.OwnerID == to.ID {
 		return stale
 	}
@@ -102,6 +102,19 @@ func handover(tx *gorm.DB, row customer, to employee, operator, reason, batch st
 	if err := tx.Table("crm_customer_claim_requests").Where("customer_id=? AND status='pending'", row.ID).Update("status", "superseded").Error; err != nil {
 		return err
 	}
+	if syncActiveProjects {
+		if h.Perm == nil || !h.enabled(c, "sales.projects") || !h.allowed(c, "sales.projects", "update") {
+			return denied
+		}
+		projects := h.Perm.ApplyDataScope(tx.Table("sal_projects"), shared.CurrentUser(c), shared.ScopeColumns{
+			OwnerCol: "owner_id", DeptCol: "dept_id", SalesCol: "owner_id", PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators",
+		})
+		if err := projects.Where("customer_id=? AND owner_id=? AND stage_active AND stage NOT IN ('4-1','lost')", row.ID, row.OwnerID).Updates(map[string]any{
+			"owner_id": to.ID, "owner_name": to.Name, "dept_id": to.DeptID, "dept_name": to.DeptName, "updated_at": time.Now(),
+		}).Error; err != nil {
+			return err
+		}
+	}
 	return tx.Table("crm_customer_transfer_logs").Create(map[string]any{
 		"customer_id": row.ID, "from_owner_id": row.OwnerID, "to_owner_id": to.ID, "operator_id": operator,
 		"reason": reason, "batch_id": batch, "request_id": requestID,
@@ -114,10 +127,11 @@ func (h handler) review(c *gin.Context) {
 		return
 	}
 	var in struct {
-		Action        string `json:"action"`
-		Comment       string `json:"comment"`
-		Approved      *bool  `json:"approved"`
-		ReviewComment string `json:"reviewComment"`
+		SyncActiveProjects bool   `json:"syncActiveProjects"`
+		Action             string `json:"action"`
+		Comment            string `json:"comment"`
+		Approved           *bool  `json:"approved"`
+		ReviewComment      string `json:"reviewComment"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		fail(c, invalid)
@@ -171,13 +185,13 @@ func (h handler) review(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		return handover(tx, row, to, u.ID, req.Reason, req.ID, &req.ID)
+		return h.handover(c, in.SyncActiveProjects, tx, row, to, u.ID, req.Reason, req.ID, &req.ID)
 	})
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	h.audit(c, "review", req.CustomerID, gin.H{"requestId": req.ID, "status": status, "applicantId": req.ApplicantID})
+	h.audit(c, "review", req.CustomerID, gin.H{"requestId": req.ID, "status": status, "applicantId": req.ApplicantID, "syncActiveProjects": *in.Approved && in.SyncActiveProjects})
 	action, label := "reject", "已驳回"
 	if *in.Approved {
 		action, label = "approve", "已同意"
@@ -274,19 +288,10 @@ func (h handler) transfer(c *gin.Context) {
 			if in.FromOwnerID != "" && row.OwnerID != in.FromOwnerID {
 				return stale
 			}
-			if err := handover(tx, row, to, u.ID, in.Reason, batch, nil); err != nil {
+			if err := h.handover(c, in.SyncActiveProjects, tx, row, to, u.ID, in.Reason, batch, nil); err != nil {
 				return err
 			}
-			if in.SyncActiveProjects {
-				if !h.enabled(c, "sales.projects") || !h.allowed(c, "sales.projects", "update") {
-					return denied
-				}
-				if err := tx.Table("sal_projects").Where("customer_id=? AND owner_id=? AND stage_active AND stage NOT IN ('4-1','lost')", row.ID, row.OwnerID).Updates(map[string]any{
-					"owner_id": to.ID, "owner_name": to.Name, "dept_id": to.DeptID, "dept_name": to.DeptName, "updated_at": time.Now(),
-				}).Error; err != nil {
-					return err
-				}
-			}
+
 		}
 		return h.auditTransfer(c, tx, batch, gin.H{"customerIds": in.CustomerIDs, "toOwnerId": to.ID, "reason": in.Reason, "syncActiveProjects": in.SyncActiveProjects})
 	})
