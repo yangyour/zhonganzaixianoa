@@ -20,11 +20,12 @@ import {
 import { BRAND_CONFIG } from '@/config/brand';
 import { useOAStore } from '@/store/OAStoreContext';
 import { Modal } from '@/components/common/Modal';
-import { authApi } from '@/services/api/auth.api';
+import { authApi, isRemoteApiMode } from '@/services/api/auth.api';
 import type { RolePersonaId } from '@/types/oa';
 
 type AuthTab = 'password' | 'sms' | 'sso';
 
+const remote = isRemoteApiMode();
 const REMEMBER_ACCOUNT_KEY = 'zhonganoa_remembered_username';
 
 const SCOPE_LABELS: Record<string, string> = {
@@ -41,12 +42,12 @@ export const LoginPage: React.FC = () => {
   const [authTab, setAuthTab] = useState<AuthTab>('password');
   const [username, setUsername] = useState(() => {
     try {
-      return localStorage.getItem(REMEMBER_ACCOUNT_KEY) || 'admin';
+      return localStorage.getItem(REMEMBER_ACCOUNT_KEY) || (remote ? '' : 'admin');
     } catch {
-      return 'admin';
+      return remote ? '' : 'admin';
     }
   });
-  const [password, setPassword] = useState('123');
+  const [password, setPassword] = useState(remote ? '' : '123');
   const [phone, setPhone] = useState('13800138000');
   const [smsCode, setSmsCode] = useState('');
   const [smsCooldown, setSmsCooldown] = useState(0);
@@ -104,18 +105,10 @@ export const LoginPage: React.FC = () => {
         // ignore storage error
       }
 
-      const matchedDemo = BRAND_CONFIG.demoPersonas.find(
-        (p) => p.username === trimmedUser.toLowerCase()
-      );
-      const canUseLocalStoreLogin =
-        Boolean(matchedDemo) && (password === '123' || password === 'zazx@2026' || password === '123456');
-
       if (res.data.source === 'remote') {
-        loginWithSSO('账号密码', res.data.user.personaId || 'admin');
-      } else if (canUseLocalStoreLogin) {
-        login(trimmedUser, password);
+        loginWithSSO('账号密码', res.data.user.personaId || 'sales');
       } else {
-        loginWithSSO('账号密码', res.data.user.personaId || 'admin');
+        login(trimmedUser, password);
       }
       navigate('/application/synergy/enterprisePortal');
     } catch (err) {
@@ -317,7 +310,13 @@ export const LoginPage: React.FC = () => {
         </div>
 
         {/* 中部：当前选中角色概览单层平面浮卡 */}
-        <motion.div
+        {remote && (
+          <div className="relative z-10 flex flex-col items-center gap-5">
+            <ShieldCheck className="h-24 w-24 text-[#2356D8]" strokeWidth={1.25} />
+            <span className="text-2xl font-semibold tracking-wide text-slate-900">{platformDisplayName}</span>
+          </div>
+        )}
+        {!remote && <motion.div
           key={activePersona.id}
           initial={{ opacity: 0.85, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
@@ -387,11 +386,11 @@ export const LoginPage: React.FC = () => {
               </div>
             </div>
           </div>
-        </motion.div>
+        </motion.div>}
 
         {/* 左下角：扁平单层体验角色快捷选择 + 极简版权 */}
         <div className="relative z-10 space-y-4">
-          <div className="border-t border-[#DCE3EE]/80 pt-4">
+          {!remote && <div className="border-t border-[#DCE3EE]/80 pt-4">
             <div className="mb-2.5 flex items-center justify-between text-[11.5px]">
               <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
                 <UserCheck className="h-3.5 w-3.5 text-[#2356D8]" />
@@ -430,11 +429,11 @@ export const LoginPage: React.FC = () => {
                 );
               })}
             </div>
-          </div>
+          </div>}
 
           <div className="flex items-center justify-between border-t border-[#DCE3EE]/70 pt-3 text-[11px] text-slate-500">
             <span>{BRAND_CONFIG.copyright}</span>
-            <span>支持 AD/LDAP · 企业微信 · 钉钉单点登录</span>
+            {!remote && <span>支持 AD/LDAP · 企业微信 · 钉钉单点登录</span>}
           </div>
         </div>
       </div>
@@ -464,7 +463,7 @@ export const LoginPage: React.FC = () => {
           <h1 className="text-[24px] font-bold tracking-tight text-slate-900">统一门户登录</h1>
 
           {/* 弹性滑块认证方式切换 */}
-          <div className="mt-6 grid grid-cols-3 gap-1 rounded-[11px] bg-[#EEF2F7] p-1 text-xs font-medium">
+          {!remote && <div className="mt-6 grid grid-cols-3 gap-1 rounded-[11px] bg-[#EEF2F7] p-1 text-xs font-medium">
             {[
               { id: 'password' as const, label: '账号密码', icon: KeyRound },
               { id: 'sms' as const, label: '手机验证码', icon: Smartphone },
@@ -496,7 +495,7 @@ export const LoginPage: React.FC = () => {
                 </button>
               );
             })}
-          </div>
+          </div>}
 
           {authTab === 'password' && (
             <form onSubmit={(e) => void handlePasswordSubmit(e)} className="mt-6 space-y-4">
@@ -709,7 +708,7 @@ export const LoginPage: React.FC = () => {
           </AnimatePresence>
 
           {/* 窄屏兜底：扁平体验角色快捷选择 */}
-          <div className="mt-6 border-t border-[#EDF2F7] pt-4 lg:hidden">
+          {!remote && <div className="mt-6 border-t border-[#EDF2F7] pt-4 lg:hidden">
             <div className="mb-2.5 flex items-center justify-between text-[11px] font-semibold text-slate-600">
               <span>体验角色快捷选择</span>
               <span className="font-normal text-slate-400">点击自动填充</span>
@@ -731,7 +730,7 @@ export const LoginPage: React.FC = () => {
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
         </motion.div>
         </div>
 
@@ -749,16 +748,16 @@ export const LoginPage: React.FC = () => {
             type="button"
             onClick={() => {
               setForgotOpen(false);
-              pushToast('已提交密码重置申请给系统管理员', 'info');
+              if (!remote) pushToast('已提交密码重置申请给系统管理员', 'info');
             }}
             className="oa-btn-primary text-xs"
           >
-            提交重置申请
+            {remote ? '知道了' : '提交重置申请'}
           </button>
         }
       >
         <p className="text-xs leading-relaxed text-slate-600">
-          支持通过企业域控自助修改密码，或点击下方按钮通知系统管理员协助重置。
+          {remote ? '请联系系统管理员重置登录密码。' : '支持通过企业域控自助修改密码，或点击下方按钮通知系统管理员协助重置。'}
         </p>
       </Modal>
     </div>

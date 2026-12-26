@@ -80,7 +80,7 @@ export interface PermissionMatrixStudioProps {
     permission: PermissionCode,
     effect: OverridePolicy,
     reason?: string
-  ) => void;
+  ) => Promise<boolean>;
   onSwitchPersona?: (personaId: RolePersonaId) => void;
   onRolesLoaded?: (count: number) => void;
   onNotify?: (text: string, tone?: 'success' | 'warning' | 'error' | 'info') => void;
@@ -1089,7 +1089,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
       const resolvedUsers =
         usersRes.status === 'fulfilled' && usersRes.value.items.length > 0
           ? usersRes.value.items
-          : buildFallbackUsers();
+          : API_MODE === 'mock' ? buildFallbackUsers() : [];
 
       const resolvedModules = API_MODE === 'mock'
         ? buildFallbackMenuTree()
@@ -1652,20 +1652,24 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
     setOverrideModalOpen(true);
   };
 
-  const handleSubmitOverride = () => {
+  const [overrideSaving, setOverrideSaving] = useState(false);
+  const handleSubmitOverride = async () => {
+    if (overrideSaving) return;
     const target = orgUsers.find((u) => u.id === overrideUserId);
     if (!target) {
       notify('请选择员工', 'warning');
       return;
     }
-    onSetUserActionOverride(
+    setOverrideSaving(true);
+    const saved = await onSetUserActionOverride(
       target.id,
       target.name,
       overridePerm,
       overrideEffect,
       overrideReason.trim() || undefined
     );
-    setOverrideModalOpen(false);
+    setOverrideSaving(false);
+    if (saved) setOverrideModalOpen(false);
   };
 
   const activeScopeMeta = DATA_SCOPE_CARD_MAP.get(draft.dataScope) || DATA_SCOPE_CARDS[0];
@@ -2504,7 +2508,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                         type="text"
                         value={overrideKeyword}
                         onChange={(e) => setOverrideKeyword(e.target.value)}
-                        placeholder="搜员工、权限或原因"
+                        placeholder={API_MODE === 'mock' ? '搜员工、权限或原因' : '搜员工或权限'}
                         className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
                       />
                       {overrideKeyword && (
@@ -2574,7 +2578,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                               <th className="px-4 py-2.5">部门</th>
                               <th className="px-4 py-2.5">权限动作</th>
                               <th className="px-4 py-2.5">状态</th>
-                              <th className="px-4 py-2.5">原因</th>
+                              {API_MODE === 'mock' && <th className="px-4 py-2.5">原因</th>}
                               <th className="px-5 py-2.5 text-right">操作</th>
                             </tr>
                           </thead>
@@ -2626,9 +2630,9 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
                                       </span>
                                     )}
                                   </td>
-                                  <td className="max-w-[240px] truncate px-4 py-3 text-slate-500">
+                                  {API_MODE === 'mock' && <td className="max-w-[240px] truncate px-4 py-3 text-slate-500">
                                     {item.reason || '-'}
-                                  </td>
+                                  </td>}
                                   <td className="px-5 py-3 text-right">
                                     <Popconfirm
                                       title={`恢复 ${item.userName} 的默认角色权限？`}
@@ -2670,7 +2674,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
       {/* ======================== 弹窗 1：添加个人特例 ======================== */}
       <Modal
         open={overrideModalOpen}
-        onClose={() => setOverrideModalOpen(false)}
+        onClose={() => !overrideSaving && setOverrideModalOpen(false)}
         title="添加个人特例授权"
         icon={<UserCheck className="h-4 w-4" />}
         maxWidthClass="max-w-md"
@@ -2678,6 +2682,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
           <>
             <button
               type="button"
+              disabled={overrideSaving}
               onClick={() => setOverrideModalOpen(false)}
               className="h-8 rounded-lg border border-[#E2E8F0] bg-white px-3.5 text-xs font-medium text-slate-600 transition hover:bg-[#F8FAFC]"
             >
@@ -2685,7 +2690,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             </button>
             <button
               type="button"
-              disabled={!overrideUserId}
+              disabled={!overrideUserId || overrideSaving}
               onClick={handleSubmitOverride}
               className="h-8 rounded-lg bg-[#2356D8] px-4 text-xs font-semibold text-white transition hover:bg-[#1B44B0] disabled:cursor-not-allowed disabled:bg-[#F1F5F9] disabled:text-slate-400 disabled:ring-1 disabled:ring-inset disabled:ring-[#E2E8F0]"
             >
@@ -2770,8 +2775,8 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
             </div>
           </div>
 
-          {/* 原因说明 */}
-          <div>
+          {/* 远端个人特例接口不保存原因 */}
+          {API_MODE === 'mock' && <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-700">
               原因说明（选填）
             </label>
@@ -2782,7 +2787,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
               placeholder="例如：专项审计临时开放导出"
               className="h-9 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/15"
             />
-          </div>
+          </div>}
         </div>
       </Modal>
 
