@@ -484,10 +484,80 @@ func TestPostgresRoutes(t *testing.T) {
 	if got := record("GET", "portal/overview", ""); got["salesRate"] != 50.0 {
 		t.Fatal(got)
 	}
+	run(`ALTER TABLE com_sales_contracts ADD COLUMN id text, ADD COLUMN status text DEFAULT '履约中', ADD COLUMN contract_mode text DEFAULT '自产';
+UPDATE com_sales_contracts SET id='c1' WHERE owner_id='wanghy' AND date=current_date;
+INSERT INTO com_sales_contracts(id,owner_id,date,status,amount,sealed,contract_mode) VALUES('c2','wanghy',current_date,'审批中',800000,false,'过单');
+UPDATE wf_instances SET related_biz_id='c1',related_biz_type='salesContract',status='APPROVED',sla_deadline=now()+interval '1 day',updated_at=now()
+WHERE id='demo-XSHT-202612-0194';`)
+	if got := record("GET", "portal/overview", ""); got["salesRate"] != 50.0 {
+		t.Fatal("pending counted as signed")
+	}
+	if stats := record("GET", "dashboards/business", "")["bizStats"].(map[string]any); stats["selfOwnedTimelyRate"] != 100.0 || stats["selfOwnedAccuracyRate"] != 100.0 || stats["passThroughCount"] != 1.0 {
+		t.Fatal(stats)
+	}
+	run(`UPDATE tgt_sales_targets SET year=year-1`)
+	if got := record("GET", "portal/overview", ""); got["salesRate"] != 0.0 {
+		t.Fatal("previous year's target reused")
+	}
+	run(`UPDATE tgt_sales_targets SET year=year+1;
+ALTER TABLE sal_projects DROP COLUMN tech_approved,ADD COLUMN created_at timestamptz DEFAULT now(),ADD COLUMN pre_sales_owner_id text DEFAULT 'lijh';
+CREATE TABLE sal_project_analyses(project_id text,elements_json jsonb);
+CREATE TABLE sal_project_attachments(id text,project_id text,file_name text,uploaded_at timestamptz DEFAULT now());
+INSERT INTO sal_project_attachments(id,project_id,file_name) VALUES('a','p1','合同.pdf'),('b','p2','方案.pdf');`)
+	pre := func() map[string]any {
+		return record("GET", "dashboards/presales", "")["preSalesStats"].(map[string]any)
+	}
+	if stats := pre(); stats["techOkCount"] != 0.0 || stats["proposalCount"] != 0.0 {
+		t.Fatal("stage or unrelated attachment counted")
+	}
+	run(`INSERT INTO sal_project_analyses VALUES('p1','{"an-tech":{"achieved":true}}');
+INSERT INTO sal_project_attachments(id,project_id,file_name) VALUES('c','p1','Proposal.pdf');`)
+	if stats := pre(); stats["techOkCount"] != 1.0 || stats["proposalCount"] != 1.0 {
+		t.Fatal("proposal or recognition missing")
+	}
+	if got := record("GET", "dashboards/sales", "")["newProjectRankings"].([]any); len(got) != 1 || got[0].(map[string]any)["id"] != "wanghy" {
+		t.Fatal("ranking scope")
+	}
+	deps.Features = portalFeatures{renewal: true}
+	reminders := func() []any { return record("GET", "portal/overview", "")["renewalReminders"].([]any) }
+	user = admin
+	if len(reminders()) != 0 {
+		t.Fatal("missing renewal table")
+	}
+	run(`CREATE TABLE op_renewal_projects(id text,renewal_no text,owner_id text,customer_name text,vendor_brand text,stage text,service_end date,estimated_amount numeric);
+INSERT INTO op_renewal_projects VALUES('a','1','admin','甲','品牌','待跟进',current_date+1,100),('b','2','admin','乙','品牌','待跟进',current_date,200),
+('c','3','wanghy','丙','品牌','待跟进',current_date,300),('d','4','admin','丁','品牌','已签约',current_date,400);`)
+	if rows := reminders(); len(rows) != 2 || len(rows[0].(map[string]any)) != 5 || rows[0].(map[string]any)["id"] != "b" {
+		t.Fatal("renewal scope or fields")
+	}
+	deps.Features = portalFeatures{}
+	if len(reminders()) != 0 {
+		t.Fatal("disabled reminders")
+	}
+	user = owner
+	deps.Features = portalFeatures{renewal: true}
+	if len(reminders()) != 0 {
+		t.Fatal("unauthorized reminders")
+	}
+	deps.Features = nil
+	run(`CREATE TABLE del_pmp_orders(id text,owner_id text,order_type text,pmp_stage text,created_at timestamptz);
+INSERT INTO del_pmp_orders VALUES('t','wanghy','POC_TEST','完成',now()),('d','wanghy','DELIVERY','执行',now());`)
+	if r := record("GET", "dashboards/aftersales", ""); r["deliveryTotal"] != 1.0 || r["activeDeliveries"] != 1.0 {
+		t.Fatal("POC included in delivery")
+	}
 	run("ALTER TABLE com_sales_contracts RENAME TO offline_sales")
 	if s := string(call("GET", "portal/overview?period=year", "", 200)); !strings.Contains(s, `"salesRate":40`) || !strings.Contains(s, `"degradedFromProjects":true`) {
 		t.Fatal("missing project fallback")
 	}
 	call("GET", "dashboards/invalid", "", 400)
 	call("GET", "daily-reports/matrix?month=bad", "", 400)
+}
+
+type portalFeatures struct {
+	shared.FeatureChecker
+	renewal bool
+}
+
+func (g portalFeatures) IsEnabled(_ context.Context, key string) bool {
+	return key != "operation.renewal" || g.renewal
 }

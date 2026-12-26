@@ -253,7 +253,7 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 	ctx, u := c.Request.Context(), shared.CurrentUser(c)
 	db := m.db(ctx)
 	tables := sourceList(role)
-	inspectTables := append(append([]string{}, tables...), "sys_users", "sys_depts", "sal_project_attachments", "sal_project_checkpoints")
+	inspectTables := append(append([]string{}, tables...), "sys_users", "sys_depts", "sal_project_attachments", "sal_project_analyses", "wf_instances", "wf_approval_logs", "op_renewal_projects")
 	var columns []struct{ TableName, ColumnName string }
 	err := db.Raw(`SELECT table_name,column_name FROM information_schema.columns
  WHERE table_schema=current_schema() AND table_name IN ?`, inspectTables).Scan(&columns).Error
@@ -272,7 +272,7 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 	start := periodStart(now, period)
 	end := start.AddDate(0, map[string]int{"year": 12, "month": 1, "quarter": 3}[period], 0)
 	startStr, endStr := start.Format(time.DateOnly), end.Format(time.DateOnly)
-	data := dataSet{}
+	data := dataSet{"renewalReminders": {}}
 
 	for _, table := range tables {
 		cols := schema[table]
@@ -310,7 +310,8 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 			continue
 		}
 
-		buildBaseQuery := func(applyYearFilter bool) (*gorm.DB, bool) {
+		var newProjects *gorm.DB
+		buildBaseQuery := func() (*gorm.DB, bool) {
 			q := db.Table(table)
 			owner := firstColumn(cols, "owner_id", "sales_owner_id", "tech_lead_id", "assignee_id", "engineer_id", "owner", "sales_owner", "engineer", "engineer_name")
 			if table != "tgt_quarter_ratios" {
@@ -378,13 +379,24 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 				}
 			}
 
-			if applyYearFilter && cols["year"] {
+			if cols["year"] {
 				q = q.Where("year=?", now.Year())
 			}
 
+			if role == "sales" && table == "sal_projects" && cols["created_at"] && cols["owner_id"] && cols["expected_amount"] {
+				// 立项按创建时间统计，不受预计签约时间影响。
+				newProjects = q.Session(&gorm.Session{}).Where("created_at>=? AND created_at<?", start, end)
+			}
 			// 周期日期过滤：同时兼容测试表(date/sign_date)与真实迁移表(sealed_at/created_at/due_date)
 			switch table {
 			case "com_sales_contracts":
+				if role != "business" && cols["status"] {
+					signed := "status IN ('已签约','已生效','履约中','已完成')"
+					if cols["sealed"] {
+						signed = "(" + signed + " OR sealed)"
+					}
+					q = q.Where(signed)
+				}
 				if date := firstColumn(cols, "sign_date", "date"); date != "" {
 					q = q.Where(date+">=? AND "+date+"<?", startStr, endStr)
 				} else if cols["sealed_at"] || cols["created_at"] {
@@ -401,12 +413,24 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 						q = q.Where(dateExpr+">=? AND "+dateExpr+"<?", startStr, endStr)
 					}
 				}
+			case "syn_daily_reports":
+				if role == "aftersales" {
+					month := periodStart(now, "month")
+					q = q.Where("report_date>=? AND report_date<? AND status='已闭环'", month.Format(time.DateOnly), month.AddDate(0, 1, 0).Format(time.DateOnly))
+				} else {
+					q = q.Where("report_date>=? AND report_date<?", startStr, endStr)
+				}
 			case "srv_tickets_400", "srv_msp_synced_tickets", "del_pmp_orders":
+				if table == "del_pmp_orders" && cols["order_type"] {
+					q = q.Where("order_type='DELIVERY'")
+				}
 				if date := firstColumn(cols, "synced_at", "created_at"); date != "" {
 					q = q.Where(date+">=? AND "+date+"<?", start, end)
 				}
 			case "sal_projects":
-				if cols["expected_sign_date"] {
+				if role == "portal" && cols["stage_entered_at"] {
+					q = q.Where("stage_entered_at>=? AND stage_entered_at<?", start, end)
+				} else if cols["expected_sign_date"] {
 					if period == "year" && cols["created_at"] {
 						q = q.Where("((expected_sign_date>=? AND expected_sign_date<?) OR ((created_at AT TIME ZONE 'Asia/Shanghai')::date>=? AND (created_at AT TIME ZONE 'Asia/Shanghai')::date<?))", startStr, endStr, startStr, endStr)
 					} else if cols["created_at"] {
@@ -427,7 +451,7 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 			return q, true
 		}
 
-		q, ok := buildBaseQuery(true)
+		q, ok := buildBaseQuery()
 		if !ok {
 			continue
 		}
@@ -435,30 +459,49 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 		if err != nil {
 			return nil, err
 		}
-		// 目标表/季度系数表在演示年份无数据时自动兜底最新年份，避免全 0 退化。
-		if len(rows) == 0 && (table == "tgt_sales_targets" || table == "tgt_quarter_ratios") && cols["year"] {
-			if fallbackQ, ok := buildBaseQuery(false); ok {
-				fallbackQ = fallbackQ.Where("year = (SELECT max(year) FROM " + table + ")")
-				if fallbackRows, err2 := queryFactRows(db, fallbackQ, fields); err2 == nil {
-					rows = fallbackRows
-				}
+		data[table] = rows
+		if newProjects != nil {
+			projectFields := []string{`owner_id AS "ownerId"`, `expected_amount AS "expectedAmount"`}
+			if cols["owner_name"] {
+				projectFields = append(projectFields, `owner_name AS "ownerName"`)
+			}
+			data["newProjects"], err = queryFactRows(db, newProjects, projectFields)
+			if err != nil {
+				return nil, err
 			}
 		}
-		data[table] = rows
 	}
 
 	// 补齐关联展示信息，保证真实迁移表（006/007/008/010/011/012/014）与页面口径完全一致。
-	enrichLoadedData(db, schema, userDir, data, now)
+	if err := enrichLoadedData(db, schema, userDir, data, now); err != nil {
+		return nil, err
+	}
+	if role == "business" && schema["wf_instances"] != nil && schema["wf_approval_logs"] != nil {
+		if err := contractReviewStats(db, data["com_sales_contracts"]); err != nil {
+			return nil, err
+		}
+	}
+	if role == "portal" && schema["op_renewal_projects"] != nil && m.deps.Features != nil &&
+		m.deps.Features.IsEnabled(ctx, "operation.renewal") && m.deps.Perm.HasAction(ctx, u, "operation.renewal", "view") {
+		q := m.owned(db.Table("op_renewal_projects"), u, "owner_id", "dept_id").Where("owner_id=? AND stage='待跟进'", u.ID).Order("service_end,id")
+		data["renewalReminders"], err = queryFactRows(db, q, []string{"id", `renewal_no AS "renewalNo"`, `customer_name AS "customerName"`, `vendor_brand AS "vendorBrand"`, `service_end AS "serviceEnd"`})
+		if err != nil {
+			return nil, err
+		}
+	}
 
-	if !commerce || schema["com_sales_contracts"] == nil {
+	if (role == "sales" || role == "portal") && (!commerce || schema["com_sales_contracts"] == nil) {
 		data["projectFallback"] = data["sal_projects"]
 		for _, p := range data["sal_projects"] {
 			if p.signed() {
+				if t, ok := parseFlexibleTime(p.text("stageEnteredAt")); ok && (t.Before(start) || !t.Before(end)) {
+					continue
+				}
 				data["com_sales_contracts"] = append(data["com_sales_contracts"], fact{
 					"ownerId": p.owner(),
 					"amount":  p.num("expectedAmount"),
 					"brand":   p.text("brand"),
-					"date":    p["expectedSignDate"],
+					"date":    p.text("stageEnteredAt", "expectedSignDate"),
 				})
 			}
 		}
@@ -466,7 +509,7 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 	return data, nil
 }
 
-func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir map[string]userDirectoryEntry, data dataSet, now time.Time) {
+func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir map[string]userDirectoryEntry, data dataSet, now time.Time) error {
 	// 1. 补齐 tgt_sales_targets 的姓名与部门（014 仅存 owner_id）
 	for _, t := range data["tgt_sales_targets"] {
 		if entry, ok := userDir[t.text("ownerId")]; ok {
@@ -487,19 +530,27 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 	techChecked := map[string]bool{}
 	if len(data["sal_projects"]) > 0 {
 		projCols := schema["sal_projects"]
+		ids := make([]string, 0, len(data["sal_projects"]))
+		for _, p := range data["sal_projects"] {
+			ids = append(ids, p.text("id"))
+		}
 		if schema["sal_project_attachments"] != nil && (projCols == nil || !projCols["has_proposal_file"]) {
 			var attRows []struct {
 				ProjectID string
 				FileName  string
 			}
-			_ = db.Raw(`SELECT DISTINCT ON (project_id) project_id, file_name FROM sal_project_attachments ORDER BY project_id, uploaded_at DESC`).Scan(&attRows).Error
+			if err := db.Raw(`SELECT DISTINCT ON (project_id) project_id, file_name FROM sal_project_attachments WHERE project_id IN ? AND file_name ~* '(方案|proposal)' ORDER BY project_id, uploaded_at DESC,id`, ids).Scan(&attRows).Error; err != nil {
+				return err
+			}
 			for _, a := range attRows {
 				proposalFiles[a.ProjectID] = a.FileName
 			}
 		}
-		if schema["sal_project_checkpoints"] != nil && (projCols == nil || !projCols["tech_approved"]) {
+		if schema["sal_project_analyses"] != nil && (projCols == nil || !projCols["tech_approved"]) {
 			var cpRows []struct{ ProjectID string }
-			_ = db.Raw(`SELECT DISTINCT project_id FROM sal_project_checkpoints WHERE checked = true AND checkpoint_key IN ('s2-tech','s2-keyman','s2-advantage')`).Scan(&cpRows).Error
+			if err := db.Raw(`SELECT project_id FROM sal_project_analyses WHERE project_id IN ? AND elements_json @> '{"an-tech":{"achieved":true}}'`, ids).Scan(&cpRows).Error; err != nil {
+				return err
+			}
 			for _, cp := range cpRows {
 				techChecked[cp.ProjectID] = true
 			}
@@ -569,12 +620,7 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 				}
 			}
 			if !hasTechCol && p["techApproved"] == nil {
-				approved := techChecked[pid] || p.flag("priceApproved")
-				switch stage {
-				case "项目立项", "采购准备", "采购执行", "项目中标", "合同签约":
-					approved = true
-				}
-				p["techApproved"] = approved
+				p["techApproved"] = techChecked[pid]
 			}
 			if !hasPropCol && p["hasProposalFile"] == nil {
 				if fn, ok := proposalFiles[pid]; ok {
@@ -707,6 +753,7 @@ func enrichLoadedData(db *gorm.DB, schema map[string]map[string]bool, userDir ma
 			}
 		}
 	}
+	return nil
 }
 
 func (m *Module) scopeFacts(q *gorm.DB, u *shared.AuthUser, cols map[string]bool, owner string) *gorm.DB {
@@ -900,6 +947,7 @@ func (m *Module) overview(c *gin.Context) {
 		return
 	}
 	out := portalStats(data, period, now)
+	out["renewalReminders"] = data["renewalReminders"]
 	out["articles"], err = m.articles(c, true)
 	if err == nil {
 		var todo, unread int64
@@ -933,8 +981,10 @@ func salesStats(data dataSet) gin.H {
 	overdue, key, following := []fact{}, []fact{}, []fact{}
 	var lead, quote, withOpp, withRev, stale, visits, calls, done, open, late int
 	var amount, goal, contracts, cost float64
-	for _, p := range data["sal_projects"] {
+	for _, p := range data["newProjects"] {
 		amount += p.num("expectedAmount")
+	}
+	for _, p := range data["sal_projects"] {
 		switch p.text("followMode") {
 		case "主导项目":
 			lead++
@@ -969,15 +1019,17 @@ func salesStats(data dataSet) gin.H {
 		}
 	}
 	for _, r := range data["syn_daily_reports"] {
+		if !r.done() {
+			continue
+		}
+		done++
 		switch r.text("workMode") {
 		case "现场上门", "驻场实施":
 			visits++
 		case "远程电话", "电话沟通", "远程会议":
 			calls++
 		}
-		if r.done() {
-			done++
-		}
+
 	}
 	for _, r := range data["srv_tickets_400"] {
 		if !r.done() {
@@ -1307,7 +1359,7 @@ func business(data dataSet, now time.Time) gin.H {
 		var counts [2]int
 		for _, r := range rows {
 			due := r.text("dueDate")
-			if len(due) < 10 || r.done() {
+			if len(due) < 10 || r.done() || r.text("status") == "待审批" || r.text("status") == "审批中" {
 				continue
 			}
 			due = due[:10]
@@ -1392,8 +1444,12 @@ func (m *Module) dashboard(c *gin.Context) {
 	switch role {
 	case "sales":
 		out = gin.H{"salesStats": salesStats(data)}
+		out["onsiteRankings"] = activityRanks(data["syn_daily_reports"], "onsite")
+		out["callRankings"] = activityRanks(data["syn_daily_reports"], "call")
+		out["newProjectRankings"] = activityRanks(data["newProjects"], "new")
 	case "presales":
 		out = presales(data, now)
+		out["proposalRankings"] = activityRanks(data["sal_projects"], "proposal")
 	case "aftersales":
 		out = aftersales(data)
 	case "business":
@@ -1421,4 +1477,86 @@ func (m *Module) dashboard(c *gin.Context) {
 	out["summary"] = summary
 	out["projectCount"], out["salesContractCount"] = len(data["sal_projects"]), len(data["com_sales_contracts"])
 	finish(c, out, nil)
+}
+
+// 商务审核以每份合同最近一次终审为准。准确率按一次通过计算，退回后通过仍计为返工。
+func contractReviewStats(db *gorm.DB, contracts []fact) error {
+	byID := map[string]fact{}
+	ids := []string{}
+	for _, c := range contracts {
+		if id := c.text("id"); id != "" {
+			byID[id] = c
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var rows []struct {
+		ID               string
+		Timely, Accurate bool
+	}
+	err := db.Raw(`SELECT DISTINCT ON (i.related_biz_id) i.related_biz_id AS id,
+        i.updated_at<=i.sla_deadline AS timely,
+        i.status='APPROVED' AND NOT EXISTS (
+            SELECT 1 FROM wf_instances x JOIN wf_approval_logs l ON l.instance_id=x.id
+            WHERE x.related_biz_type='salesContract' AND x.related_biz_id=i.related_biz_id AND l.action='reject'
+        ) AS accurate
+        FROM wf_instances i WHERE i.template_code='wf_sales_contract' AND i.related_biz_type='salesContract'
+        AND i.related_biz_id IN ? AND i.status IN ('APPROVED','REJECTED')
+        ORDER BY i.related_biz_id,i.updated_at DESC,i.id`, ids).Scan(&rows).Error
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		byID[r.ID]["timely"] = r.Timely
+		byID[r.ID]["accurate"] = r.Accurate
+	}
+	return nil
+}
+
+type activityRank struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+func activityRanks(rows []fact, kind string) []activityRank {
+	counts := map[string]*activityRank{}
+	for _, r := range rows {
+		id, name := r.owner(), r.text("ownerName", "salesOwner")
+		switch kind {
+		case "onsite", "call":
+			if !r.done() {
+				continue
+			}
+			mode := r.text("workMode")
+			if kind == "onsite" && mode != "现场上门" || kind == "call" && mode != "远程电话" {
+				continue
+			}
+		case "proposal":
+			if !r.flag("hasProposalFile") {
+				continue
+			}
+			id, name = r.text("preSalesOwnerId"), r.text("preSalesOwner")
+		}
+		if id == "" {
+			continue
+		}
+		if counts[id] == nil {
+			counts[id] = &activityRank{ID: id, Name: name}
+		}
+		counts[id].Count++
+	}
+	out := make([]activityRank, 0, len(counts))
+	for _, row := range counts {
+		out = append(out, *row)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count == out[j].Count {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].Count > out[j].Count
+	})
+	return out
 }
