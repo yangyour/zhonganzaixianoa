@@ -119,6 +119,13 @@ func (s service) addLead(c *gin.Context) {
 		response.BadRequest(c, "请填写线索标题、客户和来源")
 		return
 	}
+	if l.CustomerID != "" {
+		p := project{CustomerID: l.CustomerID}
+		if failed(c, s.bindProjectCustomer(s.db(c), shared.CurrentUser(c), &p)) {
+			return
+		}
+		l.CustomerName = p.CustomerName
+	}
 	if !failed(c, s.db(c).Create(&l).Error) {
 		s.saved(c, "lead.create", id, l)
 	}
@@ -181,7 +188,7 @@ func (s service) addProject(c *gin.Context) {
 	if failed(c, err) {
 		return
 	}
-	p.describe(time.Now())
+	p.describe(time.Now(), stageLimits{14, 30})
 	if leadID != "" {
 		s.saved(c, "lead.convert", leadID, gin.H{"leadId": leadID, "projectId": p.ID, "projectCode": p.ProjectNo, "projectName": p.Name, "customerName": p.CustomerName, "expectedAmount": p.ExpectedAmount, "project": p})
 		return
@@ -195,19 +202,29 @@ func (s service) quickStrategy(c *gin.Context) {
 		response.BadRequest(c, "请检查更新内容")
 		return
 	}
+	limits, err := readLimits(s.db(c))
+	if failed(c, err) {
+		return
+	}
 	p, err := s.updateStrategy(s.db(c), shared.CurrentUser(c), c.Param("id"), patch)
 	if !failed(c, err) {
-		p.describe(time.Now())
+		p.describe(time.Now(), limits)
 		s.saved(c, "project.strategy", p.ID, p)
 	}
 }
 
-func (s service) query(c *gin.Context, now time.Time) (*gorm.DB, error) {
-	return filtered(s.projects(s.db(c), shared.CurrentUser(c)), c.Request.URL.Query(), now)
+func (s service) query(c *gin.Context, now time.Time) (*gorm.DB, stageLimits, error) {
+	db := s.db(c)
+	limits, err := readLimits(db)
+	if err != nil {
+		return nil, limits, err
+	}
+	q, err := filtered(s.projects(db, shared.CurrentUser(c)), c.Request.URL.Query(), now, limits)
+	return q, limits, err
 }
 
 func (s service) getFunnel(c *gin.Context) {
-	db, err := s.query(c, time.Now())
+	db, _, err := s.query(c, time.Now())
 	if failed(c, err) {
 		return
 	}
@@ -249,7 +266,7 @@ func (s service) target(c *gin.Context, year int) (money, error) {
 
 func (s service) board(c *gin.Context) {
 	now := time.Now().In(businessZone)
-	db, err := s.query(c, now)
+	db, limits, err := s.query(c, now)
 	if failed(c, err) {
 		return
 	}
@@ -267,7 +284,7 @@ func (s service) board(c *gin.Context) {
 	var current, week, month, signed Metric
 	risk := map[string]*Metric{"高风险": {}, "冲刺": {}, "其他": {}}
 	for _, p := range rows {
-		p.describe(now)
+		p.describe(now, limits)
 		group := pools[p.WinStatus]
 		group.add(p.ExpectedAmount)
 		group.Rows = append(group.Rows, p)
@@ -308,10 +325,11 @@ func (s service) board(c *gin.Context) {
 
 func (s service) warnings(c *gin.Context) {
 	now := time.Now()
-	db, err := s.query(c, now)
+	db, limits, err := s.query(c, now)
 	if failed(c, err) {
 		return
 	}
+	scope := db.Session(&gorm.Session{})
 	db = db.Where("stage <> '4-1'")
 	var rows []project
 	if failed(c, db.Order("stage_entered_at,id").Find(&rows).Error) {
@@ -320,7 +338,7 @@ func (s service) warnings(c *gin.Context) {
 	alerts := map[string][]project{"meeting14": {}, "platform30": {}}
 	brands := map[string]Metric{}
 	for _, p := range rows {
-		p.describe(now)
+		p.describe(now, limits)
 		if p.EscalationLevel != "none" {
 			alerts[p.EscalationLevel] = append(alerts[p.EscalationLevel], p)
 		}
@@ -330,10 +348,7 @@ func (s service) warnings(c *gin.Context) {
 		Brand string
 		Metric
 	}
-	scope, err := s.query(c, now)
-	if failed(c, err) {
-		return
-	}
+
 	err = s.db(c).Table("(?) AS p", scope.Where("stage <> '4-1'").Select("id,vendor_brands_json,expected_amount")).
 		Joins("LEFT JOIN sal_project_products AS i ON i.project_id = p.id").
 		Select(`COALESCE(i.vendor_brand,p.vendor_brands_json->>0,'未指定') AS brand,

@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"zhonganoa-server/internal/modules/customer"
 	"zhonganoa-server/internal/shared"
 )
 
@@ -120,15 +121,23 @@ func (s service) bindProjectCustomer(tx *gorm.DB, u *shared.AuthUser, p *project
 	q := s.deps.Perm.ApplyDataScope(tx.Table("crm_customers"), u, shared.ScopeColumns{
 		OwnerCol: "owner_id", DeptCol: "dept_id", SalesCol: "owner_id", PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators",
 	})
+	normalized := customer.NormalizeName(p.CustomerName)
 	var customer struct{ ID, Name string }
 	if p.CustomerID != "" {
 		q = q.Where("id=?", p.CustomerID)
 	} else {
-		q = q.Where("name=?", p.CustomerName)
+		q = q.Where("normalized_name=?", normalized)
 	}
 	err := q.Select("id,name").Clauses(clause.Locking{Strength: "SHARE"}).Take(&customer).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) && p.CustomerID == "" {
-		return nil
+		// 名称匹配到其他销售的客户时，不允许省略编号绕开客户权限。
+		var exists bool
+		if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM crm_customers WHERE normalized_name=?)", normalized).Row().Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
 	}
 	if err != nil {
 		return err
@@ -142,7 +151,7 @@ func (s service) createProject(db *gorm.DB, u *shared.AuthUser, in projectInput,
 	p := project{ID: id, ProjectNo: number("PRJ", id), Name: first(in.Name, in.ProjectName),
 		CustomerID: in.CustomerID, CustomerName: first(in.CustomerName), OwnerID: u.ID, OwnerName: u.Name, DeptID: u.DeptID, DeptName: u.Department,
 		PreSalesOwnerID: in.PreSalesOwnerID, DeliveryOwnerID: in.DeliveryOwnerID, Collaborators: append([]string{}, in.Collaborators...),
-		WinStatus: first(in.WinStatus, "参与"), Stage: "1-1", WinRate: 20, StageEnteredAt: time.Now(), StageActive: true,
+		WinStatus: first(in.WinStatus, "参与"), Stage: "1-1", StageEnteredAt: time.Now(), StageActive: true,
 		RiskType: first(in.RiskType), StrategyPlan: first(in.StrategyPlan), NextPlan: first(in.NextPlan), IsKeyProject: in.IsKeyProject, IsIronTriangle: in.IsIronTriangle}
 	if !validPool(p.WinStatus) {
 		return p, invalid("请选择必签、可控或参与")
@@ -174,6 +183,9 @@ func (s service) createProject(db *gorm.DB, u *shared.AuthUser, in projectInput,
 	}
 	p.VendorBrands, p.ExpectedAmount = brands, total
 	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Raw("SELECT (config_json->'stages'->0->>'winRate')::int FROM sys_sales_methodology_configs WHERE id=1 FOR SHARE").Row().Scan(&p.WinRate); err != nil {
+			return err
+		}
 		action := "立项"
 		if leadID != "" {
 			l, err := lockLead(tx, leadID, u.ID)
@@ -227,7 +239,15 @@ func (s service) projects(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 }
 
 func withEquipment(db *gorm.DB) *gorm.DB {
-	return db.Preload("Items", func(q *gorm.DB) *gorm.DB {
+	// 只投影当前查询范围内的检查点、三环与复盘，刷新后与项目抽屉保持一致。
+	return db.Select(`sal_projects.*,
+        (SELECT jsonb_object_agg(checkpoint_key, jsonb_build_object('passed',checked,'note',note,'selectedTags',selected_tags) ORDER BY checked_at,stage_code)
+            FROM sal_project_checkpoints WHERE project_id=sal_projects.id) AS stage_checks,
+        (SELECT elements_json || trend_json || strategy_json FROM sal_project_analyses WHERE project_id=sal_projects.id) AS analysis_entries,
+        (SELECT jsonb_strip_nulls(jsonb_build_object('result',CASE WHEN result_type='won' THEN 'win' ELSE 'loss' END,
+            'statusDesc',status_desc,'actualSignDate',actual_sign_date,'actualSignAmountWan',actual_sign_amount_wan,
+            'lossReason',reason_code,'remark',summary_text,'updatedAt',created_at))
+            FROM sal_project_closing_summaries WHERE project_id=sal_projects.id) AS closing_summary`).Preload("Items", func(q *gorm.DB) *gorm.DB {
 		return q.Order("line_no,id")
 	})
 }
@@ -338,21 +358,46 @@ func riskGroup(risk string) string {
 	return "其他"
 }
 
-func escalation(days int) string {
-	if days >= 30 {
+type stageLimits struct {
+	Warn     int `json:"stageWarnDays"`
+	Escalate int `json:"stageEscalationDays"`
+}
+
+func readLimits(db *gorm.DB) (stageLimits, error) {
+	var raw []byte
+	limits := stageLimits{14, 30}
+	if err := db.Raw("SELECT config_json FROM sys_sales_methodology_configs WHERE id=1").Row().Scan(&raw); err != nil {
+		return limits, err
+	}
+	if err := json.Unmarshal(raw, &limits); err != nil {
+		return limits, err
+	}
+	if limits.Warn < 1 {
+		limits.Warn = 14
+	}
+	if limits.Escalate < 1 {
+		limits.Escalate = 30
+	}
+	limits.Escalate = max(limits.Warn, limits.Escalate)
+	return limits, nil
+}
+
+// 保留前端预警分组键，天数读取当前企业配置。
+func (limits stageLimits) escalation(days int) string {
+	if days >= limits.Escalate {
 		return "platform30"
 	}
-	if days >= 14 {
+	if days >= limits.Warn {
 		return "meeting14"
 	}
 	return "none"
 }
 
-func (p *project) describe(now time.Time) {
+func (p *project) describe(now time.Time, limits stageLimits) {
 	p.StageStayDays = max(0, int(now.Sub(p.StageEnteredAt)/(24*time.Hour)))
 	p.EscalationLevel = "none"
 	if p.StageActive && p.Stage != "lost" && p.Stage != "4-1" {
-		p.EscalationLevel = escalation(p.StageStayDays)
+		p.EscalationLevel = limits.escalation(p.StageStayDays)
 	}
 	p.RiskGroup = riskGroup(p.RiskType)
 }
@@ -394,7 +439,7 @@ func normalizeStageParam(v string) string {
 	}
 }
 
-func filtered(db *gorm.DB, q url.Values, now time.Time) (*gorm.DB, error) {
+func filtered(db *gorm.DB, q url.Values, now time.Time, limits stageLimits) (*gorm.DB, error) {
 	db = db.Where("stage_active AND stage IN ?", stages)
 	for key, column := range map[string]string{
 		"deptId": "dept_id", "ownerId": "owner_id", "customerId": "customer_id",
@@ -461,9 +506,9 @@ func filtered(db *gorm.DB, q url.Values, now time.Time) (*gorm.DB, error) {
 		warn = "14d"
 	}
 	if warn != "" {
-		days := map[string]int{"14d": 14, "30d": 30}[warn]
+		days := map[string]int{"14d": limits.Warn, "30d": limits.Escalate}[warn]
 		if days == 0 {
-			return nil, invalid("请选择14天或30天预警")
+			return nil, invalid("请选择分析会或平台会预警")
 		}
 		db = db.Where("stage <> '4-1' AND stage_entered_at <= ?", now.AddDate(0, 0, -days))
 	}

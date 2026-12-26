@@ -64,7 +64,7 @@ func TestProducts(t *testing.T) {
 
 func TestEscalationAndRisks(t *testing.T) {
 	for days, want := range map[int]string{0: "none", 13: "none", 14: "meeting14", 29: "meeting14", 30: "platform30", 68: "platform30"} {
-		if escalation(days) != want {
+		if (stageLimits{14, 30}).escalation(days) != want {
 			t.Errorf("days=%d", days)
 		}
 	}
@@ -249,7 +249,7 @@ func salesDB(t *testing.T) *gorm.DB {
 	if err := db.Raw("SELECT current_schema()").Scan(&current).Error; err != nil || current != schema {
 		t.Fatal("invalid schema", err)
 	}
-	for _, file := range []string{"002_edition_rbac.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "008_sales_leads_projects.sql", "030_project_equipment.sql", "030_project_equipment.sql"} {
+	for _, file := range []string{"002_edition_rbac.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql"} {
 		raw, err := os.ReadFile("../../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -295,7 +295,7 @@ func TestPostgresSales(t *testing.T) {
 	}
 
 	t.Run("SevenStageWeightedFunnel", func(t *testing.T) {
-		dbq, err := filtered(db.Model(&project{}), nil, time.Now())
+		dbq, err := filtered(db.Model(&project{}), nil, time.Now(), stageLimits{14, 30})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -418,9 +418,48 @@ func TestPostgresSales(t *testing.T) {
 		check(t, "fangm", "POST", path+"claim", "", 200)
 		check(t, "wanghy", "POST", "leads/sal-l-6/return", "", 403)
 	})
+	t.Run("CustomWarnings", func(t *testing.T) {
+		if err := db.Exec(`UPDATE sys_sales_methodology_configs SET config_json=config_json || '{"stageWarnDays":3,"stageEscalationDays":5}'::jsonb`).Error; err != nil {
+			t.Fatal(err)
+		}
+		defer db.Exec(`UPDATE sys_sales_methodology_configs SET config_json=config_json || '{"stageWarnDays":14,"stageEscalationDays":30}'::jsonb`)
+		for _, path := range []string{"projects/board?onlyStagnant=true&customerId=sal-c-6", "warnings?stagnation=14d&customerId=sal-c-6"} {
+			body := check(t, "wanghy", "GET", path, "", 200)
+			if !strings.Contains(body, `"escalationLevel":"meeting14"`) {
+				t.Fatal(body)
+			}
+		}
+		if body := check(t, "wanghy", "GET", "warnings?stagnation=30d&customerId=sal-c-6", "", 200); strings.Contains(body, "sal-p-6") {
+			t.Fatal(body)
+		}
+	})
+	t.Run("RestoreLifecycle", func(t *testing.T) {
+		if err := db.Exec(`INSERT INTO sal_project_checkpoints(project_id,stage_code,checkpoint_key,checked,checked_by,note,selected_tags) VALUES ('sal-p-1','1-1','step1',true,'seller','回访完成','["确认"]');
+        INSERT INTO sal_project_analyses(project_id,trend_json) VALUES ('sal-p-1','{"win":{"achieved":true,"content":"已立项"}}');
+        INSERT INTO sal_project_closing_summaries(project_id,result_type,summary_text,created_by) VALUES ('sal-p-7','won','交付完成','seller')`).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, who := range []string{"wanghy", "fangm"} {
+			body := check(t, who, "GET", "projects/board", "", 200)
+			for _, want := range []string{"stageChecks", "回访完成", "selectedTags", "analysisEntries", "已立项", "closingSummary", "交付完成"} {
+				if strings.Contains(body, want) != (who == "wanghy") {
+					t.Fatal(who, want)
+				}
+			}
+		}
+	})
 	t.Run("BindAndEdit", func(t *testing.T) {
 		payload := `{"name":"新增项目","customerName":"深圳市思乐数据技术有限公司","riskType":"无风险","products":[{"vendorBrand":"华为","productModel":"S1","quantity":1,"unitPrice":2}]}`
+		check(t, "fangm", "POST", "projects", strings.Replace(payload, "思乐", "思 乐", 1), 404)
+		check(t, "fangm", "POST", "leads", `{"title":"试用","customerName":"客户","customerId":"sal-c-fake","source":"行业"}`, 404)
+		if err := db.Exec(`UPDATE sys_sales_methodology_configs SET config_json=jsonb_set(config_json,'{stages,0,winRate}','17')`).Error; err != nil {
+			t.Fatal(err)
+		}
+		defer db.Exec(`UPDATE sys_sales_methodology_configs SET config_json=jsonb_set(config_json,'{stages,0,winRate}','20')`)
 		body := check(t, "wanghy", "POST", "projects", payload, 200)
+		if !strings.Contains(body, `"winRate":17`) {
+			t.Fatal("initial rate did not follow methodology")
+		}
 		var out struct{ Data project }
 		if json.Unmarshal([]byte(body), &out) != nil || out.Data.CustomerID != "crm:002082" {
 			t.Fatal(body)

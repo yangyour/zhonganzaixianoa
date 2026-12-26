@@ -75,38 +75,41 @@ type comment struct {
 func (comment) TableName() string { return "sal_lead_comments" }
 
 type project struct {
-	Items            []product  `json:"items,omitempty" gorm:"foreignKey:ProjectID"`
-	ID               string     `json:"id"`
-	ProjectNo        string     `json:"projectNo"`
-	Name             string     `json:"name"`
-	CustomerID       string     `json:"customerId"`
-	CustomerName     string     `json:"customerName"`
-	OwnerID          string     `json:"ownerId"`
-	OwnerName        string     `json:"ownerName"`
-	DeptID           string     `json:"deptId"`
-	DeptName         string     `json:"deptName"`
-	PreSalesOwnerID  string     `json:"preSalesOwnerId"`
-	DeliveryOwnerID  string     `json:"deliveryOwnerId"`
-	Collaborators    []string   `json:"collaborators" gorm:"serializer:json"`
-	WinStatus        string     `json:"winStatus"`
-	Stage            string     `json:"stage"`
-	WinRate          int        `json:"winRate"`
-	StageEnteredAt   time.Time  `json:"stageEnteredAt"`
-	ExpectedAmount   money      `json:"expectedAmount"`
-	ExpectedSignDate *time.Time `json:"expectedSignDate" gorm:"type:date"`
-	RiskType         string     `json:"riskType"`
-	StrategyPlan     string     `json:"strategyPlan"`
-	NextPlan         string     `json:"nextPlan"`
-	IsKeyProject     bool       `json:"isKeyProject"`
-	IsIronTriangle   bool       `json:"isIronTriangle"`
-	StageActive      bool       `json:"stageActive"`
-	PriceApproved    bool       `json:"priceApproved"`
-	VendorBrands     []string   `json:"vendorBrands" gorm:"column:vendor_brands_json;serializer:json"`
-	CreatedAt        time.Time  `json:"createdAt"`
-	UpdatedAt        time.Time  `json:"updatedAt"`
-	StageStayDays    int        `json:"stageStayDays" gorm:"-"`
-	EscalationLevel  string     `json:"escalationLevel" gorm:"-"`
-	RiskGroup        string     `json:"riskGroup" gorm:"-"`
+	StageChecks      json.RawMessage `json:"stageChecks,omitempty" gorm:"->;type:jsonb"`
+	AnalysisEntries  json.RawMessage `json:"analysisEntries,omitempty" gorm:"->;type:jsonb"`
+	ClosingSummary   json.RawMessage `json:"closingSummary,omitempty" gorm:"->;type:jsonb"`
+	Items            []product       `json:"items,omitempty" gorm:"foreignKey:ProjectID"`
+	ID               string          `json:"id"`
+	ProjectNo        string          `json:"projectNo"`
+	Name             string          `json:"name"`
+	CustomerID       string          `json:"customerId"`
+	CustomerName     string          `json:"customerName"`
+	OwnerID          string          `json:"ownerId"`
+	OwnerName        string          `json:"ownerName"`
+	DeptID           string          `json:"deptId"`
+	DeptName         string          `json:"deptName"`
+	PreSalesOwnerID  string          `json:"preSalesOwnerId"`
+	DeliveryOwnerID  string          `json:"deliveryOwnerId"`
+	Collaborators    []string        `json:"collaborators" gorm:"serializer:json"`
+	WinStatus        string          `json:"winStatus"`
+	Stage            string          `json:"stage"`
+	WinRate          int             `json:"winRate"`
+	StageEnteredAt   time.Time       `json:"stageEnteredAt"`
+	ExpectedAmount   money           `json:"expectedAmount"`
+	ExpectedSignDate *time.Time      `json:"expectedSignDate" gorm:"type:date"`
+	RiskType         string          `json:"riskType"`
+	StrategyPlan     string          `json:"strategyPlan"`
+	NextPlan         string          `json:"nextPlan"`
+	IsKeyProject     bool            `json:"isKeyProject"`
+	IsIronTriangle   bool            `json:"isIronTriangle"`
+	StageActive      bool            `json:"stageActive"`
+	PriceApproved    bool            `json:"priceApproved"`
+	VendorBrands     []string        `json:"vendorBrands" gorm:"column:vendor_brands_json;serializer:json"`
+	CreatedAt        time.Time       `json:"createdAt"`
+	UpdatedAt        time.Time       `json:"updatedAt"`
+	StageStayDays    int             `json:"stageStayDays" gorm:"-"`
+	EscalationLevel  string          `json:"escalationLevel" gorm:"-"`
+	RiskGroup        string          `json:"riskGroup" gorm:"-"`
 }
 
 func (project) TableName() string { return "sal_projects" }

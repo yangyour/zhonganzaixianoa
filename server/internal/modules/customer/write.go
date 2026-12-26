@@ -20,6 +20,9 @@ import (
 	"zhonganoa-server/internal/shared"
 )
 
+// NormalizeName 供销售立项按客户总库的查重口径匹配企业名称。
+func NormalizeName(s string) string { return normalize(s) }
+
 func normalize(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || strings.ContainsRune("()·・-—", r) {
