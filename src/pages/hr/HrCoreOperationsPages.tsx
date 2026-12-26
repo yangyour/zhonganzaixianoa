@@ -1528,7 +1528,7 @@ export const RecruitmentPage: React.FC = () => {
                           onClick={() => setInterviewCandId(c.id)}
                         >
                           <Sparkles className="h-3 w-3 text-[#2356D8]" />
-                          面试辅助
+                          简历与面试
                         </ActionPill>
                         {c.stage === 'Offer待入职' ? (
                           <ActionPill onClick={() => setOnboardTargetId(c.id)}>
@@ -1538,7 +1538,7 @@ export const RecruitmentPage: React.FC = () => {
                         ) : c.stage === '已入职' ? (
                           <button
                             type="button"
-                            onClick={() => openEmployee360(c.name)}
+                            onClick={() => openEmployee360(c.employeeId || c.name)}
                             className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80 transition hover:bg-emerald-100"
                           >
                             <CheckCircle2 className="h-3 w-3" />

@@ -236,6 +236,8 @@ func TestPostgres(t *testing.T) {
 	migrate("037_hrai_purchase_finance")
 	migrate("048_hr_candidate_resume")
 	migrate("048_hr_candidate_resume")
+	migrate("051_hr_original_files")
+	migrate("051_hr_original_files")
 	assert("(SELECT count(*)=6 FROM ai_agent_profiles) AND (SELECT count(*)=4 FROM hr_role_portrait_molds)")
 	flags := featureFlags{"hr.core": true, "hr.talent": true, "synergy.portal": true, "basics.customer": true, "sales.projects": true, "consign.pmpDelivery": true, erpFeature: true}
 	d := &shared.Deps{DB: tx, Cfg: cfg, Features: flags, Perm: ownScope{}}
@@ -319,6 +321,9 @@ func TestPostgres(t *testing.T) {
 	call("POST", path, handover, 404)
 	assert("(SELECT count(*)=1 FROM sys_audit_logs WHERE target_id=?)", id)
 	assert("(SELECT count(*)=1 FROM crm_customer_transfer_logs WHERE customer_id='crm:002082' AND from_owner_id=? AND to_owner_id='user:fangm')", id)
+	if os.Getenv("HRAI_TEST_MINIO") == "1" {
+		t.Run("Originals", func(t *testing.T) { testOriginals(t, d) })
+	}
 	testGrowthEvidence(t, d)
 	testPersonnel(t, d, call)
 	testRetrieval(t, d, call)
