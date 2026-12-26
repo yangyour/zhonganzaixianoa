@@ -447,8 +447,21 @@ func TestOperationPostgres(t *testing.T) {
 	if counts, ok := boardResp["expiryCounts"].(map[string]any); !ok || counts["expired"] != float64(1) {
 		t.Fatal("board expiryCounts invalid", boardResp)
 	}
+	exec("SAVEPOINT history")
+	exec("INSERT INTO op_renewal_projects(id,renewal_no,asset_id,target_year,customer_id,customer_name,vendor_brand,service_end,owner_id,owner_name,dept_id,stage,estimated_amount) SELECT 'past','XF-past',asset_id,target_year-1,customer_id,customer_name,vendor_brand,service_end-365,owner_id,owner_name,dept_id,'已签约',79.65 FROM op_renewal_projects WHERE win_status='必签'")
+	withHistory := call("GET", "/renewals/board?pool=必签", "", 200)["items"].([]any)[0].(map[string]any)
+	if withHistory["lastYearPremium"] != float64(79.65) || withHistory["renewCount"] != float64(2) {
+		t.Fatal("上期保费与次数错误", withHistory)
+	}
+	exec("ROLLBACK TO SAVEPOINT history")
 	// confirm-win：未完成双项核验拦截 400，补齐双项核验后落库 200 且幂等不重复生成合同
 	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,false]}`, 400)
+	call("PATCH", "/renewals/"+id, `{"amount":0}`, 200)
+	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,true]}`, 400)
+	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,true],"amount":0.003}`, 400)
+	call("PATCH", "/renewals/"+id, `{"amount":3.141}`, 400)
+	call("PATCH", "/renewals/"+id, `{"amount":100.05}`, 200)
+	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,true],"amount":0}`, 400)
 	// A failed approval start rolls back the contract, its lines and the renewal state.
 	exec("SAVEPOINT before_approval")
 	exec("CREATE FUNCTION reject_start() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure'; END $$; CREATE TRIGGER reject_start BEFORE INSERT ON wf_instances FOR EACH ROW EXECUTE FUNCTION reject_start()")
@@ -467,6 +480,10 @@ func TestOperationPostgres(t *testing.T) {
 	}
 	// 幂等重复确认仍返回 200 且只存在一份续约合同
 	call("POST", "/renewals/"+id+"/confirm-win", `{"renewalChecks":[true,true]}`, 200)
+	confirmed := call("GET", "/renewals/board?pool=必签", "", 200)["items"].([]any)[0].(map[string]any)
+	if confirmed["renewalContractCode"] != winData["contractCode"] || confirmed["amount"] != float64(128000) || confirmed["lastYearPremium"] != nil {
+		t.Fatal("续费看板未回读成交金额和真实续约合同", confirmed)
+	}
 	retry := call("POST", "/renewals/"+id+"/confirm-win", `{"amount":98765}`, 200)
 	if winData["workflowId"] == "" || retry["workflowId"] != winData["workflowId"] || retry["contractCode"] != winData["contractCode"] || retry["confirmedAt"] != winData["confirmedAt"] {
 		t.Fatal("重复确认改变合同", retry)

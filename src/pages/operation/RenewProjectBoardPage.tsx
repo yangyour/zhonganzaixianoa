@@ -98,6 +98,7 @@ const RENEW_STAGE_PRESETS = [
 export const RenewProjectBoardPage: React.FC = () => {
   const {
     user,
+    isFeatureEnabled,
     getVisibleHubRows,
     visibleAssets,
     toggleRenewalCheck,
@@ -117,6 +118,8 @@ export const RenewProjectBoardPage: React.FC = () => {
   const [keyword, setKeyword] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [amountDraft, setAmountDraft] = useState<string | null>(null);
+  const [savingAmount, setSavingAmount] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
   const [noteDirty, setNoteDirty] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -212,7 +215,7 @@ export const RenewProjectBoardPage: React.FC = () => {
   }, [board.items, localBoard.items]);
 
   const activeItem = activeId
-    ? boardItemMap.get(activeId) || (cachedActiveItem?.id === activeId ? cachedActiveItem : null)
+    ? boardItemMap.get(activeId) || (API_MODE !== 'remote' && cachedActiveItem?.id === activeId ? cachedActiveItem : null)
     : null;
 
   useEffect(() => {
@@ -224,6 +227,10 @@ export const RenewProjectBoardPage: React.FC = () => {
       setCachedActiveItem(null);
     }
   }, [activeId, activeItem?.id, activeItem?.extra]);
+
+  useEffect(() => {
+    setAmountDraft(null);
+  }, [activeId, user?.id]);
 
   const patchRemoteItem = (id: string, updater: (item: RenewalItemView) => RenewalItemView) => {
     setRemoteBoard((prev) => {
@@ -306,6 +313,25 @@ export const RenewProjectBoardPage: React.FC = () => {
     }
   };
 
+  const saveAmount = async (item: RenewalItemView) => {
+    if (item.amountMasked || item.isWon || amountDraft === null || savingAmount) return;
+    const value = amountDraft.trim();
+    if (!/^\d{1,16}(?:\.\d{1,2})?$/.test(value) || Number(value) >= 1e16) {
+      pushToast('请填写续费金额，最多两位小数', 'warning');
+      return;
+    }
+    setSavingAmount(true);
+    try {
+      const amount = Number(value);
+      if (!await persist(item, { amount })) return;
+      patchRemoteItem(item.id, (cur) => ({ ...cur, amount }));
+      setAmountDraft(null);
+      pushToast('续费金额已保存', 'success');
+    } finally {
+      setSavingAmount(false);
+    }
+  };
+
   const handleMovePool = async (item: RenewalItemView, nextPool: RenewalPoolKey) => {
     if (item.pool === nextPool || item.isWon || !await persist(item, { status: nextPool })) return;
     if (API_MODE === 'remote') patchRemoteItem(item.id, cur => ({ ...cur, pool: nextPool }));
@@ -376,6 +402,14 @@ export const RenewProjectBoardPage: React.FC = () => {
 
   const handleConfirmWin = async (item: RenewalItemView) => {
     if (confirmingWin || updating.current.has(item.id)) return;
+    if (API_MODE === 'remote' && amountDraft !== null) {
+      pushToast('请先保存续费金额', 'warning');
+      return;
+    }
+    if (API_MODE === 'remote' && !item.amountMasked && item.amount <= 0 && isFeatureEnabled('commerce.salesContract')) {
+      pushToast('请先填写大于零的续费金额', 'warning');
+      return;
+    }
     if (!item.renewalChecks.every(Boolean)) {
       const missing = RENEWAL_CHECK_LABELS.filter((_, i) => !item.renewalChecks[i]);
       pushToast(`请先核实「${missing[0]}」，再确认续签`, 'warning');
@@ -387,7 +421,6 @@ export const RenewProjectBoardPage: React.FC = () => {
       try {
         const res = await confirmRenewalWinApi(item.id, {
           renewalChecks: item.renewalChecks,
-          amount: item.amountMasked ? undefined : item.amount,
         });
         if (res.source === 'remote') {
           patchRemoteItem(item.id, (cur) => ({
@@ -395,6 +428,7 @@ export const RenewProjectBoardPage: React.FC = () => {
             pool: '必签',
             progress: 100,
             isWon: true,
+            renewalContractCode: res.data.contractCode,
             renewalChecks: [true, true],
             checksDone: 2,
           }));
@@ -536,7 +570,7 @@ export const RenewProjectBoardPage: React.FC = () => {
       {/* 顶部 4 栏续费核心经营指标带 */}
       <MetricBand cols={4}>
         <MetricTile
-          label="在途续费总额"
+          label="续费总额"
           value={
             forbiddenReason || amountMasked
               ? '—'
@@ -582,18 +616,18 @@ export const RenewProjectBoardPage: React.FC = () => {
         />
         <MetricTile
           label="续费金额留存率"
-          value={forbiddenReason || amountMasked ? '—' : `${board.metrics.retainRatePct}%`}
+          value={forbiddenReason || amountMasked || !board.metrics.lastYearAmount ? '—' : `${board.metrics.retainRatePct}%`}
           unit={
             forbiddenReason
               ? '权限受限'
               : amountMasked
               ? '权限脱敏'
-              : `去年 ¥${(board.metrics.lastYearAmount / 10000).toFixed(1)}万`
+              : board.metrics.lastYearAmount ? `去年 ¥${(board.metrics.lastYearAmount / 10000).toFixed(1)}万` : '暂无上年对比'
           }
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="emerald"
           progress={
-            forbiddenReason || amountMasked
+            forbiddenReason || amountMasked || !board.metrics.lastYearAmount
               ? undefined
               : Math.min(100, board.metrics.retainRatePct)
           }
@@ -601,7 +635,7 @@ export const RenewProjectBoardPage: React.FC = () => {
         <MetricTile
           label="续签核验齐备"
           value={forbiddenReason ? '—' : `${board.metrics.verifiedCount}/${board.metrics.totalCount}`}
-          unit={forbiddenReason ? '权限受限' : `已转合同 ${board.metrics.wonCount} 单`}
+          unit={forbiddenReason ? '权限受限' : `已续签 ${board.metrics.wonCount} 单`}
           icon={<ShieldCheck className="h-3.5 w-3.5" />}
           tone={forbiddenReason ? 'slate' : verifiedPct >= 80 ? 'emerald' : 'amber'}
           progress={forbiddenReason ? undefined : verifiedPct}
@@ -809,7 +843,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                               {item.isWon && (
                                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F]">
                                   <CheckCircle2 className="h-3 w-3" />
-                                  已转续约合同
+                                  {item.renewalContractCode ? '已转续约合同' : '已续签'}
                                 </span>
                               )}
                             </div>
@@ -897,7 +931,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                                 <span>
                                   {item.amountMasked
                                     ? '金额受控'
-                                    : `去年 ¥${(item.lastYearPremium / 10000).toFixed(1)}万`}
+                                    : item.lastYearPremium ? `去年 ¥${(item.lastYearPremium / 10000).toFixed(1)}万` : null}
                                 </span>
                                 {!item.amountMasked && item.retentionDeltaPct !== null && (
                                   <span
@@ -1069,7 +1103,9 @@ export const RenewProjectBoardPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    const peers = board.items.filter((p) => p.customer === activeItem.customer);
+                    const peers = board.items.filter((p) => !p.isWon && (activeItem.customerId
+                      ? p.customerId === activeItem.customerId
+                      : p.customer === activeItem.customer));
                     openRenewMergeWorkflow(peers.length > 1 ? peers : [activeItem]);
                   }}
                   className="oa-btn-ghost h-8 px-2.5 text-xs"
@@ -1077,13 +1113,13 @@ export const RenewProjectBoardPage: React.FC = () => {
                   <GitMerge className="h-3.5 w-3.5" />
                   合并申请
                 </button>
-                <button
+                {isFeatureEnabled('sales.priceApproval') && <button
                   type="button"
                   onClick={() => openPriceApprovalWorkflow(activeItem)}
                   className="oa-btn-ghost h-8 px-2.5 text-xs"
                 >
                   价格审批
-                </button>
+                </button>}
                 {!activeItem.isWon ? (
                   <button
                     type="button"
@@ -1097,7 +1133,7 @@ export const RenewProjectBoardPage: React.FC = () => {
                 ) : (
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F8A5F]">
                     <CheckCircle2 className="h-4 w-4" />
-                    已转续约合同
+                    {activeItem.renewalContractCode ? '已转续约合同' : '已续签'}
                   </span>
                 )}
               </div>
@@ -1119,17 +1155,40 @@ export const RenewProjectBoardPage: React.FC = () => {
                     subLabel="进度"
                   />
                   <div>
-                    <div className="text-[11px] font-medium text-slate-400">本次预估续费额</div>
-                    <div className="mt-0.5 text-lg font-bold tabular-nums text-[#2356D8]">
-                      {activeItem.amountMasked
-                        ? '权限脱敏'
-                        : `¥${activeItem.amount.toLocaleString('zh-CN')}`}
-                    </div>
+                    {API_MODE === 'remote' && !activeItem.isWon && !activeItem.amountMasked ? (
+                      <div>
+                        <label htmlFor="renewal-amount" className="text-[11px] font-medium text-slate-500">续费金额（元）</label>
+                        <div className="mt-1 flex items-center gap-2">
+                          <input
+                            id="renewal-amount"
+                            inputMode="decimal"
+                            className="oa-input h-8 w-36 text-right font-semibold tabular-nums"
+                            value={amountDraft ?? (activeItem.amount ? String(activeItem.amount) : '')}
+                            placeholder="待定价"
+                            disabled={savingAmount || confirmingWin}
+                            onChange={(e) => setAmountDraft(e.target.value)}
+                          />
+                          {amountDraft !== null && (
+                            <button type="button" className="oa-btn-ghost h-8 px-2 text-xs"
+                              disabled={savingAmount} onClick={() => void saveAmount(activeItem)}>
+                              {savingAmount ? '保存中…' : '保存金额'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="text-[11px] font-medium text-slate-500">续费金额</div>
+                        <div className="mt-0.5 text-lg font-bold tabular-nums text-[#2356D8]">
+                          {activeItem.amountMasked ? '—' : `¥${activeItem.amount.toLocaleString('zh-CN')}`}
+                        </div>
+                      </>
+                    )}
                     <div className="mt-1 flex items-center gap-1.5 text-[11px] tabular-nums text-slate-500">
                       <span>
                         {activeItem.amountMasked
                           ? '当前账号无金额查看权限'
-                          : `去年 ¥${activeItem.lastYearPremium.toLocaleString('zh-CN')}`}
+                          : activeItem.lastYearPremium ? `去年 ¥${activeItem.lastYearPremium.toLocaleString('zh-CN')}` : null}
                       </span>
                       {!activeItem.amountMasked && activeItem.retentionDeltaPct !== null && (
                         <span
@@ -1181,6 +1240,10 @@ export const RenewProjectBoardPage: React.FC = () => {
               <DrawerKvGrid
                 cols={2}
                 items={[
+                  ...(activeItem.renewalContractCode ? [{
+                    label: '续约合同号',
+                    value: <CodeChip value={activeItem.renewalContractCode} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />,
+                  }] : []),
                   {
                     label: '续费单号',
                     value: (

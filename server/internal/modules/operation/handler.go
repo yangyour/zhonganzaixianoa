@@ -23,6 +23,14 @@ var errContractExists = errors.New("续约合同编号已占用，请核对合�
 var errContractDenied = errors.New("请由有合同权限的续费负责人提交")
 var errChecksIncomplete = errors.New("请先完成两项续签核验，再确认赢单")
 
+var errRenewalAmount = errors.New("请先填写大于零的续费金额，再确认续签")
+
+// 续费金额与合同明细均以分为最小单位，禁止小数在写库时被静默舍入。
+func validRenewalAmount(value float64) bool {
+	_, fraction, _ := strings.Cut(strconv.FormatFloat(value, 'f', -1, 64), ".")
+	return value >= 0 && value < 1e16 && len(fraction) <= 2
+}
+
 func buildRenewalContractNo(renewalNo string) string {
 	trimmed := strings.TrimSpace(renewalNo)
 	trimmed = strings.TrimPrefix(trimmed, "XF-")
@@ -163,6 +171,58 @@ func (s service) renewals(c *gin.Context) {
 	}
 	show := s.showAmount(c)
 	if board {
+		// 上期金额只认同一资产、同一客户的已成交续费单，沿用当前人的查看范围。
+		type historyKey struct{ AssetID, CustomerID string }
+		history := make(map[historyKey]map[int]float64)
+		assetIDs := make([]string, 0, len(rows))
+		for _, row := range rows {
+			assetIDs = append(assetIDs, row.AssetID)
+		}
+		if len(assetIDs) > 0 {
+			var previous []renewal
+			cols := "asset_id,customer_id,target_year"
+			if show {
+				cols += ",estimated_amount"
+			}
+			if err := s.scoped(s.db(c), u, "op_renewal_projects").
+				Select(cols).Where("asset_id IN ? AND stage='已签约'", assetIDs).
+				Find(&previous).Error; failed(c, err) {
+				return
+			}
+			for _, record := range previous {
+				key := historyKey{record.AssetID, record.CustomerID}
+				if history[key] == nil {
+					history[key] = make(map[int]float64)
+				}
+				var amount float64
+				if record.EstimatedAmount != nil {
+					amount = *record.EstimatedAmount
+				}
+				history[key][record.TargetYear] = amount
+			}
+		}
+		// 成交不等于已经生成合同。按当前人可见的真实关联单据回读，避免展示原合同或推测的单号。
+		contracts := make(map[string]string)
+		if s.deps.Features.IsEnabled(c.Request.Context(), "commerce.salesContract") &&
+			s.deps.Perm.HasAction(c.Request.Context(), u, "commerce.salesContract", "view") {
+			ids := make([]string, 0)
+			for _, row := range rows {
+				if row.Stage == "已签约" {
+					ids = append(ids, row.ID)
+				}
+			}
+			if len(ids) > 0 {
+				var linked []struct{ ProjectID, ContractNo string }
+				if err := s.scoped(s.db(c), u, "com_sales_contracts").
+					Select("project_id,contract_no").Where("project_id IN ? AND contract_no LIKE 'XSHT-XF-%'", ids).
+					Find(&linked).Error; failed(c, err) {
+					return
+				}
+				for _, contract := range linked {
+					contracts[contract.ProjectID] = contract.ContractNo
+				}
+			}
+		}
 		var metaRows []struct {
 			VendorBrand string
 			OwnerName   string
@@ -223,28 +283,43 @@ func (s service) renewals(c *gin.Context) {
 			if !show {
 				row.EstimatedAmount = nil
 			}
+			past := history[historyKey{row.AssetID, row.CustomerID}]
+			count := 1
+			for year := range past {
+				if year < row.TargetYear {
+					count++
+				}
+			}
+			var lastYear *float64
+			if amount, ok := past[row.TargetYear-1]; ok && show {
+				lastYear = &amount
+			}
 			checks := row.RenewalChecks
 			if len(checks) != 2 {
 				checks = []bool{false, false}
 			}
 			items = append(items, gin.H{
-				"id":                 row.ID,
-				"code":               row.RenewalNo,
-				"customer":           row.CustomerName,
-				"owner":              row.OwnerName,
-				"title":              row.VendorBrand + " 维保续费",
-				"brand":              row.VendorBrand,
-				"status":             row.WinStatus,
-				"stage":              row.Stage,
-				"amount":             row.EstimatedAmount,
-				"date":               row.ServiceEnd,
-				"expiryDate":         row.ServiceEnd,
-				"daysToExpiry":       row.DaysToExpiry,
-				"snCode":             row.SNCode,
-				"linkedContractCode": row.OrigContractNo,
-				"progress":           row.Progress,
-				"renewalChecks":      checks,
-				"extra":              row.Extra,
+				"customerId":          row.CustomerID,
+				"lastYearPremium":     lastYear,
+				"renewCount":          count,
+				"id":                  row.ID,
+				"code":                row.RenewalNo,
+				"customer":            row.CustomerName,
+				"owner":               row.OwnerName,
+				"title":               row.VendorBrand + " 维保续费",
+				"brand":               row.VendorBrand,
+				"status":              row.WinStatus,
+				"stage":               row.Stage,
+				"amount":              row.EstimatedAmount,
+				"date":                row.ServiceEnd,
+				"expiryDate":          row.ServiceEnd,
+				"daysToExpiry":        row.DaysToExpiry,
+				"snCode":              row.SNCode,
+				"linkedContractCode":  row.OrigContractNo,
+				"renewalContractCode": contracts[row.ID],
+				"progress":            row.Progress,
+				"renewalChecks":       checks,
+				"extra":               row.Extra,
 			})
 		}
 		response.OK(c, gin.H{
@@ -305,7 +380,7 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 		response.Forbidden(c, "无权修改续费金额")
 		return
 	}
-	if in.Amount != nil && (*in.Amount < 0 || *in.Amount >= 1e16) {
+	if in.Amount != nil && !validRenewalAmount(*in.Amount) {
 		response.BadRequest(c, "请检查续费金额")
 		return
 	}
@@ -361,8 +436,12 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 		if row.EstimatedAmount != nil {
 			finalAmount = *row.EstimatedAmount
 		}
-		if in.Amount != nil && *in.Amount > 0 {
+		if in.Amount != nil {
 			finalAmount = *in.Amount
+		}
+		withContract := s.deps.Features.IsEnabled(c.Request.Context(), "commerce.salesContract")
+		if withContract && finalAmount <= 0 {
+			return errRenewalAmount
 		}
 
 		checksJSON, _ := json.Marshal([]bool{true, true})
@@ -383,7 +462,7 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 			"extra":          extra,
 			"updated_at":     now,
 		}
-		if in.Amount != nil && *in.Amount > 0 {
+		if in.Amount != nil {
 			patch["estimated_amount"] = *in.Amount
 		}
 		res := s.scoped(tx, u, "op_renewal_projects").Where("id=?", id).Updates(patch)
@@ -394,7 +473,7 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 			return gorm.ErrRecordNotFound
 		}
 
-		if finalAmount > 0 && s.deps.Features.IsEnabled(c.Request.Context(), "commerce.salesContract") {
+		if withContract {
 			if u.ID != row.OwnerID || !s.deps.Perm.HasAction(c.Request.Context(), u, "commerce.salesContract", "edit") {
 				return errContractDenied
 			}
@@ -430,7 +509,7 @@ func (s service) confirmRenewalWin(c *gin.Context) {
 		}
 		return nil
 	})
-	if errors.Is(err, errChecksIncomplete) {
+	if errors.Is(err, errChecksIncomplete) || errors.Is(err, errRenewalAmount) {
 		response.BadRequest(c, err.Error())
 		return
 	}
@@ -540,7 +619,7 @@ func (s service) updateRenewal(c *gin.Context) {
 			response.Forbidden(c, "无权修改续费金额")
 			return
 		}
-		if *in.EstimatedAmount < 0 || *in.EstimatedAmount >= 1e16 {
+		if !validRenewalAmount(*in.EstimatedAmount) {
 			response.BadRequest(c, "请检查续费金额")
 			return
 		}

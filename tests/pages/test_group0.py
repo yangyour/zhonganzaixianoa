@@ -94,6 +94,22 @@ def test_renewal_scan_idempotent(page,login):
 
 
     page.get_by_text(rows[0]["customer"],exact=True).first.click()
+    amount = page.get_by_label("续费金额（元）", exact=True)
+    expect(amount).to_have_value("")
+    amount.fill("0.001")
+    page.get_by_role("button", name="保存金额").click()
+    expect(page.get_by_text("请填写续费金额，最多两位小数")).to_be_visible()
+    amount.fill("1892.35")
+    path = "/operations/renewals/" + rows[0]["id"]
+    with page.expect_response(api(path, "PATCH")) as price:
+        with page.expect_response(api("/operations/renewals/board")) as updated:
+            page.get_by_role("button", name="保存金额").click()
+    assert price.value.ok
+    record = next(r for r in updated.value.json()["data"]["items"] if r["id"] == rows[0]["id"])
+    assert record["amount"] == 1892.35 and not record.get("lastYearPremium")
+    assert not record.get("renewalContractCode")
+    expect(amount).to_have_value("1892.35")
+    expect(page.get_by_text("暂无上年对比")).to_be_visible()
     note=page.get_by_placeholder(re.compile("记录客户续约预算"))
     note.fill("断线后保留本次备注")
     page.route("**/operations/renewals/"+rows[0]["id"],lambda r:r.abort("connectionreset"))

@@ -227,6 +227,8 @@ export interface ListRenewalBoardParams {
 }
 
 export interface RenewalItemView {
+  customerId?: string;
+  renewalContractCode?: string;
   row: HubRow;
   id: string;
   code: string;
@@ -338,7 +340,7 @@ function normalizeRenewalPool(status?: string): RenewalPoolKey {
 }
 
 function enrichRenewalRow(
-  row: HubRow,
+  row: HubRow & { customerId?: string; renewalContractCode?: string },
   assets: CustomerAssetItem[],
   salesContracts: HubRow[],
   referenceDateStr?: string
@@ -380,7 +382,7 @@ function enrichRenewalRow(
   const lastYearPremium =
     !amountMasked && Number.isFinite(row.lastYearPremium) && (row.lastYearPremium || 0) > 0
       ? Number(row.lastYearPremium)
-      : amount;
+      : 0;
   const retentionDeltaPct =
     !amountMasked && lastYearPremium > 0 && amount > 0
       ? Number((((amount - lastYearPremium) / lastYearPremium) * 100).toFixed(1))
@@ -396,6 +398,8 @@ function enrichRenewalRow(
 
   return {
     row,
+    customerId: row.customerId,
+    renewalContractCode: row.renewalContractCode || undefined,
     id: row.id,
     code: row.code,
     title: row.title,
@@ -511,7 +515,9 @@ export function buildRenewalBoardSnapshot(
     .sort((a, b) => a.daysToExpiry - b.daysToExpiry);
 
   const totalAmount = items.reduce((sum, i) => sum + i.amount, 0);
-  const lastYearAmount = items.reduce((sum, i) => sum + i.lastYearPremium, 0);
+  const lastYearAmount = items.every((i) => i.lastYearPremium > 0)
+    ? items.reduce((sum, i) => sum + i.lastYearPremium, 0)
+    : 0;
   const amountMasked = items.some((i) => i.amountMasked);
   const retainRatePct =
     !amountMasked && lastYearAmount > 0 ? Math.round((totalAmount / lastYearAmount) * 100) : 0;
