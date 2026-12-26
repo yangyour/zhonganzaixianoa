@@ -20,6 +20,10 @@ var tiers = []string{"明星客户", "金牛客户", "潜力客户", "常规客�
 
 // Deliberately separate from the private model, including the SELECT projection.
 type directoryEntry struct {
+	Code               string `json:"code,omitempty"`
+	CreditCode         string `json:"creditCode,omitempty"`
+	CanViewDetail      *bool  `json:"canViewDetail,omitempty"`
+	OwnerResigned      *bool  `json:"ownerResigned,omitempty"`
 	ID                 string `json:"id"`
 	Name               string `json:"name"`
 	Industry           string `json:"industry"`
@@ -32,41 +36,57 @@ type directoryEntry struct {
 }
 
 type customer struct {
-	ID              string      `json:"id"`
-	Code            string      `json:"code"`
-	Name            string      `json:"name"`
-	CreditCode      *string     `json:"creditCode"`
-	Industry        string      `json:"industry"`
-	Tier            string      `json:"tier"`
-	OwnerID         string      `json:"ownerId"`
-	OwnerName       string      `json:"ownerName"`
-	DeptID          string      `json:"deptId"`
-	DeptName        string      `json:"deptName"`
-	PreSalesOwnerID string      `json:"preSalesOwnerId"`
-	DeliveryOwnerID string      `json:"deliveryOwnerId"`
-	IsIronTriangle  bool        `json:"isIronTriangle"`
-	AnnualTarget    json.Number `json:"annualTarget,omitempty"`
-	OutputY1        json.Number `json:"outputY1,omitempty"`
-	OutputY2        json.Number `json:"outputY2,omitempty"`
-	OutputY3        json.Number `json:"outputY3,omitempty"`
-	FollowStatus    string      `json:"followStatus"`
-	LastFollowAt    *time.Time  `json:"lastFollowAt"`
-	CreatedAt       time.Time   `json:"createdAt"`
-	UpdatedAt       time.Time   `json:"updatedAt"`
+	ShortName                 string      `json:"shortName" gorm:"column:short_name"`
+	Industry2                 string      `json:"industry2" gorm:"column:industry2"`
+	Address                   string      `json:"address" gorm:"column:address"`
+	Source                    string      `json:"source" gorm:"column:source"`
+	Scale                     string      `json:"scale" gorm:"column:scale"`
+	IsListed                  string      `json:"isListed" gorm:"column:is_listed"`
+	WorkPlanSummary           string      `json:"workPlanSummary" gorm:"column:work_plan_summary"`
+	RelationshipLevel         string      `json:"relationshipLevel" gorm:"column:relationship_level"`
+	LifecycleStatus           string      `json:"lifecycleStatus" gorm:"column:lifecycle_status"`
+	IronTriangleAdmissionNote string      `json:"ironTriangleAdmissionNote"`
+	ID                        string      `json:"id"`
+	Code                      string      `json:"code"`
+	Name                      string      `json:"name"`
+	CreditCode                *string     `json:"creditCode"`
+	Industry                  string      `json:"industry"`
+	Tier                      string      `json:"tier"`
+	OwnerID                   string      `json:"ownerId"`
+	OwnerName                 string      `json:"ownerName"`
+	DeptID                    string      `json:"deptId"`
+	DeptName                  string      `json:"deptName"`
+	PreSalesOwnerID           string      `json:"preSalesOwnerId"`
+	DeliveryOwnerID           string      `json:"deliveryOwnerId"`
+	IsIronTriangle            bool        `json:"isIronTriangle"`
+	AnnualTarget              json.Number `json:"annualTarget,omitempty"`
+	OutputY1                  json.Number `json:"outputY1,omitempty"`
+	OutputY2                  json.Number `json:"outputY2,omitempty"`
+	OutputY3                  json.Number `json:"outputY3,omitempty"`
+	FollowStatus              string      `json:"followStatus"`
+	LastFollowAt              *time.Time  `json:"lastFollowAt"`
+	CreatedAt                 time.Time   `json:"createdAt"`
+	UpdatedAt                 time.Time   `json:"updatedAt"`
 }
 
 func (row *customer) hideAmounts() {
 	row.AnnualTarget, row.OutputY1, row.OutputY2, row.OutputY3 = "", "", "", ""
 }
 
-func search(q *gorm.DB, c *gin.Context) *gorm.DB {
+func search(q *gorm.DB, c *gin.Context, code string) *gorm.DB {
 	for key, col := range map[string]string{"dept": "dept_name", "owner": "owner_name"} {
 		if v := strings.TrimSpace(c.Query(key)); v != "" {
 			q = q.Where(col+" = ?", v)
 		}
 	}
-	if k := strings.TrimSpace(c.Query("keyword")); k != "" {
-		q = q.Where("strpos(normalized_name, ?) > 0 OR strpos(lower(code),lower(?)) > 0 OR strpos(lower(owner_name),lower(?)) > 0", normalize(k), k, k)
+	// The duplicate check submits both keys. A match on either must be returned.
+	kw := strings.TrimSpace(c.Query("keyword"))
+	if code != "" && normalize(kw) != "" {
+		q = q.Where("(credit_code=? OR normalized_name=?)", code, normalize(kw))
+	} else if code != "" {
+		q = q.Where("credit_code=?", code)
+	} else if kw != "" {
+		q = q.Where("(strpos(normalized_name,?)>0 OR strpos(lower(code),lower(?))>0 OR strpos(lower(owner_name),lower(?))>0)", normalize(kw), kw, kw)
 	}
 	return q
 }
@@ -74,10 +94,8 @@ func search(q *gorm.DB, c *gin.Context) *gorm.DB {
 func (h handler) directory(c *gin.Context) {
 	u := shared.CurrentUser(c)
 	rows := []directoryEntry{}
-	q := search(h.db(c).Table("crm_customers"), c)
-	if code := strings.ToUpper(normalize(c.Query("creditCode"))); code != "" {
-		q = q.Where("credit_code=?", code)
-	}
+	code := strings.ToUpper(normalize(c.Query("creditCode")))
+	q := search(h.db(c).Table("crm_customers"), c, code)
 	switch c.Query("scope") {
 	case "mine":
 		q = q.Where("owner_id=?", u.ID)
@@ -86,9 +104,13 @@ func (h handler) directory(c *gin.Context) {
 	case "pendingHandover":
 		q = q.Where("owner_id='' OR NOT EXISTS (SELECT 1 FROM sys_users WHERE id=crm_customers.owner_id AND status='active')")
 	}
-	q = q.Select(`id,name,industry,tier,owner_id,owner_name,dept_name,follow_status,
+	visible := h.scoped(h.db(c), u).Select("id")
+	q = q.Select(`id,code,name,industry,tier,owner_id,owner_name,dept_name,follow_status,
+    CASE WHEN credit_code=? THEN credit_code ELSE '' END AS credit_code,
+    id IN (?) AS can_view_detail,
+    NOT EXISTS (SELECT 1 FROM sys_users WHERE id=crm_customers.owner_id AND status='active') AS owner_resigned,
   owner_id <> ? AND NOT EXISTS (SELECT 1 FROM crm_customer_claim_requests r
-   WHERE r.customer_id=crm_customers.id AND r.applicant_id=? AND r.status='pending') AS can_request_transfer`, u.ID, u.ID)
+   WHERE r.customer_id=crm_customers.id AND r.applicant_id=? AND r.status='pending') AS can_request_transfer`, code, visible, u.ID, u.ID)
 	if err := q.Order("code").Find(&rows).Error; err != nil {
 		fail(c, err)
 		return
@@ -153,7 +175,7 @@ func aggregate(rows []customer) summary {
 }
 
 func (h handler) list(c *gin.Context) {
-	q := search(h.scoped(h.db(c), shared.CurrentUser(c)), c)
+	q := search(h.scoped(h.db(c), shared.CurrentUser(c)), c, "")
 	for key, col := range map[string]string{"deptId": "dept_id", "ownerId": "owner_id", "tier": "tier"} {
 		if v := strings.TrimSpace(c.Query(key)); v != "" {
 			if key == "tier" && !slices.Contains(tiers, v) {
@@ -210,6 +232,7 @@ func (h handler) profile(c *gin.Context) {
 	var row customer
 	contacts := []contact{}
 	history := []transferEvent{}
+	data := gin.H{}
 	// Hold a shared lock so a handover cannot change access between reads.
 	err := h.db(c).Transaction(func(tx *gorm.DB) error {
 		reqID := strings.TrimSpace(c.Param("id"))
@@ -230,6 +253,9 @@ func (h handler) profile(c *gin.Context) {
 		if err := tx.Table("crm_customer_contacts").Where("customer_id = ?", row.ID).Order("parent_id NULLS FIRST, id").Find(&contacts).Error; err != nil {
 			return err
 		}
+		if err := h.related(c, tx, row, data); err != nil {
+			return err
+		}
 		return tx.Table("crm_customer_transfer_logs").Select("from_owner_id,to_owner_id,created_at").Where("customer_id=?", row.ID).Order("created_at DESC, id DESC").Find(&history).Error
 	})
 	if err != nil {
@@ -243,7 +269,8 @@ func (h handler) profile(c *gin.Context) {
 	if !h.allowed(c, "field", "unmaskAmount") {
 		row.hideAmounts()
 	}
-	response.OK(c, gin.H{"customer": row, "contacts": contacts, "transfers": history})
+	data["customer"], data["contacts"], data["transfers"] = row, contacts, history
+	response.OK(c, data)
 }
 
 type businessInfo struct {

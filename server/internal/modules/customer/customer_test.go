@@ -168,7 +168,7 @@ func TestCustomerPostgres(t *testing.T) {
 	schema := fmt.Sprintf("customer_test_%d", time.Now().UnixNano())
 	exec("CREATE SCHEMA " + schema)
 	exec("SET LOCAL search_path TO " + schema)
-	for _, name := range []string{"001_auth_sessions.sql", "002_edition_rbac.sql", "003_org_dict_audit.sql", "006_crm_customers_360.sql", "006_crm_customers_360.sql"} {
+	for _, name := range []string{"001_auth_sessions.sql", "002_edition_rbac.sql", "003_org_dict_audit.sql", "006_crm_customers_360.sql", "006_crm_customers_360.sql", "007_assets_channels_master.sql", "008_sales_leads_projects.sql", "010_commerce_contracts_finance.sql", "024_asset_details.sql", "024_customer_profile.sql", "024_customer_profile.sql"} {
 		sql, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -260,7 +260,13 @@ func TestCustomerPostgres(t *testing.T) {
 		cid := idOf(t, call(t, "POST", path, `{"name":"张工","parentId":"crm:002082:tech"}`, 200))
 		call(t, "POST", path, fmt.Sprintf(`{"id":%q,"name":"张经理"}`, cid), 200)
 		call(t, "DELETE", path+"/"+cid, "", 200)
-		call(t, "POST", "/crm:002087/iron-triangle", `{"preSalesOwnerId":"user:lijh","deliveryOwnerId":"user:chenzy"}`, 200)
+		call(t, "POST", "/crm:002087/iron-triangle", `{"preSalesOwnerId":"user:lijh","deliveryOwnerId":"user:chenzy","annualTargetWan":10.25,"admissionNote":"重点项目"}`, 200)
+		actor = lead
+		raw := call(t, "GET", "/crm:002087/360", "", 200)
+		if !strings.Contains(raw, "102500") || !strings.Contains(raw, "重点项目") {
+			t.Fatal(raw)
+		}
+		actor = wang
 	})
 	t.Run("ApprovalAndAtomicTransfer", func(t *testing.T) {
 		body := `{"customerId":"crm:002083","requestType":"transfer","reason":"区域调整"}`
@@ -298,6 +304,44 @@ func TestCustomerPostgres(t *testing.T) {
 		}
 		actor = wang
 		call(t, "GET", "/crm:002083/360", "", 403)
+	})
+	t.Run("ProfileAndOwnerTransfer", func(t *testing.T) {
+		actor = wang
+		raw := call(t, "POST", "", `{"name":"交接闭环企业","industry2":"云计算","address":"深圳","shortName":"交接闭环","creditCode":"AB1234567890123456","lastVisitAt":"2026-10-01"}`, 200)
+		id := idOf(t, raw)
+		if !strings.Contains(raw, `"code":"KH-`) {
+			t.Fatal(raw)
+		}
+		call(t, "PUT", "/"+id, `{"tier":"潜力客户","workPlanSummary":"走访"}`, 200)
+		call(t, "POST", "/"+id+"/contacts", `{"name":"林工","email":"lin@example.org","dept":"业务部","status":"在职"}`, 200)
+		for _, query := range []string{"keyword=交接闭环企业&creditCode=DIFFERENT", "keyword=其他公司&creditCode=AB1234567890123456"} {
+			if !strings.Contains(call(t, "GET", "/directory?"+query, "", 200), id) {
+				t.Fatal(query)
+			}
+		}
+		exec(`INSERT INTO sal_projects(id,project_no,name,customer_id,customer_name,owner_id,owner_name,dept_id,dept_name,expected_amount,risk_type,stage)
+        SELECT x,x,x,?,'交接闭环企业',case when x='foreign-prj' then 'user:fangm' else 'user:wanghy' end,'销售','d','部门',123,'无风险',case when x='signed-prj' then '4-1' else '1-1' end
+        FROM unnest(array['mine-prj','foreign-prj','signed-prj']) x`, id)
+		exec("UPDATE com_sales_contracts SET customer_id=? WHERE id IN ('sc10-1','sc10-2')", id)
+		exec("UPDATE crm_customer_assets SET customer_id=? WHERE id='ast-001'", id)
+		raw = call(t, "GET", "/"+id+"/360", "", 200)
+		for _, s := range []string{"云计算", "深圳", "走访", "潜力客户", "lin@example.org", "业务部", "mine-prj", "sc10-1", "ast-001"} {
+			if !strings.Contains(raw, s) {
+				t.Fatalf("missing %s: %s", s, raw)
+			}
+		}
+		for _, s := range []string{"foreign-prj", "sc10-2", "expectedAmount", "receivedAmount"} {
+			if strings.Contains(raw, s) {
+				t.Fatalf("exposed %s: %s", s, raw)
+			}
+		}
+		call(t, "POST", "/transfer", fmt.Sprintf(`{"customerIds":[%q,"crm:002084"],"toOwnerId":"user:chenzy","reason":"调岗"}`, id), 403)
+		call(t, "POST", "/transfer", fmt.Sprintf(`{"customerIds":[%q],"fromOwner":"王海洋","toOwnerId":"user:fangm","reason":"调岗","syncActiveProjects":true}`, id), 200)
+		call(t, "GET", "/"+id+"/360", "", 403)
+		var count int64
+		if err := tx.Table("sal_projects").Where("customer_id=? AND owner_id='user:fangm' AND id IN ('mine-prj','signed-prj')", id).Count(&count).Error; err != nil || count != 1 {
+			t.Fatal(count, err)
+		}
 	})
 	t.Run("BasicEditionKeepsArchive", func(t *testing.T) {
 		exec(`UPDATE sys_edition_config SET enabled_features='{"basics.customer":true}'`)

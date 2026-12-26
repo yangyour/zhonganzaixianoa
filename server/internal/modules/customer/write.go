@@ -30,17 +30,28 @@ func normalize(s string) string {
 }
 
 type customerInput struct {
-	Name         string     `json:"name"`
-	CreditCode   *string    `json:"creditCode"`
-	Industry1    *string    `json:"industry1"`
-	Industry     *string    `json:"industry"`
-	Tier         *string    `json:"tier"`
-	AnnualTarget *jsonMoney `json:"annualTarget"`
-	OutputY1     *jsonMoney `json:"outputY1"`
-	OutputY2     *jsonMoney `json:"outputY2"`
-	OutputY3     *jsonMoney `json:"outputY3"`
-	FollowStatus *string    `json:"followStatus"`
-	LastFollowAt *time.Time `json:"lastFollowAt"`
+	ShortName         *string    `json:"shortName" gorm:"column:short_name"`
+	Industry2         *string    `json:"industry2" gorm:"column:industry2"`
+	Address           *string    `json:"address" gorm:"column:address"`
+	Source            *string    `json:"source" gorm:"column:source"`
+	Scale             *string    `json:"scale" gorm:"column:scale"`
+	IsListed          *string    `json:"isListed" gorm:"column:is_listed"`
+	WorkPlanSummary   *string    `json:"workPlanSummary" gorm:"column:work_plan_summary"`
+	RelationshipLevel *string    `json:"relationshipLevel" gorm:"column:relationship_level"`
+	LifecycleStatus   *string    `json:"lifecycleStatus" gorm:"column:lifecycle_status"`
+	LastVisitAt       *string    `json:"lastVisitAt"`
+	ActiveStatus      *string    `json:"activeStatus"`
+	Name              string     `json:"name"`
+	CreditCode        *string    `json:"creditCode"`
+	Industry1         *string    `json:"industry1"`
+	Industry          *string    `json:"industry"`
+	Tier              *string    `json:"tier"`
+	AnnualTarget      *jsonMoney `json:"annualTarget"`
+	OutputY1          *jsonMoney `json:"outputY1"`
+	OutputY2          *jsonMoney `json:"outputY2"`
+	OutputY3          *jsonMoney `json:"outputY3"`
+	FollowStatus      *string    `json:"followStatus"`
+	LastFollowAt      *time.Time `json:"lastFollowAt"`
 }
 
 type jsonMoney string
@@ -72,6 +83,21 @@ func (in customerInput) changes() (map[string]any, error) {
 		} else {
 			fields["credit_code"] = code
 		}
+	}
+	for col, value := range map[string]*string{"short_name": in.ShortName, "industry2": in.Industry2, "address": in.Address, "source": in.Source, "scale": in.Scale, "is_listed": in.IsListed, "work_plan_summary": in.WorkPlanSummary, "relationship_level": in.RelationshipLevel, "lifecycle_status": in.LifecycleStatus} {
+		if value != nil {
+			fields[col] = strings.TrimSpace(*value)
+		}
+	}
+	if in.FollowStatus == nil {
+		in.FollowStatus = in.ActiveStatus
+	}
+	if in.LastVisitAt != nil && in.LastFollowAt == nil && *in.LastVisitAt != "" && *in.LastVisitAt != "待跟进" && *in.LastVisitAt != "—" {
+		date, err := time.ParseInLocation(time.DateOnly, *in.LastVisitAt, time.FixedZone("CST", 8*3600))
+		if err != nil {
+			return nil, invalid
+		}
+		in.LastFollowAt = &date
 	}
 	if in.Industry == nil {
 		in.Industry = in.Industry1
@@ -132,17 +158,23 @@ func (h handler) save(c *gin.Context) {
 	u := shared.CurrentUser(c)
 	id := c.Param("id")
 	action := "update"
+	var saved customer
 	if create {
 		action = "create"
 		id = uuid.NewString()
 		fields["id"], fields["code"] = id, "KH-"+strings.ToUpper(id)
 		fields["owner_id"], fields["owner_name"] = u.ID, u.Name
 		fields["dept_id"], fields["dept_name"] = u.DeptID, u.Department
-		result := h.db(c).Table("crm_customers").Clauses(clause.OnConflict{DoNothing: true}).Create(fields)
-		err = result.Error
-		if err == nil && result.RowsAffected == 0 {
-			err = gorm.ErrDuplicatedKey
-		}
+		err = h.db(c).Transaction(func(tx *gorm.DB) error {
+			result := tx.Table("crm_customers").Clauses(clause.OnConflict{DoNothing: true}).Create(fields)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				return gorm.ErrDuplicatedKey
+			}
+			return tx.Table("crm_customers").Where("id=?", id).Take(&saved).Error
+		})
 	} else {
 		err = h.db(c).Transaction(func(tx *gorm.DB) error {
 			row, err := h.locked(c, tx, id)
@@ -152,7 +184,10 @@ func (h handler) save(c *gin.Context) {
 			if !h.canEdit(c, row) {
 				return denied
 			}
-			return tx.Table("crm_customers").Where("id=?", id).Updates(fields).Error
+			if err := tx.Table("crm_customers").Where("id=?", id).Updates(fields).Error; err != nil {
+				return err
+			}
+			return tx.Table("crm_customers").Where("id=?", id).Take(&saved).Error
 		})
 	}
 	if uniqueError(err) {
@@ -164,10 +199,17 @@ func (h handler) save(c *gin.Context) {
 		return
 	}
 	h.audit(c, action, id, nil)
-	response.OK(c, gin.H{"id": id})
+	if !h.allowed(c, "field", "unmaskAmount") {
+		saved.hideAmounts()
+	}
+	response.OK(c, saved)
 }
 
 type contact struct {
+	Gender       string  `json:"gender"`
+	Dept         string  `json:"dept"`
+	Email        string  `json:"email"`
+	Status       string  `json:"status"`
 	ID           string  `json:"id"`
 	CustomerID   string  `json:"customerId"`
 	ParentID     *string `json:"parentId"`
@@ -296,10 +338,12 @@ func (h handler) team(c *gin.Context) {
 		return
 	}
 	var in struct {
-		PreSalesOwner   string `json:"preSalesOwner"`
-		AfterSalesOwner string `json:"afterSalesOwner"`
-		PreSalesOwnerID string `json:"preSalesOwnerId"`
-		DeliveryOwnerID string `json:"deliveryOwnerId"`
+		AnnualTargetWan *jsonMoney `json:"annualTargetWan"`
+		AdmissionNote   string     `json:"admissionNote"`
+		PreSalesOwner   string     `json:"preSalesOwner"`
+		AfterSalesOwner string     `json:"afterSalesOwner"`
+		PreSalesOwnerID string     `json:"preSalesOwnerId"`
+		DeliveryOwnerID string     `json:"deliveryOwnerId"`
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		response.BadRequest(c, "请选择不同的售前和交付负责人")
@@ -326,14 +370,20 @@ func (h handler) team(c *gin.Context) {
 			return invalid
 		}
 		in.PreSalesOwnerID, in.DeliveryOwnerID = pre.ID, delivery.ID
-		return tx.Table("crm_customers").Where("id=?", id).Updates(map[string]any{
-			"is_iron_triangle": true, "pre_sales_owner_id": in.PreSalesOwnerID, "delivery_owner_id": in.DeliveryOwnerID, "updated_at": time.Now(),
-		}).Error
+		fields := map[string]any{"is_iron_triangle": true, "pre_sales_owner_id": pre.ID, "delivery_owner_id": delivery.ID, "updated_at": time.Now(), "iron_triangle_admission_note": strings.TrimSpace(in.AdmissionNote)}
+		if in.AnnualTargetWan != nil {
+			value := string(*in.AnnualTargetWan)
+			if strings.HasPrefix(value, "-") || len(strings.Split(value, ".")[0]) > 12 {
+				return invalid
+			}
+			fields["annual_target"] = gorm.Expr("?::numeric * 10000", value)
+		}
+		return tx.Table("crm_customers").Where("id=?", id).Updates(fields).Error
 	})
 	if err != nil {
 		fail(c, err)
 		return
 	}
 	h.audit(c, "iron-triangle", id, gin.H{"preSalesOwnerId": in.PreSalesOwnerID, "deliveryOwnerId": in.DeliveryOwnerID})
-	response.OK(c, gin.H{"id": id})
+	response.OK(c, gin.H{"id": id, "customerId": id, "promotedAt": time.Now()})
 }
