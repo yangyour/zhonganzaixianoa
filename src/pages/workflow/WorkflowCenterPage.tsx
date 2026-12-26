@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
+import { getTodayStr } from '@/utils/date';
 import { DatePicker, Select } from 'antd';
 import {
   AlertTriangle,
@@ -36,6 +37,7 @@ import type { WorkflowDelegation, WorkflowTaskItem } from '@/types/oa';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { Modal } from '@/components/common/Modal';
 import {
+  EmptyState,
   ActionPill,
   AvatarChip,
   DataTableCard,
@@ -162,13 +164,15 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     items: WorkflowTaskItem[];
   } | null>(null);
   const [remoteDelegations, setRemoteDelegations] = useState<WorkflowDelegation[] | null>(null);
+  const latestRequest = useRef(0);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const skipNextMutatedRef = useRef(false);
 
   // 批量处理与防连点状态
   const [batchBusy, setBatchBusy] = useState<'approve' | 'transfer' | 'read' | null>(null);
   const [batchTransferOpen, setBatchTransferOpen] = useState(false);
-  const [batchTransferTo, setBatchTransferTo] = useState<string>('周明辉');
+  const [batchTransferTo, setBatchTransferTo] = useState<string>(API_MODE === 'remote' ? '' : '周明辉');
   const [rowBusyId, setRowBusyId] = useState<string | null>(null);
 
   // 流程委托筛选与新建弹窗状态
@@ -181,12 +185,17 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   const [delStart, setDelStart] = useState('');
   const [delEnd, setDelEnd] = useState('');
   const [delScopeCodes, setDelScopeCodes] = useState<string[]>([]);
+  const delegationRequest = useRef<{ payload: string; key: string } | null>(null);
   const [delSaving, setDelSaving] = useState(false);
 
   // 切换 8 大视图时自动复位筛选与勾选状态，并同步准确页面标题
   useEffect(() => {
     setSubFilter('全部');
+    setKeyword('');
+    setFilterTemplate('');
+    setFilterInitiator('');
     setSelectedIds([]);
+    setDelModalOpen(false);
     setPage(1);
     setBatchTransferOpen(false);
     const title = `${VIEW_TITLE[mode]} · ${BRAND_CONFIG.shortName}`;
@@ -212,10 +221,13 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
         }
         return;
       }
+      const requestId = ++latestRequest.current;
       setRefreshing(true);
+      setLoadFailed(false);
       try {
         if (mode === 'delegation') {
           const list = await workflowApi.listDelegations(delegations);
+          if (requestId !== latestRequest.current) return;
           setRemoteDelegations(list);
         } else {
           const res = await workflowApi.listTasks(
@@ -223,15 +235,26 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             { page: 1, pageSize: 200 },
             { localTasks: tasks, currentUserName }
           );
-          setRemoteSnapshot({ mode, items: res.items });
+          const items = [...res.items];
+          for (let next = 2; items.length < res.meta.total; next++) {
+            if (requestId !== latestRequest.current) return;
+            const more = await workflowApi.listTasks(mode, { page: next, pageSize: 200 });
+            if (!more.items.length) break;
+            items.push(...more.items);
+          }
+          if (requestId !== latestRequest.current) return;
+          setRemoteSnapshot({ mode, items: Array.from(new Map(items.map((item) => [item.id, item])).values()) });
+          setSelectedIds([]);
         }
         if (!silent) pushToast('数据已同步', 'info');
-      } catch (err) {
-        if (!silent) {
-          pushToast(err instanceof Error ? err.message : '数据刷新失败', 'error');
-        }
+      } catch {
+        if (requestId !== latestRequest.current) return;
+        setRemoteSnapshot(null);
+        setRemoteDelegations(null);
+        setSelectedIds([]);
+        setLoadFailed(true);
       } finally {
-        setRefreshing(false);
+        if (requestId === latestRequest.current) setRefreshing(false);
       }
     },
     [mode, delegations, tasks, currentUserName, pushToast]
@@ -256,6 +279,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     };
     window.addEventListener(WORKFLOW_MUTATED_EVENT, onMutated);
     return () => {
+      latestRequest.current++;
       window.removeEventListener(WORKFLOW_MUTATED_EVENT, onMutated);
     };
   }, [mode, syncRemoteView]);
@@ -427,6 +451,11 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     return { overdueCount, totalAmount, baseTotalAmount, doneCount, selectedAmount };
   }, [baseTasks, filteredTasks, selectedIds]);
 
+  useEffect(() => {
+    setSelectedIds([]);
+    setBatchTransferOpen(false);
+  }, [subFilter, filterTemplate, filterInitiator, keyword]);
+
   const activeAdvancedCount = (filterTemplate ? 1 : 0) + (filterInitiator ? 1 : 0);
 
   // 实时循环委托校验
@@ -438,9 +467,12 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     });
   }, [currentUserName, delDelegatee, effectiveDelegations, delStart, delEnd]);
 
+  const delegationStatus = (rule: WorkflowDelegation) =>
+    rule.status === '生效中' && rule.startDate > getTodayStr() ? '未生效' : rule.status;
+
   const filteredDelegations = useMemo(() => {
     return effectiveDelegations.filter((d) => {
-      if (delStatusFilter !== '全部' && d.status !== delStatusFilter) return false;
+      if (delStatusFilter !== '全部' && delegationStatus(d) !== delStatusFilter) return false;
       if (delKeyword.trim()) {
         const kw = delKeyword.trim().toLowerCase();
         const hit =
@@ -458,7 +490,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     const fallbackDelegatee =
       ACTIVE_EMPLOYEES.find((e) => e.name !== currentUserName && e.name === '周明辉')?.name ||
       ACTIVE_EMPLOYEES.find((e) => e.name !== currentUserName)?.name;
-    setDelDelegatee(fallbackDelegatee);
+    delegationRequest.current = null;
+    setDelDelegatee(API_MODE === 'remote' ? undefined : fallbackDelegatee);
     setDelType('指定模板委托');
     setDelDateRange(null);
     setDelStart('');
@@ -468,12 +501,17 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   };
 
   const handleCreateDelegation = async () => {
+    if (delSaving) return;
     if (!delDelegatee) {
       pushToast('请选择受托人', 'warning');
       return;
     }
     if (!delStart || !delEnd) {
       pushToast('请选择委托有效期', 'warning');
+      return;
+    }
+    if (delType === '指定模板委托' && !delScopeCodes.length) {
+      pushToast('请选择适用流程', 'warning');
       return;
     }
     if (cycleCheck.hasCycle) {
@@ -491,24 +529,28 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
     setDelSaving(true);
     try {
+      const payload = {
+        delegator: currentUserName,
+        delegatorId: user?.id,
+        delegatee: delDelegatee,
+        delegateeId: resolveCanonicalUserId(targetEmp?.username, targetEmp?.id),
+        type: delType,
+        startDate: delStart,
+        endDate: delEnd,
+        scope: scopeText,
+        templateCodes: delType === '全权代理委托' ? [] : delScopeCodes,
+      };
+      const serialized = JSON.stringify(payload);
+      if (delegationRequest.current?.payload !== serialized) {
+        delegationRequest.current = { payload: serialized, key: generateIdempotencyKey('del') };
+      }
       const res = await workflowApi.createDelegation(
-        {
-          delegator: currentUserName,
-          delegatorId: user?.id,
-          delegatee: delDelegatee,
-          delegateeId: resolveCanonicalUserId(targetEmp?.username, targetEmp?.id),
-          type: delType,
-          startDate: delStart,
-          endDate: delEnd,
-          scope: scopeText,
-          templateCodes: delType === '全权代理委托' ? [] : delScopeCodes,
-          status: '生效中',
-          idempotencyKey: generateIdempotencyKey('del'),
-        },
+        { ...payload, idempotencyKey: delegationRequest.current.key },
         effectiveDelegations
       );
       if (API_MODE === 'remote') {
-        setRemoteDelegations((prev) => [res.delegation, ...(prev || [])]);
+        setRemoteDelegations((prev) => [res.delegation, ...(prev || []).filter((d) => d.id !== res.delegation.id)]);
+        emitWorkflowMutated(true);
         pushToast('已新增流程委托规则', 'success');
       } else {
         addDelegation({
@@ -536,6 +578,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
       await workflowApi.deleteDelegation(id);
       if (API_MODE === 'remote') {
         setRemoteDelegations((prev) => (prev || []).filter((d) => d.id !== id));
+        emitWorkflowMutated(true);
         pushToast('已删除委托规则', 'info');
       } else {
         deleteDelegation(id);
@@ -549,6 +592,10 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
   const handleBatchApprove = async () => {
     if (!selectedIds.length || batchBusy) return;
+    if (selectedIds.length > 100) {
+      pushToast('每次最多处理 100 条，请分批选择', 'warning');
+      return;
+    }
     setBatchBusy('approve');
     try {
       await workflowApi.batchApprove(selectedIds, '同意，按流程执行', {
@@ -574,6 +621,10 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
   const handleBatchTransfer = async () => {
     if (!selectedIds.length || !batchTransferTo || batchBusy) return;
+    if (selectedIds.length > 100) {
+      pushToast('每次最多处理 100 条，请分批选择', 'warning');
+      return;
+    }
     const emp = ACTIVE_EMPLOYEES.find((e) => e.name === batchTransferTo);
     setBatchBusy('transfer');
     try {
@@ -602,6 +653,10 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
   const handleBatchRead = async (ids: string[]) => {
     if (!ids.length || batchBusy) return;
+    if (ids.length > 100) {
+      pushToast('每次最多处理 100 条，请分批选择', 'warning');
+      return;
+    }
     setBatchBusy('read');
     try {
       await workflowApi.batchMarkRead(ids, generateIdempotencyKey('batch-read'));
@@ -627,6 +682,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     try {
       await workflowApi.actOnTask(taskId, {
         action: 'urge',
+        version: effectiveTasks.find((item) => item.id === taskId)?.version,
         idempotencyKey: generateIdempotencyKey('urge'),
       });
       if (API_MODE === 'remote') {
@@ -647,6 +703,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     try {
       await workflowApi.actOnTask(taskId, {
         action: 'withdraw',
+        version: effectiveTasks.find((item) => item.id === taskId)?.version,
         idempotencyKey: generateIdempotencyKey('withdraw'),
       });
       if (API_MODE === 'remote') {
@@ -664,9 +721,24 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     }
   };
 
+  if (API_MODE === 'remote' && (mode === 'delegation' ? !remoteDelegations : remoteSnapshot?.mode !== mode)) {
+    return (
+      <PageShell>
+        <EmptyState
+          title={loadFailed ? '流程加载失败' : '加载中…'}
+          action={loadFailed && (
+            <button type="button" className="oa-btn-ghost" onClick={() => void syncRemoteView()}>
+              重试
+            </button>
+          )}
+        />
+      </PageShell>
+    );
+  }
+
   // ==================== 流程委托视图 ====================
   if (mode === 'delegation') {
-    const activeCount = effectiveDelegations.filter((d) => d.status === '生效中').length;
+    const activeCount = effectiveDelegations.filter((d) => delegationStatus(d) === '生效中').length;
     const activeRatio = effectiveDelegations.length
       ? Math.round((activeCount / effectiveDelegations.length) * 100)
       : 0;
@@ -818,10 +890,11 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                           </div>
                         </td>
                         <td className="px-4 py-3">
-                          <StatusBadge value={d.status} />
+                          <StatusBadge value={delegationStatus(d)} />
                         </td>
                         <td className="pl-3 pr-5 py-3 text-right">
-                          <ActionPill
+                          {(user?.isAdmin || d.delegator === currentUserName) && <ActionPill
+                            disabled={!!rowBusyId}
                             variant="danger"
                             onClick={() => void handleDeleteDelegation(d.id)}
                           >
@@ -831,7 +904,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                               <Trash2 className="h-3 w-3" />
                             )}
                             删除
-                          </ActionPill>
+                          </ActionPill>}
                         </td>
                       </tr>
                     );
@@ -855,7 +928,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
 
         <Modal
           open={delModalOpen}
-          onClose={() => setDelModalOpen(false)}
+          onClose={() => !delSaving && setDelModalOpen(false)}
           title="新增流程委托"
           icon={<GitPullRequestArrow className="h-4 w-4" />}
           maxWidthClass="max-w-xl"
@@ -863,6 +936,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             <>
               <button
                 type="button"
+                disabled={delSaving}
                 onClick={() => setDelModalOpen(false)}
                 className="oa-btn-ghost text-xs"
               >
@@ -870,7 +944,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               </button>
               <button
                 type="button"
-                disabled={delSaving || cycleCheck.hasCycle || !delDelegatee || !delStart || !delEnd}
+                disabled={delSaving || cycleCheck.hasCycle || !delDelegatee || !delStart || !delEnd ||
+                  (delType === '指定模板委托' && !delScopeCodes.length)}
                 onClick={() => void handleCreateDelegation()}
                 className="oa-btn-primary text-xs"
               >
@@ -958,7 +1033,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                   showSearch
                   className="w-full"
                   maxTagCount="responsive"
-                  placeholder="选择适用流程（留空表示全部流程）"
+                  placeholder={delType === '指定模板委托' ? '请选择适用流程' : '留空表示全部流程'}
                   optionFilterProp="searchText"
                   value={delScopeCodes}
                   onChange={(vals) => setDelScopeCodes(vals)}

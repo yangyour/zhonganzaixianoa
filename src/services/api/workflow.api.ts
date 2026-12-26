@@ -53,6 +53,7 @@ export type WorkflowTaskActionType =
   | 'forceComplete';
 
 export interface ActOnTaskPayload {
+  version?: string;
   action: WorkflowTaskActionType;
   comment?: string;
   targetUserId?: string;
@@ -393,6 +394,7 @@ interface BackendInstanceDetail {
     formData?: Record<string, unknown> | string;
     nodes?: BackendNode[];
     relatedBizId?: string;
+    relatedBizType?: string;
   };
   nodes?: BackendNode[];
   tasks?: BackendTaskRecord[];
@@ -687,7 +689,8 @@ function mapBackendInstanceDetail(payload: BackendInstanceDetail | BackendTaskRe
         : undefined;
     const linkedProjectId =
       (typeof formObj.linkedProjectId === 'string' && formObj.linkedProjectId) ||
-      inst.relatedBizId ||
+      (typeof formObj.projectId === 'string' && formObj.projectId) ||
+      (inst.relatedBizType === 'project' && inst.relatedBizId) ||
       undefined;
 
     const base = mapBackendTaskItem({
@@ -817,7 +820,7 @@ export function sanitizeOfficialTemplates(
   isFeatureEnabled?: (key: FeatureKey) => boolean
 ): WorkflowTemplate[] {
   return templates.filter((tpl) => {
-    if (isTestGarbageTemplate(tpl)) return false;
+    if (tpl.hidden || isTestGarbageTemplate(tpl)) return false;
     if (isFeatureEnabled && tpl.featureKey && !isFeatureEnabled(tpl.featureKey)) {
       return false;
     }
@@ -1007,13 +1010,38 @@ export async function listTasks(
  */
 export async function getTaskDetail(
   id: string,
-  fallbackTasks?: WorkflowTaskItem[]
-): Promise<WorkflowTaskItem | null> {
+  fallbackTasks?: WorkflowTaskItem[],
+  taskId?: string
+): Promise<(WorkflowTaskItem & { priceApprovalId?: string }) | null> {
   if (API_MODE === 'remote') {
     const res = await request<BackendInstanceDetail | BackendTaskRecord>(
       `${GO_API_ENDPOINTS.workflows.instances}/${encodeURIComponent(id)}`
     );
-    return res.data ? mapBackendInstanceDetail(res.data) : null;
+    const mapped = res.data ? mapBackendInstanceDetail(res.data) : null;
+    if (!mapped) return null;
+    const instance = 'instance' in res.data ? res.data.instance : undefined;
+    const detail = {
+      ...mapped,
+      priceApprovalId: instance?.relatedBizType === 'priceApproval' ? instance.relatedBizId : undefined,
+    };
+    if (!taskId || taskId === detail.instanceId) return detail;
+    // 实例可能已经流转。当前办理权和版本必须取自点开的那条任务。
+    const task = 'tasks' in res.data && res.data.tasks?.find((item) => item.id === taskId);
+    if (!task || task.instanceId !== detail.instanceId) return null;
+    const latest = mapBackendTaskItem({ ...task, workflowStatus: detail.workflowStatus });
+    return {
+      ...detail,
+      id: taskId,
+      version: latest.version,
+      taskState: latest.taskState,
+      result: latest.result,
+      isRead: latest.isRead,
+      isUnread: latest.isUnread,
+      source: latest.source,
+      receivedAt: latest.receivedAt,
+      handledAt: latest.handledAt,
+      stayDuration: latest.stayDuration,
+    };
   }
   const source = fallbackTasks || INITIAL_WORKFLOW_TASKS;
   return source.find((t) => t.id === id || t.instanceId === id) || null;
@@ -1035,6 +1063,7 @@ export async function actOnTask(id: string, payload: ActOnTaskPayload): Promise<
         },
         body: JSON.stringify({
           action: payload.action,
+          version: payload.version ? Number(payload.version) : undefined,
           comment: payload.comment?.trim() || '',
           targetUserId: payload.targetUserId,
           targetUserName: payload.targetUserName,
@@ -1042,6 +1071,7 @@ export async function actOnTask(id: string, payload: ActOnTaskPayload): Promise<
           idempotencyKey,
         }),
       });
+      if (res.data?.taskId !== id) throw new Error('未收到任务处理结果');
       return {
         ...res.data,
         ok: true,
@@ -1081,8 +1111,9 @@ export async function batchMarkRead(ids: string[], idempotencyKey?: string): Pro
         headers: { 'Idempotency-Key': key },
         body: JSON.stringify({ taskIds: uniqueIds, idempotencyKey: key }),
       });
+      if (res.data?.updatedCount !== uniqueIds.length) throw new Error('处理数量不一致，请刷新后确认');
       return {
-        updatedCount: res.data?.updatedCount ?? uniqueIds.length,
+        updatedCount: res.data.updatedCount,
         taskIds: uniqueIds,
         idempotencyKey: key,
       };
@@ -1120,8 +1151,9 @@ export async function batchApprove(
           idempotencyKey: key,
         }),
       });
+      if (res.data?.processedCount !== uniqueIds.length) throw new Error('处理数量不一致，请刷新后确认');
       return {
-        processedCount: res.data?.processedCount ?? uniqueIds.length,
+        processedCount: res.data.processedCount,
         taskIds: uniqueIds,
         action,
         idempotencyKey: key,
@@ -1187,6 +1219,7 @@ export async function startInstance(payload: StartInstancePayload): Promise<Star
         }),
       });
       const id = res.data?.id || res.data?.instanceId || '';
+      if (!id) throw new Error('未收到流程编号，请重试');
       const docNo = res.data?.instanceNo || res.data?.docNo || id;
       return {
         id,
@@ -1256,6 +1289,7 @@ export async function createDelegation(
           idempotencyKey: key,
         }),
       });
+      if (!res.data?.id) throw new Error('未收到委托编号，请重试');
       return { delegation: mapBackendDelegation(res.data), idempotencyKey: key };
     }
 
@@ -1278,9 +1312,10 @@ export async function createDelegation(
  */
 export async function deleteDelegation(id: string): Promise<{ deleted: boolean; id: string }> {
   if (API_MODE === 'remote') {
-    await request<unknown>(`${GO_API_ENDPOINTS.workflows.delegations}/${encodeURIComponent(id)}`, {
+    const res = await request<{ id: string }>(`${GO_API_ENDPOINTS.workflows.delegations}/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
+    if (res.data?.id !== id) throw new Error('未收到删除结果，请刷新后确认');
   }
   return { deleted: true, id };
 }

@@ -1,6 +1,7 @@
 """Browser checks against a disposable group 2 tenant only."""
 import os
 import re
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -15,8 +16,13 @@ def isolated(base_url):
 
 
 def capture(page, name):
-    dest = Path(os.environ.get("OA_G2_EVIDENCE", Path(os.environ.get("TEMP", ".")) / "oa-dispatch-febe29a/pages/evidence/g2"))
+    dest = Path(os.environ.get("OA_G2_EVIDENCE", Path(os.environ.get("TEMP", ".")) / "oa-pages/evidence/g2"))
     dest.mkdir(parents=True, exist_ok=True)
+    if page.get_by_role("dialog").count():
+        page.wait_for_function("""() => {
+            const dialog = document.querySelector('[role="dialog"]')
+            return !dialog || dialog.getBoundingClientRect().right <= innerWidth + 0.5
+        }""")
     page.screenshot(path=dest / f"{name}.png", animations="disabled")
 
 
@@ -254,3 +260,237 @@ def test_m03_matrix_interruption(page, login):
     previous = request_data(page, MATRIX, button(page, "上一月").click)
     assert previous["month"] != data["month"]
     expect(page.locator("[data-cell-state]")).to_have_count(len(previous["days"]))
+
+
+WF = "/workflows"
+INSTANCES = WF + "/instances"
+TASKS = WF + "/tasks"
+DELEGATIONS = WF + "/delegations"
+TEMPLATES = WF + "/templates"
+
+
+def wf_view(page, base_url, mode, slug):
+    with page.expect_response(lambda r: TASKS + "?mode=" + mode + "&" in r.url
+                              and "pageSize=200" in r.url) as result:
+        page.goto(base_url + "/workflow-center/" + slug)
+    assert result.value.status == 200
+    return result.value.json()["data"]["items"]
+
+
+def start_form(page, base_url, title):
+    data = request_data(page, TEMPLATES, lambda: page.goto(base_url + "/workflow-center/start-workflow"))
+    assert len(data) == 33
+    expect(text(page, "销售借测申请")).to_have_count(0)
+    expect(text(page, "采购借测流程")).to_have_count(0)
+    text(page, "周报流程").first.click()
+    page.locator("form input[required]").fill(title)
+    page.get_by_placeholder("填写本期工作进展、关键成果与下阶段计划").fill(title + "正文")
+
+
+def find_task(page, title):
+    page.get_by_placeholder("搜索标题、单号、客户或发起人").fill(title)
+    row = page.locator("tr").filter(has_text=title)
+    expect(row).to_have_count(1)
+    return row
+
+
+def test_m04_start_retry_and_withdraw(page, login, base_url):
+    login(page, "admin")
+    title = "撤回" + uuid4().hex[:10]
+    start_form(page, base_url, title)
+    button(page, "取消").click()
+    items = wf_view(page, base_url, "mine", "my-workflow")
+    assert not any(x["title"] == title for x in items)
+    start_form(page, base_url, title)
+    committed = []
+
+    def lose_response(route):
+        response = route.fetch(max_redirects=0)
+        assert response.status == 200
+        committed.append(response.json()["data"]["id"])
+        route.abort("internetdisconnected")
+
+    pattern = "**/api/v1" + INSTANCES
+    page.route(pattern, lose_response)
+    with page.expect_event("requestfailed", predicate=lambda r: r.url.endswith(INSTANCES)):
+        button(page, "提交审批").click()
+    page.unroute(pattern)
+    instance = request_data(page, INSTANCES, button(page, "提交审批").dblclick, "POST")
+    assert committed == [instance["id"]]
+    items = wf_view(page, base_url, "mine", "my-workflow")
+    assert [x["id"] for x in items if x["title"] == title] == committed
+    row = find_task(page, title)
+    action = TASKS + "/" + instance["id"] + "/action"
+    request_data(page, action, button(row, "撤回").click, "POST")
+    expect(button(row, "撤回")).to_have_count(0)
+    items = wf_view(page, base_url, "mine", "my-workflow")
+    assert next(x for x in items if x["id"] == instance["id"])["status"] == "WITHDRAWN"
+    capture(page, "m04-withdraw")
+
+
+def test_m04_approval_order(page, login, base_url):
+    login(page, "wanghy")
+    title = "顺序" + uuid4().hex[:10]
+    start_form(page, base_url, title)
+    instance = request_data(page, INSTANCES, button(page, "提交审批").click, "POST")
+    assert instance["currentNodeIndex"] == 2
+    switch_user(page, login, "chenzy")
+    before = wf_view(page, base_url, "todo", "my-unfinished-workitem")
+    assert all(t["instanceId"] != instance["id"] for t in before)
+    for i, user in enumerate(("admin", "chenzy"), 2):
+        switch_user(page, login, user)
+        todo = wf_view(page, base_url, "todo", "my-unfinished-workitem")
+        task, = [x for x in todo if x["instanceId"] == instance["id"]]
+        assert task["nodeIndex"] == i
+        row = find_task(page, title)
+        detail = request_data(page, INSTANCES + "/" + instance["id"], button(row, "审批").click)
+        assert detail["instance"]["currentNodeIndex"] == i
+        assert detail["instance"]["formData"]["remark"] == title + "正文"
+        expect(text(page, title + "正文")).to_be_visible()
+        capture(page, f"m04-step{i}")
+        action = TASKS + "/" + task["id"] + "/action"
+        request_data(page, action, button(page, "同意").dblclick, "POST")
+        expect(row).to_have_count(0)
+        done = wf_view(page, base_url, "finished", "my-finished-workitem")
+        assert sum(x["id"] == task["id"] for x in done) == 1
+        row = find_task(page, title)
+        result = request_data(page, INSTANCES + "/" + instance["id"], button(row, "查看").click)
+        assert result["instance"]["status"] == ("RUNNING" if i == 2 else "APPROVED")
+        assert [x["nodeIndex"] for x in result["logs"] if x["action"] == "approve"] == list(range(2, i + 1))
+        expect(button(page, "同意")).to_have_count(0)
+        if i == 3:
+            text(page, "审批记录").first.click()
+            capture(page, "m04-approved")
+        button(page, "关闭").last.click()
+
+
+def test_m04_interrupted_catalog(page, login, base_url):
+    login(page, "admin")
+    failed_request(page, TEMPLATES, lambda: page.goto(base_url + "/workflow-center/start-workflow"))
+    expect(text(page, "周报流程")).to_have_count(0)
+    request_data(page, TEMPLATES, button(page, "重试").click)
+    expect(text(page, "周报流程").first).to_be_visible()
+
+
+def delegation_form(page, name, start, end):
+    button(page, "新增委托").click()
+    picker = page.locator("label", has_text="受托人 *").locator("..").get_by_role("combobox")
+    picker.fill(name)
+    page.locator(".ant-select-item-option").filter(has_text=name).first.click()
+    for field, date in [("开始日期", start), ("结束日期", end)]:
+        editor = page.get_by_placeholder(field, exact=True)
+        editor.click()
+        editor.fill(date)
+        editor.press("Enter")
+
+
+def test_m04_delegation(page, login, base_url):
+    login(page, "admin")
+    url = base_url + "/workflow-center/delegation-workflow"
+    request_data(page, DELEGATIONS, lambda: page.goto(url))
+    start = (date.today() + timedelta(days=7)).isoformat()
+    end = (date.today() + timedelta(days=12)).isoformat()
+    delegation_form(page, "王海洋", start, end)
+    created = request_data(page, DELEGATIONS, button(page, "保存委托").dblclick, "POST")
+    assert created["startDate"].startswith(start) and created["endDate"].startswith(end)
+    try:
+        data = request_data(page, DELEGATIONS, page.reload)
+        assert sum(r["id"] == created["id"] for r in data) == 1
+        row = page.locator("tr").filter(has_text=start).filter(has_text="王海洋").first
+        expect(row).to_contain_text("未生效")
+        capture(page, "m04-delegation")
+        switch_user(page, login, "wanghy")
+        request_data(page, DELEGATIONS, lambda: page.goto(url))
+        expect(button(row, "删除")).to_have_count(0)
+        delegation_form(page, "向望俊", start, end)
+        expect(button(page, "保存委托")).to_be_disabled()
+        expect(page.get_by_text(re.compile("循环委托")).first).to_be_visible()
+        button(page, "取消").click()
+        switch_user(page, login, "admin")
+    finally:
+        if page.locator("header button").last.filter(has_text="王海洋").count():
+            page.keyboard.press("Escape")
+            switch_user(page, login, "admin")
+        request_data(page, DELEGATIONS, lambda: page.goto(url))
+        row = page.locator("tr").filter(has_text=start).filter(has_text="王海洋").first
+        request_data(page, DELEGATIONS + "/" + created["id"], button(row, "删除").click, "DELETE")
+        data = request_data(page, DELEGATIONS, page.reload)
+        assert not any(r["id"] == created["id"] for r in data)
+
+
+def test_m04_stale_approval_tab(page, login, base_url):
+    login(page, "admin")
+    title = "并发" + uuid4().hex[:10]
+    start_form(page, base_url, title)
+    instance = request_data(page, INSTANCES, button(page, "提交审批").click, "POST")
+    other = page.context.new_page()
+    concurrent = page.context.new_page()
+    try:
+        for tab in (page, other, concurrent):
+            tasks = wf_view(tab, base_url, "todo", "my-unfinished-workitem")
+            find_task(tab, title)
+        row = find_task(page, title)
+        path = INSTANCES + "/" + instance["id"]
+        request_data(concurrent, path, button(find_task(concurrent, title), "审批").click)
+        expect(button(concurrent, "同意")).to_be_enabled()
+        failed_request(page, path, button(row, "审批").click)
+        expect(button(page, "同意")).to_have_count(0)
+        request_data(page, path, button(page, "重试").click)
+        task, = [t for t in tasks if t["instanceId"] == instance["id"]]
+        action = TASKS + "/" + task["id"] + "/action"
+        with page.expect_request(lambda req: req.url.endswith(action)) as submitted:
+            request_data(page, action, button(page, "同意").click, "POST")
+        assert submitted.value.post_data_json["version"] == task["version"]
+        expect(row).to_have_count(0)
+        request_data(concurrent, action, button(concurrent, "同意").click, "POST", 409)
+        expect(button(concurrent, "同意")).to_have_count(0)
+        stale = find_task(other, title)
+        current = request_data(other, path, button(stale, "审批").click)
+        assert current["instance"]["currentNodeIndex"] == 3
+        expect(text(other, title + "正文")).to_be_visible()
+        expect(button(other, "同意")).to_have_count(0)
+        assert sum(l["action"] == "approve" for l in current["logs"]) == 1
+        capture(other, "m04-stale")
+    finally:
+        concurrent.close()
+        other.close()
+
+
+def test_m04_effective_delegation(page, login, base_url):
+    login(page, "admin")
+    url = base_url + "/workflow-center/delegation-workflow"
+    request_data(page, DELEGATIONS, lambda: page.goto(url))
+    start = (date.today() - timedelta(days=1)).isoformat()
+    end = (date.today() + timedelta(days=1)).isoformat()
+    delegation_form(page, "王海洋", start, end)
+    created = request_data(page, DELEGATIONS, button(page, "保存委托").click, "POST")
+    title = "受托" + uuid4().hex[:10]
+    try:
+        request_data(page, TEMPLATES, lambda: page.goto(base_url + "/workflow-center/start-workflow"))
+        text(page, "费用报销").first.click()
+        page.locator("form input[required]").fill(title)
+        page.get_by_placeholder("选填", exact=True).fill("20.50")
+        instance = request_data(page, INSTANCES, button(page, "提交审批").click, "POST")
+        switch_user(page, login, "wanghy")
+        todo = wf_view(page, base_url, "todo", "my-unfinished-workitem")
+        task, = [x for x in todo if x["instanceId"] == instance["id"]]
+        assert task["delegatedFrom"] == created["delegatorId"]
+        assert task["assigneeId"] == created["delegateeId"]
+        row = find_task(page, title)
+        expect(button(row, "审批")).to_be_visible()
+        capture(page, "m04-delegated-todo")
+    finally:
+        if page.locator("header button").last.filter(has_text="王海洋").count():
+            switch_user(page, login, "admin")
+        request_data(page, DELEGATIONS, lambda: page.goto(url))
+        row = page.locator("tr").filter(has_text=start).filter(has_text="王海洋").first
+        request_data(page, DELEGATIONS + "/" + created["id"], button(row, "删除").click, "DELETE")
+    switch_user(page, login, "wanghy")
+    after = wf_view(page, base_url, "todo", "my-unfinished-workitem")
+    assert not any(x["instanceId"] == instance["id"] for x in after)
+    switch_user(page, login, "admin")
+    restored = wf_view(page, base_url, "todo", "my-unfinished-workitem")
+    assert any(x["instanceId"] == instance["id"] for x in restored)
+    wf_view(page, base_url, "mine", "my-workflow")
+    row = find_task(page, title)
+    request_data(page, TASKS + "/" + instance["id"] + "/action", button(row, "撤回").click, "POST")
