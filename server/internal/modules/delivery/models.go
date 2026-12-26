@@ -19,20 +19,21 @@ type OrderInput struct {
 }
 
 type order struct {
-	ID           string `json:"id" gorm:"primaryKey"`
-	OrderNo      string `json:"orderNo"`
-	OrderInput   `gorm:"embedded"`
-	GradeLevel   string          `json:"gradeLevel"`
-	PMPStage     string          `json:"pmpStage" gorm:"column:pmp_stage"`
-	OwnerID      string          `json:"ownerId"`
-	DeptID       string          `json:"deptId"`
-	Checklist    map[string]bool `json:"checklist" gorm:"column:checklist_json;serializer:json;type:jsonb"`
-	KCPGates     map[string]bool `json:"kcpGates" gorm:"column:kcp_gates_json;serializer:json;type:jsonb"`
-	CreatedAt    time.Time       `json:"createdAt"`
-	UpdatedAt    time.Time       `json:"updatedAt"`
-	Risks        []risk          `json:"risks" gorm:"foreignKey:OrderID"`
-	Review       *review         `json:"review" gorm:"foreignKey:OrderID"`
-	Stakeholders []stakeholder   `json:"stakeholders" gorm:"foreignKey:OrderID"`
+	ApprovalStatus string `json:"approvalStatus,omitempty" gorm:"->"`
+	ID             string `json:"id" gorm:"primaryKey"`
+	OrderNo        string `json:"orderNo"`
+	OrderInput     `gorm:"embedded"`
+	GradeLevel     string          `json:"gradeLevel"`
+	PMPStage       string          `json:"pmpStage" gorm:"column:pmp_stage"`
+	OwnerID        string          `json:"ownerId"`
+	DeptID         string          `json:"deptId"`
+	Checklist      map[string]bool `json:"checklist" gorm:"column:checklist_json;serializer:json;type:jsonb"`
+	KCPGates       map[string]bool `json:"kcpGates" gorm:"column:kcp_gates_json;serializer:json;type:jsonb"`
+	CreatedAt      time.Time       `json:"createdAt"`
+	UpdatedAt      time.Time       `json:"updatedAt"`
+	Risks          []risk          `json:"risks" gorm:"foreignKey:OrderID"`
+	Review         *review         `json:"review" gorm:"foreignKey:OrderID"`
+	Stakeholders   []stakeholder   `json:"stakeholders" gorm:"foreignKey:OrderID"`
 }
 
 func (order) TableName() string { return "del_pmp_orders" }

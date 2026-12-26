@@ -200,6 +200,9 @@ func (h handler) remove(c *gin.Context) {
 		if !u.IsAdmin && u.ID != o.OwnerID {
 			return errDenied
 		}
+		if o.ContractID != "" && o.OrderType == "DELIVERY" {
+			return inputError("合同交付单不能删除")
+		}
 		if o.PMPStage != "启动" {
 			return inputError("已推进的单据不能删除")
 		}
@@ -251,7 +254,7 @@ func (h handler) create(c *gin.Context) {
 		if in.Title != "" {
 			o.HandoverSummary["title"] = strings.TrimSpace(in.Title)
 		}
-		return tx.Create(&o).Error
+		return createOrder(tx, &o)
 	})
 	if err != nil {
 		fail(c, err)
@@ -410,6 +413,9 @@ func (h handler) advance(c *gin.Context) {
 		}
 		if in.ToStage != "" && in.ToStage != next {
 			return inputError("请按顺序推进")
+		}
+		if previous == "复核" && o.OrderType == "DELIVERY" && o.ApprovalStatus != "" && o.ApprovalStatus != "NOT_SUBMITTED" && o.ApprovalStatus != "APPROVED" {
+			return inputError("请先完成交付复核审批")
 		}
 		if next == "完成" && o.OrderType == "DELIVERY" && o.ContractID != "" {
 			if err := commerce.CompleteDelivery(tx, h.Deps, o.ContractID, o.CustomerID); err != nil {
@@ -607,19 +613,27 @@ func (h handler) resolveLinks(tx *gorm.DB, u *shared.AuthUser, in *OrderInput) e
 		cols := scope
 		cols.PreSalesCol, cols.AfterSalesCol = "owner_id", "owner_id"
 		var linked struct {
-			ID, CustomerID, CustomerName, ProjectID, Status string
-			TotalAmount                                     float64
+			ID, CustomerID, CustomerName, ProjectID, Status, FulfillmentNode string
+			TotalAmount                                                      float64
 		}
-		if err := query("com_sales_contracts", cols).Select("id,customer_id,customer_name,project_id,total_amount,status").Where("id=?", in.ContractID).Take(&linked).Error; err != nil {
+		if err := query("com_sales_contracts", cols).Clauses(clause.Locking{Strength: "UPDATE"}).Select("id,customer_id,customer_name,project_id,total_amount,status,fulfillment_node").Where("id=?", in.ContractID).Take(&linked).Error; err != nil {
 			return err
 		}
 		if linked.CustomerID != in.CustomerID || (in.ProjectID != "" && in.ProjectID != linked.ProjectID) {
 			return inputError("项目、客户与合同不匹配")
 		}
-		if linked.Status != "履约中" && linked.Status != "已审批" && linked.Status != "已完成" {
+		if linked.FulfillmentNode == "待审批" || (linked.Status != "履约中" && linked.Status != "已审批" && linked.Status != "已完成") {
 			return inputError("请先完成合同审批")
 		}
 		in.CustomerName, in.ContractAmount, in.ProjectID = linked.CustomerName, linked.TotalAmount, linked.ProjectID
+		if in.OrderType == "DELIVERY" {
+			if exists, err := hasDelivery(tx, in.ContractID); err != nil {
+				return err
+			} else if exists {
+				return inputError("该合同已有交付单")
+			}
+		}
+		return contractTeam(tx, in, false)
 	} else if in.ProjectID != "" {
 		var project struct {
 			CustomerName   string

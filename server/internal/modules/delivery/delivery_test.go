@@ -249,10 +249,14 @@ func TestNormalizeOrderTypeAndRoutes(t *testing.T) {
 
 type testFeatures struct {
 	shared.FeatureChecker
-	iron bool
+	iron     bool
+	disabled bool
 }
 
 func (f *testFeatures) IsEnabled(_ context.Context, key string) bool {
+	if f.disabled {
+		return false
+	}
 	return key == "commerce.finance" || key == "commerce.purchase" || key == "consign.pmpDelivery" || key == "sales.ironTriangle" && f.iron
 }
 
@@ -297,10 +301,21 @@ func TestPostgresRoutes(t *testing.T) {
  CREATE TEMP TABLE crm_customers(id text,name text,owner_id text,pre_sales_owner_id text,delivery_owner_id text,collaborators jsonb,is_iron_triangle boolean);
  INSERT INTO crm_customers VALUES ('test','客户','test-owner','','','[]',false),('hidden','其他','other','','','[]',false);
  CREATE TEMP TABLE com_sales_contracts(id text,customer_id text,customer_name text,project_id text,status text,owner_id text,collaborators jsonb,total_amount numeric(18,2), delivered_at timestamptz,received_amount numeric(18,2) DEFAULT 0,fulfillment_node text, progress_pct integer);
+ CREATE TEMP TABLE sal_projects(id text,customer_id text,pre_sales_owner_id text,delivery_owner_id text,is_iron_triangle boolean);
+ INSERT INTO sal_projects VALUES ('project','test','pre','tech',true);
+ CREATE TEMP TABLE sys_users(id text,name text,status text);
+ INSERT INTO sys_users VALUES ('tech','工程师','active');
+ ALTER TABLE del_pmp_orders ADD COLUMN approval_status text DEFAULT 'NOT_SUBMITTED';
  CREATE TEMP TABLE com_purchase_orders(contract_id text,order_no text,status text);
  INSERT INTO com_purchase_orders VALUES ('test-c','test-c-po','待出库');
  INSERT INTO com_sales_contracts VALUES ('test-c','test','客户','','履约中','test-owner','[]',1000000,null),('hidden-c','test','客户','','履约中','other','[]',1000000,null);
  `).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Exec(`
+ ALTER TABLE com_sales_contracts ADD COLUMN title text DEFAULT '项目交付',ADD COLUMN owner_name text DEFAULT '销售', ADD COLUMN dept_id text DEFAULT 'dept';
+ INSERT INTO com_sales_contracts(id,customer_id,customer_name,project_id,status,owner_id,collaborators,total_amount,fulfillment_node)
+ VALUES ('auto','test','客户','project','待审批','test-owner','["partner"]',499999.99,'待审批');`).Error; err != nil {
 		t.Fatal(err)
 	}
 	var seeds []order
@@ -342,6 +357,52 @@ func TestPostgresRoutes(t *testing.T) {
 	}
 	if call("GET", "/orders", "", 200) != "[]" {
 		t.Fatal("unexpected seed access")
+	}
+	deps := &shared.Deps{DB: tx, Features: features}
+	call("POST", "/orders", `{"orderType":"DELIVERY","customerId":"test","customerName":"客户","contractId":"auto","serviceProviderType":"我司服务"}`, 400)
+	if err := DispatchApprovedContract(tx, deps, "auto"); err == nil {
+		t.Fatal("审批前不应派单")
+	}
+	rollback := fmt.Errorf("rollback test")
+	err = tx.Transaction(func(inner *gorm.DB) error {
+		if err := inner.Exec("UPDATE com_sales_contracts SET status='履约中',fulfillment_node='待采购' WHERE id='auto'").Error; err != nil {
+			return err
+		}
+		features.disabled = true
+		if err := DispatchApprovedContract(inner, deps, "auto"); err != nil {
+			return err
+		}
+		if ok, err := hasDelivery(inner, "auto"); err != nil || ok {
+			t.Fatal("关闭交付仍派单", err)
+		}
+		features.disabled = false
+		for i := 0; i < 2; i++ {
+			if err := DispatchApprovedContract(inner, deps, "auto"); err != nil {
+				return err
+			}
+		}
+		var orders []order
+		if err := inner.Where("contract_id='auto'").Find(&orders).Error; err != nil || len(orders) != 1 {
+			t.Fatal("重复派单或未派单", len(orders), err)
+		}
+		o := orders[0]
+		if o.GradeLevel != "A" || !o.IsIronTriangle || o.ContractAmount != 499999.99 || o.OwnerID != u.ID || o.DeptID != "dept" || o.TechLeadID != "tech" || o.TechLeadName != "工程师" || len(o.Checklist) != 14 || len(o.KCPGates) != 4 || o.PMPStage != "启动" || o.CustomerID != "test" || o.ProjectID != "project" {
+			t.Fatal("交付单与合同、项目不一致")
+		}
+		call("POST", "/orders", `{"orderType":"DELIVERY","customerId":"test","customerName":"客户","contractId":"auto","serviceProviderType":"我司服务"}`, 400)
+		call("DELETE", "/orders/"+o.ID, "", 400)
+		for _, id := range []string{"tech", "partner", "pre"} {
+			u.ID = id
+			call("GET", "/orders/"+o.ID, "", 200)
+		}
+		u.ID = "test-owner"
+		return rollback
+	})
+	if err != rollback {
+		t.Fatal(err)
+	}
+	if ok, err := hasDelivery(tx, "auto"); err != nil || ok {
+		t.Fatal("回滚残留交付单", err)
 	}
 	for _, typ := range []string{"DELIVERY", "POC_TEST"} {
 		features.iron = true
@@ -415,6 +476,16 @@ func TestPostgresRoutes(t *testing.T) {
 				}
 				post("/advance", "", 400)
 				post("/risks", fmt.Sprintf(`{"riskId":%q,"mitigationPlan":"保留原链路"}`, r.ID), 200)
+			}
+			if typ == "DELIVERY" && stage == "复核" {
+				for _, status := range []string{"RUNNING", "REJECTED", "APPROVED"} {
+					if err := tx.Exec("UPDATE del_pmp_orders SET approval_status=? WHERE id=?", status, created.ID).Error; err != nil {
+						t.Fatal(err)
+					}
+					if status != "APPROVED" {
+						post("/advance", "", 400)
+					}
+				}
 			}
 			if stage == "评价" {
 				post("/reviews", `{"timeliness":6}`, 400)
