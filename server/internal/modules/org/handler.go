@@ -88,6 +88,9 @@ type writeFunc func(*gorm.DB, *mutation) (any, error)
 // Commit the mutation and its audit entry together. Never log arbitrary request bodies.
 func (m *Module) write(module, action string, fn writeFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if module == "users" || module == "oauth-clients" || module == "settings" {
+			c.Header("Cache-Control", "no-store")
+		}
 		r := mutation{id: c.Param("id"), code: c.Param("code"), create: action == "create", remove: action == "delete"}
 		if user := shared.CurrentUser(c); user != nil {
 			r.actorID = user.ID
@@ -126,6 +129,12 @@ func (m *Module) write(module, action string, fn writeFunc) gin.HandlerFunc {
 		var result any
 		write := func(tx *gorm.DB) error {
 			var e error
+			// 串行处理管理员与汇报关系变更，避免并发撤掉最后一位管理员或形成循环。
+			if module == "admins" || (module == "users" && action != "reset-password") {
+				if err := tx.Exec("LOCK TABLE sys_sub_admins IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
+					return err
+				}
+			}
 			result, e = fn(tx, &r)
 			if e != nil {
 				return e
@@ -157,9 +166,6 @@ func saveSettings(tx *gorm.DB, r *mutation) (any, error) {
 	if err := locked(tx).First(&v, 1).Error; err != nil {
 		return nil, err
 	}
-	if v.General == nil {
-		v.General = map[string]any{}
-	}
 	before := map[string]any{
 		"companyName":      v.CompanyName,
 		"orgSyncMode":      v.OrgSyncMode,
@@ -172,26 +178,8 @@ func saveSettings(tx *gorm.DB, r *mutation) (any, error) {
 	if err := r.decode(&rawMap); err != nil {
 		return nil, err
 	}
-	if v.General == nil {
-		v.General = map[string]any{}
-	}
-	for _, section := range []string{"orgSync", "security", "storage", "preview", "mail", "notify"} {
-		if sub, ok := rawMap[section].(map[string]any); ok {
-			merged := map[string]any{}
-			if prev, ok := v.General[section].(map[string]any); ok {
-				for k, val := range prev {
-					merged[k] = val
-				}
-			}
-			for k, val := range sub {
-				lower := strings.ToLower(k)
-				if strings.Contains(lower, "plain") || strings.Contains(lower, "secret") && !strings.Contains(lower, "masked") {
-					continue
-				}
-				merged[k] = val
-			}
-			v.General[section] = merged
-		}
+	if err := v.mergeSettings(rawMap); err != nil {
+		return nil, err
 	}
 	var input struct {
 		OrgSync  struct{ Mode, CorpName string }
@@ -292,21 +280,18 @@ func saveAdmin(tx *gorm.DB, r *mutation) (any, error) {
 		before = map[string]any{"userId": v.UserID, "isSystem": v.IsSystem, "modules": v.Modules, "orgScope": v.OrgScope}
 	}
 	if r.remove {
-		if v.IsSystem {
-			var sysCount int64
-			if err := tx.Model(&SubAdmin{}).Where("is_system = true AND status = 'active'").Count(&sysCount).Error; err != nil {
-				return nil, err
-			}
-			if sysCount <= 1 {
-				return nil, bad("至少需保留一名系统管理员")
-			}
+		if err := tx.Delete(&v).Error; err != nil {
+			return nil, err
+		}
+		if err := syncAdmin(tx, v.UserID, false); err != nil {
+			return nil, err
 		}
 		r.detail = map[string]any{
 			"summary":    "移除管理员授权 (" + v.UserID + ")",
 			"beforeData": before,
 			"afterData":  nil,
 		}
-		return v, tx.Delete(&v).Error
+		return v, nil
 	}
 	if err := r.decode(&v); err != nil {
 		return nil, err
@@ -332,6 +317,12 @@ func saveAdmin(tx *gorm.DB, r *mutation) (any, error) {
 	if err := query.First(&u).Error; err != nil {
 		return nil, err
 	}
+	if !r.create && before["userId"] != u.ID {
+		return nil, bad("不能更换管理员账号")
+	}
+	if v.Status != "active" && v.Status != "disabled" {
+		return nil, bad("管理员状态无效")
+	}
 	v.UserID = u.ID
 	if v.IsSystem && v.OrgScope == "" {
 		v.OrgScope = "全公司"
@@ -349,6 +340,9 @@ func saveAdmin(tx *gorm.DB, r *mutation) (any, error) {
 			return nil, err
 		}
 	}
+	if err := syncAdmin(tx, v.UserID, v.IsSystem && v.Status == "active"); err != nil {
+		return nil, err
+	}
 	v.Username, v.Name, v.Org = u.Username, u.Name, u.Department
 	if u.DeptID != "" {
 		var d Dept
@@ -363,6 +357,32 @@ func saveAdmin(tx *gorm.DB, r *mutation) (any, error) {
 		"afterData":  map[string]any{"username": v.Username, "name": v.Name, "isSystem": v.IsSystem, "modules": v.Modules, "orgScope": v.OrgScope},
 	}
 	return &v, nil
+}
+
+// 分管授权不能授予全局管理权。系统管理员变更后要求重新登录。
+func syncAdmin(tx *gorm.DB, userID string, enabled bool) error {
+	result := tx.Table("sys_users").Where("id=? AND is_admin<>?", userID, enabled).Update("is_admin", enabled)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		if err := revokeSessions(tx, userID); err != nil {
+			return err
+		}
+	}
+	return requireSystemAdmin(tx)
+}
+
+func requireSystemAdmin(tx *gorm.DB) error {
+	var count int64
+	if err := tx.Table("sys_sub_admins a").Joins("JOIN sys_users u ON u.id=a.user_id").
+		Where("a.is_system AND a.status='active' AND u.status='active' AND u.is_admin").Count(&count).Error; err != nil {
+		return err
+	}
+	if count == 0 {
+		return bad("至少需保留一名在职系统管理员")
+	}
+	return nil
 }
 
 func encryptSecret(id, secret string) (string, error) {
@@ -406,7 +426,7 @@ func saveClient(tx *gorm.DB, r *mutation) (any, error) {
 	}
 	v.ID = r.id
 	uri, err := url.Parse(v.RedirectURI)
-	if strings.TrimSpace(v.ClientID) == "" || err != nil || uri.Host == "" || (uri.Scheme != "https" && uri.Scheme != "http") || uri.Fragment != "" {
+	if strings.TrimSpace(v.ClientID) == "" || err != nil || uri.Host == "" || uri.User != nil || uri.RawQuery != "" || (uri.Scheme != "https" && uri.Scheme != "http") || uri.Fragment != "" {
 		return nil, bad("请检查客户端编号和回调地址")
 	}
 	var in struct{ ClientSecret string }

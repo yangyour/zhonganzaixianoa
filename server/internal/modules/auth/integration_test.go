@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/infra"
@@ -35,7 +37,7 @@ func (p *testPermissions) HasAction(_ context.Context, u *shared.AuthUser, resou
 // Exercise the actual PostgreSQL and Redis adapters without changing public tables.
 func TestAuthIntegration(t *testing.T) {
 	cfg := config.Load()
-	if cfg.PGDatabase != "zhonganoa" || cfg.PGUser != "zhonganoa_app" || cfg.RedisKeyPrefix != "zhonganoa:" {
+	if cfg.PGDatabase != "zhonganoa" || cfg.PGUser != "zhonganoa_app" || cfg.RedisKeyPrefix != "zhonganoa:" || cfg.RedisDB != 6 || cfg.RedisAddr != "127.0.0.1:12070" || cfg.PGHost != "127.0.0.1" || cfg.PGPort != "12060" {
 		t.Fatal("expected dedicated OA database and Redis prefix")
 	}
 	db, err := database.ConnectPostgres(cfg)
@@ -47,12 +49,13 @@ func TestAuthIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sqlDB.Close()
-	tx := db.Begin()
+	tx := db.Session(&gorm.Session{Logger: logger.Discard}).Begin()
 	if tx.Error != nil {
 		t.Fatal(tx.Error)
 	}
 	defer tx.Rollback()
 	schema := fmt.Sprintf("auth_test_%d", time.Now().UnixNano())
+	cfg.RedisKeyPrefix += schema + ":"
 	exec := func(q string) {
 		t.Helper()
 		if err := tx.Exec(q).Error; err != nil {
@@ -112,6 +115,9 @@ func TestAuthIntegration(t *testing.T) {
 		if len(keys) > 0 {
 			if err := rdb.Del(ctx, keys...).Err(); err != nil {
 				t.Error(err)
+			}
+			if n, err := rdb.Exists(ctx, keys...).Result(); err != nil || n != 0 {
+				t.Error("test session keys not cleaned")
 			}
 		}
 	}()
@@ -205,6 +211,59 @@ func TestAuthIntegration(t *testing.T) {
 	request("GET", "me", other, "", 200)
 	exec("UPDATE sys_users SET status='disabled' WHERE username='wanghy'")
 	request("GET", "me", other, "", 401)
+	failed := deps.RedisKey("auth:failures:3:user:fangm")
+	adminFailures := deps.RedisKey("auth:failures:3:user:admin")
+	keys = append(keys, failed, adminFailures)
+	for i := 0; i < 3; i++ {
+		request("POST", "login", "", `{"username":"fangm","password":"wrong"}`, 401)
+	}
+	if n, err := rdb.Exists(ctx, failed).Result(); err != nil || n != 0 {
+		t.Fatal("unconfigured login lock")
+	}
+	unlocked, _ := login("fangm", "123")
+	request("POST", "logout", unlocked, "", 200)
+	exec(`UPDATE sys_settings SET general='{"security":{"passwordMinLength":12,"loginLockThreshold":3}}'`)
+	for i := 0; i < 3; i++ {
+		request("POST", "login", "", `{"username":"admin","password":"wrong"}`, 401)
+	}
+	if n, err := rdb.Exists(ctx, adminFailures).Result(); err != nil || n != 0 {
+		t.Fatal("admin lock")
+	}
+	extra, _ := login("admin", "123")
+	request("POST", "logout", extra, "", 200)
+	request("PUT", "password", admin, `{"oldPassword":"123","newPassword":"too-short"}`, 400)
+	for i := 0; i < 3; i++ {
+		request("POST", "login", "", `{"username":"fangm"}`, 400)
+	}
+	request("POST", "login", "", `{"username":"fangm","password":"wrong"}`, 401)
+	if n, err := rdb.Get(ctx, failed).Int(); err != nil || n != 1 {
+		t.Fatal("invalid failure count")
+	}
+	good, _ := login("fangm", "123")
+	if n, err := rdb.Exists(ctx, failed).Result(); err != nil || n != 0 {
+		t.Fatal("successful login kept failures")
+	}
+	request("POST", "logout", good, "", 200)
+	for i := 0; i < 3; i++ {
+		request("POST", "login", "", `{"username":"fangm","password":"wrong"}`, 401)
+	}
+	request("POST", "login", "", `{"username":"fangm","password":"123"}`, 401)
+	exec(`UPDATE sys_settings SET general='{"security":{"loginLockThreshold":""}}'`)
+	unconfigured, _ := login("fangm", "123")
+	request("POST", "logout", unconfigured, "", 200)
+	exec(`UPDATE sys_settings SET general='{"security":{"passwordMinLength":12,"loginLockThreshold":3}}'`)
+	if n, err := rdb.Get(ctx, failed).Int(); err != nil || n != 3 {
+		t.Fatal("bad lock count")
+	}
+	if ttl, err := rdb.TTL(ctx, failed).Result(); err != nil || ttl <= 0 || ttl > 15*time.Minute {
+		t.Fatal("bad lock TTL")
+	}
+	if err := rdb.PExpire(ctx, failed, time.Millisecond).Err(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	member, _ := login("fangm", "123")
+	request("GET", "me", member, "", 200)
 	request("POST", "logout", admin, "", 200)
 	request("GET", "me", admin, "", 401)
 	var audits int64

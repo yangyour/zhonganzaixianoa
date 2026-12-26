@@ -130,16 +130,16 @@ type Settings struct {
 	CompanyName      string         `json:"companyName"`
 	WatermarkEnabled bool           `json:"watermarkEnabled"`
 	OrgSyncMode      string         `json:"orgSyncMode"`
-	General          map[string]any `json:"general" gorm:"serializer:json;type:jsonb"`
+	General          map[string]any `json:"-" gorm:"serializer:json;type:jsonb"`
 }
 
 func (Settings) TableName() string { return "sys_settings" }
 
 func (s Settings) MarshalJSON() ([]byte, error) {
-	type fields Settings
+	general := s.publicSettings()
 	orgSync := map[string]any{}
 	security := map[string]any{}
-	if g, ok := s.General["orgSync"].(map[string]any); ok {
+	if g, ok := general["orgSync"].(map[string]any); ok {
 		for k, v := range g {
 			orgSync[k] = v
 		}
@@ -147,7 +147,7 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 	orgSync["mode"] = s.OrgSyncMode
 	orgSync["corpName"] = s.CompanyName
 
-	if g, ok := s.General["security"].(map[string]any); ok {
+	if g, ok := general["security"].(map[string]any); ok {
 		for k, v := range g {
 			security[k] = v
 		}
@@ -158,12 +158,12 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 		"companyName":      s.CompanyName,
 		"watermarkEnabled": s.WatermarkEnabled,
 		"orgSyncMode":      s.OrgSyncMode,
-		"general":          s.General,
+		"general":          general,
 		"orgSync":          orgSync,
 		"security":         security,
 	}
 	for _, key := range []string{"storage", "preview", "mail", "notify"} {
-		if sub, ok := s.General[key]; ok {
+		if sub, ok := general[key]; ok {
 			out[key] = sub
 		}
 	}

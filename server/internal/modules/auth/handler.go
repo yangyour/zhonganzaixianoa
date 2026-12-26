@@ -44,7 +44,26 @@ func (m *Module) login(c *gin.Context) {
 		unavailable(c)
 		return
 	}
-	if err != nil || !matches(a.PasswordHash, in.Password) {
+	valid := err == nil && matches(a.PasswordHash, in.Password)
+	if err == nil && !a.IsAdmin {
+		policy, err := org.ReadLoginPolicy(db)
+		if err != nil {
+			unavailable(c)
+			return
+		}
+		if threshold := policy.LoginLockThreshold; threshold > 0 {
+			allowed, err := m.loginAttempt(ctx, a.ID, threshold, valid)
+			if err != nil {
+				unavailable(c)
+				return
+			}
+			if !allowed {
+				entry.Status = "locked"
+				valid = false
+			}
+		}
+	}
+	if !valid {
 		if err := db.Create(&entry).Error; err != nil {
 			unavailable(c)
 			return
@@ -108,6 +127,15 @@ func (m *Module) password(c *gin.Context) {
 	}
 	if !matches(a.PasswordHash, in.Old) {
 		response.BadRequest(c, "原密码错误")
+		return
+	}
+	policy, err := org.ReadLoginPolicy(db)
+	if err != nil {
+		unavailable(c)
+		return
+	}
+	if err := policy.ValidatePassword(in.New); err != nil {
+		response.BadRequest(c, err.Error())
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(in.New), bcrypt.DefaultCost)

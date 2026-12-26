@@ -252,6 +252,9 @@ func TestOrgPostgres(t *testing.T) {
 		if w.Code != status {
 			t.Fatalf("%s %s got %d want %d", method, path, w.Code, status)
 		}
+		if status == 200 && (strings.Contains(path, "reset-password") || strings.Contains(path, "oauth-clients")) && method == "POST" && w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("sensitive response cacheable")
+		}
 		if strings.Contains(w.Body.String(), "password_hash") || strings.Contains(w.Body.String(), "$2a$") {
 			t.Fatal("password leaked")
 		}
@@ -261,6 +264,8 @@ func TestOrgPostgres(t *testing.T) {
 		return v
 	}
 	actor.IsAdmin = false
+	call("GET", "system/settings", "", 403)
+	call("GET", "system/oauth-clients", "", 403)
 	call("GET", "org/users", "", 403)
 	actor.IsAdmin = true
 	call("GET", "org/depts", "", 200)
@@ -303,6 +308,15 @@ func TestOrgPostgres(t *testing.T) {
 	password := uuid.NewString()
 	user := call("POST", "org/users", fmt.Sprintf(`{"username":"orgtest","name":"成员","deptId":"dept:office","password":%q,"roleIds":["role:sales"]}`, password), 200)["id"].(string)
 	call("PUT", "org/users/"+user, `{"title":"主管","password":"ignored"}`, 200)
+	check(tx.Exec(`INSERT INTO sys_auth_sessions (id,user_id,username,display_name,role_name,auth_method,ip,device,expires_at)
+        VALUES ('old',?,'orgtest','','','','','',now()+interval '1 hour')`, user).Error)
+	call("PUT", "org/users/"+user, `{"status":"disabled"}`, 200)
+	call("PUT", "org/users/"+user, `{"status":"active"}`, 200)
+	var revoked bool
+	check(tx.Raw("SELECT revoked FROM sys_auth_sessions WHERE id='old'").Row().Scan(&revoked))
+	if !revoked {
+		t.Fatal("disabled user regained old session")
+	}
 	var u User
 	check(tx.First(&u, "id=?", user).Error)
 	check(bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)))
@@ -334,10 +348,108 @@ func TestOrgPostgres(t *testing.T) {
 	if call("GET", "system/settings", "", 200)["watermarkEnabled"] != true {
 		t.Fatal("settings")
 	}
+	call("PUT", "system/settings", `{"security":{"passwordMinLength":1}}`, 400)
+	call("PUT", "system/settings", `{"security":{"loginLockThreshold":0}}`, 400)
+	call("PUT", "system/settings", `{"security":{"passwordMinLength":12,"loginLockThreshold":3}}`, 200)
+	call("POST", "org/users/"+user+"/reset-password", `{"newPassword":"too-short"}`, 400)
+	call("POST", "org/users", `{"username":"short","deptId":"dept:office","name":"test","password":"too-short"}`, 400)
+	call("PUT", "org/roles/role:finance/members", `{"userIds":[]}`, 200)
+	var scope string
+	check(tx.Raw("SELECT data_scope FROM sys_users WHERE id='user:sunxm'").Row().Scan(&scope))
+	if scope != "SELF_ONLY" {
+		t.Fatal("user retained scope after final role removal")
+	}
+	credential := uuid.NewString()
+	settings := call("PUT", "system/settings", fmt.Sprintf(`{"storage":{"accessKeyPlain":%q,"secretKeyPlain":%q},"mail":{"authSecretPlain":%q},"orgSync":{"appSecretPlain":%q}}`, credential, credential, credential, credential), 200)
+	for section, names := range map[string][]string{"storage": {"accessKey", "secretKey"}, "orgSync": {"appSecret"}, "mail": {"authSecret"}} {
+		fields, _ := settings[section].(map[string]any)
+		for _, name := range names {
+			if fields[name+"Masked"] != "****" {
+				t.Fatal("missing mask", name)
+			}
+		}
+	}
+	var secrets map[string]string
+	readSecrets := func() map[string]string {
+		var stored Settings
+		check(tx.First(&stored, 1).Error)
+		raw, err := json.Marshal(stored.General)
+		check(err)
+		if strings.Contains(string(raw), credential) {
+			t.Fatal("plaintext settings")
+		}
+		enc := map[string]string{}
+		for section, names := range settingSecrets {
+			fields, _ := stored.General[section].(map[string]any)
+			for _, name := range names {
+				value, _ := fields[name+"Enc"].(string)
+				if value == "" {
+					t.Fatal("missing encrypted credential", name)
+				}
+				enc[name] = value
+			}
+		}
+		return enc
+	}
+	secrets = readSecrets()
+	call("PUT", "system/settings", fmt.Sprintf(`{"storage":{"accessKeyMasked":%q,"bucket":"test","secretKeyPlain":""},"mail":{"authSecretPlain":"****"}}`, credential), 200)
+	for name, val := range readSecrets() {
+		if secrets[name] != val {
+			t.Fatal("unexpected secret change", name)
+		}
+	}
+	view, err := json.Marshal(call("GET", "system/settings", "", 200))
+	check(err)
+	if strings.Contains(string(view), credential) || strings.Contains(string(view), "Enc") || strings.Contains(string(view), "Plain") {
+		t.Fatal("unsafe settings response")
+	}
+	for _, body := range []string{`{"general":{"mail":{"password":"invalid"}}}`, `{"storage":{"accessKeyEnc":"invalid"}}`, `{"storage":{"bucket":{"secret":"invalid"}}}`, `{"mail":{"smtpHost":"https://invalid@localhost/"}}`} {
+		call("PUT", "system/settings", body, 400)
+	}
+	call("POST", "system/oauth-clients", `{"clientId":"bad","redirectUri":"https://invalid@example.org/cb"}`, 400)
+	call("POST", "system/oauth-clients", `{"clientId":"bad","redirectUri":"https://example.org/cb?token=invalid"}`, 400)
+	created := call("POST", "system/oauth-clients", `{"clientId":"generated","redirectUri":"https://example.org/cb"}`, 200)
+	if created["clientSecret"] != "****" || created["oneTimeSecret"] != nil {
+		t.Fatal("credential exposed at creation")
+	}
+	generatedPath := "system/oauth-clients/" + created["id"].(string)
+	rotated := call("POST", generatedPath+"/rotate-secret", "{}", 200)
+	oneTime, _ := rotated["oneTimeSecret"].(string)
+	if oneTime == "" {
+		t.Fatal("missing rotated credential")
+	}
+	if call("GET", generatedPath, "", 200)["clientSecret"] != "****" {
+		t.Fatal("credential redisplayed")
+	}
+	call("DELETE", generatedPath, "", 200)
 	admin := call("POST", "system/admins", fmt.Sprintf(`{"userId":%q}`, user), 200)["id"].(string)
 	call("PUT", "system/admins/"+admin, `{"modules":["sales"]}`, 200)
+	assertAdmin := func(want bool) {
+		var actual bool
+		check(tx.Table("sys_users").Select("is_admin").Where("id=?", user).Row().Scan(&actual))
+		if actual != want {
+			t.Fatalf("system admin flag=%v want %v", actual, want)
+		}
+	}
+	assertAdmin(false)
+	call("PUT", "system/admins/admin:super", `{"isSystem":false}`, 400)
+	call("PUT", "system/admins/admin:super", `{"status":"disabled"}`, 400)
+	call("PUT", "org/users/user:admin", `{"status":"disabled"}`, 400)
+	call("PUT", "org/users/user:chenzy", `{"managerId":"user:wanghy"}`, 400)
+	call("POST", "org/users/user:chenzy/handover", `{"targetUserId":"user:wanghy"}`, 200)
+	var mgr string
+	check(tx.Raw("SELECT manager_id FROM sys_users WHERE id='user:wanghy'").Row().Scan(&mgr))
+	if mgr != "user:admin" {
+		t.Fatal("invalid reporting line after handover")
+	}
+	call("PUT", "system/admins/"+admin, `{"isSystem":true}`, 200)
+	assertAdmin(true)
+	call("PUT", "system/admins/"+admin, `{"isSystem":false}`, 200)
+	assertAdmin(false)
+	call("PUT", "system/admins/"+admin, `{"isSystem":true}`, 200)
 	call("GET", "system/admins", "", 200)
 	call("DELETE", "system/admins/"+admin, "", 200)
+	assertAdmin(false)
 	secret := uuid.NewString()
 	client := call("POST", "system/oauth-clients", fmt.Sprintf(`{"clientId":"test","clientSecret":%q,"redirectUri":"https://example.org/cb","scopes":["read"]}`, secret), 200)
 	if client["clientSecret"] != "****" {
@@ -358,12 +470,14 @@ func TestOrgPostgres(t *testing.T) {
 		t.Fatal("unmasked client")
 	}
 	call("DELETE", path, "", 200)
-	deps.Audit.Record(context.Background(), actor, "test", "event", "1", map[string]any{"aa": 1e-8, "z": "中文", "nested": map[string]string{"clientSecret": secret}}, "::1")
+	deps.Audit.Record(context.Background(), actor, "test", "event", "1", map[string]any{"aa": 1e-8, "z": "中文", "nested": map[string]string{"clientSecret": secret, "apiKeyPlain": credential, "access-key": credential, "signing_key": credential}}, "::1")
 	result := call("GET", "system/audit-logs?pageSize=1", "", 200)
 	logs := result["logs"].([]any)
 	encoded, err := json.Marshal(result)
 	check(err)
-	if strings.Contains(string(encoded), secret) {
+	var leaked int64
+	check(tx.Model(&AuditLog{}).Where("detail::text LIKE ? OR detail::text LIKE ? OR detail::text LIKE ?", "%"+credential+"%", "%"+secret+"%", "%"+oneTime+"%").Count(&leaked).Error)
+	if leaked != 0 || strings.Contains(string(encoded), secret) {
 		t.Fatal("audit secret leak")
 	}
 	if result["verifyChain"] != true || len(logs) != 1 || logs[0].(map[string]any)["module"] != "test" {
@@ -379,5 +493,16 @@ func TestOrgPostgres(t *testing.T) {
 	check(tx.Exec("UPDATE sys_audit_logs SET detail='{}' WHERE action='handover'").Error)
 	if call("GET", "system/audit-logs?pageSize=1", "", 200)["verifyChain"] != false {
 		t.Fatal("tampering outside page undetected")
+	}
+}
+
+func TestLegacySettingsAreFiltered(t *testing.T) {
+	out, err := json.Marshal(Settings{General: map[string]any{
+		"storage": map[string]any{"accessKeyPlain": "hidden", "accessKeyMasked": "hidden", "accessKeyEnc": "hidden", "bucket": map[string]any{"token": "hidden"}},
+		"mail":    map[string]any{"password": "hidden", "smtpHost": "https://hidden@localhost"},
+		"apiKey":  "hidden",
+	}})
+	if err != nil || strings.Contains(string(out), "hidden") {
+		t.Fatal("legacy settings exposed")
 	}
 }

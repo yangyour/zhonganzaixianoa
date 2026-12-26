@@ -142,3 +142,25 @@ func (m *Module) blacklist(ctx context.Context, s session) error {
 	})
 	return err
 }
+
+// 仅针对已配置阈值的普通账号。并发尝试共用一个计数，锁定后的重试不续期。
+var countLoginAttempt = redis.NewScript(`
+local n = tonumber(redis.call('GET',KEYS[1]) or '0')
+if n >= tonumber(ARGV[1]) then return 0 end
+if ARGV[2] == '1' then
+    redis.call('DEL',KEYS[1])
+else
+    redis.call('INCR',KEYS[1])
+    redis.call('EXPIRE',KEYS[1],ARGV[3])
+end
+return 1`)
+
+func (m *Module) loginAttempt(ctx context.Context, id string, threshold int, valid bool) (bool, error) {
+	d := m.deps
+	if d.Redis == nil {
+		return false, errors.New("redis unavailable")
+	}
+	key := d.RedisKey("auth:failures:" + strconv.Itoa(threshold) + ":" + id)
+	n, err := countLoginAttempt.Run(ctx, d.Redis, []string{key}, threshold, valid, 15*60).Int()
+	return n == 1, err
+}

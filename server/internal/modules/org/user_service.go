@@ -95,7 +95,7 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 			"status":    u.Status,
 		}
 	}
-	admin := u.IsAdmin
+	admin, hadRoles := u.IsAdmin, len(u.RoleIDs) > 0
 	if err := r.decode(&u); err != nil {
 		return nil, err
 	}
@@ -119,6 +119,9 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 	if u.ManagerID != "" {
 		var manager User
 		if err := tx.Select("id, name").First(&manager, "id=? AND status='active'", u.ManagerID).Error; err != nil {
+			return nil, err
+		}
+		if err := checkManager(tx, u.ID, u.ManagerID); err != nil {
 			return nil, err
 		}
 		u.ManagerName = manager.Name
@@ -153,6 +156,9 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 		}
 	} else {
 		u.RoleIDs = []string{}
+		if hadRoles {
+			u.DataScope = shared.ScopeSelfOnly
+		}
 		u.Role = ""
 	}
 	r.detail = map[string]any{
@@ -181,12 +187,21 @@ func saveUser(tx *gorm.DB, r *mutation) (any, error) {
 		if in.Password == "" {
 			in.Password = uuid.NewString()
 		}
+		if err := validatePassword(tx, in.Password); err != nil {
+			return nil, err
+		}
 		if err := u.setPassword(in.Password); err != nil {
 			return nil, err
 		}
 		return &u, tx.Create(&u).Error
 	}
-	return &u, tx.Model(&u).Select("*").Omit("id", "password_hash", "is_admin", "ManagerName", "RoleNames").Updates(&u).Error
+	if err := tx.Model(&u).Select("*").Omit("id", "password_hash", "is_admin", "ManagerName", "RoleNames").Updates(&u).Error; err != nil {
+		return nil, err
+	}
+	if u.Status != "active" {
+		return &u, disableSessions(tx, u.ID)
+	}
+	return &u, nil
 }
 
 func resetPassword(tx *gorm.DB, r *mutation) (any, error) {
@@ -206,6 +221,9 @@ func resetPassword(tx *gorm.DB, r *mutation) (any, error) {
 		temporary = uuid.NewString()
 		in.NewPassword = temporary
 	}
+	if err := validatePassword(tx, in.NewPassword); err != nil {
+		return nil, err
+	}
 	if err := u.setPassword(in.NewPassword); err != nil {
 		return nil, err
 	}
@@ -216,10 +234,8 @@ func resetPassword(tx *gorm.DB, r *mutation) (any, error) {
 	if q.Error != nil {
 		return nil, q.Error
 	}
-	if tx.Migrator().HasTable("sys_auth_sessions") {
-		if err := tx.Exec("UPDATE sys_auth_sessions SET revoked=true WHERE user_id=? AND NOT revoked", r.id).Error; err != nil {
-			return nil, err
-		}
+	if err := revokeSessions(tx, r.id); err != nil {
+		return nil, err
 	}
 	return gin.H{"userId": u.ID, "username": u.Username, "temporaryPassword": temporary, "mustChangeOnNextLogin": false, "resetAt": time.Now()}, nil
 }
@@ -241,7 +257,7 @@ func handover(tx *gorm.DB, r *mutation) (any, error) {
 		return nil, bad("请选择其他在职成员接收工作")
 	}
 	var users []User
-	if err := locked(tx).Select("id, name, status").Where("id=? OR (id=? AND status='active')", r.id, in.ToUserID).Order("id").Find(&users).Error; err != nil {
+	if err := locked(tx).Select("id, name, status, manager_id").Where("id=? OR (id=? AND status='active')", r.id, in.ToUserID).Order("id").Find(&users).Error; err != nil {
 		return nil, err
 	}
 	if len(users) != 2 {
@@ -253,6 +269,19 @@ func handover(tx *gorm.DB, r *mutation) (any, error) {
 			sourceUser = u
 		} else if u.ID == in.ToUserID {
 			targetUser = u
+		}
+	}
+	// 下级接任时先接到原上级，否则会把自己或自己的上级设成下属。
+	var isReport bool
+	if err := tx.Raw(managerChain, in.ToUserID, r.id).Scan(&isReport).Error; err != nil {
+		return nil, err
+	}
+	if isReport {
+		if err := checkManager(tx, in.ToUserID, sourceUser.ManagerID); err != nil {
+			return nil, err
+		}
+		if err := tx.Model(&User{}).Where("id=?", in.ToUserID).Update("manager_id", sourceUser.ManagerID).Error; err != nil {
+			return nil, err
 		}
 	}
 	// Reassign reporting lines and department leadership to the handover receiver.
@@ -276,6 +305,11 @@ func handover(tx *gorm.DB, r *mutation) (any, error) {
 	} else if in.FreezeSourceAccount {
 		nextStatus = "disabled"
 		if err := tx.Model(&User{}).Where("id=?", r.id).Update("status", "disabled").Error; err != nil {
+			return nil, err
+		}
+	}
+	if nextStatus != "active" {
+		if err := disableSessions(tx, r.id); err != nil {
 			return nil, err
 		}
 	}
@@ -400,6 +434,11 @@ func assignMembers(tx *gorm.DB, r *mutation) (any, error) {
 		if err := tx.Model(&u).Select("RoleIDs", "UpdatedAt").Updates(&u).Error; err != nil {
 			return nil, err
 		}
+		if len(u.RoleIDs) == 0 {
+			if err := tx.Model(&u).Update("data_scope", shared.ScopeSelfOnly).Error; err != nil {
+				return nil, err
+			}
+		}
 		if i == 0 || (add && len(u.RoleIDs) == 1) {
 			if err := tx.Exec("UPDATE sys_users SET role_name=coalesce((SELECT name FROM sys_roles WHERE id=role_ids->>0),'') WHERE id=?", u.ID).Error; err != nil {
 				return nil, err
@@ -413,4 +452,34 @@ func assignMembers(tx *gorm.DB, r *mutation) (any, error) {
 	role.MemberIDs = in.UserIDs
 	role.MemberCount = len(in.UserIDs)
 	return role, nil
+}
+
+const managerChain = `WITH RECURSIVE chain(id,manager_id) AS (
+    SELECT id,manager_id FROM sys_users WHERE id=?
+    UNION SELECT u.id,u.manager_id FROM sys_users u JOIN chain c ON c.manager_id=u.id
+) SELECT EXISTS(SELECT 1 FROM chain WHERE id=?)`
+
+func checkManager(tx *gorm.DB, userID, managerID string) error {
+	var cycle bool
+	if err := tx.Raw(managerChain, managerID, userID).Scan(&cycle).Error; err != nil {
+		return err
+	}
+	if cycle {
+		return bad("不能将下属设为上级")
+	}
+	return nil
+}
+
+func revokeSessions(tx *gorm.DB, id string) error {
+	if !tx.Migrator().HasTable("sys_auth_sessions") {
+		return nil
+	}
+	return tx.Exec("UPDATE sys_auth_sessions SET revoked=true WHERE user_id=? AND NOT revoked", id).Error
+}
+
+func disableSessions(tx *gorm.DB, id string) error {
+	if err := requireSystemAdmin(tx); err != nil {
+		return err
+	}
+	return revokeSessions(tx, id)
 }

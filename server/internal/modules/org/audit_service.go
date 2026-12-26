@@ -53,8 +53,9 @@ func maskCredentials(v any) {
 	switch value := v.(type) {
 	case map[string]any:
 		for key, child := range value {
-			k := strings.ToLower(strings.ReplaceAll(key, "_", ""))
-			if strings.Contains(k, "password") || strings.Contains(k, "secret") || strings.HasSuffix(k, "token") || k == "authorization" || k == "apikey" {
+			k := strings.ToLower(strings.NewReplacer("_", "", "-", "", " ", "").Replace(key))
+			if strings.Contains(k, "password") || strings.Contains(k, "secret") || strings.HasSuffix(k, "token") || strings.HasSuffix(k, "tokenplain") || k == "authorization" ||
+				strings.Contains(k, "apikey") || strings.Contains(k, "accesskey") || strings.Contains(k, "signingkey") || strings.Contains(k, "privatekey") {
 				value[key] = "****"
 			} else {
 				maskCredentials(child)
