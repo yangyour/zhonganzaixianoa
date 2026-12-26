@@ -134,6 +134,7 @@ interface RoleGrantDraft {
   dataScope: DataScopeMode;
   checkedPageKeys: Set<string>;
   checkedActionKeys: Set<string>;
+  clearAll?: boolean;
 }
 
 interface ActionOverrideMeta {
@@ -803,7 +804,7 @@ function hydrateDraftFromSnapshot(
 function serializeDraftForSave(
   draft: RoleGrantDraft,
   modules: MenuModuleNode[],
-  snapshot: RoleMenuGrantSnapshot | null
+  savedSnapshot: RoleMenuGrantSnapshot | null
 ) {
   const menuIdSet = new Set<string>();
   const deniedMenuKeys: string[] = [];
@@ -857,6 +858,8 @@ function serializeDraftForSave(
     }
   }
 
+  // 显式清空也撤销隐藏动作，其后重新勾选的按钮从空授权开始计算。
+  const snapshot = draft.clearAll ? null : savedSnapshot;
   // 只增删本次变更的动作。保留隐藏授权，避免单改范围时把默认查看节点提升为新策略。
   const originalIds = new Set(snapshot?.menuIds);
   const actions = new Set(snapshot?.actionPerms);
@@ -887,12 +890,13 @@ function serializeDraftForSave(
 function fingerprintDraft(draft: RoleGrantDraft): string {
   const pages = Array.from(draft.checkedPageKeys).sort().join(',');
   const actions = Array.from(draft.checkedActionKeys).sort().join(',');
-  return `${draft.dataScope}|${pages}|${actions}`;
+  return `${draft.dataScope}|${pages}|${actions}|${Boolean(draft.clearAll)}`;
 }
 
 function cloneDraft(draft: RoleGrantDraft): RoleGrantDraft {
   return {
     dataScope: draft.dataScope,
+    clearAll: draft.clearAll,
     checkedPageKeys: new Set(draft.checkedPageKeys),
     checkedActionKeys: new Set(draft.checkedActionKeys),
   };
@@ -1459,6 +1463,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
     if (selectedIsSuperAdmin) return;
     setDraft((prev) => ({
       ...prev,
+      clearAll: true,
       checkedPageKeys: new Set(),
       checkedActionKeys: new Set(),
     }));
