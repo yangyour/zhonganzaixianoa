@@ -295,7 +295,7 @@ func TestPostgresSales(t *testing.T) {
 	}
 
 	t.Run("SevenStageWeightedFunnel", func(t *testing.T) {
-		dbq, err := filtered(db.Model(&project{}), nil, time.Now(), stageLimits{14, 30})
+		dbq, err := filtered(db.Model(&project{}), nil, time.Now(), stageLimits{14, 30}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -314,7 +314,12 @@ func TestPostgresSales(t *testing.T) {
 		if err := db.Exec("UPDATE sal_projects SET win_rate=25 WHERE id='sal-p-1'; UPDATE sal_projects SET stage_active=false WHERE id='sal-p-7'").Error; err != nil {
 			t.Fatal(err)
 		}
-		body := check(t, "wanghy", "GET", "funnel", "", 200)
+		active := check(t, "wanghy", "GET", "projects/board", "", 200)
+		all := check(t, "wanghy", "GET", "projects/board?includePaused=true", "", 200)
+		if strings.Contains(active, "sal-p-7") || !strings.Contains(all, "sal-p-7") || strings.Contains(all, "方明") {
+			t.Fatal("paused project visibility or owner scope mismatch")
+		}
+		body := check(t, "wanghy", "GET", "funnel?includePaused=true", "", 200)
 		if !strings.Contains(body, `"weightedAmount":53000.00`) || !strings.Contains(body, `"totalCount":4`) {
 			t.Fatal(body)
 		}

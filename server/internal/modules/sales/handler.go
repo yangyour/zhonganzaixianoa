@@ -213,18 +213,18 @@ func (s service) quickStrategy(c *gin.Context) {
 	}
 }
 
-func (s service) query(c *gin.Context, now time.Time) (*gorm.DB, stageLimits, error) {
+func (s service) query(c *gin.Context, now time.Time, includePaused bool) (*gorm.DB, stageLimits, error) {
 	db := s.db(c)
 	limits, err := readLimits(db)
 	if err != nil {
 		return nil, limits, err
 	}
-	q, err := filtered(s.projects(db, shared.CurrentUser(c)), c.Request.URL.Query(), now, limits)
+	q, err := filtered(s.projects(db, shared.CurrentUser(c)), c.Request.URL.Query(), now, limits, includePaused)
 	return q, limits, err
 }
 
 func (s service) getFunnel(c *gin.Context) {
-	db, _, err := s.query(c, time.Now())
+	db, _, err := s.query(c, time.Now(), false)
 	if failed(c, err) {
 		return
 	}
@@ -266,7 +266,7 @@ func (s service) target(c *gin.Context, year int) (money, error) {
 
 func (s service) board(c *gin.Context) {
 	now := time.Now().In(businessZone)
-	db, limits, err := s.query(c, now)
+	db, limits, err := s.query(c, now, c.Query("includePaused") == "true")
 	if failed(c, err) {
 		return
 	}
@@ -325,7 +325,7 @@ func (s service) board(c *gin.Context) {
 
 func (s service) warnings(c *gin.Context) {
 	now := time.Now()
-	db, limits, err := s.query(c, now)
+	db, limits, err := s.query(c, now, false)
 	if failed(c, err) {
 		return
 	}

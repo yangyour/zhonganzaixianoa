@@ -460,8 +460,12 @@ func normalizeStageParam(v string) string {
 	}
 }
 
-func filtered(db *gorm.DB, q url.Values, now time.Time, limits stageLimits) (*gorm.DB, error) {
-	db = db.Where("stage_active AND stage IN ?", stages)
+func filtered(db *gorm.DB, q url.Values, now time.Time, limits stageLimits, includePaused bool) (*gorm.DB, error) {
+	db = db.Where("stage IN ?", stages)
+	// 仅项目看板可显式读取暂停记录，漏斗与预警仍只统计活跃项目。
+	if !includePaused {
+		db = db.Where("stage_active")
+	}
 	for key, column := range map[string]string{
 		"deptId": "dept_id", "ownerId": "owner_id", "customerId": "customer_id",
 		"dept": "dept_name", "owner": "owner_name", "customer": "customer_name",
