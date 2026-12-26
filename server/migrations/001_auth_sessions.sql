@@ -71,5 +71,8 @@ VALUES
      '售前架构师', FALSE, FALSE, 'BUSINESS_RELATED', '13760218834', 'lijh@enterprise-oa.cn', 'active'),
     ('user:wusq', 'wusq', '$2a$10$rRfk74wLSg92Q4ZZdaZe3uZjjNgUUoghpBWuNtljFK9EQPVyrcL22',
      '吴思琪', 'dept:finance', '商务与财务中心', '', '["role:business-finance"]',
-     '商务财务', FALSE, FALSE, 'BUSINESS_RELATED', '', '', 'active')
+     '商务财务', FALSE, FALSE, 'BUSINESS_RELATED', '', '', 'active'),
+    ('user:sunxm', 'sunxm', '$2a$10$rRfk74wLSg92Q4ZZdaZe3uZjjNgUUoghpBWuNtljFK9EQPVyrcL22',
+     '孙晓梅', 'dept:finance', '商务与财务中心', '', '["role:finance"]',
+     '商务财务主管', FALSE, TRUE, 'ALL', '13688005521', 'sunxm@enterprise-oa.cn', 'active')
 ON CONFLICT DO NOTHING;

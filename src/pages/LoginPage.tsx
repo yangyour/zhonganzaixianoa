@@ -46,7 +46,7 @@ export const LoginPage: React.FC = () => {
       return 'admin';
     }
   });
-  const [password, setPassword] = useState('zazx@2026');
+  const [password, setPassword] = useState('123');
   const [phone, setPhone] = useState('13800138000');
   const [smsCode, setSmsCode] = useState('882610');
   const [smsCooldown, setSmsCooldown] = useState(0);
@@ -105,7 +105,7 @@ export const LoginPage: React.FC = () => {
         (p) => p.username === trimmedUser.toLowerCase()
       );
       const canUseLocalStoreLogin =
-        Boolean(matchedDemo) && (password === 'zazx@2026' || password === '123456');
+        Boolean(matchedDemo) && (password === '123' || password === 'zazx@2026' || password === '123456');
 
       if (canUseLocalStoreLogin) {
         login(trimmedUser, password);
@@ -155,7 +155,7 @@ export const LoginPage: React.FC = () => {
     if (!p) return;
     setSelectedPersona(personaId);
     setUsername(p.username);
-    setPassword('zazx@2026');
+    setPassword('123');
     setPhone(p.phone);
     setErrorMsg('');
   };

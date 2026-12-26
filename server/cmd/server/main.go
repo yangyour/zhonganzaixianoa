@@ -13,6 +13,11 @@ import (
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/infra"
+	"zhonganoa-server/internal/modules/auth"
+	"zhonganoa-server/internal/modules/org"
+	"zhonganoa-server/internal/modules/rbac"
+	"zhonganoa-server/internal/modules/synergy"
+	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -73,8 +78,25 @@ func main() {
 		})
 	})
 
-	// Module registration hooks (wired cleanly by coordinator after each wave)
-	_ = deps
+	// Wave 1 Foundation modules (strict dependency order: auth -> org -> rbac -> workflow -> synergy)
+	authModule := auth.NewModule(deps)
+	public := v1.Group("")
+	authed := v1.Group("", authModule.AuthMiddleware())
+	authModule.RegisterRoutes(public, authed)
+
+	orgModule := org.NewModule(deps)
+	if err := orgModule.RegisterRoutes(authed); err != nil {
+		log.Fatalf("org module init failed: %v", err)
+	}
+
+	rbacModule, err := rbac.NewModule(deps)
+	if err != nil {
+		log.Fatalf("rbac module init failed: %v", err)
+	}
+	rbacModule.RegisterRoutes(authed)
+
+	workflow.NewModule(deps).RegisterRoutes(authed)
+	synergy.NewModule(deps).RegisterRoutes(authed)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,

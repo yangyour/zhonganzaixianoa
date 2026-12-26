@@ -64,7 +64,7 @@ func TestAuthIntegration(t *testing.T) {
 	exec(string(migration))
 	exec(string(migration))
 	var seeds []account
-	if err := tx.Table("sys_users").Find(&seeds).Error; err != nil || len(seeds) != 7 {
+	if err := tx.Table("sys_users").Find(&seeds).Error; err != nil || len(seeds) != 8 {
 		t.Fatalf("seeds: %d, %v", len(seeds), err)
 	}
 	for _, a := range seeds {

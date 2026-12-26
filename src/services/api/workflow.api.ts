@@ -147,16 +147,6 @@ export interface ListTemplatesOptions {
 
 const TEST_GARBAGE_PATTERN = /^(test_|测试应用|测试-|111$|ceshi)/i;
 
-const MODE_ENDPOINT_MAP: Record<Exclude<WorkflowViewMode, 'delegation'>, string> = {
-  todo: GO_API_ENDPOINTS.workflows.todos,
-  unread: GO_API_ENDPOINTS.workflows.unread,
-  finished: GO_API_ENDPOINTS.workflows.finished,
-  read: GO_API_ENDPOINTS.workflows.read,
-  mine: GO_API_ENDPOINTS.workflows.myWorkflows,
-  'query-instance': GO_API_ENDPOINTS.workflows.instances,
-  'query-task': GO_API_ENDPOINTS.workflows.tasks,
-};
-
 /** 正在执行中的幂等请求去重表，防并发双击 */
 const inFlightRequests = new Map<string, Promise<unknown>>();
 
@@ -330,8 +320,8 @@ export async function listTasks(
   }
 
   if (API_MODE === 'remote') {
-    const endpoint = MODE_ENDPOINT_MAP[mode];
     const qs = buildQueryString({
+      mode,
       subFilter: filters.subFilter && filters.subFilter !== '全部' ? filters.subFilter : undefined,
       keyword: filters.keyword?.trim(),
       templateName: filters.templateName,
@@ -343,7 +333,7 @@ export async function listTasks(
       sortDir: filters.sortDir,
     });
     const res = await request<WorkflowTaskItem[] | { items: WorkflowTaskItem[]; total?: number }>(
-      `${endpoint}${qs}`
+      `${GO_API_ENDPOINTS.workflows.tasks}${qs}`
     );
     const items = Array.isArray(res.data) ? res.data : res.data?.items || [];
     const total = res.meta?.total ?? (Array.isArray(res.data) ? items.length : res.data?.total ?? items.length);
@@ -397,7 +387,7 @@ export async function getTaskDetail(
   fallbackTasks?: WorkflowTaskItem[]
 ): Promise<WorkflowTaskItem | null> {
   if (API_MODE === 'remote') {
-    const res = await request<WorkflowTaskItem>(`${GO_API_ENDPOINTS.workflows.tasks}/${encodeURIComponent(id)}`);
+    const res = await request<WorkflowTaskItem>(`${GO_API_ENDPOINTS.workflows.instances}/${encodeURIComponent(id)}`);
     return res.data || null;
   }
   const source = fallbackTasks || INITIAL_WORKFLOW_TASKS;
@@ -461,7 +451,7 @@ export async function batchMarkRead(ids: string[], idempotencyKey?: string): Pro
 
   return runIdempotent(`batch-read:${key}`, async () => {
     if (API_MODE === 'remote') {
-      const res = await request<{ updatedCount?: number }>(`${GO_API_ENDPOINTS.workflows.unread}/batch-read`, {
+      const res = await request<{ updatedCount?: number }>(`${GO_API_ENDPOINTS.workflows.tasks}/batch-read`, {
         method: 'POST',
         headers: { 'Idempotency-Key': key },
         body: JSON.stringify({ taskIds: uniqueIds, idempotencyKey: key }),
@@ -493,7 +483,7 @@ export async function batchApprove(
 
   return runIdempotent(`batch-${action}:${key}`, async () => {
     if (API_MODE === 'remote') {
-      const res = await request<{ processedCount?: number }>(`${GO_API_ENDPOINTS.workflows.tasks}/batch-action`, {
+      const res = await request<{ processedCount?: number }>(`${GO_API_ENDPOINTS.workflows.tasks}/batch-approve`, {
         method: 'POST',
         headers: { 'Idempotency-Key': key },
         body: JSON.stringify({
