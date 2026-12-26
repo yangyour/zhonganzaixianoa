@@ -1,8 +1,10 @@
 package serviceticket
 
 import (
+	"context"
 	"errors"
 	"math"
+	"net/http"
 	"strings"
 	"time"
 
@@ -355,17 +357,67 @@ func (s service) replyWecom(c *gin.Context) {
 	}
 	u := shared.CurrentUser(c)
 	r := reply{ID: uuid.NewString(), TicketID: t.ID, ChatID: b.ChatID, SenderID: u.ID, Sender: u.Name, Content: in.Text, PushStatus: "待投递"}
-	if err := s.db(c).Create(&r).Error; err != nil {
-		fail(c, err)
+	key := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+	if len(key) > 256 {
+		response.BadRequest(c, "提交标识过长")
 		return
 	}
-	r.PushStatus = "已入队"
-	if s.enqueue(c.Request.Context(), "zhonganoa.wecom.ticket.reply", r) != nil {
-		r.PushStatus = "投递失败"
+	if key != "" {
+		r.ID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("wecom-reply:"+u.ID+"\x00"+t.ID+"\x00"+key)).String()
 	}
-	// 不覆盖消费者已经写回的最终投递状态。
-	err := s.db(c).Model(&r).Where("push_status = ?", "待投递").Update("push_status", r.PushStatus).Error
-	s.done(c, r.ID, r, err)
+	db := s.db(c)
+	created := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).Create(&r)
+	if created.Error != nil {
+		fail(c, created.Error)
+		return
+	}
+	if created.RowsAffected == 0 {
+		var previous reply
+		if err := db.Where("id=? AND ticket_id=? AND sender_id=? AND chat_id=?", r.ID, t.ID, u.ID, b.ChatID).Take(&previous).Error; err != nil {
+			fail(c, err)
+			return
+		}
+		if previous.Content != r.Content {
+			response.Fail(c, http.StatusConflict, 40901, "回复内容已变化，请重新提交")
+			return
+		}
+		replyResult(c, previous)
+		return
+	}
+	status := "已入队"
+	if s.enqueue(c.Request.Context(), "zhonganoa.wecom.ticket.reply", r) != nil {
+		status = "投递失败"
+	}
+	// 发布确认只代表队列接收。即使客户端断开也应保存结果，且不能覆盖消费者的最终回执。
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
+	defer cancel()
+	db = db.WithContext(ctx)
+	update := db.Model(&r).Where("push_status = ?", "待投递").Update("push_status", status)
+	if update.Error != nil {
+		fail(c, update.Error)
+		return
+	}
+	if update.RowsAffected == 0 {
+		if err := db.Where("id=?", r.ID).Take(&r).Error; err != nil {
+			fail(c, err)
+			return
+		}
+	}
+	if s.deps.Audit != nil {
+		s.deps.Audit.Record(ctx, u, "serviceticket", c.Request.Method+" "+c.FullPath(), r.ID, gin.H{"pushStatus": r.PushStatus}, c.ClientIP())
+	}
+	replyResult(c, r)
+}
+
+func replyResult(c *gin.Context, r reply) {
+	switch r.PushStatus {
+	case "已回推":
+		response.OK(c, r)
+	case "待投递", "已入队":
+		c.JSON(http.StatusAccepted, response.Envelope{Code: 0, Message: "等待企微回执", Data: r})
+	default:
+		c.JSON(http.StatusServiceUnavailable, response.Envelope{Code: 50301, Message: "企微回复未确认送达", Data: r})
+	}
 }
 
 func (s service) saveInspection(c *gin.Context) {

@@ -231,10 +231,29 @@ func TestWecomWebhookIdempotency(t *testing.T) {
 			t.Fatal("锁过期后重复建单")
 		}
 	}
-	rep := result[reply](t, request(r, "POST", "/400/"+first.ID+"/reply-wecom", `{"text":"已受理"}`, ""))
-	if rep.PushStatus != "投递失败" {
-		t.Fatal("队列不可用时不能标记成功")
+	replyPath := "/service-tickets/400/" + first.ID + "/reply-wecom"
+	keyReply := uuid.NewString()
+	sendReply := func(content string, status int) reply {
+		t.Helper()
+		req := httptest.NewRequest("POST", replyPath, strings.NewReader(fmt.Sprintf(`{"text":%q}`, content)))
+		req.Header.Set("Idempotency-Key", keyReply)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		var envelope struct {
+			Code int
+			Data reply
+		}
+		must(t, json.Unmarshal(w.Body.Bytes(), &envelope))
+		if w.Code != status || (status >= 400) != (envelope.Code != 0) {
+			t.Fatalf("企微回复状态 %d, %d", w.Code, envelope.Code)
+		}
+		return envelope.Data
 	}
+	rep := sendReply("已受理", 503)
+	if rep.PushStatus != "投递失败" || rep.ID == "" || sendReply("已受理", 503).ID != rep.ID {
+		t.Fatal("队列不可用时不能标记成功或重复写回复")
+	}
+	sendReply("修改内容", 409)
 	var stored reply
 	must(t, d.DB.Where("id = ?", rep.ID).Take(&stored).Error)
 	if stored.PushStatus != rep.PushStatus || stored.Content != "已受理" {
@@ -244,6 +263,20 @@ func TestWecomWebhookIdempotency(t *testing.T) {
 	if len(listed) != 1 || listed[0].WecomGroupName != "服务群" || len(listed[0].WecomReplies) != 1 || listed[0].WecomReplies[0].Content != "已受理" {
 		t.Fatalf("列表未回传企微群名与回复: %+v", listed)
 	}
+	// 在隔离库模拟消费者更新回执，同键重试只返回库内状态，不能再次投递。
+	for _, tc := range []struct {
+		status string
+		code   int
+	}{{"待投递", 202}, {"已入队", 202}, {"回推失败", 503}, {"已回推", 200}} {
+		must(t, d.DB.Model(&reply{}).Where("id=?", rep.ID).Update("push_status", tc.status).Error)
+		if got := sendReply("已受理", tc.code); got.PushStatus != tc.status || got.ID != rep.ID {
+			t.Fatal("未返回实际回执")
+		}
+	}
+	must(t, d.DB.Model(&reply{}).Where("ticket_id=?", first.ID).Count(&count).Error)
+	if count != 1 {
+		t.Fatal("重复回复")
+	}
 	manual := result[Ticket](t, request(r, "POST", "/400", `{"source":"企微群截图","customerName":"思乐数据","chatId":"unbound-chat","title":"人工截图补录","ocrText":"AF-2000-FH2130B 告警"}`, ""))
 	if manual.ID == "" || manual.CustomerID != "crm:002082" || manual.WecomChatID != "" {
 		t.Fatalf("人工企微截图建单异常: %+v", manual)
@@ -252,6 +285,7 @@ func TestWecomWebhookIdempotency(t *testing.T) {
 		t.Fatal("群名查询错误")
 	}
 	must(t, d.DB.Model(&binding{}).Where("chat_id=?", "chat").Updates(map[string]any{"customer_id": "other", "group_name": "迁移后群名"}).Error)
+	sendReply("已受理", 404)
 	if got := result[Ticket](t, request(r, "GET", "/400/"+first.ID, "", "")); got.WecomGroupName != "" {
 		t.Fatal("跨客户群名泄漏")
 	}
