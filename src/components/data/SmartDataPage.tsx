@@ -457,15 +457,23 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         const text = String(value);
         if (CODE_COL_PATTERN.test(col.key)) {
           return (
-            <CodeChip
-              value={text}
+            <span
               className={
                 options?.inTable && visibleCols.length >= 7
-                  ? 'max-w-[132px] [&>span]:truncate'
-                  : undefined
+                  ? 'inline-flex max-w-[132px] min-w-0'
+                  : 'inline-flex max-w-full min-w-0'
               }
-              onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
-            />
+            >
+              <CodeChip
+                value={text}
+                className={
+                  options?.inTable && visibleCols.length >= 7
+                    ? '!max-w-[132px]'
+                    : undefined
+                }
+                onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+              />
+            </span>
           );
         }
         if (PERSON_COL_PATTERN.test(col.key) && text !== '-' && text.length <= 6) {

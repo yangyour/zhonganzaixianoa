@@ -536,47 +536,39 @@ const CustomerArchiveContent: React.FC = () => {
     const hrSalesPeers = hrEmployees.filter(
       (e) => e.status !== '已离职' && e.track === '销售序列' && e.name !== effectiveFrom
     );
-    const PUBLIC_SALES_VENDOR_CERTS: Record<string, string[]> = {
-      向望俊: ['华为'],
-      陈志远: ['长亭'],
-      方明: ['华为'],
-      王海洋: ['IP-guard'],
-    };
+    const PUBLIC_SALES_ROSTER: { id: string; name: string; username: string; dept: string; title: string; vendors: string[] }[] = [
+      { id: 'user:chenzy', name: '陈志远', username: 'chenzy', dept: '销售一部', title: '销售总监', vendors: ['长亭'] },
+      { id: 'user:admin', name: '向望俊', username: 'admin', dept: '总经办', title: '总经理', vendors: ['华为'] },
+      { id: 'user:fangm', name: '方明', username: 'fangm', dept: '销售一部', title: '大客户经理', vendors: ['华为'] },
+      { id: 'user:wanghy', name: '王海洋', username: 'wanghy', dept: '销售一部', title: '高级客户经理', vendors: ['IP-guard'] },
+    ];
     const candidateEmployees =
       hrSalesPeers.length > 0
         ? hrEmployees
-        : activeSalesEmployees
-            .filter((e) => e.name !== effectiveFrom)
-            .map((emp) => {
-              const baseTemplate = INITIAL_HR_EMPLOYEES[0];
-              const certTemplate = baseTemplate.certificates[0];
-              const projectBrands = projects
-                .filter((p) => p.salesOwner === emp.name && p.brand)
-                .map((p) => p.brand);
-              const vendorList = Array.from(
-                new Set([...(PUBLIC_SALES_VENDOR_CERTS[emp.name] || []), ...projectBrands])
-              );
-              return {
-                ...baseTemplate,
-                id: emp.id,
-                empCode: emp.id,
-                name: emp.name,
-                username: emp.username || emp.id,
-                dept: emp.dept,
-                title: emp.role,
-                track: '销售序列' as const,
-                currentPerfScore: vendorList.length > 0 ? 92 : 68,
-                competencyScores: { d1: 80, d2: 80, d3: vendorList.length > 0 ? 90 : 70, d4: 80, d5: 80 },
-                certificates: vendorList.map((vendor, i) => ({
-                  ...certTemplate,
-                  id: `pub-cert-${emp.id}-${i}`,
-                  name: `${vendor} 认证`,
-                  vendor,
-                })),
-                contributions: [],
-                salaryHonorLogs: [],
-              };
-            });
+        : PUBLIC_SALES_ROSTER.filter((emp) => emp.name !== effectiveFrom).map((emp) => {
+            const baseTemplate = INITIAL_HR_EMPLOYEES[0];
+            const certTemplate = baseTemplate.certificates[0];
+            return {
+              ...baseTemplate,
+              id: emp.id,
+              empCode: emp.id,
+              name: emp.name,
+              username: emp.username,
+              dept: emp.dept,
+              title: emp.title,
+              track: '销售序列' as const,
+              currentPerfScore: 90,
+              competencyScores: { d1: 85, d2: 85, d3: 90, d4: 85, d5: 85 },
+              certificates: emp.vendors.map((vendor, i) => ({
+                ...certTemplate,
+                id: `pub-cert-${emp.id}-${i}`,
+                name: `${vendor} 认证`,
+                vendor,
+              })),
+              contributions: [],
+              salaryHonorLogs: [],
+            };
+          });
 
     return recommendCustomerHandoverSuccessor({
       fromOwner: effectiveFrom,
