@@ -100,8 +100,11 @@ def test_m13_create_cancel_and_advance(operations, page):
         advance.click()
     assert updated.value.ok and updated.value.json()["data"]["stage"] == "机会验证"
     page.wait_for_load_state("networkidle")
+    # Unload the writing document first. Its automatic refetch may otherwise win the response race.
+    target_url = page.url
+    page.goto("about:blank")
     with page.expect_response(response(API)) as reloaded:
-        page.reload()
+        page.goto(target_url)
     match = next(x for x in reloaded.value.json()["data"] if x["id"] == item["id"])
     assert match["extra"] == title and match["status"] == "机会验证"
     expect(row).to_contain_text("机会验证")

@@ -20,7 +20,7 @@ def data(response):
 
 
 def open_hr(page, base_url, view):
-    page.wait_for_load_state("networkidle")
+    page.goto("about:blank")
     with page.expect_response("**/api/v1/hr/bootstrap") as event:
         page.goto(f"{base_url}/application/hr/{view}")
     return data(event.value)
@@ -298,8 +298,11 @@ def test_m16_knowledge_save_retry(page, login, base_url):
         item.get_by_title("删除条目").click()
     data(deleted.value)
     page.wait_for_load_state("networkidle")
+    # Unload the writing document first. Its automatic refetch may otherwise win the response race.
+    target_url = page.url
+    page.goto("about:blank")
     with page.expect_response("**/api/v1/ai/agents") as refreshed:
-        page.reload()
+        page.goto(target_url)
     assert all(k["id"] != saved["id"] for a in data(refreshed.value) for k in a["knowledgeItems"])
 
 

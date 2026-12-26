@@ -17,6 +17,8 @@ def evidence(page, name):
 
 
 def visit(page, base_url, route, endpoint):
+    # Detach the previous contract list before listening to the next read.
+    page.goto("about:blank")
     with page.expect_response(lambda r: "/api/v1/" + endpoint == r.url.split("?")[0].split(base_url)[-1]
                               and r.request.method == "GET") as response:
         page.goto(f"{base_url}/application/{route}Overview")

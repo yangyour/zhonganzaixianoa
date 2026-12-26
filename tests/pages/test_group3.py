@@ -209,8 +209,11 @@ def test_m06_master(page, login, base_url, kind):
     record = data(saved.value)
     assert record["code"] == code
     page.wait_for_load_state("networkidle")
+    # Unload the writing document first. Its automatic refetch may otherwise win the response race.
+    target_url = page.url
+    page.goto("about:blank")
     with page.expect_response(api(endpoint)) as result:
-        page.reload()
+        page.goto(target_url)
     assert record["id"] in str(data(result.value))
     page.get_by_placeholder("搜索列表内容...").fill(code)
     expect(page.get_by_text(record["name"], exact=True).first).to_be_visible()
@@ -415,8 +418,11 @@ def test_m09_quote(page, login, base_url):
         assert quote[key] == value
     assert float(quote["salesTotal"]) == 123000
     assert round(float(quote["purchaseCost"]) - float(quote["items"][0]["purchaseUnitPrice"]), 2) == 37.45
+    # Unload the writing document first. Its automatic refetch may otherwise win the response race.
+    target_url = page.url
+    page.goto("about:blank")
     with page.expect_response(api(path)) as refreshed:
-        page.reload()
+        page.goto(target_url)
     assert quote["id"] in str(data(refreshed.value))
     page.get_by_placeholder("搜索编号、项目或客户").fill(quote["approvalNo"])
     row = page.locator("tr").filter(has_text=quote["title"])
