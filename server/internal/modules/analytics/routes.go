@@ -1,0 +1,61 @@
+package analytics
+
+import (
+	"github.com/gin-gonic/gin"
+
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
+	m := module{deps}
+	group := func(prefix, feature string) *gin.RouterGroup {
+		return r.Group(prefix, func(c *gin.Context) {
+			u := shared.CurrentUser(c)
+			if u == nil || u.ID == "" {
+				response.Unauthorized(c, "请先登录")
+				c.Abort()
+				return
+			}
+			if deps.Features != nil && !deps.Features.IsEnabled(c.Request.Context(), feature) {
+				response.Forbidden(c, "此功能未开通")
+				c.Abort()
+				return
+			}
+			c.Next()
+		})
+	}
+	require := func(resource, action string) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			u := shared.CurrentUser(c)
+			if !u.IsAdmin && (deps.Perm == nil || !deps.Perm.HasAction(c.Request.Context(), u, resource, action)) {
+				response.Forbidden(c, "无操作权限")
+				c.Abort()
+				return
+			}
+			c.Next()
+		}
+	}
+	manage := require("kpi", "manage")
+	targets := group("/targets", "target.management")
+	targets.GET("/sales-sandbox", m.sandbox)
+	targets.PUT("/sales-sandbox", manage, m.putSales)
+	targets.GET("/ka-clients", m.kaClients)
+	targets.POST("/ka-clients", manage, m.putKA)
+	targets.PUT("/ka-clients", manage, m.putKA)
+	targets.GET("/quarter-ratios", m.quarters)
+	targets.PUT("/quarter-ratios", manage, m.quarters)
+	bi := group("/analytics", "analysis.bi")
+	bi.GET("/bi-matrix", m.matrix)
+	bi.GET("/realtime-progress", m.realtime)
+	bi.GET("/command-screen", require("screen", "view"), m.command)
+	kpi := group("/kpi", "kpi.builder")
+	kpi.GET("/metrics", m.metrics)
+	kpi.POST("/metrics", manage, m.metrics)
+	kpi.GET("/templates", m.templates)
+	kpi.POST("/templates", manage, m.templates)
+	kpi.POST("/templates/:id/dispatch", manage, m.dispatch)
+	kpi.GET("/evaluations", m.evaluations)
+	kpi.GET("/evaluations/:id/evidence", m.evaluations)
+	kpi.POST("/evaluations/:id/calibrate", manage, m.calibrate)
+}

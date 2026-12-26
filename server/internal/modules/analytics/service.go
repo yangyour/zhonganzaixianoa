@@ -1,0 +1,451 @@
+package analytics
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
+
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+func (m module) db(c *gin.Context) *gorm.DB { return m.deps.DB.WithContext(c.Request.Context()) }
+func (m module) enabled(ctx context.Context, key string) bool {
+	return m.deps.Features == nil || m.deps.Features.IsEnabled(ctx, key)
+}
+
+// 同一负责人范围用于聚合、目标写入、派发和校准，避免从汇总行绕过组织权限。
+func (m module) people(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
+	q := db.Table("sys_users AS u").Select("u.id,u.name,u.dept_id,u.dept_name,u.manager_id")
+	if m.deps.Perm == nil {
+		if !u.IsAdmin {
+			q = q.Where("u.id=?", u.ID)
+		}
+		return q
+	}
+	return m.deps.Perm.ApplyDataScope(q, u, shared.ScopeColumns{OwnerCol: "u.id", DeptCol: "u.dept_id", SalesCol: "u.id", PreSalesCol: "u.id", AfterSalesCol: "u.id", CollabArrayCol: "u.id"})
+}
+
+func getRatios(db *gorm.DB, year int) (ratios, error) {
+	r := ratios{year, 20, 25, 25, 30}
+	err := db.Table("tgt_quarter_ratios").Where("year=?", year).Find(&r).Error
+	return r, err
+}
+
+type period struct {
+	Year       int       `form:"year" binding:"omitempty,min=1900,max=9999"`
+	Period     string    `form:"period" binding:"omitempty,oneof=YEAR Q1 Q2 Q3 Q4 MONTH"`
+	Month      int       `form:"month" binding:"omitempty,min=1,max=12"`
+	Brand      string    `form:"brand"`
+	Dept       string    `form:"dept"`
+	Factor     float64   `form:"-"`
+	Start, End time.Time `form:"-"`
+}
+
+func (p *period) resolve(r ratios) {
+	month, months := 1, 12
+	p.Factor = 1
+	if p.Period == "" {
+		p.Period = "YEAR"
+	}
+	if p.Period != "YEAR" {
+		if p.Period == "MONTH" {
+			month, months = p.Month, 1
+			if month == 0 {
+				month = int(time.Now().In(shanghai).Month())
+			}
+		} else {
+			month, months = 1+3*int(p.Period[1]-'1'), 3
+		}
+		p.Factor = float64([]int{r.Q1, r.Q2, r.Q3, r.Q4}[(month-1)/3]) * float64(months) / 300
+	}
+	p.Start = time.Date(p.Year, time.Month(month), 1, 0, 0, 0, 0, shanghai)
+	p.End = p.Start.AddDate(0, months, 0)
+}
+
+// 可选依赖一次探测。只跳过缺表或关闭的业务，不吞掉真实的查询错误。
+func tables(db *gorm.DB) (map[string]bool, error) {
+	var names []string
+	err := db.Raw(`SELECT relname FROM pg_class WHERE relkind IN ('r','v','p','m') AND pg_table_is_visible(oid)
+ AND relname ~ '^(com_|fin_|chn_|crm_|sal_|syn_|del_|srv_|op_|tgt_|v_ka_)'`).Scan(&names).Error
+	result := map[string]bool{}
+	for _, name := range names {
+		result[name] = true
+	}
+	return result, err
+}
+
+type report struct {
+	period
+	People                       *gorm.DB
+	Contracts, Projects, Targets bool
+	Available                    map[string]bool
+}
+
+func (m module) prepare(c *gin.Context) (report, bool) {
+	var b report
+	if c.ShouldBindQuery(&b.period) != nil {
+		response.BadRequest(c, "统计周期无效")
+		return b, false
+	}
+	b.Year = defaultYear(b.Year)
+	db := m.db(c)
+	ctx := c.Request.Context()
+	available, err := tables(db)
+	if err != nil {
+		fail(c, err)
+		return b, false
+	}
+	r := ratios{b.Year, 20, 25, 25, 30}
+	b.Targets = available["tgt_sales_targets"] && available["tgt_sales_product_lines"] && m.enabled(ctx, "target.management")
+	if b.Targets && available["tgt_quarter_ratios"] {
+		r, err = getRatios(db, b.Year)
+		if err != nil {
+			fail(c, err)
+			return b, false
+		}
+	}
+	b.Available = available
+	b.resolve(r)
+	b.Contracts = available["com_sales_contracts"] && m.enabled(ctx, "commerce.salesContract")
+	b.Projects = available["sal_projects"] && m.enabled(ctx, "sales.projects")
+	u := shared.CurrentUser(c)
+	b.People = m.people(db, u)
+	if b.Dept != "" {
+		b.People = b.People.Where("(u.dept_id=? OR u.dept_name=?)", b.Dept, b.Dept)
+	}
+	return b, true
+}
+
+const signed = `(sealed OR status IN ('已签约','已生效','履约中','已完成'))`
+
+type sandboxRow struct {
+	Record   salesTarget `json:"record" gorm:"embedded"`
+	Progress progress    `json:"progress" gorm:"embedded"`
+	Lines    string      `json:"-"`
+}
+
+func (m module) sandbox(c *gin.Context) {
+	b, ok := m.prepare(c)
+	if !ok {
+		return
+	}
+	target := `SELECT ''::text id,''::text owner_id,0 product_target_wan,0 renew_target_wan,0 strategic_target_wan,'[]'::json lines WHERE false`
+	if b.Targets {
+		target = `SELECT t.*,coalesce(json_agg(json_build_object('brand',l.brand,'targetWan',l.target_wan,'isStrategic',l.is_strategic) ORDER BY l.brand) FILTER (WHERE l.brand IS NOT NULL),'[]') lines
+  FROM tgt_sales_targets t LEFT JOIN tgt_sales_product_lines l ON t.id=l.target_id WHERE t.year=(SELECT yr FROM cfg) GROUP BY t.id`
+	}
+	contracts := `SELECT ''::text owner_id,0 signed_wan WHERE false`
+	if b.Contracts {
+		contracts = `SELECT owner_id,sum(total_amount)/10000 signed_wan FROM com_sales_contracts,cfg
+   WHERE ` + signed + ` AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi GROUP BY owner_id`
+	}
+	projects := `SELECT ''::text owner_id,0 must_win_wan,0 pipeline_wan WHERE false`
+	if b.Projects {
+		projects = `SELECT owner_id,sum(expected_amount) FILTER (WHERE win_status='必签')/10000 must_win_wan,
+   sum(expected_amount)/10000 pipeline_wan FROM sal_projects,cfg
+   WHERE stage_active AND stage NOT IN ('4-1','lost') AND expected_sign_date>=first_day AND expected_sign_date<after_last GROUP BY owner_id`
+	}
+	rows := []sandboxRow{}
+	sql := `WITH cfg AS (SELECT ?::int yr,?::timestamptz lo,?::timestamptz hi,?::date first_day,?::date after_last),
+ t AS (` + target + `),s AS (` + contracts + `),p AS (` + projects + `)
+ SELECT u.id owner_id,u.name owner,u.dept_name dept,t.id,t.product_target_wan,t.renew_target_wan,t.strategic_target_wan,
+ coalesce(t.lines,'[]')::text lines,s.signed_wan,p.must_win_wan,p.pipeline_wan
+ FROM (?) u LEFT JOIN t ON t.owner_id=u.id LEFT JOIN s ON s.owner_id=u.id LEFT JOIN p ON p.owner_id=u.id
+ WHERE t.id IS NOT NULL OR s.owner_id IS NOT NULL OR p.owner_id IS NOT NULL ORDER BY u.id`
+	err := m.db(c).Raw(sql, b.Year, b.Start, b.End, b.Start.Format(time.DateOnly), b.End.Format(time.DateOnly), b.People).Scan(&rows).Error
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	var total progress
+	for i := range rows {
+		t, p := &rows[i].Record, &rows[i].Progress
+		t.Year = b.Year
+		if err = json.Unmarshal([]byte(rows[i].Lines), &t.BrandTargets); err != nil {
+			fail(c, err)
+			return
+		}
+		p.TotalTargetWan = (t.ProductTargetWan + t.RenewTargetWan + t.StrategicTargetWan) * b.Factor
+		p.calculate()
+		total.TotalTargetWan += p.TotalTargetWan
+		total.SignedWan += p.SignedWan
+		total.MustWinWan += p.MustWinWan
+		total.PipelineWan += p.PipelineWan
+	}
+	total.calculate()
+	response.OK(c, gin.H{"period": b.Period, "year": b.Year, "periodFactor": b.Factor, "summary": total, "rows": rows, "asOf": time.Now()})
+}
+
+type cell struct {
+	TargetWan  float64 `json:"targetWan"`
+	SignedWan  float64 `json:"signedWan"`
+	AchievePct float64 `json:"achievePct"`
+}
+
+func (v *cell) add(target, actual float64) {
+	v.TargetWan = roundWan(v.TargetWan + target)
+	v.SignedWan = roundWan(v.SignedWan + actual)
+	v.AchievePct = 100 * divide(v.SignedWan, v.TargetWan)
+}
+
+type node struct {
+	ID       string           `json:"id"`
+	Name     string           `json:"name"`
+	Level    string           `json:"level"`
+	Total    cell             `json:"total"`
+	Brands   map[string]*cell `json:"brands"`
+	Children []*node          `json:"children,omitempty"`
+}
+
+type fact struct {
+	DeptID, Dept, TeamID, Team, OwnerID, Owner, Brand string
+	TargetWan, SignedWan                              float64
+}
+
+func grid(facts []fact) gin.H {
+	total := &node{ID: "all", Name: "全司合计", Level: "company", Brands: map[string]*cell{}}
+	type key struct {
+		parent *node
+		id     string
+	}
+	index := map[key]*node{}
+	child := func(parent *node, level, id, name string) *node {
+		k := key{parent, id}
+		if index[k] == nil {
+			n := &node{ID: id, Name: name, Level: level, Brands: map[string]*cell{}}
+			index[k] = n
+			parent.Children = append(parent.Children, n)
+		}
+		return index[k]
+	}
+	brands := []string{}
+	for _, f := range facts {
+		d := child(total, "department", f.DeptID, f.Dept)
+		g := child(d, "team", f.TeamID, f.Team)
+		u := child(g, "person", f.OwnerID, f.Owner)
+		if total.Brands[f.Brand] == nil {
+			brands = append(brands, f.Brand)
+		}
+		for _, n := range []*node{total, d, g, u} {
+			if n.Brands[f.Brand] == nil {
+				n.Brands[f.Brand] = &cell{}
+			}
+			n.Brands[f.Brand].add(f.TargetWan, f.SignedWan)
+			n.Total.add(f.TargetWan, f.SignedWan)
+		}
+	}
+	sort.Strings(brands)
+	rows := total.Children
+	if rows == nil {
+		rows = []*node{}
+	}
+	total.Children = nil
+	return gin.H{"brands": brands, "rows": rows, "total": total}
+}
+
+func (m module) matrix(c *gin.Context) {
+	b, ok := m.prepare(c)
+	if !ok {
+		return
+	}
+	key, hit := m.cached(c, b, "matrix")
+	if hit {
+		return
+	}
+	targets := `SELECT ''::text owner_id,''::text brand,0 target WHERE false`
+	if b.Targets {
+		targets = `SELECT owner_id,brand,target_wan target FROM tgt_sales_targets t JOIN tgt_sales_product_lines l ON l.target_id=t.id,cfg WHERE t.year=yr
+  UNION ALL
+  SELECT owner_id,'未分配',product_target_wan+renew_target_wan+strategic_target_wan-coalesce(sum(target_wan),0)
+  FROM tgt_sales_targets t LEFT JOIN tgt_sales_product_lines l ON l.target_id=t.id,cfg WHERE t.year=yr
+  GROUP BY t.id HAVING product_target_wan+renew_target_wan+strategic_target_wan>coalesce(sum(target_wan),0)`
+	}
+	contracts := `SELECT ''::text owner_id,''::text brand,0 amount WHERE false`
+	if b.Contracts {
+		contracts = `SELECT owner_id,coalesce(nullif(brand,''),'未分配') brand,sum(total_amount)/10000 amount
+   FROM com_sales_contracts,cfg WHERE ` + signed + ` AND coalesce(sealed_at,created_at)>=lo AND coalesce(sealed_at,created_at)<hi GROUP BY owner_id,2`
+	}
+	sql := `WITH cfg AS (SELECT ?::int yr,?::timestamptz lo,?::timestamptz hi),
+ t AS (` + targets + `),s AS (` + contracts + `),
+ f AS (SELECT owner_id,brand,sum(target) target,sum(amount) amount FROM (
+ SELECT owner_id,brand,target,0 amount FROM t UNION ALL SELECT owner_id,brand,0,amount FROM s
+ ) x WHERE (?='' OR brand=?) GROUP BY owner_id,brand)
+ SELECT coalesce(parent.id,u.dept_id) dept_id,coalesce(parent.name,nullif(u.dept_name,''),'未分部门') dept,
+ CASE WHEN parent.id IS NULL THEN u.manager_id ELSE d.id END team_id,
+ CASE WHEN parent.id IS NULL THEN coalesce(leader.name||'组','未分组') ELSE d.name END team,
+ u.id owner_id,u.name owner,f.brand,round(f.target*?::numeric,6) target_wan,f.amount signed_wan
+ FROM f JOIN (?) u ON u.id=f.owner_id LEFT JOIN sys_depts d ON d.id=u.dept_id
+ LEFT JOIN sys_depts parent ON parent.id=d.parent_id LEFT JOIN sys_users leader ON leader.id=u.manager_id
+ ORDER BY 1,3,5,7`
+	var facts []fact
+	if err := m.db(c).Raw(sql, b.Year, b.Start, b.End, b.Brand, b.Brand, b.Factor, b.People).Scan(&facts).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	m.respond(c, key, grid(facts))
+}
+
+func (m module) cached(c *gin.Context, b report, name string) (string, bool) {
+	ctx := c.Request.Context()
+	cache := m.deps.Redis
+	var key string
+	// 组织权限可随时变化，仅共享管理员全量视图，受限视图始终实时裁剪。
+	if cache != nil && m.deps.Cfg != nil && shared.CurrentUser(c).IsAdmin {
+		version, err := cache.Get(ctx, m.deps.RedisKey("bi_cache:revision")).Result()
+		if err == nil || err == redis.Nil {
+			key = m.deps.RedisKey(fmt.Sprintf("bi_cache:%s:%s:%s:%s:%g:%t:%t:%q:%q", name, version, b.Start.Format(time.DateOnly), b.Period, b.Factor, b.Contracts, b.Targets, b.Brand, b.Dept))
+			if raw, err := cache.Get(ctx, key).Bytes(); err == nil && json.Valid(raw) {
+				c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
+				return key, true
+			}
+		}
+	}
+
+	return key, false
+}
+
+func (m module) respond(c *gin.Context, key string, data any) {
+	if key != "" {
+		if raw, err := json.Marshal(response.Envelope{Message: "ok", Data: data}); err == nil {
+			m.deps.Redis.Set(c.Request.Context(), key, raw, 3*time.Second)
+			c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
+			return
+		}
+	}
+	response.OK(c, data)
+}
+
+func (m module) command(c *gin.Context) {
+	b, ok := m.prepare(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	finance := b.Contracts && m.enabled(ctx, "commerce.finance")
+	channel := b.Period == "YEAR" && b.Year == defaultYear(0) && b.Available["chn_partners"] && m.enabled(ctx, "basics.channel")
+	key, hit := m.cached(c, b, fmt.Sprintf("screen:%t:%t:%t", b.Projects, finance, channel))
+	if hit {
+		return
+	}
+	target, projects, partners := "0", "0", "0"
+	if b.Targets {
+		target = `(SELECT sum(product_target_wan+renew_target_wan+strategic_target_wan)*factor FROM tgt_sales_targets t JOIN people p ON t.owner_id=p.id WHERE t.year=yr)`
+	}
+	if b.Projects {
+		projects = `(SELECT count(*) FROM sal_projects x JOIN people p ON p.id=x.owner_id WHERE x.stage_active AND x.stage NOT IN ('4-1','lost'))`
+	}
+	if channel {
+		partners = `(SELECT sum(annual_output)/10000 FROM chn_partners x JOIN people p ON p.id=x.owner_id WHERE x.status='合作中')`
+	}
+	contracts := `SELECT 0 mon,0 amount,0 paid WHERE false`
+	if b.Contracts {
+		paid := "0"
+		if finance {
+			paid = "sum(received_amount)/10000"
+		}
+		contracts = `SELECT extract(month FROM coalesce(sealed_at,c.created_at) AT TIME ZONE 'Asia/Shanghai')::int mon,
+  sum(total_amount)/10000 amount,` + paid + ` paid FROM com_sales_contracts c JOIN people p ON p.id=c.owner_id,cfg
+  WHERE ` + signed + ` AND coalesce(sealed_at,c.created_at)>=lo AND coalesce(sealed_at,c.created_at)<hi GROUP BY 1`
+	}
+	sql := `WITH people AS (?),cfg AS (SELECT ?::int yr,?::numeric factor,?::timestamptz lo,?::timestamptz hi),
+ sales AS (` + contracts + `), overview AS (SELECT ` + target + ` target,` + projects + ` projects,` + partners + ` channel FROM cfg)
+ SELECT * FROM overview LEFT JOIN sales ON true`
+	var rows []struct {
+		Target, Channel, Amount, Paid float64
+		Projects, Mon                 int
+	}
+	if err := m.db(c).Raw(sql, b.People, b.Year, b.Factor, b.Start, b.End).Scan(&rows).Error; err != nil {
+		fail(c, err)
+		return
+	}
+	var monthly, received [12]float64
+	var direct, paid float64
+	for _, r := range rows {
+		if r.Mon > 0 {
+			monthly[r.Mon-1], received[r.Mon-1] = r.Amount, r.Paid
+			direct += r.Amount
+			paid += r.Paid
+		}
+	}
+	r := rows[0]
+	grand := roundWan(direct + r.Channel)
+	result := gin.H{"asOf": time.Now(), "contractEnabled": b.Contracts, "channelEnabled": channel,
+		"isEmptyData": grand == 0 && r.Projects == 0 && r.Target == 0, "grandTotalWan": grand, "targetTotalWan": roundWan(r.Target),
+		"directTotalWan": roundWan(direct), "channelTotalWan": r.Channel, "achieveRate": 100 * divide(grand, r.Target),
+		"directRatio": 100 * divide(direct, grand), "channelRatio": 100 * divide(r.Channel, grand),
+		"projectCount": r.Projects, "monthlySigned": monthly, "monthlyCollected": received}
+	if finance {
+		result["collectRate"] = 100 * divide(paid, direct)
+		result["uncollectedWan"] = roundWan(direct - paid)
+	}
+	m.respond(c, key, result)
+}
+
+type progressRecord struct {
+	SourceType string    `json:"sourceType"`
+	SourceID   string    `json:"sourceId"`
+	Code       string    `json:"code"`
+	Title      string    `json:"title"`
+	Category   string    `json:"category"`
+	Department string    `json:"department"`
+	Owner      string    `json:"owner"`
+	Stage      string    `json:"stage"`
+	Progress   int       `json:"progress"`
+	Amount     float64   `json:"amount"`
+	Health     string    `json:"health"`
+	DueDate    string    `json:"dueDate"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+func (m module) realtime(c *gin.Context) {
+	b, ok := m.prepare(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	var parts []string
+	if b.Projects {
+		parts = append(parts, `SELECT 'project',id,project_no,name,'销售商机',owner_id,stage,win_rate,expected_amount,expected_sign_date,updated_at FROM sal_projects WHERE stage<>'lost'`)
+	}
+	if b.Contracts {
+		parts = append(parts, `SELECT 'contract',id,contract_no,title,'合同回款',owner_id,fulfillment_node,progress_pct,total_amount,due_date,
+  greatest(created_at,delivered_at,sealed_at) FROM com_sales_contracts`)
+	}
+	if b.Available["del_pmp_orders"] && m.enabled(ctx, "consign.pmpDelivery") {
+		parts = append(parts, `SELECT 'delivery',id,order_no,customer_name,'项目交付',owner_id,pmp_stage,
+   (array_position(ARRAY['启动','执行','收尾','复核','推送','评价','完成'],pmp_stage)-1)*100/6,
+   contract_amount,NULL::date,updated_at FROM del_pmp_orders WHERE order_type='DELIVERY'`)
+	}
+	if b.Available["chn_partners"] && m.enabled(ctx, "basics.channel") {
+		parts = append(parts, `SELECT 'channel',id,code,name,'渠道合作',owner_id,status,0,annual_output,NULL::date,coalesce(last_visit_at,created_at) FROM chn_partners`)
+	}
+	rows := []progressRecord{}
+	if len(parts) > 0 {
+		sql := `WITH x(source_type,source_id,code,title,category,owner_id,stage,progress,amount,due,updated_at) AS (` + strings.Join(parts, " UNION ALL ") + `)
+  SELECT x.*,u.dept_name department,u.name owner,coalesce(due::text,'') due_date,
+  CASE WHEN progress>=100 THEN '已完成' WHEN due<current_date THEN '风险预警' WHEN due<=current_date+7 THEN '临期关注' ELSE '正常推进' END health
+  FROM x JOIN (?) u ON u.id=x.owner_id ORDER BY updated_at DESC,source_type,source_id`
+		if err := m.db(c).Raw(sql, b.People).Scan(&rows).Error; err != nil {
+			fail(c, err)
+			return
+		}
+	}
+	count := map[string]int{}
+	total := 0
+	for _, row := range rows {
+		count[row.Health]++
+		total += row.Progress
+	}
+	response.OK(c, gin.H{"rows": rows, "syncedAt": time.Now(), "stats": gin.H{
+		"avgProgress": divide(float64(total), float64(len(rows))), "doneCount": count["已完成"], "warnCount": count["临期关注"],
+		"riskCount": count["风险预警"], "normalCount": count["正常推进"]}})
+}

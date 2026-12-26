@@ -1,0 +1,342 @@
+package analytics
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"zhonganoa-server/internal/config"
+	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/shared"
+)
+
+func router(deps *shared.Deps, u *shared.AuthUser) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	RegisterRoutes(r.Group("", func(c *gin.Context) { c.Set(shared.ContextUserKey, u) }), deps)
+	return r
+}
+
+func request(t *testing.T, r *gin.Engine, method, path, body string, status int) []byte {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != status {
+		t.Fatalf("%s %s: got %d want %d: %s", method, path, w.Code, status, w.Body)
+	}
+	return w.Body.Bytes()
+}
+
+func decode[T any](t *testing.T, b []byte) T {
+	t.Helper()
+	var x struct {
+		Data T `json:"data"`
+	}
+	if err := json.Unmarshal(b, &x); err != nil {
+		t.Fatal(err)
+	}
+	return x.Data
+}
+
+func TestQuarterRatios(t *testing.T) {
+	r := router(&shared.Deps{}, &shared.AuthUser{ID: "admin", IsAdmin: true})
+	for _, body := range []string{`{"q1":20,"q2":25,"q3":25,"q4":29}`, `{"q1":20,"q2":25,"q3":25,"q4":31}`, `{"q1":-1,"q2":25,"q3":25,"q4":51}`} {
+		request(t, r, "PUT", "/targets/quarter-ratios", body, 400)
+	}
+	if !(ratios{2026, 20, 25, 25, 30}).valid() {
+		t.Fatal("100% rejected")
+	}
+}
+
+func TestTemplateWeights(t *testing.T) {
+	r := router(&shared.Deps{}, &shared.AuthUser{ID: "admin", IsAdmin: true})
+	for _, w := range []int{39, 41, -1, 0} {
+		body := fmt.Sprintf(`{"name":"销售","items":[{"metricCode":"A","weight":60,"target":1},{"metricCode":"B","weight":%d,"target":1}]}`, w)
+		request(t, r, "POST", "/kpi/templates", body, 400)
+	}
+	if !validItems([]item{{MetricCode: "A", Weight: 60, Target: 1}, {MetricCode: "B", Weight: 40, Target: 1}}) {
+		t.Fatal("valid template rejected")
+	}
+}
+
+func TestCoverageAndZero(t *testing.T) {
+	for _, tc := range []struct {
+		target, signed, must, gap, coverage float64
+		alert                               bool
+	}{
+		{0.2, 0, 0.3, 0.2, 1.5, false}, {100, 60, 59, 40, 1.475, true}, {100, 60, 60, 40, 1.5, false}, {100, 60, 61, 40, 1.525, false},
+		{100, 100, 60, 0, 0, false}, {0, 0, 0, 0, 0, false}, {10, 12, 0, 0, 0, false},
+	} {
+		p := progress{TotalTargetWan: tc.target, SignedWan: tc.signed, MustWinWan: tc.must}
+		p.calculate()
+		if p.GapWan != tc.gap || p.MustWinCoverage != tc.coverage || p.IsCoverageAlert != tc.alert {
+			t.Fatalf("%+v => %+v", tc, p)
+		}
+		if _, err := json.Marshal(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCalibrationPreservesEvidence(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := db.DB()
+	defer conn.Close()
+	for _, sql := range []string{
+		"CREATE TABLE sys_users (id text PRIMARY KEY)",
+		"INSERT INTO sys_users VALUES ('sales')",
+		"CREATE TABLE kpi_evaluations(id text,user_id text,system_actual_value numeric,calibrated_score numeric,calibration_reason text,evidence_records text)",
+		"INSERT INTO kpi_evaluations VALUES ('e','sales',123.45,NULL,NULL,'[1]')",
+	} {
+		if err = db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := &shared.AuthUser{ID: "lead", IsAdmin: true}
+	r := router(&shared.Deps{DB: db}, u)
+	path := "/kpi/evaluations/e/calibrate"
+	request(t, r, "POST", path, `{"calibrated_score":80,"calibration_reason":" "}`, 400)
+	request(t, r, "POST", path, `{"calibrated_score":0,"calibration_reason":"复核","system_actual_value":999,"evidence_records":[]}`, 200)
+	var row evaluation
+	if err = db.Table("kpi_evaluations").Take(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.SystemActualValue != 123.45 || row.Snapshot != "[1]" || row.CalibratedScore == nil || *row.CalibratedScore != 0 || *row.CalibrationReason != "复核" {
+		t.Fatalf("%+v", row)
+	}
+	u.IsAdmin = false
+	request(t, r, "POST", path, `{"calibrated_score":88,"calibration_reason":"复核"}`, 403)
+}
+
+type switches map[string]bool
+
+func (s switches) IsEnabled(_ context.Context, key string) bool { return !s[key] }
+func (s switches) RequireFeature(string) gin.HandlerFunc        { return nil }
+
+// 所有迁移和造数仅在私有事务的随机 schema 运行，结束时整体回滚。
+func postgresDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	if os.Getenv("ANALYTICS_TEST_POSTGRES") != "1" {
+		t.Skip("set ANALYTICS_TEST_POSTGRES=1 for PostgreSQL")
+	}
+	cfg := config.Load()
+	if cfg.PGUser != "zhonganoa_app" || cfg.PGDatabase != "zhonganoa" || cfg.PGHost != "127.0.0.1" || cfg.PGPort != "12060" {
+		t.Fatal("unexpected database")
+	}
+	base, err := database.ConnectPostgres(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := base.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Error)}).Begin()
+	t.Cleanup(func() { db.Rollback(); conn, _ := base.DB(); conn.Close() })
+	schema := "analytics_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err = db.Exec("CREATE SCHEMA " + schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Exec("SET LOCAL search_path TO " + schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 14} {
+		files, _ := filepath.Glob(fmt.Sprintf("../../../migrations/%03d_*.sql", n))
+		if len(files) == 0 && n >= 11 && n <= 13 {
+			continue
+		}
+		if len(files) != 1 {
+			t.Fatal(n, files)
+		}
+		raw, err := os.ReadFile(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = db.Exec(string(raw)).Error; err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	return db
+}
+
+func TestPostgresAnalytics(t *testing.T) {
+	db := postgresDB(t)
+	flags := switches{}
+	r := router(&shared.Deps{DB: db, Features: flags}, &shared.AuthUser{ID: "admin", IsAdmin: true})
+	get := func(path string) []byte { t.Helper(); return request(t, r, "GET", path, "", 200) }
+	request(t, r, "PUT", "/targets/quarter-ratios", `{"year":2026,"q1":10,"q2":20,"q3":30,"q4":40}`, 200)
+	if decode[ratios](t, get("/targets/quarter-ratios?year=2026")).Q1 != 10 {
+		t.Fatal("quarter update")
+	}
+	request(t, r, "PUT", "/targets/sales-sandbox", `{"year":2026,"ownerId":"user:wanghy","productTargetWan":100,"renewTargetWan":60,"strategicTargetWan":40,"brandTargets":[{"brand":"华为","targetWan":20}]}`, 200)
+	data := decode[struct {
+		Rows         []sandboxRow
+		PeriodFactor float64
+	}](t, get("/targets/sales-sandbox?year=2026&period=Q1"))
+	if data.PeriodFactor != 0.1 || len(data.Rows) < 2 || data.Rows[1].Progress.TotalTargetWan != 20 || len(data.Rows[1].Record.BrandTargets) != 1 {
+		t.Fatalf("%+v", data)
+	}
+	get("/analytics/realtime-progress")
+	get("/analytics/command-screen")
+	request(t, r, "PUT", "/targets/ka-clients", `{"customerId":"crm:002082","annualTarget":500}`, 200)
+	ka := decode[[]kaClient](t, get("/targets/ka-clients"))
+	if len(ka) == 0 || ka[0].AnnualTarget != 500 {
+		t.Fatalf("%+v", ka)
+	}
+	matrix := decode[struct {
+		Total  node
+		Rows   []node
+		Brands []string
+	}](t, get("/analytics/bi-matrix?year=2026&brand=华为"))
+	if len(matrix.Brands) != 1 || matrix.Total.Total.TargetWan != 120 || len(matrix.Rows[0].Children[0].Children) != 2 {
+		t.Fatalf("%+v", matrix)
+	}
+	defs := decode[[]metric](t, get("/kpi/metrics"))
+	if len(defs) != 16 {
+		t.Fatal(len(defs))
+	}
+	tpl := template{Name: "销售"}
+	for i, d := range defs {
+		w := 6
+		if i < 4 {
+			w = 7
+		}
+		tpl.Items = append(tpl.Items, item{MetricCode: d.Code, Target: 100, Weight: w, Capped: true})
+	}
+	body, _ := json.Marshal(tpl)
+	saved := decode[template](t, request(t, r, "POST", "/kpi/templates", string(body), 200))
+	if len(decode[[]template](t, get("/kpi/templates"))[0].Items) != 16 {
+		t.Fatal("items")
+	}
+	rows := decode[[]evaluation](t, request(t, r, "POST", "/kpi/templates/"+saved.ID+"/dispatch", `{"userIds":["user:wanghy","user:fangm"],"periodStart":"2026-01-01","periodEnd":"2026-12-31"}`, 200))
+	if len(rows) != 32 {
+		t.Fatal(len(rows))
+	}
+	var orig evaluation
+	for _, v := range rows {
+		if v.MetricCode == "KPI_CONTRACT_SIGNED" && v.UserID == "user:wanghy" {
+			orig = v
+		}
+	}
+	if err := db.Exec(`INSERT INTO com_sales_contracts(id,contract_no,title,project_id,customer_id,customer_name,owner_id,owner_name,dept_id,contract_mode,total_amount,sealed,sealed_at,brand)
+ VALUES ('proof','proof','签章','p','crm:002082','客户','user:wanghy','王海洋','dept:sales-1','自产',888,true,'2026-12-31 23:59:59+08','华为')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return tx.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Exec("UPDATE kpi_evaluations SET system_actual_value=system_actual_value+1 WHERE id=?", orig.ID).Error
+	}); err == nil || !strings.Contains(err.Error(), "23514") {
+		t.Fatalf("missing snapshot protection: %v", err)
+	}
+	path := "/kpi/evaluations/" + orig.ID
+	request(t, r, "POST", path+"/calibrate", `{"calibrated_score":98,"calibration_reason":"核验","system_actual_value":0}`, 200)
+	live := decode[evaluation](t, get(path+"/evidence"))
+	if live.ActualValue != orig.SystemActualValue+888 || live.SystemActualValue != orig.SystemActualValue || len(live.EvidenceRecords) == 0 {
+		t.Fatalf("%+v / %+v", orig, live)
+	}
+	if len(decode[[]evaluation](t, get("/kpi/evaluations?userId=user:wanghy"))) != 16 {
+		t.Fatal("scope")
+	}
+	self := router(&shared.Deps{DB: db, Features: flags}, &shared.AuthUser{ID: "user:fangm"})
+	request(t, self, "GET", path+"/evidence", "", 404)
+	if err := db.Exec(`INSERT INTO syn_daily_reports(id,report_date,report_month,owner_id,owner_name,dept_id,dept_name,work_type,work_mode,plan_content,status)
+ VALUES ('visit','2026-05-01','2026-05','user:wanghy','王海洋','dept:sales-1','销售','客户拜访','现场上门','上门核查','已闭环')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.MetricCode == "KPI_ONSITE_VISITS" && row.UserID == "user:wanghy" {
+			e := decode[evaluation](t, get("/kpi/evaluations/"+row.ID+"/evidence"))
+			if e.ActualValue != row.SystemActualValue+1 {
+				t.Fatal("missing live visit", e)
+			}
+		}
+	}
+	flags["commerce.salesContract"] = true
+	if e := decode[evaluation](t, get(path+"/evidence")); e.ActualValue != 0 || len(e.EvidenceRecords) > 0 {
+		t.Fatal(e)
+	}
+	get("/analytics/command-screen")
+	flags["commerce.salesContract"] = false
+	if err := db.Exec(`INSERT INTO crm_customers(id,code,name,normalized_name,owner_id,annual_target)
+ SELECT 'bench'||n,'bench'||n,'客户'||n,'bench'||n,'user:wanghy',500 FROM generate_series(1,1100) n;
+ INSERT INTO sal_projects(id,project_no,name,customer_id,customer_name,owner_id,owner_name,dept_id,dept_name,expected_amount,expected_sign_date,risk_type,win_status)
+ SELECT 'p'||n,'p'||n,'项目','bench'||n,'客户','user:wanghy','王海洋','dept:sales-1','销售',100,current_date,'正常','必签' FROM generate_series(1,1100) n;
+ INSERT INTO com_sales_contracts(id,contract_no,title,project_id,customer_id,customer_name,owner_id,owner_name,dept_id,contract_mode,total_amount,sealed,sealed_at,brand)
+ SELECT 'bench'||n,'bench'||n,'签章','p'||n,'bench'||n,'客户','user:wanghy','王海洋','dept:sales-1','自产',100,true,now(),'品牌'||(n%20) FROM generate_series(1,1100) n;`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/targets/ka-clients", "/analytics/bi-matrix"} {
+		get(path)
+		samples := make([]time.Duration, 100)
+		for i := range samples {
+			start := time.Now()
+			get(path)
+			samples[i] = time.Since(start)
+		}
+		sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+		t.Logf("%s 1100 customers/projects/contracts, 100 sequential uncached requests, P99 %s", path, samples[98])
+	}
+	if err := db.Exec("DROP TABLE com_sales_contracts CASCADE").Error; err != nil {
+		t.Fatal(err)
+	}
+	get("/analytics/command-screen")
+}
+
+// 真实 Redis 使用独立随机前缀，快照三秒后自动过期。
+func TestRedisScope(t *testing.T) {
+	if os.Getenv("ANALYTICS_TEST_REDIS") != "1" {
+		t.Skip("set ANALYTICS_TEST_REDIS=1 for Redis")
+	}
+	db := postgresDB(t)
+	cfg := config.Load()
+	if cfg.RedisAddr != "127.0.0.1:12070" || cfg.RedisDB != 6 || cfg.RedisKeyPrefix != "zhonganoa:" {
+		t.Fatal("unexpected Redis configuration")
+	}
+	cfg.RedisKeyPrefix += "bi_cache:test:" + uuid.NewString() + ":"
+	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB})
+	defer cache.Close()
+	u := &shared.AuthUser{ID: "user:wanghy", IsAdmin: true}
+	deps := &shared.Deps{DB: db, Cfg: cfg, Redis: cache}
+	r := router(deps, u)
+	ctx := context.Background()
+	if err := cache.Ping(ctx).Err(); err != nil {
+		t.Fatal(err)
+	}
+	path := "/analytics/bi-matrix?year=2026&brand=华为"
+	get := func() float64 {
+		return decode[struct{ Total node }](t, request(t, r, "GET", path, "", 200)).Total.Total.TargetWan
+	}
+	if get() != 200 {
+		t.Fatal("unexpected company target")
+	}
+	if err := db.Exec("UPDATE tgt_sales_product_lines SET target_wan=80 WHERE brand='华为'").Error; err != nil {
+		t.Fatal(err)
+	}
+	if get() != 200 {
+		t.Fatal("expected a BI cache hit")
+	}
+	u.IsAdmin = false
+	if get() != 80 {
+		t.Fatal("company cache leaked into personal view")
+	}
+	u.IsAdmin = true
+	request(t, r, "PUT", "/targets/sales-sandbox", `{"year":2026,"ownerId":"user:wanghy","productTargetWan":100,"brandTargets":[{"brand":"华为","targetWan":70}]}`, 200)
+	defer cache.Del(ctx, deps.RedisKey("bi_cache:revision"))
+	if get() != 150 {
+		t.Fatal("cache not invalidated after update")
+	}
+}
