@@ -48,6 +48,9 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 		}
 		c.Next()
 	})
+	m.registerMenus(admin)
+	m.registerPosts(admin)
+	m.registerConfigs(admin)
 	org := admin.Group("/org")
 	org.GET("/depts", m.read(func(db *gorm.DB, c *gin.Context) (any, error) { return listDepts(db) }))
 	org.GET("/users", m.read(listUsers))

@@ -62,10 +62,10 @@ func (m *Module) read(fn func(*gorm.DB, *gin.Context) (any, error)) gin.HandlerF
 }
 
 type mutation struct {
-	id, code       string
-	create, remove bool
-	body           []byte
-	detail         map[string]any
+	id, code, actorID string
+	create, remove    bool
+	body              []byte
+	detail            map[string]any
 }
 
 func (r *mutation) decode(v any) error {
@@ -88,6 +88,9 @@ type writeFunc func(*gorm.DB, *mutation) (any, error)
 func (m *Module) write(module, action string, fn writeFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		r := mutation{id: c.Param("id"), code: c.Param("code"), create: action == "create", remove: action == "delete"}
+		if user := shared.CurrentUser(c); user != nil {
+			r.actorID = user.ID
+		}
 		raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20))
 		if err != nil {
 			response.BadRequest(c, "无法读取请求")
