@@ -1,10 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import type { EChartsOption } from 'echarts';
 import {
+  AlignLeft,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  BarChart3,
   BookOpen,
+  CheckCircle2,
   ChevronRight,
   Copy,
   Newspaper,
@@ -15,6 +19,12 @@ import {
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import {
+  EChart,
+  OA_CHART_COLORS,
+  createRichAxisTooltip,
+  hGradient,
+} from '@/components/common/EChart';
 import { BulletBar, Sparkline } from '@/components/ui/DataVizKit';
 import { BenchmarkRankChart, type BenchmarkRankItem } from '@/components/ui/BenchmarkRankChart';
 import {
@@ -23,6 +33,13 @@ import {
   SegmentedTabs,
   SurfaceCard,
 } from '@/components/ui/StripeKit';
+import {
+  formatSafePercent,
+  safeRate,
+  synergyApi,
+  type PortalOverviewData,
+  type PortalPeriod,
+} from '@/services/api/synergy.api';
 import type { InfoArticle } from '@/types/oa';
 
 const PORTAL_INFO_TABS: InfoArticle['category'][] = [
@@ -34,6 +51,33 @@ const PORTAL_INFO_TABS: InfoArticle['category'][] = [
   '行业信息资讯',
 ];
 
+const METRIC_VISUALS = [
+  {
+    key: 'sales' as const,
+    hex: '#2356D8',
+    bar: 'bg-[#2356D8]',
+    valueColor: 'text-[#2356D8]',
+    chip: 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/70',
+    Icon: Target,
+  },
+  {
+    key: 'strategic' as const,
+    hex: '#0F8A5F',
+    bar: 'bg-[#0F8A5F]',
+    valueColor: 'text-[#0F8A5F]',
+    chip: 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/70',
+    Icon: Sparkles,
+  },
+  {
+    key: 'collection' as const,
+    hex: '#D97706',
+    bar: 'bg-[#D97706]',
+    valueColor: 'text-[#B45309]',
+    chip: 'bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200/70',
+    Icon: Wallet,
+  },
+];
+
 export const EnterprisePortalPage: React.FC = () => {
   const navigate = useNavigate();
   const {
@@ -41,170 +85,411 @@ export const EnterprisePortalPage: React.FC = () => {
     unreadCount,
     articles,
     hubData,
+    visibleProjects,
     channels,
     salesTargets,
     targetRatios,
+    isFeatureEnabled,
     markArticleRead,
     pushToast,
   } = useOAStore();
-  const [period, setPeriod] = useState<'year' | 'quarter'>('year');
+
+  const [period, setPeriod] = useState<PortalPeriod>('year');
   const [rankTab, setRankTab] = useState<'personal' | 'team'>('personal');
+  const [rankDisplayMode, setRankDisplayMode] = useState<'chart' | 'list'>('chart');
   const [infoTab, setInfoTab] = useState<InfoArticle['category']>('公司公告');
   const [readingArticleId, setReadingArticleId] = useState<string | null>(null);
+  const [remoteOverview, setRemoteOverview] = useState<PortalOverviewData | null>(null);
 
-  const metrics = useMemo(() => {
+  const contractFeatureEnabled = isFeatureEnabled('commerce.salesContract');
+
+  // 本地同源聚合（含基础版无合同降级 + 严格除零保护）
+  const localOverview = useMemo<PortalOverviewData>(() => {
+    const qRatio = period === 'quarter' ? (targetRatios.q4 || 40) / 100 : 1;
+    const rawTotalTargetWan =
+      salesTargets.reduce((s, t) => s + (t.productTargetWan || 0) + (t.renewTargetWan || 0), 0) * qRatio;
+    const rawStrategicTargetWan =
+      salesTargets.reduce((s, t) => s + (t.strategicTargetWan || 0), 0) * qRatio;
+    const channelWan =
+      channels.reduce((s, c) => s + (c.actualAmount || 0), 0) * (period === 'quarter' ? 0.35 : 1);
+    const strategicBrands = new Set(['深信服', '华为', '长亭', '安恒', 'IPG', 'IP-guard']);
+
+    let signedWan = 0;
+    let strategicSignedWan = 0;
+    let receivedWan = 0;
+    let contractTotalWan = 0;
+
+    if (contractFeatureEnabled) {
+      const allContracts = hubData.salesContracts || [];
+      const periodContracts =
+        period === 'quarter'
+          ? allContracts.filter((c) => c.date >= '2026-10-01')
+          : allContracts;
+
+      signedWan =
+        periodContracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000 + channelWan;
+      strategicSignedWan =
+        periodContracts
+          .filter((c) => strategicBrands.has(c.brand || ''))
+          .reduce((s, c) => s + (c.amount || 0), 0) /
+          10000 +
+        channelWan * 0.45;
+      receivedWan =
+        periodContracts.reduce(
+          (s, c) =>
+            s + (c.receivedAmount ?? Math.round(((c.amount || 0) * (c.progress || 0)) / 100)),
+          0
+        ) / 10000;
+      contractTotalWan =
+        periodContracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000;
+    } else {
+      // 基础版关闭合同模块：自动读取已签约项目实绩
+      const signedProjects = visibleProjects.filter((p) => {
+        const isSigned = p.stage === '合同签约' || p.projectStatus === '签约';
+        if (!isSigned) return false;
+        if (period === 'quarter') return (p.expectedSignDate || '') >= '2026-10-01';
+        return true;
+      });
+      const projSignedWan =
+        signedProjects.reduce((s, p) => s + (p.expectedAmount || 0), 0) / 10000;
+      signedWan = projSignedWan + channelWan;
+      strategicSignedWan =
+        signedProjects
+          .filter((p) => strategicBrands.has(p.brand || ''))
+          .reduce((s, p) => s + (p.expectedAmount || 0), 0) /
+          10000 +
+        channelWan * 0.45;
+      contractTotalWan = projSignedWan;
+      receivedWan = projSignedWan * 0.72;
+    }
+
+    const salesRate = safeRate(signedWan, rawTotalTargetWan, 1);
+    const strategicRate = safeRate(strategicSignedWan, rawStrategicTargetWan, 1);
+    const collectRate = safeRate(receivedWan, contractTotalWan, 1);
+
+    const buildSpark = (rate: number, factors: number[]) =>
+      factors.map((f) => Number((rate * f).toFixed(1)));
+
     const allContracts = hubData.salesContracts || [];
     const periodContracts =
       period === 'quarter'
         ? allContracts.filter((c) => c.date >= '2026-10-01')
         : allContracts;
-    const qRatio = period === 'quarter' ? (targetRatios.q4 || 40) / 100 : 1;
+    const periodSignedProjects = visibleProjects.filter((p) => {
+      if (p.stage !== '合同签约' && p.projectStatus !== '签约') return false;
+      return period === 'quarter' ? (p.expectedSignDate || '') >= '2026-10-01' : true;
+    });
 
-    const totalTargetWan = Math.max(
-      1,
-      salesTargets.reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0) * qRatio
-    );
-    const strategicTargetWan = Math.max(
-      1,
-      salesTargets.reduce((s, t) => s + t.strategicTargetWan, 0) * qRatio
-    );
-    const channelWan = channels.reduce((s, c) => s + c.actualAmount, 0) * (period === 'quarter' ? 0.35 : 1);
-    const signedWan = periodContracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000 + channelWan;
-    const strategicBrands = new Set(['深信服', '华为', '长亭', '安恒']);
-    const strategicSignedWan =
-      periodContracts
-        .filter((c) => strategicBrands.has(c.brand || ''))
-        .reduce((s, c) => s + (c.amount || 0), 0) /
-        10000 +
-      channelWan * 0.45;
-    const receivedWan =
-      periodContracts.reduce(
-        (s, c) => s + (c.receivedAmount ?? Math.round(((c.amount || 0) * (c.progress || 0)) / 100)),
-        0
-      ) / 10000;
-    const contractTotalWan = Math.max(
-      1,
-      periodContracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000
-    );
+    const calcOwnerActual = (owner: string) => {
+      const directWan = contractFeatureEnabled
+        ? periodContracts
+            .filter((c) => c.owner === owner)
+            .reduce((s, c) => s + (c.amount || 0), 0) / 10000
+        : periodSignedProjects
+            .filter((p) => p.salesOwner === owner)
+            .reduce((s, p) => s + (p.expectedAmount || 0), 0) / 10000;
+      const chWan =
+        channels
+          .filter((ch) => ch.owner === owner)
+          .reduce((s, ch) => s + (ch.actualAmount || 0), 0) * (period === 'quarter' ? 0.35 : 1);
+      return directWan + chWan;
+    };
 
-    const salesRate = Number(((signedWan / totalTargetWan) * 100).toFixed(1));
-    const strategicRate = Number(((strategicSignedWan / strategicTargetWan) * 100).toFixed(1));
-    const collectRate = Number(((receivedWan / contractTotalWan) * 100).toFixed(1));
-
-    return [
-      {
-        title: period === 'year' ? '销售目标完成率' : '本季销售完成率',
-        value: salesRate,
-        hex: '#2356D8',
-        color: 'bg-[#2356D8]',
-        valueColor: 'text-[#2356D8]',
-        yoy: `¥${Math.round(signedWan).toLocaleString('zh-CN')}万`,
-        mom: `目标 ¥${Math.round(totalTargetWan).toLocaleString('zh-CN')}万`,
-        sparkline: [
-          Math.round(salesRate * 0.45),
-          Math.round(salesRate * 0.58),
-          Math.round(salesRate * 0.72),
-          Math.round(salesRate * 0.84),
-          Math.round(salesRate * 0.93),
-          salesRate,
-        ],
-        to: '/application/analysis/salesBoardQuarterlyStatistics',
-      },
-      {
-        title: period === 'year' ? '战略产品完成率' : '本季战略产品率',
-        value: strategicRate,
-        hex: '#0F8A5F',
-        color: 'bg-[#0F8A5F]',
-        valueColor: 'text-[#0F8A5F]',
-        yoy: `¥${Math.round(strategicSignedWan).toLocaleString('zh-CN')}万`,
-        mom: `目标 ¥${Math.round(strategicTargetWan).toLocaleString('zh-CN')}万`,
-        sparkline: [
-          Math.round(strategicRate * 0.42),
-          Math.round(strategicRate * 0.56),
-          Math.round(strategicRate * 0.69),
-          Math.round(strategicRate * 0.81),
-          Math.round(strategicRate * 0.92),
-          strategicRate,
-        ],
-        to: '/application/analysis/strategicProductsStatistics',
-      },
-      {
-        title: period === 'year' ? '公司回款完成率' : '本季回款完成率',
-        value: collectRate,
-        hex: '#D97706',
-        color: 'bg-[#D97706]',
-        valueColor: 'text-[#B45309]',
-        yoy: `已回 ¥${Math.round(receivedWan).toLocaleString('zh-CN')}万`,
-        mom: `应收 ¥${Math.round(contractTotalWan).toLocaleString('zh-CN')}万`,
-        sparkline: [
-          Math.round(collectRate * 0.52),
-          Math.round(collectRate * 0.64),
-          Math.round(collectRate * 0.74),
-          Math.round(collectRate * 0.83),
-          Math.round(collectRate * 0.91),
-          collectRate,
-        ],
-        to: '/application/commerce/contractsOverview',
-      },
-    ];
-  }, [period, hubData.salesContracts, channels, salesTargets, targetRatios.q4]);
-
-  const rankingItems: BenchmarkRankItem[] = useMemo(() => {
-    const allContracts = hubData.salesContracts || [];
-    const periodContracts =
-      period === 'quarter' ? allContracts.filter((c) => c.date >= '2026-10-01') : allContracts;
-    const qRatio = period === 'quarter' ? (targetRatios.q4 || 40) / 100 : 1;
-
-    let rows: BenchmarkRankItem[];
-    if (rankTab === 'personal') {
-      rows = salesTargets.map((t) => {
-        const tgt = Math.max(1, (t.productTargetWan + t.renewTargetWan) * qRatio);
-        const directWan =
-          periodContracts
-            .filter((c) => c.owner === t.owner)
-            .reduce((s, c) => s + (c.amount || 0), 0) / 10000;
-        const chWan =
-          channels.filter((ch) => ch.owner === t.owner).reduce((s, ch) => s + ch.actualAmount, 0) *
-          (period === 'quarter' ? 0.35 : 1);
-        const act = directWan + chWan;
+    const personalRankings = salesTargets
+      .map((t) => {
+        const tgt = ((t.productTargetWan || 0) + (t.renewTargetWan || 0)) * qRatio;
+        const act = calcOwnerActual(t.owner);
+        const rate = safeRate(act, tgt, 1);
         return {
           id: `emp-${t.owner}`,
           name: t.owner,
-          subtitle: `¥${Math.round(act)}万 / ${Math.round(tgt)}万`,
-          value: Number(((act / tgt) * 100).toFixed(1)),
-          actualWan: act,
-          targetWan: tgt,
+          subtitle: tgt > 0 ? `¥${Math.round(act)}万 / ${Math.round(tgt)}万` : '待设定目标',
+          value: rate,
+          actualWan: Number(act.toFixed(1)),
+          targetWan: Number(tgt.toFixed(1)),
         };
+      })
+      .sort((a, b) => b.value - a.value);
+
+    const deptMap = new Map<string, { tgt: number; act: number }>();
+    for (const t of salesTargets) {
+      const key = t.dept.split('（')[0];
+      const prev = deptMap.get(key) || { tgt: 0, act: 0 };
+      deptMap.set(key, {
+        tgt: prev.tgt + ((t.productTargetWan || 0) + (t.renewTargetWan || 0)) * qRatio,
+        act: prev.act + calcOwnerActual(t.owner),
       });
-    } else {
-      const deptMap = new Map<string, { tgt: number; act: number }>();
-      for (const t of salesTargets) {
-        const key = t.dept.split('（')[0];
-        const prev = deptMap.get(key) || { tgt: 0, act: 0 };
-        const directWan =
-          periodContracts
-            .filter((c) => c.owner === t.owner)
-            .reduce((s, c) => s + (c.amount || 0), 0) / 10000;
-        const chWan =
-          channels.filter((ch) => ch.owner === t.owner).reduce((s, ch) => s + ch.actualAmount, 0) *
-          (period === 'quarter' ? 0.35 : 1);
-        deptMap.set(key, {
-          tgt: prev.tgt + (t.productTargetWan + t.renewTargetWan) * qRatio,
-          act: prev.act + directWan + chWan,
-        });
-      }
-      rows = Array.from(deptMap.entries()).map(([name, v]) => ({
-        id: `dept-${name}`,
-        name,
-        subtitle: `¥${Math.round(v.act)}万 / ${Math.round(v.tgt)}万`,
-        value: Number(((v.act / Math.max(1, v.tgt)) * 100).toFixed(1)),
-        actualWan: v.act,
-        targetWan: v.tgt,
-      }));
     }
-    rows.sort((a, b) => b.value - a.value);
-    return rows;
-  }, [rankTab, period, hubData.salesContracts, channels, salesTargets, targetRatios.q4]);
+
+    const teamRankings = Array.from(deptMap.entries())
+      .map(([name, v]) => {
+        const rate = safeRate(v.act, v.tgt, 1);
+        return {
+          id: `dept-${name}`,
+          name,
+          subtitle: v.tgt > 0 ? `¥${Math.round(v.act)}万 / ${Math.round(v.tgt)}万` : '待设定目标',
+          value: rate,
+          actualWan: Number(v.act.toFixed(1)),
+          targetWan: Number(v.tgt.toFixed(1)),
+        };
+      })
+      .sort((a, b) => b.value - a.value);
+
+    return {
+      period,
+      degradedFromProjects: !contractFeatureEnabled,
+      metrics: [
+        {
+          key: 'sales',
+          title: period === 'year' ? '销售目标完成率' : '本季销售完成率',
+          rate: salesRate,
+          actualWan: Math.round(signedWan),
+          targetWan: Math.round(rawTotalTargetWan),
+          hasTarget: rawTotalTargetWan > 0,
+          sparkline: buildSpark(salesRate, [0.45, 0.58, 0.72, 0.84, 0.93, 1]),
+          to: '/application/analysis/salesBoardQuarterlyStatistics',
+        },
+        {
+          key: 'strategic',
+          title: period === 'year' ? '战略产品完成率' : '本季战略产品率',
+          rate: strategicRate,
+          actualWan: Math.round(strategicSignedWan),
+          targetWan: Math.round(rawStrategicTargetWan),
+          hasTarget: rawStrategicTargetWan > 0,
+          sparkline: buildSpark(strategicRate, [0.42, 0.56, 0.69, 0.81, 0.92, 1]),
+          to: '/application/analysis/strategicProductsStatistics',
+        },
+        {
+          key: 'collection',
+          title: period === 'year' ? '公司回款完成率' : '本季回款完成率',
+          rate: collectRate,
+          actualWan: Math.round(receivedWan),
+          targetWan: Math.round(contractTotalWan),
+          hasTarget: contractTotalWan > 0,
+          sparkline: buildSpark(collectRate, [0.52, 0.64, 0.74, 0.83, 0.91, 1]),
+          to: contractFeatureEnabled
+            ? '/application/commerce/contractsOverview'
+            : '/application/sales/projectManage',
+        },
+      ],
+      personalRankings,
+      teamRankings,
+    };
+  }, [
+    period,
+    hubData.salesContracts,
+    visibleProjects,
+    channels,
+    salesTargets,
+    targetRatios.q4,
+    contractFeatureEnabled,
+  ]);
+
+  // remote 模式优先拉取远程接口，异常优雅兜底
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    synergyApi
+      .getPortalOverview(period, localOverview, controller.signal)
+      .then((res) => {
+        if (!active) return;
+        if (res.source === 'remote' && res.data.metrics.length > 0) {
+          setRemoteOverview(res.data);
+        } else {
+          setRemoteOverview(null);
+          if (res.source === 'fallback' && res.fallbackReason) {
+            pushToast(`门户数据已切换本地展示（${res.fallbackReason}）`, 'info');
+          }
+        }
+      })
+      .catch(() => {
+        // 取消请求时静默忽略
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [period, localOverview, pushToast]);
+
+  const activeOverview = remoteOverview ?? localOverview;
+
+  const rankingItems: BenchmarkRankItem[] = useMemo(() => {
+    const list =
+      rankTab === 'personal' ? activeOverview.personalRankings : activeOverview.teamRankings;
+    return list.map((it) => ({
+      id: it.id,
+      name: it.name,
+      subtitle: it.subtitle,
+      value: Number.isFinite(it.value) ? it.value : 0,
+      actualWan: it.actualWan,
+      targetWan: it.targetWan,
+    }));
+  }, [activeOverview.personalRankings, activeOverview.teamRankings, rankTab]);
+
+  const rankingMean = useMemo(() => {
+    if (rankingItems.length === 0) return 0;
+    const sum = rankingItems.reduce((acc, item) => acc + (Number.isFinite(item.value) ? item.value : 0), 0);
+    return Number((sum / rankingItems.length).toFixed(1));
+  }, [rankingItems]);
+
+  const reachedTargetCount = useMemo(
+    () => rankingItems.filter((item) => item.value >= 100).length,
+    [rankingItems]
+  );
+
+  // 个人/团队均值排行榜 ECharts（单色商务蓝铂 + 顶部悬置均值线标签，数学级零重叠）
+  const rankingChartOption: EChartsOption = useMemo(() => {
+    const maxVal = Math.max(
+      ...rankingItems.map((it) => it.value),
+      rankingMean,
+      100
+    );
+    const axisMax = Math.max(120, Math.ceil((maxVal * 1.18) / 20) * 20);
+    const meanLabelText = `${rankTab === 'personal' ? '个人均值' : '团队均值'} ${formatSafePercent(rankingMean, 1)}`;
+
+    return {
+      animationDuration: 420,
+      tooltip: createRichAxisTooltip({
+        pointerType: 'shadow',
+        valueFormatter: (v) => formatSafePercent(v, 1),
+        footerFormatter: (items) => {
+          const idx = items[0]?.dataIndex;
+          if (typeof idx !== 'number' || !rankingItems[idx]) return null;
+          const row = rankingItems[idx];
+          const diff = Number((row.value - rankingMean).toFixed(1));
+          const diffColor = diff >= 0 ? '#0F8A5F' : '#64748B';
+          const diffSign = diff >= 0 ? '+' : '';
+          return `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <span>实际 / 目标</span>
+            <strong style="color:#0F172A;font-variant-numeric:tabular-nums;">¥${Math.round(row.actualWan || 0)}万 / ¥${Math.round(row.targetWan || 0)}万</strong>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:4px;">
+            <span>对比均值</span>
+            <strong style="color:${diffColor};font-variant-numeric:tabular-nums;">${diffSign}${diff.toFixed(1)}%</strong>
+          </div>`;
+        },
+      }),
+      grid: {
+        left: 8,
+        right: 72,
+        top: 38,
+        bottom: 14,
+        containLabel: true,
+      },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: axisMax,
+        splitNumber: 4,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: {
+          formatter: '{value}%',
+          color: OA_CHART_COLORS.muted,
+          fontSize: 11,
+          margin: 8,
+        },
+        splitLine: {
+          lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' },
+        },
+      },
+      yAxis: {
+        type: 'category',
+        inverse: true,
+        data: rankingItems.map((it) => it.name),
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: {
+          color: '#334155',
+          fontSize: 12,
+          fontWeight: 500,
+          width: 96,
+          overflow: 'truncate',
+          margin: 12,
+        },
+      },
+      series: [
+        {
+          name: '完成率',
+          type: 'bar',
+          barWidth: rankingItems.length > 6 ? 13 : 16,
+          showBackground: true,
+          backgroundStyle: {
+            color: '#F1F5F9',
+            borderRadius: [0, 6, 6, 0],
+          },
+          emphasis: {
+            focus: 'self',
+            itemStyle: {
+              shadowBlur: 10,
+              shadowColor: 'rgba(35, 86, 216, 0.22)',
+            },
+          },
+          label: {
+            show: true,
+            position: 'right',
+            distance: 8,
+            formatter: (params: unknown) => {
+              const val = Number((params as { value?: unknown })?.value ?? 0);
+              return formatSafePercent(val, 1);
+            },
+            fontSize: 11.5,
+            fontWeight: 600,
+            color: '#0F172A',
+            fontFamily: 'Inter, "PingFang SC", sans-serif',
+          },
+          markLine: {
+            symbol: ['none', 'none'],
+            silent: true,
+            animation: true,
+            lineStyle: {
+              color: '#0F8A5F',
+              type: 'dashed',
+              width: 1.5,
+            },
+            data: [
+              {
+                xAxis: rankingMean,
+                label: {
+                  show: true,
+                  position: 'end',
+                  distance: [0, 8],
+                  formatter: meanLabelText,
+                  backgroundColor: '#ECFDF5',
+                  borderColor: '#A7F3D0',
+                  borderWidth: 1,
+                  borderRadius: 6,
+                  padding: [3, 8],
+                  color: '#0F8A5F',
+                  fontSize: 11,
+                  fontWeight: 600,
+                },
+              },
+            ],
+          },
+          data: rankingItems.map((it, idx) => ({
+            value: it.value,
+            itemStyle: {
+              borderRadius: [0, 6, 6, 0],
+              color:
+                idx === 0 && it.value > 0
+                  ? hGradient('#2356D8', '#1B44B0')
+                  : it.value >= rankingMean && it.value > 0
+                  ? hGradient('#5B87F6', '#2356D8')
+                  : hGradient('#CBD5E1', '#94A3B8'),
+            },
+          })),
+        },
+      ],
+    };
+  }, [rankingItems, rankingMean, rankTab]);
+
+  const rankingChartEvents = useMemo(
+    () => ({
+      click: () => navigate('/application/analysis/salesBoardQuarterlyStatistics'),
+    }),
+    [navigate]
+  );
 
   const casesAndWiki = useMemo(
     () => articles.filter((a) => a.category === '公司案例集' || a.category === '知识库'),
@@ -222,11 +507,34 @@ export const EnterprisePortalPage: React.FC = () => {
   );
 
   const readingIdx = readingArticle ? articles.findIndex((a) => a.id === readingArticle.id) : -1;
+  const prevArticle = readingIdx > 0 ? articles[readingIdx - 1] : null;
+  const nextArticle =
+    readingIdx >= 0 && readingIdx < articles.length - 1 ? articles[readingIdx + 1] : null;
 
-  const openArticle = (art: InfoArticle) => {
-    markArticleRead(art.id);
-    setReadingArticleId(art.id);
-  };
+  const openArticle = useCallback(
+    (art: InfoArticle) => {
+      markArticleRead(art.id);
+      setReadingArticleId(art.id);
+      void synergyApi.markArticleRead(art.id);
+    },
+    [markArticleRead]
+  );
+
+  // 抽屉开启时支持键盘左右方向键流畅翻篇
+  useEffect(() => {
+    if (!readingArticle) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft' && prevArticle) {
+        e.preventDefault();
+        openArticle(prevArticle);
+      } else if (e.key === 'ArrowRight' && nextArticle) {
+        e.preventDefault();
+        openArticle(nextArticle);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [readingArticle, prevArticle, nextArticle, openArticle]);
 
   return (
     <PageShell>
@@ -239,7 +547,7 @@ export const EnterprisePortalPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 font-medium text-[#BE123C] ring-1 ring-inset ring-rose-200/80 transition hover:bg-rose-100"
           >
             <span>待办</span>
-            <strong className="tabular-nums font-semibold">{todoCount}</strong>
+            <strong className="font-semibold tabular-nums">{todoCount}</strong>
           </button>
           <button
             type="button"
@@ -247,7 +555,7 @@ export const EnterprisePortalPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF3FF] px-2.5 py-1 font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#E0E9FF]"
           >
             <span>待阅</span>
-            <strong className="tabular-nums font-semibold">{unreadCount}</strong>
+            <strong className="font-semibold tabular-nums">{unreadCount}</strong>
           </button>
           <button
             type="button"
@@ -263,10 +571,10 @@ export const EnterprisePortalPage: React.FC = () => {
           <SegmentedTabs
             layoutId="portal-period-pill"
             value={period}
-            onChange={(v) => setPeriod(v as 'year' | 'quarter')}
+            onChange={(v) => setPeriod(v as PortalPeriod)}
             options={[
-              { value: 'year', label: '本年' },
-              { value: 'quarter', label: '本季' },
+              { value: 'year', label: '本年度' },
+              { value: 'quarter', label: '本季度' },
             ]}
           />
           <button
@@ -279,55 +587,59 @@ export const EnterprisePortalPage: React.FC = () => {
         </div>
       </FilterToolbar>
 
-      {/* 商业化核心目标指标带 */}
-      <div className="grid grid-cols-1 gap-3.5 px-6 pt-4 md:grid-cols-3">
-        {metrics.map((m, idx) => {
-          const MetricIcon = idx === 0 ? Target : idx === 1 ? Sparkles : Wallet;
-          const chipCls =
-            idx === 0
-              ? 'bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/70'
-              : idx === 1
-              ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/70'
-              : 'bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200/70';
+      {/* 核心目标三率指标带（严格除零保护，分母为 0 恒显 0.0%） */}
+      <div className="grid grid-cols-1 gap-3.5 px-4 pt-4 md:grid-cols-3 lg:px-6">
+        {activeOverview.metrics.map((m, idx) => {
+          const visual = METRIC_VISUALS[idx] || METRIC_VISUALS[0];
+          const MetricIcon = visual.Icon;
+          const actualPrefix = m.key === 'collection' ? '已回' : '实绩';
+          const targetLabel = m.hasTarget
+            ? `${m.key === 'collection' ? '应收' : '目标'} ¥${m.targetWan.toLocaleString('zh-CN')}万`
+            : m.key === 'collection'
+            ? '暂无应收'
+            : '待设定目标';
+
           return (
             <button
-              key={m.title}
+              key={m.key}
               type="button"
               onClick={() => navigate(m.to)}
               className="group relative overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-4 pl-5 text-left shadow-card transition-all duration-150 hover:border-[#9BB8FD] hover:shadow-card-hover"
             >
               <span
-                className={`absolute bottom-3.5 left-0 top-3.5 w-[3px] rounded-r-full ${m.color}`}
+                className={`absolute bottom-3.5 left-0 top-3.5 w-[3px] rounded-r-full ${visual.bar}`}
                 aria-hidden="true"
               />
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-slate-500">{m.title}</span>
                 <div className="flex items-center gap-1.5">
-                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
-                    同比 {m.yoy}
+                  <span className="rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-slate-700 ring-1 ring-inset ring-[#DCE3EE]">
+                    {actualPrefix} ¥{m.actualWan.toLocaleString('zh-CN')}万
                   </span>
-                  <span className={`flex h-6 w-6 items-center justify-center rounded-md ${chipCls}`}>
+                  <span className={`flex h-6 w-6 items-center justify-center rounded-md ${visual.chip}`}>
                     <MetricIcon className="h-3.5 w-3.5" />
                   </span>
                 </div>
               </div>
               <div className="mt-2.5 flex items-end justify-between gap-2">
                 <div>
-                  <span className={`tabular-nums text-[26px] font-bold leading-none tracking-tight ${m.valueColor}`}>
-                    {m.value.toFixed(2)}%
+                  <span
+                    className={`tabular-nums text-[26px] font-bold leading-none tracking-tight ${visual.valueColor}`}
+                  >
+                    {formatSafePercent(m.rate, 1)}
                   </span>
-                  <div className="mt-1 inline-flex items-center gap-1 pl-2 text-xs font-medium tabular-nums text-slate-400">
-                    环比 {m.mom}
+                  <div className="mt-1.5 flex items-center gap-1 text-xs font-medium tabular-nums text-slate-400">
+                    <span>{targetLabel}</span>
                     <ArrowUpRight className="h-3.5 w-3.5 text-slate-300 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#2356D8]" />
                   </div>
                 </div>
-                <Sparkline data={m.sparkline} color={m.hex} width={88} height={30} />
+                <Sparkline data={m.sparkline} color={visual.hex} width={88} height={30} />
               </div>
               <BulletBar
-                value={m.value}
+                value={m.rate}
                 target={100}
-                color={m.hex}
-                animateKey={`${period}-${m.title}`}
+                color={visual.hex}
+                animateKey={`${period}-${m.key}`}
                 className="mt-3"
               />
             </button>
@@ -335,33 +647,92 @@ export const EnterprisePortalPage: React.FC = () => {
         })}
       </div>
 
-      <div className="space-y-4 p-6 pt-4">
-        {/* 排名图表 + 案例知识 */}
+      <div className="space-y-4 p-4 pt-4 lg:p-6 lg:pt-4">
+        {/* 目标完成排名 + 案例与知识库 */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <SurfaceCard
             title="目标完成排名"
             icon={<Trophy className="h-3.5 w-3.5" />}
             tone="brand"
             extra={
-              <SegmentedTabs
-                layoutId="portal-rank-pill"
-                value={rankTab}
-                onChange={(v) => setRankTab(v as 'personal' | 'team')}
-                options={[
-                  { value: 'personal', label: '个人' },
-                  { value: 'team', label: '团队' },
-                ]}
-              />
+              <div className="flex items-center gap-2">
+                <SegmentedTabs
+                  layoutId="portal-rank-pill"
+                  value={rankTab}
+                  onChange={(v) => setRankTab(v as 'personal' | 'team')}
+                  options={[
+                    { value: 'personal', label: '个人' },
+                    { value: 'team', label: '团队' },
+                  ]}
+                />
+                <div className="inline-flex items-center rounded-lg bg-[#EEF2F7] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setRankDisplayMode('chart')}
+                    title="均值对比柱图"
+                    className={`flex h-6 w-6 items-center justify-center rounded-[6px] transition ${
+                      rankDisplayMode === 'chart'
+                        ? 'bg-white text-[#2356D8] shadow-sm ring-1 ring-[#C7D8FE]'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRankDisplayMode('list')}
+                    title="榜单列表"
+                    className={`flex h-6 w-6 items-center justify-center rounded-[6px] transition ${
+                      rankDisplayMode === 'list'
+                        ? 'bg-white text-[#2356D8] shadow-sm ring-1 ring-[#C7D8FE]'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <AlignLeft className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
             }
             className="lg:col-span-7"
           >
-            <BenchmarkRankChart
-              items={rankingItems}
-              variant="attainment"
-              showAvatar={rankTab === 'personal'}
-              animateKey={`${period}-${rankTab}`}
-              onItemClick={() => navigate('/application/analysis/salesBoardQuarterlyStatistics')}
-            />
+            {rankDisplayMode === 'chart' ? (
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11.5px] tabular-nums text-slate-400">
+                  <div className="flex items-center gap-3">
+                    <span>
+                      均值{' '}
+                      <strong className="ml-0.5 font-semibold text-slate-800">
+                        {formatSafePercent(rankingMean, 1)}
+                      </strong>
+                    </span>
+                    <span className="h-3 w-px bg-[#E2E8F0]" aria-hidden="true" />
+                    <span>
+                      达标{' '}
+                      <strong className="ml-0.5 font-semibold text-[#0F8A5F]">
+                        {reachedTargetCount} / {rankingItems.length}
+                      </strong>
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">点击柱条查看季度明细</span>
+                </div>
+                <EChart
+                  key={`portal-rank-chart-${period}-${rankTab}`}
+                  option={rankingChartOption}
+                  height={Math.max(244, rankingItems.length * 38 + 54)}
+                  empty={rankingItems.length === 0}
+                  emptyText="暂无目标排名数据"
+                  onEvents={rankingChartEvents}
+                />
+              </div>
+            ) : (
+              <BenchmarkRankChart
+                items={rankingItems}
+                variant="attainment"
+                showAvatar={rankTab === 'personal'}
+                animateKey={`${period}-${rankTab}`}
+                onItemClick={() => navigate('/application/analysis/salesBoardQuarterlyStatistics')}
+              />
+            )}
           </SurfaceCard>
 
           <SurfaceCard
@@ -380,28 +751,32 @@ export const EnterprisePortalPage: React.FC = () => {
             className="lg:col-span-5"
           >
             <div className="divide-y divide-[#EDF2F7]">
-              {casesAndWiki.map((art) => (
-                <button
-                  key={art.id}
-                  type="button"
-                  onClick={() => openArticle(art)}
-                  className="group block w-full py-2.5 text-left first:pt-0 last:pb-0"
-                >
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                    <div className="flex items-center gap-2">
-                      {art.unread && <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />}
-                      <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
-                        {art.category}
-                      </span>
+              {casesAndWiki.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">暂无案例与知识内容</div>
+              ) : (
+                casesAndWiki.map((art) => (
+                  <button
+                    key={art.id}
+                    type="button"
+                    onClick={() => openArticle(art)}
+                    className="group block w-full py-2.5 text-left first:pt-0 last:pb-0"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                      <div className="flex items-center gap-2">
+                        {art.unread && <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />}
+                        <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
+                          {art.category}
+                        </span>
+                      </div>
+                      <span className="tabular-nums">{art.date}</span>
                     </div>
-                    <span className="tabular-nums">{art.date}</span>
-                  </div>
-                  <div className="mt-1.5 text-[13.5px] font-semibold text-slate-900 transition-colors group-hover:text-[#2356D8]">
-                    {art.title}
-                  </div>
-                  <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">{art.summary}</p>
-                </button>
-              ))}
+                    <div className="mt-1.5 text-[13.5px] font-semibold text-slate-900 transition-colors group-hover:text-[#2356D8]">
+                      {art.title}
+                    </div>
+                    <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">{art.summary}</p>
+                  </button>
+                ))
+              )}
             </div>
           </SurfaceCard>
         </div>
@@ -416,53 +791,78 @@ export const EnterprisePortalPage: React.FC = () => {
               layoutId="portal-info-tab"
               value={infoTab}
               onChange={(v) => setInfoTab(v as InfoArticle['category'])}
-              options={PORTAL_INFO_TABS.map((cat) => ({ value: cat, label: cat }))}
+              options={PORTAL_INFO_TABS.map((cat) => {
+                const catUnread = articles.filter((a) => a.category === cat && a.unread).length;
+                return {
+                  value: cat,
+                  label: cat,
+                  count: catUnread > 0 ? catUnread : undefined,
+                };
+              })}
             />
           }
           noPadding
         >
           <div className="divide-y divide-[#EDF2F7]">
-            {activeInfoList.map((art) => (
-              <button
-                key={art.id}
-                type="button"
-                onClick={() => openArticle(art)}
-                className="group flex w-full items-center justify-between gap-4 px-5 py-3 text-left transition hover:bg-[#F5F8FF]/85"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    {art.unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2356D8]" />}
-                    <span className="truncate text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                      {art.title}
-                    </span>
+            {activeInfoList.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">该栏目暂无资讯</div>
+            ) : (
+              activeInfoList.map((art) => (
+                <button
+                  key={art.id}
+                  type="button"
+                  onClick={() => openArticle(art)}
+                  className="group flex w-full items-center justify-between gap-4 px-5 py-3 text-left transition hover:bg-[#F5F8FF]/85"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      {art.unread && (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2356D8]" />
+                      )}
+                      {art.pinned && (
+                        <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                          置顶
+                        </span>
+                      )}
+                      <span className="truncate text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                        {art.title}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate text-xs text-slate-500">{art.summary}</p>
                   </div>
-                  <p className="mt-0.5 truncate text-xs text-slate-500">{art.summary}</p>
-                </div>
-                <div className="flex shrink-0 items-center gap-4 text-xs text-slate-400">
-                  <span className="hidden sm:inline text-slate-500">{art.author}</span>
-                  <span className="tabular-nums">{art.date}</span>
-                  <ArrowRight className="h-3.5 w-3.5 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-[#2356D8]" />
-                </div>
-              </button>
-            ))}
+                  <div className="flex shrink-0 items-center gap-4 text-xs text-slate-400">
+                    <span className="hidden text-slate-500 sm:inline">{art.author}</span>
+                    <span className="tabular-nums">{art.date}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-[#2356D8]" />
+                  </div>
+                </button>
+              ))
+            )}
           </div>
         </SurfaceCard>
       </div>
 
+      {/* 资讯阅读抽屉：支持上一篇/下一篇翻阅与自动已读回执 */}
       <Drawer
         open={Boolean(readingArticle)}
         onClose={() => setReadingArticleId(null)}
         title={readingArticle?.title || ''}
         subtitle={
           readingArticle
-            ? `${readingArticle.category} · ${readingArticle.author} · ${readingArticle.date} · 阅读 ${readingArticle.views}`
+            ? `${readingArticle.author} · ${readingArticle.date} · 阅读 ${readingArticle.views} 次`
             : ''
         }
         badge={
           readingArticle ? (
-            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
-              {readingArticle.category}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+                {readingArticle.category}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                <CheckCircle2 className="h-3 w-3" />
+                已阅
+              </span>
+            </div>
           ) : undefined
         }
         tone="brand"
@@ -472,7 +872,9 @@ export const EnterprisePortalPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                navigator.clipboard?.writeText(`${readingArticle.title} - ${window.location.href}`).catch(() => {});
+                navigator.clipboard
+                  ?.writeText(`${readingArticle.title} - ${window.location.href}`)
+                  .catch(() => {});
                 pushToast('已复制链接', 'info');
               }}
               className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white hover:text-slate-700"
@@ -484,24 +886,33 @@ export const EnterprisePortalPage: React.FC = () => {
         }
         footer={
           readingArticle ? (
-            <div className="flex w-full items-center justify-between text-xs">
+            <div className="flex w-full items-center justify-between gap-2 text-xs">
               <button
                 type="button"
-                disabled={readingIdx <= 0}
-                onClick={() => readingIdx > 0 && openArticle(articles[readingIdx - 1])}
-                className="oa-btn-ghost h-8 text-xs disabled:opacity-40"
+                disabled={!prevArticle}
+                onClick={() => prevArticle && openArticle(prevArticle)}
+                className="oa-btn-ghost h-8 max-w-[40%] text-xs disabled:opacity-40"
+                title={prevArticle?.title}
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                上一篇
+                <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {prevArticle ? `上一篇：${prevArticle.title}` : '已是第一篇'}
+                </span>
               </button>
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
+                {readingIdx + 1} / {articles.length}
+              </span>
               <button
                 type="button"
-                disabled={readingIdx >= articles.length - 1}
-                onClick={() => readingIdx < articles.length - 1 && openArticle(articles[readingIdx + 1])}
-                className="oa-btn-ghost h-8 text-xs disabled:opacity-40"
+                disabled={!nextArticle}
+                onClick={() => nextArticle && openArticle(nextArticle)}
+                className="oa-btn-ghost h-8 max-w-[40%] text-xs disabled:opacity-40"
+                title={nextArticle?.title}
               >
-                下一篇
-                <ArrowRight className="h-3.5 w-3.5" />
+                <span className="truncate">
+                  {nextArticle ? `下一篇：${nextArticle.title}` : '已是最后一篇'}
+                </span>
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" />
               </button>
             </div>
           ) : null
@@ -510,10 +921,10 @@ export const EnterprisePortalPage: React.FC = () => {
         {readingArticle && (
           <div className="space-y-4">
             <div className="rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/65 px-4 py-3 text-xs leading-relaxed text-slate-700">
-              <span className="mr-1.5 font-semibold text-[#1D46B8]">核心摘要：</span>
+              <span className="mr-1.5 font-semibold text-[#1D46B8]">摘要：</span>
               {readingArticle.summary}
             </div>
-            <DrawerSection title="正文详情" icon={<BookOpen className="h-3.5 w-3.5" />} tone="brand">
+            <DrawerSection title="正文" icon={<BookOpen className="h-3.5 w-3.5" />} tone="brand">
               <div className="whitespace-pre-line text-sm leading-7 text-slate-800">
                 {readingArticle.content}
               </div>

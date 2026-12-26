@@ -1,5 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import { BookOpen, Plus } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Tree, type TreeDataNode } from 'antd';
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  FolderOpen,
+  Megaphone,
+  Pin,
+  Plus,
+  Users,
+} from 'lucide-react';
 import { getLeafChipStyle, getNavIcon } from '@/config/navIcons';
 import { useOAStore } from '@/store/OAStoreContext';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
@@ -8,7 +22,9 @@ import {
   DataTableCard,
   FilterToolbar,
   PageShell,
+  ProgressBar,
   SearchPillInput,
+  SegmentedTabs,
 } from '@/components/ui/StripeKit';
 import {
   SortableTh,
@@ -17,22 +33,46 @@ import {
   cycleSort,
   type SortState,
 } from '@/components/ui/TableKit';
+import { ORG_EMPLOYEES } from '@/mock/businessData';
+import { formatSafePercent, safeRate, synergyApi } from '@/services/api/synergy.api';
+import { getTodayStr } from '@/utils/date';
 import type { InfoArticle } from '@/types/oa';
 
-const CATEGORIES: ('全部' | InfoArticle['category'])[] = [
-  '全部',
+type CatalogKey =
+  | '全部'
+  | 'group:notice'
+  | 'group:knowledge'
+  | 'group:culture'
+  | InfoArticle['category'];
+
+const ALL_CATEGORIES: InfoArticle['category'][] = [
   '公司公告',
   '公司制度',
-  '业务流程',
+  '行政服务',
   '知识库',
   '公司案例集',
+  '业务流程',
   '公司文化与员工文采',
   '行业信息资讯',
-  '行政服务',
 ];
 
-const CATEGORY_ICONS: Record<'全部' | InfoArticle['category'], string> = {
+const GROUP_CHILDREN: Record<'group:notice' | 'group:knowledge' | 'group:culture', InfoArticle['category'][]> = {
+  'group:notice': ['公司公告', '公司制度', '行政服务'],
+  'group:knowledge': ['知识库', '公司案例集', '业务流程'],
+  'group:culture': ['公司文化与员工文采', '行业信息资讯'],
+};
+
+const GROUP_LABELS: Record<'group:notice' | 'group:knowledge' | 'group:culture', string> = {
+  'group:notice': '公告与制度',
+  'group:knowledge': '知识与案例',
+  'group:culture': '文化与行业',
+};
+
+const CATEGORY_ICONS: Record<string, string> = {
   全部: 'Layers',
+  'group:notice': 'Megaphone',
+  'group:knowledge': 'BookOpen',
+  'group:culture': 'Sparkles',
   公司公告: 'Megaphone',
   公司制度: 'BookMarked',
   业务流程: 'GitBranch',
@@ -43,99 +83,467 @@ const CATEGORY_ICONS: Record<'全部' | InfoArticle['category'], string> = {
   行政服务: 'Building2',
 };
 
+const QUICK_ANNOUNCEMENT_TEMPLATES: {
+  label: string;
+  category: InfoArticle['category'];
+  audience: string;
+  title: string;
+  summary: string;
+  content: string;
+  pinned?: boolean;
+}[] = [
+  {
+    label: '全员通知',
+    category: '公司公告',
+    audience: '全体员工',
+    title: '关于本周五全员季度经营复盘会的通知',
+    summary: '周五 14:30 于总部三楼多功能厅召开，请各部门负责人提前提交复盘材料。',
+    content:
+      '各位同事：\n\n公司定于本周五 14:30—16:30 召开季度经营复盘与下阶段重点客户协同会。\n1. 请销售、售前、商务与交付负责人于周四 18:00 前更新项目进度与回款计划；\n2. 驻外同事通过企微会议室同步接入。\n\n请阅读后确认回执。',
+    pinned: true,
+  },
+  {
+    label: '制度更新',
+    category: '公司制度',
+    audience: '销售/商务/财务',
+    title: '《费用报销与差旅票据合规审核补充规定》',
+    summary: '明确项目差旅电子发票归档周期与 5000 元以上招待费事前审批要求。',
+    content:
+      '一、差旅报销须在返程后 7 个工作日内提交电子发票与行程单；\n二、单笔超 5000 元的客户招待费须由部门主管前置审批；\n三、本规定自发布之日起执行。',
+  },
+  {
+    label: '标杆案例',
+    category: '公司案例集',
+    audience: '全体员工',
+    title: '【案例复盘】大型制造集团零信任与终端防泄密一体化落地',
+    summary: '实现研发与生产双网隔离及文档加密全覆盖，项目交付周期缩短 30%。',
+    content:
+      '客户痛点：多厂区远程接入缺乏细粒度鉴权，核心图纸外发难追溯。\n落地效果：上线后终端密级管控覆盖率达 100%，获客户年度优秀供应商表彰。',
+  },
+];
+
+const ACTIVE_EMPLOYEES = ORG_EMPLOYEES.filter((emp) => emp.status === '在职');
+
+function getAudienceMembers(audience: string) {
+  if (!audience || audience.includes('全员') || audience.includes('全体')) {
+    return ACTIVE_EMPLOYEES;
+  }
+  const matched = ACTIVE_EMPLOYEES.filter((emp) => {
+    const text = `${emp.dept}${emp.role}${emp.title}`;
+    return (
+      (audience.includes('销售') && text.includes('销售')) ||
+      (audience.includes('售前') && text.includes('售前')) ||
+      (audience.includes('商务') && text.includes('商务')) ||
+      (audience.includes('财务') && text.includes('财务')) ||
+      (audience.includes('交付') && text.includes('交付')) ||
+      (audience.includes('管理') && (text.includes('总监') || text.includes('经理') || text.includes('管理')))
+    );
+  });
+  return matched.length > 0 ? matched : ACTIVE_EMPLOYEES;
+}
+
+function hashSeed(str: string): number {
+  let h = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    h = (h * 31 + str.charCodeAt(i)) % 997;
+  }
+  return Math.abs(h);
+}
+
 export const InfoReleasePage: React.FC = () => {
-  const { articles, addArticle, markArticleRead, user } = useOAStore();
-  const [selectedCat, setSelectedCat] = useState<'全部' | InfoArticle['category']>('全部');
+  const { articles, addArticle, markArticleRead, user, pushToast } = useOAStore();
+  const [selectedKey, setSelectedKey] = useState<CatalogKey>('全部');
+  const [readFilter, setReadFilter] = useState<'all' | 'unread' | 'read'>('all');
   const [keyword, setKeyword] = useState('');
-  const [reading, setReading] = useState<InfoArticle | null>(null);
+  const [readingId, setReadingId] = useState<string | null>(null);
+  const [showReceiptDetail, setShowReceiptDetail] = useState(false);
+  const [receiptTab, setReceiptTab] = useState<'read' | 'unread'>('read');
   const [createOpen, setCreateOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [sortState, setSortState] = useState<SortState | null>(null);
+  const [localReadByMe, setLocalReadByMe] = useState<Record<string, boolean>>({});
 
   const [newTitle, setNewTitle] = useState('');
   const [newCat, setNewCat] = useState<InfoArticle['category']>('公司公告');
   const [newAudience, setNewAudience] = useState('全体员工');
+  const [newPinned, setNewPinned] = useState(false);
   const [newSummary, setNewSummary] = useState('');
   const [newContent, setNewContent] = useState('');
 
+  // 与后端文章列表探活联动（remote 模式加载最新列表，mock 模式直接使用 Store）
+  useEffect(() => {
+    const controller = new AbortController();
+    void synergyApi
+      .listArticles({ keyword: keyword.trim() || undefined }, articles, controller.signal)
+      .catch(() => {});
+    return () => controller.abort();
+  }, [articles, keyword]);
+
+  const computeReceiptStats = useCallback(
+    (art: InfoArticle) => {
+      const targetMembers = getAudienceMembers(art.targetAudience);
+      const total = targetMembers.length;
+      const seed = hashSeed(art.id);
+      const meName = user?.name || '';
+      const selfHasRead = !art.unread || Boolean(localReadByMe[art.id]);
+
+      const readMembers: typeof targetMembers = [];
+      const unreadMembers: typeof targetMembers = [];
+
+      targetMembers.forEach((emp, idx) => {
+        if (emp.name === meName) {
+          if (selfHasRead) readMembers.push(emp);
+          else unreadMembers.push(emp);
+          return;
+        }
+        // 新发未阅文章默认仅作者已读，历史文章按阅读量映射稳定回执名单
+        const isAuthor = art.author.includes(emp.name);
+        const ratio = art.views <= 2 ? 0.12 : Math.min(0.92, Math.max(0.45, art.views / 360));
+        const threshold = Math.round(ratio * 100);
+        const slot = (seed + idx * 37) % 100;
+        if (isAuthor || slot < threshold) {
+          readMembers.push(emp);
+        } else {
+          unreadMembers.push(emp);
+        }
+      });
+
+      const readRate = safeRate(readMembers.length, total, 1);
+      return {
+        total,
+        readCount: readMembers.length,
+        unreadCount: unreadMembers.length,
+        readRate,
+        readMembers,
+        unreadMembers,
+        selfHasRead,
+      };
+    },
+    [localReadByMe, user?.name]
+  );
+
+  // 构建 antd Tree 二级分类目录树
+  const catalogTreeData: TreeDataNode[] = useMemo(() => {
+    const countByCat = (cats: InfoArticle['category'][]) =>
+      articles.filter((a) => cats.includes(a.category)).length;
+    const unreadByCat = (cats: InfoArticle['category'][]) =>
+      articles.filter((a) => cats.includes(a.category) && a.unread).length;
+
+    const renderNodeTitle = (
+      key: CatalogKey,
+      label: string,
+      count: number,
+      unreadCnt: number,
+      isGroup = false
+    ) => {
+      const active = selectedKey === key;
+      const NodeIcon = getNavIcon(CATEGORY_ICONS[key] || 'Folder');
+      return (
+        <div className="flex w-full items-center justify-between gap-2 py-0.5 pr-1 text-xs">
+          <span className="flex min-w-0 items-center gap-2">
+            {isGroup ? (
+              <FolderOpen
+                className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-[#2356D8]' : 'text-slate-400'}`}
+              />
+            ) : (
+              <span
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] ${
+                  active ? 'bg-[#2356D8] text-white' : getLeafChipStyle(label)
+                }`}
+              >
+                <NodeIcon className="h-3 w-3" />
+              </span>
+            )}
+            <span
+              className={`truncate ${
+                active
+                  ? 'font-semibold text-[#1D46B8]'
+                  : isGroup
+                  ? 'font-semibold text-slate-700'
+                  : 'font-medium text-slate-600'
+              }`}
+            >
+              {label}
+            </span>
+          </span>
+          <span className="flex shrink-0 items-center gap-1.5">
+            {unreadCnt > 0 && <span className="h-1.5 w-1.5 rounded-full bg-[#2356D8]" />}
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums ${
+                active ? 'bg-[#EEF3FF] text-[#1D46B8]' : 'bg-[#E5EBF3] text-slate-500'
+              }`}
+            >
+              {count}
+            </span>
+          </span>
+        </div>
+      );
+    };
+
+    const groups: ('group:notice' | 'group:knowledge' | 'group:culture')[] = [
+      'group:notice',
+      'group:knowledge',
+      'group:culture',
+    ];
+
+    return [
+      {
+        key: '全部',
+        title: renderNodeTitle(
+          '全部',
+          '全部资讯',
+          articles.length,
+          articles.filter((a) => a.unread).length
+        ),
+      },
+      ...groups.map((gKey) => {
+        const childrenCats = GROUP_CHILDREN[gKey];
+        return {
+          key: gKey,
+          title: renderNodeTitle(
+            gKey,
+            GROUP_LABELS[gKey],
+            countByCat(childrenCats),
+            unreadByCat(childrenCats),
+            true
+          ),
+          children: childrenCats.map((cat) => ({
+            key: cat,
+            title: renderNodeTitle(cat, cat, countByCat([cat]), unreadByCat([cat])),
+          })),
+        };
+      }),
+    ];
+  }, [articles, selectedKey]);
+
+  const activeCategoryLabel = useMemo(() => {
+    if (selectedKey === '全部') return '全部资讯';
+    if (selectedKey in GROUP_LABELS) {
+      return GROUP_LABELS[selectedKey as keyof typeof GROUP_LABELS];
+    }
+    return selectedKey;
+  }, [selectedKey]);
+
   const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
     const base = articles.filter((a) => {
-      if (selectedCat !== '全部' && a.category !== selectedCat) return false;
-      if (keyword.trim() && !a.title.toLowerCase().includes(keyword.trim().toLowerCase())) return false;
+      if (selectedKey !== '全部') {
+        if (selectedKey in GROUP_CHILDREN) {
+          const cats = GROUP_CHILDREN[selectedKey as keyof typeof GROUP_CHILDREN];
+          if (!cats.includes(a.category)) return false;
+        } else if (a.category !== selectedKey) {
+          return false;
+        }
+      }
+      if (readFilter === 'unread' && !a.unread) return false;
+      if (readFilter === 'read' && a.unread) return false;
+      if (
+        kw &&
+        !a.title.toLowerCase().includes(kw) &&
+        !a.summary.toLowerCase().includes(kw) &&
+        !a.author.toLowerCase().includes(kw)
+      ) {
+        return false;
+      }
       return true;
     });
-    if (!sortState) return base;
-    const { key, dir } = sortState;
-    return [...base].sort((a, b) => {
-      if (key === 'views') return dir === 'asc' ? a.views - b.views : b.views - a.views;
-      return dir === 'asc'
-        ? String(a[key as keyof InfoArticle] ?? '').localeCompare(String(b[key as keyof InfoArticle] ?? ''), 'zh-CN')
-        : String(b[key as keyof InfoArticle] ?? '').localeCompare(String(a[key as keyof InfoArticle] ?? ''), 'zh-CN');
+
+    const sorted = [...base].sort((a, b) => {
+      if (sortState) {
+        const { key, dir } = sortState;
+        if (key === 'views') return dir === 'asc' ? a.views - b.views : b.views - a.views;
+        return dir === 'asc'
+          ? String(a[key as keyof InfoArticle] ?? '').localeCompare(
+              String(b[key as keyof InfoArticle] ?? ''),
+              'zh-CN'
+            )
+          : String(b[key as keyof InfoArticle] ?? '').localeCompare(
+              String(a[key as keyof InfoArticle] ?? ''),
+              'zh-CN'
+            );
+      }
+      // 默认置顶优先，其次按日期降序
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      return b.date.localeCompare(a.date);
     });
-  }, [articles, selectedCat, keyword, sortState]);
+
+    return sorted;
+  }, [articles, selectedKey, readFilter, keyword, sortState]);
+
+  const avgReadRate = useMemo(() => {
+    if (filtered.length === 0) return 0;
+    const sum = filtered.reduce((acc, art) => acc + computeReceiptStats(art).readRate, 0);
+    return Number((sum / filtered.length).toFixed(1));
+  }, [filtered, computeReceiptStats]);
+
+  const readingArticle = useMemo(
+    () => articles.find((a) => a.id === readingId) || null,
+    [articles, readingId]
+  );
+
+  const readingFilteredIdx = readingArticle
+    ? filtered.findIndex((a) => a.id === readingArticle.id)
+    : -1;
+  const prevFilteredArt = readingFilteredIdx > 0 ? filtered[readingFilteredIdx - 1] : null;
+  const nextFilteredArt =
+    readingFilteredIdx >= 0 && readingFilteredIdx < filtered.length - 1
+      ? filtered[readingFilteredIdx + 1]
+      : null;
+
+  const readingReceipt = useMemo(
+    () => (readingArticle ? computeReceiptStats(readingArticle) : null),
+    [readingArticle, computeReceiptStats]
+  );
+
+  const openArticle = useCallback(
+    (art: InfoArticle) => {
+      markArticleRead(art.id);
+      setLocalReadByMe((prev) => ({ ...prev, [art.id]: true }));
+      setReadingId(art.id);
+      setShowReceiptDetail(false);
+      void synergyApi.markArticleRead(art.id);
+    },
+    [markArticleRead]
+  );
+
+  const handlePublish = async () => {
+    if (!newTitle.trim() || !newContent.trim()) {
+      pushToast('请填写标题和正文', 'warning');
+      return;
+    }
+    setPublishing(true);
+    const today = getTodayStr();
+    const draftPayload = {
+      category: newCat,
+      title: newTitle.trim(),
+      author: user?.name || '向望俊',
+      targetAudience: newAudience.trim() || '全体员工',
+      version: 'V1.0',
+      date: today,
+      pinned: newPinned,
+      unread: true,
+      summary: newSummary.trim() || newContent.trim().slice(0, 60),
+      content: newContent.trim(),
+    };
+
+    try {
+      const res = await synergyApi.createArticle(draftPayload);
+      addArticle({
+        category: res.data.category,
+        title: res.data.title,
+        author: res.data.author,
+        targetAudience: res.data.targetAudience,
+        version: res.data.version,
+        date: res.data.date,
+        pinned: res.data.pinned,
+        unread: true,
+        summary: res.data.summary,
+        content: res.data.content,
+      });
+      if (res.source === 'fallback' && res.fallbackReason) {
+        pushToast(`已保存至本地列表（${res.fallbackReason}）`, 'info');
+      }
+      setNewTitle('');
+      setNewSummary('');
+      setNewContent('');
+      setNewPinned(false);
+      setCreateOpen(false);
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const applyTemplate = (tpl: (typeof QUICK_ANNOUNCEMENT_TEMPLATES)[number]) => {
+    setNewCat(tpl.category);
+    setNewAudience(tpl.audience);
+    setNewTitle(tpl.title);
+    setNewSummary(tpl.summary);
+    setNewContent(tpl.content);
+    setNewPinned(Boolean(tpl.pinned));
+  };
 
   return (
     <PageShell className="flex min-h-full">
       <div className="flex min-h-0 flex-1">
-        <aside className="hidden w-56 shrink-0 border-r border-[#E2E8F0] bg-[#F3F6FA] p-3 md:block">
-          <div className="mb-2 px-2.5 text-[11px] font-semibold tracking-wide text-slate-400">资讯栏目</div>
-          <div className="space-y-1">
-            {CATEGORIES.map((cat) => {
-              const count =
-                cat === '全部' ? articles.length : articles.filter((a) => a.category === cat).length;
-              const active = selectedCat === cat;
-              const CatIcon = getNavIcon(CATEGORY_ICONS[cat]);
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setSelectedCat(cat)}
-                  className={`group relative flex w-full items-center justify-between gap-2 rounded-[8px] py-2 pl-2.5 pr-2 text-xs transition ${
-                    active
-                      ? 'bg-white font-semibold text-[#1D46B8] shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-1 ring-[#C7D8FE]'
-                      : 'font-medium text-slate-600 hover:bg-white/80 hover:text-slate-900'
-                  }`}
-                >
-                  {active && (
-                    <span className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full bg-[#2356D8]" />
-                  )}
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span
-                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] ${
-                        active ? 'bg-[#2356D8] text-white' : getLeafChipStyle(cat)
-                      }`}
-                    >
-                      <CatIcon className="h-3 w-3" />
-                    </span>
-                    <span className="truncate">{cat}</span>
-                  </span>
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ${
-                      active ? 'bg-[#EEF3FF] text-[#1D46B8]' : 'bg-[#E5EBF3] text-slate-500'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
+        {/* 左侧成熟 antd Tree 资讯目录树 */}
+        <aside className="hidden w-64 shrink-0 border-r border-[#E2E8F0] bg-[#F3F6FA] p-3 md:flex md:flex-col">
+          <div className="mb-2.5 flex items-center justify-between px-2">
+            <span className="text-[11.5px] font-semibold tracking-wide text-slate-500">
+              资讯目录树
+            </span>
+            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#1D46B8]">
+              未读 {articles.filter((a) => a.unread).length}
+            </span>
+          </div>
+          <div className="flex-1 overflow-y-auto pr-0.5">
+            <Tree
+              blockNode
+              defaultExpandAll
+              selectedKeys={[selectedKey]}
+              treeData={catalogTreeData}
+              onSelect={(keys) => {
+                if (keys.length > 0) {
+                  setSelectedKey(String(keys[0]) as CatalogKey);
+                }
+              }}
+              className="[&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-title]:block [&_.ant-tree-title]:w-full"
+              style={{ background: 'transparent' }}
+            />
           </div>
         </aside>
 
         <div className="min-w-0 flex-1">
           <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="text-xs font-medium text-slate-500 tabular-nums">
-              <span className="font-semibold text-slate-900">{selectedCat}</span> · 共 {filtered.length} 篇
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* 窄屏目录快选 */}
+              <select
+                value={selectedKey}
+                onChange={(e) => setSelectedKey(e.target.value as CatalogKey)}
+                className="oa-input h-8 w-auto py-1 text-xs md:hidden"
+              >
+                <option value="全部">全部资讯</option>
+                {ALL_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+
+              <span className="hidden text-xs font-medium tabular-nums text-slate-500 md:inline">
+                <span className="font-semibold text-slate-900">{activeCategoryLabel}</span> ·{' '}
+                {filtered.length} 篇
+              </span>
+
+              <SegmentedTabs
+                layoutId="info-release-read-filter"
+                value={readFilter}
+                onChange={(v) => setReadFilter(v as 'all' | 'unread' | 'read')}
+                options={[
+                  { value: 'all', label: '全部' },
+                  {
+                    value: 'unread',
+                    label: '未读',
+                    count: articles.filter((a) => a.unread).length,
+                  },
+                  { value: 'read', label: '已读' },
+                ]}
+              />
             </div>
+
             <div className="flex items-center gap-2">
               <SearchPillInput
                 value={keyword}
                 onChange={setKeyword}
-                placeholder="搜索资讯标题..."
+                placeholder="搜索标题、摘要或发布人..."
                 widthClass="w-56"
               />
-              <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-brand h-8 px-3.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="oa-btn-brand h-8 px-3.5 text-xs"
+              >
                 <Plus className="h-3.5 w-3.5" />
-                发布资讯
+                发布公告
               </button>
             </div>
           </FilterToolbar>
@@ -161,6 +569,7 @@ export const InfoReleasePage: React.FC = () => {
                       className="px-3"
                     />
                     <th className="whitespace-nowrap px-3 py-2.5">发布人</th>
+                    <th className="whitespace-nowrap px-3 py-2.5">已读回执</th>
                     <SortableTh
                       label="阅读 / 版本"
                       sortKey="views"
@@ -174,57 +583,86 @@ export const InfoReleasePage: React.FC = () => {
                 <tbody>
                   {filtered.length === 0 ? (
                     <TableEmptyState
-                      colSpan={5}
+                      colSpan={6}
                       title="暂无匹配资讯"
                       onReset={
-                        keyword || selectedCat !== '全部'
+                        keyword || selectedKey !== '全部' || readFilter !== 'all'
                           ? () => {
                               setKeyword('');
-                              setSelectedCat('全部');
+                              setSelectedKey('全部');
+                              setReadFilter('all');
                             }
                           : undefined
                       }
                     />
                   ) : (
-                    filtered.map((art) => (
-                      <tr
-                        key={art.id}
-                        onClick={() => {
-                          markArticleRead(art.id);
-                          setReading(art);
-                        }}
-                        className={`oa-row group cursor-pointer ${
-                          art.unread ? 'bg-[#F8FAFF]/60 shadow-[inset_3px_0_0_#2356D8]' : ''
-                        }`}
-                      >
-                        <td className="whitespace-nowrap pl-5 pr-3 py-3 text-xs tabular-nums text-slate-400">
-                          {art.date}
-                        </td>
-                        <td className="max-w-[380px] px-3 py-3">
-                          <div className="flex items-center gap-2 font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                            {art.unread && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2356D8]" />}
-                            <span className="truncate">{art.title}</span>
-                          </div>
-                          {art.summary && (
-                            <div className="mt-0.5 truncate text-[11px] text-slate-400">{art.summary}</div>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-3">
-                          <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
-                            {art.category}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-3">
-                          <AvatarChip name={art.author} showName />
-                        </td>
-                        <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right text-xs tabular-nums">
-                          <span className="font-medium text-slate-600">{art.views} 阅读</span>
-                          <span className="ml-2 rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] text-slate-400">
-                            {art.version}
-                          </span>
-                        </td>
-                      </tr>
-                    ))
+                    filtered.map((art) => {
+                      const receipt = computeReceiptStats(art);
+                      return (
+                        <tr
+                          key={art.id}
+                          onClick={() => openArticle(art)}
+                          className={`oa-row group cursor-pointer ${
+                            art.unread ? 'bg-[#F8FAFF]/60 shadow-[inset_3px_0_0_#2356D8]' : ''
+                          }`}
+                        >
+                          <td className="whitespace-nowrap pl-5 pr-3 py-3 text-xs tabular-nums text-slate-400">
+                            {art.date}
+                          </td>
+                          <td className="max-w-[360px] px-3 py-3">
+                            <div className="flex items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                              {art.unread && (
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2356D8]" />
+                              )}
+                              {art.pinned && (
+                                <Pin className="h-3 w-3 shrink-0 text-[#2356D8]" aria-label="置顶" />
+                              )}
+                              <span className="truncate">{art.title}</span>
+                            </div>
+                            {art.summary && (
+                              <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                                {art.summary}
+                              </div>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3">
+                            <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
+                              {art.category}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3">
+                            <AvatarChip name={art.author} showName />
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3">
+                            <div className="w-28">
+                              <div className="mb-1 flex items-center justify-between text-[11px] tabular-nums">
+                                <span className="font-semibold text-slate-700">
+                                  {receipt.readCount}/{receipt.total} 人
+                                </span>
+                                <span
+                                  className={`font-semibold ${
+                                    receipt.readRate >= 80 ? 'text-[#0F8A5F]' : 'text-[#2356D8]'
+                                  }`}
+                                >
+                                  {formatSafePercent(receipt.readRate, 0)}
+                                </span>
+                              </div>
+                              <ProgressBar
+                                value={receipt.readRate}
+                                tone={receipt.readRate >= 80 ? 'emerald' : 'brand'}
+                                showLabel={false}
+                              />
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right text-xs tabular-nums">
+                            <span className="font-medium text-slate-600">{art.views} 阅读</span>
+                            <span className="ml-2 rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] text-slate-400">
+                              {art.version}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -238,116 +676,289 @@ export const InfoReleasePage: React.FC = () => {
                   value: `${filtered.filter((a) => a.unread).length} 篇`,
                   tone: 'brand',
                 },
+                {
+                  label: '平均已读率',
+                  value: formatSafePercent(avgReadRate, 1),
+                  tone: 'emerald',
+                },
               ]}
             />
           </DataTableCard>
         </div>
       </div>
 
+      {/* 阅读与已读回执抽屉 */}
       <Drawer
-        open={Boolean(reading)}
-        onClose={() => setReading(null)}
-        title={reading?.title || ''}
-        subtitle={reading ? `${reading.category} · ${reading.author} · ${reading.date}` : ''}
+        open={Boolean(readingArticle)}
+        onClose={() => setReadingId(null)}
+        title={readingArticle?.title || ''}
+        subtitle={
+          readingArticle
+            ? `${readingArticle.author} · ${readingArticle.date} · 范围：${readingArticle.targetAudience}`
+            : ''
+        }
         badge={
-          reading ? (
-            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
-              {reading.category}
-            </span>
+          readingArticle ? (
+            <div className="flex items-center gap-1.5">
+              <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+                {readingArticle.category}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                <CheckCircle2 className="h-3 w-3" />
+                已确认阅读
+              </span>
+            </div>
           ) : undefined
         }
         tone="brand"
         widthClass="max-w-2xl"
+        footer={
+          readingArticle ? (
+            <div className="flex w-full items-center justify-between gap-2 text-xs">
+              <button
+                type="button"
+                disabled={!prevFilteredArt}
+                onClick={() => prevFilteredArt && openArticle(prevFilteredArt)}
+                className="oa-btn-ghost h-8 max-w-[42%] text-xs disabled:opacity-40"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {prevFilteredArt ? prevFilteredArt.title : '已是第一篇'}
+                </span>
+              </button>
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
+                {readingFilteredIdx >= 0 ? `${readingFilteredIdx + 1} / ${filtered.length}` : ''}
+              </span>
+              <button
+                type="button"
+                disabled={!nextFilteredArt}
+                onClick={() => nextFilteredArt && openArticle(nextFilteredArt)}
+                className="oa-btn-ghost h-8 max-w-[42%] text-xs disabled:opacity-40"
+              >
+                <span className="truncate">
+                  {nextFilteredArt ? nextFilteredArt.title : '已是最后一篇'}
+                </span>
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+              </button>
+            </div>
+          ) : null
+        }
       >
-        {reading && (
+        {readingArticle && readingReceipt && (
           <div className="space-y-4">
-            {reading.summary && (
+            {readingArticle.summary && (
               <div className="rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/60 px-4 py-3 text-xs leading-relaxed text-slate-700">
-                {reading.summary}
+                {readingArticle.summary}
               </div>
             )}
-            <DrawerSection title="资讯正文" icon={<BookOpen className="h-3.5 w-3.5" />} tone="brand">
-              <div className="whitespace-pre-line text-sm leading-7 text-slate-800">{reading.content}</div>
+
+            {/* 已读回执统计区（按需展开名单） */}
+            <DrawerSection
+              title="已读回执统计"
+              icon={<Users className="h-3.5 w-3.5" />}
+              tone="emerald"
+              extra={
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptDetail((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#2356D8] hover:underline"
+                >
+                  <span>{showReceiptDetail ? '收起名单' : '查看人员名单'}</span>
+                  {showReceiptDetail ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              }
+            >
+              <div className="space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                  <div className="flex items-center gap-4 text-slate-600">
+                    <span>
+                      已读 <strong className="font-bold text-[#0F8A5F]">{readingReceipt.readCount}</strong> 人
+                    </span>
+                    <span>
+                      未读 <strong className="font-bold text-slate-800">{readingReceipt.unreadCount}</strong> 人
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-slate-400">
+                      <Eye className="h-3 w-3" />
+                      累计阅读 {readingArticle.views} 次
+                    </span>
+                  </div>
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                    已读率 {formatSafePercent(readingReceipt.readRate, 1)}
+                  </span>
+                </div>
+                <ProgressBar
+                  value={readingReceipt.readRate}
+                  tone={readingReceipt.readRate >= 80 ? 'emerald' : 'brand'}
+                  showLabel={false}
+                />
+                {showReceiptDetail && (
+                  <div className="border-t border-[#EDF2F7] pt-3">
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <SegmentedTabs
+                        layoutId="info-receipt-tab"
+                        value={receiptTab}
+                        onChange={(v) => setReceiptTab(v as 'read' | 'unread')}
+                        options={[
+                          { value: 'read', label: '已读人员', count: readingReceipt.readCount },
+                          { value: 'unread', label: '待阅人员', count: readingReceipt.unreadCount },
+                        ]}
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(receiptTab === 'read'
+                        ? readingReceipt.readMembers
+                        : readingReceipt.unreadMembers
+                      ).map((emp) => (
+                        <span
+                          key={emp.id}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#FAFBFD] py-1 pl-1.5 pr-2.5 text-[11.5px] text-slate-700"
+                        >
+                          <AvatarChip name={emp.name} size="sm" />
+                          <span>{emp.name}</span>
+                        </span>
+                      ))}
+                      {(receiptTab === 'read'
+                        ? readingReceipt.readMembers
+                        : readingReceipt.unreadMembers
+                      ).length === 0 && (
+                        <span className="text-slate-400">暂无人员记录</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </DrawerSection>
+
+            <DrawerSection title="正文" icon={<BookOpen className="h-3.5 w-3.5" />} tone="brand">
+              <div className="whitespace-pre-line text-sm leading-7 text-slate-800">
+                {readingArticle.content}
+              </div>
             </DrawerSection>
           </div>
         )}
       </Drawer>
 
+      {/* 一键发布公告抽屉 */}
       <Drawer
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title="发布资讯"
-        subtitle="发布企业公告、业务制度与知识库案例，自动推送至企业门户"
+        title="发布公告与资讯"
         tone="brand"
         widthClass="max-w-lg"
         footer={
           <div className="ml-auto flex gap-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="oa-btn-ghost text-xs">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="oa-btn-ghost text-xs"
+            >
               取消
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (!newTitle.trim() || !newContent.trim()) return;
-                addArticle({
-                  category: newCat,
-                  title: newTitle.trim(),
-                  author: user?.name || '向望俊',
-                  targetAudience: newAudience,
-                  version: 'V1.0',
-                  date: '2026-12-22',
-                  unread: true,
-                  summary: newSummary.trim() || newContent.slice(0, 60),
-                  content: newContent.trim(),
-                });
-                setNewTitle('');
-                setNewSummary('');
-                setNewContent('');
-                setCreateOpen(false);
-              }}
-              className="oa-btn-brand text-xs"
+              disabled={publishing}
+              onClick={() => void handlePublish()}
+              className="oa-btn-brand text-xs disabled:opacity-60"
             >
-              立即发布
+              {publishing ? '发布中...' : '立即发布'}
             </button>
           </div>
         }
       >
-        <DrawerSection title="资讯内容编辑" icon={<Plus className="h-3.5 w-3.5" />} tone="brand">
-          <div className="space-y-4 text-xs">
-            <div>
-              <label className="mb-1.5 block font-medium text-slate-600">标题 *</label>
-              <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} className="oa-input" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1.5 block font-medium text-slate-600">栏目</label>
-                <select
-                  value={newCat}
-                  onChange={(e) => setNewCat(e.target.value as InfoArticle['category'])}
-                  className="oa-input"
-                >
-                  {CATEGORIES.filter((c) => c !== '全部').map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="mb-1.5 block font-medium text-slate-600">可见范围</label>
-                <input value={newAudience} onChange={(e) => setNewAudience(e.target.value)} className="oa-input" />
-              </div>
-            </div>
-            <div>
-              <label className="mb-1.5 block font-medium text-slate-600">摘要</label>
-              <input value={newSummary} onChange={(e) => setNewSummary(e.target.value)} className="oa-input" />
-            </div>
-            <div>
-              <label className="mb-1.5 block font-medium text-slate-600">正文 *</label>
-              <textarea rows={6} value={newContent} onChange={(e) => setNewContent(e.target.value)} className="oa-input" />
-            </div>
+        <div className="space-y-4">
+          {/* 常用公告一键套用 */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="inline-flex items-center gap-1 font-medium text-slate-500">
+              <Megaphone className="h-3.5 w-3.5 text-[#2356D8]" />
+              快速套用：
+            </span>
+            {QUICK_ANNOUNCEMENT_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.label}
+                type="button"
+                onClick={() => applyTemplate(tpl)}
+                className="rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FF]"
+              >
+                {tpl.label}
+              </button>
+            ))}
           </div>
-        </DrawerSection>
+
+          <DrawerSection title="内容编辑" icon={<Plus className="h-3.5 w-3.5" />} tone="brand">
+            <div className="space-y-4 text-xs">
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">标题 *</label>
+                <input
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="输入公告或资讯标题"
+                  className="oa-input"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1.5 block font-medium text-slate-600">栏目</label>
+                  <select
+                    value={newCat}
+                    onChange={(e) => setNewCat(e.target.value as InfoArticle['category'])}
+                    className="oa-input"
+                  >
+                    {ALL_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1.5 block font-medium text-slate-600">阅读范围</label>
+                  <select
+                    value={newAudience}
+                    onChange={(e) => setNewAudience(e.target.value)}
+                    className="oa-input"
+                  >
+                    <option value="全体员工">全体员工</option>
+                    <option value="销售/商务/财务">销售/商务/财务</option>
+                    <option value="售前/交付/销售">售前/交付/销售</option>
+                    <option value="管理层">管理层</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">摘要</label>
+                <input
+                  value={newSummary}
+                  onChange={(e) => setNewSummary(e.target.value)}
+                  placeholder="选填，未填时自动截取正文前 60 字"
+                  className="oa-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">正文 *</label>
+                <textarea
+                  rows={6}
+                  value={newContent}
+                  onChange={(e) => setNewContent(e.target.value)}
+                  placeholder="输入公告或知识库正文内容"
+                  className="oa-input"
+                />
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={newPinned}
+                  onChange={(e) => setNewPinned(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-[#2356D8] focus:ring-[#2356D8]"
+                />
+                <span>置顶展示在列表首位</span>
+              </label>
+            </div>
+          </DrawerSection>
+        </div>
       </Drawer>
     </PageShell>
   );
