@@ -288,24 +288,24 @@ export interface HealthCheckResponse {
 export interface RuntimeComponentStatus {
   key: 'postgres' | 'redis' | 'minio' | 'rabbitmq' | 'embedding';
   name: string;
-  container: string;
-  endpoint: string;
-  isolation: string;
-  engine: string;
+  container?: string;
+  endpoint?: string;
+  isolation?: string;
+  engine?: string;
   status: 'online' | 'degraded' | 'offline';
-  latencyMs: number;
+  latencyMs?: number;
 }
 
 export interface SystemRuntimeSnapshot {
-  version: string;
-  environment: string;
+  version?: string;
+  environment?: string;
   serviceName: string;
   apiListen: string;
   webGateway: string;
-  hostOs: string;
-  hostSpec: string;
+  hostOs?: string;
+  hostSpec?: string;
   uptime: string;
-  licensedSeats: number;
+  licensedSeats?: number;
   activeDepts: number;
   dictionaryCount: number;
   checkedAt: string;
@@ -2733,42 +2733,25 @@ export async function getHealthStatus(): Promise<HealthCheckResponse> {
 }
 
 export async function getSystemRuntime(): Promise<SystemRuntimeSnapshot> {
-  if (API_MODE === 'remote') {
-    try {
-      const res = await request<
-        Partial<SystemRuntimeSnapshot> & Partial<HealthCheckResponse> & RuntimeMetaOverrides
-      >('/admin/system/runtime');
-      const d = res.data;
-      if (d && Array.isArray(d.components)) {
-        return {
-          ...(d as SystemRuntimeSnapshot),
-          webGateway: resolveWebGateway(d.webGateway),
-        };
-      }
-      if (d && typeof d.postgres === 'boolean') {
-        return buildSanitizedRuntimeFromHealth(
-          {
-            status: 'ok',
-            service: d.serviceName || 'zhonganoa-api',
-            postgres: Boolean(d.postgres),
-            redis: Boolean(d.redis),
-            minio: Boolean(d.minio),
-            rabbitmq: Boolean(d.rabbitmq),
-            embedding: d.embedding,
-            time: new Date().toISOString(),
-          },
-          d
-        );
-      }
-    } catch {
-      // 后端早期阶段若仅启用 /api/v1/health，则降级组合健康探针状态
-    }
-    const health = await getHealthStatus();
-    return buildSanitizedRuntimeFromHealth(health);
-  }
+  if (API_MODE === 'mock') return buildSanitizedRuntimeFromHealth(await getHealthStatus());
 
-  const health = await getHealthStatus();
-  return buildSanitizedRuntimeFromHealth(health);
+  const { data } = await request<SystemRuntimeSnapshot & HealthCheckResponse>('/admin/system/runtime');
+  const names: Record<RuntimeComponentStatus['key'], string> = {
+    postgres: 'PostgreSQL',
+    redis: 'Redis 缓存与会话锁',
+    minio: 'MinIO 对象存储',
+    rabbitmq: 'RabbitMQ 消息队列',
+    embedding: '本地知识向量服务',
+  };
+  // 当前服务只返回各组件的可用状态，不提供逐项延迟或授权席位。
+  const keys = Object.keys(names) as RuntimeComponentStatus['key'][];
+  return {
+    ...data,
+    webGateway: resolveWebGateway(data.webGateway),
+    components: data.components ?? keys.map(key => ({
+      key, name: names[key], status: data[key] === true ? 'online' : 'degraded',
+    })),
+  };
 }
 
 /* ============================================================================
