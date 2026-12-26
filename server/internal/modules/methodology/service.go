@@ -564,6 +564,8 @@ func (s service) hydrateApprovals(db *gorm.DB, u *shared.AuthUser, rows []Approv
 		}
 		if !u.IsAdmin && !row.Reviewer && !sameUserAlias(u, row.ProjectOwner) {
 			row.mask()
+		} else if includePayments {
+			s.showVouchers(db, u, row, row.ProjectOwner)
 		}
 	}
 	return nil

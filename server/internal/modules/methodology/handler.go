@@ -26,6 +26,8 @@ func reply(c *gin.Context, data any, err error) {
 		response.OK(c, data)
 	case errors.As(err, &bad):
 		response.BadRequest(c, bad.Error())
+	case errors.Is(err, errVoucherStorage):
+		response.ServerError(c, errVoucherStorage.Error())
 	case errors.Is(err, denied):
 		response.Forbidden(c, "无权操作")
 	case errors.Is(err, gorm.ErrRecordNotFound):
@@ -348,7 +350,8 @@ func (s service) postApproval(c *gin.Context) {
 		}
 		Payments, PurchaseLines []Payment
 	}
-	if c.ShouldBindJSON(&in) != nil || len(in.Items) == 0 {
+	files, bindErr := bindPriceQuote(c, &in)
+	if bindErr != nil || len(in.Items) == 0 {
 		response.BadRequest(c, "请检查报价明细")
 		return
 	}
@@ -395,20 +398,40 @@ func (s service) postApproval(c *gin.Context) {
 	}
 	u, ctx := shared.CurrentUser(c), c.Request.Context()
 	var a *Approval
-	err := s.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	db := s.deps.DB.WithContext(ctx)
+	// 付款行编号、存储路径和附件信息只能由服务端生成。
+	for i := range in.Payments {
+		in.Payments[i].ID = 0
+		in.Payments[i].Voucher = nil
+		in.Payments[i].CanUploadVoucher = false
+	}
+	if len(files) > 0 {
+		if err := s.uploadQuoteFiles(c, db, u, in.ProjectID, in.Payments, files); err != nil {
+			s.removePriceUploads(c, in.Payments)
+			reply(c, nil, err)
+			return
+		}
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
 		p, err := s.lockProject(tx, u, in.ProjectID)
 		if err != nil {
 			return err
+		}
+		if len(files) > 0 && !s.mayAttach(tx, u, p.OwnerID) {
+			return denied
 		}
 		a, err = createApproval(tx, u, p, in.QuoteFields, items, in.Payments, in.ExpenseEstimate)
 		return err
 	})
 	if err != nil {
+		s.removePriceUploads(c, in.Payments)
 		reply(c, nil, err)
 		return
 	}
 	if !s.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount") || (!u.IsAdmin && !sameUserAlias(u, a.OwnerID)) {
 		a.mask()
+	} else {
+		s.showVouchers(db, u, a, a.OwnerID)
 	}
 	row := gin.H{"id": a.ID, "code": a.ApprovalNo, "title": a.Title, "customer": a.CustomerName, "owner": u.Name,
 		"status": "审批中", "date": a.CreatedAt.Format(time.DateOnly), "linkedProjectId": a.ProjectID, "brand": a.Items[0].VendorBrand,

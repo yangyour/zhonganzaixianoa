@@ -304,7 +304,7 @@ func TestPostgresRoutes(t *testing.T) {
 	}
 	schema := "be9_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	run("CREATE SCHEMA " + schema + "; SET LOCAL search_path=" + schema)
-	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql", "010_commerce_contracts_finance.sql", "025_commerce_fulfillment.sql", "028_price_details.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql", "042_project_records.sql", "042_project_records.sql"} {
+	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "006_crm_customers_360.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql", "010_commerce_contracts_finance.sql", "025_commerce_fulfillment.sql", "028_price_details.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql", "042_project_records.sql", "042_project_records.sql", "049_price_vouchers.sql", "049_price_vouchers.sql"} {
 		b, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -536,6 +536,11 @@ func TestPostgresRoutes(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &a); err != nil || a.NetMargin != "200.00" || a.RedlineRate != "0.2300" || !a.BelowRedline || a.Status != "pending" || len(a.Items) != 2 {
 		t.Fatal(got, err)
 	}
+	t.Run("PriceVoucher", func(t *testing.T) {
+		run("SAVEPOINT price_voucher")
+		defer run("ROLLBACK TO SAVEPOINT price_voucher")
+		checkPriceVoucher(t, cfg, deps, router, u, perm, flags, a, rejected)
+	})
 	call("POST", base+"advance-stage", "", 400)
 	for i := 0; i < 4; i++ {
 		var task workflow.Task
