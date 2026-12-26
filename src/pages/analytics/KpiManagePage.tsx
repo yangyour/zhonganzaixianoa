@@ -22,6 +22,7 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { CategoryBar, RingGauge } from '@/components/ui/DataVizKit';
 import {
   DataTableCard,
+  EmptyState,
   FilterToolbar,
   MetricBand,
   MetricTile,
@@ -60,10 +61,11 @@ import {
   type KpiEvidenceContext,
   type KpiEvidenceRecord,
 } from '@/services/api/analyticsKpi.api';
-import { listOrgUsers, type OrgUserItem } from '@/services/api/org.api';
-import { API_MODE } from '@/services/http';
+import { listOrgUsers } from '@/services/api/org.api';
+import { getTodayStr } from '@/utils/date';
+import { API_MODE, GO_API_ENDPOINTS, request } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
-import type { KpiTemplateConfig, KpiTemplateItem } from '@/types/oa';
+import type { KpiTemplateConfig, KpiTemplateItem, UserProfile } from '@/types/oa';
 
 interface KpiManagePageProps {
   defaultTab?: 'library' | 'builder' | 'execute';
@@ -115,101 +117,90 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     pushToast,
   } = useOAStore();
 
+  const remote = API_MODE === 'remote';
+  const [viewer, setViewer] = useState<{ id: string; canManage: boolean } | null>(null);
+  const canManage = !remote || !!viewer?.canManage;
+  const [catalogFailed, setCatalogFailed] = useState(false);
+  const [catalogRetry, setCatalogRetry] = useState(0);
   const [remoteMetrics, setRemoteMetrics] = useState<KpiMetricDefinition[] | null>(null);
   const [remoteTemplates, setRemoteTemplates] = useState<KpiTemplateConfig[] | null>(null);
-  const [persistedTplIds, setPersistedTplIds] = useState<Set<string>>(() => new Set());
-  const [remoteOrgUsers, setRemoteOrgUsers] = useState<OrgUserItem[] | null>(null);
+  const [remoteEmployees, setRemoteEmployees] = useState<EvalEmployeeOption[]>([]);
   const [evalRefreshNonce, setEvalRefreshNonce] = useState(0);
   const [dispatching, setDispatching] = useState(false);
 
   useEffect(() => {
-    if (API_MODE !== 'remote') return;
+    if (!remote || !user) return;
     const ac = new AbortController();
-    Promise.all([
-      listKpiMetrics({}, customKpiMetrics, ac.signal),
-      listKpiTemplates(kpiTemplates, ac.signal),
-      user?.isAdmin
-        ? listOrgUsers({ status: 'active', pageSize: 200 }).catch(() => null)
-        : Promise.resolve(null),
-    ])
-      .then(([mRes, tRes, uRes]) => {
-        if (ac.signal.aborted) return;
-        if (mRes.source === 'remote') setRemoteMetrics(mRes.data);
-        if (tRes.source === 'remote') {
-          setRemoteTemplates(tRes.data);
-          setPersistedTplIds(new Set(tRes.persistedIds ?? []));
-          if (tRes.data.length > 0) {
-            setEvalTemplateId((cur) => (tRes.data.some((t) => t.id === cur) ? cur : tRes.data[0].id));
-            setEditingTplId((cur) => {
-              if (tRes.data.some((t) => t.id === cur)) return cur;
-              const first = tRes.data[0];
-              setTplDraft({ ...first, items: first.items.map((it) => ({ ...it })) });
-              return first.id;
-            });
+    setCatalogFailed(false);
+    setRemoteTemplates(null);
+    setRemoteMetrics(null);
+    setRemoteEmployees([]);
+    setViewer(null);
+    setAssessment(null);
+    setSelectedEmp('');
+    const loadEmployees = async (): Promise<EvalEmployeeOption[]> => {
+      const { data: profile } = await request<UserProfile>(GO_API_ENDPOINTS.auth.me, { signal: ac.signal });
+      if (ac.signal.aborted || !profile?.id) throw new Error('无法读取考核权限');
+      const manage = !!profile.permissions?.includes('kpi:manage');
+      setViewer({ id: profile.id, canManage: manage });
+      const self = { id: profile.id, name: profile.name, role: profile.role };
+      if (!manage) return [self];
+      if (!profile.isAdmin) {
+        // 主管仅从服务端已授权的考核记录获取可复核人员。
+        const records = await listRemoteKpiEvaluationsRaw({}, ac.signal);
+        const staff = new Map<string, EvalEmployeeOption>([[profile.id, self]]);
+        for (const row of records) {
+          if (row.userId && row.userName && !staff.has(row.userId)) {
+            staff.set(row.userId, { id: row.userId, name: row.userName, role: '' });
           }
         }
-        if (uRes && Array.isArray(uRes.items)) {
-          setRemoteOrgUsers(uRes.items.filter((u) => u.status === 'active' && Boolean(u.id)));
-        }
-      })
-      .catch(() => {});
-    return () => ac.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, user?.isAdmin]);
-
-  const allMetricLibrary = useMemo(
-    () => remoteMetrics ?? [...KPI_METRIC_LIBRARY, ...customKpiMetrics],
-    [remoteMetrics, customKpiMetrics]
-  );
-
-  const effectiveTemplates = useMemo(
-    () => remoteTemplates ?? kpiTemplates,
-    [remoteTemplates, kpiTemplates]
-  );
-
-  const visibleEvalEmployees = useMemo<EvalEmployeeOption[]>(() => {
-    if (API_MODE === 'remote' && remoteOrgUsers && remoteOrgUsers.length > 0) {
-      const mapped = remoteOrgUsers
-        .filter((u) => u.status === 'active' && Boolean(u.id))
-        .filter((u) => canViewRecord({ owner: u.name, dept: u.deptName || u.title }))
+        return Array.from(staff.values());
+      }
+      const { items } = await listOrgUsers({ status: 'active', pageSize: 200 });
+      return items.filter((u) => u.status === 'active' && u.id && u.id !== profile.id)
+        .map((u) => ({ id: u.id, name: u.name, role: u.title || u.primaryRole || u.deptName || '' }))
         .sort((a, b) => {
           const ia = CORE_USER_PRIORITY.indexOf(a.id);
           const ib = CORE_USER_PRIORITY.indexOf(b.id);
-          if (ia !== -1 || ib !== -1) {
-            return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-          }
-          return a.name.localeCompare(b.name, 'zh-CN');
+          return (ia < 0 ? Infinity : ia) - (ib < 0 ? Infinity : ib) || a.name.localeCompare(b.name, 'zh-CN');
         });
-      const subordinates = mapped.filter(
-        (u) =>
-          u.id !== user?.id &&
-          u.id !== 'user:admin' &&
-          u.id !== 'user:xiangwangjun' &&
-          u.username !== 'admin' &&
-          u.username !== 'xiangwangjun'
-      );
-      const chosen = subordinates.length > 0 ? subordinates : mapped;
-      if (chosen.length > 0) {
-        return chosen.map((u) => ({
-          id: u.id,
-          name: u.name,
-          role: `${u.title || u.primaryRole || '业务职员'} / ${u.deptName || '业务部'}`,
-        }));
-      }
-    }
+    };
+    Promise.all([listKpiMetrics({}, [], ac.signal), listKpiTemplates([], ac.signal), loadEmployees()])
+      .then(([metrics, templates, employees]) => {
+        if (ac.signal.aborted) return;
+        if (metrics.source !== 'remote' || templates.source !== 'remote') {
+          setCatalogFailed(true);
+          return;
+        }
+        setRemoteMetrics(metrics.data);
+        setRemoteTemplates(templates.data);
+        setRemoteEmployees(employees);
+        const first = templates.data.find((t) => t.id === 'ktpl-sales') ?? templates.data[0];
+        if (first) {
+          setEvalTemplateId(first.id);
+          setEditingTplId(first.id);
+          setTplDraft(first);
+        }
+      })
+      .catch(() => { if (!ac.signal.aborted) setCatalogFailed(true); });
+    return () => ac.abort();
+  }, [user?.id, user?.username, catalogRetry, remote]);
 
-    const baseCandidates =
-      API_MODE === 'remote' ? EVAL_EMPLOYEES.filter((e) => Boolean(e.id)) : EVAL_EMPLOYEES;
-    const allowed = baseCandidates.filter((e) => canViewRecord({ owner: e.name, dept: e.role }));
-    if (allowed.length > 0) return allowed;
-    return [
-      {
-        id: user?.id || resolveKpiBackendUserId(user?.name || '王海洋'),
-        name: user?.name || '王海洋',
-        role: `${user?.role || '销售'} / ${user?.department || '销售部'}`,
-      },
-    ];
-  }, [canViewRecord, remoteOrgUsers, user?.department, user?.id, user?.name, user?.role]);
+  const allMetricLibrary = useMemo(
+    () => remote ? remoteMetrics ?? [] : [...KPI_METRIC_LIBRARY, ...customKpiMetrics],
+    [remote, remoteMetrics, customKpiMetrics]
+  );
+
+  const effectiveTemplates = useMemo(
+    () => remote ? remoteTemplates ?? [] : kpiTemplates,
+    [remote, remoteTemplates, kpiTemplates]
+  );
+
+  const visibleEvalEmployees = useMemo<EvalEmployeeOption[]>(() => {
+    if (remote) return remoteEmployees;
+    const allowed = EVAL_EMPLOYEES.filter((e) => canViewRecord({ owner: e.name, dept: e.role }));
+    return allowed.length ? allowed : [{ id: user?.id, name: user?.name || '', role: user?.role || '' }];
+  }, [remote, remoteEmployees, canViewRecord, user?.id, user?.name, user?.role]);
 
   const [activeTab, setActiveTab] = useState<'library' | 'builder' | 'execute'>(defaultTab);
   const [libraryCat, setLibraryCat] = useState<string>('全部');
@@ -238,20 +229,20 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           name: '标准岗位 KPI 模板',
           targetRole: '大客户销售',
           cycle: '季度',
-          items: KPI_METRIC_LIBRARY.slice(0, 4).map((m) => ({
+          items: remote ? [] : KPI_METRIC_LIBRARY.slice(0, 4).map((m) => ({
             metricCode: m.code,
             weight: m.defaultWeight,
             baseline: m.defaultBaseline,
             target: m.defaultTarget,
             capped: m.defaultCapped,
           })),
-          updatedAt: '2026-12-26',
+          updatedAt: getTodayStr(),
         }
   );
   const [savingTpl, setSavingTpl] = useState(false);
 
   // 自动取数考核台状态
-  const [selectedEmp, setSelectedEmp] = useState(visibleEvalEmployees[0].name);
+  const [selectedEmp, setSelectedEmp] = useState('');
   const [evalTemplateId, setEvalTemplateId] = useState<string>(effectiveTemplates[0]?.id || 'ktpl-sales');
   const [drillMetric, setDrillMetric] = useState<{
     evaluationId?: string;
@@ -263,22 +254,23 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     score: number;
     evidences: KpiEvidenceRecord[];
     loading?: boolean;
+    failed?: boolean;
   } | null>(null);
   const [calibDrawerOpen, setCalibDrawerOpen] = useState(false);
   const [calibScoreDraft, setCalibScoreDraft] = useState('');
   const [calibNoteDraft, setCalibNoteDraft] = useState('');
   const [calibError, setCalibError] = useState('');
   const [savingCalib, setSavingCalib] = useState(false);
-  const [auditLogs, setAuditLogs] = useState<KpiCalibrationAuditLog[]>(() => readKpiCalibrationAudits());
+  const [auditLogs, setAuditLogs] = useState<KpiCalibrationAuditLog[]>(() => remote ? [] : readKpiCalibrationAudits());
 
   const effectiveSelectedEmpObj = useMemo(
     () =>
-      visibleEvalEmployees.find((e) => e.name === selectedEmp) || visibleEvalEmployees[0],
+      visibleEvalEmployees.find((e) => (e.id || e.name) === selectedEmp) || visibleEvalEmployees[0],
     [visibleEvalEmployees, selectedEmp]
   );
-  const effectiveSelectedEmp = effectiveSelectedEmpObj.name;
+  const effectiveSelectedEmp = effectiveSelectedEmpObj?.name ?? '';
   const effectiveSelectedEmpId =
-    effectiveSelectedEmpObj.id || resolveKpiBackendUserId(effectiveSelectedEmp);
+    effectiveSelectedEmpObj?.id ?? (remote ? undefined : resolveKpiBackendUserId(effectiveSelectedEmp));
 
   const activeEvalTemplate = useMemo(
     () => effectiveTemplates.find((t) => t.id === evalTemplateId) || effectiveTemplates[0] || null,
@@ -324,10 +316,15 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     ]
   );
 
-  const [remoteEvalRows, setRemoteEvalRows] = useState<KpiEvalMetricRow[] | null>(null);
+  const [assessment, setAssessment] = useState<{
+    key: string;
+    rows: KpiEvalMetricRow[];
+    logs: KpiCalibrationAuditLog[];
+    failed?: boolean;
+  } | null>(null);
 
   const localEvalRows: KpiEvalMetricRow[] = useMemo(() => {
-    if (!activeEvalTemplate) return [];
+    if (remote || !activeEvalTemplate) return [];
     return activeEvalTemplate.items
       .map((item) => {
         const def = resolveKpiMetricDefinition(item.metricCode, allMetricLibrary);
@@ -344,90 +341,47 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       .filter((x): x is KpiEvalMetricRow => Boolean(x));
   }, [activeEvalTemplate, allMetricLibrary, effectiveSelectedEmp, evidenceCtx]);
 
-  const evalFetchCtxRef = useRef({
-    template: activeEvalTemplate,
-    allMetrics: allMetricLibrary,
-    dispatches: kpiDispatches,
-    evidenceCtx,
-  });
-  evalFetchCtxRef.current = {
-    template: activeEvalTemplate,
-    allMetrics: allMetricLibrary,
-    dispatches: kpiDispatches,
-    evidenceCtx,
-  };
+  const assessmentKey = [viewer?.id, effectiveSelectedEmpId, activeEvalTemplate?.id,
+    activeEvalTemplate?.updatedAt, activeEvalPeriod.periodStart, evalRefreshNonce].join('|');
+  const current = assessment?.key === assessmentKey ? assessment : null;
+  const evidenceRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (API_MODE !== 'remote' || !activeEvalTemplate) {
-      setRemoteEvalRows(null);
-      return;
-    }
+    setDrillMetric(null);
+    setCalibDrawerOpen(false);
+    setCalibScoreDraft('');
+    setCalibNoteDraft('');
+    setCalibError('');
+    if (!remote || !activeEvalTemplate || !effectiveSelectedEmpId) return;
     const ac = new AbortController();
-    const snap = evalFetchCtxRef.current;
-    listKpiEvaluations(
-      {
-        userId: effectiveSelectedEmpId,
-        empName: effectiveSelectedEmp,
-        template: snap.template,
-        period: activeEvalPeriod.periodLabel,
-        allMetrics: snap.allMetrics,
-        dispatches: snap.dispatches,
-      },
-      snap.evidenceCtx,
-      ac.signal
-    )
+    const fail = () => {
+      if (!ac.signal.aborted) setAssessment({ key: assessmentKey, rows: [], logs: [], failed: true });
+    };
+    listKpiEvaluations({
+      userId: effectiveSelectedEmpId, empName: effectiveSelectedEmp,
+      template: activeEvalTemplate, period: activeEvalPeriod.periodLabel,
+      allMetrics: allMetricLibrary, dispatches: [],
+    }, evidenceCtx, ac.signal)
       .then((res) => {
         if (ac.signal.aborted) return;
-        if (res.source === 'remote') {
-          setRemoteEvalRows(res.data.rows);
-          if (res.data.calibrationLogs.length > 0) {
-            setAuditLogs((prev) => {
-              const next = [...prev];
-              res.data.calibrationLogs.forEach((log) => {
-                const exists = next.some(
-                  (item) =>
-                    item.evaluationId === log.evaluationId &&
-                    item.calibratedScore === log.calibratedScore &&
-                    item.note === log.note
-                );
-                if (!exists) next.unshift(log);
-              });
-              return next;
-            });
-          }
-        }
+        if (res.source !== 'remote') return fail();
+        setAssessment({ key: assessmentKey, rows: res.data.rows, logs: res.data.calibrationLogs });
       })
-      .catch(() => {});
-    return () => ac.abort();
-  }, [
-    effectiveSelectedEmp,
-    effectiveSelectedEmpId,
-    activeEvalTemplate?.id,
-    activeEvalTemplate?.cycle,
-    activeEvalTemplate?.updatedAt,
-    activeEvalPeriod.periodLabel,
-    evalRefreshNonce,
-    user?.id,
-  ]);
+      .catch(fail);
+    return () => {
+      ac.abort();
+      evidenceRequest.current?.abort();
+    };
+    // 远程请求只随人员、模板和考核周期更新，不依赖演示台账。
+  }, [remote, assessmentKey, activeEvalTemplate, allMetricLibrary]);
 
-  const evalRows = remoteEvalRows ?? localEvalRows;
-
-  const currentEmpDispatch = useMemo(
-    () =>
-      kpiDispatches.find(
-        (d) => d.empName === effectiveSelectedEmp && d.templateId === activeEvalTemplate?.id
-      ) || null,
-    [activeEvalTemplate?.id, effectiveSelectedEmp, kpiDispatches]
+  const evalRows = remote ? current?.rows ?? [] : localEvalRows;
+  const hasResults = evalRows.length > 0;
+  const currentEmpDispatch = remote ? null : kpiDispatches.find(
+    (d) => d.empName === effectiveSelectedEmp && d.templateId === activeEvalTemplate?.id
   );
-
-  const currentAuditLogs = useMemo(
-    () =>
-      auditLogs.filter(
-        (log) =>
-          log.empName === effectiveSelectedEmp &&
-          (!activeEvalTemplate || log.templateId === activeEvalTemplate.id)
-      ),
-    [activeEvalTemplate, auditLogs, effectiveSelectedEmp]
+  const currentAuditLogs = remote ? current?.logs ?? [] : auditLogs.filter(
+    (log) => log.empName === effectiveSelectedEmp && log.templateId === activeEvalTemplate?.id
   );
 
   const latestAuditLog = currentAuditLogs[0] || null;
@@ -452,7 +406,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
 
   const selectTemplateForBuilder = (tpl: KpiTemplateConfig) => {
     setEditingTplId(tpl.id);
-    setTplDraft({ ...tpl, items: tpl.items.map((it) => ({ ...it })) });
+    setTplDraft(tpl);
   };
 
   const toggleMetricInDraft = (def: KpiMetricDefinition) => {
@@ -489,31 +443,22 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     }));
   };
 
-  const weightValidation = useMemo(
-    () => validateKpiTemplateWeights(tplDraft.items),
-    [tplDraft.items]
-  );
-
-  const refreshRemoteTemplates = async (preferredId?: string) => {
-    if (API_MODE !== 'remote') return null;
-    const fresh = await listKpiTemplates(kpiTemplates);
-    if (fresh.source === 'remote') {
-      setRemoteTemplates(fresh.data);
-      setPersistedTplIds(new Set(fresh.persistedIds ?? []));
-      if (preferredId) {
-        const matched = fresh.data.find((t) => t.id === preferredId);
-        if (matched) {
-          setEditingTplId(matched.id);
-          setTplDraft({ ...matched, items: matched.items.map((it) => ({ ...it })) });
-        }
-      }
-      return fresh.data;
+  const weightValidation = useMemo(() => {
+    const weights = tplDraft.items.map((it) => it.weight);
+    if (!weights.every((w) => Number.isInteger(w) && w > 0 && w <= 100)) {
+      const sum = weights.reduce((total, w) => total + w, 0);
+      return { ok: false, sum, diff: Number((100 - sum).toFixed(4)), message: '权重须为 1 至 100 的整数' };
     }
-    return null;
-  };
+    return validateKpiTemplateWeights(tplDraft.items);
+  }, [tplDraft.items]);
+  const canSave = canManage && weightValidation.ok && !!tplDraft.name.trim() &&
+    tplDraft.items.every((it) => Number.isFinite(it.target) && it.target > 0);
+  // 草稿编辑始终生成新对象。派发仅允许使用已保存的模板。
+  const savedDraft = !remote || activeTemplate === tplDraft;
+  const recipients = visibleEvalEmployees.filter((e) => !remote || (e.id && e.id !== viewer?.id));
 
   const handleSaveBuilder = async () => {
-    if (!weightValidation.ok) {
+    if (savingTpl || dispatching || !canSave) {
       pushToast(weightValidation.message || '模板指标权重之和必须严格等于 100%', 'error');
       return;
     }
@@ -521,16 +466,20 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     try {
       const res = await saveKpiTemplateApi(tplDraft);
       if (API_MODE === 'remote' && res.source !== 'remote') {
-        pushToast(res.fallbackReason || '模板保存失败，请检查指标配置后重试', 'error');
+        const denied = res.fallbackReason?.includes('403');
+        pushToast(denied ? '无权保存考核模板' : '模板保存失败，请重试', 'error');
+        if (denied) setCatalogRetry((value) => value + 1);
         return;
       }
-      saveKpiTemplate(res.data);
-      setEditingTplId(res.data.id);
-      setTplDraft({ ...res.data, items: res.data.items.map((it) => ({ ...it })) });
-      if (API_MODE === 'remote') {
-        setPersistedTplIds((prev) => new Set([...prev, res.data.id]));
-        await refreshRemoteTemplates(res.data.id);
+      if (remote) {
+        setRemoteTemplates((prev) => [...(prev ?? []).filter((t) => t.id !== res.data.id), res.data]);
+        setEvalTemplateId(res.data.id);
+        setEvalRefreshNonce((n) => n + 1);
+        pushToast('模板已保存', 'success');
+      } else {
+        saveKpiTemplate(res.data);
       }
+      selectTemplateForBuilder(res.data);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '模板保存失败', 'error');
     } finally {
@@ -539,11 +488,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   };
 
   const handleBatchDispatch = async () => {
-    if (dispatching) return;
-    if (!weightValidation.ok) {
-      pushToast('请先将模板权重调整至 100% 再派发', 'warning');
-      return;
-    }
+    if (dispatching || savingTpl || !canSave || !savedDraft) return;
     setDispatching(true);
     try {
       const periodRange = resolveKpiPeriodRange(tplDraft.cycle);
@@ -563,58 +508,16 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         return;
       }
 
-      // 1. 确保当前模板已在后端落库（兼容新建/预置未落库模板与售前指标码映射）
-      let targetTemplateId = tplDraft.id;
-      if (!persistedTplIds.has(targetTemplateId)) {
-        const savedRes = await saveKpiTemplateApi(tplDraft);
-        if (savedRes.source !== 'remote') {
-          pushToast(savedRes.fallbackReason || '模板保存失败，无法执行批量派发', 'error');
-          return;
-        }
-        targetTemplateId = savedRes.data.id;
-        saveKpiTemplate(savedRes.data);
-        setPersistedTplIds((prev) => new Set([...prev, targetTemplateId]));
-        await refreshRemoteTemplates(targetTemplateId);
-      }
-
-      // 2. 基于真实在职员工列表解析真实 user:* ID
-      let candidates = visibleEvalEmployees;
-      if (user?.isAdmin && remoteOrgUsers === null) {
-        const uRes = await listOrgUsers({ status: 'active', pageSize: 200 }).catch(() => null);
-        if (uRes && Array.isArray(uRes.items) && uRes.items.length > 0) {
-          const active = uRes.items.filter((u) => u.status === 'active' && Boolean(u.id));
-          setRemoteOrgUsers(active);
-          const subs = active.filter(
-            (u) =>
-              u.id !== user.id &&
-              u.id !== 'user:admin' &&
-              u.id !== 'user:xiangwangjun' &&
-              u.username !== 'admin' &&
-              u.username !== 'xiangwangjun'
-          );
-          const list = subs.length > 0 ? subs : active;
-          candidates = list.map((u) => ({
-            id: u.id,
-            name: u.name,
-            role: `${u.title || u.primaryRole || '业务职员'} / ${u.deptName || '业务部'}`,
-          }));
-        }
-      }
-
-      const resolvedTargets = candidates
-        .map((e) => ({
-          id: e.id || resolveKpiBackendUserId(e.name) || '',
-          name: e.name,
-        }))
-        .filter((e) => Boolean(e.id));
-
-      const dedupById = Array.from(new Map(resolvedTargets.map((t) => [t.id, t])).values());
+      const targetTemplateId = tplDraft.id;
+      const dedupById = Array.from(new Map(recipients.flatMap((e) =>
+        e.id ? [[e.id, { id: e.id, name: e.name }] as const] : []
+      )).values());
       if (dedupById.length === 0) {
         pushToast('未匹配到可派发的在职员工账号', 'warning');
         return;
       }
 
-      // 3. 过滤同周期已派发人员，避免重复派发触发唯一键冲突
+      // 过滤同周期已派发人员，避免重复派发触发唯一键冲突
       const existingRows = await listRemoteKpiEvaluationsRaw({
         templateId: targetTemplateId,
         periodStart: periodRange.periodStart,
@@ -647,22 +550,15 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       });
 
       if (dispatchRes.source !== 'remote') {
-        pushToast(dispatchRes.fallbackReason || '批量派发失败，请稍后重试', 'error');
+        pushToast(dispatchRes.fallbackReason?.includes('403') ? '无权派发考核模板' : '派发失败，请重试', 'error');
         return;
       }
 
-      if (kpiTemplates.some((t) => t.id === targetTemplateId)) {
-        dispatchKpiEvaluations(targetTemplateId, pendingNames, periodRange.periodLabel);
-      } else {
-        pushToast(
-          `已向 ${pendingNames.join('、')} 批量派发《${tplDraft.name}》（${periodRange.periodLabel}）`,
-          'success'
-        );
-      }
+      pushToast('已派发 ' + dispatchRes.data.dispatches.length + ' 人', 'success');
       setEvalTemplateId(targetTemplateId);
       setEvalRefreshNonce((n) => n + 1);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '批量派发失败', 'error');
+      pushToast('派发失败，请重试', 'error');
     } finally {
       setDispatching(false);
     }
@@ -681,40 +577,26 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       loading: API_MODE === 'remote',
     });
     setCalibError('');
-    if (API_MODE === 'remote') {
-      try {
-        const res = await getKpiEvidenceRecords(
-          {
-            evaluationId: row.evaluationId,
-            empName: effectiveSelectedEmp,
-            metric: row.def,
-            period: activeEvalPeriod.periodLabel,
-          },
-          evidenceCtx
-        );
-        setDrillMetric((prev) => {
-          if (!prev || prev.def.code !== row.def.code) return prev;
-          const nextActual = row.evaluationId ? res.data.actual : prev.actual;
-          const nextCalc = computeKpiItemScore({
-            actual: nextActual,
-            target: prev.target,
-            weight: prev.item.weight,
-            capped: prev.item.capped,
-          });
-          return {
-            ...prev,
-            actual: nextActual,
-            rawRate: row.evaluationId ? nextCalc.rawRate : prev.rawRate,
-            score: row.evaluationId ? nextCalc.score : prev.score,
-            evidences: res.data.evidences.length > 0 ? res.data.evidences : prev.evidences,
-            loading: false,
-          };
-        });
-      } catch {
-        setDrillMetric((prev) => (prev ? { ...prev, loading: false } : prev));
+    if (!remote) return;
+    evidenceRequest.current?.abort();
+    const ac = new AbortController();
+    evidenceRequest.current = ac;
+    try {
+      const res = await getKpiEvidenceRecords({
+        evaluationId: row.evaluationId, empName: effectiveSelectedEmp,
+        metric: row.def, period: activeEvalPeriod.periodLabel,
+      }, evidenceCtx, ac.signal);
+      if (ac.signal.aborted) return;
+      if (res.source !== 'remote' || res.data.actual !== row.actual) {
+        throw new Error('请重新核验考核记录');
       }
+      setDrillMetric((prev) => prev && { ...prev, evidences: res.data.evidences, loading: false });
+    } catch {
+      if (!ac.signal.aborted) setDrillMetric((prev) => prev && { ...prev, loading: false, failed: true });
     }
   };
+
+  const canCalibrate = canManage && hasResults && (!remote || effectiveSelectedEmpId !== viewer?.id);
 
   const handleSubmitCalibration = async () => {
     const scoreVal = Number(calibScoreDraft);
@@ -728,71 +610,18 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       setCalibError('请填写校准说明（至少 2 个字）后方可保存');
       return;
     }
-    if (!activeEvalTemplate) return;
+    if (!activeEvalTemplate || savingCalib || !canSubmitCalib) return;
 
     setCalibError('');
     setSavingCalib(true);
     try {
-      let resolvedEvalId =
-        (drillMetric?.evaluationId && drillMetric.evaluationId !== 'live'
-          ? drillMetric.evaluationId
-          : undefined) ||
-        remoteEvalRows?.find((r) => r.evaluationId && r.evaluationId !== 'live')?.evaluationId;
-
-      if (API_MODE === 'remote') {
-        if (user?.id && effectiveSelectedEmpId && effectiveSelectedEmpId === user.id) {
-          setCalibError('主管不可校准本人绩效，请切换其他被考核员工');
-          return;
-        }
-
-        if (!resolvedEvalId) {
-          // 优先向后端查询该员工已派发的考核记录真实 ID
-          const existing = await listRemoteKpiEvaluationsRaw({
-            userId: effectiveSelectedEmpId,
-            empName: effectiveSelectedEmpId ? undefined : effectiveSelectedEmp,
-            templateId: activeEvalTemplate.id,
-          });
-          resolvedEvalId = existing[0]?.id;
-        }
-
-        if (!resolvedEvalId && effectiveSelectedEmpId) {
-          // 若尚未派发，先自动落库模板并为该员工派发考核单以获取真实后端 UUID
-          let targetTplId = activeEvalTemplate.id;
-          if (!persistedTplIds.has(targetTplId)) {
-            const savedTpl = await saveKpiTemplateApi(activeEvalTemplate);
-            if (savedTpl.source !== 'remote') {
-              setCalibError(savedTpl.fallbackReason || '考核模板尚未保存，请先保存并派发考核');
-              return;
-            }
-            targetTplId = savedTpl.data.id;
-            saveKpiTemplate(savedTpl.data);
-            setPersistedTplIds((prev) => new Set([...prev, targetTplId]));
-            await refreshRemoteTemplates(targetTplId);
-          }
-
-          const periodRange = resolveKpiPeriodRange(activeEvalTemplate.cycle);
-          const dispatchRes = await dispatchKpiTemplate({
-            templateId: targetTplId,
-            templateName: activeEvalTemplate.name,
-            cycle: activeEvalTemplate.cycle,
-            empNames: [effectiveSelectedEmp],
-            userIds: [effectiveSelectedEmpId],
-            period: periodRange.periodLabel,
-            periodStart: periodRange.periodStart,
-            periodEnd: periodRange.periodEnd,
-          });
-          if (dispatchRes.source === 'remote') {
-            resolvedEvalId = dispatchRes.data.evaluations[0]?.id;
-          }
-        }
-
-        if (!resolvedEvalId) {
-          setCalibError('未找到该员工的考核单记录，请先在模板配置中批量派发');
-          return;
-        }
-      } else {
-        resolvedEvalId =
-          currentEmpDispatch?.id || `eval-${activeEvalTemplate.id}-${effectiveSelectedEmp}`;
+      // 校准仅作用于当前周期已派发的记录，不在校准时新建考核单。
+      const resolvedEvalId = remote
+        ? latestAuditLog?.evaluationId ?? drillMetric?.evaluationId ?? evalRows[0]?.evaluationId
+        : currentEmpDispatch?.id || 'eval-' + activeEvalTemplate.id + '-' + effectiveSelectedEmp;
+      if (!resolvedEvalId || !canCalibrate) {
+        setCalibError('请选择已有考核记录的员工');
+        return;
       }
 
       const res = await calibrateKpiScore({
@@ -808,11 +637,11 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       });
 
       if (API_MODE === 'remote' && res.source !== 'remote') {
-        setCalibError(res.fallbackReason || '校准提交失败，请稍后重试');
+        setCalibError(res.fallbackReason?.includes('403') ? '无权校准该员工' : '校准提交失败，请重试');
         return;
       }
 
-      setAuditLogs((prev) => [res.data, ...prev]);
+      if (!remote) setAuditLogs((prev) => [res.data, ...prev]);
 
       if (currentEmpDispatch) {
         calibrateKpiEvaluation(currentEmpDispatch.id, scoreVal, noteText);
@@ -841,7 +670,8 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   };
 
   const handleCreateCustomMetric = async () => {
-    if (!newMetricName.trim() || creatingMetric) {
+    if (!canManage || creatingMetric) return;
+    if (!newMetricName.trim()) {
       pushToast('请填写指标名称', 'warning');
       return;
     }
@@ -855,15 +685,13 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         desc: newMetricDesc,
       });
       if (API_MODE === 'remote' && res.source !== 'remote') {
-        pushToast(res.fallbackReason || '新增指标失败', 'error');
+        pushToast(res.fallbackReason?.includes('403') ? '无权新增指标' : '新增指标失败，请重试', 'error');
         return;
       }
-      addCustomKpiMetric(res.data);
+      if (!remote) addCustomKpiMetric(res.data);
       if (API_MODE === 'remote') {
-        const fresh = await listKpiMetrics({}, [res.data, ...customKpiMetrics]);
-        if (fresh.source === 'remote') {
-          setRemoteMetrics(fresh.data);
-        }
+        setRemoteMetrics((prev) => [...(prev ?? []), res.data]);
+        pushToast('指标已新增', 'success');
       }
       setNewMetricName('');
       setNewMetricDesc('');
@@ -876,6 +704,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
   };
 
   const canSubmitCalib =
+    canCalibrate && !drillMetric?.loading && !drillMetric?.failed &&
     calibScoreDraft.trim() !== '' &&
     Number.isFinite(Number(calibScoreDraft)) &&
     Number(calibScoreDraft) >= 0 &&
@@ -971,7 +800,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                       </span>
                     </span>
                     <span className="text-[10.5px] text-slate-400">
-                      {log.calibratorName} · {log.calibratedAt}
+                      {log.calibratedAt ? [log.calibratorName, log.calibratedAt].join(' · ') : log.period}
                     </span>
                   </div>
                   <div className="mt-1 text-slate-600">{log.note}</div>
@@ -984,6 +813,18 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
     </DrawerSection>
   );
 
+  if (remote && (!remoteMetrics || !remoteTemplates)) {
+    return (
+      <PageShell>
+        <EmptyState title={catalogFailed ? '考核配置加载失败' : '加载中…'}
+          action={catalogFailed && (
+            <button type="button" className="oa-btn-ghost" onClick={() => setCatalogRetry((n) => n + 1)}>重试</button>
+          )}
+        />
+      </PageShell>
+    );
+  }
+
   return (
     <PageShell>
       {/* 顶部三联 KPI 指标带 */}
@@ -991,22 +832,22 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
         <MetricTile
           label="标准 KPI 指标库"
           value={allMetricLibrary.length}
-          unit={`项 · 自定义 ${customKpiMetrics.length} 项`}
+          unit={remote ? '项' : `项 · 自定义 ${customKpiMetrics.length} 项`}
           icon={<Database className="h-3.5 w-3.5" />}
           tone="brand"
         />
         <MetricTile
           label={`${effectiveSelectedEmp} 考核终评得分`}
-          value={finalScore.toFixed(1)}
-          unit={isCalibrated ? `分 · 原始 ${autoScore.toFixed(1)} 分已校准` : '分 · 个人实绩取数'}
+          value={hasResults ? finalScore.toFixed(1) : '—'}
+          unit={!hasResults ? '' : isCalibrated ? `分 · 原始 ${autoScore.toFixed(1)} 分已校准` : '分 · 个人实绩取数'}
           icon={<Award className="h-3.5 w-3.5" />}
           tone="emerald"
           highlight
         />
         <MetricTile
           label="加权达成率 / 模板"
-          value={`${avgRate.toFixed(1)}%`}
-          unit={`${effectiveTemplates.length} 套模板 · 已派发 ${kpiDispatches.length} 人次`}
+          value={hasResults ? avgRate.toFixed(1) + '%' : '—'}
+          unit={remote ? effectiveTemplates.length + ' 套模板' : `${effectiveTemplates.length} 套模板 · 已派发 ${kpiDispatches.length} 人次`}
           icon={<TrendingUp className="h-3.5 w-3.5" />}
           tone="amber"
           progress={Math.min(100, avgRate)}
@@ -1030,17 +871,19 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           {activeTab === 'execute' && (
             <>
               <select
-                value={effectiveSelectedEmp}
+                aria-label="被考核员工"
+                value={effectiveSelectedEmpId || effectiveSelectedEmp}
                 onChange={(e) => setSelectedEmp(e.target.value)}
                 className="oa-input h-8 min-w-[168px] w-auto py-1 text-xs"
               >
                 {visibleEvalEmployees.map((e) => (
-                  <option key={e.name} value={e.name}>
-                    {e.name} · {e.role.split(' / ')[0]}
+                  <option key={e.id || e.name} value={e.id || e.name}>
+                    {e.name}{e.role && ' · ' + e.role.split(' / ')[0]}
                   </option>
                 ))}
               </select>
               <select
+                aria-label="考核模板"
                 value={activeEvalTemplate?.id || evalTemplateId}
                 onChange={(e) => setEvalTemplateId(e.target.value)}
                 className="oa-input h-8 min-w-[260px] w-auto max-w-[340px] py-1 text-xs"
@@ -1053,6 +896,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               </select>
               <button
                 type="button"
+                disabled={!canCalibrate}
                 onClick={() => {
                   setCalibError('');
                   setCalibDrawerOpen(true);
@@ -1064,6 +908,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               </button>
               <button
                 type="button"
+                disabled={!hasResults}
                 onClick={() => {
                   const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_kpi') || WORKFLOW_TEMPLATES[0];
                   openStartWorkflow(tpl, {
@@ -1083,6 +928,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             <>
               <button
                 type="button"
+                disabled={!canManage || savingTpl || dispatching}
                 onClick={() => {
                   const newId = `tpl-custom-${Date.now()}`;
                   setEditingTplId(newId);
@@ -1098,7 +944,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                       target: m.defaultTarget,
                       capped: m.defaultCapped,
                     })),
-                    updatedAt: '2026-12-26',
+                    updatedAt: getTodayStr(),
                   });
                 }}
                 className="oa-btn-ghost h-8 shrink-0 text-xs"
@@ -1108,15 +954,16 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               </button>
               <button
                 type="button"
-                disabled={!weightValidation.ok || dispatching}
+                disabled={!canSave || !savedDraft || !recipients.length || dispatching || savingTpl}
+                title={!savedDraft ? '请先保存模板' : undefined}
                 onClick={handleBatchDispatch}
                 className="oa-btn-ghost h-8 shrink-0 text-xs disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {dispatching ? '派发中...' : `批量派发 (${visibleEvalEmployees.length}人)`}
+                {dispatching ? '派发中...' : `批量派发 (${recipients.length}人)`}
               </button>
               <button
                 type="button"
-                disabled={!weightValidation.ok || savingTpl}
+                disabled={!canSave || savingTpl || dispatching}
                 onClick={handleSaveBuilder}
                 className="oa-btn-brand h-8 shrink-0 whitespace-nowrap px-3.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
               >
@@ -1129,6 +976,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
           {activeTab === 'library' && (
             <button
               type="button"
+              disabled={!canManage}
               onClick={() => setAddMetricOpen(true)}
               className="oa-btn-brand h-8 shrink-0 text-xs"
             >
@@ -1140,7 +988,18 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       </FilterToolbar>
 
       {/* 视图 1：行为自动取数考核台 */}
-      {activeTab === 'execute' && (
+      {activeTab === 'execute' && !hasResults && (
+        <EmptyState
+          title={current?.failed ? '考核记录加载失败'
+            : remote && !current && activeEvalTemplate && effectiveSelectedEmpId ? '加载中…' : '本周期暂无考核记录'}
+          action={current?.failed && (
+            <button type="button" className="oa-btn-ghost" onClick={() => setEvalRefreshNonce((n) => n + 1)}>
+              重试
+            </button>
+          )}
+        />
+      )}
+      {activeTab === 'execute' && hasResults && (
         <DataTableCard>
           <div className="border-b border-[#EDF2F7] px-5 py-3.5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5">
@@ -1401,8 +1260,9 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
                   ) : (
                     <AlertTriangle className="h-3.5 w-3.5" />
                   )}
-                  总权重 {weightValidation.sum}%
-                  {!weightValidation.ok &&
+                  总权重 {Number(weightValidation.sum.toFixed(4))}%
+                  {!weightValidation.ok && weightValidation.diff === 0 && ' · ' + weightValidation.message}
+                  {!weightValidation.ok && weightValidation.diff !== 0 &&
                     ` · ${weightValidation.diff > 0 ? `差 ${weightValidation.diff}%` : `超 ${Math.abs(weightValidation.diff)}%`}`}
                 </span>
               </div>
@@ -1638,7 +1498,13 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       {/* 右侧实绩明细抽屉：展示行为实绩原始明细与主管校准 */}
       <Drawer
         open={Boolean(drillMetric)}
-        onClose={() => setDrillMetric(null)}
+        onClose={() => {
+          if (savingCalib) return;
+          evidenceRequest.current?.abort();
+          setDrillMetric(null);
+          setCalibScoreDraft('');
+          setCalibNoteDraft('');
+        }}
         title={drillMetric ? `${drillMetric.def.name} · 行为实绩原始明细` : ''}
         subtitle={
           drillMetric
@@ -1733,6 +1599,17 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
             >
               {drillMetric.loading ? (
                 <div className="px-4 py-8 text-center text-slate-400">正在加载实绩明细...</div>
+              ) : drillMetric.failed ? (
+                <div className="px-4 py-8 text-center text-slate-600">
+                  <span>实绩明细加载失败</span>
+                  <button
+                    className="oa-btn-ghost ml-2" type="button"
+                    onClick={() => {
+                      const row = evalRows.find((item) => item.evaluationId === drillMetric.evaluationId);
+                      if (row) void openEvidenceDrawer(row);
+                    }}
+                  >重试</button>
+                </div>
               ) : drillMetric.evidences.length === 0 ? (
                 <div className="px-4 py-8 text-center text-slate-400">
                   本周期暂无对应的业务单据记录
@@ -1766,7 +1643,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
               )}
             </DrawerSection>
 
-            {renderCalibrationBox()}
+            {canCalibrate && renderCalibrationBox()}
           </div>
         )}
       </Drawer>
@@ -1774,7 +1651,12 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       {/* 主管直接校准抽屉 */}
       <Drawer
         open={calibDrawerOpen}
-        onClose={() => setCalibDrawerOpen(false)}
+        onClose={() => {
+          if (savingCalib) return;
+          setCalibDrawerOpen(false);
+          setCalibScoreDraft('');
+          setCalibNoteDraft('');
+        }}
         title={`主管绩效校准 · ${effectiveSelectedEmp}`}
         subtitle={`${activeEvalTemplate?.name || ''} · 原始分 ${autoScore.toFixed(1)} 分`}
         tone="amber"
@@ -1786,7 +1668,7 @@ export const KpiManagePage: React.FC<KpiManagePageProps> = ({ defaultTab = 'exec
       {/* 新增自定义 KPI 指标弹窗 */}
       <Modal
         open={addMetricOpen}
-        onClose={() => setAddMetricOpen(false)}
+        onClose={() => !creatingMetric && setAddMetricOpen(false)}
         title="新增自定义 KPI 指标"
         icon={<Database className="h-4 w-4" />}
         maxWidthClass="max-w-md"
