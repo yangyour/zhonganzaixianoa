@@ -328,8 +328,12 @@ func (m module) createPurchase(tx *gorm.DB, u *shared.AuthUser, f features, in p
 	}
 	now := time.Now()
 	orderNo := "ZA-CG-" + now.In(beijing).Format("20060102") + "-" + strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:6])
-	p = purchase{ID: uuid.NewString(), OrderNo: orderNo, ContractID: s.ID, Title: in.Title, SupplierName: in.SupplierName, Brand: in.Brand, Remark: in.Remark, TotalAmount: in.Amount, Status: "待审批", CreatedAt: now}
-	if err = tx.Table("com_purchase_orders").Omit("LinkedContractCode", "OwnerName", "InboundBatches", "InboundSnCount", "OutboundBatches").Create(&p).Error; err != nil {
+	p = purchase{ID: uuid.NewString(), DueDate: in.DueDate, OrderNo: orderNo, ContractID: s.ID, Title: in.Title, SupplierName: in.SupplierName, Brand: in.Brand, Remark: in.Remark, TotalAmount: in.Amount, Status: "待审批", CreatedAt: now}
+	orders := tx.Table("com_purchase_orders")
+	if p.DueDate == nil {
+		orders = orders.Omit("DueDate")
+	}
+	if err = orders.Create(&p).Error; err != nil {
 		return p, err
 	}
 	p.LinkedContractCode = s.ContractNo

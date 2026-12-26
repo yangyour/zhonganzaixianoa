@@ -24,6 +24,8 @@ import (
 	"gorm.io/gorm/logger"
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/infra"
+	"zhonganoa-server/internal/modules/rbac"
+	"zhonganoa-server/internal/modules/synergy"
 	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/shared"
 )
@@ -221,6 +223,7 @@ func TestCommercePostgres(t *testing.T) {
 		exec(string(raw))
 	}
 	applyMigration("036_commerce_finance_replay.sql")
+	applyMigration("050_purchase_payment_due_date.sql")
 	wf, err := os.ReadFile("../../../migrations/004_workflow_engine.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -256,6 +259,8 @@ func TestCommercePostgres(t *testing.T) {
 	})
 	RegisterRoutes(router.Group(""), deps)
 	workflow.NewModule(deps).RegisterRoutes(router.Group(""))
+	f["synergy.roleDashboards"] = true
+	synergy.NewModule(deps).RegisterRoutes(router.Group(""))
 	decide := func(instance, action string) {
 		t.Helper()
 		var task workflow.Task
@@ -418,19 +423,57 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatalf("audit: %v", audit.actions)
 	}
 	want(sales+"/sc10-2/fulfillment", "", 200)
-	poRequest := `{"contractId":"sc10-2","supplierName":"原厂","amount":555.55,"idempotencyKey":"create-po"}`
+	due := time.Now().In(beijing).AddDate(0, 0, 7).Format(time.DateOnly)
+	if rows := want("/commerce/purchase-orders", "", 200); strings.Count(rows, `"expiryDate":null`) != 5 {
+		t.Fatal("historical purchases must not inherit a payment date")
+	}
+	poRequest := fmt.Sprintf(`{"contractId":"sc10-2","supplierName":"原厂","amount":555.55,"items":[{"productName":"设备","quantity":1,"unitPrice":555.55}],"expiryDate":%q,"idempotencyKey":"create-po"}`, due)
+	want("/commerce/purchase-orders", strings.Replace(poRequest, due, "2026-02-29", 1), 400)
+	want("/commerce/purchase-orders", strings.Replace(poRequest, due, "2026-11-30T00:00:00Z", 1), 400)
 	want("/commerce/purchase-orders", poRequest, 403)
 	exec("UPDATE com_sales_contracts SET owner_id='user:wanghy' WHERE id='sc10-2'")
 	var poReply struct {
-		Data struct{ ID, WorkflowID string }
+		Data struct{ ID, WorkflowID, ExpiryDate string }
 	}
 	if err := json.Unmarshal([]byte(want("/commerce/purchase-orders", poRequest, 200)), &poReply); err != nil || poReply.Data.WorkflowID == "" {
 		t.Fatal("missing purchase workflow", err)
 	}
+	if poReply.Data.ExpiryDate != due {
+		t.Fatal("create date", poReply.Data)
+	}
+	want("/commerce/purchase-orders", strings.Replace(poRequest, due, "2098-02-21", 1), 409)
+	for _, path := range []string{"/commerce/purchase-orders", sales + "/sc10-2/fulfillment", "/workflows/instances/" + poReply.Data.WorkflowID} {
+		if !strings.Contains(want(path, "", 200), `"expiryDate":"`+due+`"`) {
+			t.Fatal("missing payment date", path)
+		}
+	}
+	if w := call("/workflows/instances/"+poReply.Data.WorkflowID, "", true); w.Code != 200 || !strings.Contains(w.Body.String(), `"amount":null`) || !strings.Contains(w.Body.String(), due) || !strings.Contains(w.Body.String(), "设备") || strings.Contains(w.Body.String(), "555.55") || strings.Contains(w.Body.String(), "unitPrice") {
+		t.Fatal("unmasked price or missing payment date in restricted workflow form")
+	}
+	checkAP := func(wantCount int, wan float64) {
+		t.Helper()
+		var dashboard struct {
+			Data struct {
+				BizStats struct {
+					ApDueSoonCnt int
+					ApDueSoonWan *float64
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(want("/synergy/dashboards/business?period=month", "", 200)), &dashboard); err != nil {
+			t.Fatal(err)
+		}
+		got := dashboard.Data.BizStats
+		if got.ApDueSoonCnt != wantCount || got.ApDueSoonWan == nil || *got.ApDueSoonWan != wan {
+			t.Fatalf("AP count=%d amount=%v want %d %.6f", got.ApDueSoonCnt, got.ApDueSoonWan, wantCount, wan)
+		}
+		t.Logf("应付 7 天内 %d 笔 %.2f 元", wantCount, wan*10000)
+	}
+	checkAP(0, 0)
 	if !strings.Contains(want("/commerce/purchase-orders", poRequest, 200), poReply.Data.WorkflowID) {
 		t.Fatal("purchase replay")
 	}
-	want("/commerce/purchase-orders", strings.Replace(poRequest, "555.55", "600", 1), 409)
+	want("/commerce/purchase-orders", strings.ReplaceAll(poRequest, "555.55", "600"), 409)
 	if got := want(sales+"/sc10-2/fulfillment", "", 200); strings.Contains(got, `"purchaseAmount"`) {
 		t.Fatal("pending order counted as purchase cost")
 	}
@@ -444,6 +487,17 @@ func TestCommercePostgres(t *testing.T) {
 	decide(poReply.Data.WorkflowID, "approve")
 	want("/commerce/inbound", `{"contractId":"sc10-2","snCodes":["ABC","DEF"]}`, 400)
 	decide(poReply.Data.WorkflowID, "approve")
+	checkAP(1, 0.055555)
+	if masked := call("/synergy/dashboards/business", "", true); masked.Code != 200 || !strings.Contains(masked.Body.String(), `"apDueSoonWan":null`) || strings.Contains(masked.Body.String(), "0.055555") {
+		t.Fatal("masked dashboard leaked purchase amount")
+	}
+	f["commerce.purchase"] = false
+	checkAP(0, 0)
+	f["commerce.purchase"] = true
+	want("/finance/payment-verifications", fmt.Sprintf(`{"purchaseOrderId":%q,"amount":55.54}`, poID), 200)
+	checkAP(1, 0.050001)
+	want("/finance/payment-verifications", fmt.Sprintf(`{"purchaseOrderId":%q,"amount":500.01}`, poID), 200)
+	checkAP(0, 0)
 	want("/commerce/inbound", `{"contractId":"sc10-2","snCodes":["ABC","DEF"]}`, 200)
 	want("/commerce/inbound", `{"contractId":"sc10-3","snCodes":[" ABC "]}`, 400)
 	if got := want(sales+"/sc10-2/fulfillment", "", 200); !strings.Contains(got, `"purchaseAmount":555.55`) {
@@ -692,6 +746,30 @@ func TestCommercePostgres(t *testing.T) {
 	exec("ALTER TABLE offline_assets RENAME TO crm_customer_assets")
 	want("/commerce/outbound", `{"contractId":"sc10-4","snCodes":["ZA26-SN-10904"],"warrantyMonths":24}`, 200)
 	check("SELECT fulfillment_node FROM com_sales_contracts WHERE id='sc10-4'", "待核销")
+	t.Run("purchase menu denied even for owner with amount permission", func(t *testing.T) {
+		applyMigration("002_edition_rbac.sql")
+		exec(`UPDATE sys_role_permissions SET default_actions='["field:unmaskAmount","commerce.purchase:edit"]',denied_menu_keys='["purchaseContractsOverview"]' WHERE role_id='role:sales'`)
+		limited := &shared.Deps{DB: db}
+		if _, err := rbac.NewModule(limited); err != nil {
+			t.Fatal(err)
+		}
+		original := router
+		defer func() { router = original }()
+		router = gin.New()
+		root := router.Group("", func(c *gin.Context) {
+			c.Set(shared.ContextUserKey, &shared.AuthUser{ID: "user:wanghy", RoleIDs: []string{"role:sales"}})
+		})
+		RegisterRoutes(root, limited)
+		synergy.NewModule(limited).RegisterRoutes(root)
+		want("/commerce/purchase-orders", "", 403)
+		want("/commerce/purchase-orders", poRequest, 403)
+		if got := want(sales+"/sc10-2/fulfillment", "", 200); strings.Contains(got, poID) || strings.Contains(got, "purchaseAmount") || strings.Contains(got, "linkedPurchaseCode") {
+			t.Fatal("purchase accessible via sales detail")
+		}
+		if got := want("/synergy/dashboards/business", "", 200); !strings.Contains(got, `"purchaseTotal":0`) || !strings.Contains(got, `"apUndatedCnt":0`) {
+			t.Fatal("purchase accessible via business dashboard")
+		}
+	})
 	f["commerce.purchase"], f["commerce.finance"] = false, false
 	for _, table := range []string{"com_purchase_orders", "com_inbound_orders", "com_outbound_orders", "com_contract_returns", "fin_cash_flows", "fin_invoices", "fin_receipt_verifications", "fin_payment_verifications"} {
 		exec(fmt.Sprintf("ALTER TABLE %s RENAME TO offline_%s", table, table))

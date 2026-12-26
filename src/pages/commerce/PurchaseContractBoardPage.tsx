@@ -915,6 +915,9 @@ export const PurchaseContractBoardPage: React.FC<{
                             tone={payPct >= 100 ? 'emerald' : 'brand'}
                           />
                         </div>}
+                        <div className="mt-1 text-[11px] tabular-nums text-slate-500">
+                          {row.expiryDate ? `${row.expiryDate} 到期` : '未填到期日'}
+                        </div>
                       </td>
 
                       <td
@@ -1234,6 +1237,10 @@ export const PurchaseContractBoardPage: React.FC<{
                                     {formatContractDate(activeRow.date, 'iso', '-')}
                                   </span>
                                 ),
+                              },
+                              {
+                                label: '付款到期日',
+                                value: <span className="tabular-nums">{activeRow.expiryDate || '未填写'}</span>,
                               },
                               {
                                 label: '采购负责人',
