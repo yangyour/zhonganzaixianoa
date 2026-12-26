@@ -123,9 +123,9 @@ export interface PriceApprovalSummaryStats {
   vendorSvcPct: number;
   otherSvcPct: number;
   totalSalesAmount: number;
-  totalPurchaseAmount: number;
-  totalGrossProfit: number;
-  avgMarginRate: number;
+  totalPurchaseAmount?: number;
+  totalGrossProfit?: number;
+  avgMarginRate?: number;
 }
 
 export interface BackendFinancialSummaryDTO {
@@ -295,8 +295,8 @@ export interface CreatePriceApprovalPayload {
 
 export interface CreatedPriceApprovalRecord {
   row: HubRow;
-  financials: PriceApprovalFinancials;
-  calculated: CalculatedPriceFinancials;
+  financials?: PriceApprovalFinancials;
+  calculated?: CalculatedPriceFinancials;
   items: EquipmentLineItem[];
   meta?: PriceApprovalRecordMeta;
 }
@@ -310,15 +310,16 @@ export interface LatestProjectQuotation {
   status: string;
   date: string;
   salesAmount: number;
-  purchaseAmount: number;
-  marginRate: number;
-  salesDiscountRate: number;
-  purchaseDiscountRate: number;
+  purchaseAmount?: number;
+  marginRate?: number;
+  salesDiscountRate?: number;
+  purchaseDiscountRate?: number;
   brand?: string;
   items?: EquipmentLineItem[];
 }
 
 function safeNum(value: unknown, fallback = 0): number {
+  if (value == null || (typeof value === 'string' && !value.trim())) return fallback;
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -386,9 +387,9 @@ function computeTaxBasis(
     // 硬性财务约束：赠送项对客销售额严格记 0，但采购成本 100% 计入总成本
     const salesUnitPrice = isGift ? 0 : round2(strip(rawUnitPrice, taxRate));
 
-    const lineListTotal = round2(qty * listUnitPrice);
-    const lineCostTotal = round2(qty * costUnitPrice);
-    const lineSalesTotal = isGift ? 0 : round2(qty * salesUnitPrice);
+    const lineListTotal = round2(strip(qty * rawListPrice, taxRate));
+    const lineCostTotal = round2(strip(qty * rawCostPrice, taxRate));
+    const lineSalesTotal = isGift ? 0 : round2(strip(qty * rawUnitPrice, taxRate));
     const lineGrossProfit = round2(lineSalesTotal - lineCostTotal);
 
     const lineSalesDiscountRate =
@@ -495,10 +496,11 @@ function computeTaxBasis(
       ? Math.max(0, 100 - purchaseSharePct - expenseSharePct)
       : 0;
 
-  const isHealthy = salesAmount > 0 && grossMarginRate >= redlineRate;
+  const isHealthy = salesAmount > 0 && grossProfitAmount * 100 >= salesAmount * redlineRate;
   const requiresExecutiveApproval = !isHealthy;
   const isSpecialPrice: '特价单' | '正价单' =
-    salesDiscountRate > 0 && salesDiscountRate < opts.specialDiscountThreshold
+    payments.some(row => row.isSpecialPurchase || row.vendorApprovalNo?.trim()) ||
+    (salesStandardPriceTotal > 0 && salesAmount * 100 < opts.specialDiscountThreshold * salesStandardPriceTotal)
       ? '特价单'
       : '正价单';
 
@@ -606,12 +608,13 @@ export function calculatePriceFinancials(
  */
 export function summarizePriceApprovals(
   rows: HubRow[],
-  redlineRate = DEFAULT_MARGIN_REDLINE
+  redlineRate = DEFAULT_MARGIN_REDLINE,
+  details?: Record<string, PriceApprovalRecordMeta>
 ): PriceApprovalSummaryStats {
   const totalCount = rows.length;
   const denom = Math.max(1, totalCount);
   const specialCount = rows.filter(
-    (r) => r.isSpecialPrice || (r.salesDiscountRate ?? 78) < 80
+    (r) => r.isSpecialPrice ?? (r.salesDiscountRate != null && r.salesDiscountRate < 80)
   ).length;
   const normalCount = totalCount - specialCount;
   const selfCount = rows.filter((r) => r.businessType !== '过单').length;
@@ -619,24 +622,21 @@ export function summarizePriceApprovals(
   const ourSvcCount = rows.filter((r) => (r.serviceType || '我司服务') === '我司服务').length;
   const vendorSvcCount = rows.filter((r) => r.serviceType === '原厂服务').length;
   const belowRedlineCount = rows.filter(
-    (r) => safeNum(r.marginRate, 24) < redlineRate
+    (r) => details?.[r.id]?.belowRedline ?? (r.marginRate != null && r.marginRate < redlineRate)
   ).length;
 
   const totalSalesAmount = round2(rows.reduce((s, r) => s + Math.max(0, safeNum(r.amount, 0)), 0));
-  const totalPurchaseAmount = round2(
-    rows.reduce((s, r) => {
-      const sales = Math.max(0, safeNum(r.amount, 0));
-      const margin = safeNum(r.marginRate, 24);
-      const purchase =
-        r.purchaseAmount !== undefined
-          ? Math.max(0, safeNum(r.purchaseAmount, 0))
-          : round2(sales * (1 - margin / 100));
-      return s + purchase;
-    }, 0)
-  );
-  const totalGrossProfit = round2(totalSalesAmount - totalPurchaseAmount);
-  const avgMarginRate =
-    totalSalesAmount > 0 ? round1((totalGrossProfit / totalSalesAmount) * 100) : 0;
+  const complete = rows.every(r => r.purchaseAmount != null && r.marginRate != null &&
+    (!details || details[r.id]?.netMargin != null));
+  const totalPurchaseAmount = complete
+    ? round2(rows.reduce((sum, r) => sum + r.purchaseAmount!, 0))
+    : undefined;
+  const totalGrossProfit = complete
+    ? round2(rows.reduce((sum, r) => sum + (details?.[r.id]?.netMargin ?? (r.amount ?? 0) * r.marginRate! / 100), 0))
+    : undefined;
+  const avgMarginRate = totalGrossProfit != null && totalSalesAmount > 0
+    ? round1((totalGrossProfit / totalSalesAmount) * 100)
+    : undefined;
 
   const ourSvcPct = Math.round((ourSvcCount / denom) * 100);
   const vendorSvcPct = Math.round((vendorSvcCount / denom) * 100);
@@ -680,7 +680,7 @@ export function resolvePriceRowMetrics(
 ): ResolvedPriceRowMetrics {
   const salesAmount = Math.max(0, round2(safeNum(meta?.backendIncl?.salesAmount ?? row.amount, 0)));
   const redlineRate = safeNum(meta?.redlineRate ?? meta?.backendIncl?.companyMarginRedline, DEFAULT_MARGIN_REDLINE);
-  const masked = Boolean(meta?.masked);
+  const masked = Boolean(meta?.masked || (API_MODE === 'remote' && !meta?.backendIncl));
 
   let purchaseAmount = 0;
   let expenseEstimate = 0;
@@ -725,9 +725,9 @@ export function resolvePriceRowMetrics(
   }
 
   const salesDiscountRate = round1(
-    safeNum(row.salesDiscountRate, marginRate < 20 ? 74.5 : 81.2)
+    safeNum(row.salesDiscountRate, API_MODE === 'remote' ? 0 : marginRate < 20 ? 74.5 : 81.2)
   );
-  const purchaseDiscountRate = round1(safeNum(row.purchaseDiscountRate, 56.8));
+  const purchaseDiscountRate = round1(safeNum(row.purchaseDiscountRate, API_MODE === 'remote' ? 0 : 56.8));
   const isBelowRedline = meta?.belowRedline ?? (!masked && marginRate < redlineRate);
   const isSpecialPrice = Boolean(row.isSpecialPrice ?? salesDiscountRate < 80);
 
@@ -839,7 +839,7 @@ export function buildDefaultPriceDecisionBundle(params: {
       : Math.round(salesAmt * 0.025);
   const expenseEstimate = Math.max(
     0,
-    safeNum(params.expenseEstimate ?? f?.estimatedExpenseAmount, derivedExpense)
+    safeNum(params.expenseEstimate ?? f?.estimatedExpenseAmount, API_MODE === 'remote' ? 0 : derivedExpense)
   );
   const salesDiscount =
     safeNum(f?.salesDiscountRate ?? params.salesDiscountRate, 78.5) || 78.5;
@@ -995,27 +995,26 @@ function backendRateToPercent(val: string | number | undefined, fallback = 0): n
   if (val === undefined || val === null || val === '') return fallback;
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
-  // Go 后端以 0..1 比率存储（如 0.2160 代表 21.6%）；兼容已为百分数的值
-  return Math.abs(n) <= 1 ? round1(n * 100) : round1(n);
+  // 服务端始终返回比率，亏损超过销售额时毛利率可小于 -1。
+  return round1(n * 100);
+}
+
+function hasNumber(value: unknown): boolean {
+  return (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&
+    Number.isFinite(Number(value));
 }
 
 function adaptBackendFinancialBasis(
   dto: BackendFinancialSummaryDTO | null | undefined
 ): BackendCalculatedBasis | undefined {
-  if (!dto) return undefined;
-  const salesAmount = round2(safeNum(dto.salesTotal, 0));
-  const purchaseTotalAmount = round2(safeNum(dto.purchaseCost, 0));
-  const estimatedExpenseAmount = round2(safeNum(dto.expenseEstimate, 0));
-  const grossProfitAmount =
-    dto.netMargin !== undefined && dto.netMargin !== ''
-      ? round2(safeNum(dto.netMargin, 0))
-      : round2(salesAmount - purchaseTotalAmount - estimatedExpenseAmount);
-  const grossMarginRate =
-    dto.marginRate !== undefined && dto.marginRate !== ''
-      ? backendRateToPercent(dto.marginRate, 0)
-      : salesAmount > 0
-      ? round1((grossProfitAmount / salesAmount) * 100)
-      : 0;
+  if (!dto || ![dto.salesTotal, dto.purchaseCost, dto.expenseEstimate, dto.netMargin, dto.marginRate, dto.redlineRate].every(hasNumber)) {
+    return undefined;
+  }
+  const salesAmount = round2(Number(dto.salesTotal));
+  const purchaseTotalAmount = round2(Number(dto.purchaseCost));
+  const estimatedExpenseAmount = round2(Number(dto.expenseEstimate));
+  const grossProfitAmount = round2(Number(dto.netMargin));
+  const grossMarginRate = backendRateToPercent(dto.marginRate);
   const companyMarginRedline = backendRateToPercent(dto.redlineRate, DEFAULT_MARGIN_REDLINE);
   const strategicSalesAmount = round2(safeNum(dto.strategicAmount, 0));
   const strategicProductRatio =
@@ -1046,19 +1045,15 @@ export function adaptBackendPriceApproval(dto: BackendPriceApprovalDTO): {
   row: HubRow;
   meta: PriceApprovalRecordMeta;
 } {
-  const masked =
-    (dto.purchaseCost === undefined || dto.purchaseCost === '') &&
-    (dto.marginRate === undefined || dto.marginRate === '') &&
-    (dto.netMargin === undefined || dto.netMargin === '');
-
-  const backendIncl = masked ? undefined : adaptBackendFinancialBasis(dto);
+  const backendIncl = adaptBackendFinancialBasis(dto);
+  const masked = !backendIncl;
   const backendExcl = masked ? undefined : adaptBackendFinancialBasis(dto.excl);
 
   const items: EquipmentLineItem[] | undefined =
     Array.isArray(dto.items) && dto.items.length > 0
       ? dto.items.map((it, idx) => ({
           id: `${dto.id}-item-${idx + 1}`,
-          brand: it.vendorBrand || dto.brand || '深信服',
+          brand: it.vendorBrand || dto.brand || '',
           productName: it.productLine || it.productModel || '产品报价明细',
           invoiceName: it.productLine || '信息安全产品',
           model: it.productModel || '-',
@@ -1067,7 +1062,7 @@ export function adaptBackendPriceApproval(dto: BackendPriceApprovalDTO): {
           qty: Math.max(1, safeNum(it.quantity, 1)),
           listPrice: safeNum(it.listPrice, 0),
           costPrice:
-            it.purchaseUnitPrice !== undefined && it.purchaseUnitPrice !== ''
+            !masked && hasNumber(it.purchaseUnitPrice)
               ? safeNum(it.purchaseUnitPrice, 0)
               : undefined,
           unitPrice: safeNum(it.salesUnitPrice, 0),
@@ -1079,20 +1074,20 @@ export function adaptBackendPriceApproval(dto: BackendPriceApprovalDTO): {
       : undefined;
 
   const purchaseLines: PurchasePaymentLine[] | undefined =
-    !masked && Array.isArray(dto.payments) && dto.payments.length > 0
+    !masked && Array.isArray(dto.payments)
       ? dto.payments.map((p, idx) => ({
           id: `${dto.id}-pay-${idx + 1}`,
-          supplierName: p.supplierName || '上游核心渠道',
-          supplierContact: '渠道商务',
-          supplierPhone: '-',
-          brandLine: p.brandLine || dto.brand || '原厂渠道',
-          paymentCycle: p.paymentCycle || '货到 15 天电汇',
+          supplierName: p.supplierName?.trim() || '—',
+          supplierContact: '',
+          supplierPhone: '',
+          brandLine: p.brandLine?.trim() || '—',
+          paymentCycle: p.paymentCycle?.trim() || '',
           isSpecialPurchase: Boolean(p.isSpecialPurchase),
-          purchaseDiscountRate: backendRateToPercent(p.purchaseDiscountRate, 58),
-          purchaseAmount: round2(safeNum(p.purchaseAmount, 0)),
-          vendorApprovalNo: p.vendorApprovalNo || undefined,
+          purchaseDiscountRate: backendRateToPercent(p.purchaseDiscountRate, Number.NaN),
+          purchaseAmount: hasNumber(p.purchaseAmount) ? round2(Number(p.purchaseAmount)) : Number.NaN,
+          vendorApprovalNo: p.vendorApprovalNo?.trim() || undefined,
         }))
-      : undefined;
+      : masked ? undefined : [];
 
   const salesAmount = round2(safeNum(dto.salesTotal, 0));
   const purchaseAmount = masked ? undefined : round2(safeNum(dto.purchaseCost, 0));
@@ -1100,16 +1095,10 @@ export function adaptBackendPriceApproval(dto: BackendPriceApprovalDTO): {
   const netMargin = masked ? undefined : round2(safeNum(dto.netMargin, 0));
   const marginRate = masked ? undefined : backendRateToPercent(dto.marginRate, 0);
   const redlineRate = backendRateToPercent(dto.redlineRate, DEFAULT_MARGIN_REDLINE);
-  const salesDiscountRate =
-    dto.salesDiscountRate !== undefined && dto.salesDiscountRate !== ''
-      ? backendRateToPercent(dto.salesDiscountRate, dto.isSpecial ? 75 : 85)
-      : dto.isSpecial
-      ? 75
-      : 85;
-  const purchaseDiscountRate =
-    !masked && dto.purchaseDiscountRate !== undefined && dto.purchaseDiscountRate !== ''
-      ? backendRateToPercent(dto.purchaseDiscountRate, 58)
-      : undefined;
+  const salesDiscountRate = hasNumber(dto.salesDiscountRate)
+    ? backendRateToPercent(dto.salesDiscountRate) : undefined;
+  const purchaseDiscountRate = !masked && hasNumber(dto.purchaseDiscountRate)
+    ? backendRateToPercent(dto.purchaseDiscountRate) : undefined;
   const brand = dto.brand || items?.[0]?.brand || undefined;
   const dateStr = dto.createdAt ? String(dto.createdAt).slice(0, 10) : getTodayStr();
   const status = mapBackendStatusToZh(dto.status);
@@ -1118,21 +1107,21 @@ export function adaptBackendPriceApproval(dto: BackendPriceApprovalDTO): {
     ? {
         projectType: (dto.projectName || '').includes('续') ? '续费维保' : '新签销售',
         salesStandardPriceTotal:
-          salesDiscountRate > 0
+          salesDiscountRate != null && salesDiscountRate > 0
             ? round2(salesAmount / (salesDiscountRate / 100))
             : salesAmount,
         salesAmount,
-        salesDiscountRate,
+        salesDiscountRate: salesDiscountRate ?? Number.NaN,
         isSpecialPrice: dto.isSpecial ? '特价单' : '正价单',
         purchaseTotalAmount: purchaseAmount ?? 0,
-        avgPurchaseDiscountRate: purchaseDiscountRate ?? 58,
+        avgPurchaseDiscountRate: purchaseDiscountRate ?? Number.NaN,
         estimatedExpenseAmount: expenseEstimate,
         grossProfitAmount: netMargin ?? 0,
         grossMarginRate: marginRate ?? 0,
         companyMarginRedline: redlineRate,
         customerTier: '',
         customerPaymentHabit: '',
-        salesPaymentCycle: dto.salesPaymentCycle || '',
+        salesPaymentCycle: dto.salesPaymentCycle?.trim() || '',
         serviceType: dto.serviceType || '我司服务',
         applyReason: dto.applyReason || '',
         purchaseLines: purchaseLines || [],
@@ -1237,6 +1226,14 @@ export async function listPriceApprovals(
       ? res.data.items
       : [];
 
+    if (res.meta && res.meta.pageSize > 0) {
+      for (let page = 2; (page - 1) * res.meta.pageSize < res.meta.total; page++) {
+        const next = await request<BackendPriceApprovalDTO[]>(
+          PRICING_API_ENDPOINTS.list + qs + '&page=' + page, { signal }
+        );
+        rawList.push(...next.data);
+      }
+    }
     const detailsById: Record<string, PriceApprovalRecordMeta> = {};
     const adaptedItems: HubRow[] = rawList.map((entry) => {
       if (isBackendPriceApprovalDTO(entry)) {
@@ -1250,7 +1247,7 @@ export async function listPriceApprovals(
     return {
       data: {
         items: adaptedItems,
-        summary: summarizePriceApprovals(adaptedItems),
+        summary: summarizePriceApprovals(adaptedItems, DEFAULT_MARGIN_REDLINE, detailsById),
         detailsById,
         remoteHasRows: true,
       },
@@ -1293,7 +1290,7 @@ export async function getPriceApprovalDetail(
   } catch (err) {
     if (isAbortError(err)) throw err;
     return {
-      data: { row: fallbackRow, meta: localMeta },
+      data: { meta: localMeta },
       source: 'fallback',
       fallbackReason: getErrMessage(err),
     };
@@ -1439,6 +1436,7 @@ async function requestPricingJson<T>(
       signal: controller.signal,
     });
 
+    if (getAuthToken() !== token) throw new DOMException('账号已切换', 'AbortError');
     if (response.status === 401) {
       setAuthToken(null);
       window.dispatchEvent(new CustomEvent('oa:auth-expired'));
@@ -1472,8 +1470,8 @@ async function requestPricingJson<T>(
 
 function formatBackendRate(raw: unknown, fallbackRate = 0.13): string {
   const n = safeNum(raw, fallbackRate);
-  if (!Number.isFinite(n) || n < 0) return fallbackRate.toFixed(4);
-  const ratio = n > 1 ? n / 100 : n;
+  if (!hasNumber(raw) || n < 0) return fallbackRate.toFixed(4);
+  const ratio = n / 100;
   return Math.min(1, Math.max(0, ratio)).toFixed(4);
 }
 
@@ -1530,11 +1528,14 @@ export async function submitPriceApprovalAction(
         }),
       });
     }
-    return { data: localResult, source: 'remote' };
+    const latest = await getPriceApprovalDetail(id);
+    const status = latest.data.row?.status ?? '';
+    return { data: { ...localResult, status, message: status || '已提交审批意见，请刷新核对' }, source: 'remote' };
   } catch (err) {
     return {
       data: {
         ...localResult,
+        status: '',
         ok: false,
         message: getErrMessage(err),
       },
@@ -1580,9 +1581,9 @@ export async function createPriceApproval(
     grossProfitAmount: calculated.grossProfitAmount,
     grossMarginRate: calculated.grossMarginRate,
     companyMarginRedline: calculated.companyMarginRedline,
-    customerTier: payload.customerTier || '明星客户',
-    customerPaymentHabit: payload.customerPaymentHabit || '准时兑付',
-    salesPaymentCycle: payload.salesPaymentCycle || '3-6-1 付款 · 账期 30 天',
+    customerTier: payload.customerTier || '',
+    customerPaymentHabit: payload.customerPaymentHabit || '',
+    salesPaymentCycle: payload.salesPaymentCycle?.trim() || '',
     serviceType: payload.serviceType || '我司服务',
     applyReason: payload.applyReason || '',
     purchaseLines,
@@ -1636,15 +1637,14 @@ export async function createPriceApproval(
     };
   }
 
-  const backendItems = payload.items.map((item, idx) => {
-    const lineCalc = calculated.lineResults[idx];
+  if (payload.items.some(item => !hasNumber(item.costPrice) || Number(item.costPrice) < 0)) {
+    return { data: localResult, source: 'fallback', fallbackReason: '请填写各项采购单价' };
+  }
+  const backendItems = payload.items.map((item) => {
     const quantity = Math.max(1, Math.round(safeNum(item.qty, 1)));
-    const listUnit = Math.max(0, safeNum(item.listPrice, lineCalc?.listUnitPrice ?? item.unitPrice ?? 0));
+    const listUnit = Math.max(0, safeNum(item.listPrice, 0));
     const salesUnit = item.isGift ? 0 : Math.max(0, safeNum(item.unitPrice, 0));
-    const purchaseUnit = Math.max(
-      0,
-      item.costPrice !== undefined ? safeNum(item.costPrice, 0) : lineCalc?.costUnitPrice ?? 0
-    );
+    const purchaseUnit = Number(item.costPrice);
     return {
       productLine: item.productName?.trim() || item.invoiceName?.trim() || item.model?.trim() || '标准产品',
       vendorBrand: item.brand?.trim() || '',
@@ -1660,12 +1660,14 @@ export async function createPriceApproval(
     };
   });
 
-  const backendPayments = purchaseLines
-    .filter((p) => safeNum(p.purchaseAmount, 0) >= 0 && (p.supplierName?.trim() || p.brandLine?.trim()))
-    .map((p) => ({
-      supplierName: p.supplierName?.trim() || '上游核心渠道',
-      brandLine: p.brandLine?.trim() || payload.items[0]?.brand || '',
-      paymentCycle: p.paymentCycle?.trim() || '货到 15 天电汇',
+  if (purchaseLines.some(line => !hasNumber(line.purchaseAmount) || line.purchaseAmount < 0 ||
+    !hasNumber(line.purchaseDiscountRate) || line.purchaseDiscountRate < 0 || line.purchaseDiscountRate > 100)) {
+    return { data: localResult, source: 'fallback', fallbackReason: '请核对采购金额和采购折扣' };
+  }
+  const backendPayments = purchaseLines.map((p) => ({
+      supplierName: p.supplierName?.trim() || '',
+      brandLine: p.brandLine?.trim() || '',
+      paymentCycle: p.paymentCycle?.trim() || '',
       purchaseAmount: round2(Math.max(0, safeNum(p.purchaseAmount, 0))).toFixed(2),
       purchaseDiscountRate: formatBackendRate(p.purchaseDiscountRate, 0),
       isSpecialPurchase: Boolean(p.isSpecialPurchase),
@@ -1698,9 +1700,8 @@ export async function createPriceApproval(
       return {
         data: {
           row: adapted.row,
-          financials: adapted.meta.financials || financials,
-          calculated,
-          items: adapted.meta.items || payload.items,
+          financials: adapted.meta.financials,
+          items: adapted.meta.items ?? [],
           meta: adapted.meta,
         },
         source: 'remote',
@@ -1790,10 +1791,10 @@ export async function getLatestProjectQuotation(
         status: adapted.row.status,
         date: adapted.row.date,
         salesAmount: adapted.row.amount || 0,
-        purchaseAmount: adapted.row.purchaseAmount || 0,
-        marginRate: adapted.row.marginRate || 0,
-        salesDiscountRate: adapted.row.salesDiscountRate ?? 0,
-        purchaseDiscountRate: adapted.row.purchaseDiscountRate ?? 0,
+        purchaseAmount: adapted.row.purchaseAmount,
+        marginRate: adapted.row.marginRate,
+        salesDiscountRate: adapted.row.salesDiscountRate,
+        purchaseDiscountRate: adapted.row.purchaseDiscountRate,
         brand: adapted.row.brand,
         items: adapted.meta.items,
       };

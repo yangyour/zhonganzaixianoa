@@ -34,7 +34,7 @@ export const ContractApprovalModal: React.FC<Props> = ({ purchase, sale, onClose
     async function load() {
       if (sale) return [{ id: sale.code, name: sale.code + ' · ' + sale.title }];
       if (purchase) {
-        const result = await listSalesContracts({ pageSize: 200 }, [], signal);
+        const result = await listSalesContracts({ pageSize: 200, allPages: true }, [], signal);
         return result.data.items.filter(r => saleApproved(r) && r.status !== '已完成')
           .map(r => ({ id: r.code, name: r.code + ' · ' + r.title }));
       }

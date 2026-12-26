@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math/big"
 	"regexp"
+	"strings"
 )
 
 var (
@@ -99,6 +100,10 @@ func prepareDetails(a *Approval) error {
 	for i := range a.Payments {
 		p := &a.Payments[i]
 		p.ApprovalID = a.ID
+		p.SupplierName = strings.TrimSpace(p.SupplierName)
+		p.BrandLine = strings.TrimSpace(p.BrandLine)
+		p.PaymentCycle = strings.TrimSpace(p.PaymentCycle)
+		p.VendorApprovalNo = strings.TrimSpace(p.VendorApprovalNo)
 		if p.PurchaseDiscountRate == "" {
 			p.PurchaseDiscountRate = "0"
 		}

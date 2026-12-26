@@ -89,7 +89,13 @@ func (m module) sales(c *gin.Context) {
 		q = q.Where("c.contract_mode=?", mode)
 	}
 	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
-		q = q.Where("concat_ws(' ',c.title,c.contract_no,c.customer_name,c.brand) ILIKE ?", "%"+kw+"%")
+		pattern := "%" + kw + "%"
+		filter := "concat_ws(' ',c.title,c.contract_no,c.customer_name,c.brand) ILIKE ?"
+		if f.purchase {
+			q = q.Where("("+filter+" OR EXISTS (SELECT 1 FROM com_purchase_orders p WHERE p.contract_id=c.id AND "+activeOrder+" AND p.order_no ILIKE ?))", pattern, pattern)
+		} else {
+			q = q.Where(filter, pattern)
+		}
 	}
 	switch c.Query("erpStatus") {
 	case "已同步":
@@ -163,7 +169,7 @@ func (m module) purchaseQuery(c *gin.Context) *gorm.DB {
  SELECT count(*) AS outbound_batches
  FROM com_outbound_orders WHERE purchase_order_id=p.id
  ) ob ON true`).
-		Select("p.*, " + purchaseWorkflow + ", c.contract_no AS linked_contract_code, COALESCE(NULLIF(TRIM(c.owner_name), ''), '王海燕') AS owner_name, ib.inbound_batches, ib.inbound_sn_count, ob.outbound_batches")
+		Select("p.*, " + reviewedStatus + " AS review_status, " + purchaseWorkflow + ", c.contract_no AS linked_contract_code, COALESCE(NULLIF(TRIM(c.owner_name), ''), '未分配') AS owner_name, ib.inbound_batches, ib.inbound_sn_count, ob.outbound_batches")
 }
 func (m module) purchases(c *gin.Context) {
 	q := m.purchaseQuery(c)
@@ -171,7 +177,7 @@ func (m module) purchases(c *gin.Context) {
 		q = q.Where("p.erp_synced=?", state == "已同步")
 	}
 	if status := c.Query("status"); status != "" && status != "全部" {
-		q = q.Where("p.status=?", status)
+		q = q.Where(reviewedStatus+"=?", status)
 	}
 	if brand := c.Query("brand"); brand != "" && brand != "全部" {
 		q = q.Where("p.brand=?", brand)
@@ -190,9 +196,11 @@ func (m module) purchases(c *gin.Context) {
 	for i := range rows {
 		rows[i].enrich()
 		rows[i].mask(allowed)
-		total += rows[i].TotalAmount
-		paid += rows[i].PaidAmount
-		invoiced += rows[i].InvoicedAmount
+		if rows[i].approved() {
+			total += rows[i].TotalAmount
+			paid += rows[i].PaidAmount
+			invoiced += rows[i].InvoicedAmount
+		}
 		if rows[i].ERPSynced {
 			synced++
 		}
@@ -237,6 +245,8 @@ func (m module) book(kind string) gin.HandlerFunc {
 			response.BadRequest(c, "请检查提交标识")
 			return
 		}
+		in.InvoiceNo = strings.TrimSpace(in.InvoiceNo)
+		in.BankFlowNo = strings.TrimSpace(in.BankFlowNo)
 		if kind == "开票" && (in.Hub == "purchaseContracts" || in.PurchaseOrderID != "") && (!m.flags(c.Request.Context()).purchase || !m.unmasked(c)) {
 			response.Forbidden(c, "无采购开票权限")
 			return
@@ -257,7 +267,7 @@ func (m module) addFlow(c *gin.Context) {
 	if !bind(c, &in) {
 		return
 	}
-	if in.Direction == "付款" && !m.unmasked(c) {
+	if in.Direction == "付款" && (!m.flags(c.Request.Context()).purchase || !m.unmasked(c)) {
 		response.Forbidden(c, "无付款权限")
 		return
 	}
@@ -275,8 +285,9 @@ func (m module) addFlow(c *gin.Context) {
 		response.BadRequest(c, "交易日期格式应为 YYYY-MM-DD")
 		return
 	}
+	in.FlowNo = strings.TrimSpace(in.FlowNo)
 	if in.FlowNo == "" {
-		in.FlowNo = in.BankFlowNo
+		in.FlowNo = strings.TrimSpace(in.BankFlowNo)
 	}
 	if in.FlowNo == "" {
 		in.FlowNo = "LS-" + uuid.NewString()
@@ -325,7 +336,7 @@ func (m module) flows(c *gin.Context, db *gorm.DB, id string, allowed bool) ([]j
  'credit',CASE WHEN f.direction='收款' THEN f.amount ELSE 0 END,'debit',CASE WHEN f.direction='付款' THEN f.amount ELSE 0 END,'verifier',f.operator_name,'summary',f.summary)`)
 }
 func (m module) cashFlows(c *gin.Context) {
-	data, err := m.flows(c, m.db(c), "", m.unmasked(c))
+	data, err := m.flows(c, m.db(c), "", m.flags(c.Request.Context()).purchase && m.unmasked(c))
 	reply(c, data, err)
 }
 
@@ -446,7 +457,7 @@ func (m module) urge(c *gin.Context) {
 	event["queued"] = queued
 	event["message"] = "已在合同中提醒"
 	if queued {
-		event["message"] = "已发送催办提醒"
+		event["message"] = "催办提醒已入队"
 	}
 	if m.deps.Audit != nil {
 		m.deps.Audit.Record(ctx, u, "commerce", "urge", id, event, c.ClientIP())
@@ -510,7 +521,7 @@ func (m module) fulfillment(c *gin.Context) {
  FROM com_outbound_orders WHERE purchase_order_id=p.id
  ) ob ON true`).
 				Select("p.*, "+purchaseWorkflow+", ib.inbound_batches, ib.inbound_sn_count, ob.outbound_batches").
-				Where("p.contract_id=?", s.ID).
+				Where("p.contract_id=?", s.ID).Where(activeOrder).
 				Order("p.order_no DESC,p.created_at DESC,p.id DESC").
 				Find(&orders).Error; err != nil {
 				return err
@@ -555,7 +566,7 @@ func (m module) fulfillment(c *gin.Context) {
 				if err != nil {
 					return err
 				}
-				payments, err = records(tx.Table("fin_payment_verifications").Where("purchase_order_id IN (SELECT id FROM com_purchase_orders WHERE contract_id=?)", s.ID).Order("created_at DESC"), "jsonb_build_object('id',id,'purchaseOrderId',purchase_order_id,'amount',amount,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'flowId',flow_id)")
+				payments, err = records(tx.Table("fin_payment_verifications").Where("purchase_order_id IN (SELECT id FROM com_purchase_orders WHERE contract_id=?)", s.ID).Order("created_at DESC"), "jsonb_build_object('id',id,'purchaseOrderId',purchase_order_id,'amount',amount,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),'flowId',flow_id,'operator',operator_id,'remark',remark)")
 				if err != nil {
 					return err
 				}

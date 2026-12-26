@@ -19,7 +19,6 @@ import {
   DEFAULT_MARGIN_REDLINE,
   buildDefaultPriceDecisionBundle,
   calculatePriceFinancials,
-  previewPriceCalculation,
   summarizePriceApprovals,
   type BackendCalculatedBasis,
   type PriceTaxMode,
@@ -67,13 +66,8 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
   const [uploadedVouchers, setUploadedVouchers] = useState<
     Record<string, { name: string; previewUrl?: string }>
   >({});
-  const [serverBasis, setServerBasis] = useState<{
-    incl?: BackendCalculatedBasis;
-    excl?: BackendCalculatedBasis;
-    salesDiscountRate?: number;
-    purchaseDiscountRate?: number;
-  } | null>(null);
-  const [syncingTax, setSyncingTax] = useState(false);
+  const masked = props.masked || (API_MODE === 'remote' && !props.backendIncl);
+  const showLineCosts = !masked && (API_MODE !== 'remote' || Boolean(props.items?.every(it => Number.isFinite(it.costPrice))));
 
   const bundle = useMemo(
     () =>
@@ -107,10 +101,10 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
     ]
   );
 
-  // 切换单据时重置口径与服务端缓存
+  // 切换单据时重置口径与凭证
   useEffect(() => {
     setTaxMode('incl');
-    setServerBasis(null);
+    setPreviewLine(null);
   }, [props.docNo]);
 
   const localCalc = useMemo(
@@ -129,43 +123,9 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
     if (nextMode === taxMode) return;
     setTaxMode(nextMode);
     props.onTaxModeChange?.(nextMode);
-
-    if (API_MODE !== 'remote' || props.masked || bundle.items.length === 0) return;
-    // 若已持有后端返回的对应口径高精度结果则直接复用，否则实时向后端核算接口校验
-    if (nextMode === 'incl' && (serverBasis?.incl || props.backendIncl)) return;
-    if (nextMode === 'excl' && (serverBasis?.excl || props.backendExcl)) return;
-
-    setSyncingTax(true);
-    void previewPriceCalculation({
-      items: bundle.items,
-      purchaseLines: bundle.purchaseLines,
-      expenseEstimate: bundle.expenseEstimate,
-      redlineRate: bundle.redlineRate,
-      taxMode: nextMode,
-    })
-      .then((res) => {
-        if (res.source === 'remote') {
-          setServerBasis({
-            incl: res.data.incl,
-            excl: res.data.excl,
-            salesDiscountRate: res.data.salesDiscountRate,
-            purchaseDiscountRate: res.data.purchaseDiscountRate,
-          });
-        }
-      })
-      .catch(() => {
-        // fallback seamlessly to local deterministic calculation
-      })
-      .finally(() => {
-        setSyncingTax(false);
-      });
   };
 
-  // 优先叠加后端高精度算力结果（保持与本地计算结构完全统一）
-  const activeBackend =
-    taxMode === 'excl'
-      ? serverBasis?.excl || props.backendExcl
-      : serverBasis?.incl || props.backendIncl;
+  const activeBackend = taxMode === 'excl' ? props.backendExcl : props.backendIncl;
 
   const calc = useMemo(() => {
     if (!activeBackend) return localCalc;
@@ -186,9 +146,9 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
       activeBackend.grossProfitAmount > 0
         ? Math.max(0, 100 - purchaseSharePct - expenseSharePct)
         : 0;
-    const salesDiscountRate = serverBasis?.salesDiscountRate ?? localCalc.salesDiscountRate;
+    const salesDiscountRate = props.financials?.salesDiscountRate ?? props.salesDiscountRate ?? localCalc.salesDiscountRate;
     const avgPurchaseDiscountRate =
-      serverBasis?.purchaseDiscountRate ?? localCalc.avgPurchaseDiscountRate;
+      props.financials?.avgPurchaseDiscountRate ?? props.purchaseDiscountRate ?? localCalc.avgPurchaseDiscountRate;
 
     return {
       ...localCalc,
@@ -203,7 +163,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
       strategicProductRatio: activeBackend.strategicProductRatio,
       isHealthy: activeBackend.salesAmount > 0 && !activeBackend.belowRedline,
       requiresExecutiveApproval: activeBackend.belowRedline,
-      isSpecialPrice: (activeBackend.isSpecial ? '特价单' : '正价单') as '特价单' | '正价单',
+      isSpecialPrice: ((props.backendIncl?.isSpecial ?? activeBackend.isSpecial) ? '特价单' : '正价单') as '特价单' | '正价单',
       salesDiscountRate,
       avgPurchaseDiscountRate,
       discountSpread: Math.round((salesDiscountRate - avgPurchaseDiscountRate) * 10) / 10,
@@ -211,7 +171,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
       expenseSharePct,
       profitSharePct,
     };
-  }, [activeBackend, localCalc, serverBasis]);
+  }, [activeBackend, localCalc, props.backendIncl, props.financials, props.salesDiscountRate, props.purchaseDiscountRate]);
 
   const { meta } = bundle;
   const redlineMarkerPct = Math.min(
@@ -229,17 +189,19 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
       {/* 顶部单行口径与关键商务标签条 */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge value={calc.isSpecialPrice} />
-          <StatusBadge value={meta.serviceType} />
-          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-medium text-[#1D46B8]">
-            {meta.projectType}
-          </span>
+          {!masked && <StatusBadge value={calc.isSpecialPrice} />}
+          {(!masked || props.financials) && <StatusBadge value={meta.serviceType} />}
+          {(!masked || props.financials) && (
+            <span className="rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-medium text-[#1D46B8]">
+              {meta.projectType}
+            </span>
+          )}
           {(meta.customerTier || meta.customerPaymentHabit) && (
             <span className="text-[11px] text-slate-500">
               {[meta.customerTier, meta.customerPaymentHabit].filter(Boolean).join(' · ')}
             </span>
           )}
-          {!props.masked && calc.giftCount > 0 && (
+          {showLineCosts && calc.giftCount > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-amber-200">
               <Gift className="h-3 w-3" />
               赠品 {calc.giftCount} 项 · 成本 {formatWan(calc.giftCostAmount)}
@@ -248,9 +210,6 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
         </div>
 
         <div className="flex items-center gap-2">
-          {syncingTax && (
-            <span className="text-[11px] text-slate-400">核算中...</span>
-          )}
           <div className="inline-flex rounded-lg bg-[#E9EFF7] p-0.5 text-[11px]">
             <button
               type="button"
@@ -265,6 +224,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             </button>
             <button
               type="button"
+              disabled={API_MODE === 'remote' && (!props.backendExcl || masked)}
               onClick={() => handleTaxModeSwitch('excl')}
               className={`whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition ${
                 taxMode === 'excl'
@@ -278,7 +238,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
         </div>
       </div>
 
-      {props.masked ? (
+      {masked ? (
         <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-5 py-4">
           <div className="flex items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500">
@@ -287,11 +247,10 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
             <div>
               <div className="font-semibold text-slate-800">采购底价与净毛利已按权限隐藏</div>
               <div className="mt-0.5 text-[11.5px] tabular-nums text-slate-500">
-                当前{taxBasisLabel}销售额 {formatCurrency(calc.salesAmount)}
+                当前{taxBasisLabel}销售额 {formatCurrency(masked ? props.salesAmount : calc.salesAmount)}
               </div>
             </div>
           </div>
-          <StatusBadge value={calc.isSpecialPrice} />
         </div>
       ) : (
         <>
@@ -331,7 +290,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                 <span className="whitespace-nowrap">
                   {taxBasisLabel} {formatCurrency(calc.grossProfitAmount)}
                 </span>
-                {calc.giftCostAmount > 0 ? (
+                {showLineCosts && calc.giftCostAmount > 0 ? (
                   <span className="truncate font-medium text-[#B45309]">
                     赠品 -{formatWan(calc.giftCostAmount)}
                   </span>
@@ -464,23 +423,23 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                     calc.discountSpread >= 0 ? 'text-[#0F8A5F]' : 'text-[#DC2626]'
                   }`}
                 >
-                  {calc.discountSpread >= 0
+                  {Number.isFinite(calc.discountSpread) && <>{calc.discountSpread >= 0
                     ? `+${calc.discountSpread.toFixed(1)}`
                     : calc.discountSpread.toFixed(1)}
-                  pt
+                  pt</>}
                 </span>
               </div>
               <div className="mt-2 grid grid-cols-2 divide-x divide-[#EDF2F7] tabular-nums">
                 <div className="pr-2">
                   <div className="whitespace-nowrap text-[10.5px] text-slate-400">对客折扣</div>
                   <div className="text-base font-bold text-slate-900">
-                    {calc.salesDiscountRate.toFixed(1)}%
+                    {Number.isFinite(calc.salesDiscountRate) ? calc.salesDiscountRate.toFixed(1) + '%' : '—'}
                   </div>
                 </div>
                 <div className="pl-2.5">
                   <div className="whitespace-nowrap text-[10.5px] text-slate-400">原厂折扣</div>
                   <div className="text-base font-bold text-[#1D46B8]">
-                    {calc.avgPurchaseDiscountRate.toFixed(1)}%
+                    {Number.isFinite(calc.avgPurchaseDiscountRate) ? calc.avgPurchaseDiscountRate.toFixed(1) + '%' : '—'}
                   </div>
                 </div>
               </div>
@@ -539,8 +498,8 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
           </div>
           <span className="text-[11px] tabular-nums text-slate-500">
             目录总价 {formatCurrency(calc.salesStandardPriceTotal)} · 销售总额{' '}
-            {formatCurrency(calc.salesAmount)}
-            {!props.masked && ` · 采购成本 ${formatCurrency(calc.purchaseTotalAmount)}`}
+            {formatCurrency(masked ? props.salesAmount : calc.salesAmount)}
+            {!masked && ` · 采购成本 ${formatCurrency(calc.purchaseTotalAmount)}`}
           </span>
         </div>
         <div className="overflow-x-auto">
@@ -551,7 +510,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                 <th className="min-w-[168px] whitespace-nowrap px-1.5 py-2">品牌 / 产品型号</th>
                 <th className="whitespace-nowrap px-1.5 py-2 text-right">数量</th>
                 <th className="whitespace-nowrap px-1.5 py-2 text-right">目录单价</th>
-                {!props.masked && (
+                {showLineCosts && (
                   <th className="whitespace-nowrap px-1.5 py-2 text-right">采购成本</th>
                 )}
                 <th className="whitespace-nowrap px-1.5 py-2 text-right">
@@ -559,7 +518,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                 </th>
                 <th className="whitespace-nowrap px-1.5 py-2 text-right">折扣</th>
                 <th className="whitespace-nowrap px-1.5 py-2 text-right">销售小计</th>
-                {!props.masked && (
+                {showLineCosts && (
                   <th className="whitespace-nowrap py-2 pl-1.5 pr-2.5 text-right">单品毛利</th>
                 )}
               </tr>
@@ -604,7 +563,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                     <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-400">
                       {formatCurrency(line.listUnitPrice)}
                     </td>
-                    {!props.masked && (
+                    {showLineCosts && (
                       <td className="whitespace-nowrap px-1.5 py-2 text-right tabular-nums text-slate-600">
                         {formatCurrency(line.costUnitPrice)}
                       </td>
@@ -617,12 +576,12 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                       )}
                     </td>
                     <td className="whitespace-nowrap px-1.5 py-2 text-right font-semibold tabular-nums text-[#1D46B8]">
-                      {line.isGift ? '—' : `${line.lineSalesDiscountRate.toFixed(1)}%`}
+                      {line.isGift || line.listUnitPrice <= 0 ? '—' : `${line.lineSalesDiscountRate.toFixed(1)}%`}
                     </td>
                     <td className="whitespace-nowrap px-1.5 py-2 text-right font-semibold tabular-nums text-slate-900">
                       {formatCurrency(line.lineSalesTotal)}
                     </td>
-                    {!props.masked && (
+                    {showLineCosts && (
                       <td className="whitespace-nowrap py-2 pl-1.5 pr-2.5 text-right font-bold tabular-nums">
                         {line.isGift ? (
                           <span className="text-[#DC2626]">
@@ -650,14 +609,15 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
       </div>
 
       {/* 清单 2：上游供应商采购付款与原厂批复 */}
-      {!props.masked && bundle.purchaseLines.length > 0 && (
+      {!masked && bundle.purchaseLines.length > 0 && (
         <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
           <div className="flex items-center justify-between border-b border-[#EDF2F7] bg-[#F8FAFC] px-4 py-2.5">
             <span className="font-semibold text-slate-800">
-              上游采购与原厂特价批复（{bundle.purchaseLines.length} 家）
+              上游采购与原厂特价批复（{bundle.purchaseLines.length} 条）
             </span>
             <span className="text-[11px] tabular-nums text-slate-500">
-              采购合计 {formatCurrency(calc.paymentsTotalAmount)}
+              付款合计 {bundle.purchaseLines.every(line => Number.isFinite(line.purchaseAmount))
+                ? formatCurrency(calc.paymentsTotalAmount) : '—'}
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -692,19 +652,20 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                         )}
                       </div>
                       <div className="mt-0.5 text-[11px] text-slate-400">
-                        {pl.supplierContact} · {pl.supplierPhone}
+                        {[pl.supplierContact, pl.supplierPhone].filter(Boolean).join(' · ')}
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2.5 text-slate-700">
-                      {pl.paymentCycle}
+                      {pl.paymentCycle || '—'}
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold tabular-nums text-[#1D46B8]">
-                      {pl.purchaseDiscountRate.toFixed(1)}%
+                      {Number.isFinite(pl.purchaseDiscountRate) ? pl.purchaseDiscountRate.toFixed(1) + '%' : '—'}
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2.5 text-right font-semibold tabular-nums text-slate-900">
-                      {formatCurrency(pl.purchaseAmount)}
+                      {Number.isFinite(pl.purchaseAmount) ? formatCurrency(pl.purchaseAmount) : '—'}
                     </td>
                     <td className="whitespace-nowrap py-2.5 pl-2.5 pr-4 text-right">
+                      {API_MODE === 'remote' ? (pl.vendorApprovalNo || '—') : (
                       <button
                         type="button"
                         onClick={() => setPreviewLine(pl)}
@@ -712,7 +673,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
                       >
                         <Eye className="h-3 w-3" />
                         {pl.vendorApprovalNo || '查看凭证'}
-                      </button>
+                      </button>)}
                     </td>
                   </tr>
                 ))}
@@ -722,8 +683,12 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
         </div>
       )}
 
+      {!masked && API_MODE === 'remote' && bundle.purchaseLines.length === 0 && (
+        <div className="py-2 text-center text-slate-500">暂无采购付款明细</div>
+      )}
+
       {/* 原厂批复凭证预览弹窗 */}
-      <Modal
+      {API_MODE !== 'remote' && <Modal
         open={Boolean(previewLine)}
         onClose={() => setPreviewLine(null)}
         title={`原厂特价批复 · ${previewLine?.vendorApprovalNo || ''}`}
@@ -836,7 +801,7 @@ export const PriceApprovalDecisionPanel: React.FC<PriceApprovalDecisionPanelProp
               </div>
             );
           })()}
-      </Modal>
+      </Modal>}
     </div>
   );
 };

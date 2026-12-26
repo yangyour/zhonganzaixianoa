@@ -1,3 +1,4 @@
+import { VerificationHistory } from '@/components/commerce/VerificationHistory';
 import { ContractApprovalModal } from '@/components/commerce/ContractApprovalModal';
 import { generateIdempotencyKey, registerReturn, saleApproved } from '@/services/api/commerce.api';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -200,6 +201,7 @@ export const SalesContractBoardPage: React.FC<{
 
   // 入库 / 出库（含 SN 与维保年限）
   const [inboundWarehouse, setInboundWarehouse] = useState<string>(WAREHOUSE_OPTIONS[0]);
+  const [stockOrderId, setStockOrderId] = useState('');
   const [execSnInput, setExecSnInput] = useState('');
   const [outboundWarrantyYears, setOutboundWarrantyYears] = useState<number>(3);
   const [outboundLogisticsNo, setOutboundLogisticsNo] = useState('');
@@ -209,6 +211,7 @@ export const SalesContractBoardPage: React.FC<{
   // 开票 / 退还
   const [invoiceAmountInput, setInvoiceAmountInput] = useState('');
   const [invoiceType, setInvoiceType] = useState<string>(INVOICE_TYPE_OPTIONS[0]);
+  const [invoiceNo, setInvoiceNo] = useState('');
   const [invoiceRemarkInput, setInvoiceRemarkInput] = useState('');
   const [returnAmountInput, setReturnAmountInput] = useState('');
   const [returnRemarkInput, setReturnRemarkInput] = useState('');
@@ -260,7 +263,8 @@ export const SalesContractBoardPage: React.FC<{
             erpStatus: effectiveErpFilter,
             keyword: trimmedKeyword || undefined,
             page: 1,
-            pageSize: 50,
+            pageSize: 200,
+            allPages: true,
           },
           storeContractsRef.current,
           controller.signal
@@ -392,10 +396,8 @@ export const SalesContractBoardPage: React.FC<{
 
   const metrics = useMemo(() => {
     const totalSales = filtered.reduce((s, r) => s + (r.amount || 0), 0);
-    const totalPurchase = filtered.reduce(
-      (s, r) => s + (r.purchaseAmount ?? (API_MODE === 'remote' ? 0 : Math.round((r.amount || 0) * 0.72))),
-      0
-    );
+    const withCost = filtered.filter(r => r.purchaseAmount != null);
+    const totalPurchase = withCost.reduce((sum, r) => sum + Math.round(r.purchaseAmount! * 100), 0) / 100;
     const totalReceived = filtered.reduce((s, r) => s + (r.receivedAmount || 0), 0);
     const unreceived = Math.max(0, totalSales - totalReceived);
     const collectionRate = totalSales > 0 ? Math.round((totalReceived / totalSales) * 100) : 0;
@@ -407,6 +409,7 @@ export const SalesContractBoardPage: React.FC<{
     return {
       totalSales,
       totalPurchase,
+      costCount: withCost.length,
       totalReceived,
       unreceived,
       collectionRate,
@@ -585,10 +588,12 @@ export const SalesContractBoardPage: React.FC<{
     setPayAmount('');
     setPayBankNo('');
     setPayRemark('');
+    setStockOrderId('');
     setExecSnInput('');
     setOutboundLogisticsNo('');
     setExecRemarkInput('');
     setInvoiceAmountInput('');
+    setInvoiceNo('');
     setInvoiceRemarkInput('');
     setReturnAmountInput('');
     setReturnRemarkInput('');
@@ -616,13 +621,27 @@ export const SalesContractBoardPage: React.FC<{
       )) ||
       null
     : null;
+  const orders = remoteFulfillment?.purchaseOrders ?? (linkedPurchase ? [linkedPurchase] : []);
+  const eligibleOrders = orders.filter(order => order.status === (detailTab === 'inbound' ? '待入库' : '待出库'));
+  const selectedOrder = eligibleOrders.length === 1 ? eligibleOrders[0] : eligibleOrders.find(o => o.id === stockOrderId);
+  const orderPicker = API_MODE === 'remote' && eligibleOrders.length > 0 && (
+    <select
+      aria-label="采购订单"
+      className="oa-input h-8 text-xs"
+      value={selectedOrder?.id ?? ''}
+      onChange={event => { setStockOrderId(event.target.value); setExecSnInput(''); }}
+    >
+      <option value="" disabled>选择采购订单</option>
+      {eligibleOrders.map(order => <option key={order.id} value={order.id}>{order.code} · {order.customer}</option>)}
+    </select>
+  );
   const activeSeal = activeContract
     ? sealMap[activeContract.id] || remoteFulfillment?.sealedSnapshot || null
     : null;
 
   // 实时收款核销超额校验
   const verificationKey = useMemo(() => generateIdempotencyKey('verify'), [activeId, payAmount, payBankNo, payRemark]);
-  const invoiceKey = useMemo(() => generateIdempotencyKey('invoice'), [activeId, invoiceAmountInput, invoiceType, invoiceRemarkInput]);
+  const invoiceKey = useMemo(() => generateIdempotencyKey('invoice'), [activeId, invoiceAmountInput, invoiceType, invoiceNo, invoiceRemarkInput]);
   const payValidation = useMemo(() => {
     if (!activeContract || payAmount.trim() === '') return null;
     return validateReceiptAmount(Number(payAmount), activeContract.amount || 0, activeReceived);
@@ -762,7 +781,8 @@ export const SalesContractBoardPage: React.FC<{
         contractCode: activeContract.code,
         customerName: activeContract.customer,
         brand: activeContract.brand,
-        productName: activeContract.title,
+        purchaseOrderId: selectedOrder?.id,
+        productName: selectedOrder?.title || activeContract.title,
         warehouse: inboundWarehouse,
         snCodes: codes,
         remark: execRemarkInput,
@@ -803,7 +823,8 @@ export const SalesContractBoardPage: React.FC<{
         contractCode: activeContract.code,
         customerName: activeContract.customer,
         brand: activeContract.brand,
-        productName: activeContract.title,
+        purchaseOrderId: selectedOrder?.id,
+        productName: selectedOrder?.title || activeContract.title,
         snCodes: codes,
         warrantyYears: outboundWarrantyYears,
         logisticsNo: outboundLogisticsNo,
@@ -855,6 +876,7 @@ export const SalesContractBoardPage: React.FC<{
         currentInvoicedAmount: activeInvoiced,
         amount: amt,
         invoiceType,
+        invoiceNo: invoiceNo.trim(),
         remark: invoiceRemarkInput,
         operator: user?.name,
       });
@@ -866,6 +888,7 @@ export const SalesContractBoardPage: React.FC<{
         remark: res.data.record.remark,
       });
       setInvoiceAmountInput('');
+      setInvoiceNo('');
       setInvoiceRemarkInput('');
       if (API_MODE === 'remote') {
         pushToast('已登记', 'success');
@@ -909,12 +932,10 @@ export const SalesContractBoardPage: React.FC<{
         {purchaseEnabled ? (
           <MetricTile
             label="关联采购成本"
-            value={canUnmaskAmount ? `¥${(metrics.totalPurchase / 10000).toFixed(1)}` : '¥ **.*'}
-            unit={
-              canUnmaskAmount
-                ? `万 · 毛利 ¥${((metrics.totalSales - metrics.totalPurchase) / 10000).toFixed(1)}万`
-                : '底价已脱敏'
-            }
+            value={canUnmaskAmount ? (metrics.costCount ? '¥' + (metrics.totalPurchase / 10000).toFixed(1) : '—') : '¥ **.*'}
+            unit={canUnmaskAmount
+              ? (metrics.costCount ? '万 · 已计入 ' + metrics.costCount + '/' + filtered.length + ' 份合同' : '暂无已审批采购')
+              : '底价已隐藏'}
             icon={canUnmaskAmount ? <ShoppingCart className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
             tone="amber"
           />
@@ -1273,7 +1294,7 @@ export const SalesContractBoardPage: React.FC<{
                   const node = row.contractStageNode || '待采购';
                   const isAlert = isAlertContractRow(row);
                   const isSigned = Boolean(sealMap[row.id]);
-                  const purchaseVal = row.purchaseAmount ?? (API_MODE === 'remote' ? 0 : Math.round((row.amount || 0) * 0.72));
+                  const purchaseVal = row.purchaseAmount;
 
                   return (
                     <tr
@@ -1325,7 +1346,9 @@ export const SalesContractBoardPage: React.FC<{
                         />
                         {purchaseEnabled && (
                           <div className="mt-0.5 text-[10.5px] tabular-nums text-slate-400">
-                            采 {maskMoneyText(purchaseVal, canUnmaskAmount, 'wan')}
+                            {!row.linkedPurchaseCode && purchaseVal == null ? '未关联采购'
+                              : canUnmaskAmount && purchaseVal == null ? '采购金额待确认'
+                              : '采 ' + maskMoneyText(purchaseVal, canUnmaskAmount, 'wan')}
                           </div>
                         )}
                       </td>
@@ -1478,7 +1501,7 @@ export const SalesContractBoardPage: React.FC<{
             return (
               <div className="flex w-full flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  {purchaseEnabled && approved && !isCompleted && (
+                  {purchaseEnabled && canUnmaskAmount && approved && !isCompleted && (
                     <button
                       type="button"
                       onClick={() => launchContractWorkflow('wf_purchase_contract', activeContract)}
@@ -2021,6 +2044,8 @@ export const SalesContractBoardPage: React.FC<{
                             </div>
                           )}
 
+                          <VerificationHistory records={remoteFulfillment?.receiptVerifications} flows={contractCashFlows} />
+
                           {/* 关联银行回款流水 */}
                           {contractCashFlows.length > 0 && (
                             <div className="border-t border-[#EDF2F7] pt-3">
@@ -2035,7 +2060,7 @@ export const SalesContractBoardPage: React.FC<{
                                   >
                                     <div>
                                       <span className="font-medium text-slate-800">
-                                        {flow.summary}
+                                        {[flow.flowNo, flow.summary].filter(Boolean).join(' · ')}
                                       </span>
                                       <span className="ml-2 text-[11px] text-slate-400 tabular-nums">
                                         {formatContractDate(flow.tradeDate, 'iso', '-')} · {flow.verifier}
@@ -2053,8 +2078,8 @@ export const SalesContractBoardPage: React.FC<{
                       )}
 
                       {detailTab === 'purchase' &&
-                        (linkedPurchase ? (
-                          <div className="space-y-3">
+                        (orders.length ? orders.map(linkedPurchase => (
+                          <div key={linkedPurchase.id} className="space-y-3 pb-3">
                             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
                               <div>
                                 <div className="flex items-center gap-2 font-semibold text-slate-900">
@@ -2073,7 +2098,7 @@ export const SalesContractBoardPage: React.FC<{
                               {[
                                 {
                                   label: '采购含税额',
-                                  value: canUnmaskAmount ? (
+                                  value: canUnmaskAmount && linkedPurchase.amount != null ? (
                                     <span className="tabular-nums">
                                       ¥{(linkedPurchase.amount || 0).toLocaleString('zh-CN')}
                                     </span>
@@ -2092,7 +2117,7 @@ export const SalesContractBoardPage: React.FC<{
                                 },
                                 {
                                   label: '交付进度',
-                                  value: linkedPurchase.extra || '按合约排期交付',
+                                  value: linkedPurchase.extra || linkedPurchase.status,
                                 },
                               ].map((it) => (
                                 <div key={it.label} className="min-w-0">
@@ -2106,10 +2131,10 @@ export const SalesContractBoardPage: React.FC<{
                               ))}
                             </div>
                           </div>
-                        ) : (
+                        )) : (
                           <div className="flex flex-col items-center justify-center gap-2.5 py-7 text-center text-slate-500">
                             <div>尚未关联上游采购订单</div>
-                            {approved && !(activeContract.contractStageNode === '已完成' || activeContract.status === '已完成') && (
+                            {canUnmaskAmount && approved && !(activeContract.contractStageNode === '已完成' || activeContract.status === '已完成') && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -2126,10 +2151,11 @@ export const SalesContractBoardPage: React.FC<{
 
                       {detailTab === 'inbound' && (
                         <div className="space-y-3.5">
+                          {orderPicker}
                           <div className="flex items-center justify-between">
                             <span className="font-semibold text-slate-800">采购入库登记</span>
                             <StatusBadge
-                              value={inboundList.length > 0 || activeNodeIdx >= 3 ? '已完成' : '进行中'}
+                              value={activeChecklist.find(item => item.key === 'inbound')?.done ? '已完成' : '进行中'}
                             />
                           </div>
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
@@ -2161,7 +2187,7 @@ export const SalesContractBoardPage: React.FC<{
                             />
                             <button
                               type="button"
-                              disabled={!approved || submittingExec || !execSnInput.trim() || (API_MODE === 'remote' && activeContract.contractStageNode !== '待入库')}
+                              disabled={!approved || submittingExec || !execSnInput.trim() || (API_MODE === 'remote' && !selectedOrder)}
                               onClick={handleSubmitInbound}
                               className="oa-btn-brand h-8 justify-center sm:col-span-2"
                             >
@@ -2206,6 +2232,7 @@ export const SalesContractBoardPage: React.FC<{
 
                       {detailTab === 'outbound' && (
                         <div className="space-y-3.5">
+                          {orderPicker}
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
                               <Truck className="h-4 w-4 text-[#2356D8]" />
@@ -2245,7 +2272,7 @@ export const SalesContractBoardPage: React.FC<{
                             />
                             <button
                               type="button"
-                              disabled={!approved || submittingExec || !execSnInput.trim() || (API_MODE === 'remote' && activeContract.contractStageNode !== '待出库')}
+                              disabled={!approved || submittingExec || !execSnInput.trim() || (API_MODE === 'remote' && !selectedOrder)}
                               onClick={handleSubmitOutbound}
                               className="oa-btn-brand h-8 justify-center sm:col-span-2"
                             >
@@ -2350,9 +2377,9 @@ export const SalesContractBoardPage: React.FC<{
                                   <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                                 </div>
                                 <input
-                                  value={invoiceRemarkInput}
-                                  onChange={(e) => setInvoiceRemarkInput(e.target.value)}
-                                  placeholder="发票号码 / 备注"
+                                  value={invoiceNo}
+                                  onChange={(e) => setInvoiceNo(e.target.value)}
+                                  placeholder="发票号码"
                                   className="oa-input h-8 py-1 sm:col-span-3"
                                 />
                                 <button
@@ -2366,6 +2393,12 @@ export const SalesContractBoardPage: React.FC<{
                                 >
                                   登记开票
                                 </button>
+                                <input
+                                  value={invoiceRemarkInput}
+                                  onChange={(e) => setInvoiceRemarkInput(e.target.value)}
+                                  placeholder="开票备注"
+                                  className="oa-input h-8 py-1 sm:col-span-12"
+                                />
                               </div>
 
                               {/* 开票超额实时校验拦截 */}

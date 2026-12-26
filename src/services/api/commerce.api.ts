@@ -69,6 +69,7 @@ export interface AmountValidationResult {
 }
 
 export interface ListSalesContractsParams {
+  allPages?: boolean;
   subGroup?: '总览' | '账期合同' | '7天临期/超期预警' | '7天临期与超期预警';
   stageNode?: string;
   businessType?: '全部' | '自产' | '过单';
@@ -80,7 +81,7 @@ export interface ListSalesContractsParams {
 
 export interface SalesContractMetrics {
   totalSales: number;
-  totalPurchase: number;
+  totalPurchase?: number;
   totalReceived: number;
   unreceived: number;
   invoicedTotal: number;
@@ -140,7 +141,19 @@ export interface ContractFulfillmentCheckItem {
   featureKey?: FeatureKey;
 }
 
+export interface VerificationRecord {
+  id: string;
+  amount: number;
+  date: string;
+  flowId?: string;
+  purchaseOrderId?: string;
+  operator: string;
+  remark: string;
+}
+
 export interface CashFlowRecord {
+  flowNo?: string;
+  verifiedAmount?: number;
   id: string;
   accountName: string;
   counterparty: string;
@@ -155,6 +168,9 @@ export interface CashFlowRecord {
 export interface SalesContractFulfillmentAggregate {
   contract: HubRow | null;
   linkedPurchase: HubRow | null;
+  purchaseOrders?: HubRow[];
+  receiptVerifications?: VerificationRecord[];
+  paymentVerifications?: VerificationRecord[];
   inboundRecords: ContractExecRecord[];
   outboundRecords: ContractExecRecord[];
   invoiceRecords: ContractExecRecord[];
@@ -177,6 +193,7 @@ export interface FulfillmentFallbackContext {
 }
 
 export interface ListPurchaseOrdersParams {
+  allPages?: boolean;
   status?: string;
   brand?: string;
   erpStatus?: '全部' | '已同步' | '待同步';
@@ -215,6 +232,7 @@ export interface CreatePurchaseOrderPayload {
 }
 
 export interface CreateInboundOrderPayload {
+  purchaseOrderId?: string;
   contractId: string;
   hub?: 'salesContracts' | 'purchaseContracts';
   contractCode: string;
@@ -238,6 +256,7 @@ export interface InboundOrderResult {
 }
 
 export interface CreateOutboundWithSnPayload {
+  purchaseOrderId?: string;
   contractId: string;
   hub?: 'salesContracts' | 'purchaseContracts';
   contractCode: string;
@@ -539,11 +558,12 @@ export function maskMoneyText(
   if (!canUnmask) {
     return unit === 'wan' ? '¥ **.*万' : '¥ ***,***';
   }
-  const safe = Number.isFinite(amount) ? Number(amount) : 0;
+  if (amount == null || !Number.isFinite(amount)) return '—';
+  const safe = amount;
   if (unit === 'wan') {
     return `¥${(safe / 10000).toFixed(1)}万`;
   }
-  return `¥${Math.round(safe).toLocaleString('zh-CN')}`;
+  return `¥${safe.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
 }
 
 /**
@@ -671,10 +691,10 @@ function computeStageCounts(rows: HubRow[]): Record<ContractStageNode, { count: 
 
 function computeSalesMetrics(rows: HubRow[]): SalesContractMetrics {
   const totalSales = rows.reduce((s, r) => s + (r.amount || 0), 0);
-  const totalPurchase = rows.reduce(
-    (s, r) => s + (r.purchaseAmount ?? Math.round((r.amount || 0) * 0.72)),
-    0
-  );
+  const costs = rows.filter(r => r.purchaseAmount != null);
+  const totalPurchase = costs.length
+    ? costs.reduce((sum, r) => sum + Math.round(r.purchaseAmount! * 100), 0) / 100
+    : undefined;
   const totalReceived = rows.reduce((s, r) => s + (r.receivedAmount || 0), 0);
   const unreceived = Math.max(0, totalSales - totalReceived);
   const invoicedTotal = rows.reduce((s, r) => s + (r.invoiceAmount || 0), 0);
@@ -723,7 +743,7 @@ function toSafeNumber(value: unknown, fallback = 0): number {
 }
 
 function toOptionalNumber(value: unknown): number | undefined {
-  if (value === null || value === undefined || value === '') return undefined;
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return undefined;
   if (typeof value === 'string' && value.includes('*')) return undefined;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
@@ -733,7 +753,7 @@ function toDateOnly(value: unknown, fallback = ''): string {
   return formatContractDate(value, 'iso', fallback);
 }
 
-function normalizeOwnerName(value: unknown, fallback = '王海燕'): string {
+function normalizeOwnerName(value: unknown, fallback = '未分配'): string {
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (trimmed && trimmed !== '未知' && trimmed !== '未分配') {
@@ -793,7 +813,7 @@ export function extractRemoteSealSnapshot(row: HubRow | null | undefined): Contr
 
 export function normalizePurchaseOrderRow(
   raw: unknown,
-  fallbackOwner = '王海燕'
+  fallbackOwner = '未分配'
 ): NormalizedPurchaseOrderRow {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const id = String(r.id ?? r.code ?? r.orderNo ?? '');
@@ -803,7 +823,7 @@ export function normalizePurchaseOrderRow(
   const paidAmount = toOptionalNumber(
     r.paidAmount ?? r.paid_amount ?? r.receivedAmount ?? r.received_amount
   );
-  const invoiceAmount = toSafeNumber(r.invoiceAmount ?? r.invoicedAmount ?? r.invoiced_amount, 0);
+  const invoiceAmount = toOptionalNumber(r.invoiceAmount ?? r.invoicedAmount ?? r.invoiced_amount);
   const inboundBatches = Math.max(
     0,
     Math.round(toSafeNumber(r.inboundBatches ?? r.inbound_batches, 0))
@@ -911,6 +931,10 @@ export function normalizePurchaseOrderRow(
   };
 }
 
+export function purchaseApproved(row: HubRow) {
+  return ['待入库', '部分入库', '已入库', '待出库', '已出库', '已完成'].includes(row.status);
+}
+
 function normalizePurchaseOrderListResponse(
   raw: unknown,
   page: number,
@@ -922,9 +946,10 @@ function normalizePurchaseOrderListResponse(
     metaRaw?: Record<string, unknown>,
     totalHint?: unknown
   ): PurchaseOrderListResult => {
-    const computedTotal = items.reduce((s, r) => s + (r.amount || 0), 0);
-    const computedPaid = items.reduce((s, r) => s + (r.receivedAmount || 0), 0);
-    const computedInv = items.reduce((s, r) => s + (r.invoiceAmount || 0), 0);
+    const approved = items.filter(purchaseApproved);
+    const computedTotal = approved.reduce((s, r) => s + (r.amount || 0), 0);
+    const computedPaid = approved.reduce((s, r) => s + (r.receivedAmount || 0), 0);
+    const computedInv = approved.reduce((s, r) => s + (r.invoiceAmount || 0), 0);
     const syncedCount = items.filter((r) => r.erpSynced).length;
     const totalAmt = toOptionalNumber(rawMetrics?.totalAmt) ?? computedTotal;
     const paidAmt = toOptionalNumber(rawMetrics?.paidAmt) ?? computedPaid;
@@ -1005,7 +1030,7 @@ function normalizeExecRecord(
     amount: toOptionalNumber(r.amount),
     snCodes: snRaw && snRaw.length > 0 ? snRaw : undefined,
     address: typeof r.address === 'string' ? r.address : undefined,
-    remark: String(r.remark ?? r.invoiceType ?? r.productName ?? ''),
+    remark: [r.invoiceType, r.remark || r.productName].filter(Boolean).join(' · '),
     operator: String(r.operator ?? r.operatorName ?? '系统'),
   };
 }
@@ -1025,6 +1050,8 @@ function normalizeCashFlowList(raw: unknown): CashFlowRecord[] {
   return raw
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
     .map((r, idx) => ({
+      flowNo: typeof r.flowNo === 'string' ? r.flowNo : undefined,
+      verifiedAmount: toOptionalNumber(r.verifiedAmount),
       id: String(r.id ?? r.flowNo ?? `cf-${idx}`),
       accountName: String(r.accountName ?? ''),
       counterparty: String(r.counterparty ?? ''),
@@ -1275,8 +1302,15 @@ export async function listSalesContracts(
     `${COMMERCE_API_ENDPOINTS.salesContracts}${qs}`,
     { method: 'GET', signal }
   );
+  const data = normalizeSalesContractListResponse(res.data, page, pageSize);
+  if (params.allPages) {
+    for (let next = page + 1; (next - 1) * pageSize < data.meta.total; next++) {
+      const part = await listSalesContracts({ ...params, page: next, allPages: false }, [], signal);
+      data.items.push(...part.data.items);
+    }
+  }
   return {
-    data: normalizeSalesContractListResponse(res.data, page, pageSize),
+    data,
     source: 'remote',
   };
 }
@@ -1409,7 +1443,7 @@ export async function getSalesContractFulfillment(
           linkedContractCode: rawLinked.linkedContractCode ?? normalizedContract?.code,
           brand: rawLinked.brand ?? normalizedContract?.brand,
         },
-        normalizedContract?.owner || '王海燕'
+        normalizedContract?.owner || '未分配'
       )
     : null;
 
@@ -1442,6 +1476,11 @@ export async function getSalesContractFulfillment(
       purchaseInvoiceRecords: normalizeExecRecordList(raw.purchaseInvoiceRecords, 'invoice'),
       contract: normalizedContract,
       linkedPurchase: normalizedLinkedPurchase,
+      purchaseOrders: Array.isArray(raw.purchaseOrders)
+        ? raw.purchaseOrders.map(order => normalizePurchaseOrderRow(order))
+        : normalizedLinkedPurchase ? [normalizedLinkedPurchase] : [],
+      receiptVerifications: Array.isArray(raw.receiptVerifications) ? raw.receiptVerifications : [],
+      paymentVerifications: Array.isArray(raw.paymentVerifications) ? raw.paymentVerifications : [],
       inboundRecords: normalizeExecRecordList(raw.inboundRecords, 'inbound'),
       outboundRecords: normalizeExecRecordList(raw.outboundRecords, 'outbound'),
       invoiceRecords: normalizeExecRecordList(raw.invoiceRecords, 'invoice'),
@@ -1640,8 +1679,15 @@ export async function listPurchaseOrders(
     `${COMMERCE_API_ENDPOINTS.purchaseOrders}${qs}`,
     { method: 'GET', signal }
   );
+  const data = normalizePurchaseOrderListResponse(res.data, page, pageSize);
+  if (params.allPages) {
+    for (let next = page + 1; (next - 1) * pageSize < data.meta.total; next++) {
+      const part = await listPurchaseOrders({ ...params, page: next, allPages: false }, [], signal);
+      data.items.push(...part.data.items);
+    }
+  }
   return {
-    data: normalizePurchaseOrderListResponse(res.data, page, pageSize),
+    data,
     source: 'remote',
   };
 }
@@ -1745,7 +1791,7 @@ export async function createInboundOrder(
       headers: { 'Idempotency-Key': key },
       body: JSON.stringify({ ...payload, snCodes, warehouse, warrantyYears, idempotencyKey: key }),
     });
-    if (!res.data) throw new Error('未收到登记结果');
+    if (!res.data?.record?.id) throw new Error('未收到登记结果');
     return { data: res.data, source: 'remote' };
   });
 }
@@ -1821,7 +1867,7 @@ export async function createOutboundWithSn(
         idempotencyKey: key,
       }),
     });
-    if (!res.data) throw new Error('未收到登记结果');
+    if (!res.data?.record?.id) throw new Error('未收到登记结果');
     return { data: res.data, source: 'remote' };
   });
 }
@@ -1923,7 +1969,9 @@ export async function createReceiptVerification(
         body: JSON.stringify({ ...payload, idempotencyKey: key }),
       }
     );
-    if (!res.data) throw new Error('未收到登记结果');
+    if (!res.data?.docNo || res.data.contractId !== payload.contractId || res.data.amount !== payload.amount) {
+      throw new Error('未确认登记结果，请刷新核对');
+    }
     return { data: res.data, source: 'remote' };
   });
 }
@@ -1972,7 +2020,9 @@ export async function createPaymentVerification(
         body: JSON.stringify({ ...payload, idempotencyKey: key }),
       }
     );
-    if (!res.data) throw new Error('未收到登记结果');
+    if (!res.data?.docNo || res.data.purchaseOrderId !== payload.purchaseOrderId || res.data.amount !== payload.amount) {
+      throw new Error('未确认登记结果，请刷新核对');
+    }
     return { data: res.data, source: 'remote' };
   });
 }
@@ -2033,7 +2083,9 @@ export async function createInvoice(
         idempotencyKey: key,
       }),
     });
-    if (!res.data) throw new Error('未收到登记结果');
+    if (!res.data?.record?.code || res.data.record.amount !== payload.amount) {
+      throw new Error('未确认登记结果，请刷新核对');
+    }
     return { data: res.data, source: 'remote' };
   });
 }

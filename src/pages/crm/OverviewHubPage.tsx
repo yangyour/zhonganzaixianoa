@@ -73,7 +73,7 @@ import {
 } from '@/components/ui/TableKit';
 import { DELIVERY_CHECK_LABELS, RENEWAL_CHECK_LABELS } from '@/mock/hubSeedData';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
-import type { EquipmentLineItem, HubRow, OverviewHubType, ProjectRecord } from '@/types/oa';
+import type { EquipmentLineItem, HubRow, OverviewHubType, ProjectRecord, PurchasePaymentLine } from '@/types/oa';
 
 export type { OverviewHubType };
 
@@ -173,12 +173,13 @@ const PRICE_BRAND_OPTIONS = [
 ];
 
 function buildInitialPriceItems(project?: ProjectRecord | null): EquipmentLineItem[] {
+  const remote = API_MODE === 'remote';
   if (project?.items && project.items.length > 0) {
     return project.items.map((it, idx) => {
       const unit = Math.max(0, Number(it.unitPrice) || 0);
-      const list = Math.max(unit, Number(it.listPrice) || Math.round(unit / 0.85));
+      const list = remote ? it.listPrice ?? 0 : Math.max(unit, Number(it.listPrice) || Math.round(unit / 0.85));
       const cost =
-        it.costPrice !== undefined ? Math.max(0, Number(it.costPrice) || 0) : Math.round(unit * 0.72);
+        remote ? it.costPrice ?? undefined : it.costPrice ?? Math.round(unit * 0.72);
       return {
         ...it,
         id: it.id || `pa-item-${Date.now()}-${idx}`,
@@ -202,16 +203,16 @@ function buildInitialPriceItems(project?: ProjectRecord | null): EquipmentLineIt
         spec: pl.salesScene || '标准配置',
         unit: '套',
         qty: 1,
-        listPrice: Math.round(unit / 0.85),
+        listPrice: remote ? 0 : Math.round(unit / 0.85),
         unitPrice: unit,
-        costPrice: Math.round(unit * 0.72),
+        costPrice: remote ? undefined : Math.round(unit * 0.72),
         taxRate: 13,
         isStrategic: true,
         isGift: false,
       };
     });
   }
-  const baseAmt = Math.max(10000, Math.round(Number(project?.expectedAmount) || 120000));
+  const baseAmt = remote ? Number(project?.expectedAmount) || 0 : Math.max(10000, Math.round(Number(project?.expectedAmount) || 120000));
   const brand = project?.brand || '深信服';
   return [
     {
@@ -223,9 +224,9 @@ function buildInitialPriceItems(project?: ProjectRecord | null): EquipmentLineIt
       spec: '标准配置',
       unit: '套',
       qty: 1,
-      listPrice: Math.round(baseAmt / 0.85),
+      listPrice: remote ? 0 : Math.round(baseAmt / 0.85),
       unitPrice: baseAmt,
-      costPrice: Math.round(baseAmt * 0.72),
+      costPrice: remote ? undefined : Math.round(baseAmt * 0.72),
       taxRate: 13,
       isStrategic: true,
       isGift: false,
@@ -364,6 +365,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
   const [priceCreateOpen, setPriceCreateOpen] = useState(false);
   const [priceProjectId, setPriceProjectId] = useState('');
   const [priceItems, setPriceItems] = useState<EquipmentLineItem[]>(() => buildInitialPriceItems(null));
+  const [payments, setPayments] = useState<PurchasePaymentLine[]>([]);
   const [priceExpenseInput, setPriceExpenseInput] = useState('0');
   const [terms, setTerms] = useState(() => initialQuoteTerms());
   const [priceApplyReason, setPriceApplyReason] = useState('');
@@ -420,6 +422,10 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       return;
     }
     const controller = new AbortController();
+    setActivePriceMeta(null);
+    setActiveRowId(null);
+    setRemotePriceRows(null);
+    setPriceDetailsById({});
     void listPriceApprovals({}, storeRows, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
@@ -435,7 +441,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
         // ignore abort or silently preserve store fallback
       });
     return () => controller.abort();
-  }, [hub, priceRefreshNonce]);
+  }, [hub, priceRefreshNonce, user?.id]);
 
   // 价格审批总览加载可关联的在跟销售项目（用于发起真实价格审批）
   useEffect(() => {
@@ -469,16 +475,17 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     [priceProjectOptions, priceProjectId]
   );
 
+  const missingCost = priceItems.some(it => !Number.isFinite(it.costPrice));
   const priceCreatePreview = useMemo(
     () =>
       calculatePriceFinancials(
         priceItems,
-        [],
+        payments,
         Math.max(0, Number(priceExpenseInput) || 0),
         DEFAULT_MARGIN_REDLINE,
         { taxMode: 'incl' }
       ),
-    [priceItems, priceExpenseInput]
+    [priceItems, payments, priceExpenseInput]
   );
 
   const openPriceCreateModal = (presetProjectId?: string) => {
@@ -486,6 +493,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       (presetProjectId && priceProjectOptions.find((p) => p.id === presetProjectId)) ||
       priceProjectOptions[0] ||
       null;
+    setPayments([]);
     setTerms(initialQuoteTerms(picked));
     setPriceProjectId(picked?.id || '');
     setPriceItems(buildInitialPriceItems(picked));
@@ -500,6 +508,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     setPriceCreateError(null);
     const picked = priceProjectOptions.find((p) => p.id === nextId) || null;
     if (picked) {
+      setPayments([]);
       setTerms(initialQuoteTerms(picked));
       setPriceApplyReason('');
       setPriceExpenseInput('0');
@@ -525,14 +534,19 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
         spec: '标准配置',
         unit: '台',
         qty: 1,
-        listPrice: 50000,
-        unitPrice: 42000,
-        costPrice: 30000,
+        listPrice: API_MODE === 'remote' ? 0 : 50000,
+        unitPrice: API_MODE === 'remote' ? 0 : 42000,
+        costPrice: API_MODE === 'remote' ? undefined : 30000,
         taxRate: 13,
         isStrategic: false,
         isGift: false,
       },
     ]);
+  };
+
+  const updatePayment = (id: string, patch: Partial<PurchasePaymentLine>) => {
+    setPayments(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row));
+    setPriceCreateError(null);
   };
 
   const handleSubmitPriceApproval = async () => {
@@ -542,6 +556,10 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
     }
     if (priceItems.length === 0) {
       setPriceCreateError('请至少保留一条产品报价明细');
+      return;
+    }
+    if (missingCost) {
+      setPriceCreateError('请填写各项采购单价');
       return;
     }
     const invalidRow = priceItems.find(
@@ -554,7 +572,21 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
       setPriceCreateError('请检查产品数量与单价，数量须大于 0 且单价不可为负');
       return;
     }
-    const expenseVal = Math.max(0, Number(priceExpenseInput) || 0);
+    if (payments.some(row => !row.supplierName.trim() || !Number.isFinite(row.purchaseAmount) ||
+      row.purchaseAmount < 0 || !Number.isFinite(row.purchaseDiscountRate) ||
+      row.purchaseDiscountRate < 0 || row.purchaseDiscountRate > 100 || Number(row.purchaseDiscountRate.toFixed(2)) !== row.purchaseDiscountRate)) {
+      setPriceCreateError('请核对供应商、采购金额和采购折扣');
+      return;
+    }
+    const expenseVal = Number(priceExpenseInput);
+    const invalidMoney = [expenseVal, ...payments.map(row => row.purchaseAmount),
+      ...priceItems.flatMap(row => [row.costPrice!, row.listPrice ?? 0, row.unitPrice])].some(
+        value => value < 0 || !Number.isFinite(value) || Number(value.toFixed(2)) !== value
+      );
+    if (invalidMoney) {
+      setPriceCreateError('金额不能为负，最多保留两位小数');
+      return;
+    }
     setPriceCreateSubmitting(true);
     setPriceCreateError(null);
     try {
@@ -568,6 +600,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
         companyMarginRedline: DEFAULT_MARGIN_REDLINE,
         applyReason: priceApplyReason.trim(),
         items: priceItems,
+        purchaseLines: payments,
       });
 
       if (API_MODE === 'remote' && res.source !== 'remote') {
@@ -1324,7 +1357,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                           <td
                             className={`whitespace-nowrap px-2 ${cellPy} text-right text-xs font-semibold tabular-nums text-[#1D46B8]`}
                           >
-                            {priceMetrics.salesDiscountRate.toFixed(1)}%
+                            {API_MODE === 'remote' && row.salesDiscountRate == null ? '—' : priceMetrics.salesDiscountRate.toFixed(1) + '%'}
                           </td>
                           <td
                             className={`whitespace-nowrap px-2 ${cellPy} text-right text-xs font-semibold tabular-nums ${
@@ -1516,6 +1549,8 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                   </button>
                 )}
                 {hub === 'priceApproval' &&
+                  (API_MODE !== 'remote' || priceDetailsById[activeRow.id]?.pendingTaskId ||
+                    (user?.isAdmin && !priceDetailsById[activeRow.id]?.workflowId)) &&
                   (activeRow.status === '审批中' || activeRow.status === '审批草稿') && (
                     <>
                       <button
@@ -1534,7 +1569,8 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                         className="oa-btn-brand text-xs"
                       >
                         <Check className="h-3.5 w-3.5" />
-                        {priceActionLoading === 'approve' ? '提交中...' : '审批通过'}
+                        {priceActionLoading === 'approve' ? '提交中...' :
+                          priceDetailsById[activeRow.id]?.pendingTaskAction === 'forceComplete' ? '强制完成审批' : '审批通过'}
                       </button>
                     </>
                   )}
@@ -1981,6 +2017,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
               <span className="text-slate-500">
                 含税总额 <strong className="text-slate-900">¥{priceCreatePreview.salesAmount.toLocaleString('zh-CN')}</strong>
               </span>
+              {missingCost ? <span className="text-slate-500">采购单价待填写</span> : <>
               <span className="text-slate-500">
                 净毛利{' '}
                 <strong
@@ -1993,14 +2030,15 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
               </span>
               <span
                 className={`rounded-full px-2 py-0.5 font-bold ${
-                  priceCreatePreview.isHealthy
+                  API_MODE === 'remote' ? 'bg-[#EEF3FF] text-[#2356D8]' : priceCreatePreview.isHealthy
                     ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200'
                     : 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
                 }`}
               >
-                毛利率 {priceCreatePreview.grossMarginRate.toFixed(1)}%
-                {!priceCreatePreview.isHealthy ? `（低于 ${DEFAULT_MARGIN_REDLINE}% 红线）` : ''}
+                预估毛利率 {priceCreatePreview.grossMarginRate.toFixed(1)}%
+                {API_MODE !== 'remote' && !priceCreatePreview.isHealthy ? `（低于 ${DEFAULT_MARGIN_REDLINE}% 红线）` : ''}
               </span>
+              </>}
             </div>
           }
           footer={
@@ -2059,7 +2097,7 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                 <input
                   type="number"
                   min={0}
-                  step="100"
+                  step="0.01"
                   value={priceExpenseInput}
                   onChange={(e) => setPriceExpenseInput(e.target.value)}
                   placeholder="0"
@@ -2195,10 +2233,12 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
                           <input
                             type="number"
                             min={0}
-                            value={it.costPrice ?? 0}
+                            aria-label="含税采购单价"
+                            placeholder="待填写"
+                            value={it.costPrice ?? ''}
                             onChange={(e) =>
                               handleUpdatePriceItem(it.id, {
-                                costPrice: Math.max(0, Number(e.target.value) || 0),
+                                costPrice: e.target.value === '' ? undefined : Number(e.target.value),
                               })
                             }
                             className="oa-input h-7 px-1.5 py-0 text-right text-[11px] tabular-nums"
@@ -2267,6 +2307,42 @@ export const OverviewHubPage: React.FC<OverviewHubPageProps> = ({ hub }) => {
               </div>
             </div>
 
+            <div className="space-y-2">
+              <button type="button" className="oa-btn-ghost h-7 text-xs"
+                onClick={() => setPayments(rows => [...rows, {
+                  id: 'payment-' + Date.now(), supplierName: '', brandLine: '', supplierPhone: '', supplierContact: '',
+                  paymentCycle: '', purchaseAmount: Number.NaN, purchaseDiscountRate: Number.NaN,
+                  isSpecialPurchase: false,
+                }])}>
+                <Plus className="h-3.5 w-3.5" />添加采购付款明细
+              </button>
+              {payments.map(row => (
+                <div key={row.id} className="grid grid-cols-2 gap-2 border-t border-[#EDF2F7] pt-2 sm:grid-cols-4">
+                  <input className="oa-input" placeholder="供应商" aria-label="供应商" value={row.supplierName}
+                    onChange={e => updatePayment(row.id, { supplierName: e.target.value })} />
+                  <input className="oa-input" placeholder="品牌线" aria-label="品牌线" value={row.brandLine}
+                    onChange={e => updatePayment(row.id, { brandLine: e.target.value })} />
+                  <input className="oa-input tabular-nums" type="number" min={0} step="0.01" placeholder="采购金额（元）" aria-label="采购金额"
+                    value={Number.isFinite(row.purchaseAmount) ? row.purchaseAmount : ''}
+                    onChange={e => updatePayment(row.id, { purchaseAmount: e.target.valueAsNumber })} />
+                  <input className="oa-input tabular-nums" type="number" min={0} max={100} step="0.01" placeholder="采购折扣（%）" aria-label="采购折扣"
+                    value={Number.isFinite(row.purchaseDiscountRate) ? row.purchaseDiscountRate : ''}
+                    onChange={e => updatePayment(row.id, { purchaseDiscountRate: e.target.valueAsNumber })} />
+                  <input className="oa-input" placeholder="付款账期" aria-label="付款账期" value={row.paymentCycle}
+                    onChange={e => updatePayment(row.id, { paymentCycle: e.target.value })} />
+                  <input className="oa-input" placeholder="原厂批复编号" aria-label="原厂批复编号" value={row.vendorApprovalNo ?? ''}
+                    onChange={e => updatePayment(row.id, { vendorApprovalNo: e.target.value })} />
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={row.isSpecialPurchase}
+                      onChange={e => updatePayment(row.id, { isSpecialPurchase: e.target.checked })} />特价采购
+                  </label>
+                  <button type="button" className="oa-btn-ghost justify-self-end" aria-label="移除采购付款明细"
+                    onClick={() => setPayments(rows => rows.filter(item => item.id !== row.id))}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
             <QuoteTerms value={terms} onChange={setTerms} />
             <div>
               <label className="mb-1.5 block font-semibold text-slate-700">申请说明</label>

@@ -66,7 +66,7 @@ func defaultPurchaseOwner(names ...string) string {
 			return trimmed
 		}
 	}
-	return "王海燕"
+	return "未分配"
 }
 
 type contract struct {
@@ -140,6 +140,7 @@ func (s contract) MarshalJSON() ([]byte, error) {
 }
 
 type purchase struct {
+	ReviewStatus       string    `json:"-" gorm:"->"`
 	WorkflowID         string    `json:"workflowId,omitempty" gorm:"->"`
 	ID                 string    `json:"id"`
 	OrderNo            string    `json:"code"`
@@ -171,6 +172,9 @@ func (p *purchase) enrich(fallbackOwners ...string) {
 	candidates := make([]string, 0, 1+len(fallbackOwners))
 	candidates = append(candidates, p.OwnerName)
 	candidates = append(candidates, fallbackOwners...)
+	if p.ReviewStatus != "" {
+		p.Status = p.ReviewStatus
+	}
 	p.OwnerName = defaultPurchaseOwner(candidates...)
 
 	switch strings.TrimSpace(p.Status) {
