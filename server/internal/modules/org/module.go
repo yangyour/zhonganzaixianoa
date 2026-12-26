@@ -70,6 +70,7 @@ func (m *Module) RegisterRoutes(authed *gin.RouterGroup) error {
 	org.PUT("/roles/:id/members", m.write("roles", "members", assignMembers))
 
 	sys := admin.Group("/system")
+	m.registerExternal(sys)
 	sys.GET("/dictionaries", m.read(func(db *gorm.DB, c *gin.Context) (any, error) {
 		if kw := c.Query("keyword"); kw != "" {
 			term := "%" + kw + "%"
