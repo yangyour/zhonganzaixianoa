@@ -183,7 +183,7 @@ func (m module) resource(s resourceSpec) gin.HandlerFunc {
 				}
 				q = q.Where("t.month=?", month+"-01")
 			}
-			rows, err := records(q)
+			rows, err := m.hrRecords(c, s.table, q)
 			if err == nil {
 				err = enrichRecords(db, s.path, rows)
 			}
@@ -487,7 +487,7 @@ func (m module) employee360(c *gin.Context) {
 	}
 	data["employee"] = employees[0]
 	for key, table := range tables {
-		rows, e := records(db.Table(table+" AS t").Where("employee_id=?", id))
+		rows, e := m.hrRecords(c, table, db.Table(table+" AS t").Where("employee_id=?", id))
 		if e == nil {
 			e = enrichRecords(db, key, rows)
 		}
@@ -511,7 +511,7 @@ func (m module) hrBootstrap(c *gin.Context) {
 		if !staff {
 			q = q.Where("t."+ownerCol+"=?", u.ID)
 		}
-		return records(q)
+		return m.hrRecords(c, table, q)
 	}
 
 	employees, err := queryScoped("hr_employee_archives", "id")
