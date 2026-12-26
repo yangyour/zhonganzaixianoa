@@ -265,7 +265,8 @@ type testPermissions struct{ rbac.Module }
 func (*testPermissions) MaskAmount(*shared.AuthUser, float64) any { return "***" }
 
 // 显式开启实库测试。仅在当前事务的临时命名空间建表，结束时全部回滚。
-func TestPostgresRoutes(t *testing.T) {
+func postgresTx(t *testing.T) *gorm.DB {
+	t.Helper()
 	if os.Getenv("DELIVERY_TEST_POSTGRES") != "1" {
 		t.Skip("set DELIVERY_TEST_POSTGRES=1 for PostgreSQL")
 	}
@@ -282,12 +283,22 @@ func TestPostgresRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(func() { pool.Close() })
 	tx := db.Begin()
-	defer tx.Rollback()
-	if err := tx.Exec("SET LOCAL search_path = pg_temp").Error; err != nil {
+	t.Cleanup(func() { tx.Rollback() })
+	schema := "pmp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err := tx.Exec("CREATE SCHEMA " + schema + "; SET LOCAL search_path TO " + schema).Error; err != nil {
 		t.Fatal(err)
 	}
+	var current string
+	if err := tx.Raw("SELECT current_schema()").Row().Scan(&current); err != nil || current != schema {
+		t.Fatal("schema not isolated")
+	}
+	return tx
+}
+
+func TestPostgresRoutes(t *testing.T) {
+	tx := postgresTx(t)
 	migration, err := os.ReadFile("../../../migrations/011_consign_pmp_delivery.sql")
 	if err != nil {
 		t.Fatal(err)
