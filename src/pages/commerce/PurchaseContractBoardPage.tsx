@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertCircle,
   ArrowRight,
   Banknote,
   CheckCircle2,
   FileSpreadsheet,
+  Lock,
   PackageCheck,
   PackageMinus,
   Plus,
@@ -13,6 +16,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { VendorLogo } from '@/components/common/VendorLogo';
 import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
 import { RingGauge } from '@/components/ui/DataVizKit';
 import {
@@ -36,37 +40,85 @@ import {
   cycleSort,
   type SortState,
 } from '@/components/ui/TableKit';
+import {
+  computeWarrantyEndDate,
+  createInboundOrder,
+  createInvoice,
+  createOutboundWithSn,
+  createPaymentVerification,
+  listPurchaseOrders,
+  maskMoneyText,
+  parseSnCodes,
+  validateInvoiceAmount,
+  validatePaymentAmount,
+} from '@/services/api/commerce.api';
+import { API_MODE } from '@/services/http';
 import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
 import type { HubRow } from '@/types/oa';
+import { getTodayStr } from '@/utils/date';
 
 const PURCHASE_STAGES = ['草稿', '审批中', '待付款', '待入库', '待开票', '已完成'] as const;
+const WAREHOUSE_OPTIONS = ['深圳总部主仓', '华东分仓', '项目直发仓'] as const;
+const WARRANTY_YEAR_OPTIONS = [1, 2, 3, 5] as const;
 
 type PurchaseTab = 'main' | 'payment' | 'invoice' | 'inbound' | 'outbound' | 'return';
 
-const PURCHASE_TABS: { id: PurchaseTab; label: string }[] = [
+const ALL_PURCHASE_TABS: { id: PurchaseTab; label: string; requireFinance?: boolean }[] = [
   { id: 'main', label: '主信息' },
-  { id: 'payment', label: '付款核销' },
-  { id: 'invoice', label: '进项开票' },
-  { id: 'inbound', label: '入库单（SN回写资产）' },
+  { id: 'payment', label: '付款核销', requireFinance: true },
+  { id: 'invoice', label: '进项开票', requireFinance: true },
+  { id: 'inbound', label: '入库单' },
   { id: 'outbound', label: '出库单' },
   { id: 'return', label: '采购退还' },
 ];
 
 export const PurchaseContractBoardPage: React.FC = () => {
   const {
+    user,
     getVisibleHubRows,
     openStartWorkflow,
     updateHubRow,
     recordPurchasePayment,
     addContractExecRecord,
+    addCustomerAsset,
     syncContractToErp,
+    isFeatureEnabled,
+    hasPermission,
     pushToast,
   } = useOAStore();
 
-  const purchases = getVisibleHubRows('purchaseContracts');
+  const storePurchases = getVisibleHubRows('purchaseContracts');
   const salesContracts = getVisibleHubRows('salesContracts');
+  const [remotePurchases, setRemotePurchases] = useState<HubRow[] | null>(null);
+  const purchases = remotePurchases ?? storePurchases;
+
+  useEffect(() => {
+    if (API_MODE !== 'remote') return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await listPurchaseOrders({}, storePurchases, controller.signal);
+        if (!controller.signal.aborted && res.source === 'remote') {
+          setRemotePurchases(res.data.items);
+        }
+      } catch {
+        // 降级使用本地数据
+      }
+    })();
+    return () => controller.abort();
+  }, [storePurchases]);
+
+  const canUnmaskAmount = hasPermission('field:unmaskAmount');
+  const financeEnabled = isFeatureEnabled('commerce.finance');
+  const erpEnabled = isFeatureEnabled('integration.erpFinance');
+
+  const visibleTabs = useMemo(
+    () => ALL_PURCHASE_TABS.filter((t) => !t.requireFinance || financeEnabled),
+    [financeEnabled]
+  );
 
   const [statusFilter, setStatusFilter] = useState('全部');
+  const [brandFilter, setBrandFilter] = useState('全部');
   const [keyword, setKeyword] = useState('');
   const [sortState, setSortState] = useState<SortState | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -74,28 +126,53 @@ export const PurchaseContractBoardPage: React.FC = () => {
 
   // 付款核销表单
   const [payAmount, setPayAmount] = useState('');
+  const [payBankNo, setPayBankNo] = useState('');
   const [payRemark, setPayRemark] = useState('');
+  const [submittingPay, setSubmittingPay] = useState(false);
+
   // 进项开票表单
   const [invAmount, setInvAmount] = useState('');
   const [invCode, setInvCode] = useState('');
   const [invRemark, setInvRemark] = useState('');
-  // 入库单（批量录入 SN 码 -> 自动回写客户资产台账）
+
+  // 入库单表单
+  const [warehouse, setWarehouse] = useState<string>(WAREHOUSE_OPTIONS[0]);
   const [snInput, setSnInput] = useState('');
+  const [inboundWarrantyYears, setInboundWarrantyYears] = useState<number>(3);
   const [inboundRemark, setInboundRemark] = useState('');
+
   // 出库 / 退还表单
+  const [outSnInput, setOutSnInput] = useState('');
+  const [outWarrantyYears, setOutWarrantyYears] = useState<number>(3);
   const [outRemark, setOutRemark] = useState('');
   const [returnAmount, setReturnAmount] = useState('');
   const [returnRemark, setReturnRemark] = useState('');
+
+  useEffect(() => {
+    if (!visibleTabs.some((t) => t.id === detailTab)) {
+      setDetailTab('main');
+    }
+  }, [visibleTabs, detailTab]);
+
+  const brandOptions = useMemo(() => {
+    const set = new Set<string>();
+    purchases.forEach((p) => {
+      if (p.brand) set.add(p.brand);
+    });
+    return Array.from(set);
+  }, [purchases]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     const list = purchases.filter((row) => {
       if (statusFilter !== '全部' && row.status !== statusFilter) return false;
+      if (brandFilter !== '全部' && (row.brand || '') !== brandFilter) return false;
       if (kw) {
         return (
           row.title.toLowerCase().includes(kw) ||
           row.customer.toLowerCase().includes(kw) ||
           row.code.toLowerCase().includes(kw) ||
+          (row.brand || '').toLowerCase().includes(kw) ||
           (row.linkedContractCode || '').toLowerCase().includes(kw)
         );
       }
@@ -107,13 +184,15 @@ export const PurchaseContractBoardPage: React.FC = () => {
       const av = a[key as keyof HubRow];
       const bv = b[key as keyof HubRow];
       if (typeof av === 'number' || typeof bv === 'number') {
-        return dir === 'asc' ? (Number(av) || 0) - (Number(bv) || 0) : (Number(bv) || 0) - (Number(av) || 0);
+        return dir === 'asc'
+          ? (Number(av) || 0) - (Number(bv) || 0)
+          : (Number(bv) || 0) - (Number(av) || 0);
       }
       return dir === 'asc'
         ? String(av ?? '').localeCompare(String(bv ?? ''), 'zh-CN')
         : String(bv ?? '').localeCompare(String(av ?? ''), 'zh-CN');
     });
-  }, [purchases, statusFilter, keyword, sortState]);
+  }, [purchases, statusFilter, brandFilter, keyword, sortState]);
 
   const metrics = useMemo(() => {
     const totalAmt = filtered.reduce((s, r) => s + (r.amount || 0), 0);
@@ -123,12 +202,21 @@ export const PurchaseContractBoardPage: React.FC = () => {
     );
     const invAmt = filtered.reduce((s, r) => s + (r.invoiceAmount || 0), 0);
     const synced = filtered.filter((r) => r.erpSynced).length;
+    const inboundDoneCount = filtered.filter(
+      (r) =>
+        r.status === '已完成' ||
+        (r.contractExecRecords || []).some((e) => e.kind === 'inbound')
+    ).length;
     const payRate = totalAmt > 0 ? Math.round((paidAmt / totalAmt) * 100) : 0;
     const invRate = totalAmt > 0 ? Math.round((invAmt / totalAmt) * 100) : 0;
-    return { totalAmt, paidAmt, invAmt, synced, payRate, invRate };
+    const inboundRate = filtered.length > 0 ? Math.round((inboundDoneCount / filtered.length) * 100) : 0;
+    return { totalAmt, paidAmt, invAmt, synced, inboundDoneCount, payRate, invRate, inboundRate };
   }, [filtered]);
 
-  const activeRow = useMemo(() => purchases.find((p) => p.id === activeId) || null, [purchases, activeId]);
+  const activeRow = useMemo(
+    () => purchases.find((p) => p.id === activeId) || null,
+    [purchases, activeId]
+  );
 
   const linkedSales = useMemo(
     () =>
@@ -144,7 +232,21 @@ export const PurchaseContractBoardPage: React.FC = () => {
     ? activeRow.receivedAmount ?? Math.round(((activeRow.amount || 0) * (activeRow.progress || 0)) / 100)
     : 0;
   const activeUnpaid = activeRow ? Math.max(0, (activeRow.amount || 0) - activePaid) : 0;
+  const activeInvoiced = activeRow?.invoiceAmount || 0;
+  const activeRemainInv = activeRow ? Math.max(0, (activeRow.amount || 0) - activeInvoiced) : 0;
   const activeRecords = activeRow?.contractExecRecords || [];
+
+  // 付款核销超额实时校验
+  const payValidation = useMemo(() => {
+    if (!activeRow || payAmount.trim() === '') return null;
+    return validatePaymentAmount(Number(payAmount), activeRow.amount || 0, activePaid);
+  }, [activeRow, payAmount, activePaid]);
+
+  // 进项开票超额实时校验
+  const invValidation = useMemo(() => {
+    if (!activeRow || invAmount.trim() === '') return null;
+    return validateInvoiceAmount(Number(invAmount), activeRow.amount || 0, activeInvoiced);
+  }, [activeRow, invAmount, activeInvoiced]);
 
   const getStageIndex = (row: HubRow) => {
     if (row.status === '已完成') return 5;
@@ -156,81 +258,309 @@ export const PurchaseContractBoardPage: React.FC = () => {
     return 1;
   };
 
+  const getInboundSummary = (row: HubRow) => {
+    const batches = (row.contractExecRecords || []).filter((e) => e.kind === 'inbound');
+    const snTotal = batches.reduce((s, b) => s + (b.snCodes?.length || 0), 0);
+    const done = row.status === '已完成' || batches.length > 0;
+    const pct = row.status === '已完成' ? 100 : batches.length > 0 ? Math.min(95, 55 + batches.length * 20) : 0;
+    return { batchCount: batches.length, snTotal, done, pct };
+  };
+
   const launchPurchaseWorkflow = () => {
     const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_purchase_contract') || WORKFLOW_TEMPLATES[0];
     openStartWorkflow(tpl);
   };
 
+  const openPurchaseDrawer = (row: HubRow) => {
+    setActiveId(row.id);
+    setDetailTab('main');
+    setPayAmount('');
+    setPayBankNo('');
+    setPayRemark('');
+    setInvAmount('');
+    setInvCode('');
+    setInvRemark('');
+    setSnInput('');
+    setInboundRemark('');
+    setOutSnInput('');
+    setOutRemark('');
+    setReturnAmount('');
+    setReturnRemark('');
+  };
+
+  const handleSubmitPayment = async () => {
+    if (!activeRow) return;
+    if (!canUnmaskAmount) {
+      pushToast('当前账号无供应商底价明文权限，无法登记付款金额', 'warning');
+      return;
+    }
+    const amt = Number(payAmount);
+    const check = validatePaymentAmount(amt, activeRow.amount || 0, activePaid);
+    if (!check.ok) {
+      pushToast(check.message || '付款金额校验未通过', 'warning');
+      return;
+    }
+    setSubmittingPay(true);
+    try {
+      const remarkText = [payBankNo.trim(), payRemark.trim()].filter(Boolean).join(' · ');
+      await createPaymentVerification({
+        purchaseOrderId: activeRow.id,
+        purchaseOrderCode: activeRow.code,
+        supplierName: activeRow.customer,
+        orderTotalAmount: activeRow.amount || 0,
+        currentPaidAmount: activePaid,
+        amount: amt,
+        bankFlowNo: payBankNo.trim(),
+        remark: payRemark.trim(),
+        operator: user?.name,
+      });
+      const ok = recordPurchasePayment(activeRow.id, amt, remarkText);
+      if (ok) {
+        setPayAmount('');
+        setPayBankNo('');
+        setPayRemark('');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '付款登记失败', 'warning');
+    } finally {
+      setSubmittingPay(false);
+    }
+  };
+
+  const handleSubmitInputInvoice = async () => {
+    if (!activeRow) return;
+    if (!canUnmaskAmount) {
+      pushToast('当前账号无供应商底价明文权限，无法登记进项票金额', 'warning');
+      return;
+    }
+    const amt = Number(invAmount);
+    const check = validateInvoiceAmount(amt, activeRow.amount || 0, activeInvoiced);
+    if (!check.ok) {
+      pushToast(check.message || '进项票金额校验未通过', 'warning');
+      return;
+    }
+    try {
+      const res = await createInvoice({
+        contractId: activeRow.id,
+        hub: 'purchaseContracts',
+        contractCode: activeRow.code,
+        contractTotalAmount: activeRow.amount || 0,
+        currentInvoicedAmount: activeInvoiced,
+        amount: amt,
+        invoiceNo: invCode.trim(),
+        invoiceType: '进项专票 13%',
+        remark: invRemark.trim(),
+        operator: user?.name,
+      });
+      addContractExecRecord('purchaseContracts', activeRow.id, {
+        kind: 'invoice',
+        code: res.data.record.code,
+        date: res.data.record.date,
+        amount: amt,
+        remark: res.data.record.remark,
+      });
+      setInvAmount('');
+      setInvCode('');
+      setInvRemark('');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '进项票登记失败', 'warning');
+    }
+  };
+
+  const handleSubmitInbound = async () => {
+    if (!activeRow) return;
+    const codes = parseSnCodes(snInput);
+    try {
+      const res = await createInboundOrder({
+        contractId: activeRow.id,
+        hub: 'purchaseContracts',
+        contractCode: activeRow.linkedContractCode || activeRow.code,
+        customerName: linkedSales?.customer || activeRow.customer,
+        brand: activeRow.brand,
+        productName: activeRow.title,
+        warehouse,
+        snCodes: codes,
+        warrantyYears: inboundWarrantyYears,
+        remark: inboundRemark,
+        operator: user?.name,
+      });
+      addContractExecRecord('purchaseContracts', activeRow.id, {
+        kind: 'inbound',
+        code: res.data.record.code,
+        date: res.data.record.date,
+        snCodes: res.data.record.snCodes,
+        remark: `${res.data.record.remark} · 质保 ${inboundWarrantyYears} 年`,
+      });
+      setSnInput('');
+      setInboundRemark('');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '入库登记失败', 'error');
+    }
+  };
+
+  const handleSubmitOutbound = async () => {
+    if (!activeRow) return;
+    const codes = parseSnCodes(outSnInput);
+    try {
+      const res = await createOutboundWithSn({
+        contractId: activeRow.id,
+        hub: 'purchaseContracts',
+        contractCode: activeRow.linkedContractCode || activeRow.code,
+        customerName: linkedSales?.customer || activeRow.customer,
+        brand: activeRow.brand,
+        productName: activeRow.title,
+        snCodes: codes,
+        warrantyYears: outWarrantyYears,
+        remark: outRemark || '采购转销售调拨出库',
+        operator: user?.name,
+      });
+      addContractExecRecord('purchaseContracts', activeRow.id, {
+        kind: 'outbound',
+        code: res.data.record.code,
+        date: res.data.record.date,
+        snCodes: res.data.record.snCodes,
+        remark: res.data.record.remark,
+      });
+      if (codes.length > 0) {
+        res.data.syncedAssets.forEach((asset, idx) => {
+          window.setTimeout(() => {
+            addCustomerAsset(asset);
+          }, idx * 8);
+        });
+      }
+      setOutSnInput('');
+      setOutRemark('');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '出库登记失败', 'error');
+    }
+  };
+
+  const inboundWarrantyPreview = useMemo(
+    () => computeWarrantyEndDate(getTodayStr(), inboundWarrantyYears),
+    [inboundWarrantyYears]
+  );
+
   return (
     <PageShell>
+      {/* 顶部 4 栏上游采购核心指标 */}
       <MetricBand cols={4}>
         <MetricTile
           label="上游采购总额"
-          value={`¥${(metrics.totalAmt / 10000).toFixed(1)}`}
-          unit={`万 · ${filtered.length} 单`}
-          icon={<ShoppingCart className="h-3.5 w-3.5" />}
+          value={canUnmaskAmount ? `¥${(metrics.totalAmt / 10000).toFixed(1)}` : '¥ **.*'}
+          unit={canUnmaskAmount ? `万 · ${filtered.length} 单` : `万 · 底价已脱敏`}
+          icon={canUnmaskAmount ? <ShoppingCart className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
           tone="brand"
-          highlight
+          highlight={canUnmaskAmount}
         />
         <MetricTile
-          label="已核销付款 / 待付余额"
-          value={`¥${(metrics.paidAmt / 10000).toFixed(1)}`}
-          unit={`万 · 待付 ¥${(Math.max(0, metrics.totalAmt - metrics.paidAmt) / 10000).toFixed(1)}万`}
+          label="付款核销进度"
+          value={canUnmaskAmount ? `¥${(metrics.paidAmt / 10000).toFixed(1)}` : `${metrics.payRate}%`}
+          unit={
+            canUnmaskAmount
+              ? `万 · 待付 ¥${(Math.max(0, metrics.totalAmt - metrics.paidAmt) / 10000).toFixed(1)}万`
+              : '已核销占比'
+          }
           icon={<Wallet className="h-3.5 w-3.5" />}
           tone="emerald"
           progress={metrics.payRate}
         />
         <MetricTile
-          label="进项专票收票进度"
-          value={`${metrics.invRate}%`}
-          unit={`已收票 ¥${(metrics.invAmt / 10000).toFixed(1)}万`}
-          icon={<FileSpreadsheet className="h-3.5 w-3.5" />}
-          tone="amber"
-          progress={metrics.invRate}
+          label="到货入库进度"
+          value={`${metrics.inboundRate}%`}
+          unit={`已入库 ${metrics.inboundDoneCount}/${filtered.length} 单`}
+          icon={<PackageCheck className="h-3.5 w-3.5" />}
+          tone="teal"
+          progress={metrics.inboundRate}
         />
-        <MetricTile
-          label="ERP 采销双推同步"
-          value={`${metrics.synced}/${filtered.length}`}
-          unit="实时回写库存"
-          icon={<RefreshCw className="h-3.5 w-3.5" />}
-          tone="violet"
-        />
+        {erpEnabled ? (
+          <MetricTile
+            label="进项收票 / ERP 同步"
+            value={`${metrics.invRate}%`}
+            unit={
+              canUnmaskAmount
+                ? `已收票 ¥${(metrics.invAmt / 10000).toFixed(1)}万 · ERP ${metrics.synced}/${filtered.length}`
+                : `ERP ${metrics.synced}/${filtered.length} 已同步`
+            }
+            icon={<FileSpreadsheet className="h-3.5 w-3.5" />}
+            tone="amber"
+            progress={metrics.invRate}
+          />
+        ) : (
+          <MetricTile
+            label="进项专票收票进度"
+            value={`${metrics.invRate}%`}
+            unit={canUnmaskAmount ? `已收 ¥${(metrics.invAmt / 10000).toFixed(1)}万` : '进项收票率'}
+            icon={<FileSpreadsheet className="h-3.5 w-3.5" />}
+            tone="amber"
+            progress={metrics.invRate}
+          />
+        )}
       </MetricBand>
 
+      {/* 单行筛选与操作工具条 */}
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <FilterPillGroup
-          layoutId="pc-status-filter"
-          value={statusFilter}
-          onChange={setStatusFilter}
-          options={['全部', '草稿', '进行中', '已完成', '已作废'].map((s) => ({ value: s, label: s }))}
-        />
+        <div className="flex flex-wrap items-center gap-2.5">
+          <FilterPillGroup
+            layoutId="pc-status-filter"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={['全部', '草稿', '进行中', '已完成', '已作废'].map((s) => ({
+              value: s,
+              label: s,
+            }))}
+          />
+          {!canUnmaskAmount && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-[#B45309] ring-1 ring-amber-200/80">
+              <Lock className="h-3 w-3" />
+              供应商底价已脱敏
+            </span>
+          )}
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={brandFilter}
+            onChange={(e) => setBrandFilter(e.target.value)}
+            className="oa-input h-8 w-auto py-1 text-xs"
+          >
+            <option value="全部">全部品牌</option>
+            {brandOptions.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜索采购单号、供应商、关联销单..."
-            widthClass="w-56"
+            placeholder="采购单号、供应商、关联销单"
+            widthClass="w-52"
           />
-          <button type="button" onClick={launchPurchaseWorkflow} className="oa-btn-brand h-8 px-3.5 text-xs">
+          <button
+            type="button"
+            onClick={launchPurchaseWorkflow}
+            className="oa-btn-brand h-8 px-3.5 text-xs"
+          >
             <Plus className="h-3.5 w-3.5" />
             新增采购合同
           </button>
         </div>
       </FilterToolbar>
 
+      {/* 上游采购合同列表 */}
       <DataTableCard>
         <div className="overflow-x-auto">
-          <table className="oa-table w-full min-w-[880px] text-xs">
+          <table className="oa-table w-full min-w-[900px] text-xs">
             <thead>
               <tr>
                 <SortableTh
-                  label="采购合同与关联销售单"
+                  label="采购合同与关联销单"
                   sortKey="title"
                   sortState={sortState}
                   onSort={(k) => setSortState((p) => cycleSort(p, k))}
                   className="pl-4 pr-2"
                 />
-                <th className="px-2.5 py-2.5">上游供应商 / 负责人</th>
+                <th className="px-2.5 py-2.5">原厂品牌 / 供应商</th>
                 <SortableTh
                   label="采购含税额"
                   sortKey="amount"
@@ -239,9 +569,9 @@ export const PurchaseContractBoardPage: React.FC = () => {
                   align="right"
                   className="px-2.5"
                 />
+                <th className="whitespace-nowrap px-2.5 py-2.5">入库进度</th>
                 <th className="whitespace-nowrap px-2.5 py-2.5">付款核销进度</th>
-                <th className="whitespace-nowrap px-2.5 py-2.5">入库/进项票</th>
-                <th className="whitespace-nowrap px-2.5 py-2.5">状态 / ERP</th>
+                <th className="whitespace-nowrap px-2.5 py-2.5">状态</th>
                 <th className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right">操作</th>
               </tr>
             </thead>
@@ -249,32 +579,40 @@ export const PurchaseContractBoardPage: React.FC = () => {
               {filtered.length === 0 ? (
                 <TableEmptyState
                   colSpan={7}
-                  title="暂无符合条件的上游采购合同"
+                  title="暂无符合条件的采购合同"
                   onReset={() => {
                     setStatusFilter('全部');
+                    setBrandFilter('全部');
                     setKeyword('');
                   }}
                 />
               ) : (
                 filtered.map((row) => {
-                  const paid = row.receivedAmount ?? Math.round(((row.amount || 0) * (row.progress || 0)) / 100);
-                  const payPct = row.amount ? Math.min(100, Math.round((paid / row.amount) * 100)) : 0;
-                  const inboundCnt = (row.contractExecRecords || []).filter((e) => e.kind === 'inbound').length;
+                  const paid =
+                    row.receivedAmount ?? Math.round(((row.amount || 0) * (row.progress || 0)) / 100);
+                  const payPct = row.amount
+                    ? Math.min(100, Math.round((paid / row.amount) * 100))
+                    : 0;
+                  const inbound = getInboundSummary(row);
+
                   return (
                     <tr
                       key={row.id}
-                      onClick={() => {
-                        setActiveId(row.id);
-                        setDetailTab('main');
-                      }}
+                      onClick={() => openPurchaseDrawer(row)}
                       className="oa-row group cursor-pointer"
                     >
-                      <td className="max-w-[240px] pl-4 pr-2 py-2.5">
-                        <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]" title={row.title}>
+                      <td className="max-w-[245px] pl-4 pr-2 py-2.5">
+                        <div
+                          className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                          title={row.title}
+                        >
                           {row.title}
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1">
-                          <CodeChip value={row.code} onCopied={(v) => pushToast(`已复制 ${v}`, 'info')} />
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <CodeChip
+                            value={row.code}
+                            onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                          />
                           {row.linkedContractCode && (
                             <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#1D46B8]">
                               销 {row.linkedContractCode.slice(-4)}
@@ -282,22 +620,74 @@ export const PurchaseContractBoardPage: React.FC = () => {
                           )}
                         </div>
                       </td>
-                      <td className="max-w-[200px] px-2.5 py-2.5">
-                        <div className="truncate font-medium text-slate-800" title={row.customer}>
-                          {row.customer}
+
+                      <td className="max-w-[225px] px-2.5 py-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <VendorLogo
+                            brand={row.brand || '深信服'}
+                            size="xs"
+                            variant="pill"
+                          />
+                          <span className="truncate font-medium text-slate-800" title={row.customer}>
+                            {row.customer}
+                          </span>
                         </div>
                         <div className="mt-1">
                           <AvatarChip name={row.owner} showName size="sm" />
                         </div>
                       </td>
+
                       <td className="whitespace-nowrap px-2.5 py-2.5 text-right">
-                        <AmountCell value={Number(((row.amount || 0) / 10000).toFixed(1))} unit="万" decimals={1} />
-                        <div className="mt-0.5 text-[10.5px] tabular-nums text-slate-400">{row.date}</div>
+                        {canUnmaskAmount ? (
+                          <AmountCell
+                            value={Number(((row.amount || 0) / 10000).toFixed(1))}
+                            unit="万"
+                            decimals={1}
+                          />
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-mono text-[12px] font-medium text-slate-400">
+                            <Lock className="h-3 w-3" />
+                            ¥ **.*万
+                          </span>
+                        )}
+                        <div className="mt-0.5 text-[10.5px] tabular-nums text-slate-400">
+                          {row.date}
+                        </div>
                       </td>
+
+                      <td className="whitespace-nowrap px-2.5 py-2.5">
+                        <div className="flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums text-slate-700">
+                          {inbound.done ? (
+                            <span className="text-[#0F8A5F]">
+                              {inbound.batchCount > 0
+                                ? `已入库 ${inbound.batchCount} 批`
+                                : '已全部入库'}
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">待到货</span>
+                          )}
+                          {inbound.snTotal > 0 && (
+                            <span className="rounded bg-emerald-50 px-1.5 py-px font-mono text-[10px] text-[#0F8A5F]">
+                              {inbound.snTotal} 台
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1">
+                          <ProgressBar
+                            value={inbound.pct}
+                            showLabel={false}
+                            widthClass="w-16"
+                            tone={inbound.pct >= 100 ? 'emerald' : 'teal'}
+                          />
+                        </div>
+                      </td>
+
                       <td className="whitespace-nowrap px-2.5 py-2.5">
                         <div className="font-semibold tabular-nums text-slate-800">
-                          ¥{(paid / 10000).toFixed(1)}万
-                          <span className="ml-1 text-[10.5px] font-normal text-slate-400">{payPct}%</span>
+                          {maskMoneyText(paid, canUnmaskAmount, 'wan')}
+                          <span className="ml-1 text-[10.5px] font-normal text-slate-400">
+                            {payPct}%
+                          </span>
                         </div>
                         <div className="mt-1">
                           <ProgressBar
@@ -308,40 +698,36 @@ export const PurchaseContractBoardPage: React.FC = () => {
                           />
                         </div>
                       </td>
-                      <td className="whitespace-nowrap px-2.5 py-2.5 text-[11px] tabular-nums text-slate-600">
-                        <div>入库 {inboundCnt} 批</div>
-                        <div className="text-slate-400">
-                          进项票 ¥{((row.invoiceAmount || 0) / 10000).toFixed(1)}万
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-2.5 py-2.5" onClick={(e) => e.stopPropagation()}>
+
+                      <td
+                        className="whitespace-nowrap px-2.5 py-2.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <div className="flex items-center gap-1.5">
                           <StatusBadge value={row.status} />
-                          {row.erpSynced ? (
-                            <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
-                              <CheckCircle2 className="h-2.5 w-2.5" />
-                              ERP
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => syncContractToErp(row.id, 'purchaseContracts')}
-                              className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309] hover:bg-amber-100"
-                            >
-                              推ERP
-                            </button>
-                          )}
+                          {erpEnabled &&
+                            (row.erpSynced ? (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
+                                <CheckCircle2 className="h-2.5 w-2.5" />
+                                ERP
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => syncContractToErp(row.id, 'purchaseContracts')}
+                                className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#B45309] transition hover:bg-amber-100"
+                              >
+                                推 ERP
+                              </button>
+                            ))}
                         </div>
                       </td>
-                      <td className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                        <ActionPill
-                          onClick={() => {
-                            setActiveId(row.id);
-                            setDetailTab('main');
-                          }}
-                        >
-                          6联履约
-                        </ActionPill>
+
+                      <td
+                        className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <ActionPill onClick={() => openPurchaseDrawer(row)}>履约</ActionPill>
                       </td>
                     </tr>
                   );
@@ -354,23 +740,34 @@ export const PurchaseContractBoardPage: React.FC = () => {
           total={purchases.length}
           filteredTotal={filtered.length}
           summaryMetrics={[
-            { label: '采购总额', value: `¥${(metrics.totalAmt / 10000).toFixed(1)}万`, tone: 'brand' },
+            {
+              label: '采购总额',
+              value: maskMoneyText(metrics.totalAmt, canUnmaskAmount, 'wan'),
+              tone: 'brand',
+            },
             { label: '付款率', value: `${metrics.payRate}%`, tone: 'emerald' },
           ]}
         />
       </DataTableCard>
 
-      {/* 上游采购合同 6 页签履约详情抽屉 */}
+      {/* 上游采购合同履约详情抽屉 */}
       <Drawer
         open={Boolean(activeRow)}
         onClose={() => setActiveId(null)}
         title={activeRow?.title || ''}
-        subtitle={activeRow ? `${activeRow.code} · 供应商：${activeRow.customer}` : ''}
-        badge={activeRow ? <StatusBadge value={activeRow.status} /> : undefined}
+        subtitle={activeRow ? `${activeRow.code} · ${activeRow.customer}` : ''}
+        badge={
+          activeRow ? (
+            <div className="flex items-center gap-1.5">
+              <VendorLogo brand={activeRow.brand || '深信服'} size="xs" variant="pill" />
+              <StatusBadge value={activeRow.status} />
+            </div>
+          ) : undefined
+        }
         tone={activeRow?.status === '已完成' ? 'emerald' : 'brand'}
         widthClass="max-w-4xl"
         headerExtra={
-          activeRow ? (
+          activeRow && erpEnabled ? (
             <button
               type="button"
               onClick={() => syncContractToErp(activeRow.id, 'purchaseContracts')}
@@ -383,26 +780,32 @@ export const PurchaseContractBoardPage: React.FC = () => {
         }
         footer={
           activeRow ? (
-            <div className="flex w-full items-center justify-between gap-2">
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <span className="text-xs text-slate-500">
-                关联下游销售合同：{linkedSales ? `${linkedSales.code}（${linkedSales.customer}）` : '暂未绑定销售单'}
+                关联销售合同：
+                {linkedSales
+                  ? `${linkedSales.code} · ${linkedSales.customer}`
+                  : activeRow.linkedContractCode || '未关联'}
               </span>
               {activeRow.status !== '已完成' ? (
                 <button
                   type="button"
                   onClick={() => {
-                    updateHubRow('purchaseContracts', activeRow.id, { status: '已完成', progress: 100 });
-                    pushToast(`${activeRow.code} 已完结归档`, 'success');
+                    updateHubRow('purchaseContracts', activeRow.id, {
+                      status: '已完成',
+                      progress: 100,
+                    });
+                    pushToast(`${activeRow.code} 已标记完成`, 'success');
                   }}
                   className="oa-btn-brand text-xs"
                 >
-                  标记采购履约完成
+                  标记履约完成
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               ) : (
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F8A5F]">
                   <CheckCircle2 className="h-4 w-4" />
-                  上游采购已完结
+                  采购已完结
                 </span>
               )}
             </div>
@@ -410,20 +813,33 @@ export const PurchaseContractBoardPage: React.FC = () => {
         }
       >
         {activeRow && (() => {
-          const payPct = activeRow.amount ? Math.min(100, Math.round((activePaid / activeRow.amount) * 100)) : 0;
+          const payPct = activeRow.amount
+            ? Math.min(100, Math.round((activePaid / activeRow.amount) * 100))
+            : 0;
+          const inboundRecs = activeRecords.filter((r) => r.kind === 'inbound');
+          const outboundRecs = activeRecords.filter((r) => r.kind === 'outbound');
+          const invoiceRecs = activeRecords.filter((r) => r.kind === 'invoice');
+          const returnRecs = activeRecords.filter((r) => r.kind === 'return');
+
           return (
             <div className="space-y-4 text-xs">
               <DrawerSection>
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
                   <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-5">
-                    <RingGauge value={payPct} size={64} strokeWidth={6} color={payPct >= 100 ? '#0F8A5F' : '#2356D8'} subLabel="已付款" />
+                    <RingGauge
+                      value={payPct}
+                      size={64}
+                      strokeWidth={6}
+                      color={payPct >= 100 ? '#0F8A5F' : '#2356D8'}
+                      subLabel="已付款"
+                    />
                     <div>
                       <div className="text-[11px] text-slate-400">采购含税总额</div>
                       <div className="mt-0.5 text-base font-bold tabular-nums text-slate-900">
-                        ¥{(activeRow.amount || 0).toLocaleString('zh-CN')}
+                        {maskMoneyText(activeRow.amount, canUnmaskAmount, 'yuan')}
                       </div>
-                      <div className="mt-1 text-[11px] text-slate-500">
-                        进项收票 ¥{(activeRow.invoiceAmount || 0).toLocaleString('zh-CN')}
+                      <div className="mt-1 text-[11px] tabular-nums text-slate-500">
+                        进项收票 {maskMoneyText(activeInvoiced, canUnmaskAmount, 'yuan')}
                       </div>
                     </div>
                   </div>
@@ -431,9 +847,30 @@ export const PurchaseContractBoardPage: React.FC = () => {
                     cols={3}
                     className="flex-1"
                     items={[
-                      { label: '已付货款', value: <span className="tabular-nums text-[#0F8A5F]">¥{activePaid.toLocaleString('zh-CN')}</span> },
-                      { label: '剩余应付', value: <span className={`tabular-nums ${activeUnpaid > 0 ? 'text-[#DC2626]' : 'text-slate-400'}`}>¥{activeUnpaid.toLocaleString('zh-CN')}</span> },
-                      { label: '商务负责人', value: <AvatarChip name={activeRow.owner} size="sm" /> },
+                      {
+                        label: '已付货款',
+                        value: (
+                          <span className="tabular-nums text-[#0F8A5F]">
+                            {maskMoneyText(activePaid, canUnmaskAmount, 'yuan')}
+                          </span>
+                        ),
+                      },
+                      {
+                        label: '剩余应付',
+                        value: (
+                          <span
+                            className={`tabular-nums ${
+                              activeUnpaid > 0 ? 'text-[#DC2626]' : 'text-slate-400'
+                            }`}
+                          >
+                            {maskMoneyText(activeUnpaid, canUnmaskAmount, 'yuan')}
+                          </span>
+                        ),
+                      },
+                      {
+                        label: '采购负责人',
+                        value: <AvatarChip name={activeRow.owner} size="sm" />,
+                      },
                     ]}
                   />
                 </div>
@@ -447,330 +884,538 @@ export const PurchaseContractBoardPage: React.FC = () => {
 
               <DrawerSection noPadding>
                 <div className="flex flex-wrap items-center gap-1.5 border-b border-[#EDF2F7] bg-[#FAFBFD] px-4 py-2.5">
-                  {PURCHASE_TABS.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setDetailTab(t.id)}
-                      className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                        detailTab === t.id
-                          ? 'bg-[#2356D8] text-white shadow-sm'
-                          : 'bg-white text-slate-600 ring-1 ring-[#E2E8F0] hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
+                  {visibleTabs.map((t) => {
+                    const active = detailTab === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setDetailTab(t.id)}
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                          active
+                            ? 'bg-[#2356D8] text-white shadow-sm'
+                            : 'bg-white text-slate-600 ring-1 ring-[#E2E8F0] hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="p-4">
-                  {detailTab === 'main' && (
-                    <DrawerKvGrid
-                      cols={3}
-                      items={[
-                        { label: '采购单号', value: <CodeChip value={activeRow.code} /> },
-                        { label: '供应商名称', value: activeRow.customer },
-                        {
-                          label: '主品牌',
-                          value: <StatusBadge value={activeRow.brand || '深信服'} />,
-                        },
-                        { label: '关联销售合同', value: linkedSales ? `${linkedSales.code} · ${linkedSales.customer}` : activeRow.linkedContractCode || '无' },
-                        { label: '下单日期', value: <span className="tabular-nums">{activeRow.date}</span> },
-                        { label: '交期与备注', value: activeRow.extra || '按合约排期供货' },
-                      ]}
-                    />
-                  )}
-
-                  {detailTab === 'payment' && (
-                    <div className="space-y-3 rounded-xl border border-[#C7D8FE]/90 bg-[#EEF3FF]/40 p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-                          <Banknote className="h-4 w-4 text-[#2356D8]" />
-                          登记对上游供应商付款核销
-                        </span>
-                        {activeUnpaid > 0 && (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setPayAmount(String(Math.min(activeUnpaid, Math.round((activeRow.amount || 0) * 0.5))))}
-                              className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#1D46B8] ring-1 ring-[#C7D8FE]"
-                            >
-                              50% 到货款
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPayAmount(String(activeUnpaid))}
-                              className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-emerald-200"
-                            >
-                              全额结清
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                      {activeUnpaid > 0 ? (
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                          <input
-                            type="number"
-                            value={payAmount}
-                            onChange={(e) => setPayAmount(e.target.value)}
-                            placeholder={`待付 ¥${activeUnpaid.toLocaleString('zh-CN')}`}
-                            className="oa-input h-8 py-1 tabular-nums sm:col-span-5"
-                          />
-                          <input
-                            value={payRemark}
-                            onChange={(e) => setPayRemark(e.target.value)}
-                            placeholder="付款银行回单号 / 摘要"
-                            className="oa-input h-8 py-1 sm:col-span-4"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const ok = recordPurchasePayment(activeRow.id, Number(payAmount), payRemark);
-                              if (ok) {
-                                setPayAmount('');
-                                setPayRemark('');
-                              }
-                            }}
-                            className="oa-btn-brand h-8 justify-center sm:col-span-3"
-                          >
-                            登记付款
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="rounded-lg bg-emerald-50 px-3 py-2 font-medium text-[#0F8A5F]">
-                          本采购单货款已 100% 结清。
-                        </div>
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={detailTab}
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{ duration: 0.14 }}
+                    >
+                      {detailTab === 'main' && (
+                        <DrawerKvGrid
+                          cols={3}
+                          items={[
+                            {
+                              label: '采购单号',
+                              value: (
+                                <CodeChip
+                                  value={activeRow.code}
+                                  onCopied={(v) => pushToast(`已复制 ${v}`, 'info')}
+                                />
+                              ),
+                            },
+                            { label: '上游供应商', value: activeRow.customer },
+                            {
+                              label: '原厂品牌',
+                              value: (
+                                <VendorLogo
+                                  brand={activeRow.brand || '深信服'}
+                                  size="xs"
+                                  variant="pill"
+                                />
+                              ),
+                            },
+                            {
+                              label: '关联销售合同',
+                              value: linkedSales
+                                ? `${linkedSales.code} · ${linkedSales.customer}`
+                                : activeRow.linkedContractCode || '未绑定',
+                            },
+                            {
+                              label: '下单日期',
+                              value: <span className="tabular-nums">{activeRow.date}</span>,
+                            },
+                            { label: '交付备注', value: activeRow.extra || '按合约排期供货' },
+                          ]}
+                        />
                       )}
-                    </div>
-                  )}
 
-                  {detailTab === 'invoice' && (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-1 gap-2 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3.5 sm:grid-cols-12">
-                        <input
-                          type="number"
-                          value={invAmount}
-                          onChange={(e) => setInvAmount(e.target.value)}
-                          placeholder="进项发票含税金额"
-                          className="oa-input h-8 py-1 tabular-nums sm:col-span-4"
-                        />
-                        <input
-                          value={invCode}
-                          onChange={(e) => setInvCode(e.target.value)}
-                          placeholder="进项专票号码（如 INV-88321）"
-                          className="oa-input h-8 py-1 sm:col-span-4"
-                        />
-                        <input
-                          value={invRemark}
-                          onChange={(e) => setInvRemark(e.target.value)}
-                          placeholder="税率/备注（13%专票）"
-                          className="oa-input h-8 py-1 sm:col-span-2"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!Number(invAmount)) return;
-                            addContractExecRecord('purchaseContracts', activeRow.id, {
-                              kind: 'invoice',
-                              code: invCode.trim() || `JIN-${Date.now().toString().slice(-5)}`,
-                              date: new Date().toISOString().slice(0, 10),
-                              amount: Number(invAmount),
-                              remark: invRemark.trim() || '上游供应商进项专票抵扣登记',
-                            });
-                            setInvAmount('');
-                            setInvCode('');
-                            setInvRemark('');
-                          }}
-                          className="oa-btn-brand h-8 justify-center sm:col-span-2"
-                        >
-                          登记进项票
-                        </button>
-                      </div>
-                      <div className="space-y-2">
-                        {activeRecords.filter((r) => r.kind === 'invoice').length === 0 ? (
-                          <div className="rounded-lg border border-dashed border-[#CBD5E1] py-5 text-center text-slate-400">
-                            暂无进项专票登记记录
+                      {detailTab === 'payment' &&
+                        (!canUnmaskAmount ? (
+                          <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+                            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                              <Lock className="h-4 w-4" />
+                            </span>
+                            <div className="font-semibold text-slate-700">供应商付款底价已脱敏</div>
+                            <div className="text-[11.5px] text-slate-400 tabular-nums">
+                              当前累计付款比例 {payPct}%
+                            </div>
                           </div>
                         ) : (
-                          activeRecords
-                            .filter((r) => r.kind === 'invoice')
-                            .map((r) => (
-                              <div key={r.id} className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2.5">
-                                <div>
-                                  <span className="font-mono font-semibold text-[#1D46B8]">{r.code}</span>
-                                  <span className="ml-2 text-slate-600">{r.remark}</span>
+                          <div className="space-y-3.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                                <Banknote className="h-4 w-4 text-[#2356D8]" />
+                                登记供应商付款核销
+                              </span>
+                              {activeUnpaid > 0 && (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPayAmount(
+                                        String(
+                                          Math.min(
+                                            activeUnpaid,
+                                            Math.round((activeRow.amount || 0) * 0.5)
+                                          )
+                                        )
+                                      )
+                                    }
+                                    className="rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-medium text-[#1D46B8] hover:bg-[#DCE7FE]"
+                                  >
+                                    50% 到货款
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPayAmount(String(activeUnpaid))}
+                                    className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-[#0F8A5F] hover:bg-emerald-100"
+                                  >
+                                    全额结清
+                                  </button>
                                 </div>
-                                <div className="flex items-center gap-3 tabular-nums">
-                                  <span className="font-bold text-[#0F8A5F]">¥{(r.amount || 0).toLocaleString('zh-CN')}</span>
-                                  <span className="text-[11px] text-slate-400">{r.date}</span>
-                                </div>
-                              </div>
-                            ))
-                        )}
-                      </div>
-                    </div>
-                  )}
+                              )}
+                            </div>
 
-                  {detailTab === 'inbound' && (
-                    <div className="space-y-3">
-                      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3.5">
-                        <div className="mb-2 flex items-center gap-1.5 font-semibold text-[#0F8A5F]">
-                          <PackageCheck className="h-4 w-4" />
-                          扫码入库并自动生成客户资产 SN 台账（支持逗号/换行批量录入）
-                        </div>
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                          <input
-                            value={snInput}
-                            onChange={(e) => setSnInput(e.target.value)}
-                            placeholder="输入设备 SN 序列号，多个用逗号隔开（如 SF-2026-8801, SF-2026-8802）"
-                            className="oa-input h-8 py-1 font-mono sm:col-span-6"
-                          />
+                            {activeUnpaid > 0 ? (
+                              <>
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={payAmount}
+                                    onChange={(e) => setPayAmount(e.target.value)}
+                                    placeholder={`最高可付 ¥${activeUnpaid.toLocaleString('zh-CN')}`}
+                                    className={`oa-input h-8 py-1 tabular-nums sm:col-span-4 ${
+                                      payValidation && !payValidation.ok
+                                        ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/15'
+                                        : ''
+                                    }`}
+                                  />
+                                  <input
+                                    value={payBankNo}
+                                    onChange={(e) => setPayBankNo(e.target.value)}
+                                    placeholder="银行回单流水号"
+                                    className="oa-input h-8 py-1 font-mono sm:col-span-3"
+                                  />
+                                  <input
+                                    value={payRemark}
+                                    onChange={(e) => setPayRemark(e.target.value)}
+                                    placeholder="付款摘要"
+                                    className="oa-input h-8 py-1 sm:col-span-3"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      submittingPay ||
+                                      !payAmount.trim() ||
+                                      Boolean(payValidation && !payValidation.ok)
+                                    }
+                                    onClick={handleSubmitPayment}
+                                    className="oa-btn-brand h-8 justify-center sm:col-span-2"
+                                  >
+                                    {submittingPay ? '提交中...' : '确认付款'}
+                                  </button>
+                                </div>
+
+                                {payValidation && !payValidation.ok && (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                                      {payValidation.message}
+                                    </span>
+                                    {payValidation.excess > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setPayAmount(String(activeUnpaid))}
+                                        className="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-[#BE123C] ring-1 ring-rose-200 hover:bg-rose-100/50"
+                                      >
+                                        调整为 ¥{activeUnpaid.toLocaleString('zh-CN')}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3.5 py-2.5 font-medium text-[#0F8A5F]">
+                                <CheckCircle2 className="h-4 w-4" />
+                                本采购单货款已 100% 付清。
+                              </div>
+                            )}
+                          </div>
+                        ))}
+
+                      {detailTab === 'invoice' &&
+                        (!canUnmaskAmount ? (
+                          <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+                            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                              <Lock className="h-4 w-4" />
+                            </span>
+                            <div className="font-semibold text-slate-700">进项发票金额已脱敏</div>
+                            <div className="text-[11.5px] text-slate-400">
+                              已登记进项票 {invoiceRecs.length} 张
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-3.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] pb-3">
+                              <span className="font-semibold text-slate-800">进项专票登记</span>
+                              <span className="tabular-nums text-slate-500">
+                                已收票{' '}
+                                <strong className="text-[#2356D8]">
+                                  ¥{activeInvoiced.toLocaleString('zh-CN')}
+                                </strong>{' '}
+                                · 待收{' '}
+                                <strong className="text-[#B45309]">
+                                  ¥{activeRemainInv.toLocaleString('zh-CN')}
+                                </strong>
+                              </span>
+                            </div>
+
+                            {activeRemainInv > 0 ? (
+                              <>
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={invAmount}
+                                    onChange={(e) => setInvAmount(e.target.value)}
+                                    placeholder={`最高可录 ¥${activeRemainInv.toLocaleString('zh-CN')}`}
+                                    className={`oa-input h-8 py-1 tabular-nums sm:col-span-4 ${
+                                      invValidation && !invValidation.ok
+                                        ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/15'
+                                        : ''
+                                    }`}
+                                  />
+                                  <input
+                                    value={invCode}
+                                    onChange={(e) => setInvCode(e.target.value)}
+                                    placeholder="进项专票号码"
+                                    className="oa-input h-8 py-1 font-mono sm:col-span-3"
+                                  />
+                                  <input
+                                    value={invRemark}
+                                    onChange={(e) => setInvRemark(e.target.value)}
+                                    placeholder="税率 / 备注"
+                                    className="oa-input h-8 py-1 sm:col-span-3"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      !invAmount.trim() ||
+                                      Boolean(invValidation && !invValidation.ok)
+                                    }
+                                    onClick={handleSubmitInputInvoice}
+                                    className="oa-btn-brand h-8 justify-center sm:col-span-2"
+                                  >
+                                    登记进项票
+                                  </button>
+                                </div>
+
+                                {invValidation && !invValidation.ok && (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-[#BE123C] ring-1 ring-rose-200">
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                                      {invValidation.message}
+                                    </span>
+                                    {invValidation.excess > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setInvAmount(String(activeRemainInv))}
+                                        className="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-[#BE123C] ring-1 ring-rose-200 hover:bg-rose-100/50"
+                                      >
+                                        调整为 ¥{activeRemainInv.toLocaleString('zh-CN')}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3.5 py-2.5 font-medium text-[#0F8A5F]">
+                                <CheckCircle2 className="h-4 w-4" />
+                                本采购单进项发票已全额收齐。
+                              </div>
+                            )}
+
+                            <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
+                              {invoiceRecs.length === 0 ? (
+                                <div className="py-5 text-center text-slate-400">暂无进项票记录</div>
+                              ) : (
+                                invoiceRecs.map((r) => (
+                                  <div
+                                    key={r.id}
+                                    className="flex items-center justify-between gap-2 py-2.5"
+                                  >
+                                    <div>
+                                      <span className="font-mono font-semibold text-[#1D46B8]">
+                                        {r.code}
+                                      </span>
+                                      <span className="ml-2 text-slate-600">{r.remark}</span>
+                                    </div>
+                                    <div className="flex items-center gap-3 tabular-nums">
+                                      <span className="font-bold text-[#0F8A5F]">
+                                        ¥{(r.amount || 0).toLocaleString('zh-CN')}
+                                      </span>
+                                      <span className="text-[11px] text-slate-400">{r.date}</span>
+                                    </div>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        ))}
+
+                      {detailTab === 'inbound' && (
+                        <div className="space-y-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                              <PackageCheck className="h-4 w-4 text-[#0F8A5F]" />
+                              采购入库登记
+                            </span>
+                            <span className="text-[11px] tabular-nums text-[#0F8A5F]">
+                              维保期至 {inboundWarrantyPreview}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                            <select
+                              value={warehouse}
+                              onChange={(e) => setWarehouse(e.target.value)}
+                              className="oa-input h-8 py-1 text-xs sm:col-span-3"
+                            >
+                              {WAREHOUSE_OPTIONS.map((wh) => (
+                                <option key={wh} value={wh}>
+                                  {wh}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              value={snInput}
+                              onChange={(e) => setSnInput(e.target.value)}
+                              placeholder="设备 SN 码，多个以逗号分隔"
+                              className="oa-input h-8 py-1 font-mono sm:col-span-5"
+                            />
+                            <select
+                              value={inboundWarrantyYears}
+                              onChange={(e) => setInboundWarrantyYears(Number(e.target.value))}
+                              className="oa-input h-8 py-1 text-xs tabular-nums sm:col-span-2"
+                            >
+                              {WARRANTY_YEAR_OPTIONS.map((yr) => (
+                                <option key={yr} value={yr}>
+                                  质保 {yr} 年
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={handleSubmitInbound}
+                              className="oa-btn-brand h-8 justify-center sm:col-span-2"
+                            >
+                              登记入库
+                            </button>
+                          </div>
                           <input
                             value={inboundRemark}
                             onChange={(e) => setInboundRemark(e.target.value)}
-                            placeholder="仓库库位 / 验货备注"
-                            className="oa-input h-8 py-1 sm:col-span-3"
+                            placeholder="库位 / 验货备注（选填）"
+                            className="oa-input h-8 py-1 text-xs"
                           />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const codes = snInput
-                                .split(/[,，\s]+/)
-                                .map((s) => s.trim())
-                                .filter(Boolean);
-                              addContractExecRecord('purchaseContracts', activeRow.id, {
-                                kind: 'inbound',
-                                code: `RK-${Date.now().toString().slice(-6)}`,
-                                date: new Date().toISOString().slice(0, 10),
-                                snCodes: codes.length ? codes : [`SN-${activeRow.code.slice(-4)}-01`],
-                                remark: inboundRemark.trim() || '深圳中心主仓扫码入库并写入客户资产台账',
-                              });
-                              setSnInput('');
-                              setInboundRemark('');
-                            }}
-                            className="oa-btn-brand h-8 justify-center sm:col-span-3"
-                          >
-                            入库并回写资产
-                          </button>
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        {activeRecords.filter((r) => r.kind === 'inbound').length === 0 ? (
-                          <div className="rounded-lg border border-dashed border-[#CBD5E1] py-5 text-center text-slate-400">
-                            尚未录入入库单；录入 SN 序列号后将自动同步至「客户资产信息」台账
-                          </div>
-                        ) : (
-                          activeRecords
-                            .filter((r) => r.kind === 'inbound')
-                            .map((r) => (
-                              <div key={r.id} className="rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2.5">
-                                <div className="flex items-center justify-between">
-                                  <span className="font-mono font-semibold text-[#1D46B8]">{r.code}</span>
-                                  <span className="text-[11px] tabular-nums text-slate-400">{r.date} · {r.operator}</span>
-                                </div>
-                                <div className="mt-1 text-slate-600">{r.remark}</div>
-                                {r.snCodes && r.snCodes.length > 0 && (
-                                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                    {r.snCodes.map((sn) => (
-                                      <span key={sn} className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200">
-                                        SN: {sn}
-                                      </span>
-                                    ))}
+
+                          <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
+                            {inboundRecs.length === 0 ? (
+                              <div className="py-6 text-center text-slate-400">暂无入库单记录</div>
+                            ) : (
+                              inboundRecs.map((r) => (
+                                <div key={r.id} className="py-2.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="font-mono font-semibold text-[#1D46B8]">
+                                      {r.code}
+                                    </span>
+                                    <span className="text-[11px] tabular-nums text-slate-400">
+                                      {r.date} · {r.operator}
+                                    </span>
                                   </div>
-                                )}
-                              </div>
-                            ))
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {detailTab === 'outbound' && (
-                    <div className="space-y-3">
-                      <div className="flex flex-wrap gap-2 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3.5">
-                        <input
-                          value={outRemark}
-                          onChange={(e) => setOutRemark(e.target.value)}
-                          placeholder="填写领料/调拨出库发运信息（顺丰单号/收货人）"
-                          className="oa-input h-8 flex-1 py-1"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            addContractExecRecord('purchaseContracts', activeRow.id, {
-                              kind: 'outbound',
-                              code: `CK-${Date.now().toString().slice(-6)}`,
-                              date: new Date().toISOString().slice(0, 10),
-                              remark: outRemark.trim() || '采购转销售调拨出库发运完成',
-                            });
-                            setOutRemark('');
-                          }}
-                          className="oa-btn-brand h-8 px-3"
-                        >
-                          <PackageMinus className="h-3.5 w-3.5" />
-                          生成调拨出库单
-                        </button>
-                      </div>
-                      {activeRecords.filter((r) => r.kind === 'outbound').map((r) => (
-                        <div key={r.id} className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2.5">
-                          <div>
-                            <span className="font-mono font-semibold text-[#1D46B8]">{r.code}</span>
-                            <span className="ml-2 text-slate-600">{r.remark}</span>
+                                  <div className="mt-1 text-slate-600">{r.remark}</div>
+                                  {r.snCodes && r.snCodes.length > 0 && (
+                                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                      {r.snCodes.map((sn) => (
+                                        <span
+                                          key={sn}
+                                          className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200"
+                                        >
+                                          SN: {sn}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              ))
+                            )}
                           </div>
-                          <span className="text-[11px] text-slate-400">{r.date}</span>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      )}
 
-                  {detailTab === 'return' && (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-1 gap-2 rounded-xl border border-rose-200/80 bg-rose-50/35 p-3.5 sm:grid-cols-12">
-                        <input
-                          type="number"
-                          value={returnAmount}
-                          onChange={(e) => setReturnAmount(e.target.value)}
-                          placeholder="退货冲红金额"
-                          className="oa-input h-8 py-1 tabular-nums sm:col-span-4"
-                        />
-                        <input
-                          value={returnRemark}
-                          onChange={(e) => setReturnRemark(e.target.value)}
-                          placeholder="DOA 换货或采购退还原因"
-                          className="oa-input h-8 py-1 sm:col-span-5"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            addContractExecRecord('purchaseContracts', activeRow.id, {
-                              kind: 'return',
-                              code: `TH-${Date.now().toString().slice(-6)}`,
-                              date: new Date().toISOString().slice(0, 10),
-                              amount: Number(returnAmount) || 0,
-                              remark: returnRemark.trim() || '上游供应商采购退还单据',
-                            });
-                            setReturnAmount('');
-                            setReturnRemark('');
-                          }}
-                          className="oa-btn-ghost h-8 justify-center border-rose-200 text-[#BE123C] sm:col-span-3"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          登记采购退还
-                        </button>
-                      </div>
-                      {activeRecords.filter((r) => r.kind === 'return').map((r) => (
-                        <div key={r.id} className="flex items-center justify-between rounded-lg border border-rose-200/70 bg-white px-3.5 py-2.5">
-                          <div>
-                            <span className="font-mono font-semibold text-[#BE123C]">{r.code}</span>
-                            <span className="ml-2 text-slate-600">{r.remark}</span>
+                      {detailTab === 'outbound' && (
+                        <div className="space-y-3.5">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                            <input
+                              value={outSnInput}
+                              onChange={(e) => setOutSnInput(e.target.value)}
+                              placeholder="出库设备 SN 码（选填，多个逗号分隔）"
+                              className="oa-input h-8 py-1 font-mono sm:col-span-4"
+                            />
+                            <select
+                              value={outWarrantyYears}
+                              onChange={(e) => setOutWarrantyYears(Number(e.target.value))}
+                              className="oa-input h-8 py-1 text-xs tabular-nums sm:col-span-2"
+                            >
+                              {WARRANTY_YEAR_OPTIONS.map((yr) => (
+                                <option key={yr} value={yr}>
+                                  维保 {yr} 年
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              value={outRemark}
+                              onChange={(e) => setOutRemark(e.target.value)}
+                              placeholder="调拨发运说明 / 物流单号"
+                              className="oa-input h-8 py-1 sm:col-span-4"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleSubmitOutbound}
+                              className="oa-btn-brand h-8 justify-center sm:col-span-2"
+                            >
+                              <PackageMinus className="h-3.5 w-3.5" />
+                              登记出库
+                            </button>
                           </div>
-                          <span className="font-semibold tabular-nums text-[#BE123C]">
-                            ¥{(r.amount || 0).toLocaleString('zh-CN')} · {r.date}
-                          </span>
+
+                          <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
+                            {outboundRecs.length === 0 ? (
+                              <div className="py-6 text-center text-slate-400">暂无出库单记录</div>
+                            ) : (
+                              outboundRecs.map((r) => (
+                                <div key={r.id} className="py-2.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="font-mono font-semibold text-[#1D46B8]">
+                                      {r.code}
+                                    </span>
+                                    <span className="text-[11px] tabular-nums text-slate-400">
+                                      {r.date} · {r.operator}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1 text-slate-600">{r.remark}</div>
+                                  {r.snCodes && r.snCodes.length > 0 && (
+                                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                      {r.snCodes.map((sn) => (
+                                        <span
+                                          key={sn}
+                                          className="rounded bg-[#EEF3FF] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE]"
+                                        >
+                                          SN: {sn}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              ))
+                            )}
+                          </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      )}
+
+                      {detailTab === 'return' && (
+                        <div className="space-y-3.5">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                            <input
+                              type="number"
+                              min={0}
+                              disabled={!canUnmaskAmount}
+                              value={returnAmount}
+                              onChange={(e) => setReturnAmount(e.target.value)}
+                              placeholder={canUnmaskAmount ? '退货冲红金额' : '底价权限受限'}
+                              className="oa-input h-8 py-1 tabular-nums sm:col-span-4 disabled:bg-slate-100"
+                            />
+                            <input
+                              value={returnRemark}
+                              onChange={(e) => setReturnRemark(e.target.value)}
+                              placeholder="DOA 换货或采购退还原因"
+                              className="oa-input h-8 py-1 sm:col-span-5"
+                            />
+                            <button
+                              type="button"
+                              disabled={
+                                !canUnmaskAmount ||
+                                Number(returnAmount) <= 0 ||
+                                Number(returnAmount) > (activeRow.amount || 0)
+                              }
+                              onClick={() => {
+                                const amt = Number(returnAmount);
+                                if (!amt || amt <= 0) return;
+                                addContractExecRecord('purchaseContracts', activeRow.id, {
+                                  kind: 'return',
+                                  code: `TH-${Date.now().toString().slice(-6)}`,
+                                  date: getTodayStr(),
+                                  amount: amt,
+                                  remark: returnRemark.trim() || '上游采购退还单据',
+                                });
+                                setReturnAmount('');
+                                setReturnRemark('');
+                              }}
+                              className="oa-btn-ghost h-8 justify-center border-rose-200 text-[#BE123C] hover:bg-rose-50/50 sm:col-span-3"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              登记采购退还
+                            </button>
+                          </div>
+
+                          <div className="divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
+                            {returnRecs.length === 0 ? (
+                              <div className="py-6 text-center text-slate-400">暂无采购退还记录</div>
+                            ) : (
+                              returnRecs.map((r) => (
+                                <div
+                                  key={r.id}
+                                  className="flex items-center justify-between gap-2 py-2.5"
+                                >
+                                  <div>
+                                    <span className="font-mono font-semibold text-[#BE123C]">
+                                      {r.code}
+                                    </span>
+                                    <span className="ml-2 text-slate-600">{r.remark}</span>
+                                  </div>
+                                  <span className="font-semibold tabular-nums text-[#BE123C]">
+                                    {maskMoneyText(r.amount, canUnmaskAmount, 'yuan')} · {r.date}
+                                  </span>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </motion.div>
+                  </AnimatePresence>
                 </div>
               </DrawerSection>
             </div>

@@ -1,6 +1,23 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Printer, ShieldCheck, Stamp } from 'lucide-react';
+import React, { useEffect, useId, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  CheckCircle2,
+  Download,
+  FileSignature,
+  Printer,
+  ShieldCheck,
+  Stamp,
+  Undo2,
+} from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
+import { VendorLogo } from '@/components/common/VendorLogo';
+import {
+  clearPersistedSealSnapshot,
+  downloadStandardContractPdf,
+  getPersistedSealSnapshot,
+  signStandardContract,
+  type ContractSealSnapshot,
+} from '@/services/api/commerce.api';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { HubRow } from '@/types/oa';
 
@@ -8,6 +25,7 @@ interface StandardContractPreviewModalProps {
   open: boolean;
   onClose: () => void;
   contract: HubRow | null;
+  onSigned?: (snapshot: ContractSealSnapshot) => void;
 }
 
 function toChineseRmb(amount: number): string {
@@ -24,7 +42,7 @@ function toChineseRmb(amount: number): string {
     str = str.slice(0, -4);
     let chunkStr = '';
     let zeroFlag = false;
-    for (let i = 0; i < chunk.length; i++) {
+    for (let i = 0; i < chunk.length; i += 1) {
       const d = Number(chunk[i]);
       const pos = chunk.length - 1 - i;
       if (d === 0) {
@@ -40,19 +58,119 @@ function toChineseRmb(amount: number): string {
     if (chunkStr) {
       result = chunkStr + bigUnits[groupIndex] + result;
     }
-    groupIndex++;
+    groupIndex += 1;
   }
   return `${result}元整`;
 }
+
+/**
+ * 正式矢量电子合同专用章（SVG 弧形排版 + 矢量五角星，零 Unicode 符号）
+ */
+const ElectronicContractSealSvg: React.FC<{ sealNo: string }> = ({ sealNo }) => {
+  const uid = useId().replace(/:/g, '');
+  const topArcId = `seal-top-arc-${uid}`;
+  const bottomArcId = `seal-bottom-arc-${uid}`;
+
+  return (
+    <svg
+      viewBox="0 0 180 180"
+      className="h-32 w-32 select-none text-[#C81E1E] drop-shadow-[0_1px_1px_rgba(200,30,30,0.18)]"
+      aria-label="电子合同专用章"
+    >
+      <defs>
+        <path id={topArcId} d="M 28,94 A 62,62 0 1,1 152,94" fill="none" />
+        <path id={bottomArcId} d="M 38,118 A 58,58 0 0,0 142,118" fill="none" />
+      </defs>
+      {/* 外双环红框 */}
+      <circle cx="90" cy="90" r="83" fill="rgba(220,38,38,0.03)" stroke="#C81E1E" strokeWidth="4.2" />
+      <circle cx="90" cy="90" r="76" fill="none" stroke="#C81E1E" strokeWidth="1.2" strokeOpacity="0.72" />
+      {/* 上弧公司全称 */}
+      <text fill="#C81E1E" fontSize="14.5" fontWeight="700" letterSpacing="2.8">
+        <textPath href={`#${topArcId}`} startOffset="50%" textAnchor="middle">
+          深圳市众安信息技术有限公司
+        </textPath>
+      </text>
+      {/* 中心标准矢量五角星 */}
+      <polygon
+        points="90,56 96.5,75.5 117,75.5 100.3,87.4 106.7,107 90,94.8 73.3,107 79.7,87.4 63,75.5 83.5,75.5"
+        fill="#C81E1E"
+      />
+      {/* 印章用途名称 */}
+      <text
+        x="90"
+        y="129"
+        textAnchor="middle"
+        fill="#C81E1E"
+        fontSize="14.5"
+        fontWeight="800"
+        letterSpacing="2"
+      >
+        合同专用章
+      </text>
+      {/* 防伪编码 */}
+      <text fill="#C81E1E" fontSize="8.8" fontWeight="600" letterSpacing="1.2" opacity="0.88">
+        <textPath href={`#${bottomArcId}`} startOffset="50%" textAnchor="middle">
+          {sealNo}
+        </textPath>
+      </text>
+    </svg>
+  );
+};
+
+/**
+ * 右侧页边电子骑缝章（半圆切边 SVG）
+ */
+const PerforationSealSvg: React.FC = () => (
+  <svg
+    viewBox="0 0 46 130"
+    className="h-28 w-10 select-none"
+    aria-label="电子骑缝章"
+  >
+    <g transform="translate(46, 65)">
+      <circle cx="0" cy="0" r="42" fill="rgba(220,38,38,0.04)" stroke="#C81E1E" strokeWidth="3" />
+      <circle cx="0" cy="0" r="36" fill="none" stroke="#C81E1E" strokeWidth="1" strokeOpacity="0.65" />
+      <text
+        x="-18"
+        y="0"
+        fill="#C81E1E"
+        fontSize="10"
+        fontWeight="700"
+        textAnchor="middle"
+        transform="rotate(-90 -18 0)"
+        letterSpacing="2.2"
+      >
+        骑缝章 · 众安信息
+      </text>
+    </g>
+  </svg>
+);
 
 export const StandardContractPreviewModal: React.FC<StandardContractPreviewModalProps> = ({
   open,
   onClose,
   contract,
+  onSigned,
 }) => {
-  const { projects, customers, hasPermission, pushToast } = useOAStore();
-  const [stamped, setStamped] = useState(true);
+  const { user, projects, customers, hasPermission, pushToast } = useOAStore();
   const [templateType, setTemplateType] = useState<'sales' | 'service'>('sales');
+  const [includePerforation, setIncludePerforation] = useState(true);
+  const [sealSnapshot, setSealSnapshot] = useState<ContractSealSnapshot | null>(null);
+  const [signing, setSigning] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
+  useEffect(() => {
+    if (!open || !contract) return;
+    const saved = getPersistedSealSnapshot(contract.id);
+    if (saved) {
+      setSealSnapshot(saved);
+      setTemplateType(saved.templateType);
+      setIncludePerforation(saved.includePerforationSeal);
+    } else {
+      setSealSnapshot(null);
+      setTemplateType(contract.title.includes('续保') || contract.title.includes('维保') ? 'service' : 'sales');
+      setIncludePerforation(true);
+    }
+  }, [open, contract]);
 
   if (!contract) return null;
 
@@ -65,6 +183,8 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
   const downPay = Math.round(amount * 0.3);
   const arrivePay = Math.round(amount * 0.6);
   const finalPay = Math.max(0, amount - downPay - arrivePay);
+  const deliveryAddr =
+    contract.deliveryAddress || matchedCustomer?.address || '深圳市南山区高新科技园核心数据中心机房';
 
   const lineItems =
     linkedProject?.items && linkedProject.items.length > 0
@@ -75,6 +195,7 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           spec: it.spec,
           qty: it.qty,
           unit: it.unit,
+          taxRate: it.taxRate ?? 13,
           unitPrice: it.unitPrice,
           subtotal: it.qty * it.unitPrice,
         }))
@@ -82,165 +203,320 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           {
             no: 1,
             brand: contract.brand || '深信服',
-            name: `${contract.title.replace(/合同$/, '')} 主设备与软件授权`,
-            spec: '原厂标准硬件及3年核心安全特征库升级服务',
+            name: `${contract.title.replace(/合同$/, '')} 主设备及软件授权`,
+            spec: '原厂标准硬件及 3 年核心安全特征库升级服务',
             qty: 2,
             unit: '套',
+            taxRate: 13,
             unitPrice: Math.round((amount * 0.75) / 2),
             subtotal: Math.round(amount * 0.75),
           },
           {
             no: 2,
-            brand: '众安服务',
-            name: '原厂级现场安装部署、联调割接及 7×24 维保支持',
-            spec: '含 PMP 启动会、竣工验收文档与首年 MSP 托管巡检',
+            brand: '众安在线',
+            name: '现场安装部署、系统联调及 7×24 原厂级维保支持',
+            spec: '含项目交付验收文档及首年安全巡检服务',
             qty: 1,
             unit: '项',
+            taxRate: 6,
             unitPrice: amount - Math.round(amount * 0.75),
             subtotal: amount - Math.round(amount * 0.75),
           },
         ];
 
+  const isStamped = Boolean(sealSnapshot);
+
+  const handleToggleSign = async () => {
+    if (isStamped) {
+      clearPersistedSealSnapshot(contract.id);
+      setSealSnapshot(null);
+      pushToast('已撤回本合同电子用印', 'info');
+      return;
+    }
+    setSigning(true);
+    try {
+      const res = await signStandardContract(contract.id, {
+        contractCode: contract.code,
+        templateType,
+        includePerforationSeal: includePerforation,
+        signerName: user?.name || contract.owner,
+        deliveryAddress: deliveryAddr,
+      });
+      setSealSnapshot(res.data);
+      onSigned?.(res.data);
+      pushToast(
+        includePerforation ? '已加盖电子合同专用章及骑缝章' : '已加盖电子合同专用章',
+        'success'
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '电子用印失败，请重试', 'error');
+    } finally {
+      setSigning(false);
+    }
+  };
+
+  const handlePrint = () => {
+    if (!canDownload) {
+      pushToast('当前账号无导出打印权限，仅支持在线阅览', 'warning');
+      return;
+    }
+    window.print();
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!canDownload) {
+      pushToast('当前账号无合同下载权限，仅支持在线阅览', 'warning');
+      return;
+    }
+    setDownloading(true);
+    try {
+      const filename = `${contract.code}_${isStamped ? '电子签章版' : '制式预览版'}.pdf`;
+      const result = await downloadStandardContractPdf(contract.id, filename);
+      if (result.mode === 'blob') {
+        pushToast(`已下载 ${filename}`, 'success');
+      } else {
+        window.print();
+        pushToast('请在打印对话框中选择「另存为 PDF」完成导出', 'info');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'PDF 导出失败', 'error');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={`公司固定制式合同模板 · ${contract.code}`}
-      subtitle="标准无纸化在线套打与电子用印预览"
-      maxWidthClass="max-w-3xl"
-      footer={
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs text-slate-500">
+      title={`${contract.code} · 制式电子合同`}
+      subtitle={`${contract.customer} · 签订日期 ${contract.date}`}
+      icon={<FileSignature className="h-4 w-4" />}
+      badge={
+        isStamped ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
+            <ShieldCheck className="h-3 w-3" />
+            已电子用印
+          </span>
+        ) : (
+          <span className="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#B45309] ring-1 ring-amber-200/80">
+            待盖章
+          </span>
+        )
+      }
+      tone={isStamped ? 'emerald' : 'brand'}
+      canvas
+      maxWidthClass="max-w-4xl"
+      footerLeft={
+        isStamped && sealSnapshot ? (
+          <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-slate-600 tabular-nums">
             <CheckCircle2 className="h-3.5 w-3.5 text-[#0F8A5F]" />
-            <span>
-              {linkedProject?.items?.length
-                ? `已自动回填商机设备清单（${linkedProject.items.length}项）与客户地址`
-                : '已自动代入客户工商抬头、设备明细与标准法务条款'}
-            </span>
+            <span>核验码 {sealSnapshot.verifyCode}</span>
+            <span className="text-slate-300">|</span>
+            <span>{sealSnapshot.signedAt} · {sealSnapshot.signerName}</span>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-lg bg-[#E9EFF7] p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setTemplateType('sales')}
-                className={`rounded-md px-2 py-1 font-semibold ${templateType === 'sales' ? 'bg-white text-[#2356D8]' : 'text-slate-600'}`}
-              >
-                产品购销
-              </button>
-              <button
-                type="button"
-                onClick={() => setTemplateType('service')}
-                className={`rounded-md px-2 py-1 font-semibold ${templateType === 'service' ? 'bg-white text-[#2356D8]' : 'text-slate-600'}`}
-              >
-                维保服务
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setStamped((v) => !v);
-                pushToast(stamped ? '已撤回电子印章与骑缝章预览' : '已加盖电子合同专用章及骑缝章', 'info');
-              }}
-              className={`oa-btn-ghost text-xs ${stamped ? 'border-rose-200 text-[#BE123C]' : ''}`}
-            >
-              <Stamp className="h-3.5 w-3.5" />
-              {stamped ? '撤回电子章' : '加盖电子合同章'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!canDownload) {
-                  pushToast('当前账号无「附件下载/合同导出」权限，仅支持在线阅览', 'warning');
-                  return;
-                }
-                window.print();
-                pushToast('已调起浏览器打印/导出 PDF 制式合同', 'success');
-              }}
-              className={`text-xs ${canDownload ? 'oa-btn-brand' : 'oa-btn-ghost cursor-not-allowed opacity-60'}`}
-            >
-              <Printer className="h-3.5 w-3.5" />
-              {canDownload ? '导出 PDF / 打印' : '无导出权限'}
-            </button>
-          </div>
+        ) : (
+          <span className="text-[11.5px] text-slate-500">
+            共 {lineItems.length} 项产品与服务明细 · 含税总额 ¥{amount.toLocaleString('zh-CN')}
+          </span>
+        )
+      }
+      footer={
+        <div className="no-print flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={signing}
+            onClick={handleToggleSign}
+            className={`text-xs ${
+              isStamped
+                ? 'oa-btn-ghost border-rose-200 text-[#BE123C] hover:border-rose-300 hover:bg-rose-50/50'
+                : 'oa-btn-subtle'
+            }`}
+          >
+            {isStamped ? <Undo2 className="h-3.5 w-3.5" /> : <Stamp className="h-3.5 w-3.5" />}
+            {signing ? '用印处理中...' : isStamped ? '撤回电子用印' : '加盖电子合同章'}
+          </button>
+          <button
+            type="button"
+            disabled={!canDownload}
+            onClick={handlePrint}
+            className="oa-btn-ghost text-xs"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            打印
+          </button>
+          <button
+            type="button"
+            disabled={!canDownload || downloading}
+            onClick={handleDownloadPdf}
+            className="oa-btn-brand text-xs"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {!canDownload ? '无导出权限' : downloading ? '导出中...' : '下载 PDF'}
+          </button>
         </div>
       }
     >
-      {/* A4 纸面仿真预览容器 */}
-      <div className="relative rounded-xl border border-[#CBD5E1] bg-white p-6 text-xs text-slate-800 shadow-inner sm:p-8">
-        {stamped && (
-          <div className="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 rounded-l-full border-y-2 border-l-2 border-[#DC2626]/70 bg-rose-50/40 px-1.5 py-4 text-[9px] font-extrabold tracking-widest text-[#DC2626] [writing-mode:vertical-rl]">
-            骑缝章 · 众安信息
+      {/* 顶部控制条（打印时自动隐藏） */}
+      <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-medium text-slate-500">制式模板</span>
+          <div className="ax-segmented">
+            {(
+              [
+                { value: 'sales', label: '产品购销合同' },
+                { value: 'service', label: '维保服务合同' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setTemplateType(opt.value)}
+                className={`rounded-[6px] px-2.5 py-1 text-xs transition ${
+                  templateType === opt.value
+                    ? 'bg-white font-semibold text-[#1D46B8] shadow-sm ring-1 ring-[#C7D8FE]'
+                    : 'font-medium text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
-        )}
-        <div className="border-b-2 border-slate-900 pb-4 text-center">
-          <div className="text-[11px] tracking-[0.28em] text-slate-500">
-            {templateType === 'sales' ? 'STANDARD COMMERCIAL CONTRACT' : 'STANDARD MSP & MAINTENANCE AGREEMENT'}
-          </div>
-          <h2 className="mt-1 text-lg font-bold tracking-wider text-slate-900">
+        </div>
+
+        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-600 select-none">
+          <input
+            type="checkbox"
+            checked={includePerforation}
+            onChange={(e) => setIncludePerforation(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-[#CBD5E1] text-[#2356D8] focus:ring-[#2356D8]"
+          />
+          <span>同时加盖右侧骑缝章</span>
+        </label>
+      </div>
+
+      {/* A4 纸张排版容器 */}
+      <div className="relative mx-auto max-w-[740px] overflow-hidden rounded-lg border border-[#D8E0EB] bg-white px-7 py-8 text-[12px] leading-relaxed text-slate-800 shadow-[0_10px_32px_rgba(15,23,42,0.08)] sm:px-11 sm:py-10">
+        {/* 页眉编号栏 */}
+        <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2.5 text-[10.5px] text-slate-400 tabular-nums">
+          <span className="font-mono">NO. {contract.code}</span>
+          <span>深圳市众安信息技术有限公司 · 标准制式文本</span>
+          <span>第 1 页 / 共 1 页</span>
+        </div>
+
+        {/* 右侧电子骑缝章 */}
+        <AnimatePresence>
+          {isStamped && includePerforation && (
+            <motion.div
+              initial={{ opacity: 0, x: 18, scale: 1.15 }}
+              animate={{ opacity: 0.9, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: 12 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+              className="pointer-events-none absolute right-0 top-1/2 z-10 -translate-y-1/2 mix-blend-multiply"
+            >
+              <PerforationSealSvg />
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* 正式合同居中标题 */}
+        <div className="border-b-2 border-slate-900 py-5 text-center">
+          <div className="text-[10px] font-semibold tracking-[0.3em] text-slate-400">
             {templateType === 'sales'
-              ? '网络安全产品购销及技术服务制式合同'
-              : '年度安全运维、维保及 MSP 托管技术服务制式合同'}
+              ? 'STANDARD COMMERCIAL SALES AGREEMENT'
+              : 'STANDARD MAINTENANCE & TECHNICAL SERVICE AGREEMENT'}
+          </div>
+          <h2 className="mt-1.5 font-serif text-[20px] font-bold tracking-[0.14em] text-slate-900">
+            {templateType === 'sales'
+              ? '网络安全产品购销及技术服务合同'
+              : '年度安全运维与技术维保服务合同'}
           </h2>
-          <div className="mt-2 flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-500 tabular-nums">
+          <div className="mt-2.5 flex flex-wrap items-center justify-center gap-5 text-[11px] text-slate-500 tabular-nums">
             <span>合同编号：{contract.code}</span>
             <span>签订日期：{contract.date}</span>
-            <span>签订地点：中国 · 深圳</span>
+            <span>签订地点：广东省深圳市</span>
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 sm:grid-cols-2">
-          <div>
-            <div className="text-[11px] text-slate-400">甲方（采购方 / 需方）</div>
-            <div className="mt-0.5 text-[13px] font-bold text-slate-900">{contract.customer}</div>
-            <div className="mt-1 text-[11px] text-slate-500">
-              收货/履约地址：{contract.deliveryAddress || matchedCustomer?.address || '深圳市南山区科技园核心机房'}
+        {/* 甲乙双方签约主体信息 */}
+        <div className="mt-5 grid grid-cols-1 gap-4 border-b border-[#E2E8F0] pb-5 sm:grid-cols-2">
+          <div className="space-y-1">
+            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+              甲方（采购方 / 需方）
+            </div>
+            <div className="text-[13.5px] font-bold text-slate-900">{contract.customer}</div>
+            <div className="text-[11px] text-slate-600">收货地址：{deliveryAddr}</div>
+            <div className="text-[11px] text-slate-500">
+              业务对接：{matchedCustomer?.contacts?.[0]?.name || '信息中心负责人'}
             </div>
           </div>
-          <div>
-            <div className="text-[11px] text-slate-400">乙方（供应方 / 供方）</div>
-            <div className="mt-0.5 text-[13px] font-bold text-slate-900">深圳市众安信息技术有限公司</div>
-            <div className="mt-1 text-[11px] text-slate-500">客户经理：{contract.owner} · 统一社会信用代码 91440300MA5D88XXXX</div>
+          <div className="space-y-1 sm:border-l sm:border-[#EDF2F7] sm:pl-4">
+            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+              乙方（供应方 / 供方）
+            </div>
+            <div className="text-[13.5px] font-bold text-slate-900">深圳市众安信息技术有限公司</div>
+            <div className="text-[11px] text-slate-600">
+              开户银行：招商银行深圳高新园支行
+            </div>
+            <div className="text-[11px] text-slate-500 tabular-nums">
+              客户经理：{contract.owner} · 信用代码 91440300MA5D88291X
+            </div>
           </div>
         </div>
 
+        {/* 第一条 产品配置及价款明细 */}
         <div className="mt-5">
-          <div className="mb-2 font-bold text-slate-900">第一条 产品配置、服务内容及含税价款</div>
+          <div className="mb-2.5 text-[12.5px] font-bold text-slate-900">
+            第一条 产品配置、服务内容及含税价款
+          </div>
           <table className="w-full border-collapse border border-[#CBD5E1] text-[11.5px]">
             <thead>
-              <tr className="bg-[#F3F6FA] text-slate-700">
-                <th className="border border-[#CBD5E1] px-2 py-1.5 text-center">序号</th>
-                <th className="border border-[#CBD5E1] px-2 py-1.5 text-left">品牌 / 产品及服务名称</th>
-                <th className="border border-[#CBD5E1] px-2 py-1.5 text-right">数量</th>
-                <th className="border border-[#CBD5E1] px-2 py-1.5 text-right">含税单价</th>
-                <th className="border border-[#CBD5E1] px-2 py-1.5 text-right">含税小计</th>
+              <tr className="bg-[#F6F8FB] text-slate-700">
+                <th className="w-10 border border-[#CBD5E1] px-2 py-2 text-center font-semibold">序号</th>
+                <th className="border border-[#CBD5E1] px-2.5 py-2 text-left font-semibold">
+                  品牌 / 产品及服务名称
+                </th>
+                <th className="w-16 border border-[#CBD5E1] px-2 py-2 text-right font-semibold">数量</th>
+                <th className="w-14 border border-[#CBD5E1] px-2 py-2 text-center font-semibold">税率</th>
+                <th className="w-24 border border-[#CBD5E1] px-2 py-2 text-right font-semibold">含税单价</th>
+                <th className="w-28 border border-[#CBD5E1] px-2.5 py-2 text-right font-semibold">含税小计</th>
               </tr>
             </thead>
             <tbody>
               {lineItems.map((it) => (
-                <tr key={it.no}>
-                  <td className="border border-[#CBD5E1] px-2 py-2 text-center font-mono">{it.no}</td>
-                  <td className="border border-[#CBD5E1] px-2 py-2">
-                    <div className="font-semibold text-slate-900">
-                      [{it.brand}] {it.name}
+                <tr key={it.no} className="align-top">
+                  <td className="border border-[#CBD5E1] px-2 py-2 text-center font-mono text-slate-500">
+                    {it.no}
+                  </td>
+                  <td className="border border-[#CBD5E1] px-2.5 py-2">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                      <VendorLogo brand={it.brand} size="xs" />
+                      <span>{it.name}</span>
                     </div>
-                    <div className="text-[10.5px] text-slate-500">{it.spec}</div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-500">{it.spec}</div>
                   </td>
                   <td className="border border-[#CBD5E1] px-2 py-2 text-right tabular-nums">
                     {it.qty} {it.unit}
                   </td>
+                  <td className="border border-[#CBD5E1] px-2 py-2 text-center tabular-nums text-slate-500">
+                    {it.taxRate}%
+                  </td>
                   <td className="border border-[#CBD5E1] px-2 py-2 text-right tabular-nums">
                     ¥{it.unitPrice.toLocaleString('zh-CN')}
                   </td>
-                  <td className="border border-[#CBD5E1] px-2 py-2 text-right font-semibold tabular-nums">
+                  <td className="border border-[#CBD5E1] px-2.5 py-2 text-right font-semibold tabular-nums text-slate-900">
                     ¥{it.subtotal.toLocaleString('zh-CN')}
                   </td>
                 </tr>
               ))}
-              <tr className="bg-[#F8FAFC] font-bold">
-                <td colSpan={4} className="border border-[#CBD5E1] px-2 py-2 text-right">
-                  合同含税总金额（大写：{toChineseRmb(amount)}）
+              <tr className="bg-[#F8FAFC]">
+                <td colSpan={4} className="border border-[#CBD5E1] px-2.5 py-2.5 font-semibold text-slate-700">
+                  含税总金额（大写）：<span className="text-slate-900">{toChineseRmb(amount)}</span>
                 </td>
-                <td className="border border-[#CBD5E1] px-2 py-2 text-right text-[#2356D8] tabular-nums">
+                <td className="border border-[#CBD5E1] px-2 py-2.5 text-right font-semibold text-slate-600">
+                  合计
+                </td>
+                <td className="border border-[#CBD5E1] px-2.5 py-2.5 text-right text-[13px] font-bold tabular-nums text-[#2356D8]">
                   ¥{amount.toLocaleString('zh-CN')}
                 </td>
               </tr>
@@ -248,39 +524,74 @@ export const StandardContractPreviewModal: React.FC<StandardContractPreviewModal
           </table>
         </div>
 
-        <div className="mt-4 space-y-2 leading-relaxed text-slate-700">
+        {/* 核心法务条款 */}
+        <div className="mt-5 space-y-2.5 text-[11.5px] leading-[1.75] text-slate-700">
           <div>
-            <strong className="text-slate-900">第二条 付款方式与核销节点：</strong>
-            本合同采用分期对公转账结算：（1）合同生效后 5 个工作日内支付首付款 30%（¥{downPay.toLocaleString('zh-CN')}）；（2）设备到货签收后 10 个工作日内支付到货款 60%（¥{arrivePay.toLocaleString('zh-CN')}）；（3）终验合格并开具全额增值税专用发票后支付尾款 10%（¥{finalPay.toLocaleString('zh-CN')}）。
+            <strong className="text-slate-900">第二条 付款节点与结算方式：</strong>
+            双方采用对公银行转账结算：（1）本合同生效后 5 个工作日内，甲方支付合同总额 30% 首付款，即人民币 ¥
+            <span className="tabular-nums font-semibold text-slate-900">{downPay.toLocaleString('zh-CN')}</span>；
+            （2）设备运抵指定机房并签收后 10 个工作日内，支付 60% 到货款，即人民币 ¥
+            <span className="tabular-nums font-semibold text-slate-900">{arrivePay.toLocaleString('zh-CN')}</span>；
+            （3）终验合格且乙方开具全额增值税专用发票后，支付 10% 尾款，即人民币 ¥
+            <span className="tabular-nums font-semibold text-slate-900">{finalPay.toLocaleString('zh-CN')}</span>。
           </div>
           <div>
-            <strong className="text-slate-900">第三条 交付实施与质保服务：</strong>
-            乙方严格遵循 PMP 项目交付七步法执行实施，提供 7×24 小时 400 热线及企业微信专属服务群响应；若纳入 MSP 托管客户，自动同步工单闭环与季度安全基线报告。
+            <strong className="text-slate-900">第三条 交付验收与质保服务：</strong>
+            乙方按约定工期完成设备供货、上架调试及验收文档移交；质保期内提供 7×24 小时 400 热线响应、故障备件先行置换及定期安全巡检服务。
+          </div>
+          <div>
+            <strong className="text-slate-900">第四条 保密义务与生效条款：</strong>
+            双方对本合同所涉价格、网络拓扑及业务信息承担保密义务。本合同自双方盖章或电子用印之日起生效，电子签章文本与纸质原件具有同等法律效力。
           </div>
         </div>
 
-        {/* 签章落款区 */}
-        <div className="relative mt-6 grid grid-cols-2 gap-6 border-t border-[#E2E8F0] pt-5">
-          <div className="space-y-2">
-            <div className="font-bold text-slate-900">甲方（盖章）：{contract.customer}</div>
-            <div className="text-slate-500">授权代表签字：_______________________</div>
-            <div className="text-slate-500">日期：2026 年 12 月 ____ 日</div>
+        {/* 落款与电子签章区 */}
+        <div className="relative mt-7 grid grid-cols-1 gap-6 border-t border-[#CBD5E1] pt-6 sm:grid-cols-2">
+          <div className="space-y-2.5">
+            <div className="text-[12.5px] font-bold text-slate-900">
+              甲方（盖章）：{contract.customer}
+            </div>
+            <div className="text-slate-600">授权代表签字：_______________________</div>
+            <div className="text-slate-500 tabular-nums">签章日期：______ 年 ____ 月 ____ 日</div>
           </div>
-          <div className="relative space-y-2">
-            <div className="font-bold text-slate-900">乙方（盖章）：深圳市众安信息技术有限公司</div>
-            <div className="text-slate-500">授权代表签字：{contract.owner}</div>
-            <div className="text-slate-500">日期：{contract.date}</div>
 
-            {stamped && (
-              <div className="pointer-events-none absolute -top-4 right-4 flex h-24 w-24 -rotate-12 flex-col items-center justify-center rounded-full border-[2.5px] border-[#DC2626]/85 bg-rose-50/20 text-[#DC2626] shadow-sm">
-                <div className="text-[8.5px] font-bold tracking-widest">深圳市众安信息技术</div>
-                <ShieldCheck className="my-0.5 h-5 w-5" />
-                <div className="text-[10px] font-extrabold tracking-wider">合同专用章</div>
-                <div className="font-mono text-[7.5px] opacity-80">440305089211</div>
-              </div>
-            )}
+          <div className="relative space-y-2.5">
+            <div className="text-[12.5px] font-bold text-slate-900">
+              乙方（盖章）：深圳市众安信息技术有限公司
+            </div>
+            <div className="text-slate-600">授权代表签字：{contract.owner}</div>
+            <div className="text-slate-500 tabular-nums">
+              签章日期：{sealSnapshot ? sealSnapshot.signedAt.slice(0, 10) : contract.date}
+            </div>
+
+            <AnimatePresence>
+              {isStamped && sealSnapshot && (
+                <motion.div
+                  initial={{ opacity: 0, scale: 1.4, rotate: -22 }}
+                  animate={{ opacity: 0.92, scale: 1, rotate: -10 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  transition={{ type: 'spring', stiffness: 460, damping: 26 }}
+                  className="pointer-events-none absolute -top-6 right-2 mix-blend-multiply"
+                >
+                  <ElectronicContractSealSvg sealNo={sealSnapshot.sealNo} />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
+
+        {/* 电子签章验真页脚 */}
+        {isStamped && sealSnapshot && (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-[#CBD5E1] pt-3 text-[10.5px] text-slate-500 tabular-nums">
+            <span className="inline-flex items-center gap-1 font-medium text-[#0F8A5F]">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              电子签章已生效 · 印章编号 {sealSnapshot.sealNo}
+            </span>
+            <span className="font-mono text-slate-400">
+              核验码 {sealSnapshot.verifyCode} · {sealSnapshot.signedAt}
+            </span>
+          </div>
+        )}
       </div>
     </Modal>
   );
