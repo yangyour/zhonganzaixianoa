@@ -1024,7 +1024,7 @@ export async function queryProjectsBoard(
     const hasValidShape = Boolean(
       rd &&
         rd.metrics &&
-        typeof rd.metrics.totalAmount === 'number' &&
+        rd.rhythmDates &&
         rd.escalation &&
         Array.isArray(rd.escalation.over30) &&
         Array.isArray(rd.escalation.over14) &&
@@ -1032,9 +1032,9 @@ export async function queryProjectsBoard(
         Array.isArray(rd.escalation.healthyActive) &&
         Array.isArray(rd.funnel) &&
         rd.pools &&
-        Array.isArray(rd.pools.mustWin) &&
-        Array.isArray(rd.pools.controllable) &&
-        Array.isArray(rd.pools.participate)
+        rd.pools['必签'] &&
+        rd.pools['可控'] &&
+        rd.pools['参与']
     );
     return { data: hasValidShape ? (rd as ProjectsBoardResponse) : localSnapshot, source: 'remote' };
   } catch (err) {
