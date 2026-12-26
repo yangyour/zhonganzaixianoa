@@ -13,7 +13,7 @@ import {
 } from '@/mock/adminData';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { AdminSidebar } from '@/components/layout/AdminSidebar';
-import { Drawer } from '@/components/common/Drawer';
+import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import {
   ActionPill,
@@ -28,6 +28,8 @@ import {
 import { CodeChip, TableEmptyState, TableFooter } from '@/components/ui/TableKit';
 import { useOAStore } from '@/store/OAStoreContext';
 import { UnifiedAuthCenterPage } from '@/pages/admin/UnifiedAuthCenterPage';
+import { MethodologyConfigPanel } from '@/components/crm/MethodologyConfigPanel';
+import { AiAgentConfigPanel } from '@/components/ai/AiAgentConfigPanel';
 
 const CONNECT_SIDEBAR = [
   { id: 'integration-setting', label: '通知与存储', icon: 'Cable' },
@@ -35,7 +37,6 @@ const CONNECT_SIDEBAR = [
 ];
 
 const SYSTEM_SIDEBAR = [
-  { id: 'portal-auth', label: '统一门户鉴权', icon: 'KeyRound' },
   { id: 'common-setting', label: '常规设置', icon: 'Settings' },
   { id: 'manager-setting', label: '管理员设置', icon: 'UserCog' },
   { id: 'log', label: '审计日志', icon: 'ScrollText' },
@@ -96,11 +97,14 @@ export const AdminSystemPage: React.FC = () => {
   );
 
   const isDictDomain = sub === 'dataDictionary';
+  const isAuthDomain = sub === 'portal-auth';
+  const isMethodologyDomain = sub === 'sales-methodology';
+  const isAiAgentsDomain = sub === 'ai-agents';
   const isConnectDomain = sub === 'integration-setting' || sub === 'apiConfiguration';
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-[#F7F9FC]">
-      {!isDictDomain && (
+      {!isDictDomain && !isAuthDomain && !isMethodologyDomain && !isAiAgentsDomain && (
         <AdminSidebar
           title={isConnectDomain ? '通知与接口' : '系统与审计'}
           icon={isConnectDomain ? 'Plug' : 'SlidersHorizontal'}
@@ -115,6 +119,12 @@ export const AdminSystemPage: React.FC = () => {
       <div className="flex-1 overflow-y-auto bg-[#F7F9FC]">
         {/* 0. 统一门户鉴权与角色脱敏中心 */}
         {sub === 'portal-auth' && <UnifiedAuthCenterPage />}
+
+        {/* 0.5 销售方法论与流程自定义配置中心 */}
+        {sub === 'sales-methodology' && <MethodologyConfigPanel initialTab="stages" />}
+
+        {/* 0.6 AI 数字助理与部门智能体配置中心 */}
+        {sub === 'ai-agents' && <AiAgentConfigPanel />}
 
         {/* 1. 常规设置 */}
         {sub === 'common-setting' && (
@@ -616,102 +626,103 @@ export const AdminSystemPage: React.FC = () => {
         open={Boolean(activeDict)}
         onClose={() => setActiveDict(null)}
         title={activeDict ? `${activeDict.name} (${activeDict.code})` : ''}
-        widthClass="max-w-md"
+        subtitle={activeDict ? `共 ${activeDict.entries.length} 个枚举值 · 最近更新 ${activeDict.updatedAt}` : ''}
+        tone="indigo"
+        widthClass="max-w-lg"
       >
         {activeDict && (
           <div className="space-y-4 text-xs">
-            <div className="flex gap-2">
-              <input
-                value={newEntryCode}
-                onChange={(e) => setNewEntryCode(e.target.value)}
-                placeholder="选项编码"
-                className="oa-input font-mono"
-              />
-              <input
-                value={newEntryLabel}
-                onChange={(e) => setNewEntryLabel(e.target.value)}
-                placeholder="显示名称"
-                className="oa-input"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newEntryCode.trim() || !newEntryLabel.trim()) return;
-                  const entry = {
-                    code: newEntryCode.trim(),
-                    label: newEntryLabel.trim(),
-                    sort: activeDict.entries.length + 1,
-                  };
-                  const updated: AdminDictItem = {
-                    ...activeDict,
-                    updatedAt: '2026-12-22',
-                    entries: [...activeDict.entries, entry],
-                  };
-                  setDicts((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
-                  setActiveDict(updated);
-                  setNewEntryCode('');
-                  setNewEntryLabel('');
-                  pushToast('已添加字典项', 'success');
-                }}
-                className="oa-btn-brand shrink-0 px-3 text-xs"
-              >
-                添加
-              </button>
-            </div>
+            <DrawerSection title="新增字典枚举项" icon={<Plus className="h-3.5 w-3.5" />} tone="brand">
+              <div className="flex gap-2">
+                <input
+                  value={newEntryCode}
+                  onChange={(e) => setNewEntryCode(e.target.value)}
+                  placeholder="选项编码"
+                  className="oa-input font-mono"
+                />
+                <input
+                  value={newEntryLabel}
+                  onChange={(e) => setNewEntryLabel(e.target.value)}
+                  placeholder="显示名称"
+                  className="oa-input"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newEntryCode.trim() || !newEntryLabel.trim()) return;
+                    const entry = {
+                      code: newEntryCode.trim(),
+                      label: newEntryLabel.trim(),
+                      sort: activeDict.entries.length + 1,
+                    };
+                    const updated: AdminDictItem = {
+                      ...activeDict,
+                      updatedAt: '2026-12-22',
+                      entries: [...activeDict.entries, entry],
+                    };
+                    setDicts((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+                    setActiveDict(updated);
+                    setNewEntryCode('');
+                    setNewEntryLabel('');
+                    pushToast('已添加字典项', 'success');
+                  }}
+                  className="oa-btn-brand shrink-0 px-3 text-xs"
+                >
+                  添加
+                </button>
+              </div>
+            </DrawerSection>
 
-            <div className="overflow-hidden rounded-lg border border-[#E2E8F0]">
+            <DrawerSection title="已配置选项清单" tone="indigo" noPadding>
               <table className="oa-table text-xs">
                 <thead>
                   <tr>
-                    <th className="py-2 pl-3">排序</th>
+                    <th className="py-2 pl-4">排序</th>
                     <th className="py-2">编码</th>
-                    <th className="py-2">名称</th>
+                    <th className="py-2 pr-4">名称</th>
                   </tr>
                 </thead>
                 <tbody>
                   {activeDict.entries.map((e) => (
                     <tr key={e.code} className="oa-row">
-                      <td className="py-2.5 pl-3 tabular-nums text-slate-400">{e.sort}</td>
+                      <td className="py-2.5 pl-4 tabular-nums text-slate-400">{e.sort}</td>
                       <td className="py-2.5 font-mono text-[#2356D8]">{e.code}</td>
-                      <td className="py-2.5 font-medium text-slate-900">{e.label}</td>
+                      <td className="py-2.5 pr-4 font-medium text-slate-900">{e.label}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
+            </DrawerSection>
           </div>
         )}
       </Drawer>
 
-      <Drawer open={Boolean(auditDetail)} onClose={() => setAuditDetail(null)} title={auditDetail?.action || ''} widthClass="max-w-md">
+      <Drawer
+        open={Boolean(auditDetail)}
+        onClose={() => setAuditDetail(null)}
+        title={auditDetail?.action || ''}
+        subtitle={auditDetail ? `${auditDetail.module} · ${auditDetail.time}` : ''}
+        badge={auditDetail ? <StatusBadge value={auditDetail.module} /> : undefined}
+        tone="cyan"
+        widthClass="max-w-lg"
+      >
         {auditDetail && (
-          <div className="space-y-3.5 text-xs">
-            <div className="grid grid-cols-2 gap-3 border-b border-[#EDF2F7] pb-3">
-              <div>
-                <div className="text-slate-400">操作人</div>
-                <div className="mt-1 font-medium text-slate-900">{auditDetail.operator} ({auditDetail.username})</div>
-              </div>
-              <div>
-                <div className="text-slate-400">操作时间</div>
-                <div className="mt-1 tabular-nums text-slate-700">{auditDetail.time}</div>
-              </div>
-              <div>
-                <div className="text-slate-400">所属模块</div>
-                <div className="mt-1 text-slate-700">{auditDetail.module}</div>
-              </div>
-              <div>
-                <div className="text-slate-400">来源 IP</div>
-                <div className="mt-1 font-mono text-slate-700">{auditDetail.ip}</div>
-              </div>
-            </div>
-            <div>
-              <div className="text-slate-400">操作对象</div>
-              <div className="mt-1 font-semibold text-slate-900">{auditDetail.target}</div>
-            </div>
-            <div>
-              <div className="text-slate-400">变更说明</div>
-              <div className="mt-1 leading-relaxed text-slate-700">{auditDetail.detail}</div>
-            </div>
+          <div className="space-y-4 text-xs">
+            <DrawerSection title="审计上下文" tone="cyan">
+              <DrawerKvGrid
+                cols={2}
+                items={[
+                  { label: '操作人', value: `${auditDetail.operator} (${auditDetail.username})` },
+                  { label: '操作时间', value: <span className="tabular-nums">{auditDetail.time}</span> },
+                  { label: '所属模块', value: auditDetail.module },
+                  { label: '来源 IP', value: <span className="font-mono">{auditDetail.ip}</span> },
+                  { label: '操作对象', value: auditDetail.target, span2: true },
+                ]}
+              />
+            </DrawerSection>
+            <DrawerSection title="变更详情说明" tone="brand">
+              <p className="leading-relaxed text-slate-700">{auditDetail.detail}</p>
+            </DrawerSection>
           </div>
         )}
       </Drawer>
@@ -771,7 +782,7 @@ export const AdminSystemPage: React.FC = () => {
                 {
                   id: `oc-${Date.now()}`,
                   clientId: ncId.trim(),
-                  clientSecret: `sk_live_${Math.random().toString(36).slice(2, 16)}`,
+                  clientSecret: `oa_demo_secret_${Math.random().toString(36).slice(2, 16)}`,
                   grantTypes: 'authorization_code',
                   redirectUri: ncRedirect,
                   accessTokenValidity: 7200,

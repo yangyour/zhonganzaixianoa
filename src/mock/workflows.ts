@@ -6,54 +6,58 @@ import type {
 } from '@/types/oa';
 
 export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
-  // 协同办公 (7)
-  { id: 'tpl-syn-1', code: 'wf_info_release', name: '信息发布', category: '协同办公', description: '发布公司公告、制度规范、知识库文档及案例集审批', iconColor: 'bg-sky-500', avgDays: '0.5天', frequent: true },
-  { id: 'tpl-syn-2', code: 'wf_expense', name: '费用报销', category: '协同办公', description: '差旅、招待、项目实施及日常办公费用明细报销审批', iconColor: 'bg-blue-600', avgDays: '1.8天', frequent: true },
-  { id: 'tpl-syn-3', code: 'wf_followup', name: '业务跟进', category: '协同办公', description: '重点客户与商机跟进记录归档及协同抄送', iconColor: 'bg-indigo-500', avgDays: '0.4天' },
-  { id: 'tpl-syn-4', code: 'wf_work_report', name: '工作报告', category: '协同办公', description: '员工日报/阶段工作总结提报与主管批阅', iconColor: 'bg-cyan-600', avgDays: '0.5天' },
-  { id: 'tpl-syn-5', code: 'wf_training', name: '业务培训流程', category: '协同办公', description: '内外部技术/产品培训计划立项与讲师课时确认', iconColor: 'bg-teal-600', avgDays: '1.2天' },
-  { id: 'tpl-syn-6', code: 'wf_task', name: '工单任务流程', category: '协同办公', description: '跨部门售前支持、实施协同等任务工单分派与闭环', iconColor: 'bg-blue-500', avgDays: '1.0天', frequent: true },
-  { id: 'tpl-syn-7', code: 'wf_weekly', name: '周报流程', category: '协同办公', description: '部门及个人周工作进展与下周重点计划汇总审批', iconColor: 'bg-sky-600', avgDays: '0.5天' },
+  // 协同办公（精简高频项，隐藏已并入日报矩阵/360/工单的冗余低代码流程）
+  { id: 'tpl-syn-1', code: 'wf_info_release', name: '信息发布', category: '协同办公', description: '发布公司公告、制度规范、知识库文档及案例集审批', iconColor: 'bg-sky-500', avgDays: '0.5天', frequent: true, featureKey: 'synergy.portal' },
+  { id: 'tpl-syn-2', code: 'wf_expense', name: '费用报销', category: '协同办公', description: '差旅、招待、项目实施及日常办公费用明细报销审批', iconColor: 'bg-blue-600', avgDays: '1.8天', frequent: true, featureKey: 'synergy.expense' },
+  { id: 'tpl-syn-3', code: 'wf_followup', name: '业务跟进', category: '协同办公', description: '重点客户与商机跟进记录归档及协同抄送', iconColor: 'bg-indigo-500', avgDays: '0.4天', featureKey: 'synergy.dailyReport', hidden: true },
+  { id: 'tpl-syn-4', code: 'wf_work_report', name: '工作报告', category: '协同办公', description: '员工日报/阶段工作总结提报与主管批阅', iconColor: 'bg-cyan-600', avgDays: '0.5天', featureKey: 'synergy.dailyReport', hidden: true },
+  { id: 'tpl-syn-5', code: 'wf_training', name: '业务培训流程', category: '协同办公', description: '内外部技术/产品培训计划立项与讲师课时确认', iconColor: 'bg-teal-600', avgDays: '1.2天', featureKey: 'synergy.expense' },
+  { id: 'tpl-syn-6', code: 'wf_task', name: '工单任务流程', category: '协同办公', description: '跨部门售前支持、实施协同等任务工单分派与闭环', iconColor: 'bg-blue-500', avgDays: '1.0天', featureKey: 'synergy.expense', hidden: true },
+  { id: 'tpl-syn-7', code: 'wf_weekly', name: '周报流程', category: '协同办公', description: '部门及个人周工作进展与下周重点计划汇总审批', iconColor: 'bg-sky-600', avgDays: '0.5天', featureKey: 'synergy.dailyReport', hidden: true },
 
-  // 基础档案 (2)
-  { id: 'tpl-bas-1', code: 'wf_asset', name: '交付资产', category: '基础档案', description: '客户现场设备资产台账入库登记与 SN 码变更审核', iconColor: 'bg-emerald-600', avgDays: '1.0天' },
-  { id: 'tpl-bas-2', code: 'wf_client_apply', name: '客户申请', category: '基础档案', description: '客户归属权认领、跨销售接口人调拨及等级变更审批', iconColor: 'bg-emerald-500', avgDays: '1.5天', frequent: true },
+  // 客户档案 (2)
+  { id: 'tpl-bas-1', code: 'wf_asset', name: '交付资产登记', category: '客户档案', description: '客户现场设备资产台账入库登记与 SN 码变更审核', iconColor: 'bg-emerald-600', avgDays: '1.0天', featureKey: 'basics.asset' },
+  { id: 'tpl-bas-2', code: 'wf_client_apply', name: '客户归属与调拨申请', category: '客户档案', description: '客户归属权认领、跨销售接口人调拨及等级变更审批', iconColor: 'bg-emerald-500', avgDays: '1.5天', frequent: true, featureKey: 'basics.customerOp' },
 
   // 销售管理 (1)
-  { id: 'tpl-sal-1', code: 'wf_price_approval', name: '项目价格审批', category: '销售管理', description: '项目特价折扣、成本利润测算及原厂授权价评审', iconColor: 'bg-violet-600', avgDays: '1.2天', frequent: true },
+  { id: 'tpl-sal-1', code: 'wf_price_approval', name: '项目价格审批', category: '销售管理', description: '项目特价折扣、成本利润测算及原厂授权价评审', iconColor: 'bg-violet-600', avgDays: '1.2天', frequent: true, featureKey: 'sales.priceApproval' },
 
-  // 商务管理 - 主流程 (8)
-  { id: 'tpl-com-1', code: 'wf_sales_contract', name: '销售合同', category: '商务管理', description: '销售合同签约、商务/法务会签、产品清单与账期电子用印', iconColor: 'bg-amber-600', avgDays: '2.4天', frequent: true },
-  { id: 'tpl-com-2', code: 'wf_purchase_contract', name: '采购合同', category: '商务管理', description: '原厂/总代设备采购订单审批与付款节点确认', iconColor: 'bg-orange-600', avgDays: '1.6天', frequent: true },
-  { id: 'tpl-com-3', code: 'wf_sales_loan', name: '销售借测申请', category: '商务管理', description: '客户 POC 测试设备借用申请、备货出库与到期归还跟踪', iconColor: 'bg-amber-500', avgDays: '1.5天', frequent: true },
-  { id: 'tpl-com-4', code: 'wf_purchase_loan', name: '采购借测流程', category: '商务管理', description: '向原厂或总代申请样机/测试设备借调流程', iconColor: 'bg-orange-500', avgDays: '2.0天' },
-  { id: 'tpl-com-5', code: 'wf_stock_in', name: '入库单业务流程', category: '商务管理', description: '采购到货验收入库、序列号核对及库位登记', iconColor: 'bg-yellow-600', avgDays: '0.8天' },
-  { id: 'tpl-com-6', code: 'wf_stock_out', name: '出库业务流', category: '商务管理', description: '销售发货、项目领料与借测设备出库放行审批', iconColor: 'bg-amber-700', avgDays: '0.8天' },
-  { id: 'tpl-com-7', code: 'wf_sales_return', name: '销售退还', category: '商务管理', description: '客户退换货申请、质检复核与冲红结算审批', iconColor: 'bg-orange-700', avgDays: '2.5天' },
-  { id: 'tpl-com-8', code: 'wf_sales_purchase_return', name: '销售采购退还', category: '商务管理', description: '销采联动退货与上游供应商退换货同步处理', iconColor: 'bg-red-500', avgDays: '3.0天' },
+  // 商务管理 - 合同与供应链（借测绑定 commerce.loan 默认隐藏，ERP 出入库收敛至合同详情）
+  { id: 'tpl-com-1', code: 'wf_sales_contract', name: '销售合同', category: '商务管理', description: '销售合同签约、商务/法务会签、产品清单与账期电子用印', iconColor: 'bg-amber-600', avgDays: '2.4天', frequent: true, featureKey: 'commerce.salesContract' },
+  { id: 'tpl-com-2', code: 'wf_purchase_contract', name: '采购合同', category: '商务管理', description: '原厂/总代设备采购订单审批与付款节点确认', iconColor: 'bg-orange-600', avgDays: '1.6天', frequent: true, featureKey: 'commerce.purchase' },
+  { id: 'tpl-com-3', code: 'wf_sales_loan', name: '销售借测申请', category: '商务管理', description: '客户 POC 测试设备借用申请、备货出库与到期归还跟踪', iconColor: 'bg-amber-500', avgDays: '1.5天', featureKey: 'commerce.loan' },
+  { id: 'tpl-com-4', code: 'wf_purchase_loan', name: '采购借测流程', category: '商务管理', description: '向原厂或总代申请样机/测试设备借调流程', iconColor: 'bg-orange-500', avgDays: '2.0天', featureKey: 'commerce.loan' },
+  { id: 'tpl-com-5', code: 'wf_stock_in', name: '入库单业务流程', category: '商务管理', description: '采购到货验收入库、序列号核对及库位登记', iconColor: 'bg-yellow-600', avgDays: '0.8天', featureKey: 'commerce.purchase', hidden: true },
+  { id: 'tpl-com-6', code: 'wf_stock_out', name: '出库业务流', category: '商务管理', description: '销售发货、项目领料与借测设备出库放行审批', iconColor: 'bg-amber-700', avgDays: '0.8天', featureKey: 'commerce.purchase', hidden: true },
+  { id: 'tpl-com-7', code: 'wf_sales_return', name: '销售退还', category: '商务管理', description: '客户退换货申请、质检复核与冲红结算审批', iconColor: 'bg-orange-700', avgDays: '2.5天', featureKey: 'commerce.purchase', hidden: true },
+  { id: 'tpl-com-8', code: 'wf_sales_purchase_return', name: '销售采购退还', category: '商务管理', description: '销采联动退货与上游供应商退换货同步处理', iconColor: 'bg-red-500', avgDays: '3.0天', featureKey: 'commerce.purchase', hidden: true },
 
-  // 商务管理 - 财务 (5)
-  { id: 'tpl-fin-1', code: 'wf_receipt_flow', name: '收付款流水单', category: '商务管理', subCategory: '财务', description: '银行对公回款/付款流水登记与合同认领', iconColor: 'bg-emerald-600', avgDays: '0.5天' },
-  { id: 'tpl-fin-2', code: 'wf_receipt_check', name: '收款核销审批', category: '商务管理', subCategory: '财务', description: '销售合同应收账款回款匹配与核销入账确认', iconColor: 'bg-teal-600', avgDays: '0.8天' },
-  { id: 'tpl-fin-3', code: 'wf_pay_check', name: '付款核销流程', category: '商务管理', subCategory: '财务', description: '采购应付账款及预付款发票核销冲账', iconColor: 'bg-cyan-700', avgDays: '1.0天' },
-  { id: 'tpl-fin-4', code: 'wf_pay_apply', name: '付款申请流程', category: '商务管理', subCategory: '财务', description: '供应商货款、服务分包及大额对公支付审批', iconColor: 'bg-blue-700', avgDays: '1.4天', frequent: true },
-  { id: 'tpl-fin-5', code: 'wf_cheque', name: '支票流程管理', category: '商务管理', subCategory: '财务', description: '银行支票领用、签发登记与作废/核销管理', iconColor: 'bg-slate-600', avgDays: '1.0天' },
+  // 商务管理 - 资金与开票
+  { id: 'tpl-fin-1', code: 'wf_receipt_flow', name: '收付款流水登记', category: '商务管理', subCategory: '资金与开票', description: '银行对公回款/付款流水登记与合同认领', iconColor: 'bg-emerald-600', avgDays: '0.5天', featureKey: 'commerce.finance' },
+  { id: 'tpl-fin-2', code: 'wf_receipt_check', name: '收款核销审批', category: '商务管理', subCategory: '资金与开票', description: '销售合同应收账款回款匹配与核销入账确认', iconColor: 'bg-teal-600', avgDays: '0.8天', featureKey: 'commerce.finance' },
+  { id: 'tpl-fin-3', code: 'wf_pay_check', name: '付款核销流程', category: '商务管理', subCategory: '资金与开票', description: '采购应付账款及预付款发票核销冲账', iconColor: 'bg-cyan-700', avgDays: '1.0天', featureKey: 'commerce.finance' },
+  { id: 'tpl-fin-4', code: 'wf_pay_apply', name: '对公付款申请', category: '商务管理', subCategory: '资金与开票', description: '供应商货款、服务分包及大额对公支付审批', iconColor: 'bg-blue-700', avgDays: '1.4天', frequent: true, featureKey: 'commerce.finance' },
+  { id: 'tpl-fin-5', code: 'wf_cheque', name: '支票流程管理', category: '商务管理', subCategory: '资金与开票', description: '银行支票领用、签发登记与作废/核销管理', iconColor: 'bg-slate-600', avgDays: '1.0天', featureKey: 'commerce.finance', hidden: true },
 
-  // 经营管理 (4)
-  { id: 'tpl-op-1', code: 'wf_renew', name: '续费流程', category: '经营管理', description: '老客户维保/软件订阅续费立项与商机转化审批', iconColor: 'bg-rose-600', avgDays: '1.5天' },
-  { id: 'tpl-op-2', code: 'wf_renew_change', name: '续费变更申请', category: '经营管理', description: '续费服务期限、金额或覆盖设备范围变更审批', iconColor: 'bg-pink-600', avgDays: '1.2天' },
-  { id: 'tpl-op-3', code: 'wf_project_merge', name: '项目合并申请', category: '经营管理', description: '同客户关联子项目合并统一核算与管理审批', iconColor: 'bg-rose-500', avgDays: '1.5天' },
-  { id: 'tpl-op-4', code: 'wf_client_op', name: '客户经营流程', category: '经营管理', description: '重点存量客户二次挖掘与季度经营计划立项', iconColor: 'bg-pink-500', avgDays: '1.0天' },
+  // 经营管理
+  { id: 'tpl-op-1', code: 'wf_renew', name: '维保续费立项', category: '经营管理', description: '老客户维保/软件订阅续费立项与商机转化审批', iconColor: 'bg-rose-600', avgDays: '1.5天', featureKey: 'operation.renewal' },
+  { id: 'tpl-op-2', code: 'wf_renew_change', name: '续费变更申请', category: '经营管理', description: '续费服务期限、金额或覆盖设备范围变更审批', iconColor: 'bg-pink-600', avgDays: '1.2天', featureKey: 'operation.renewal', hidden: true },
+  { id: 'tpl-op-3', code: 'wf_project_merge', name: '项目合并申请', category: '经营管理', description: '同客户关联子项目合并统一核算与管理审批', iconColor: 'bg-rose-500', avgDays: '1.5天', featureKey: 'operation.renewal', hidden: true },
+  { id: 'tpl-op-4', code: 'wf_client_op', name: '存量客户经营立项', category: '经营管理', description: '重点存量客户二次挖掘与季度经营计划立项', iconColor: 'bg-pink-500', avgDays: '1.0天', featureKey: 'operation.brandMatrix' },
 
-  // 交付管理 (5)
-  { id: 'tpl-del-1', code: 'wf_delivery', name: '项目交付流程', category: '交付管理', description: '合同交付立项、实施派单、验收签收与归档闭环', iconColor: 'bg-cyan-600', avgDays: '3.5天', frequent: true },
-  { id: 'tpl-del-2', code: 'wf_test', name: '项目测试流程', category: '交付管理', description: 'POC 测试方案评审、工程师派单与测试报告确认', iconColor: 'bg-teal-500', avgDays: '2.0天' },
-  { id: 'tpl-del-3', code: 'wf_400', name: '400问题处理流程', category: '交付管理', description: '客户 400 售后故障报修、SLA 响应升级与解决确认', iconColor: 'bg-red-600', avgDays: '0.6天', frequent: true },
-  { id: 'tpl-del-4', code: 'wf_inspection', name: '客户巡检流程', category: '交付管理', description: '定期现场/远程健康巡检排期与巡检报告提交', iconColor: 'bg-sky-600', avgDays: '1.2天' },
-  { id: 'tpl-del-5', code: 'wf_review', name: '客户评价', category: '交付管理', description: '交付与售后完成后五维度满意度回访评分归档', iconColor: 'bg-emerald-500', avgDays: '0.5天' },
+  // 交付服务
+  { id: 'tpl-del-1', code: 'wf_delivery', name: 'PMP 项目交付流程', category: '交付服务', description: '合同交付立项、实施派单、验收签收与归档闭环', iconColor: 'bg-cyan-600', avgDays: '3.5天', frequent: true, featureKey: 'consign.pmpDelivery' },
+  { id: 'tpl-del-2', code: 'wf_test', name: 'POC 项目测试流程', category: '交付服务', description: 'POC 测试方案评审、工程师派单与测试报告确认', iconColor: 'bg-teal-500', avgDays: '2.0天', featureKey: 'consign.pmpDelivery' },
+  { id: 'tpl-del-3', code: 'wf_400', name: '400 售后工单处理', category: '交付服务', description: '客户 400 售后故障报修、SLA 响应升级与解决确认', iconColor: 'bg-red-600', avgDays: '0.6天', frequent: true, featureKey: 'consign.ticket400' },
+  { id: 'tpl-del-4', code: 'wf_inspection', name: '客户健康巡检流程', category: '交付服务', description: '定期现场/远程健康巡检排期与巡检报告提交', iconColor: 'bg-sky-600', avgDays: '1.2天', featureKey: 'consign.ticket400' },
+  { id: 'tpl-del-5', code: 'wf_review', name: '客户评价', category: '交付服务', description: '交付与售后完成后五维度满意度回访评分归档', iconColor: 'bg-emerald-500', avgDays: '0.5天', featureKey: 'consign.pmpDelivery', hidden: true },
 
-  // KPI管理 (1)
-  { id: 'tpl-kpi-1', code: 'wf_kpi', name: '绩效考核', category: 'KPI管理', description: '月度/季度 KPI 指标设定、达成率核验与上级评分审批', iconColor: 'bg-fuchsia-600', avgDays: '2.0天' },
+  // 目标与KPI
+  { id: 'tpl-kpi-1', code: 'wf_kpi', name: 'KPI 绩效考核确认', category: '目标分析', description: '月度/季度 KPI 指标设定、行为实绩核验与上级评分审批', iconColor: 'bg-fuchsia-600', avgDays: '2.0天', featureKey: 'kpi.builder' },
+
+  // 人事人才（轻量核心流转）
+  { id: 'tpl-hr-1', code: 'wf_hr_onboard', name: '员工入职与转正审批', category: '人事人才', description: '候选人录用建档、试用期目标达成评估与转正归档审批', iconColor: 'bg-emerald-600', avgDays: '1.0天', featureKey: 'hr.core' },
+  { id: 'tpl-hr-2', code: 'wf_hr_promote', name: '晋升与年度调薪申请', category: '人事人才', description: '结合年度绩效与能力贡献评估发起职级晋升及调薪审批', iconColor: 'bg-indigo-600', avgDays: '1.5天', featureKey: 'hr.talent' },
 ];
 
 export const DEFAULT_CONTRACT_NODES: WorkflowNode[] = [

@@ -1,0 +1,1172 @@
+import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  ArrowRight,
+  ArrowUp,
+  Award,
+  CheckCircle2,
+  Compass,
+  GraduationCap,
+  Grid3X3,
+  History,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sliders,
+  Sparkles,
+  TrendingUp,
+  UsersRound,
+  X,
+} from 'lucide-react';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { StatusBadge } from '@/components/common/StatusBadge';
+import { VendorLogo } from '@/components/common/VendorLogo';
+import { Employee360Drawer } from '@/components/hr/Employee360Drawer';
+import { EmployeeIdpDrawer, TalentRoiAnalyticsDrawer } from '@/components/hr/HrAiCopilotDrawers';
+import { DualPortraitRadar, TrackLevelChip } from '@/components/hr/HrVizWidgets';
+import { BulletBar, RingGauge } from '@/components/ui/DataVizKit';
+import {
+  FormField,
+  LivePreviewStrip,
+  MetricSliderRow,
+  VendorPickerGrid,
+} from '@/components/ui/OverlayFormKit';
+import {
+  ActionPill,
+  AvatarChip,
+  DataTableCard,
+  FilterPillGroup,
+  FilterToolbar,
+  MetricBand,
+  MetricTile,
+  PageShell,
+  SegmentedTabs,
+  SurfaceCard,
+} from '@/components/ui/StripeKit';
+import {
+  DensityToggle,
+  SortableTh,
+  TableEmptyState,
+  TableFooter,
+  cycleSort,
+  rowPadY,
+  type SortState,
+  type TableDensity,
+} from '@/components/ui/TableKit';
+import { calcPortraitMatchScore } from '@/mock/hrSeedData';
+import { useHRStore } from '@/store/HRStoreContext';
+import type {
+  CompetencyFiveScores,
+  HrPerformanceGrade,
+  PortraitTrackKey,
+} from '@/types/hr';
+import { mineSuccessProfileFromStars } from '@/utils/hrAiEngine';
+
+type BoxLevel = 'low' | 'mid' | 'high';
+
+interface NineBoxCellMeta {
+  id: string;
+  perfAxis: BoxLevel;
+  compAxis: BoxLevel;
+  title: string;
+  actionHint: string;
+  topAccent: string;
+  cellCls: string;
+  badgeCls: string;
+}
+
+const NINE_BOX_META: NineBoxCellMeta[] = [
+  {
+    id: 'low-high',
+    perfAxis: 'low',
+    compAxis: 'high',
+    title: '潜力专才',
+    actionHint: '调优场景 · 激发转化',
+    topAccent: 'bg-[#0E7490]',
+    cellCls: 'bg-white border-[#E2E8F0] hover:border-[#0E7490]/60',
+    badgeCls: 'bg-cyan-50 text-[#0E7490] ring-1 ring-inset ring-cyan-200/75',
+  },
+  {
+    id: 'mid-high',
+    perfAxis: 'mid',
+    compAxis: 'high',
+    title: '高潜新星',
+    actionHint: '重点拔擢 · 担纲核心项目',
+    topAccent: 'bg-[#2356D8]',
+    cellCls: 'bg-[#F5F8FF] border-[#D5E1FC] hover:border-[#2356D8]',
+    badgeCls: 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]',
+  },
+  {
+    id: 'high-high',
+    perfAxis: 'high',
+    compAxis: 'high',
+    title: '超级明星',
+    actionHint: '优先晋升 · 沉淀岗位画像',
+    topAccent: 'bg-[#0F8A5F]',
+    cellCls: 'bg-emerald-50/40 border-emerald-200/90 hover:border-[#0F8A5F]',
+    badgeCls: 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80',
+  },
+  {
+    id: 'low-mid',
+    perfAxis: 'low',
+    compAxis: 'mid',
+    title: '待激活人员',
+    actionHint: '短期目标督导',
+    topAccent: 'bg-[#D97706]',
+    cellCls: 'bg-white border-[#E2E8F0] hover:border-amber-400/70',
+    badgeCls: 'bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200/75',
+  },
+  {
+    id: 'mid-mid',
+    perfAxis: 'mid',
+    compAxis: 'mid',
+    title: '稳健中坚',
+    actionHint: '导师带教 · 补齐认证',
+    topAccent: 'bg-slate-300',
+    cellCls: 'bg-white border-[#E2E8F0] hover:border-[#93B4FD]',
+    badgeCls: 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200',
+  },
+  {
+    id: 'high-mid',
+    perfAxis: 'high',
+    compAxis: 'mid',
+    title: '核心业绩骨干',
+    actionHint: '激励保留 · 拓宽能力边界',
+    topAccent: 'bg-[#2356D8]',
+    cellCls: 'bg-[#F5F8FF]/70 border-[#D5E1FC] hover:border-[#2356D8]',
+    badgeCls: 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]',
+  },
+  {
+    id: 'low-low',
+    perfAxis: 'low',
+    compAxis: 'low',
+    title: '错配与复盘预警',
+    actionHint: '调岗观察或复盘样本',
+    topAccent: 'bg-[#DC2626]',
+    cellCls: 'bg-rose-50/30 border-rose-200/80 hover:border-rose-400',
+    badgeCls: 'bg-rose-50 text-[#BE123C] ring-1 ring-inset ring-rose-200/80',
+  },
+  {
+    id: 'mid-low',
+    perfAxis: 'mid',
+    compAxis: 'low',
+    title: '熟练执行者',
+    actionHint: '强化方案与拓客辅导',
+    topAccent: 'bg-slate-300',
+    cellCls: 'bg-[#FAFBFD] border-[#E2E8F0] hover:border-slate-400',
+    badgeCls: 'bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200',
+  },
+  {
+    id: 'high-low',
+    perfAxis: 'high',
+    compAxis: 'low',
+    title: '单一业绩专家',
+    actionHint: '经验沉淀 · 团队协同',
+    topAccent: 'bg-[#D97706]',
+    cellCls: 'bg-white border-[#E2E8F0] hover:border-amber-400/70',
+    badgeCls: 'bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200/75',
+  },
+];
+
+function resolvePerfAxis(grade: HrPerformanceGrade): BoxLevel {
+  if (grade === 'S' || grade === 'A') return 'high';
+  if (grade === 'B+') return 'mid';
+  return 'low';
+}
+
+function resolveCompAxis(compositeScore: number): BoxLevel {
+  if (compositeScore >= 89) return 'high';
+  if (compositeScore >= 78) return 'mid';
+  return 'low';
+}
+
+const PORTRAIT_TRACKS: { value: PortraitTrackKey; short: string }[] = [
+  { value: '销售序列', short: '销售' },
+  { value: '售前方案', short: '售前' },
+  { value: '交付售后', short: '售后' },
+  { value: '技术开发', short: '开发' },
+];
+
+export const TalentReviewPortraitPage: React.FC = () => {
+  const navigate = useNavigate();
+  const {
+    employees,
+    portraitMolds,
+    getLiveOaMetrics,
+    openEmployee360,
+    updatePortraitMold,
+    syncMoldToRecruitment,
+  } = useHRStore();
+
+  const [trackFilter, setTrackFilter] = useState<'全部序列' | PortraitTrackKey>('全部序列');
+  const [activePortraitTrack, setActivePortraitTrack] = useState<PortraitTrackKey>('售前方案');
+  const [selectedCellId, setSelectedCellId] = useState<string | null>(null);
+  const [includeResignedInBox, setIncludeResignedInBox] = useState(true);
+  const [sortState, setSortState] = useState<SortState | null>(null);
+  const [density, setDensity] = useState<TableDensity>('comfortable');
+
+  const [editMoldOpen, setEditMoldOpen] = useState(false);
+  const [mineOpen, setMineOpen] = useState(false);
+  const [roiOpen, setRoiOpen] = useState(false);
+  const [idpEmpId, setIdpEmpId] = useState<string | null>(null);
+  const activeMold = portraitMolds[activePortraitTrack];
+  const [mEdu, setMEdu] = useState(activeMold.educationReq);
+  const [mExp, setMExp] = useState(activeMold.expReq);
+  const [mVendors, setMVendors] = useState<string[]>(activeMold.coreVendors);
+  const [mTraits, setMTraits] = useState<string[]>(activeMold.hiringTraits);
+  const [newTraitText, setNewTraitText] = useState('');
+  const [mScores, setMScores] = useState<CompetencyFiveScores>(activeMold.benchmarkScores);
+
+  const activeIdpEmp = useMemo(
+    () => employees.find((e) => e.id === idpEmpId) || null,
+    [employees, idpEmpId]
+  );
+
+  const minedProfile = useMemo(
+    () => mineSuccessProfileFromStars(activePortraitTrack, employees, activeMold),
+    [activePortraitTrack, employees, activeMold]
+  );
+
+  const handleTrackFilterChange = (val: '全部序列' | PortraitTrackKey) => {
+    setTrackFilter(val);
+    if (val !== '全部序列') {
+      setActivePortraitTrack(val);
+    }
+  };
+
+  const openEditMold = () => {
+    setMEdu(activeMold.educationReq);
+    setMExp(activeMold.expReq);
+    setMVendors([...activeMold.coreVendors]);
+    setMTraits([...activeMold.hiringTraits]);
+    setNewTraitText('');
+    setMScores({ ...activeMold.benchmarkScores });
+    setEditMoldOpen(true);
+  };
+
+  const handleSaveMold = () => {
+    updatePortraitMold(activePortraitTrack, {
+      educationReq: mEdu.trim() || activeMold.educationReq,
+      expReq: mExp.trim() || activeMold.expReq,
+      coreVendors: mVendors.length ? mVendors : activeMold.coreVendors,
+      hiringTraits: mTraits.length ? mTraits : activeMold.hiringTraits,
+      benchmarkScores: { ...mScores },
+    });
+    setEditMoldOpen(false);
+  };
+
+  const evaluatedEmployees = useMemo(() => {
+    return employees.map((emp) => {
+      const live = getLiveOaMetrics(emp);
+      const perfAxis = resolvePerfAxis(emp.currentPerfGrade);
+      const compAxis = resolveCompAxis(live.competencyComposite);
+      const cellId = `${perfAxis}-${compAxis}`;
+      const cellMeta = NINE_BOX_META.find((c) => c.id === cellId) || NINE_BOX_META[4];
+      const moldKey: PortraitTrackKey = emp.track === '商务职能' ? '销售序列' : emp.track;
+      const matchScore = calcPortraitMatchScore(
+        emp.competencyScores,
+        portraitMolds[moldKey].benchmarkScores
+      );
+      return { emp, live, cellId, cellMeta, matchScore };
+    });
+  }, [employees, getLiveOaMetrics, portraitMolds]);
+
+  const activeScopeList = useMemo(() => {
+    return evaluatedEmployees.filter((item) => {
+      if (trackFilter !== '全部序列' && item.emp.track !== trackFilter) return false;
+      return true;
+    });
+  }, [evaluatedEmployees, trackFilter]);
+
+  const boxScopeList = useMemo(
+    () =>
+      includeResignedInBox
+        ? activeScopeList
+        : activeScopeList.filter((i) => i.emp.status !== '已离职'),
+    [activeScopeList, includeResignedInBox]
+  );
+
+  const onJobScopeList = useMemo(
+    () => activeScopeList.filter((i) => i.emp.status !== '已离职'),
+    [activeScopeList]
+  );
+
+  const tableRows = useMemo(() => {
+    const base = selectedCellId
+      ? boxScopeList.filter((i) => i.cellId === selectedCellId)
+      : activeScopeList;
+    if (!sortState) return base;
+    const { key, dir } = sortState;
+    return [...base].sort((a, b) => {
+      const av =
+        key === 'perf'
+          ? a.emp.currentPerfScore
+          : key === 'comp'
+          ? a.live.competencyComposite
+          : a.matchScore;
+      const bv =
+        key === 'perf'
+          ? b.emp.currentPerfScore
+          : key === 'comp'
+          ? b.live.competencyComposite
+          : b.matchScore;
+      return dir === 'asc' ? av - bv : bv - av;
+    });
+  }, [boxScopeList, activeScopeList, selectedCellId, sortState]);
+
+  const starPoolCount = onJobScopeList.filter((i) =>
+    ['high-high', 'mid-high', 'high-mid'].includes(i.cellId)
+  ).length;
+  const promoteCount = onJobScopeList.filter(
+    (i) => i.emp.developmentAction === '晋升选拔'
+  ).length;
+
+  const portraitRadarAxes = useMemo(() => {
+    const trackEmps = employees.filter(
+      (e) => e.track === activePortraitTrack && e.status !== '已离职'
+    );
+    const avg = (key: keyof CompetencyFiveScores) =>
+      trackEmps.length
+        ? Math.round(trackEmps.reduce((s, e) => s + e.competencyScores[key], 0) / trackEmps.length)
+        : 80;
+
+    return activeMold.dimensionLabels.map((label, idx) => {
+      const k = `d${idx + 1}` as keyof CompetencyFiveScores;
+      return {
+        label,
+        primary: activeMold.benchmarkScores[k],
+        secondary: avg(k),
+      };
+    });
+  }, [employees, activePortraitTrack, activeMold]);
+
+  const cellPy = rowPadY(density);
+
+  return (
+    <PageShell>
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <FilterPillGroup
+            layoutId="hr-review-track-pills"
+            value={trackFilter}
+            onChange={(v) => handleTrackFilterChange(v as typeof trackFilter)}
+            options={[
+              { value: '全部序列', label: '全员', count: employees.length },
+              {
+                value: '销售序列',
+                label: '销售',
+                count: employees.filter((e) => e.track === '销售序列').length,
+              },
+              {
+                value: '售前方案',
+                label: '售前',
+                count: employees.filter((e) => e.track === '售前方案').length,
+              },
+              {
+                value: '交付售后',
+                label: '售后',
+                count: employees.filter((e) => e.track === '交付售后').length,
+              },
+              {
+                value: '技术开发',
+                label: '开发',
+                count: employees.filter((e) => e.track === '技术开发').length,
+              },
+            ]}
+          />
+          <button
+            type="button"
+            onClick={() => setIncludeResignedInBox((v) => !v)}
+            className={`inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium ring-1 ring-inset transition ${
+              includeResignedInBox
+                ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+                : 'bg-[#F8FAFC] text-slate-600 ring-[#E2E8F0] hover:text-slate-900'
+            }`}
+          >
+            <History className="h-3.5 w-3.5 shrink-0" />
+            <span>含离职样本</span>
+          </button>
+          {selectedCellId && (
+            <button
+              type="button"
+              onClick={() => setSelectedCellId(null)}
+              className="ax-filter-chip"
+            >
+              <span>
+                已筛宫格：{NINE_BOX_META.find((c) => c.id === selectedCellId)?.title}
+              </span>
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <DensityToggle value={density} onChange={setDensity} />
+          <button
+            type="button"
+            onClick={() => setRoiOpen(true)}
+            className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+          >
+            <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+            人效 ROI
+          </button>
+          <button
+            type="button"
+            onClick={() => setMineOpen(true)}
+            className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0F8A5F]" />
+            特征反推
+          </button>
+          <button
+            type="button"
+            onClick={openEditMold}
+            className="oa-btn-ghost h-8 whitespace-nowrap px-2.5 text-xs"
+          >
+            <Sliders className="h-3.5 w-3.5 shrink-0 text-[#2356D8]" />
+            微调模具
+          </button>
+          <button
+            type="button"
+            onClick={() => syncMoldToRecruitment(activePortraitTrack)}
+            className="oa-btn-brand h-8 whitespace-nowrap px-2.5 text-xs"
+          >
+            <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+            同步招聘
+          </button>
+        </div>
+      </FilterToolbar>
+
+      <MetricBand cols={4}>
+        <MetricTile
+          label="盘点档案样本库"
+          value={activeScopeList.length}
+          unit="人"
+          subLabel={`在岗 ${onJobScopeList.length} 人 · 离职复盘 ${
+            activeScopeList.length - onJobScopeList.length
+          } 人`}
+          icon={<UsersRound className="h-3.5 w-3.5" />}
+          tone="brand"
+          highlight
+        />
+        <MetricTile
+          label="高潜与核心骨干池"
+          value={starPoolCount}
+          unit="人"
+          progress={Math.round((starPoolCount / Math.max(1, onJobScopeList.length)) * 100)}
+          subLabel="九宫格右上第一梯队象限"
+          icon={<Sparkles className="h-3.5 w-3.5" />}
+          tone="emerald"
+        />
+        <MetricTile
+          label="晋升选拔提名"
+          value={promoteCount}
+          unit="人"
+          subLabel="高绩高潜人才优先晋升通道"
+          icon={<TrendingUp className="h-3.5 w-3.5" />}
+          tone="violet"
+        />
+        <MetricTile
+          label="岗位标杆画像模具"
+          value={4}
+          unit="套"
+          subLabel="点击直达招聘画像选才工作台"
+          icon={<Compass className="h-3.5 w-3.5" />}
+          tone="teal"
+          onClick={() => navigate('/application/hr/recruitment')}
+        />
+      </MetricBand>
+
+      {/* 上半区：左九宫格人才盘点 + 右四大岗位标杆人才画像模具 */}
+      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6 xl:grid-cols-12">
+        <SurfaceCard
+          title="九宫格人才盘点矩阵"
+          badge={`${boxScopeList.length} 人`}
+          icon={<Grid3X3 className="h-3.5 w-3.5" />}
+          extra={
+            selectedCellId ? (
+              <button
+                type="button"
+                onClick={() => setSelectedCellId(null)}
+                className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] transition hover:bg-[#DCE7FE]"
+              >
+                <span>已聚焦：{NINE_BOX_META.find((c) => c.id === selectedCellId)?.title}</span>
+                <X className="h-3 w-3" />
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 tabular-nums">
+                <span className="h-2 w-2 rounded-full bg-[#0F8A5F]" />
+                第一梯队 {starPoolCount} 人
+              </span>
+            )
+          }
+          className="xl:col-span-7"
+        >
+          <div className="flex gap-2.5">
+            {/* 纵轴标题与精准三行刻度 */}
+            <div className="hidden w-12 shrink-0 sm:flex">
+              <div className="flex w-5 flex-col items-center justify-center gap-1 text-[10.5px] font-semibold text-slate-400">
+                <ArrowUp className="h-3 w-3 text-[#2356D8]" />
+                <span className="[writing-mode:vertical-rl] tracking-widest">能力与贡献</span>
+              </div>
+              <div className="grid flex-1 grid-rows-3 gap-2.5 text-center text-[10.5px] font-semibold tabular-nums">
+                <div className="flex flex-col items-center justify-center text-[#0F8A5F]">
+                  <span>高</span>
+                  <span className="font-mono text-[9.5px] font-normal text-slate-400">≥89</span>
+                </div>
+                <div className="flex flex-col items-center justify-center text-slate-500">
+                  <span>中</span>
+                  <span className="font-mono text-[9.5px] font-normal text-slate-400">78-88</span>
+                </div>
+                <div className="flex flex-col items-center justify-center text-slate-400">
+                  <span>低</span>
+                  <span className="font-mono text-[9.5px] font-normal text-slate-300">&lt;78</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {NINE_BOX_META.map((cell) => {
+                  const members = boxScopeList.filter((i) => i.cellId === cell.id);
+                  const sharePct = boxScopeList.length
+                    ? Math.round((members.length / boxScopeList.length) * 100)
+                    : 0;
+                  const isSelected = selectedCellId === cell.id;
+                  const isDimmed = Boolean(selectedCellId) && !isSelected;
+                  return (
+                    <div
+                      key={cell.id}
+                      onClick={() =>
+                        setSelectedCellId((prev) => (prev === cell.id ? null : cell.id))
+                      }
+                      className={`group relative flex min-h-[146px] cursor-pointer flex-col justify-between overflow-hidden rounded-xl border p-3 pt-3.5 transition-all duration-200 ${
+                        cell.cellCls
+                      } ${
+                        isSelected
+                          ? 'ring-2 ring-[#2356D8] shadow-[0_8px_22px_rgba(35,86,216,0.14)]'
+                          : isDimmed
+                          ? 'opacity-50 hover:opacity-95'
+                          : 'shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:shadow-[0_4px_14px_rgba(15,23,42,0.06)]'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`absolute inset-x-0 top-0 h-[2.5px] ${cell.topAccent}`}
+                      />
+                      <div>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-xs font-bold text-slate-900">{cell.title}</span>
+                          <span
+                            className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${cell.badgeCls}`}
+                          >
+                            <span>{members.length}</span>
+                            {members.length > 0 && (
+                              <span className="font-normal opacity-75">· {sharePct}%</span>
+                            )}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">{cell.actionHint}</div>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {members.length === 0 ? (
+                          <span className="text-[11px] text-slate-300">暂无落位</span>
+                        ) : (
+                          members.map(({ emp, live }) => {
+                            const resigned = emp.status === '已离职';
+                            return (
+                              <motion.button
+                                key={emp.id}
+                                layout
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openEmployee360(emp.id);
+                                }}
+                                title={`${emp.name} · ${emp.title}（绩效 ${emp.currentPerfGrade} / 能力 ${live.competencyComposite}）`}
+                                className={`inline-flex items-center gap-1 rounded-full py-0.5 pl-1 pr-2 text-[11px] font-medium transition-all duration-150 active:scale-[0.97] ${
+                                  resigned
+                                    ? 'border border-dashed border-slate-300 bg-white/85 text-slate-500 hover:border-slate-500'
+                                    : 'bg-white text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.05)] ring-1 ring-[#DCE3EE] hover:-translate-y-[1px] hover:ring-[#2356D8] hover:shadow-[0_4px_10px_rgba(35,86,216,0.12)]'
+                                }`}
+                              >
+                                <AvatarChip name={emp.name} size="sm" />
+                                <span className="whitespace-nowrap">{emp.name}</span>
+                                <span
+                                  className={`font-mono text-[10px] font-semibold tabular-nums ${
+                                    resigned
+                                      ? 'text-slate-400'
+                                      : emp.currentPerfGrade === 'S'
+                                      ? 'text-[#0F8A5F]'
+                                      : 'text-[#2356D8]'
+                                  }`}
+                                >
+                                  {resigned ? '离职' : live.competencyComposite}
+                                </span>
+                              </motion.button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* 精准对齐三列的横轴刻度 */}
+              <div className="mt-2.5 grid grid-cols-3 gap-2.5 text-center text-[11px] font-semibold tabular-nums">
+                <div className="text-slate-400">低绩效 · B / C</div>
+                <div className="inline-flex items-center justify-center gap-1 text-[#2356D8]">
+                  <span>中绩效 · B+</span>
+                  <ArrowRight className="h-3 w-3 opacity-70" />
+                </div>
+                <div className="text-[#0F8A5F]">高绩效 · A / S</div>
+              </div>
+            </div>
+          </div>
+        </SurfaceCard>
+
+        {/* 右侧：岗位标杆人才画像模具 */}
+        <SurfaceCard
+          title={activeMold.moldName}
+          icon={<Compass className="h-3.5 w-3.5" />}
+          extra={
+            <SegmentedTabs
+              layoutId="hr-portrait-role-switch"
+              value={activePortraitTrack}
+              onChange={(v) => setActivePortraitTrack(v as PortraitTrackKey)}
+              options={PORTRAIT_TRACKS.map((t) => ({ value: t.value, label: t.short }))}
+            />
+          }
+          className="xl:col-span-5"
+        >
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activePortraitTrack}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-3.5 text-xs"
+            >
+              <DualPortraitRadar
+                axes={portraitRadarAxes}
+                primaryLabel="标杆人才模具"
+                secondaryLabel="在岗团队均值"
+                height={206}
+              />
+
+              {/* 5 维达标对照条（零截断维度名 + 差值微标） */}
+              <div className="space-y-2 border-t border-[#EDF2F7] pt-3">
+                {portraitRadarAxes.map((ax) => {
+                  const gap = ax.secondary - ax.primary;
+                  return (
+                    <div key={ax.label} className="flex items-center gap-2.5 text-[11px]">
+                      <span className="w-[74px] shrink-0 whitespace-nowrap font-medium text-slate-700">
+                        {ax.label}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <BulletBar
+                          value={ax.secondary}
+                          target={ax.primary}
+                          color={gap >= 0 ? '#0F8A5F' : '#2356D8'}
+                          height={5}
+                        />
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
+                        <span className="text-slate-500">
+                          {ax.secondary}/<strong className="text-[#1D46B8]">{ax.primary}</strong>
+                        </span>
+                        <span
+                          className={`w-8 rounded-full px-1 py-0.5 text-center text-[10px] font-bold leading-none ${
+                            gap >= 0
+                              ? 'bg-emerald-50 text-[#0F8A5F]'
+                              : 'bg-amber-50 text-[#B45309]'
+                          }`}
+                        >
+                          {gap >= 0 ? `+${gap}` : gap}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-2 border-t border-[#EDF2F7] pt-3">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="shrink-0 text-slate-400">学历与专业</span>
+                  <span className="text-right font-medium text-slate-800">
+                    {activeMold.educationReq}
+                  </span>
+                </div>
+                <div className="flex items-start justify-between gap-3">
+                  <span className="shrink-0 text-slate-400">经验要求</span>
+                  <span className="text-right font-medium text-slate-800">{activeMold.expReq}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="shrink-0 text-slate-400">标杆原厂认证</span>
+                  <div className="flex flex-wrap justify-end gap-1">
+                    {activeMold.coreVendors.map((v) => (
+                      <VendorLogo key={v} brand={v} size="xs" variant="pill" />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-[#EDF2F7] pt-3">
+                <div className="mb-1.5 font-semibold text-slate-800">招人与培养关键特征</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeMold.hiringTraits.map((trait) => (
+                    <span
+                      key={trait}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/70"
+                    >
+                      <CheckCircle2 className="h-3 w-3 shrink-0 text-[#2356D8]" />
+                      {trait}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </motion.div>
+          </AnimatePresence>
+        </SurfaceCard>
+      </div>
+
+      {/* 下半区：盘点落位与画像契合度明细表 */}
+      <DataTableCard>
+        <div className="overflow-x-auto">
+          <table className="oa-table min-w-[1040px] text-xs">
+            <thead>
+              <tr>
+                <th className="whitespace-nowrap py-2.5 pl-5 pr-3">员工</th>
+                <th className="whitespace-nowrap px-3 py-2.5">岗位序列 / 职位</th>
+                <th className="whitespace-nowrap px-3 py-2.5">九宫格落位</th>
+                <SortableTh
+                  label="年度绩效"
+                  sortKey="perf"
+                  sortState={sortState}
+                  onSort={(k) => setSortState((p) => cycleSort(p, k))}
+                  className="px-3"
+                />
+                <SortableTh
+                  label="能力与贡献"
+                  sortKey="comp"
+                  sortState={sortState}
+                  onSort={(k) => setSortState((p) => cycleSort(p, k))}
+                  className="px-3"
+                />
+                <SortableTh
+                  label="画像契合度"
+                  sortKey="match"
+                  sortState={sortState}
+                  onSort={(k) => setSortState((p) => cycleSort(p, k))}
+                  align="center"
+                  className="px-3"
+                />
+                <th className="whitespace-nowrap px-3 py-2.5">任用与培养计划</th>
+                <th className="whitespace-nowrap px-3 py-2.5">状态</th>
+                <th className="whitespace-nowrap py-2.5 pl-3 pr-5 text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tableRows.length === 0 ? (
+                <TableEmptyState
+                  colSpan={9}
+                  title="当前宫格暂无落位人员"
+                  onReset={() => {
+                    setSelectedCellId(null);
+                    setTrackFilter('全部序列');
+                  }}
+                />
+              ) : (
+                tableRows.map(({ emp, live, cellMeta, matchScore }) => (
+                  <tr
+                    key={emp.id}
+                    onClick={() => openEmployee360(emp.id)}
+                    className={`oa-row cursor-pointer ${
+                      emp.status === '已离职' ? 'opacity-75' : ''
+                    }`}
+                  >
+                    <td className={`whitespace-nowrap pl-5 pr-3 ${cellPy}`}>
+                      <AvatarChip name={emp.name} showName />
+                    </td>
+                    <td className={`whitespace-nowrap px-3 ${cellPy}`}>
+                      <div className="font-semibold text-slate-800">{emp.title}</div>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <span className="text-[11px] text-slate-400">{emp.dept}</span>
+                        <TrackLevelChip track={emp.track} level={emp.level} compact />
+                      </div>
+                    </td>
+                    <td className={`whitespace-nowrap px-3 ${cellPy}`}>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${cellMeta.badgeCls}`}
+                      >
+                        <Award className="h-3 w-3 shrink-0" />
+                        {cellMeta.title}
+                      </span>
+                    </td>
+                    <td className={`whitespace-nowrap px-3 ${cellPy}`}>
+                      <div className="flex items-center gap-1.5">
+                        <StatusBadge value={emp.currentPerfGrade} />
+                        <span className="font-medium text-slate-600 tabular-nums">
+                          {emp.currentPerfScore.toFixed(1)}
+                        </span>
+                      </div>
+                    </td>
+                    <td className={`whitespace-nowrap px-3 font-semibold text-slate-900 tabular-nums ${cellPy}`}>
+                      {live.competencyComposite} 分
+                      {live.contributionPoints > 0 && (
+                        <span className="ml-1.5 text-[11px] text-[#0F8A5F]">
+                          +{live.contributionPoints} 贡献
+                        </span>
+                      )}
+                    </td>
+                    <td className={`px-3 text-center ${cellPy}`}>
+                      <RingGauge
+                        value={matchScore}
+                        size={38}
+                        strokeWidth={3.8}
+                        color={
+                          matchScore >= 88 ? '#0F8A5F' : matchScore >= 78 ? '#2356D8' : '#D97706'
+                        }
+                        label={`${matchScore}%`}
+                      />
+                    </td>
+                    <td className={`whitespace-nowrap px-3 font-medium text-slate-700 ${cellPy}`}>
+                      <div>{emp.developmentAction}</div>
+                      {emp.idpPlan && (
+                        <div className="mt-0.5 text-[11px] text-[#0F8A5F]">
+                          导师：{emp.idpPlan.mentorName}
+                        </div>
+                      )}
+                    </td>
+                    <td className={`whitespace-nowrap px-3 ${cellPy}`}>
+                      <StatusBadge value={emp.status} />
+                    </td>
+                    <td
+                      className={`whitespace-nowrap pl-3 pr-5 text-right ${cellPy}`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {emp.status !== '已离职' && (
+                          <ActionPill onClick={() => setIdpEmpId(emp.id)}>
+                            <Sparkles className="h-3 w-3 shrink-0" />
+                            培养方案
+                          </ActionPill>
+                        )}
+                        <ActionPill variant="neutral" onClick={() => openEmployee360(emp.id)}>
+                          360°
+                        </ActionPill>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+        <TableFooter
+          total={activeScopeList.length}
+          filteredTotal={tableRows.length}
+          summaryMetrics={[
+            { label: '高潜第一梯队', value: `${starPoolCount} 人`, tone: 'emerald' },
+            { label: '晋升提名', value: `${promoteCount} 人`, tone: 'brand' },
+          ]}
+        />
+      </DataTableCard>
+
+      <Drawer
+        open={editMoldOpen}
+        onClose={() => setEditMoldOpen(false)}
+        title={`微调「${activeMold.moldName}」`}
+        subtitle={`保存后实时重算全员契合度与招聘选才匹配标准`}
+        badge={
+          <span className="rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+            {activePortraitTrack}
+          </span>
+        }
+        tone="brand"
+        widthClass="max-w-2xl"
+        footer={
+          <div className="flex w-full items-center justify-between gap-3">
+            <span className="text-xs text-slate-500 tabular-nums">
+              模具五维均分{' '}
+              {Math.round((mScores.d1 + mScores.d2 + mScores.d3 + mScores.d4 + mScores.d5) / 5)} 分 · 认证要求{' '}
+              {mVendors.length} 家原厂
+            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => setEditMoldOpen(false)} className="oa-btn-ghost text-xs">
+                取消
+              </button>
+              <button type="button" onClick={handleSaveMold} className="oa-btn-brand text-xs">
+                保存画像模具
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <LivePreviewStrip
+            tone="brand"
+            icon={<Compass className="h-4 w-4" />}
+            title="实时对比：新模具基准 vs 当前团队在岗均值"
+            detail="下方拖拽任意滑块，雷达图即时反映当前团队与新招聘模具的能力落差"
+          />
+
+          <DrawerSection title="五维能力标杆基准线" icon={<Sliders className="h-3.5 w-3.5" />}>
+            <div className="grid grid-cols-1 items-center gap-5 md:grid-cols-12">
+              <div className="md:col-span-6">
+                <DualPortraitRadar
+                  axes={activeMold.dimensionLabels.map((label, idx) => {
+                    const k = `d${idx + 1}` as keyof CompetencyFiveScores;
+                    return {
+                      label,
+                      primary: mScores[k],
+                      secondary: portraitRadarAxes[idx]?.secondary ?? 80,
+                    };
+                  })}
+                  primaryLabel="新模具标准"
+                  secondaryLabel="在岗均值"
+                  height={204}
+                />
+              </div>
+              <div className="space-y-3 md:col-span-6">
+                {activeMold.dimensionLabels.map((label, idx) => {
+                  const key = `d${idx + 1}` as keyof CompetencyFiveScores;
+                  return (
+                    <MetricSliderRow
+                      key={label}
+                      label={label}
+                      value={mScores[key]}
+                      min={65}
+                      max={98}
+                      benchmark={portraitRadarAxes[idx]?.secondary}
+                      onChange={(next) =>
+                        setMScores((prev) => ({ ...prev, [key]: next }))
+                      }
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          </DrawerSection>
+
+          <DrawerSection title="标杆原厂认证要求（多选）" icon={<ShieldCheck className="h-3.5 w-3.5" />} tone="emerald">
+            <VendorPickerGrid
+              vendors={['华为', '深信服', 'IP-guard', '腾讯云', '阿里云', '安恒', '天融信', '长亭', '华三']}
+              selected={mVendors}
+              onChange={setMVendors}
+              multiple
+            />
+          </DrawerSection>
+
+          <DrawerSection title="学历与行业经验模具" icon={<GraduationCap className="h-3.5 w-3.5" />} tone="indigo">
+            <div className="space-y-3">
+              <FormField label="学历与专业模具要求">
+                <input value={mEdu} onChange={(e) => setMEdu(e.target.value)} className="oa-input w-full" />
+              </FormField>
+              <FormField label="行业经验背景要求">
+                <input value={mExp} onChange={(e) => setMExp(e.target.value)} className="oa-input w-full" />
+              </FormField>
+              <FormField label="招人与培养关键特征标签">
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {mTraits.map((trait) => (
+                      <span
+                        key={trait}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-1 text-[11px] font-medium text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]"
+                      >
+                        <span>{trait}</span>
+                        <button
+                          type="button"
+                          onClick={() => setMTraits((prev) => prev.filter((x) => x !== trait))}
+                          className="ml-0.5 rounded-full p-0.5 text-[#1D46B8]/70 hover:bg-white hover:text-[#DC2626]"
+                          aria-label={`移除 ${trait}`}
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      value={newTraitText}
+                      onChange={(e) => setNewTraitText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && newTraitText.trim()) {
+                          e.preventDefault();
+                          const t = newTraitText.trim();
+                          if (!mTraits.includes(t)) setMTraits((prev) => [...prev, t]);
+                          setNewTraitText('');
+                        }
+                      }}
+                      placeholder="输入新特征后回车添加，如：擅长大型政企招投标控标"
+                      className="oa-input flex-1"
+                    />
+                    <button
+                      type="button"
+                      disabled={!newTraitText.trim()}
+                      onClick={() => {
+                        const t = newTraitText.trim();
+                        if (t && !mTraits.includes(t)) setMTraits((prev) => [...prev, t]);
+                        setNewTraitText('');
+                      }}
+                      className="oa-btn-subtle shrink-0 px-3 text-xs"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      添加
+                    </button>
+                  </div>
+                </div>
+              </FormField>
+            </div>
+          </DrawerSection>
+        </div>
+      </Drawer>
+
+      <Drawer
+        open={mineOpen}
+        onClose={() => setMineOpen(false)}
+        title={`高绩效标杆反推 · ${activeMold.moldName}`}
+        subtitle={`高绩样本：${minedProfile.starNames.join('、')} · 对比现行画像模具`}
+        tone="emerald"
+        widthClass="max-w-2xl"
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-500 tabular-nums">
+              更新 5 项维度基准
+              {minedProfile.newVendorsToInclude.length > 0
+                ? ` · 新增 ${minedProfile.newVendorsToInclude.length} 项原厂资质`
+                : ' · 原厂资质已对齐'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMineOpen(false)}
+                className="oa-btn-ghost text-xs"
+              >
+                关闭
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updatePortraitMold(activePortraitTrack, {
+                    benchmarkScores: minedProfile.recommendedScores,
+                    coreVendors: Array.from(
+                      new Set([...activeMold.coreVendors, ...minedProfile.newVendorsToInclude])
+                    ),
+                  });
+                  setMineOpen(false);
+                }}
+                className="oa-btn-brand text-xs"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                采纳并更新模具
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-xs">
+          <LivePreviewStrip
+            tone="emerald"
+            icon={<Sparkles className="h-4 w-4" />}
+            title={`标杆样本：${minedProfile.starNames.join('、')}（${minedProfile.starNames.length} 人）`}
+            detail={minedProfile.insightSummary}
+            right={
+              <div className="flex -space-x-1.5">
+                {minedProfile.starNames.slice(0, 3).map((nm) => (
+                  <AvatarChip key={nm} name={nm} size="sm" />
+                ))}
+              </div>
+            }
+          />
+
+          <DrawerSection
+            title="标杆群体实测均值 vs 现行模具基准"
+            icon={<Compass className="h-3.5 w-3.5" />}
+          >
+            <DualPortraitRadar
+              axes={minedProfile.dimensionDiffs.map((d) => ({
+                label: d.label,
+                primary: d.recommended,
+                secondary: d.currentBench,
+              }))}
+              primaryLabel="反推建议基准"
+              secondaryLabel="现行模具基准"
+              height={208}
+            />
+            <div className="mt-3 divide-y divide-[#EDF2F7] border-t border-[#EDF2F7]">
+              {minedProfile.dimensionDiffs.map((d) => (
+                <div key={d.label} className="flex items-center justify-between gap-3 py-2.5">
+                  <span className="w-24 shrink-0 font-semibold text-slate-800">{d.label}</span>
+                  <div className="hidden flex-1 sm:block">
+                    <BulletBar
+                      value={d.recommended}
+                      target={d.currentBench}
+                      color={d.delta >= 0 ? '#0F8A5F' : '#D97706'}
+                      height={5}
+                    />
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2.5 tabular-nums">
+                    <span className="text-[11px] text-slate-400">现 {d.currentBench}</span>
+                    <span className="text-[11px] text-slate-500">均 {d.starAvg}</span>
+                    <span className="font-bold text-[#1D46B8]">荐 {d.recommended}</span>
+                    <span
+                      className={`w-10 rounded-full px-1.5 py-0.5 text-center text-[10.5px] font-bold ${
+                        d.delta > 0
+                          ? 'bg-emerald-50 text-[#0F8A5F]'
+                          : d.delta < 0
+                          ? 'bg-amber-50 text-[#B45309]'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {d.delta > 0 ? `+${d.delta}` : d.delta}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </DrawerSection>
+
+          <DrawerSection
+            title="标杆群体高频原厂认证"
+            icon={<ShieldCheck className="h-3.5 w-3.5" />}
+            tone="emerald"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {minedProfile.topStarVendors.map((v) => (
+                  <VendorLogo key={v} brand={v} size="xs" variant="pill" />
+                ))}
+              </div>
+              {minedProfile.newVendorsToInclude.length > 0 ? (
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                  建议新增：{minedProfile.newVendorsToInclude.join('、')}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F8A5F]">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  与现行模具厂家一致
+                </span>
+              )}
+            </div>
+          </DrawerSection>
+        </div>
+      </Drawer>
+
+      <EmployeeIdpDrawer
+        employee={activeIdpEmp}
+        onClose={() => setIdpEmpId(null)}
+      />
+
+      <TalentRoiAnalyticsDrawer
+        open={roiOpen}
+        onClose={() => setRoiOpen(false)}
+      />
+
+      <Employee360Drawer />
+    </PageShell>
+  );
+};

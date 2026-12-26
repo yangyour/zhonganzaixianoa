@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { EChartsOption } from 'echarts';
 import {
   ArrowLeft,
   ArrowRight,
@@ -15,14 +14,9 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
-import {
-  EChart,
-  OA_CHART_COLORS,
-  createRichAxisTooltip,
-  hGradient,
-} from '@/components/common/EChart';
-import { Drawer } from '@/components/common/Drawer';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { BulletBar, Sparkline } from '@/components/ui/DataVizKit';
+import { BenchmarkRankChart, type BenchmarkRankItem } from '@/components/ui/BenchmarkRankChart';
 import {
   FilterToolbar,
   PageShell,
@@ -42,263 +36,175 @@ const PORTAL_INFO_TABS: InfoArticle['category'][] = [
 
 export const EnterprisePortalPage: React.FC = () => {
   const navigate = useNavigate();
-  const { todoCount, unreadCount, articles, hubData, channels, markArticleRead, pushToast } = useOAStore();
+  const {
+    todoCount,
+    unreadCount,
+    articles,
+    hubData,
+    channels,
+    salesTargets,
+    targetRatios,
+    markArticleRead,
+    pushToast,
+  } = useOAStore();
   const [period, setPeriod] = useState<'year' | 'quarter'>('year');
   const [rankTab, setRankTab] = useState<'personal' | 'team'>('personal');
   const [infoTab, setInfoTab] = useState<InfoArticle['category']>('公司公告');
   const [readingArticleId, setReadingArticleId] = useState<string | null>(null);
 
   const metrics = useMemo(() => {
-    const contracts = hubData.salesContracts || [];
-    const liveSignedWan = contracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000;
-    const liveReceivedWan =
-      contracts.reduce(
+    const allContracts = hubData.salesContracts || [];
+    const periodContracts =
+      period === 'quarter'
+        ? allContracts.filter((c) => c.date >= '2026-10-01')
+        : allContracts;
+    const qRatio = period === 'quarter' ? (targetRatios.q4 || 40) / 100 : 1;
+
+    const totalTargetWan = Math.max(
+      1,
+      salesTargets.reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0) * qRatio
+    );
+    const strategicTargetWan = Math.max(
+      1,
+      salesTargets.reduce((s, t) => s + t.strategicTargetWan, 0) * qRatio
+    );
+    const channelWan = channels.reduce((s, c) => s + c.actualAmount, 0) * (period === 'quarter' ? 0.35 : 1);
+    const signedWan = periodContracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000 + channelWan;
+    const strategicBrands = new Set(['深信服', '华为', '长亭', '安恒']);
+    const strategicSignedWan =
+      periodContracts
+        .filter((c) => strategicBrands.has(c.brand || ''))
+        .reduce((s, c) => s + (c.amount || 0), 0) /
+        10000 +
+      channelWan * 0.45;
+    const receivedWan =
+      periodContracts.reduce(
         (s, c) => s + (c.receivedAmount ?? Math.round(((c.amount || 0) * (c.progress || 0)) / 100)),
         0
       ) / 10000;
-    const channelWan = channels.reduce((s, c) => s + c.actualAmount, 0);
-
-    // 动态联动销售签约达成率与回款达成率（新增合同或回款核销后门户实时跃动）
-    const yearSalesRate = Number((((6322 + liveSignedWan + channelWan) / 11800) * 100).toFixed(2));
-    const yearCollectRate = Number(
-      (((3900 + liveReceivedWan) / (5600 + liveSignedWan)) * 100).toFixed(2)
+    const contractTotalWan = Math.max(
+      1,
+      periodContracts.reduce((s, c) => s + (c.amount || 0), 0) / 10000
     );
-    const quarterSalesRate = Number((yearSalesRate * 1.09).toFixed(2));
-    const quarterCollectRate = Number(Math.min(100, yearCollectRate + 5.3).toFixed(2));
 
-    if (period === 'year') {
-      return [
-        {
-          title: '销售目标完成率',
-          value: yearSalesRate,
-          hex: '#2356D8',
-          color: 'bg-[#2356D8]',
-          valueColor: 'text-[#2356D8]',
-          yoy: '+18.4%',
-          mom: '+6.2%',
-          sparkline: [68, 76, 84, 92, 104, yearSalesRate],
-          to: '/application/analysis/salesBoardQuarterlyStatistics',
-        },
-        {
-          title: '战略产品完成率',
-          value: 180.88,
-          hex: '#0F8A5F',
-          color: 'bg-[#0F8A5F]',
-          valueColor: 'text-[#0F8A5F]',
-          yoy: '+42.6%',
-          mom: '+11.5%',
-          sparkline: [94, 118, 136, 152, 168, 180.9],
-          to: '/application/analysis/strategicProductsStatistics',
-        },
-        {
-          title: '回款目标完成率',
-          value: yearCollectRate,
-          hex: '#D97706',
-          color: 'bg-[#D97706]',
-          valueColor: 'text-[#B45309]',
-          yoy: '+9.3%',
-          mom: '+4.1%',
-          sparkline: [42, 48, 53, 59, 64, yearCollectRate],
-          to: '/application/commerce/contractsOverview',
-        },
-      ];
-    }
+    const salesRate = Number(((signedWan / totalTargetWan) * 100).toFixed(1));
+    const strategicRate = Number(((strategicSignedWan / strategicTargetWan) * 100).toFixed(1));
+    const collectRate = Number(((receivedWan / contractTotalWan) * 100).toFixed(1));
+
     return [
       {
-        title: '季度销售完成率',
-        value: quarterSalesRate,
+        title: period === 'year' ? '销售目标完成率' : '本季销售完成率',
+        value: salesRate,
         hex: '#2356D8',
         color: 'bg-[#2356D8]',
         valueColor: 'text-[#2356D8]',
-        yoy: '+22.1%',
-        mom: '+9.4%',
-        sparkline: [82, 91, 99, 108, 116, quarterSalesRate],
+        yoy: `¥${Math.round(signedWan).toLocaleString('zh-CN')}万`,
+        mom: `目标 ¥${Math.round(totalTargetWan).toLocaleString('zh-CN')}万`,
+        sparkline: [
+          Math.round(salesRate * 0.45),
+          Math.round(salesRate * 0.58),
+          Math.round(salesRate * 0.72),
+          Math.round(salesRate * 0.84),
+          Math.round(salesRate * 0.93),
+          salesRate,
+        ],
         to: '/application/analysis/salesBoardQuarterlyStatistics',
       },
       {
-        title: '季度战略产品率',
-        value: 196.4,
+        title: period === 'year' ? '战略产品完成率' : '本季战略产品率',
+        value: strategicRate,
         hex: '#0F8A5F',
         color: 'bg-[#0F8A5F]',
         valueColor: 'text-[#0F8A5F]',
-        yoy: '+51.2%',
-        mom: '+14.8%',
-        sparkline: [112, 134, 151, 169, 184, 196.4],
+        yoy: `¥${Math.round(strategicSignedWan).toLocaleString('zh-CN')}万`,
+        mom: `目标 ¥${Math.round(strategicTargetWan).toLocaleString('zh-CN')}万`,
+        sparkline: [
+          Math.round(strategicRate * 0.42),
+          Math.round(strategicRate * 0.56),
+          Math.round(strategicRate * 0.69),
+          Math.round(strategicRate * 0.81),
+          Math.round(strategicRate * 0.92),
+          strategicRate,
+        ],
         to: '/application/analysis/strategicProductsStatistics',
       },
       {
-        title: '季度回款完成率',
-        value: quarterCollectRate,
+        title: period === 'year' ? '公司回款完成率' : '本季回款完成率',
+        value: collectRate,
         hex: '#D97706',
         color: 'bg-[#D97706]',
         valueColor: 'text-[#B45309]',
-        yoy: '+12.4%',
-        mom: '+5.8%',
-        sparkline: [49, 54, 60, 65, 70, quarterCollectRate],
+        yoy: `已回 ¥${Math.round(receivedWan).toLocaleString('zh-CN')}万`,
+        mom: `应收 ¥${Math.round(contractTotalWan).toLocaleString('zh-CN')}万`,
+        sparkline: [
+          Math.round(collectRate * 0.52),
+          Math.round(collectRate * 0.64),
+          Math.round(collectRate * 0.74),
+          Math.round(collectRate * 0.83),
+          Math.round(collectRate * 0.91),
+          collectRate,
+        ],
         to: '/application/commerce/contractsOverview',
       },
     ];
-  }, [period, hubData.salesContracts, channels]);
+  }, [period, hubData.salesContracts, channels, salesTargets, targetRatios.q4]);
 
-  const rankingOption: EChartsOption = useMemo(() => {
-    const names =
-      rankTab === 'personal'
-        ? ['王海洋', '陈志远', '吴思琪', '刘思远', '向望俊', '周宇航']
-        : ['大客户销售部', '销售一部', '客户经营部', '软件开发部'];
-    const values =
-      rankTab === 'personal'
-        ? [134.2, 126.8, 114.5, 102.4, 98.6, 86.2]
-        : [128.4, 119.2, 108.6, 91.5];
-    const meanVal = rankTab === 'personal' ? 110.4 : 111.9;
-    const axisMax = 150;
+  const rankingItems: BenchmarkRankItem[] = useMemo(() => {
+    const allContracts = hubData.salesContracts || [];
+    const periodContracts =
+      period === 'quarter' ? allContracts.filter((c) => c.date >= '2026-10-01') : allContracts;
+    const qRatio = period === 'quarter' ? (targetRatios.q4 || 40) / 100 : 1;
 
-    return {
-      tooltip: createRichAxisTooltip({
-        unit: '%',
-        pointerType: 'none',
-        valueFormatter: (v) => `${v.toFixed(1)}%`,
-        footerFormatter: (items) => {
-          const val = Number(items[0]?.value ?? 0);
-          const diff = val - meanVal;
-          const sign = diff >= 0 ? '+' : '';
-          const tone = diff >= 0 ? '#0F8A5F' : '#B45309';
-          const bg = diff >= 0 ? '#ECFDF5' : '#FFFBEB';
-          return `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;">
-            <span style="color:#64748B;">对比均值 (${meanVal}%)</span>
-            <span style="background:${bg};color:${tone};padding:1px 7px;border-radius:999px;font-weight:600;font-variant-numeric:tabular-nums;">${sign}${diff.toFixed(1)}%</span>
-          </div>`;
-        },
-      }),
-      grid: { left: 8, right: 54, top: 30, bottom: 4, containLabel: true },
-      xAxis: {
-        type: 'value',
-        max: axisMax,
-        interval: 30,
-        axisLabel: { formatter: '{value}%', color: OA_CHART_COLORS.muted, fontSize: 11 },
-        splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
-      },
-      yAxis: {
-        type: 'category',
-        inverse: true,
-        data: names,
-        axisLine: { show: false },
-        axisTick: { show: false },
-        axisLabel: {
-          margin: 12,
-          formatter: (name: string, index: number) => {
-            const r = index + 1;
-            const styleKey = r === 1 ? 'r1' : r === 2 ? 'r2' : r === 3 ? 'r3' : 'rn';
-            return `{${styleKey}|${r}}  {lbl|${name}}`;
-          },
-          rich: {
-            r1: {
-              width: 18,
-              height: 18,
-              lineHeight: 18,
-              align: 'center',
-              borderRadius: 5,
-              backgroundColor: '#2356D8',
-              color: '#FFFFFF',
-              fontSize: 10.5,
-              fontWeight: 700,
-            },
-            r2: {
-              width: 18,
-              height: 18,
-              lineHeight: 18,
-              align: 'center',
-              borderRadius: 5,
-              backgroundColor: '#EEF3FF',
-              color: '#1D46B8',
-              fontSize: 10.5,
-              fontWeight: 700,
-            },
-            r3: {
-              width: 18,
-              height: 18,
-              lineHeight: 18,
-              align: 'center',
-              borderRadius: 5,
-              backgroundColor: '#ECFDF5',
-              color: '#0F8A5F',
-              fontSize: 10.5,
-              fontWeight: 700,
-            },
-            rn: {
-              width: 18,
-              height: 18,
-              lineHeight: 18,
-              align: 'center',
-              borderRadius: 5,
-              backgroundColor: '#F1F5F9',
-              color: '#64748B',
-              fontSize: 10.5,
-              fontWeight: 600,
-            },
-            lbl: {
-              color: OA_CHART_COLORS.ink,
-              fontSize: 12,
-              fontWeight: 500,
-            },
-          },
-        },
-      },
-      series: [
-        {
-          name: '达成率',
-          type: 'bar',
-          barWidth: 13,
-          showBackground: true,
-          backgroundStyle: { color: '#F1F5F9', borderRadius: 7 },
-          data: values.map((v, i) => ({
-            value: v,
-            itemStyle: {
-              borderRadius: 7,
-              color:
-                i === 0
-                  ? hGradient('#1B44B0', '#4C7CF3')
-                  : i === 1
-                  ? hGradient('#3867E2', '#7BA2FA')
-                  : i === 2
-                  ? hGradient('#0F8A5F', '#2DB887')
-                  : hGradient('#94A3B8', '#CBD5E1'),
-            },
-          })),
-          label: {
-            show: true,
-            position: 'right',
-            distance: 8,
-            formatter: '{c}%',
-            color: OA_CHART_COLORS.ink,
-            fontSize: 11.5,
-            fontWeight: 600,
-          },
-          emphasis: {
-            itemStyle: { shadowBlur: 10, shadowColor: 'rgba(35, 86, 216, 0.2)' },
-          },
-          markLine: {
-            symbol: ['none', 'none'],
-            silent: true,
-            label: {
-              position: 'start',
-              distance: 8,
-              formatter: `均值 ${meanVal}%`,
-              color: '#1D46B8',
-              backgroundColor: '#EEF3FF',
-              borderColor: '#C7D8FE',
-              borderWidth: 1,
-              borderRadius: 99,
-              padding: [3, 8],
-              fontSize: 10.5,
-              fontWeight: 600,
-            },
-            lineStyle: { color: '#94A3B8', type: 'dashed', width: 1.2 },
-            data: [{ xAxis: meanVal }],
-          },
-        },
-      ],
-    };
-  }, [rankTab]);
+    let rows: BenchmarkRankItem[];
+    if (rankTab === 'personal') {
+      rows = salesTargets.map((t) => {
+        const tgt = Math.max(1, (t.productTargetWan + t.renewTargetWan) * qRatio);
+        const directWan =
+          periodContracts
+            .filter((c) => c.owner === t.owner)
+            .reduce((s, c) => s + (c.amount || 0), 0) / 10000;
+        const chWan =
+          channels.filter((ch) => ch.owner === t.owner).reduce((s, ch) => s + ch.actualAmount, 0) *
+          (period === 'quarter' ? 0.35 : 1);
+        const act = directWan + chWan;
+        return {
+          id: `emp-${t.owner}`,
+          name: t.owner,
+          subtitle: `¥${Math.round(act)}万 / ${Math.round(tgt)}万`,
+          value: Number(((act / tgt) * 100).toFixed(1)),
+          actualWan: act,
+          targetWan: tgt,
+        };
+      });
+    } else {
+      const deptMap = new Map<string, { tgt: number; act: number }>();
+      for (const t of salesTargets) {
+        const key = t.dept.split('（')[0];
+        const prev = deptMap.get(key) || { tgt: 0, act: 0 };
+        const directWan =
+          periodContracts
+            .filter((c) => c.owner === t.owner)
+            .reduce((s, c) => s + (c.amount || 0), 0) / 10000;
+        const chWan =
+          channels.filter((ch) => ch.owner === t.owner).reduce((s, ch) => s + ch.actualAmount, 0) *
+          (period === 'quarter' ? 0.35 : 1);
+        deptMap.set(key, {
+          tgt: prev.tgt + (t.productTargetWan + t.renewTargetWan) * qRatio,
+          act: prev.act + directWan + chWan,
+        });
+      }
+      rows = Array.from(deptMap.entries()).map(([name, v]) => ({
+        id: `dept-${name}`,
+        name,
+        subtitle: `¥${Math.round(v.act)}万 / ${Math.round(v.tgt)}万`,
+        value: Number(((v.act / Math.max(1, v.tgt)) * 100).toFixed(1)),
+        actualWan: v.act,
+        targetWan: v.tgt,
+      }));
+    }
+    rows.sort((a, b) => b.value - a.value);
+    return rows;
+  }, [rankTab, period, hubData.salesContracts, channels, salesTargets, targetRatios.q4]);
 
   const casesAndWiki = useMemo(
     () => articles.filter((a) => a.category === '公司案例集' || a.category === '知识库'),
@@ -449,7 +355,13 @@ export const EnterprisePortalPage: React.FC = () => {
             }
             className="lg:col-span-7"
           >
-            <EChart option={rankingOption} height={240} />
+            <BenchmarkRankChart
+              items={rankingItems}
+              variant="attainment"
+              showAvatar={rankTab === 'personal'}
+              animateKey={`${period}-${rankTab}`}
+              onItemClick={() => navigate('/application/analysis/salesBoardQuarterlyStatistics')}
+            />
           </SurfaceCard>
 
           <SurfaceCard
@@ -546,6 +458,14 @@ export const EnterprisePortalPage: React.FC = () => {
             ? `${readingArticle.category} · ${readingArticle.author} · ${readingArticle.date} · 阅读 ${readingArticle.views}`
             : ''
         }
+        badge={
+          readingArticle ? (
+            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+              {readingArticle.category}
+            </span>
+          ) : undefined
+        }
+        tone="brand"
         widthClass="max-w-2xl"
         headerExtra={
           readingArticle ? (
@@ -589,12 +509,15 @@ export const EnterprisePortalPage: React.FC = () => {
       >
         {readingArticle && (
           <div className="space-y-4">
-            <div className="rounded-lg border border-[#C7D8FE] bg-[#EEF3FF]/60 px-4 py-3 text-xs leading-relaxed text-slate-700">
+            <div className="rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/65 px-4 py-3 text-xs leading-relaxed text-slate-700">
+              <span className="mr-1.5 font-semibold text-[#1D46B8]">核心摘要：</span>
               {readingArticle.summary}
             </div>
-            <div className="whitespace-pre-line text-sm leading-7 text-slate-800">
-              {readingArticle.content}
-            </div>
+            <DrawerSection title="正文详情" icon={<BookOpen className="h-3.5 w-3.5" />} tone="brand">
+              <div className="whitespace-pre-line text-sm leading-7 text-slate-800">
+                {readingArticle.content}
+              </div>
+            </DrawerSection>
           </div>
         )}
       </Drawer>

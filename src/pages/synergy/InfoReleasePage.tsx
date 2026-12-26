@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { BookOpen, Plus } from 'lucide-react';
 import { getLeafChipStyle, getNavIcon } from '@/config/navIcons';
 import { useOAStore } from '@/store/OAStoreContext';
-import { Drawer } from '@/components/common/Drawer';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import {
   AvatarChip,
   DataTableCard,
@@ -249,10 +249,27 @@ export const InfoReleasePage: React.FC = () => {
         onClose={() => setReading(null)}
         title={reading?.title || ''}
         subtitle={reading ? `${reading.category} · ${reading.author} · ${reading.date}` : ''}
+        badge={
+          reading ? (
+            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+              {reading.category}
+            </span>
+          ) : undefined
+        }
+        tone="brand"
         widthClass="max-w-2xl"
       >
         {reading && (
-          <div className="whitespace-pre-line text-sm leading-7 text-slate-800">{reading.content}</div>
+          <div className="space-y-4">
+            {reading.summary && (
+              <div className="rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/60 px-4 py-3 text-xs leading-relaxed text-slate-700">
+                {reading.summary}
+              </div>
+            )}
+            <DrawerSection title="资讯正文" icon={<BookOpen className="h-3.5 w-3.5" />} tone="brand">
+              <div className="whitespace-pre-line text-sm leading-7 text-slate-800">{reading.content}</div>
+            </DrawerSection>
+          </div>
         )}
       </Drawer>
 
@@ -260,6 +277,8 @@ export const InfoReleasePage: React.FC = () => {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="发布资讯"
+        subtitle="发布企业公告、业务制度与知识库案例，自动推送至企业门户"
+        tone="brand"
         widthClass="max-w-lg"
         footer={
           <div className="ml-auto flex gap-2">
@@ -288,45 +307,47 @@ export const InfoReleasePage: React.FC = () => {
               }}
               className="oa-btn-brand text-xs"
             >
-              发布
+              立即发布
             </button>
           </div>
         }
       >
-        <div className="space-y-4 text-xs">
-          <div>
-            <label className="mb-1.5 block font-medium text-slate-600">标题 *</label>
-            <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} className="oa-input" />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
+        <DrawerSection title="资讯内容编辑" icon={<Plus className="h-3.5 w-3.5" />} tone="brand">
+          <div className="space-y-4 text-xs">
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">栏目</label>
-              <select
-                value={newCat}
-                onChange={(e) => setNewCat(e.target.value as InfoArticle['category'])}
-                className="oa-input"
-              >
-                {CATEGORIES.filter((c) => c !== '全部').map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <label className="mb-1.5 block font-medium text-slate-600">标题 *</label>
+              <input value={newTitle} onChange={(e) => setNewTitle(e.target.value)} className="oa-input" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">栏目</label>
+                <select
+                  value={newCat}
+                  onChange={(e) => setNewCat(e.target.value as InfoArticle['category'])}
+                  className="oa-input"
+                >
+                  {CATEGORIES.filter((c) => c !== '全部').map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">可见范围</label>
+                <input value={newAudience} onChange={(e) => setNewAudience(e.target.value)} className="oa-input" />
+              </div>
             </div>
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">可见范围</label>
-              <input value={newAudience} onChange={(e) => setNewAudience(e.target.value)} className="oa-input" />
+              <label className="mb-1.5 block font-medium text-slate-600">摘要</label>
+              <input value={newSummary} onChange={(e) => setNewSummary(e.target.value)} className="oa-input" />
+            </div>
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-600">正文 *</label>
+              <textarea rows={6} value={newContent} onChange={(e) => setNewContent(e.target.value)} className="oa-input" />
             </div>
           </div>
-          <div>
-            <label className="mb-1.5 block font-medium text-slate-600">摘要</label>
-            <input value={newSummary} onChange={(e) => setNewSummary(e.target.value)} className="oa-input" />
-          </div>
-          <div>
-            <label className="mb-1.5 block font-medium text-slate-600">正文 *</label>
-            <textarea rows={6} value={newContent} onChange={(e) => setNewContent(e.target.value)} className="oa-input" />
-          </div>
-        </div>
+        </DrawerSection>
       </Drawer>
     </PageShell>
   );

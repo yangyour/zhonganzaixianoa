@@ -2,14 +2,14 @@ import React, { useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import { Award, BarChart3, Download, GitMerge, Layers, PieChart, Printer, TrendingUp } from 'lucide-react';
 import {
+  DonutBreakdown,
   EChart,
   OA_CHART_COLORS,
   areaFade,
-  createDonutOption,
   createRichAxisTooltip,
-  hGradient,
   vGradient,
 } from '@/components/common/EChart';
+import { BenchmarkRankChart, type BenchmarkRankItem } from '@/components/ui/BenchmarkRankChart';
 import {
   FilterToolbar,
   MetricBand,
@@ -104,73 +104,63 @@ export const ChannelAnalyticsPage: React.FC = () => {
         {
           name: '直签客户签约',
           type: 'line',
-          smooth: 0.35,
+          smooth: 0.38,
+          showSymbol: false,
+          symbol: 'circle',
+          symbolSize: 8,
           data: [540, 590, 680, 650, 720, 795],
           lineStyle: { width: 2.5, color: OA_CHART_COLORS.cobalt },
-          itemStyle: { color: OA_CHART_COLORS.cobalt },
-          areaStyle: { color: areaFade('35, 86, 216', 0.2, 0.01) },
+          itemStyle: { color: OA_CHART_COLORS.cobalt, borderColor: '#FFFFFF', borderWidth: 2 },
+          areaStyle: { color: areaFade('35, 86, 216', 0.22, 0.01) },
+          emphasis: { focus: 'series' },
+          blur: { lineStyle: { opacity: 0.25 } },
         },
         {
           name: '渠道伙伴签约',
           type: 'line',
-          smooth: 0.35,
-          data: [460, 510, 610, 580, 645, 725],
+          smooth: 0.38,
+          showSymbol: false,
+          symbol: 'circle',
+          symbolSize: 8,
+          data: [460, 510, 610, 645, 705, 765],
           lineStyle: { width: 2.5, color: OA_CHART_COLORS.emerald },
-          itemStyle: { color: OA_CHART_COLORS.emerald },
-          areaStyle: { color: areaFade('15, 138, 95', 0.2, 0.01) },
+          itemStyle: { color: OA_CHART_COLORS.emerald, borderColor: '#FFFFFF', borderWidth: 2 },
+          areaStyle: { color: areaFade('15, 138, 95', 0.18, 0.01) },
+          emphasis: { focus: 'series' },
+          blur: { lineStyle: { opacity: 0.25 } },
         },
       ],
     }),
     []
   );
 
-  const regionDonutOption: EChartsOption = useMemo(() => {
-    const regionTotals = ['华南大区', '华东大区', '华北大区', '西南大区'].map((r, i) => ({
-      name: r,
-      value: Math.round(
-        channels.filter((c) => c.region === r).reduce((s, c) => s + c.actualAmount, 0) * scale
-      ),
-      color: [OA_CHART_COLORS.cobalt, OA_CHART_COLORS.emerald, OA_CHART_COLORS.amber, OA_CHART_COLORS.teal][i],
-    }));
-    return createDonutOption({
-      unit: '万',
-      centerValue: `${summary.rate}%`,
-      centerLabel: '总达成率',
-      data: regionTotals,
-    });
-  }, [channels, scale, summary.rate]);
-
-  const regionEvents = useMemo(
-    () => ({
-      click: (params: unknown) => {
-        const name = (params as { name?: string })?.name;
-        if (name) setRegion((prev) => (prev === name ? '全部大区' : name));
-      },
-    }),
-    []
+  const regionDonutData = useMemo(
+    () =>
+      ['华南大区', '华东大区', '华北大区', '西南大区'].map((r, i) => ({
+        name: r,
+        value: Math.round(
+          channels.filter((c) => c.region === r).reduce((s, c) => s + c.actualAmount, 0) * scale
+        ),
+        color: [OA_CHART_COLORS.cobalt, OA_CHART_COLORS.emerald, OA_CHART_COLORS.amber, OA_CHART_COLORS.teal][i],
+      })),
+    [channels, scale]
   );
 
-  const rankOption: EChartsOption = useMemo(() => {
-    const sorted = [...visibleChannels].sort((a, b) => a.actualAmount - b.actualAmount);
-    return {
-      tooltip: createRichAxisTooltip({ unit: '万', pointerType: 'shadow' }),
-      grid: { left: 6, right: 44, top: 8, bottom: 8, containLabel: true },
-      xAxis: { type: 'value', show: false },
-      yAxis: {
-        type: 'category',
-        data: sorted.map((c) => c.name.slice(0, 8)),
-      },
-      series: [
-        {
-          name: '累计签约',
-          type: 'bar',
-          barMaxWidth: 16,
-          data: sorted.map((c) => Math.round(c.actualAmount * scale)),
-          itemStyle: { color: hGradient('#2356D8', '#0F8A5F'), borderRadius: [0, 6, 6, 0] },
-          label: { show: true, position: 'right', formatter: '¥{c}万', fontSize: 11, fontWeight: 700, color: '#0F172A' },
-        },
-      ],
-    };
+  const channelRankItems: BenchmarkRankItem[] = useMemo(() => {
+    return [...visibleChannels]
+      .sort((a, b) => b.actualAmount - a.actualAmount)
+      .map((c) => {
+        const act = Math.round(c.actualAmount * scale);
+        const tgt = Math.round(c.annualTarget * scale);
+        return {
+          id: c.id,
+          name: c.name,
+          subtitle: `${c.region} · ${c.tier}`,
+          value: act,
+          actualWan: act,
+          targetWan: tgt,
+        };
+      });
   }, [visibleChannels, scale]);
 
   return (
@@ -266,13 +256,30 @@ export const ChannelAnalyticsPage: React.FC = () => {
             <EChart option={partnerCompareOption} height={240} />
           </SurfaceCard>
           <SurfaceCard title="各大区渠道贡献占比（点击环段筛选）" icon={<PieChart className="h-3.5 w-3.5" />} tone="emerald" className="lg:col-span-5">
-            <EChart option={regionDonutOption} height={240} onEvents={regionEvents} />
+            <div className="flex min-h-[240px] items-center justify-center py-2">
+              <DonutBreakdown
+                data={regionDonutData}
+                centerValue={`${summary.rate}%`}
+                centerLabel="总达成率"
+                unit="万"
+                layout="side"
+                ringSize={160}
+                activeName={region === '全部大区' ? '全部' : region}
+                onSelect={(name) => setRegion((prev) => (prev === name ? '全部大区' : name))}
+                className="w-full justify-center"
+              />
+            </div>
           </SurfaceCard>
           <SurfaceCard title="直签客户 × 渠道伙伴双轨增长趋势" icon={<TrendingUp className="h-3.5 w-3.5" />} tone="brand" className="lg:col-span-7">
             <EChart option={dualTrackTrendOption} height={228} />
           </SurfaceCard>
           <SurfaceCard title="渠道伙伴签约贡献排行" icon={<Award className="h-3.5 w-3.5" />} tone="amber" className="lg:col-span-5">
-            <EChart option={rankOption} height={228} />
+            <BenchmarkRankChart
+              items={channelRankItems}
+              variant="amount"
+              compact
+              animateKey={`${quarter}-${region}`}
+            />
           </SurfaceCard>
         </div>
 

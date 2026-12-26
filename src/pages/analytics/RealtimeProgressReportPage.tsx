@@ -16,14 +16,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DonutBreakdown,
   EChart,
   OA_CHART_COLORS,
-  createDonutOption,
   createRichAxisTooltip,
   vGradient,
 } from '@/components/common/EChart';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { Drawer } from '@/components/common/Drawer';
+import { Drawer, DrawerKvGrid, DrawerSection, DrawerStepRail } from '@/components/common/Drawer';
+import { RingGauge } from '@/components/ui/DataVizKit';
 import {
   AvatarChip,
   DataTableCard,
@@ -75,7 +76,21 @@ function computeDueBadge(dueDate: string, done: boolean): { text: string; cls: s
 }
 
 export const RealtimeProgressReportPage: React.FC = () => {
-  const { projects, channels, hubData, advanceRealtimeProgress, hasPermission, pushToast } = useOAStore();
+  const {
+    visibleProjects,
+    channels,
+    getVisibleHubRows,
+    canViewRecord,
+    advanceRealtimeProgress,
+    hasPermission,
+    pushToast,
+  } = useOAStore();
+  const visibleDeliveries = getVisibleHubRows('projectDelivery');
+  const visibleSalesContracts = getVisibleHubRows('salesContracts');
+  const visibleChannels = useMemo(
+    () => channels.filter((ch) => canViewRecord({ owner: ch.owner })),
+    [canViewRecord, channels]
+  );
   const canUnmaskAmount = hasPermission('field:unmaskAmount');
   const canExport = hasPermission('data:export');
 
@@ -98,15 +113,16 @@ export const RealtimeProgressReportPage: React.FC = () => {
 
   const rows: ProgressRow[] = useMemo(() => {
     const todayMs = new Date(getTodayStr()).getTime();
-    const projectRows: ProgressRow[] = projects.slice(0, 8).map((p, idx) => {
+    const projectRows: ProgressRow[] = visibleProjects.slice(0, 8).map((p, idx) => {
       const stageMap: Record<string, number> = {
-        线索挖掘: 15,
-        需求挖掘: 30,
-        方案评估: 48,
-        标书评审: 62,
-        商务谈判: 76,
-        合同签约: 90,
-        赢单交付: 100,
+        需求挖掘: 20,
+        方案评估: 30,
+        项目立项: 50,
+        采购准备: 60,
+        采购执行: 70,
+        项目中标: 90,
+        合同签约: 100,
+        '丢单/取消': 0,
       };
       const pct = stageMap[p.stage] ?? 50;
       const health: ProgressRow['health'] =
@@ -136,7 +152,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
       };
     });
 
-    const deliveryRows: ProgressRow[] = (hubData.projectDelivery || []).map((d) => {
+    const deliveryRows: ProgressRow[] = visibleDeliveries.map((d) => {
       const pct = d.progress ?? 0;
       const done = d.status === '完成' || pct >= 100;
       const checked = (d.deliveryChecks || []).filter(Boolean).length;
@@ -167,7 +183,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
       };
     });
 
-    const contractRows: ProgressRow[] = (hubData.salesContracts || []).map((sc) => {
+    const contractRows: ProgressRow[] = visibleSalesContracts.map((sc) => {
       const total = sc.amount || 0;
       const received = sc.receivedAmount ?? Math.round((total * (sc.progress || 0)) / 100);
       const pct = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : sc.progress ?? 0;
@@ -199,7 +215,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
       };
     });
 
-    const channelRows: ProgressRow[] = channels.slice(0, 4).map((ch) => {
+    const channelRows: ProgressRow[] = visibleChannels.slice(0, 4).map((ch) => {
       const pct = Math.min(100, Math.round((ch.actualAmount / Math.max(1, ch.annualTarget)) * 100));
       return {
         id: `rp-ch-${ch.id}`,
@@ -221,7 +237,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
     });
 
     return [...projectRows, ...deliveryRows, ...contractRows, ...channelRows];
-  }, [projects, hubData.projectDelivery, hubData.salesContracts, channels, lastSynced]);
+  }, [visibleProjects, visibleDeliveries, visibleSalesContracts, visibleChannels, lastSynced]);
 
   const activeRow = useMemo(
     () => rows.find((r) => r.id === activeRowId) || null,
@@ -289,19 +305,13 @@ export const RealtimeProgressReportPage: React.FC = () => {
     };
   }, [rows, deptFilter]);
 
-  const healthDonutOption: EChartsOption = useMemo(
-    () =>
-      createDonutOption({
-        unit: '项',
-        centerValue: `${stats.avg}%`,
-        centerLabel: '综合进度',
-        data: [
-          { name: '正常推进', value: rows.filter((r) => r.health === '正常推进').length, color: OA_CHART_COLORS.cobalt },
-          { name: '已完成', value: stats.doneCount, color: OA_CHART_COLORS.emerald },
-          { name: '临期关注', value: stats.warnCount, color: OA_CHART_COLORS.amber },
-          { name: '风险预警', value: stats.riskCount, color: OA_CHART_COLORS.crimson },
-        ],
-      }),
+  const healthDonutData = useMemo(
+    () => [
+      { name: '正常推进', value: rows.filter((r) => r.health === '正常推进').length, color: OA_CHART_COLORS.cobalt },
+      { name: '已完成', value: stats.doneCount, color: OA_CHART_COLORS.emerald },
+      { name: '临期关注', value: stats.warnCount, color: OA_CHART_COLORS.amber },
+      { name: '风险预警', value: stats.riskCount, color: OA_CHART_COLORS.crimson },
+    ],
     [rows, stats]
   );
 
@@ -310,16 +320,6 @@ export const RealtimeProgressReportPage: React.FC = () => {
       click: (params: unknown) => {
         const name = (params as { name?: string })?.name;
         if (name) setDeptFilter((prev) => (prev === name ? '全部' : name));
-      },
-    }),
-    []
-  );
-
-  const healthEvents = useMemo(
-    () => ({
-      click: (params: unknown) => {
-        const name = (params as { name?: ProgressRow['health'] })?.name;
-        if (name) setHealthFilter((prev) => (prev === name ? '全部' : name));
       },
     }),
     []
@@ -487,7 +487,21 @@ export const RealtimeProgressReportPage: React.FC = () => {
           tone="emerald"
           className="lg:col-span-5"
         >
-          <EChart option={healthDonutOption} height={224} onEvents={healthEvents} />
+          <div className="flex min-h-[224px] items-center justify-center py-2">
+            <DonutBreakdown
+              data={healthDonutData}
+              centerValue={`${stats.avg}%`}
+              centerLabel="综合进度"
+              unit="项"
+              layout="side"
+              ringSize={156}
+              activeName={healthFilter}
+              onSelect={(name) =>
+                setHealthFilter((prev) => (prev === name ? '全部' : (name as ProgressRow['health'])))
+              }
+              className="w-full justify-center"
+            />
+          </div>
         </SurfaceCard>
       </div>
 
@@ -602,7 +616,9 @@ export const RealtimeProgressReportPage: React.FC = () => {
         onClose={() => setActiveRowId(null)}
         title={activeRow?.title || ''}
         subtitle={activeRow ? `${activeRow.code} · ${activeRow.category} · 实时同步 ${activeRow.updatedAt}` : ''}
-        widthClass="max-w-xl"
+        badge={activeRow ? <StatusBadge value={activeRow.stage} /> : undefined}
+        tone={activeRow && activeRow.progress >= 100 ? 'emerald' : 'brand'}
+        widthClass="max-w-2xl"
         footer={
           activeRow ? (
             <div className="flex w-full items-center justify-between gap-2">
@@ -621,7 +637,7 @@ export const RealtimeProgressReportPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => advanceProgress(activeRow, 100)}
-                    className="oa-btn-primary text-xs"
+                    className="oa-btn-brand text-xs"
                   >
                     <span>标记已验收闭环</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -633,69 +649,54 @@ export const RealtimeProgressReportPage: React.FC = () => {
         }
       >
         {activeRow && (
-          <div className="space-y-5 text-xs">
-            {/* 5 阶段可视化里程碑进度节点 */}
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <span className="font-semibold text-slate-700">里程碑推进轨迹</span>
-                <span className="text-sm font-bold tabular-nums text-[#2356D8]">{activeRow.progress}%</span>
-              </div>
-              <div className="flex items-center justify-between">
-                {MILESTONE_STEPS.map((step, idx) => {
-                  const threshold = (idx + 1) * 20;
-                  const done = activeRow.progress >= threshold;
-                  const current = !done && activeRow.progress >= idx * 20;
-                  return (
-                    <React.Fragment key={step}>
-                      <div className="flex flex-col items-center gap-1.5">
-                        <span
-                          className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold transition ${
-                            done
-                              ? 'bg-[#0F8A5F] text-white'
-                              : current
-                              ? 'bg-[#2356D8] text-white ring-4 ring-[#2356D8]/15'
-                              : 'bg-[#E2E8F0] text-slate-500'
-                          }`}
-                        >
-                          {done ? <Check className="h-3 w-3 stroke-[3]" /> : idx + 1}
-                        </span>
-                        <span className={`text-[10.5px] ${current ? 'font-semibold text-[#1D46B8]' : 'text-slate-500'}`}>
-                          {step}
-                        </span>
-                      </div>
-                      {idx < MILESTONE_STEPS.length - 1 && (
-                        <div className={`mx-1 mb-5 h-0.5 flex-1 ${done ? 'bg-[#0F8A5F]/70' : 'bg-[#E2E8F0]'}`} />
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#E2E8F0] bg-white p-4">
-              <div>
-                <div className="text-slate-400">责任部门</div>
-                <div className="mt-1 font-semibold text-slate-900">{activeRow.department}</div>
-              </div>
-              <div>
-                <div className="text-slate-400">第一责任人</div>
-                <div className="mt-1 font-semibold text-slate-900">{activeRow.owner}</div>
-              </div>
-              <div>
-                <div className="text-slate-400">当前阶段</div>
-                <div className="mt-1 font-semibold text-[#1D46B8]">{activeRow.stage}</div>
-              </div>
-              <div>
-                <div className="text-slate-400">涉及合同/商机金额</div>
-                <div className="mt-1 font-bold tabular-nums text-slate-900">
-                  {maskAmount(activeRow.amount, canUnmaskAmount)}
+          <div className="space-y-4 text-xs">
+            <DrawerSection>
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-5">
+                  <RingGauge
+                    value={activeRow.progress}
+                    size={62}
+                    strokeWidth={6}
+                    color={activeRow.progress >= 100 ? '#0F8A5F' : '#2356D8'}
+                    subLabel="进度"
+                  />
+                  <div>
+                    <div className="text-[11px] text-slate-400">当前里程碑</div>
+                    <div className="mt-0.5 text-sm font-bold text-[#1D46B8]">{activeRow.stage}</div>
+                  </div>
                 </div>
+                <DrawerKvGrid
+                  cols={2}
+                  className="flex-1"
+                  items={[
+                    { label: '责任部门', value: activeRow.department },
+                    { label: '第一责任人', value: <AvatarChip name={activeRow.owner} size="sm" /> },
+                    {
+                      label: '涉及合同/商机金额',
+                      value: (
+                        <span className="tabular-nums text-[#2356D8]">
+                          {maskAmount(activeRow.amount, canUnmaskAmount)}
+                        </span>
+                      ),
+                    },
+                    {
+                      label: '最近同步时间',
+                      value: <span className="tabular-nums text-slate-600">{activeRow.updatedAt}</span>,
+                    },
+                  ]}
+                />
               </div>
-            </div>
+            </DrawerSection>
 
-            <SurfaceCard title="最新进展说明" tone="brand">
+            <DrawerStepRail
+              steps={MILESTONE_STEPS.map((s) => ({ key: s, label: s }))}
+              currentIndex={Math.min(MILESTONE_STEPS.length - 1, Math.floor(activeRow.progress / 20))}
+              completedAll={activeRow.progress >= 100}
+            />
+
+            <DrawerSection title="最新进展说明" icon={<Activity className="h-3.5 w-3.5" />} tone="brand">
               <p className="leading-relaxed text-slate-600">{activeRow.milestoneNote}</p>
-            </SurfaceCard>
+            </DrawerSection>
           </div>
         )}
       </Drawer>

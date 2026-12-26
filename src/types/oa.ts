@@ -1,6 +1,8 @@
 /**
  * 面向 Go 后端（Gin / Fiber + GORM）的标准领域模型与接口信封定义
  */
+import type { EditionId, FeatureFlagsMap, FeatureKey } from '@/config/editions';
+import type { ProjectStageName } from '@/config/salesSevenSteps';
 
 export interface ApiMeta {
   page: number;
@@ -18,14 +20,27 @@ export interface ApiResponse<T> {
 export type PermissionCode =
   | 'admin:access'
   | 'data:export'
+  | 'data:download'
   | 'data:batchDelete'
   | 'field:unmaskPhone'
   | 'field:unmaskAmount'
   | 'workflow:batchApprove'
   | 'screen:view'
-  | 'channel:manage';
+  | 'channel:manage'
+  | 'kpi:manage'
+  | 'edition:manage';
 
-export type RolePersonaId = 'admin' | 'director' | 'sales' | 'finance';
+export type DataScopeMode = 'ALL' | 'DEPT_AND_SUB' | 'SELF_ONLY' | 'BUSINESS_RELATED';
+
+export type RolePersonaId = 'admin' | 'director' | 'sales' | 'sales_peer' | 'presales' | 'finance';
+
+export interface UserActionOverride {
+  userId: string;
+  userName: string;
+  permission: PermissionCode;
+  effect: 'ALLOW' | 'DENY';
+  reason?: string;
+}
 
 export interface UserProfile {
   id: string;
@@ -39,8 +54,15 @@ export interface UserProfile {
   tenantId?: string;
   isAdmin: boolean;
   personaId?: RolePersonaId;
+  dataScope?: DataScopeMode;
+  managerName?: string;
   authMethod?: '账号密码' | '企业微信 SSO' | '钉钉统一认证' | 'LDAP 域控' | '手机验证码';
   permissions?: PermissionCode[];
+}
+
+export interface EditionStateConfig {
+  editionId: EditionId;
+  features: FeatureFlagsMap;
 }
 
 export type WorkflowStatus = '进行中' | '已完成' | '已作废' | '流程异常' | '审批草稿';
@@ -76,6 +98,7 @@ export interface EquipmentLineItem {
   unit: string;
   qty: number;
   ownQty?: number;
+  listPrice?: number;
   costPrice?: number;
   unitPrice: number;
   taxRate: number;
@@ -83,6 +106,44 @@ export interface EquipmentLineItem {
   isGift?: boolean;
   serviceType?: string;
   serviceYears?: number;
+  serviceStartDate?: string;
+  serviceEndDate?: string;
+  snCode?: string;
+  gatewayId?: string;
+}
+
+export interface PurchasePaymentLine {
+  id: string;
+  supplierName: string;
+  supplierContact: string;
+  supplierPhone: string;
+  brandLine: string;
+  paymentCycle: string;
+  isSpecialPurchase: boolean;
+  purchaseDiscountRate: number;
+  purchaseAmount: number;
+  vendorApprovalNo?: string;
+  customOrderNo?: string;
+}
+
+export interface PriceApprovalFinancials {
+  projectType: '新签销售' | '续费维保';
+  salesStandardPriceTotal: number;
+  salesAmount: number;
+  salesDiscountRate: number;
+  isSpecialPrice: '特价单' | '正价单';
+  purchaseTotalAmount: number;
+  avgPurchaseDiscountRate: number;
+  estimatedExpenseAmount: number;
+  grossProfitAmount: number;
+  grossMarginRate: number;
+  companyMarginRedline: number;
+  customerTier: string;
+  customerPaymentHabit: string;
+  salesPaymentCycle: string;
+  serviceType: '我司服务' | '原厂服务' | '总代服务' | '第三方服务' | '无服务';
+  applyReason: string;
+  purchaseLines: PurchasePaymentLine[];
 }
 
 export interface WorkflowTaskItem {
@@ -114,6 +175,7 @@ export interface WorkflowTaskItem {
   linkedHub?: { hub: OverviewHubType; rowId: string };
   marginRate?: number;
   version?: string;
+  priceApprovalFinancials?: PriceApprovalFinancials;
   contractDetails?: {
     salesType: string;
     contractType: string;
@@ -166,6 +228,8 @@ export interface WorkflowTemplate {
   iconColor: string;
   avgDays: string;
   frequent?: boolean;
+  featureKey?: FeatureKey;
+  hidden?: boolean;
 }
 
 export interface WorkflowDelegation {
@@ -202,12 +266,36 @@ export interface InfoArticle {
   views: number;
 }
 
-export interface CustomerRecord {
+export interface CustomerContactItem {
   id: string;
   name: string;
-  tier: '明星客户' | '金牛客户' | '潜力客户' | '常规客户' | '一般客户';
+  gender: string;
+  dept: string;
+  title: string;
+  tendency: string;
+  authority: string;
+  phone: string;
+  email: string;
+  status?: '在职' | '离职';
+  parentId?: string;
+  stance?: '教练' | '支持者' | '中立者' | '反对者';
+  decisionRole?: '最终决策' | '商务决策' | '选型决策' | '商务评估' | '选型评估' | '普通参与';
+}
+
+export interface CustomerRecord {
+  id: string;
+  code?: string;
+  name: string;
+  shortName?: string;
+  tier: '明星客户' | '金牛客户' | '潜力客户' | '常规客户';
   industry1: string;
   industry2: string;
+  industryPosition?: '领头羊' | '挑战者' | '追随者' | '新势力' | '参与者';
+  customerAgeType?: '老客户' | '新客户';
+  purchasePreference?: string[];
+  relationshipLevel?: '有教练有合作' | '有教练无合作' | '无教练有合作' | '无教练无合作';
+  paymentHabit?: '准时兑付' | '偶有逾期' | '长期欠款';
+  lifecycleStatus?: '初始' | '激活' | '成长' | '成熟' | '繁荣' | '沉默' | '流失';
   salesOwner: string;
   projectOwner: string;
   preSalesOwner: string;
@@ -220,23 +308,160 @@ export interface CustomerRecord {
   satisfaction: number;
   isListed: '是' | '否';
   lastVisitAt: string;
+  unfollowedDays?: number;
+  profileCompleteness?: number;
   projectCount: number;
   source?: string;
   scale?: string;
   address?: string;
   activeStatus?: '高活跃' | '正常' | '低活跃';
   totalAmount?: number;
-  contacts?: {
-    id: string;
-    name: string;
-    gender: string;
-    dept: string;
-    title: string;
-    tendency: string;
-    authority: string;
-    phone: string;
-    email: string;
-  }[];
+  isIronTriangle?: boolean;
+  ironTriangleAdmissionNote?: string;
+  isMspClient?: boolean;
+  mspTenantCode?: string;
+  annualTargetWan?: number;
+  quarterTargetWan?: number;
+  workPlanSummary?: string;
+  followed?: boolean;
+  revenueHistory?: {
+    y2024: number;
+    y2025: number;
+    y2026: number;
+    yoyRate: number;
+  };
+  contacts?: CustomerContactItem[];
+}
+
+export interface StageCheckRecord {
+  passed: boolean;
+  note: string;
+  selectedTags?: string[];
+}
+
+export interface ProjectFollowLog {
+  id: string;
+  date: string;
+  operator: string;
+  stage: ProjectStageName;
+  strategy?: string;
+  plan?: string;
+  content: string;
+  syncDailyReport?: boolean;
+}
+
+export interface ProjectProductLine {
+  id: string;
+  ownerGroup: string;
+  productLine: string;
+  brand?: string;
+  amountWan: number;
+  salesScene: string;
+}
+
+export interface ProjectAnalysisEntry {
+  content: string;
+  achieved: boolean;
+  updatedAt?: string;
+}
+
+export interface ProjectAttachmentItem {
+  id: string;
+  name: string;
+  size: string;
+  uploadedAt: string;
+  uploader?: string;
+}
+
+export interface ProjectClosingSummary {
+  result: 'win' | 'loss';
+  statusDesc: string;
+  actualSignAmountWan?: number;
+  actualSignDate?: string;
+  lossReason?: string;
+  remark: string;
+  updatedAt?: string;
+}
+
+export interface CustomerClaimRequest {
+  id: string;
+  code: string;
+  customerId: string;
+  customerName: string;
+  currentOwner: string;
+  applicant: string;
+  applicantDept: string;
+  approver: string;
+  reasonType: '已有关键人关系' | '原负责人长期未跟进' | '区域/行业协同划分' | '客户主动指定对接';
+  relationDesc: string;
+  status: '待审批' | '已同意' | '已驳回';
+  createdAt: string;
+  handledAt?: string;
+  linkedTaskId?: string;
+}
+
+export interface CustomerTransferRecord {
+  id: string;
+  customerId: string;
+  customerName: string;
+  fromOwner: string;
+  toOwner: string;
+  reasonType: '员工离职交接' | '调岗交接' | '归属申请通过' | '主管统筹调整';
+  syncedProjectCount: number;
+  remark: string;
+  operator: string;
+  transferredAt: string;
+}
+
+export type IronTriangleAdmissionType = '金额阈值准入' | '战略标杆特批' | 'KA客户主导';
+
+export type DeliveryGradeLevel = 'SS' | 'S' | 'A' | '标准';
+
+export interface ProjectPocMeetings {
+  kickoff: boolean;
+  midterm: boolean;
+  report: boolean;
+  signedReportUploaded: boolean;
+}
+
+export interface ProjectDeliveryPreReviews {
+  siteSurvey: boolean;
+  costCoverage: boolean;
+  slaPreAudit: boolean;
+}
+
+export interface ProjectReviewGates {
+  ati: '未触发' | '待评审' | '已通过';
+  atb: '未触发' | '待评审' | '已通过';
+  handoverSigned: boolean;
+  handoverClientGoal?: string;
+  handoverSolutionBoundary?: string;
+  handoverPocConclusion?: string;
+}
+
+export interface DeliveryKcpGates {
+  kcp1: boolean;
+  kcp2: boolean;
+  kcp3: boolean;
+  kcp4: boolean;
+}
+
+export interface DeliveryHandoverSummary {
+  clientGoal: string;
+  solutionBoundary: string;
+  pocConclusion: string;
+  salesOwner: string;
+  preSalesOwner: string;
+  deliveryOwner: string;
+  signedAt?: string;
+}
+
+export interface IronTriangleValueSummary {
+  coachCount: number;
+  productLinesCovered: number;
+  techWinRateBoost: string;
+  annualOutputWan: number;
+  milestoneSummary: string;
 }
 
 export interface ProjectRecord {
@@ -244,9 +469,10 @@ export interface ProjectRecord {
   code: string;
   name: string;
   customerName: string;
+  customerShortName?: string;
   winStatus: '必签' | '可控' | '参与';
   projectStatus: '跟单中' | '签约' | '丢单';
-  riskType: '无风险' | '客情风险' | '商务风险' | '技术风险';
+  riskType: '无风险' | '客情风险' | '商务风险' | '技术风险' | '时间风险';
   projectType: '自产' | '过单';
   followMode: '主导项目' | '选型报价' | '配合跟进';
   driver: string;
@@ -255,15 +481,55 @@ export interface ProjectRecord {
   salesOwner: string;
   preSalesOwner: string;
   afterSalesOwner?: string;
-  stage: '线索挖掘' | '需求挖掘' | '方案评估' | '商务谈判' | '标书评审' | '合同签约' | '赢单交付';
+  stage: ProjectStageName;
   source: string;
   loanStatus: '无借测' | '借测中' | '已退库';
   followCount: number;
   lastFollowAt: string;
-  brand: '华为' | '深信服' | 'IPG' | '文亭';
+  brand: string;
+  /** 未跟进天数（填写日常跟进即清零） */
   stagnantDays?: number;
+  /** 当前阶段停留天数（仅阶段推进清零；>=14天项目分析会，>=30天区域管理平台会） */
+  stageStayDays?: number;
+  stageEnteredAt?: string;
   strategyPlan?: string;
+  isKeyProject?: boolean;
+  operationMode?: 'standard' | 'ironTriangle';
+  ironTriangleCode?: string;
+  admissionType?: IronTriangleAdmissionType;
+  stageSwitchOpen?: boolean;
+  lossReason?: string;
+  techApproved?: boolean;
+  hasProposalFile?: boolean;
+  proposalFileName?: string;
+  forecastMonth?: string;
+  forecastBucket?: '本月冲刺' | '本季必保' | '下季储备';
+  forecastAmountWan?: number;
+  decisionChainSelection?: { role: string; stance: string; contactName?: string }[];
+  stageChecks?: Record<string, StageCheckRecord>;
+  coachCriteriaChecks?: boolean[];
+  winAnalysis?: Record<string, string>;
+  followLogs?: ProjectFollowLog[];
+  pocMeetings?: ProjectPocMeetings;
+  deliveryPreReviews?: ProjectDeliveryPreReviews;
+  reviewGates?: ProjectReviewGates;
+  evidenceFiles?: Record<string, boolean>;
+  ironTriangleValue?: IronTriangleValueSummary;
   items?: EquipmentLineItem[];
+  /** 结构化项目背景（图 5） */
+  background?: string;
+  /** 结构化项目风险详述（图 5） */
+  riskDetail?: string;
+  /** 结构化下一步计划（图 5，可一键同步日报） */
+  nextPlan?: string;
+  /** 多产品线拆分与预签金额明细（图 6） */
+  productLines?: ProjectProductLine[];
+  /** 可自定义项目分析录入与达成开关（图 7–10） */
+  analysisEntries?: Record<string, ProjectAnalysisEntry>;
+  /** 项目分析附件清单（图 10） */
+  analysisAttachments?: ProjectAttachmentItem[];
+  /** 赢单/丢单结项总结（图 6） */
+  closingSummary?: ProjectClosingSummary;
 }
 
 export interface ChannelPartnerRecord {
@@ -314,6 +580,70 @@ export interface LeadItem {
   comments: string[];
 }
 
+export interface PmpRiskLog {
+  id: string;
+  level: '高风险' | '中风险' | '一般关注';
+  title: string;
+  impactDays: number;
+  owner: string;
+  status: '跟进中' | '已化解';
+  createdAt: string;
+}
+
+export interface PmpStakeholder {
+  id: string;
+  role: string;
+  side: '内部' | '客户';
+  name: string;
+  title: string;
+  phone: string;
+  email: string;
+  notified: boolean;
+}
+
+export interface ContractExecRecord {
+  id: string;
+  kind: 'inbound' | 'outbound' | 'invoice' | 'return' | 'address';
+  code: string;
+  date: string;
+  amount?: number;
+  snCodes?: string[];
+  address?: string;
+  remark: string;
+  operator: string;
+}
+
+export interface WecomReplyItem {
+  id: string;
+  sender: string;
+  time: string;
+  text: string;
+  side: 'customer' | 'oa';
+}
+
+export interface WecomGroupBinding {
+  id: string;
+  groupName: string;
+  channelName: string;
+  customerName: string;
+  productLine: string;
+  autoCreate: boolean;
+}
+
+export interface KpiDispatchRecord {
+  id: string;
+  empName: string;
+  templateId: string;
+  templateName: string;
+  cycle: string;
+  period: string;
+  status: '考核中' | '待确认' | '已完成';
+  autoScore: number;
+  calibratedScore?: number;
+  calibrationNote?: string;
+  dispatchedAt: string;
+}
+
 export interface HubRow {
   id: string;
   code: string;
@@ -321,19 +651,140 @@ export interface HubRow {
   customer: string;
   owner: string;
   amount?: number;
+  purchaseAmount?: number;
   receivedAmount?: number;
   invoiceAmount?: number;
   marginRate?: number;
+  salesDiscountRate?: number;
+  purchaseDiscountRate?: number;
+  isSpecialPrice?: boolean;
+  businessType?: '自产' | '过单';
+  serviceType?: string;
+  deliveryAddress?: string;
+  contractExecRecords?: ContractExecRecord[];
   status: string;
   subGroup?: string;
   brand?: string;
   progress?: number;
   date: string;
+  expiryDate?: string;
+  daysToExpiry?: number;
+  snCode?: string;
   extra?: string;
   linkedProjectId?: string;
   linkedContractCode?: string;
+  linkedPurchaseCode?: string;
+  erpSynced?: boolean;
+  financeSynced?: boolean;
+  contractStageNode?: '待审批' | '待采购' | '待入库' | '待出库' | '待交付' | '待核销' | '已完成';
   deliveryChecks?: boolean[];
+  isIronTriangle?: boolean;
+  deliveryGrade?: DeliveryGradeLevel;
+  ironTriangleCode?: string;
+  kcpGates?: DeliveryKcpGates;
+  handoverSummary?: DeliveryHandoverSummary;
+  valueConfirmedAt?: string;
+  pmpChecks?: Record<string, boolean>;
+  pmpRisks?: PmpRiskLog[];
+  pmpStakeholders?: PmpStakeholder[];
+  pmpMeetingMode?: '现场会议' | '视频会议' | '电话沟通';
+  pmpMeetingLocation?: string;
+  pmpStartDate?: string;
+  pmpEndDate?: string;
+  pmpTopologyFile?: string;
+  pmpPlanFile?: string;
+  pmpExecSwitches?: {
+    rackMounted?: boolean;
+    reqDelivered?: boolean;
+    bizVerified?: boolean;
+    clientTrained?: boolean;
+    supportNotified?: boolean;
+    reviewApproved?: boolean;
+    emailSentAt?: string;
+  };
+  pmpActualDays?: number;
+  pmpFollowLogs?: { id: string; date: string; operator: string; content: string }[];
+  pmpClosureFiles?: {
+    completion?: string;
+    acceptance?: string;
+    archive?: string;
+    signDate?: string;
+  };
+  pmpReviewScores?: { label: string; score: number }[];
+  pmpTechOwner?: string;
+  pmpReviewScore?: number;
   renewalChecks?: boolean[];
+  lastYearPremium?: number;
+  renewCount?: number;
+  ticketSource?: '400热线' | '企业微信群截图' | 'MSP平台联动' | '主动巡检';
+  wecomGroupName?: string;
+  wecomChannelName?: string;
+  wecomIssuePoint?: string;
+  wecomScreenshotNote?: string;
+  wecomImageDataUrl?: string;
+  wecomReplies?: WecomReplyItem[];
+  mspTicketNo?: string;
+  mspWorkHours?: number;
+}
+
+export interface MspSyncedTicket {
+  id: string;
+  mspTicketNo: string;
+  customerName: string;
+  customerCode: string;
+  title: string;
+  category: '威胁处置' | '漏洞修复' | '驻场/远程巡检' | '安全策略变更' | '重保值守';
+  severity: '紧急' | '高危' | '中危' | '常规';
+  status: '待响应' | '处理中' | '已闭环';
+  engineer: string;
+  workHours: number;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export interface CustomerAssetItem {
+  id: string;
+  customerName: string;
+  brand: string;
+  productName: string;
+  spec: string;
+  snCode: string;
+  gatewayId: string;
+  qty: number;
+  serviceStart: string;
+  serviceEnd: string;
+  contractCode: string;
+  contractName?: string;
+  status: '在使用' | '即将过保' | '已过保';
+}
+
+export interface KpiTemplateItem {
+  metricCode: string;
+  weight: number;
+  baseline: number;
+  target: number;
+  capped: boolean;
+}
+
+export interface KpiTemplateConfig {
+  id: string;
+  name: string;
+  targetRole: string;
+  cycle: '月度' | '季度' | '年度';
+  items: KpiTemplateItem[];
+  updatedAt: string;
+}
+
+export interface SalesTargetRecord {
+  id: string;
+  owner: string;
+  dept: string;
+  leader: string;
+  year: number;
+  productTargetWan: number;
+  renewTargetWan: number;
+  strategicTargetWan: number;
+  brandTargets: { brand: string; targetWan: number; isStrategic: boolean }[];
 }
 
 export interface LiveActivityEvent {

@@ -29,19 +29,21 @@ export const SalesLeadsPage: React.FC = () => {
   const navigate = useNavigate();
   const {
     user,
-    leads,
+    visibleLeads: leads,
+    methodologyConfig,
     addLead,
     claimLead,
     commentLead,
     convertLeadToProject,
     pushToast,
   } = useOAStore();
+  const leadSources = methodologyConfig.options.customerSources;
   const [tab, setTab] = useState<'pool' | 'mine'>('pool');
   const [keyword, setKeyword] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [newCustomer, setNewCustomer] = useState('');
-  const [newSource, setNewSource] = useState('原厂生态');
+  const [newSource, setNewSource] = useState(leadSources[0] || '原厂生态协同');
   const [newNote, setNewNote] = useState('');
   const [commentTargetId, setCommentTargetId] = useState<string | null>(null);
   const [commentInput, setCommentInput] = useState('');
@@ -129,11 +131,9 @@ export const SalesLeadsPage: React.FC = () => {
             className="oa-input h-8 w-auto py-1 text-xs"
           >
             <option value="">全部来源</option>
-            <option>原厂生态</option>
-            <option>市场活动</option>
-            <option>老客转介绍</option>
-            <option>400咨询</option>
-            <option>自主拓展</option>
+            {Array.from(new Set([...leadSources, ...leads.map((l) => l.source)])).map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
           </select>
           <button type="button" onClick={() => setCreateOpen(true)} className="oa-btn-brand h-8 px-3.5 text-xs">
             <Plus className="h-3.5 w-3.5" />
@@ -300,11 +300,9 @@ export const SalesLeadsPage: React.FC = () => {
           <div>
             <label className="mb-1.5 block font-medium text-slate-600">线索来源</label>
             <select value={newSource} onChange={(e) => setNewSource(e.target.value)} className="oa-input">
-              <option>原厂生态</option>
-              <option>市场活动</option>
-              <option>老客转介绍</option>
-              <option>400咨询</option>
-              <option>自主拓展</option>
+              {leadSources.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
             </select>
           </div>
           <div>

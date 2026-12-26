@@ -10,17 +10,25 @@ import {
 } from '@/components/ui/StripeKit';
 
 export const StartWorkflowPage: React.FC = () => {
-  const { openStartWorkflow } = useOAStore();
+  const { openStartWorkflow, isFeatureEnabled } = useOAStore();
   const [query, setQuery] = useState('');
   const [activeCat, setActiveCat] = useState('全部');
 
+  const visibleTemplates = useMemo(
+    () =>
+      WORKFLOW_TEMPLATES.filter(
+        (t) => !t.hidden && (!t.featureKey || isFeatureEnabled(t.featureKey))
+      ),
+    [isFeatureEnabled]
+  );
+
   const categories = useMemo(
-    () => ['全部', ...Array.from(new Set(WORKFLOW_TEMPLATES.map((t) => t.category)))],
-    []
+    () => ['全部', ...Array.from(new Set(visibleTemplates.map((t) => t.category)))],
+    [visibleTemplates]
   );
 
   const filtered = useMemo(() => {
-    return WORKFLOW_TEMPLATES.filter((t) => {
+    return visibleTemplates.filter((t) => {
       if (activeCat !== '全部' && t.category !== activeCat) return false;
       if (query.trim()) {
         const q = query.trim().toLowerCase();
@@ -32,7 +40,7 @@ export const StartWorkflowPage: React.FC = () => {
       }
       return true;
     });
-  }, [query, activeCat]);
+  }, [visibleTemplates, query, activeCat]);
 
   const grouped = useMemo(() => {
     const map: Record<string, typeof WORKFLOW_TEMPLATES> = {};
@@ -44,7 +52,10 @@ export const StartWorkflowPage: React.FC = () => {
     return Object.entries(map);
   }, [filtered]);
 
-  const frequentTemplates = useMemo(() => WORKFLOW_TEMPLATES.filter((t) => t.frequent), []);
+  const frequentTemplates = useMemo(
+    () => visibleTemplates.filter((t) => t.frequent),
+    [visibleTemplates]
+  );
 
   return (
     <PageShell>

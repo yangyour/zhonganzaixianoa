@@ -10,9 +10,11 @@ import {
   ShieldCheck,
   TrendingUp,
 } from 'lucide-react';
-import { Drawer } from '@/components/common/Drawer';
+import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { VendorLogo } from '@/components/common/VendorLogo';
+import { RingGauge } from '@/components/ui/DataVizKit';
 import { maskPhone } from '@/components/common/PermissionGuard';
 import {
   ActionPill,
@@ -174,7 +176,7 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜索渠道名称、编码、负责人..."
+            placeholder="搜索渠道 / 负责人"
             className="w-52"
           />
         </div>
@@ -319,11 +321,15 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
                             {ch.creditLevel}
                           </span>
                         </div>
-                        <div className="mt-1 flex flex-wrap gap-1">
+                        <div className="mt-1.5 flex flex-wrap gap-1">
                           {ch.brands.map((b) => (
-                            <span key={b} className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-                              {b}
-                            </span>
+                            <VendorLogo
+                              key={b}
+                              brand={b}
+                              size="xs"
+                              variant="pill"
+                              className="!px-2 !py-0.5 !text-[10px] !font-medium"
+                            />
                           ))}
                         </div>
                       </td>
@@ -417,180 +423,242 @@ export const ChannelManagePage: React.FC<ChannelManagePageProps> = ({ mode = 'ar
             ? `${activeChannel.code} · ${activeChannel.tier} · ${activeChannel.region} · 资信 ${activeChannel.creditLevel}`
             : ''
         }
+        badge={activeChannel ? <StatusBadge value={activeChannel.status} /> : undefined}
+        tone={
+          activeChannel && activeChannel.overdueFollowDays > 14 ? 'rose' : 'brand'
+        }
         widthClass="max-w-3xl"
       >
-        {activeChannel && (
-          <div className="space-y-4 text-xs">
-            {/* 抽屉顶部 4 格核心指标速览 */}
-            <div className="grid grid-cols-4 gap-2.5 rounded-xl border border-[#DCE3EE] bg-[#F8FAFC] p-3">
-              <div>
-                <div className="text-[11px] text-slate-400">完成率</div>
-                <div className="mt-0.5 text-sm font-bold tabular-nums text-[#2356D8]">
-                  {Math.round((activeChannel.actualAmount / Math.max(1, activeChannel.annualTarget)) * 100)}%
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-400">阶梯返点</div>
-                <div className="mt-0.5 text-sm font-bold tabular-nums text-[#0F8A5F]">{activeChannel.rebateRate}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-400">覆盖客户</div>
-                <div className="mt-0.5 text-sm font-bold tabular-nums text-slate-900">{activeChannel.activeCustomers} 家</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-400">未跟进天数</div>
-                <div
-                  className={`mt-0.5 text-sm font-bold tabular-nums ${
-                    activeChannel.overdueFollowDays > 14 ? 'text-[#DC2626]' : 'text-slate-900'
-                  }`}
-                >
-                  {activeChannel.overdueFollowDays} 天
-                </div>
-              </div>
-            </div>
-
-            <SegmentedTabs
-              layoutId="channel-drawer-tabs"
-              value={detailTab}
-              onChange={(v) => setDetailTab(v as typeof detailTab)}
-              options={[
-                { value: 'overview', label: '基础档案' },
-                { value: 'performance', label: '业绩返点' },
-                { value: 'brands', label: '授权品牌' },
-                { value: 'follows', label: '跟进时间轴', count: activeChannel.followLogs.length },
-                { value: 'contracts', label: '关联履约', count: activeChannel.contractCount },
-                { value: 'handover', label: '工作交接' },
-                { value: 'credit', label: '资质信用' },
-              ]}
-            />
-
-            {detailTab === 'overview' && (
-              <div className="grid grid-cols-2 gap-3.5 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4">
-                <div><span className="text-slate-400">渠道编码：</span><strong className="font-mono">{activeChannel.code}</strong></div>
-                <div><span className="text-slate-400">合作状态：</span><strong>{activeChannel.status}</strong></div>
-                <div><span className="text-slate-400">归属大区：</span><strong>{activeChannel.region}</strong></div>
-                <div><span className="text-slate-400">渠道经理：</span><strong>{activeChannel.owner}</strong></div>
-                <div><span className="text-slate-400">主要联系人：</span><strong>{activeChannel.contactName}</strong></div>
-                <div>
-                  <span className="text-slate-400">联系电话：</span>
-                  <strong className="font-mono">{maskPhone(activeChannel.contactPhone, canUnmaskPhone)}</strong>
-                </div>
-                <div><span className="text-slate-400">最近跟进：</span><strong>{activeChannel.lastFollowAt}</strong></div>
-                <div><span className="text-slate-400">资信等级：</span><strong className="text-[#0F8A5F]">{activeChannel.creditLevel}</strong></div>
-              </div>
-            )}
-
-            {detailTab === 'performance' && (
-              <SurfaceCard title="年度渠道任务达成与返点核算" tone="brand">
-                <div className="grid grid-cols-3 gap-4">
-                  <div>
-                    <div className="text-slate-400">年度签约目标</div>
-                    <div className="mt-1 text-lg font-bold tabular-nums">¥{activeChannel.annualTarget}万</div>
-                  </div>
-                  <div>
-                    <div className="text-slate-400">累计已完成</div>
-                    <div className="mt-1 text-lg font-bold tabular-nums text-[#2356D8]">¥{activeChannel.actualAmount}万</div>
-                  </div>
-                  <div>
-                    <div className="text-slate-400">预估年度返点</div>
-                    <div className="mt-1 text-lg font-bold tabular-nums text-[#0F8A5F]">
-                      ¥{(activeChannel.actualAmount * (parseFloat(activeChannel.rebateRate) / 100)).toFixed(1)}万
-                    </div>
-                  </div>
-                </div>
-              </SurfaceCard>
-            )}
-
-            {detailTab === 'brands' && (
-              <div className="grid grid-cols-2 gap-2.5">
-                {activeChannel.brands.map((b) => (
-                  <div key={b} className="flex items-center justify-between rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/70 px-4 py-3 font-semibold text-[#1D46B8]">
-                    <span>{b}</span>
-                    <span className="rounded-full bg-white px-2 py-0.5 text-[10.5px] font-medium text-[#0F8A5F]">已授牌</span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {detailTab === 'follows' && (
-              <div className="space-y-4">
-                <div className="flex gap-2">
-                  <input
-                    value={followText}
-                    onChange={(e) => setFollowText(e.target.value)}
-                    placeholder="填写本次渠道拜访或商务跟进纪要，提交后自动清零超期预警..."
-                    className="oa-input flex-1"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!followText.trim()) return;
-                      addChannelFollowUp(activeChannel.id, followText);
-                      setFollowText('');
-                    }}
-                    className="oa-btn-primary shrink-0 text-xs"
-                  >
-                    <MessageSquarePlus className="h-3.5 w-3.5" />
-                    记录跟进
-                  </button>
-                </div>
-                <div className="relative space-y-3 pl-5 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-0.5 before:bg-[#DCE3EE]">
-                  {activeChannel.followLogs.map((log, idx) => (
-                    <div key={log.id} className="relative rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-3.5">
-                      <span
-                        className={`absolute -left-[19px] top-4 h-2.5 w-2.5 rounded-full ring-4 ring-white ${
-                          idx === 0 ? 'bg-[#2356D8]' : 'bg-[#94A3B8]'
-                        }`}
-                      />
-                      <div className="flex items-center justify-between text-[11px] text-slate-400">
-                        <span className="font-semibold text-slate-800">{log.operator}</span>
-                        <span className="tabular-nums">{log.date}</span>
+        {activeChannel && (() => {
+          const chRate = Math.round(
+            (activeChannel.actualAmount / Math.max(1, activeChannel.annualTarget)) * 100
+          );
+          return (
+            <div className="space-y-4 text-xs">
+              {/* 抽屉顶部指标速览浮卡 */}
+              <DrawerSection>
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                  <div className="flex shrink-0 items-center gap-3.5 sm:border-r sm:border-[#EDF2F7] sm:pr-5">
+                    <RingGauge
+                      value={chRate}
+                      size={62}
+                      strokeWidth={6}
+                      color={chRate >= 100 ? '#0F8A5F' : '#2356D8'}
+                      subLabel="达成"
+                    />
+                    <div>
+                      <div className="text-[11px] text-slate-400">累计签约 / 目标</div>
+                      <div className="mt-0.5 text-sm font-bold tabular-nums text-slate-900">
+                        ¥{activeChannel.actualAmount}万{' '}
+                        <span className="text-xs font-normal text-slate-400">
+                          / {activeChannel.annualTarget}万
+                        </span>
                       </div>
-                      <p className="mt-1.5 leading-relaxed text-slate-700">{log.content}</p>
                     </div>
-                  ))}
+                  </div>
+                  <DrawerKvGrid
+                    cols={3}
+                    className="flex-1"
+                    items={[
+                      {
+                        label: '阶梯返点',
+                        value: (
+                          <span className="tabular-nums text-[#0F8A5F]">
+                            {activeChannel.rebateRate}
+                          </span>
+                        ),
+                      },
+                      {
+                        label: '覆盖终端客户',
+                        value: (
+                          <span className="tabular-nums">{activeChannel.activeCustomers} 家</span>
+                        ),
+                      },
+                      {
+                        label: '未跟进天数',
+                        value: (
+                          <span
+                            className={`tabular-nums ${
+                              activeChannel.overdueFollowDays > 14
+                                ? 'text-[#DC2626]'
+                                : 'text-slate-900'
+                            }`}
+                          >
+                            {activeChannel.overdueFollowDays} 天
+                          </span>
+                        ),
+                      },
+                    ]}
+                  />
                 </div>
-              </div>
-            )}
+              </DrawerSection>
 
-            {detailTab === 'contracts' && (
-              <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4 leading-relaxed text-slate-600">
-                当前年度累计经由该渠道落单 <strong>{activeChannel.contractCount}</strong> 份销售框架/项目合同，覆盖终端客户{' '}
-                <strong>{activeChannel.activeCustomers}</strong> 家，回款履约率 <strong>94.2%</strong>。
-              </div>
-            )}
+              <SegmentedTabs
+                layoutId="channel-drawer-tabs"
+                value={detailTab}
+                onChange={(v) => setDetailTab(v as typeof detailTab)}
+                options={[
+                  { value: 'overview', label: '基础档案' },
+                  { value: 'performance', label: '业绩返点' },
+                  { value: 'brands', label: '授权品牌' },
+                  { value: 'follows', label: '跟进时间轴', count: activeChannel.followLogs.length },
+                  { value: 'contracts', label: '关联履约', count: activeChannel.contractCount },
+                  { value: 'handover', label: '工作交接' },
+                  { value: 'credit', label: '资质信用' },
+                ]}
+              />
 
-            {detailTab === 'handover' && (
-              <div className="space-y-3">
-                <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4">
-                  当前第一责任渠道经理：<strong>{activeChannel.owner}</strong>
-                </div>
-                {canManage && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedIds([activeChannel.id]);
-                      setHandoverOpen(true);
-                    }}
-                    className="oa-btn-subtle text-xs"
-                  >
-                    <ArrowRightLeft className="h-3.5 w-3.5" />
-                    发起该渠道工作交接
-                  </button>
-                )}
-              </div>
-            )}
+              {detailTab === 'overview' && (
+                <DrawerSection title="渠道基础档案" icon={<Building2 className="h-3.5 w-3.5" />} tone="brand">
+                  <DrawerKvGrid
+                    cols={2}
+                    items={[
+                      { label: '渠道编码', value: <span className="font-mono">{activeChannel.code}</span> },
+                      { label: '合作状态', value: <StatusBadge value={activeChannel.status} /> },
+                      { label: '归属大区', value: activeChannel.region },
+                      { label: '渠道经理', value: <AvatarChip name={activeChannel.owner} size="sm" /> },
+                      { label: '主要联系人', value: activeChannel.contactName },
+                      {
+                        label: '联系电话',
+                        value: <span className="font-mono">{maskPhone(activeChannel.contactPhone, canUnmaskPhone)}</span>,
+                      },
+                      { label: '最近跟进', value: <span className="tabular-nums">{activeChannel.lastFollowAt}</span> },
+                      { label: '资信等级', value: <span className="text-[#0F8A5F]">{activeChannel.creditLevel}</span> },
+                    ]}
+                  />
+                </DrawerSection>
+              )}
 
-            {detailTab === 'credit' && (
-              <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4">
-                <div><span className="text-slate-400">资信评级：</span><strong className="text-[#0F8A5F]">{activeChannel.creditLevel}</strong></div>
-                <div><span className="text-slate-400">授信账期：</span><strong>60 天标准授信</strong></div>
-                <div><span className="text-slate-400">合作协议有效期：</span><strong>至 2027-12-31</strong></div>
-                <div><span className="text-slate-400">合规审计状态：</span><strong>已通过年度资质复核</strong></div>
-              </div>
-            )}
-          </div>
-        )}
+              {detailTab === 'performance' && (
+                <DrawerSection title="年度渠道任务达成与返点核算" icon={<TrendingUp className="h-3.5 w-3.5" />} tone="emerald">
+                  <DrawerKvGrid
+                    cols={3}
+                    items={[
+                      { label: '年度签约目标', value: <span className="text-base tabular-nums">¥{activeChannel.annualTarget}万</span> },
+                      { label: '累计已完成', value: <span className="text-base tabular-nums text-[#2356D8]">¥{activeChannel.actualAmount}万</span> },
+                      {
+                        label: '预估年度返点',
+                        value: (
+                          <span className="text-base tabular-nums text-[#0F8A5F]">
+                            ¥{(activeChannel.actualAmount * (parseFloat(activeChannel.rebateRate) / 100)).toFixed(1)}万
+                          </span>
+                        ),
+                      },
+                    ]}
+                  />
+                </DrawerSection>
+              )}
+
+              {detailTab === 'brands' && (
+                <DrawerSection title="已授牌合作原厂品牌" icon={<Award className="h-3.5 w-3.5" />} tone="indigo">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {activeChannel.brands.map((b) => (
+                      <div key={b} className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-3.5 py-2.5 font-semibold text-slate-900">
+                        <VendorLogo brand={b} size="md" variant="tile" showName />
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-emerald-200/80">
+                          <ShieldCheck className="h-3 w-3" />
+                          已授牌
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </DrawerSection>
+              )}
+
+              {detailTab === 'follows' && (
+                <DrawerSection title="商务拜访与跟进时间轴" icon={<MessageSquarePlus className="h-3.5 w-3.5" />} tone="brand">
+                  <div className="space-y-4">
+                    <div className="flex gap-2">
+                      <input
+                        value={followText}
+                        onChange={(e) => setFollowText(e.target.value)}
+                        placeholder="填写本次渠道拜访或商务跟进纪要，提交后自动清零超期预警..."
+                        className="oa-input flex-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!followText.trim()) return;
+                          addChannelFollowUp(activeChannel.id, followText);
+                          setFollowText('');
+                        }}
+                        className="oa-btn-brand shrink-0 text-xs"
+                      >
+                        <MessageSquarePlus className="h-3.5 w-3.5" />
+                        记录跟进
+                      </button>
+                    </div>
+                    <div className="relative space-y-3 pl-5 before:absolute before:bottom-2 before:left-[7px] before:top-2 before:w-0.5 before:bg-[#DCE3EE]">
+                      {activeChannel.followLogs.map((log, idx) => (
+                        <div key={log.id} className="relative rounded-xl border border-[#EDF2F7] bg-[#FAFBFD] p-3.5">
+                          <span
+                            className={`absolute -left-[19px] top-4 h-2.5 w-2.5 rounded-full ring-4 ring-white ${
+                              idx === 0 ? 'bg-[#2356D8]' : 'bg-[#94A3B8]'
+                            }`}
+                          />
+                          <div className="flex items-center justify-between text-[11px] text-slate-400">
+                            <span className="font-semibold text-slate-800">{log.operator}</span>
+                            <span className="tabular-nums">{log.date}</span>
+                          </div>
+                          <p className="mt-1.5 leading-relaxed text-slate-700">{log.content}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </DrawerSection>
+              )}
+
+              {detailTab === 'contracts' && (
+                <DrawerSection title="渠道关联履约概况" icon={<ShieldCheck className="h-3.5 w-3.5" />} tone="emerald">
+                  <p className="leading-relaxed text-slate-600">
+                    当前年度累计经由该渠道落单 <strong className="text-slate-900">{activeChannel.contractCount}</strong> 份销售框架/项目合同，覆盖终端客户{' '}
+                    <strong className="text-slate-900">{activeChannel.activeCustomers}</strong> 家，回款履约率 <strong className="text-[#0F8A5F]">94.2%</strong>。
+                  </p>
+                </DrawerSection>
+              )}
+
+              {detailTab === 'handover' && (
+                <DrawerSection title="渠道归属与工作交接" icon={<ArrowRightLeft className="h-3.5 w-3.5" />} tone="amber">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-[11px] text-slate-400">当前第一责任渠道经理</div>
+                      <div className="mt-1">
+                        <AvatarChip name={activeChannel.owner} size="sm" />
+                      </div>
+                    </div>
+                    {canManage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedIds([activeChannel.id]);
+                          setHandoverOpen(true);
+                        }}
+                        className="oa-btn-subtle text-xs"
+                      >
+                        <ArrowRightLeft className="h-3.5 w-3.5" />
+                        发起该渠道工作交接
+                      </button>
+                    )}
+                  </div>
+                </DrawerSection>
+              )}
+
+              {detailTab === 'credit' && (
+                <DrawerSection title="资质信用与授信边界" icon={<ShieldCheck className="h-3.5 w-3.5" />} tone="emerald">
+                  <DrawerKvGrid
+                    cols={2}
+                    items={[
+                      { label: '资信评级', value: <span className="text-[#0F8A5F]">{activeChannel.creditLevel}</span> },
+                      { label: '授信账期', value: '60 天标准授信' },
+                      { label: '合作协议有效期', value: <span className="tabular-nums">至 2027-12-31</span> },
+                      { label: '合规审计状态', value: '已通过年度资质复核' },
+                    ]}
+                  />
+                </DrawerSection>
+              )}
+            </div>
+          );
+        })()}
       </Drawer>
 
       {/* 工作交接弹窗 */}

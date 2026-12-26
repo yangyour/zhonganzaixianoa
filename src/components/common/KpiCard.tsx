@@ -78,10 +78,10 @@ export const KpiCard: React.FC<KpiCardProps> = ({
       </div>
       <div className="mt-2 flex items-end justify-between gap-2">
         <div className="flex min-w-0 items-baseline gap-1.5">
-          <span className="tabular-nums text-[24px] font-bold leading-none tracking-tight text-slate-900">
+          <span className="truncate whitespace-nowrap tabular-nums text-[22px] font-bold leading-none tracking-tight text-slate-900 xl:text-[24px]">
             {value}
           </span>
-          {unit && <span className="text-xs font-medium text-slate-400">{unit}</span>}
+          {unit && <span className="shrink-0 text-xs font-medium text-slate-400">{unit}</span>}
         </div>
         {sparkline && sparkline.length >= 2 && (
           <Sparkline data={sparkline} color={theme.hex} width={72} height={24} />

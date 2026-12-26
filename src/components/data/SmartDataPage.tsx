@@ -23,7 +23,7 @@ import {
 import type { ModuleSchema } from '@/mock/schemas';
 import type { GenericRow } from '@/types/oa';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { Drawer } from '@/components/common/Drawer';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import {
   ActionPill,
@@ -948,6 +948,13 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           setEditingDetail(false);
         }}
         title={schema.title}
+        subtitle={editingDetail ? '在线编辑模式 · 修改后点击底部保存' : '业务单据结构化详情'}
+        badge={
+          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+            {editingDetail ? '编辑中' : '只读详情'}
+          </span>
+        }
+        tone={editingDetail ? 'amber' : 'brand'}
         widthClass="max-w-xl"
         headerExtra={
           detailRow && onUpdate && !editingDetail ? (
@@ -975,24 +982,26 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         }
       >
         {detailRow && (
-          <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
-            {schema.columns.map((col) => (
-              <div key={col.key} className="border-b border-[#EDF2F7] pb-2.5 text-xs">
-                <div className="text-[11px] text-slate-400">{col.label}</div>
-                {editingDetail ? (
-                  <input
-                    value={editDraft[col.key] ?? ''}
-                    onChange={(e) => setEditDraft((prev) => ({ ...prev, [col.key]: e.target.value }))}
-                    className="oa-input mt-1 h-7 py-0.5 text-xs"
-                  />
-                ) : (
-                  <div className="mt-1 font-medium text-slate-900">
-                    {renderCell(col, detailRow[col.key])}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
+          <DrawerSection title="记录字段明细" icon={<FileText className="h-3.5 w-3.5" />} tone="brand">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {schema.columns.map((col) => (
+                <div key={col.key} className="rounded-lg border border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2.5 text-xs">
+                  <div className="text-[11px] font-medium text-slate-400">{col.label}</div>
+                  {editingDetail ? (
+                    <input
+                      value={editDraft[col.key] ?? ''}
+                      onChange={(e) => setEditDraft((prev) => ({ ...prev, [col.key]: e.target.value }))}
+                      className="oa-input mt-1 h-7 py-0.5 text-xs"
+                    />
+                  ) : (
+                    <div className="mt-1 font-semibold text-slate-900">
+                      {renderCell(col, detailRow[col.key])}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </DrawerSection>
         )}
       </Drawer>
 
@@ -1001,6 +1010,8 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title={`新建 · ${schema.title}`}
+        subtitle="填写字段后提交将实时写入业务台账"
+        tone="brand"
         widthClass="max-w-lg"
         footer={
           <div className="ml-auto flex gap-2">
@@ -1013,48 +1024,50 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
           </div>
         }
       >
-        <form onSubmit={handleCreateSubmit} className="space-y-4">
-          {schema.formFields.map((field) => (
-            <div key={field.key}>
-              <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                {field.label} {field.required && <span className="text-rose-500">*</span>}
-              </label>
-              {field.type === 'select' ? (
-                <select
-                  required={field.required}
-                  value={formValues[field.key] || ''}
-                  onChange={(e) => setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                  className="oa-input"
-                >
-                  <option value="">请选择</option>
-                  {(field.options || []).map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-              ) : field.type === 'textarea' ? (
-                <textarea
-                  rows={3}
-                  required={field.required}
-                  value={formValues[field.key] || ''}
-                  placeholder={field.placeholder}
-                  onChange={(e) => setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                  className="oa-input"
-                />
-              ) : (
-                <input
-                  type={field.type}
-                  required={field.required}
-                  value={formValues[field.key] || ''}
-                  placeholder={field.placeholder || field.label}
-                  onChange={(e) => setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                  className="oa-input"
-                />
-              )}
-            </div>
-          ))}
-        </form>
+        <DrawerSection title="表单字段录入" icon={<Plus className="h-3.5 w-3.5" />} tone="brand">
+          <form onSubmit={handleCreateSubmit} className="space-y-4">
+            {schema.formFields.map((field) => (
+              <div key={field.key}>
+                <label className="mb-1.5 block text-xs font-medium text-slate-600">
+                  {field.label} {field.required && <span className="text-rose-500">*</span>}
+                </label>
+                {field.type === 'select' ? (
+                  <select
+                    required={field.required}
+                    value={formValues[field.key] || ''}
+                    onChange={(e) => setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                    className="oa-input"
+                  >
+                    <option value="">请选择</option>
+                    {(field.options || []).map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                ) : field.type === 'textarea' ? (
+                  <textarea
+                    rows={3}
+                    required={field.required}
+                    value={formValues[field.key] || ''}
+                    placeholder={field.placeholder}
+                    onChange={(e) => setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                    className="oa-input"
+                  />
+                ) : (
+                  <input
+                    type={field.type}
+                    required={field.required}
+                    value={formValues[field.key] || ''}
+                    placeholder={field.placeholder || field.label}
+                    onChange={(e) => setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                    className="oa-input"
+                  />
+                )}
+              </div>
+            ))}
+          </form>
+        </DrawerSection>
       </Drawer>
 
       {/* 批量导入弹窗 */}

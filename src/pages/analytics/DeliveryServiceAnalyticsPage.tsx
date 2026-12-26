@@ -2,10 +2,10 @@ import React, { useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import { BarChart3, Layers } from 'lucide-react';
 import {
+  DonutBreakdown,
   EChart,
   OA_CHART_COLORS,
   areaFade,
-  createDonutOption,
   createRichAxisTooltip,
   vGradient,
 } from '@/components/common/EChart';
@@ -28,6 +28,17 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
     { name: '技术交流（上门）', vals: [11, 13, 16, 14, 19, 18], color: '#D97706' },
     { name: '技术交流（远程）', vals: [21, 24, 20, 26, 28, 25], color: '#0284C7' },
   ];
+
+  const issueTypeData = useMemo(
+    () => [
+      { value: 38, name: '策略配置与升级', color: OA_CHART_COLORS.cobalt },
+      { value: 26, name: '硬件/光衰故障', color: OA_CHART_COLORS.emerald },
+      { value: 21, name: 'HA / 路由异常', color: OA_CHART_COLORS.amber },
+      { value: 15, name: '终端加密调优', color: OA_CHART_COLORS.teal },
+      { value: 8, name: '巡检告警', color: OA_CHART_COLORS.slateLight },
+    ],
+    []
+  );
 
   const chartOption: EChartsOption = useMemo(() => {
     if (tab === 'volume') {
@@ -91,33 +102,19 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
           {
             name: '技术交流',
             type: 'line',
-            smooth: 0.35,
-            showSymbol: true,
+            smooth: 0.38,
+            showSymbol: false,
             symbol: 'circle',
-            symbolSize: 7,
+            symbolSize: 8,
             data: [32, 37, 36, 40, 47, 43],
-            lineStyle: { color: OA_CHART_COLORS.amber, width: 2.3 },
+            lineStyle: { color: OA_CHART_COLORS.amber, width: 2.4 },
             itemStyle: { color: OA_CHART_COLORS.amber, borderColor: '#FFFFFF', borderWidth: 2 },
-            areaStyle: { color: areaFade('217, 119, 6', 0.14, 0.01) },
+            areaStyle: { color: areaFade('217, 119, 6', 0.16, 0.01) },
             emphasis: { focus: 'series' },
+            blur: { lineStyle: { opacity: 0.25 } },
           },
         ],
       };
-    }
-
-    if (tab === 'issueType') {
-      return createDonutOption({
-        centerValue: 108,
-        centerLabel: '工单总数',
-        unit: '单',
-        data: [
-          { value: 38, name: '策略配置与升级', color: OA_CHART_COLORS.cobalt },
-          { value: 26, name: '硬件/光衰故障', color: OA_CHART_COLORS.emerald },
-          { value: 21, name: 'HA / 路由异常', color: OA_CHART_COLORS.amber },
-          { value: 15, name: '终端加密调优', color: OA_CHART_COLORS.teal },
-          { value: 8, name: '巡检告警', color: OA_CHART_COLORS.slateLight },
-        ],
-      });
     }
 
     const counts = [34, 41, 19, 9, 5];
@@ -196,7 +193,21 @@ export const DeliveryServiceAnalyticsPage: React.FC = () => {
             />
           }
         >
-          <EChart option={chartOption} height={268} />
+          {tab === 'issueType' ? (
+            <div className="flex min-h-[268px] items-center justify-center py-4">
+              <DonutBreakdown
+                data={issueTypeData}
+                centerValue={108}
+                centerLabel="工单总数"
+                unit="单"
+                layout="side"
+                ringSize={188}
+                className="w-full max-w-xl justify-center"
+              />
+            </div>
+          ) : (
+            <EChart option={chartOption} height={268} />
+          )}
         </SurfaceCard>
 
         <SurfaceCard title="月度服务量矩阵" icon={<Layers className="h-3.5 w-3.5" />} tone="emerald" noPadding>

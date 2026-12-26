@@ -1,10 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
   Bell,
+  BookOpen,
+  Bot,
+  Cable,
   ChevronDown,
+  Compass,
   KeyRound,
   LogOut,
   Search,
@@ -15,14 +19,18 @@ import {
 import { BRAND_CONFIG } from '@/config/brand';
 import { useOAStore } from '@/store/OAStoreContext';
 import { CommandPalette } from '@/components/common/CommandPalette';
-import { ErrorBoundary } from '@/components/common/ErrorBoundary';
+import { ErrorBoundary, RouteFallback } from '@/components/common/ErrorBoundary';
 import { ToastViewport } from '@/components/common/ToastViewport';
 import { Watermark } from '@/components/common/Watermark';
 
 const ADMIN_TOP_NAV = [
-  { id: 'org', label: '组织机构', match: '/admin/organization', path: '/admin/organization/orguser', icon: Users },
-  { id: 'auth', label: '统一门户鉴权', match: '/admin/system/portal-auth', path: '/admin/system/portal-auth', icon: KeyRound },
-  { id: 'system', label: '系统管理', match: '/admin/system', path: '/admin/system/common-setting', icon: SlidersHorizontal },
+  { id: 'org', label: '组织角色', match: '/admin/organization', path: '/admin/organization/orguser', icon: Users },
+  { id: 'auth', label: '套餐鉴权', match: '/admin/system/portal-auth', path: '/admin/system/portal-auth', icon: KeyRound },
+  { id: 'methodology', label: '方法论', match: '/admin/system/sales-methodology', path: '/admin/system/sales-methodology', icon: Compass },
+  { id: 'ai-agents', label: 'AI 智能体', match: '/admin/system/ai-agents', path: '/admin/system/ai-agents', icon: Bot },
+  { id: 'dict', label: '数据字典', match: '/admin/system/dataDictionary', path: '/admin/system/dataDictionary', icon: BookOpen },
+  { id: 'connect', label: '通知接口', match: '/admin/system/integration-setting', path: '/admin/system/integration-setting', icon: Cable },
+  { id: 'system', label: '系统审计', match: '/admin/system/common-setting', path: '/admin/system/common-setting', icon: SlidersHorizontal },
 ];
 
 export const AdminShell: React.FC = () => {
@@ -40,28 +48,36 @@ export const AdminShell: React.FC = () => {
     <div className="flex h-screen w-full flex-col overflow-hidden bg-[#F7F9FC] text-slate-900">
       <Watermark enabled={watermarkEnabled} userName={user?.name || '演示人员'} />
 
-      <header className="relative z-40 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F3F6FA] px-4">
-        <div className="flex h-full min-w-0 items-center gap-3">
-          <Link to="/admin/organization/orguser" className="group flex shrink-0 items-center gap-2 transition hover:opacity-95">
+      <header className="relative z-40 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#F3F6FA] px-3.5">
+        <div className="flex h-full min-w-0 flex-1 items-center gap-2">
+          <Link to="/admin/organization/orguser" className="group flex shrink-0 items-center gap-1.5 transition hover:opacity-95">
             <div className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-[#2356D8] text-white shadow-[0_2px_6px_rgba(35,86,216,0.26)]">
               <ShieldCheck className="h-4 w-4" strokeWidth={2} />
             </div>
-            <span className="text-[14px] font-bold tracking-tight text-slate-900">
+            <span className="text-[13.5px] font-bold tracking-tight text-slate-900">
               {BRAND_CONFIG.shortName}
             </span>
-            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
+            <span className="hidden rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE] xl:inline">
               管理后台
             </span>
           </Link>
 
           <div className="hidden h-4 w-px shrink-0 bg-[#D4DCE8] sm:block" />
 
-          <nav aria-label="后台导航" className="no-scrollbar flex h-full items-center gap-1 overflow-x-auto">
+          <nav aria-label="后台导航" className="no-scrollbar flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
             {ADMIN_TOP_NAV.map((item) => {
               const active =
-                item.id === 'system'
+                item.id === 'connect'
+                  ? location.pathname.startsWith('/admin/system/integration-setting') ||
+                    location.pathname.startsWith('/admin/system/apiConfiguration')
+                  : item.id === 'system'
                   ? location.pathname.startsWith('/admin/system') &&
-                    !location.pathname.startsWith('/admin/system/portal-auth')
+                    !location.pathname.startsWith('/admin/system/portal-auth') &&
+                    !location.pathname.startsWith('/admin/system/sales-methodology') &&
+                    !location.pathname.startsWith('/admin/system/ai-agents') &&
+                    !location.pathname.startsWith('/admin/system/dataDictionary') &&
+                    !location.pathname.startsWith('/admin/system/integration-setting') &&
+                    !location.pathname.startsWith('/admin/system/apiConfiguration')
                   : location.pathname.startsWith(item.match);
               const Icon = item.icon;
               return (
@@ -69,7 +85,7 @@ export const AdminShell: React.FC = () => {
                   key={item.id}
                   type="button"
                   onClick={() => navigate(item.path)}
-                  className={`group relative flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[12.5px] transition-colors duration-150 ${
+                  className={`group relative flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[12px] transition-colors duration-150 ${
                     active
                       ? 'font-semibold text-[#1D46B8]'
                       : 'font-medium text-slate-600 hover:bg-white/80 hover:text-slate-900'
@@ -83,7 +99,7 @@ export const AdminShell: React.FC = () => {
                     />
                   )}
                   <Icon
-                    className={`relative z-10 h-[14px] w-[14px] shrink-0 transition-colors ${
+                    className={`relative z-10 h-3.5 w-3.5 shrink-0 transition-colors ${
                       active ? 'text-[#2356D8]' : 'text-slate-400 group-hover:text-[#2356D8]'
                     }`}
                     strokeWidth={active ? 2.15 : 1.85}
@@ -95,15 +111,16 @@ export const AdminShell: React.FC = () => {
           </nav>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setCommandOpen(true)}
-            className="group flex h-8 items-center gap-1.5 rounded-full border border-[#D8E0EB] bg-white px-2.5 text-xs text-slate-500 transition hover:border-[#2356D8]/45 hover:text-slate-800"
+            title="快速搜索 (⌘K)"
+            className="group flex h-8 items-center gap-1 rounded-full border border-[#D8E0EB] bg-white px-2 text-xs text-slate-500 transition hover:border-[#2356D8]/45 hover:text-slate-800"
           >
             <Search className="h-3.5 w-3.5 text-slate-400 group-hover:text-[#2356D8]" />
-            <span className="hidden sm:inline">搜索</span>
-            <kbd className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+            <span className="hidden xl:inline">搜索</span>
+            <kbd className="rounded bg-[#F1F5F9] px-1 py-0.5 text-[10px] font-medium text-slate-500">
               ⌘K
             </kbd>
           </button>
@@ -111,10 +128,10 @@ export const AdminShell: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('/application/synergy/enterprisePortal')}
-            className="oa-btn-ghost h-8 text-xs"
+            className="oa-btn-ghost h-8 px-2.5 text-xs"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>返回工作台</span>
+            <span>工作台</span>
           </button>
 
           <button
@@ -206,7 +223,9 @@ export const AdminShell: React.FC = () => {
         className="flex min-h-0 flex-1 overflow-hidden bg-[#F7F9FC]"
       >
         <ErrorBoundary resetKey={location.pathname}>
-          <Outlet />
+          <Suspense fallback={<RouteFallback />}>
+            <Outlet />
+          </Suspense>
         </ErrorBoundary>
       </motion.main>
 

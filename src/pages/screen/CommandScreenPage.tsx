@@ -531,7 +531,7 @@ export const CommandScreenPage: React.FC = () => {
           {
             label: '在跟项目 / 待审单据',
             val: `${projects.length} / ${todoCount}`,
-            trend: '4.9★',
+            trend: '4.9 分',
             sub: '平均审批耗时 2.4h',
             pct: 92,
             accent: 'text-indigo-300',

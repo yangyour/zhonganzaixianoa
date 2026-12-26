@@ -27,6 +27,7 @@ flowchart TD
     Root --> App6["经营管理 (7页: 续费/客户经营/产品经营)"]
     Root --> App7["目标与分析 (8页: 目标管理3页 + 经营分析5页)"]
     Root --> App8["KPI与基础配置 (11页: 绩效考核2页 + 基础配置9页)"]
+    Root --> App9["人事人才 · 轻量标杆域 (7页: 全周期档案/画像招聘/假勤/薪酬/绩效/能力贡献测评/九宫格盘点与画像)"]
     Root --> Admin["系统管理后台 (组织与角色/数据字典/通知与接口/系统与审计)"]
 ```
 
@@ -80,7 +81,8 @@ flowchart TD
 | 8 | **经营分析** | 5 | `销售目标业务分析`、`原厂目标业务分析`、`战略目标业务分析`（部门×品牌目标/实际/完成率多维透视表）、`客户经营分析`（产出/满意度/报销TOP10）、`产品经营分析` | 均以多维统计报表与可视化分析为主 |
 | 9 | **KPI 管理** | 2 | 指标达成率与得分自动核算 | 绩效拟定（含KPI权重/基线/目标/封顶/月度实际得分明细）、绩效模板 |
 | 10 | **基础配置** | 9 | `外部应用对接配置`（高德地图、启信工商查询、全文检索） | 工商信息、信息发布目录、邮件发送记录、客户档案留痕、企业行业、项目七步法-五要素、项目列表留痕、付款周期 |
-| 11 | **系统管理后台** | 4 域 | 部门人员与业务角色范围、全宽数据字典、通知与开放接口、安全审计 | 组织与角色、数据字典、通知与接口、系统与审计 |
+| 11 | **人事人才（AI 深度赋能与跨业务闭环）** | 7 | `员工全周期档案`（360°成长留底+原厂资质效期/骨干保留巡检+转正四项核验）、`招聘与画像选才`（简历智能解析+STAR结构化面试追问+谈薪参考）、`能力与贡献评估`（OA实绩贡献自动发现+五维行为锚定）、`盘点与人才画像`（九宫格+30-60-90天导师IDP+标杆反推画像+组织人效ROI） | 入离职履历与离职客户零流失接棒、学历与原厂认证智能识别续期、月度考勤与交付排期冲突/重保负荷预警、月度工资条与同序列薪酬分位（Compa-Ratio）调薪沙盘 *(注：明确剔除重度在线学习系统)* |
+| 12 | **系统管理后台** | 4 域 | 部门人员与业务角色范围、全宽数据字典、通知与开放接口、安全审计 | 组织与角色、数据字典、通知与接口、系统与审计 |
 
 ---
 
@@ -117,6 +119,7 @@ flowchart TD
    - `CRUD /api/v1/commerce/sales-contracts`, `CRUD /api/v1/commerce/purchase-contracts`, `CRUD /api/v1/commerce/loans`, `CRUD /api/v1/finance/*`
    - `CRUD /api/v1/delivery/tests`, `CRUD /api/v1/delivery/projects`, `CRUD /api/v1/delivery/tickets`, `CRUD /api/v1/delivery/inspections`, `CRUD /api/v1/delivery/reviews`
    - `CRUD /api/v1/operations/*`, `CRUD /api/v1/targets/*`, `GET /api/v1/analytics/*`, `CRUD /api/v1/kpi/*`
+   - `CRUD /api/v1/hr/employees`（含证书、历年薪绩荣誉与入转调离轨迹）、`CRUD /api/v1/hr/candidates`（含一键入职转档）、`CRUD /api/v1/hr/attendance`、`CRUD /api/v1/hr/leaves`、`CRUD /api/v1/hr/payrolls`、`CRUD /api/v1/hr/salary-honors`、`CRUD /api/v1/hr/competency-assessments`、`GET/PUT /api/v1/hr/talent-portraits`（后端二期接入，当前前端已通过 `HRStoreContext` 实现完整本地持久化与 OA 业务数据联动）
    - `CRUD /api/v1/admin/org/{depts,users,roles}`, `CRUD /api/v1/admin/system/{settings,admins,dictionaries,oauth-clients,audit-logs}`
 3. **数据源一键切换**：前端服务层内置 `VITE_API_MODE=mock | remote`（默认 `mock` 模式，使用 `localStorage` 持久化模拟完整增删改查与审批状态机；后续 Go 后端就绪后仅需配置 `.env` 中的 `VITE_API_BASE_URL` 与 `VITE_API_MODE=remote` 即可平滑接入）。
 
@@ -144,3 +147,23 @@ flowchart TD
 | **2. 数据字典** (`/admin/system/dataDictionary`) | 全宽数据字典工作台 + 侧滑选项抽屉 | 按业务分类筛选与检索业务枚举字典、在线新增字典及键值选项 *(全宽无冗余侧栏)* |
 | **3. 通知与接口** (`/admin/system/integration-setting`、`apiConfiguration`) | `通知与存储`、`开放接口` | MinIO/OSS/SFTP 文件存储、在线预览、SMTP 邮件、钉钉/企微/短信通知开关、OAuth2 开放接口凭证 *(已剔除：低代码 SCP 服务总线与报表数据源配置器)* |
 | **4. 系统与审计** (`/admin/system/common-setting`、`manager-setting`、`log`、`license`) | `常规设置`、`管理员设置`、`审计日志`、`系统信息` | 主组织同步与防泄密暗水印开关、系统管理员与模块分管管理员 *(已剔除：新建低代码应用权限列)*、登录日志与业务操作审计日志 *(已剔除：低代码引擎异常修复)*、系统版本与运行状态 *(已剔除：引擎节点与应用上限配额)* |
+
+---
+
+## 6. 全系统「业财人服」AI 双向联动架构与五大差异化商业卖点
+
+区别于独立 HR SaaS 与传统单据型 OA 的数据孤岛，系统通过统一引擎 `src/utils/hrAiEngine.ts` 实现**「业务实绩自动喂养人事评估 + 人事资质/负荷数据反哺一线打单经营」**（完整商业论证详见 `docs/AI_HR_CROSS_SYSTEM_VALUE_PROPOSITION.md`）：
+
+1. **铁三角智能组队引擎（销售立项 × 人才认证 × 负荷）**：新建销售项目选定主品牌时，自动匹配持有对应原厂有效认证、专业能力分高且在途负荷均衡的售前架构师与交付负责人一键成组。
+2. **上游原厂代理保级与投标资质雷达（产品原厂矩阵 × 签约产值 × 证书效期）**：在 20 家原厂生态矩阵同屏核验产值与在岗持证人数门槛，提前 120 天预警核心原厂认证续期与缺证风险，守护代理返点与投标资格。
+3. **PMP 交付与 POC 测试智能派工（交付服务 × 资质匹配 × 重保防过劳）**：按项目涉及原厂品牌与 PMP 资质推荐技术负责人，自动高亮当月高强度重保加班人员辅助均衡分流。
+4. **离职零流失资产清点与最佳接棒匹配（员工 360° × 客户档案 × 在途项目）**：办理离职归档时自动盘点名下客户与在跟商机，按原厂认证重合度与现管容量推荐最佳接棒销售，支持离职归档与客户/商机移交一键原子化完成。
+5. **业财人一体化「组织人效 ROI 驾驶舱」（薪酬总包 × 签约合同 × 交付技服价值）**：实时核算年化人力成本、折算业务产出与投入产出倍数，划分「高产领航标杆 / 高产低薪洼地 / 新锐蓄力成长 / 高薪低效关注」四象限辅助管理层精准激励决策。
+
+---
+
+## 7. 分模块单点开发实施索引（`M01 ~ M16` 提示词与约束手册）
+
+为支撑前后端服务解耦（`VITE_API_MODE=mock | remote`）与 Go 后端工程按功能点独立闭环落地，全系统已按严格依赖拓扑拆分为 **16 个单点开发模块（`M01 ~ M16`）**，每个模块的**现况基线、前后端开发清单、硬性边界约束（Constraints）、可直接复制执行的研发/AI 提示词（Prompt）与量化验收标准**均集中维护于：
+
+- **[`docs/MODULAR_DEV_PROMPTS_AND_CONSTRAINTS.md`](MODULAR_DEV_PROMPTS_AND_CONSTRAINTS.md)**（《智企协同 OA 分模块单点开发实施说明书》）

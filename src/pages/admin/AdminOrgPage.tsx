@@ -25,14 +25,27 @@ import {
   type TableDensity,
 } from '@/components/ui/TableKit';
 import { useOAStore } from '@/store/OAStoreContext';
+import type { DataScopeMode, PermissionCode } from '@/types/oa';
 
 const SCOPE_OPTIONS = ['全公司', '全销售体系', '本部门及下级', '本部门', '本小组', '仅本人及协同'];
+const USER_OVERRIDE_PERMS: { code: PermissionCode; label: string }[] = [
+  { code: 'data:export', label: '导出 Excel / CSV' },
+  { code: 'data:download', label: '下载附件 / 导出 PDF' },
+  { code: 'data:batchDelete', label: '批量删除单据' },
+  { code: 'field:unmaskPhone', label: '查看客户手机明文' },
+  { code: 'field:unmaskAmount', label: '查看合同金额明文' },
+];
 
 export const AdminOrgPage: React.FC = () => {
   const { sub = 'orguser' } = useParams();
   const activeSub = sub === 'orgrole' ? 'orgrole' : 'orguser';
   const navigate = useNavigate();
-  const { pushToast } = useOAStore();
+  const {
+    userActionOverrides,
+    setUserActionOverride,
+    setRoleDataScope,
+    pushToast,
+  } = useOAStore();
 
   const [empTab, setEmpTab] = useState<'active' | 'resigned'>('active');
   const [selectedDept, setSelectedDept] = useState('全部部门');
@@ -60,6 +73,7 @@ export const AdminOrgPage: React.FC = () => {
   const [nrName, setNrName] = useState('');
   const [scopeModalOpen, setScopeModalOpen] = useState(false);
   const [draftScope, setDraftScope] = useState('');
+  const [overrideEmp, setOverrideEmp] = useState<{ id: string; name: string; role: string } | null>(null);
 
   const deptList = useMemo(
     () => [
@@ -257,11 +271,15 @@ export const AdminOrgPage: React.FC = () => {
                             <td className={`whitespace-nowrap px-2.5 ${cellPy} text-xs tabular-nums text-slate-500`}>{emp.phone}</td>
                             <td className={`whitespace-nowrap pl-2.5 pr-5 ${cellPy} text-right text-xs`}>
                               <div className="inline-flex items-center gap-1.5">
-                                <ActionPill onClick={() => pushToast(`已重置 ${emp.name} 密码`, 'info')}>
-                                  重置密码
+                                <ActionPill
+                                  onClick={() =>
+                                    setOverrideEmp({ id: emp.id, name: emp.name, role: emp.role })
+                                  }
+                                >
+                                  权限微调
                                 </ActionPill>
-                                <ActionPill variant="neutral" onClick={() => pushToast(`已打开 ${emp.name} 工作交接`, 'info')}>
-                                  交接
+                                <ActionPill variant="neutral" onClick={() => pushToast(`已重置 ${emp.name} 初始密码`, 'info')}>
+                                  重置密码
                                 </ActionPill>
                               </div>
                             </td>
@@ -393,7 +411,7 @@ export const AdminOrgPage: React.FC = () => {
             onClick={() => {
               if (!neName.trim() || !neAccount.trim()) return;
               setEmployees((prev) => [
-                { id: `u-${Date.now()}`, name: neName.trim(), username: neAccount.trim(), phone: nePhone || '13800138000', dept: neDept, title: neRole, role: neRole, status: '在职' },
+                { id: `u-${Date.now()}`, name: neName.trim(), username: neAccount.trim(), phone: nePhone || '13800138000', dept: neDept, title: neRole, role: neRole, manager: '陈志远', dataScope: '仅本人（同级互不可见）', status: '在职' },
                 ...prev,
               ]);
               setNeName('');
@@ -473,8 +491,27 @@ export const AdminOrgPage: React.FC = () => {
             type="button"
             onClick={() => {
               setRoles((prev) => prev.map((r) => (r.id === activeRole.id ? { ...r, scope: draftScope } : r)));
+              const mappedScope: DataScopeMode =
+                draftScope === '全公司' || draftScope === '全销售体系'
+                  ? 'ALL'
+                  : draftScope.includes('部门')
+                  ? 'DEPT_AND_SUB'
+                  : draftScope.includes('协同')
+                  ? 'BUSINESS_RELATED'
+                  : 'SELF_ONLY';
+              if (activeRole.name.includes('总监') || activeRole.name.includes('主管')) {
+                setRoleDataScope('director', mappedScope);
+              } else if (activeRole.name.includes('售前')) {
+                setRoleDataScope('presales', mappedScope);
+              } else if (activeRole.name.includes('销售')) {
+                setRoleDataScope('sales', mappedScope);
+                setRoleDataScope('sales_peer', mappedScope);
+              } else if (activeRole.name.includes('商务') || activeRole.name.includes('财务')) {
+                setRoleDataScope('finance', mappedScope);
+              } else {
+                pushToast('角色数据范围已更新', 'success');
+              }
               setScopeModalOpen(false);
-              pushToast('角色数据范围已更新', 'success');
             }}
             className="oa-btn-brand text-xs"
           >
@@ -499,6 +536,63 @@ export const AdminOrgPage: React.FC = () => {
             </button>
           ))}
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(overrideEmp)}
+        onClose={() => setOverrideEmp(null)}
+        title={overrideEmp ? `${overrideEmp.name} · 个人级动作权限微调（Override）` : ''}
+        subtitle={overrideEmp ? `当前角色：${overrideEmp.role} · 个人覆盖规则优先级高于角色默认权限` : ''}
+        maxWidthClass="max-w-lg"
+      >
+        {overrideEmp && (
+          <div className="space-y-2.5 text-xs">
+            {USER_OVERRIDE_PERMS.map((perm) => {
+              const found = userActionOverrides.find(
+                (o) =>
+                  (o.userId === overrideEmp.id || o.userName === overrideEmp.name) &&
+                  o.permission === perm.code
+              );
+              const cur = found ? found.effect : 'DEFAULT';
+              return (
+                <div
+                  key={perm.code}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-3.5 py-2.5"
+                >
+                  <span className="font-semibold text-slate-800">{perm.label}</span>
+                  <div className="flex items-center gap-1">
+                    {(['DEFAULT', 'ALLOW', 'DENY'] as const).map((eff) => (
+                      <button
+                        key={eff}
+                        type="button"
+                        onClick={() =>
+                          setUserActionOverride(
+                            overrideEmp.id,
+                            overrideEmp.name,
+                            perm.code,
+                            eff === 'DEFAULT' ? 'CLEAR' : eff,
+                            '组织人员页个人微调'
+                          )
+                        }
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                          cur === eff
+                            ? eff === 'DENY'
+                              ? 'bg-[#DC2626] text-white'
+                              : eff === 'ALLOW'
+                              ? 'bg-[#0F8A5F] text-white'
+                              : 'bg-[#2356D8] text-white'
+                            : 'bg-white text-slate-500 ring-1 ring-[#DCE3EE] hover:text-slate-900'
+                        }`}
+                      >
+                        {eff === 'DEFAULT' ? '跟随角色' : eff === 'ALLOW' ? '强制允许' : '强制禁止'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </Modal>
     </div>
   );

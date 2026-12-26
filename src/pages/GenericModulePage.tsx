@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { ArrowRightLeft } from 'lucide-react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { ArrowRightLeft, Lock } from 'lucide-react';
+import { EDITION_PACKAGES, FEATURE_META_LIST, type FeatureKey } from '@/config/editions';
 import { MODULE_SCHEMAS, type ModuleSchema } from '@/mock/schemas';
 import { useOAStore } from '@/store/OAStoreContext';
 import { SmartDataPage } from '@/components/data/SmartDataPage';
@@ -9,6 +10,9 @@ import { ProjectFormDrawer } from '@/components/forms/ProjectFormDrawer';
 import { InfoReleasePage } from '@/pages/synergy/InfoReleasePage';
 import { TargetRatioPage } from '@/pages/analytics/TargetRatioPage';
 import { KpiManagePage } from '@/pages/analytics/KpiManagePage';
+import { SalesTargetBoardPage } from '@/pages/analytics/SalesTargetBoardPage';
+import { KaClientTargetPage } from '@/pages/analytics/KaClientTargetPage';
+import { CustomerAssetLedgerPage } from '@/pages/crm/CustomerAssetLedgerPage';
 import { ExternalConfigPage } from '@/pages/admin/ExternalConfigPage';
 
 const CUSTOMER_SCHEMA: ModuleSchema = {
@@ -81,13 +85,34 @@ const PROJECT_SCHEMA: ModuleSchema = {
   rows: [],
 };
 
+const GENERIC_FEATURE_MAP: Record<string, FeatureKey> = {
+  lx_client_property: 'basics.asset',
+  lx_sales_target: 'target.management',
+  lx_client_target: 'target.management',
+  lx_target_ratio: 'target.management',
+  lx_performance_protocol: 'kpi.builder',
+  lx_performance_model: 'kpi.builder',
+  lx_expense_account: 'synergy.expense',
+  lx_business_cultivate: 'synergy.expense',
+  lx_receipt_list: 'commerce.finance',
+  lx_receipt_check_list: 'commerce.finance',
+  lx_pay_orders: 'commerce.finance',
+  lx_invoice_list: 'commerce.finance',
+  lx_supplier_info: 'commerce.purchase',
+};
+
 export const GenericModulePage: React.FC = () => {
   const { code = '' } = useParams();
+  const navigate = useNavigate();
   const {
-    customers,
+    user,
+    editionConfig,
+    isFeatureEnabled,
+    canViewRecord,
+    visibleCustomers,
     updateCustomer,
     deleteCustomers,
-    projects,
+    visibleProjects,
     updateProject,
     genericData,
     addGenericRecord,
@@ -99,10 +124,45 @@ export const GenericModulePage: React.FC = () => {
   const [customerDrawerOpen, setCustomerDrawerOpen] = useState(false);
   const [projectDrawerOpen, setProjectDrawerOpen] = useState(false);
 
+  const requiredFeature = GENERIC_FEATURE_MAP[code];
+  if (requiredFeature && !isFeatureEnabled(requiredFeature)) {
+    const meta = FEATURE_META_LIST.find((f) => f.key === requiredFeature);
+    const ed = EDITION_PACKAGES[editionConfig.editionId];
+    return (
+      <div className="flex min-h-[420px] items-center justify-center p-6">
+        <div className="max-w-md rounded-2xl border border-[#DCE3EE] bg-white p-7 text-center shadow-sm">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#EEF3FF] text-[#2356D8] ring-1 ring-[#C7D8FE]">
+            <Lock className="h-5 w-5" />
+          </div>
+          <h2 className="mt-4 text-base font-bold text-slate-900">
+            {meta?.label || '该业务台账'}在当前版本未启用
+          </h2>
+          <p className="mt-2 text-xs leading-relaxed text-slate-500">
+            当前运行套餐：<strong className="text-slate-800">{ed.name}</strong>。关闭此模块不影响其余已开启业务闭环。
+          </p>
+          <div className="mt-5 flex items-center justify-center gap-2">
+            <button type="button" onClick={() => navigate('/application/synergy/enterprisePortal')} className="oa-btn-ghost text-xs">
+              返回企业门户
+            </button>
+            {user?.isAdmin && (
+              <button type="button" onClick={() => navigate('/admin/system/portal-auth')} className="oa-btn-brand text-xs">
+                前往套餐开关开启
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // 专属增强业务页分派
   if (code === 'lx_info_release') return <InfoReleasePage />;
+  if (code === 'lx_client_property') return <CustomerAssetLedgerPage />;
+  if (code === 'lx_sales_target') return <SalesTargetBoardPage />;
+  if (code === 'lx_client_target') return <KaClientTargetPage />;
   if (code === 'lx_target_ratio') return <TargetRatioPage />;
-  if (code === 'lx_performance_protocol') return <KpiManagePage />;
+  if (code === 'lx_performance_protocol') return <KpiManagePage defaultTab="execute" />;
+  if (code === 'lx_performance_model') return <KpiManagePage defaultTab="builder" />;
   if (code === 'lx_configured') return <ExternalConfigPage />;
 
   if (code === 'lx_client_info') {
@@ -110,7 +170,7 @@ export const GenericModulePage: React.FC = () => {
       <>
         <SmartDataPage
           schema={CUSTOMER_SCHEMA}
-          rows={customers}
+          rows={visibleCustomers}
           onUpdate={(id, patch) => updateCustomer(id, patch)}
           onDelete={deleteCustomers}
           customCreateAction={() => setCustomerDrawerOpen(true)}
@@ -118,9 +178,9 @@ export const GenericModulePage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                const target = customers.find((c) => c.operationStatus === '待经营');
+                const target = visibleCustomers.find((c) => c.operationStatus === '待经营');
                 if (!target) {
-                  pushToast('全部客户已在经营中', 'info');
+                  pushToast('全部可见客户已在经营中', 'info');
                   return;
                 }
                 updateCustomer(target.id, { operationStatus: '经营中' });
@@ -142,7 +202,7 @@ export const GenericModulePage: React.FC = () => {
       <>
         <SmartDataPage
           schema={PROJECT_SCHEMA}
-          rows={projects}
+          rows={visibleProjects}
           onUpdate={(id, patch) => updateProject(id, patch)}
           customCreateAction={() => setProjectDrawerOpen(true)}
         />
@@ -160,10 +220,17 @@ export const GenericModulePage: React.FC = () => {
     );
   }
 
+  const rawRows = genericData[code] || schema.rows;
+  const scopedRows = rawRows.filter((row) => {
+    const owner = String(row.owner || row.salesOwner || row.creator || row.applicant || '');
+    if (!owner) return true;
+    return canViewRecord({ owner });
+  });
+
   return (
     <SmartDataPage
       schema={schema}
-      rows={genericData[code] || schema.rows}
+      rows={scopedRows}
       onAdd={(row) => addGenericRecord(code, row)}
       onUpdate={(id, patch) => updateGenericRecord(code, id, patch)}
       onDelete={(ids) => deleteGenericRecords(code, ids)}

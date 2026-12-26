@@ -17,10 +17,11 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useOAStore } from '@/store/OAStoreContext';
-import { Drawer } from '@/components/common/Drawer';
+import { Drawer, DrawerKvGrid, DrawerSection } from '@/components/common/Drawer';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { WorkflowFlowchart } from './WorkflowFlowchart';
+import { PriceApprovalDecisionPanel } from './PriceApprovalDecisionPanel';
 
 const QUICK_COMMENTS = ['同意', '价格与毛利已核对，同意用印', '账期无误，同意推进'];
 
@@ -35,8 +36,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
     urgeTask,
     withdrawTask,
     forwardReadTask,
+    hasPermission,
     pushToast,
   } = useOAStore();
+  const canDownloadFile = hasPermission('data:download');
   const [mainTab, setMainTab] = useState<'form' | 'track' | 'logs'>('form');
   const [subTab, setSubTab] = useState<'purchase' | 'credit' | 'invoice' | 'delivery'>('purchase');
   const [comment, setComment] = useState('');
@@ -108,6 +111,14 @@ export const WorkflowDetailDrawer: React.FC = () => {
       onClose={resetAndClose}
       title={task ? `${task.templateName}` : ''}
       subtitle={task ? `${task.docNo} · ${task.initiator}（${task.initiatorOrg}）` : ''}
+      badge={task ? <StatusBadge value={task.workflowStatus} /> : undefined}
+      tone={
+        task?.isOverdue
+          ? 'rose'
+          : task?.workflowStatus === '已完成'
+          ? 'emerald'
+          : 'brand'
+      }
       widthClass="max-w-4xl"
       headerExtra={
         task ? (
@@ -349,7 +360,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
       }
     >
       {task && (
-        <div className="relative space-y-6">
+        <div className="relative space-y-4">
           {/* 关键时刻的克制仪式感：审批通过动态确认层 */}
           <AnimatePresence>
             {approvingOverlay && (
@@ -375,22 +386,24 @@ export const WorkflowDetailDrawer: React.FC = () => {
             )}
           </AnimatePresence>
 
-          {/* 顶部单据核心摘要 */}
-          <div className="relative border-b border-[#E2E8F0] pb-5">
+          {/* 顶部单据核心摘要浮卡 */}
+          <div className="relative rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge value={task.workflowStatus} />
                   {task.isOverdue && <StatusBadge value="已超时" />}
-                  <span className="text-xs text-slate-400">{task.category}</span>
+                  <span className="rounded-full bg-[#F3F6FA] px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                    {task.category}
+                  </span>
                 </div>
-                <h3 className="mt-2 text-lg font-semibold leading-snug text-slate-900">
+                <h3 className="mt-2 text-[17px] font-bold leading-snug tracking-tight text-slate-900">
                   {task.title}
                 </h3>
               </div>
               {task.summaryAmount !== undefined && (
-                <div className="shrink-0 text-right">
-                  <div className="text-[11px] text-slate-400">含税金额</div>
+                <div className="shrink-0 rounded-xl border border-[#C7D8FE]/70 bg-[#EEF3FF]/50 px-4 py-2 text-right">
+                  <div className="text-[11px] font-medium text-[#1D46B8]">单据含税金额</div>
                   <div className="mt-0.5 tabular-nums text-xl font-bold text-[#2356D8]">
                     ¥{task.summaryAmount.toLocaleString('zh-CN')}
                   </div>
@@ -398,31 +411,31 @@ export const WorkflowDetailDrawer: React.FC = () => {
               )}
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-4 text-xs sm:grid-cols-4">
-              <div>
-                <div className="text-slate-400">当前节点</div>
-                <div className="mt-1 font-medium text-slate-800">{task.currentNode}</div>
-              </div>
-              <div>
-                <div className="text-slate-400">处理人</div>
-                <div className="mt-1 font-medium text-slate-800">{task.assignee}</div>
-              </div>
-              <div>
-                <div className="text-slate-400">停留时间</div>
-                <div
-                  className={`mt-1 inline-flex items-center gap-1 font-medium tabular-nums ${
-                    task.isOverdue ? 'text-[#DC2626]' : 'text-slate-800'
-                  }`}
-                >
-                  <Clock className="h-3 w-3" />
-                  {task.stayDuration}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-400">接收时间</div>
-                <div className="mt-1 tabular-nums text-slate-600">{task.receivedAt}</div>
-              </div>
-            </div>
+            <DrawerKvGrid
+              cols={4}
+              className="mt-4"
+              items={[
+                { label: '当前节点', value: task.currentNode },
+                { label: '当前处理人', value: task.assignee },
+                {
+                  label: '节点停留时间',
+                  value: (
+                    <span
+                      className={`inline-flex items-center gap-1 tabular-nums ${
+                        task.isOverdue ? 'text-[#DC2626]' : 'text-slate-800'
+                      }`}
+                    >
+                      <Clock className="h-3 w-3" />
+                      {task.stayDuration}
+                    </span>
+                  ),
+                },
+                {
+                  label: '接收时间',
+                  value: <span className="tabular-nums text-slate-600">{task.receivedAt}</span>,
+                },
+              ]}
+            />
 
             <AnimatePresence>
               {sealStamped && (
@@ -431,7 +444,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
                   animate={{ scale: 1, opacity: 1, rotate: -14 }}
                   exit={{ scale: 0.9, opacity: 0 }}
                   transition={{ type: 'spring', stiffness: 360, damping: 22 }}
-                  className="pointer-events-none absolute right-36 top-0 flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 border-[#DC2626]/80 bg-rose-50/30 text-[#DC2626]"
+                  className="pointer-events-none absolute right-40 top-4 flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 border-[#DC2626]/80 bg-rose-50/30 text-[#DC2626]"
                 >
                   <ShieldCheck className="h-4 w-4" />
                   <span className="text-[9px] font-bold tracking-wider">电子业务章</span>
@@ -440,35 +453,49 @@ export const WorkflowDetailDrawer: React.FC = () => {
             </AnimatePresence>
           </div>
 
-          {/* 空间连续页签 */}
-          <div className="flex items-center gap-5 border-b border-[#E2E8F0]">
-            {[
-              { id: 'form', label: '单据详情' },
-              { id: 'track', label: '流程图' },
-              { id: 'logs', label: `审批记录 (${task.logs.length})` },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setMainTab(tab.id as typeof mainTab)}
-                className={`relative pb-2.5 text-[13px] transition ${
-                  mainTab === tab.id ? 'font-semibold text-[#2356D8]' : 'font-medium text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-                {mainTab === tab.id && (
-                  <motion.span
-                    layoutId="wf-detail-tab-line"
-                    transition={{ type: 'spring', stiffness: 480, damping: 36 }}
-                    className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-[#2356D8]"
-                  />
-                )}
-              </button>
-            ))}
-          </div>
+          {/* 空间连续页签与主体内容浮卡 */}
+          <DrawerSection noPadding>
+            <div className="flex items-center gap-6 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 pt-3">
+              {[
+                { id: 'form', label: '单据详情' },
+                { id: 'track', label: '流程图' },
+                { id: 'logs', label: `审批记录 (${task.logs.length})` },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setMainTab(tab.id as typeof mainTab)}
+                  className={`relative pb-2.5 text-[13px] transition ${
+                    mainTab === tab.id ? 'font-semibold text-[#2356D8]' : 'font-medium text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                  {mainTab === tab.id && (
+                    <motion.span
+                      layoutId="wf-detail-tab-line"
+                      transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                      className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-[#2356D8]"
+                    />
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <div className="p-5">
 
           {mainTab === 'form' && (
             <div className="space-y-6">
+              {task.templateName.includes('价格审批') && (
+                <PriceApprovalDecisionPanel
+                  docNo={task.docNo}
+                  customerName={contract?.customerName || task.customerName || '重点政企客户'}
+                  projectName={contract?.projectName || task.title}
+                  salesAmount={task.summaryAmount || contract?.salesAmount || equipmentTotal || 928000}
+                  marginRate={computedMarginRate}
+                  financials={task.priceApprovalFinancials}
+                  items={contract?.items}
+                />
+              )}
               {contract ? (
                 <>
                   <div>
@@ -679,7 +706,7 @@ export const WorkflowDetailDrawer: React.FC = () => {
             </div>
           )}
 
-          {mainTab === 'track' && <WorkflowFlowchart nodes={task.nodes} />}
+          {mainTab === 'track' && <WorkflowFlowchart nodes={task.nodes} logs={task.logs} />}
 
           {mainTab === 'logs' && (
             <div className="space-y-4">
@@ -705,6 +732,8 @@ export const WorkflowDetailDrawer: React.FC = () => {
               )}
             </div>
           )}
+            </div>
+          </DrawerSection>
         </div>
       )}
 
@@ -720,6 +749,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                if (!canDownloadFile) {
+                  pushToast('权限拦截：您的个人权限配置已禁止文件下载操作，请联系管理员授权', 'warning');
+                  return;
+                }
                 const body = `文件：${previewAttachment.name}\n单据号：${task?.docNo || ''}\n标题：${task?.title || ''}\n客户：${contract?.customerName || task?.customerName || ''}\n含税金额：¥${(task?.summaryAmount || 0).toLocaleString('zh-CN')}\n`;
                 const blob = new Blob(['\uFEFF' + body], { type: 'text/plain;charset=utf-8;' });
                 const url = URL.createObjectURL(blob);
@@ -730,10 +763,10 @@ export const WorkflowDetailDrawer: React.FC = () => {
                 URL.revokeObjectURL(url);
                 pushToast('已下载附件', 'success');
               }}
-              className="oa-btn-brand text-xs"
+              className={canDownloadFile ? 'oa-btn-brand text-xs' : 'oa-btn-ghost cursor-not-allowed text-xs opacity-60'}
             >
               <Download className="h-3.5 w-3.5" />
-              下载附件
+              {canDownloadFile ? '下载附件' : '已禁止下载'}
             </button>
           ) : null
         }

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Plus, SearchCheck, Trash2, UploadCloud } from 'lucide-react';
-import { Drawer } from '@/components/common/Drawer';
+import { Building2, Plus, SearchCheck, Trash2, UploadCloud, Users } from 'lucide-react';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { useOAStore } from '@/store/OAStoreContext';
 
 interface CustomerFormDrawerProps {
@@ -9,10 +9,12 @@ interface CustomerFormDrawerProps {
 }
 
 export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, onClose }) => {
-  const { addCustomer, pushToast } = useOAStore();
+  const { addCustomer, methodologyConfig, pushToast } = useOAStore();
+  const sourceOptions = methodologyConfig.options.customerSources;
+  const tierLabels = methodologyConfig.tierLabels;
   const [name, setName] = useState('');
   const [isListed, setIsListed] = useState<'是' | '否'>('是');
-  const [source, setSource] = useState('原厂生态协同');
+  const [source, setSource] = useState(sourceOptions[0] || '原厂生态协同');
   const [tier, setTier] = useState<'明星客户' | '金牛客户' | '潜力客户' | '常规客户'>('潜力客户');
   const [scale, setScale] = useState('2000-5000人');
   const [industry1, setIndustry1] = useState('先进制造');
@@ -77,6 +79,13 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
       open={open}
       onClose={onClose}
       title="新建客户"
+      subtitle="支持工商信息一键补全 · 自动建立销/售前/售后铁三角归属"
+      badge={
+        <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+          {tier}
+        </span>
+      }
+      tone="brand"
       widthClass="max-w-3xl"
       footer={
         <div className="ml-auto flex items-center gap-2">
@@ -84,14 +93,13 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
             取消
           </button>
           <button type="button" onClick={handleSave} className="oa-btn-brand text-xs">
-            保存
+            保存客户档案
           </button>
         </div>
       }
     >
-      <div className="space-y-6">
-        <section>
-          <div className="mb-3 text-[13px] font-semibold text-slate-900">基础信息</div>
+      <div className="space-y-4">
+        <DrawerSection title="企业基础档案与归属" icon={<Building2 className="h-3.5 w-3.5" />} tone="brand">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="mb-1.5 block text-xs font-medium text-slate-600">客户名称 *</label>
@@ -112,10 +120,10 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">客户等级 *</label>
               <select value={tier} onChange={(e) => setTier(e.target.value as typeof tier)} className="oa-input">
-                <option value="明星客户">明星客户</option>
-                <option value="金牛客户">金牛客户</option>
-                <option value="潜力客户">潜力客户</option>
-                <option value="常规客户">常规客户</option>
+                <option value="明星客户">{tierLabels?.明星客户 || '明星客户'}</option>
+                <option value="金牛客户">{tierLabels?.金牛客户 || '金牛客户'}</option>
+                <option value="潜力客户">{tierLabels?.潜力客户 || '潜力客户'}</option>
+                <option value="常规客户">{tierLabels?.常规客户 || '常规客户'}</option>
               </select>
             </div>
 
@@ -130,11 +138,9 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-600">客户来源</label>
               <select value={source} onChange={(e) => setSource(e.target.value)} className="oa-input">
-                <option>原厂生态协同</option>
-                <option>老客户转介绍</option>
-                <option>自主拓展</option>
-                <option>市场活动</option>
-                <option>公开招投标</option>
+                {sourceOptions.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
               </select>
             </div>
 
@@ -191,11 +197,19 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
               <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="详细地址" className="oa-input" />
             </div>
           </div>
-        </section>
+        </DrawerSection>
 
-        <section className="border-t border-[#E2E8F0] pt-5">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-slate-900">联系人</span>
+        <DrawerSection
+          title="决策链与关键联系人"
+          icon={<Users className="h-3.5 w-3.5" />}
+          tone="indigo"
+          noPadding
+          badge={
+            <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#3730A3]">
+              {contacts.length} 位
+            </span>
+          }
+          extra={
             <button
               type="button"
               onClick={() =>
@@ -204,13 +218,14 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
                   { id: `nc-${Date.now()}`, name: '', gender: '男', dept: '', title: '', tendency: '中立偏积极', authority: '经办执行人', phone: '', email: '' },
                 ])
               }
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#2356D8] hover:underline"
+              className="oa-btn-subtle h-7 px-2.5 text-[11px]"
             >
               <Plus className="h-3.5 w-3.5" />
-              添加
+              添加联系人
             </button>
-          </div>
-          <div className="overflow-x-auto rounded-lg border border-[#E2E8F0]">
+          }
+        >
+          <div className="overflow-x-auto">
             <table className="oa-table min-w-[600px] text-xs">
               <thead>
                 <tr>
@@ -283,14 +298,14 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({ open, on
               </tbody>
             </table>
           </div>
-        </section>
+        </DrawerSection>
 
-        <section className="border-t border-[#E2E8F0] pt-5">
-          <div className="flex items-center gap-3 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-4 py-4 text-xs text-slate-500">
+        <DrawerSection title="网络架构与拓扑附件" icon={<UploadCloud className="h-3.5 w-3.5" />} tone="cyan">
+          <div className="flex items-center gap-3 rounded-xl border border-dashed border-[#CBD5E1] bg-[#FAFBFD] px-4 py-4 text-xs text-slate-500 transition hover:border-[#2356D8] hover:bg-[#F5F8FF]">
             <UploadCloud className="h-5 w-5 text-[#2356D8]" />
-            <span>上传网络拓扑图（PNG / PDF / Visio）</span>
+            <span>上传客户现网拓扑图或安全架构资料（支持 PNG / PDF / Visio）</span>
           </div>
-        </section>
+        </DrawerSection>
       </div>
     </Drawer>
   );

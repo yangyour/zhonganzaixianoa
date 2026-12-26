@@ -135,7 +135,7 @@ export const CodeChip: React.FC<{
   if (!copyable) {
     return (
       <span
-        className={`inline-flex items-center rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/70 ${className}`}
+        className={`inline-flex shrink-0 items-center whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/70 ${className}`}
       >
         {value}
       </span>
@@ -147,7 +147,7 @@ export const CodeChip: React.FC<{
       type="button"
       onClick={handleCopy}
       title={copied ? '已复制' : `复制 ${value}`}
-      className={`group/code inline-flex items-center gap-1 rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/70 transition hover:bg-[#EEF3FF] hover:text-[#1D46B8] hover:ring-[#C7D8FE] ${className}`}
+      className={`group/code inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/70 transition hover:bg-[#EEF3FF] hover:text-[#1D46B8] hover:ring-[#C7D8FE] ${className}`}
     >
       <span>{value}</span>
       {copied ? (

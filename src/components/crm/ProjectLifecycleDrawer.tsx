@@ -1,0 +1,2690 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Bot,
+  CalendarCheck2,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Circle,
+  Edit3,
+  FileCheck2,
+  FileText,
+  History,
+  Lock,
+  Plus,
+  Power,
+  RefreshCw,
+  Send,
+  Settings2,
+  Sparkles,
+  Trash2,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { Modal } from '@/components/common/Modal';
+import { StatusBadge } from '@/components/common/StatusBadge';
+import { VendorLogo } from '@/components/common/VendorLogo';
+import { KeyProjectBadge } from '@/components/common/VisualBadges';
+import { BulletBar, RingGauge } from '@/components/ui/DataVizKit';
+import { AvatarChip, SearchPillInput, SegmentedTabs } from '@/components/ui/StripeKit';
+import { AmountCell, CodeChip } from '@/components/ui/TableKit';
+import { ProjectAnalysisView } from '@/components/crm/ProjectAnalysisView';
+import {
+  MethodologyConfigDrawer,
+  type MethodologyTabKey,
+} from '@/components/crm/MethodologyConfigPanel';
+import {
+  ACTIVE_PROJECT_STAGES,
+  COACH_CRITERIA_ITEMS,
+  DECISION_CHAIN_ROLES,
+  DECISION_CHAIN_STANCES,
+  SALES_SEVEN_STEPS,
+  type ProjectStageName,
+} from '@/config/salesSevenSteps';
+import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
+import type { ProjectClosingSummary, ProjectProductLine, ProjectRecord } from '@/types/oa';
+
+interface ProjectLifecycleDrawerProps {
+  projectId: string | null;
+  onClose: () => void;
+  onOpenCustomer?: (customerName: string) => void;
+}
+
+type TopDetailTab = 'info' | 'analysis' | 'reports' | 'history' | 'linkage';
+type LinkageSubTab = 'contract' | 'test' | 'delivery' | 'expense' | 'service';
+
+const GROUP_BADGE_STYLE: Record<string, string> = {
+  线索: 'bg-sky-50 text-[#0369A1] ring-sky-200',
+  商机: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
+  项目: 'bg-indigo-50 text-[#3730A3] ring-indigo-200',
+  签约: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200',
+};
+
+export const ProjectLifecycleDrawer: React.FC<ProjectLifecycleDrawerProps> = ({
+  projectId,
+  onClose,
+  onOpenCustomer,
+}) => {
+  const {
+    projects,
+    customers,
+    hubData,
+    dailyReports,
+    genericData,
+    methodologyConfig,
+    isFeatureEnabled,
+    isProjectPriceApproved,
+    updateProject,
+    updateProjectCheckpoint,
+    toggleProjectCoachCriteria,
+    addProjectFollowLog,
+    syncProjectNextPlanToDailyReport,
+    saveProjectClosingSummary,
+    closeProjectStageSwitch,
+    reopenProjectStageSwitch,
+    advanceProjectStage,
+    toggleProjectEvidence,
+    updateProjectPocMeetings,
+    updateProjectDeliveryPreReview,
+    updateProjectReviewGate,
+    syncDecisionChainToCustomer,
+    openStartWorkflow,
+    pushToast,
+  } = useOAStore();
+
+  const [viewingId, setViewingId] = useState<string | null>(projectId);
+  useEffect(() => {
+    setViewingId(projectId);
+  }, [projectId]);
+
+  const project = useMemo(
+    () => projects.find((p) => p.id === viewingId) || null,
+    [projects, viewingId]
+  );
+
+  const [topTab, setTopTab] = useState<TopDetailTab>('info');
+  const [linkageSubTab, setLinkageSubTab] = useState<LinkageSubTab>('contract');
+  const [inspectStage, setInspectStage] = useState<Exclude<ProjectStageName, '丢单/取消'> | null>(null);
+  const [stageWorkTab, setStageWorkTab] = useState<'checklist' | 'iron'>('checklist');
+  const [gateAlert, setGateAlert] = useState<string | null>(null);
+  const [gateReason, setGateReason] = useState<string | null>(null);
+  const [justSignedBanner, setJustSignedBanner] = useState(false);
+
+  // 可折叠诊断块展开态
+  const [bgExpanded, setBgExpanded] = useState(true);
+  const [riskExpanded, setRiskExpanded] = useState(true);
+  const [strategyExpanded, setStrategyExpanded] = useState(true);
+  const [planExpanded, setPlanExpanded] = useState(true);
+
+  // 自定义配置抽屉（支持直达当前阶段或当前分析板块）
+  const [methodConfigOpen, setMethodConfigOpen] = useState(false);
+  const [methodConfigTab, setMethodConfigTab] = useState<MethodologyTabKey>('stages');
+  const [methodStageKey, setMethodStageKey] = useState<Exclude<ProjectStageName, '丢单/取消'> | undefined>(undefined);
+  const [methodAnalysisSection, setMethodAnalysisSection] = useState<'elements' | 'winForce' | 'strategy' | undefined>(undefined);
+  const [showQuoteItems, setShowQuoteItems] = useState(false);
+
+  // 项目诊断助手弹窗
+  const [diagAssistantOpen, setDiagAssistantOpen] = useState(false);
+
+  // 产品线明细编辑状态
+  const [addingProductLine, setAddingProductLine] = useState(false);
+  const [editingLineId, setEditingLineId] = useState<string | null>(null);
+  const [lineDraft, setLineDraft] = useState<Omit<ProjectProductLine, 'id'>>({
+    ownerGroup: methodologyConfig.options.productLineGroups[0] || '网络安全',
+    productLine: '',
+    brand: '深信服',
+    amountWan: 0,
+    salesScene: methodologyConfig.options.salesScenes[0] || '等保合规建设',
+  });
+
+  // 跟踪记录筛选与新增弹窗
+  const [trackerFilter, setTrackerFilter] = useState('全部跟踪人');
+  const [followOpen, setFollowOpen] = useState(false);
+  const [followStrategy, setFollowStrategy] = useState('');
+  const [followPlan, setFollowPlan] = useState('');
+  const [followText, setFollowText] = useState('');
+  const [syncDaily, setSyncDaily] = useState(true);
+
+  // 报价单搜索
+  const [quoteSearch, setQuoteSearch] = useState('');
+
+  // 赢单/丢单总结草稿
+  const [closingDraft, setClosingDraft] = useState<ProjectClosingSummary>({
+    result: 'win',
+    statusDesc: '已签约',
+    actualSignAmountWan: undefined,
+    actualSignDate: '',
+    lossReason: methodologyConfig.options.lossReasons[0] || '',
+    remark: '',
+  });
+
+  // 丢单开关弹窗 & 销售预测弹窗
+  const [lossOpen, setLossOpen] = useState(false);
+  const [lossReason, setLossReason] = useState<string>(methodologyConfig.options.lossReasons[0] || '');
+  const [lossRemark, setLossRemark] = useState('');
+  const [forecastOpen, setForecastOpen] = useState(false);
+  const [forecastMonthDraft, setForecastMonthDraft] = useState('2026-12');
+  const [forecastBucketDraft, setForecastBucketDraft] = useState<'本月冲刺' | '本季必保' | '下季储备'>('本月冲刺');
+  const [forecastAmtDraft, setForecastAmtDraft] = useState('');
+
+  useEffect(() => {
+    if (!project) return;
+    setInspectStage(null);
+    setGateAlert(null);
+    setGateReason(null);
+    setJustSignedBanner(false);
+    setTrackerFilter('全部跟踪人');
+    setClosingDraft(
+      project.closingSummary || {
+        result: project.projectStatus === '丢单' ? 'loss' : 'win',
+        statusDesc: project.projectStatus === '签约' ? '已签约' : '已中标待签',
+        actualSignAmountWan: Number((project.expectedAmount / 10000).toFixed(2)),
+        actualSignDate: project.expectedSignDate || '',
+        lossReason: project.lossReason || methodologyConfig.options.lossReasons[0] || '',
+        remark: '',
+      }
+    );
+  }, [project?.id]);
+
+  if (!project) return null;
+
+  const isClosed = project.stageSwitchOpen === false || project.stage === '丢单/取消';
+  const currentStageName: Exclude<ProjectStageName, '丢单/取消'> =
+    project.stage === '丢单/取消' ? '需求挖掘' : project.stage;
+  const activeStageKey = inspectStage || currentStageName;
+
+  const customStageCfg =
+    methodologyConfig.stages.find((s) => s.stageKey === activeStageKey) ||
+    methodologyConfig.stages[0];
+  const ironStageCfg =
+    SALES_SEVEN_STEPS.find((s) => s.stage === activeStageKey) || SALES_SEVEN_STEPS[0];
+
+  const currentStageIdx = ACTIVE_PROJECT_STAGES.indexOf(currentStageName);
+  const nextStage =
+    !isClosed && currentStageIdx < ACTIVE_PROJECT_STAGES.length - 1
+      ? ACTIVE_PROJECT_STAGES[currentStageIdx + 1]
+      : null;
+  const nextCustomStage = nextStage
+    ? methodologyConfig.stages.find((s) => s.stageKey === nextStage)
+    : null;
+
+  const priceApproved = isProjectPriceApproved(project.id);
+  const priceGateEnabled = isFeatureEnabled('sales.priceApproval');
+  const coachChecks = project.coachCriteriaChecks || [false, false, false, false, false];
+  const coachHitCount = coachChecks.filter(Boolean).length;
+  const isIronActive =
+    project.operationMode === 'ironTriangle' && isFeatureEnabled('sales.ironTriangle');
+  const stageStay = project.stageStayDays ?? project.stagnantDays ?? 0;
+  const unupdatedDays = project.stagnantDays ?? 0;
+
+  const matchedCustomer = customers.find((c) => c.name === project.customerName);
+  const liveCoachCount = (() => {
+    const contactCoaches = (matchedCustomer?.contacts || []).filter(
+      (ct) => ct.stance === '教练' || ct.tendency === '教练'
+    ).length;
+    if (contactCoaches > 0) return contactCoaches;
+    return coachHitCount >= 3 ? 1 : 0;
+  })();
+  const liveBrandLines = (() => {
+    const set = new Set<string>();
+    if (project.brand) set.add(project.brand);
+    (project.items || []).forEach((it) => it.brand && set.add(it.brand));
+    (project.productLines || []).forEach((pl) => pl.brand && set.add(pl.brand));
+    return Math.max(1, set.size);
+  })();
+  const allEvidences = SALES_SEVEN_STEPS.flatMap((s) => s.evidences);
+  const archivedEvidencesCount = allEvidences.filter((e) => Boolean(project.evidenceFiles?.[e.key])).length;
+  const evidencePct = allEvidences.length
+    ? Math.round((archivedEvidencesCount / allEvidences.length) * 100)
+    : 0;
+  const liveAnnualOutputWan =
+    matchedCustomer?.revenueHistory?.y2026 ??
+    Number((((matchedCustomer?.totalAmount || 0) + project.expectedAmount) / 10000).toFixed(1));
+  const kaTargetWan = matchedCustomer?.annualTargetWan || Math.max(200, Math.round(liveAnnualOutputWan * 1.25));
+  const kaTargetPct = kaTargetWan > 0 ? Math.round((liveAnnualOutputWan / kaTargetWan) * 100) : 0;
+  const pocDoneCount = [
+    project.pocMeetings?.kickoff,
+    project.pocMeetings?.midterm,
+    project.pocMeetings?.report,
+  ].filter(Boolean).length;
+
+  const stageCheckPassedCount = customStageCfg.checkpoints.filter((cp) => {
+    const rec = project.stageChecks?.[cp.id];
+    return rec ? rec.passed : currentStageIdx > ACTIVE_PROJECT_STAGES.indexOf(customStageCfg.stageKey);
+  }).length;
+  const stageEvDoneCount = ironStageCfg.evidences.filter((ev) =>
+    Boolean(project.evidenceFiles?.[ev.key])
+  ).length;
+  const effectiveStageTab = isIronActive ? stageWorkTab : 'checklist';
+
+  // 关联业务数据
+  const relatedPrices = (hubData.priceApproval || []).filter(
+    (r) => r.linkedProjectId === project.id || r.customer === project.customerName
+  );
+  const filteredQuotes = relatedPrices.filter((r) => {
+    const q = quoteSearch.trim().toLowerCase();
+    if (!q) return true;
+    return r.code.toLowerCase().includes(q) || r.title.toLowerCase().includes(q);
+  });
+  const relatedContracts = (hubData.salesContracts || []).filter(
+    (r) => r.linkedProjectId === project.id || r.customer === project.customerName
+  );
+  const relatedDeliveries = (hubData.projectDelivery || []).filter(
+    (r) => r.linkedProjectId === project.id || r.customer === project.customerName
+  );
+  const relatedTests = (hubData.projectTest || []).filter(
+    (r) => r.linkedProjectId === project.id || r.customer === project.customerName
+  );
+  const relatedExpenses = (genericData.lx_expense_account || []).filter(
+    (r) =>
+      String(r.customer || '').includes(project.customerShortName || project.customerName.slice(0, 4)) ||
+      String(r.project || '').includes(project.name.slice(0, 6)) ||
+      String(r.owner || '') === project.salesOwner
+  );
+  const relatedServices = (hubData.serviceManage || []).filter(
+    (r) => r.customer === project.customerName
+  );
+  const relatedReports = dailyReports.filter(
+    (r) =>
+      project.customerName.includes(r.customerShort) ||
+      (project.customerShortName && r.customerShort.includes(project.customerShortName))
+  );
+  const historicalProjects = projects.filter(
+    (p) => p.customerName === project.customerName && p.id !== project.id
+  );
+
+  // 产品线列表（兼容未初始化的存量项目，自动展示主品牌作为首行）
+  const productLines: ProjectProductLine[] =
+    project.productLines && project.productLines.length > 0
+      ? project.productLines
+      : [
+          {
+            id: `pl-default-${project.id}`,
+            ownerGroup: methodologyConfig.options.productLineGroups[0] || '网络安全',
+            productLine: project.brand,
+            brand: project.brand,
+            amountWan: Number((project.expectedAmount / 10000).toFixed(2)),
+            salesScene: project.driver || '',
+          },
+        ];
+
+  const productLinesTotalWan = productLines.reduce((sum, l) => sum + (Number(l.amountWan) || 0), 0);
+
+  const followLogs = project.followLogs || [];
+  const trackers = ['全部跟踪人', ...Array.from(new Set(followLogs.map((f) => f.operator)))];
+  const visibleFollowLogs = followLogs.filter((l) =>
+    trackerFilter === '全部跟踪人' ? true : l.operator === trackerFilter
+  );
+
+  // 分析达成进度角标
+  const analysisScoreBadge = (() => {
+    const enabled = methodologyConfig.analysisItems.filter((it) => it.enabled);
+    const wCount = enabled.filter(
+      (it) => it.section === 'winForce' && it.isCenterCore && project.analysisEntries?.[it.id]?.achieved
+    ).length;
+    const fCount = enabled.filter(
+      (it) => it.section === 'winForce' && !it.isCenterCore && project.analysisEntries?.[it.id]?.achieved
+    ).length;
+    return `${wCount}W${fCount}F`;
+  })();
+
+  const openMethodConfig = (
+    tab: MethodologyTabKey,
+    opts?: {
+      stageKey?: Exclude<ProjectStageName, '丢单/取消'>;
+      analysisSection?: 'elements' | 'winForce' | 'strategy';
+    }
+  ) => {
+    setMethodConfigTab(tab);
+    setMethodStageKey(opts?.stageKey);
+    setMethodAnalysisSection(opts?.analysisSection);
+    setMethodConfigOpen(true);
+  };
+
+  const handleAdvance = () => {
+    if (!nextStage) return;
+    const res = advanceProjectStage(project.id, nextStage);
+    if (!res.ok) {
+      setGateAlert(res.message || '请先完成当前阶段必要检查点与门禁要求');
+      setGateReason(res.reason || null);
+      if (res.reason === 'NEED_POC_REPORT') {
+        setInspectStage('方案评估');
+        setStageWorkTab('iron');
+      } else if (res.reason === 'NEED_HANDOVER') {
+        setInspectStage('项目中标');
+        setStageWorkTab('iron');
+      } else if (res.reason === 'NEED_CHECKPOINTS') {
+        setInspectStage(currentStageName);
+        setStageWorkTab('checklist');
+      }
+    } else {
+      setGateAlert(null);
+      setGateReason(null);
+      setInspectStage(nextStage);
+      if (nextStage === '合同签约') {
+        setJustSignedBanner(true);
+      }
+    }
+  };
+
+  const launchPriceApproval = () => {
+    const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_price_approval') || WORKFLOW_TEMPLATES[0];
+    onClose();
+    openStartWorkflow(tpl, {
+      title: `${project.name}价格毛利审批`,
+      customerName: project.customerName,
+      amount: project.expectedAmount,
+      linkedProjectId: project.id,
+      remark: project.strategyPlan || '',
+    });
+  };
+
+  const saveProductLine = () => {
+    if (!lineDraft.productLine.trim()) {
+      pushToast('请输入产品线名称', 'warning');
+      return;
+    }
+    let nextLines: ProjectProductLine[];
+    if (editingLineId) {
+      nextLines = productLines.map((l) =>
+        l.id === editingLineId ? { ...lineDraft, id: editingLineId, amountWan: Number(lineDraft.amountWan) || 0 } : l
+      );
+    } else {
+      nextLines = [
+        ...productLines,
+        { ...lineDraft, id: `pl-${Date.now()}`, amountWan: Number(lineDraft.amountWan) || 0 },
+      ];
+    }
+    const nextTotalWan = nextLines.reduce((s, l) => s + (Number(l.amountWan) || 0), 0);
+    updateProject(project.id, {
+      productLines: nextLines,
+      expectedAmount: Math.round(nextTotalWan * 10000),
+    });
+    setAddingProductLine(false);
+    setEditingLineId(null);
+    setLineDraft({
+      ownerGroup: methodologyConfig.options.productLineGroups[0] || '网络安全',
+      productLine: '',
+      brand: project.brand,
+      amountWan: 0,
+      salesScene: methodologyConfig.options.salesScenes[0] || '等保合规建设',
+    });
+    pushToast('产品线与预签金额汇总已更新', 'success');
+  };
+
+  const deleteProductLine = (id: string) => {
+    const nextLines = productLines.filter((l) => l.id !== id);
+    const nextTotalWan = nextLines.reduce((s, l) => s + (Number(l.amountWan) || 0), 0);
+    updateProject(project.id, {
+      productLines: nextLines,
+      expectedAmount: nextLines.length > 0 ? Math.round(nextTotalWan * 10000) : project.expectedAmount,
+    });
+    pushToast('已移除该产品线行', 'info');
+  };
+
+  const syncFromQuoteSystem = () => {
+    const latestQuote = relatedPrices[0];
+    const itemsSum = (project.items || []).reduce((s, it) => s + it.qty * it.unitPrice, 0);
+    const targetYuan = latestQuote?.amount || itemsSum || project.expectedAmount;
+    const targetWan = Number((targetYuan / 10000).toFixed(2));
+    if (productLines.length > 0) {
+      const updated = productLines.map((l, idx) =>
+        idx === 0 ? { ...l, amountWan: targetWan } : l
+      );
+      const total = updated.reduce((s, l) => s + l.amountWan, 0);
+      updateProject(project.id, {
+        productLines: updated,
+        expectedAmount: Math.round(total * 10000),
+      });
+    } else {
+      updateProject(project.id, { expectedAmount: targetYuan });
+    }
+    pushToast(`已从现有报价体系同步报价金额：¥${targetWan.toFixed(2)} 万`, 'success');
+  };
+
+  // 项目诊断助手即时建议
+  const diagSuggestions = (() => {
+    const curMissingCps = customStageCfg.checkpoints.filter(
+      (cp) => !project.stageChecks?.[cp.id]?.passed
+    );
+    const riskTxt =
+      project.riskType !== '无风险'
+        ? `当前识别为「${project.riskType}」，且阶段已停留 ${stageStay} 天；${
+            curMissingCps.length ? `尚缺「${curMissingCps.map((c) => c.title).join('、')}」核验依据。` : ''
+          }`
+        : curMissingCps.length
+        ? `当前阶段待确认：${curMissingCps.map((c) => c.title).join('、')}，建议尽早核实以防后期卡点。`
+        : '阶段推进健康，建议持续关注招采节奏与毛利底线。';
+    const stratTxt = `围绕「${project.driver}」痛点，联合售前 ${project.preSalesOwner} 夯实差异化价值认可，提前锁定关键决策人支持与合理毛利报价。`;
+    const planTxt = `本周内完成「${curMissingCps[0]?.title || nextCustomStage?.title || '签约商务确认'}」，输出客户确认纪要并同步团队复盘。`;
+    return { riskTxt, stratTxt, planTxt };
+  })();
+
+  return (
+    <>
+      <Drawer
+        open={Boolean(project)}
+        onClose={onClose}
+        title={project.name}
+        subtitle={`${project.code} · ${project.customerName}`}
+        badge={<StatusBadge value={project.winStatus} />}
+        tone={isClosed ? 'rose' : project.isKeyProject || project.operationMode === 'ironTriangle' ? 'indigo' : 'brand'}
+        widthClass="max-w-6xl"
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2.5 text-slate-500">
+              <span>
+                当前阶段：
+                <strong className="text-slate-900">
+                  {customStageCfg.locked
+                    ? customStageCfg.title
+                    : `${customStageCfg.code} ${customStageCfg.title}`}
+                </strong>
+              </span>
+              {project.projectStatus === '跟单中' && (
+                <span className="tabular-nums">
+                  · 阶段停留{' '}
+                  <strong
+                    className={
+                      stageStay >= methodologyConfig.stageEscalationDays
+                        ? 'text-[#DC2626]'
+                        : stageStay >= methodologyConfig.stageWarnDays
+                        ? 'text-[#B45309]'
+                        : 'text-slate-800'
+                    }
+                  >
+                    {stageStay} 天
+                  </strong>
+                </span>
+              )}
+              <span className="tabular-nums">· 赢单评分 {analysisScoreBadge}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isClosed}
+                onClick={() => {
+                  setFollowStrategy(project.strategyPlan || '');
+                  setFollowPlan(project.nextPlan || '');
+                  setFollowText('');
+                  setFollowOpen(true);
+                }}
+                className="oa-btn-ghost h-8 text-xs disabled:opacity-40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                新增跟踪记录
+              </button>
+              {nextStage && !isClosed ? (
+                <button type="button" onClick={handleAdvance} className="oa-btn-brand h-8 px-3.5 text-xs">
+                  <span>
+                    推进至「{nextCustomStage?.locked ? nextCustomStage.title : `${nextCustomStage?.code || ''} ${nextCustomStage?.title || nextStage}`}」
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1 font-semibold text-[#0F8A5F]">
+                  <CheckCircle2 className="h-4 w-4" />
+                  {isClosed ? '项目已归档锁定' : '已签约闭环'}
+                </span>
+              )}
+            </div>
+          </div>
+        }
+        headerExtra={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => openMethodConfig(topTab === 'analysis' ? 'analysis' : 'stages')}
+              className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+              title="自定义阶段要点与分析话术"
+            >
+              <Settings2 className="h-3.5 w-3.5 text-[#2356D8]" />
+              自定义配置
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setForecastMonthDraft(project.forecastMonth || '2026-12');
+                setForecastOpen(true);
+              }}
+              className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+            >
+              <TrendingUp className="h-3.5 w-3.5 text-[#0F8A5F]" />
+              销售预测
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                pushToast(`已向售前 ${project.preSalesOwner} 与交付团队派发项目支持工单`, 'success')
+              }
+              className="oa-btn-brand h-7 px-2.5 text-[11px]"
+            >
+              <Send className="h-3 w-3" />
+              派发工单
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (isClosed) {
+                  reopenProjectStageSwitch(project.id);
+                } else {
+                  setLossOpen(true);
+                }
+              }}
+              className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition ${
+                isClosed
+                  ? 'border-rose-300 bg-rose-50 text-[#DC2626] hover:bg-rose-100'
+                  : 'border-emerald-200 bg-emerald-50 text-[#0F8A5F] hover:bg-emerald-100'
+              }`}
+            >
+              <Power className="h-3 w-3" />
+              {isClosed ? '已丢单' : '跟进中'}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-xs">
+          {/* 顶部一级核心页签（对齐图 5/6/7：项目信息 | 项目分析 | 日报记录 | 历史项目 | 合同与交付） */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { key: 'info', label: '项目信息' },
+                  { key: 'analysis', label: `项目分析 (${methodologyConfig.methodologyName})`, badge: analysisScoreBadge },
+                  { key: 'reports', label: '日报记录', count: relatedReports.length },
+                  { key: 'history', label: '历史项目', count: historicalProjects.length },
+                  {
+                    key: 'linkage',
+                    label: '合同与交付',
+                    count: relatedContracts.length + relatedDeliveries.length + relatedTests.length,
+                  },
+                ] as { key: TopDetailTab; label: string; count?: number; badge?: string }[]
+              ).map((t) => {
+                const active = topTab === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setTopTab(t.key)}
+                    className={`relative inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                      active
+                        ? 'bg-[#EEF3FF] text-[#1D46B8]'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>{t.label}</span>
+                    {t.badge && (
+                      <span className="rounded-full bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#2356D8] ring-1 ring-[#C7D8FE]">
+                        {t.badge}
+                      </span>
+                    )}
+                    {t.count !== undefined && (
+                      <span className="rounded-full bg-white px-1.5 py-0.5 text-[10px] tabular-nums text-slate-500 ring-1 ring-[#E2E8F0]">
+                        {t.count}
+                      </span>
+                    )}
+                    {active && (
+                      <motion.span
+                        layoutId="project-drawer-top-tab"
+                        transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                        className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[#2356D8]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] text-slate-500">
+              {isIronActive && <KeyProjectBadge label="KA 铁三角" iron />}
+              <StatusBadge value={project.projectStatus} />
+              <span className="font-bold tabular-nums text-[#2356D8]">
+                ¥{(project.expectedAmount / 10000).toFixed(2)}万
+              </span>
+            </div>
+          </div>
+
+          {/* ==================== TAB 1: 项目信息（图 4、图 5、图 6） ==================== */}
+          {topTab === 'info' && (
+            <div className="space-y-4">
+              {/* 1. 核心摘要条（对齐图 4 下方红框 + 图 5 基础字段） */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <div className="text-[11px] text-slate-400">关联客户</div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenCustomer?.(project.customerName)}
+                      className="mt-1 truncate text-left font-semibold text-[#2356D8] hover:underline"
+                    >
+                      {project.customerName}
+                    </button>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-400">预签日期 / 销售预测</div>
+                    <div className="mt-0.5 flex items-center gap-1.5">
+                      <input
+                        type="date"
+                        disabled={isClosed}
+                        value={project.expectedSignDate}
+                        onChange={(e) =>
+                          updateProject(project.id, { expectedSignDate: e.target.value })
+                        }
+                        className="oa-input h-7 w-[124px] py-0.5 text-xs tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        disabled={isClosed}
+                        onClick={() => {
+                          if (project.forecastMonth) {
+                            setForecastMonthDraft(project.forecastMonth);
+                            setForecastOpen(true);
+                          } else {
+                            const ym = project.expectedSignDate.slice(0, 7) || '2026-12';
+                            updateProject(project.id, {
+                              forecastMonth: ym,
+                              forecastBucket: '本月冲刺',
+                            });
+                            pushToast(`已纳入 ${ym} 销售预测`, 'success');
+                          }
+                        }}
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold transition ${
+                          project.forecastMonth
+                            ? 'bg-emerald-50 text-[#0F8A5F] ring-1 ring-emerald-200 hover:bg-emerald-100'
+                            : 'bg-slate-100 text-slate-500 hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
+                        }`}
+                      >
+                        {project.forecastMonth ? `预测 ${project.forecastMonth}` : '+ 纳入预测'}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400">风险类型</label>
+                    <select
+                      disabled={isClosed}
+                      value={project.riskType}
+                      onChange={(e) =>
+                        updateProject(project.id, {
+                          riskType: e.target.value as ProjectRecord['riskType'],
+                        })
+                      }
+                      className={`oa-input mt-0.5 h-7 py-0.5 text-xs ${
+                        project.riskType !== '无风险'
+                          ? 'border-amber-300 bg-amber-50/40 font-semibold text-[#B45309]'
+                          : ''
+                      }`}
+                    >
+                      {methodologyConfig.options.riskTypes.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400">项目驱动力</label>
+                    <input
+                      disabled={isClosed}
+                      value={project.driver}
+                      onChange={(e) => updateProject(project.id, { driver: e.target.value })}
+                      className="oa-input mt-0.5 h-7 py-0.5 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* 责任人与状态行 */}
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <AvatarChip name={project.salesOwner} showName size="sm" />
+                    <span className="text-slate-300">/</span>
+                    <span className="text-[11px] text-slate-600">
+                      售前 <strong className="text-slate-900">{project.preSalesOwner}</strong>
+                    </span>
+                    <span className="text-slate-300">/</span>
+                    <span className="text-[11px] text-slate-600">
+                      交付 <strong className="text-slate-900">{project.afterSalesOwner || '何志伟'}</strong>
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] text-slate-600">
+                      {project.followMode} · {project.projectType}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span className="tabular-nums text-slate-400">未更新天数：{unupdatedDays} 天</span>
+                    {isIronActive && (
+                      <div className="flex items-center gap-1.5 border-l border-[#EDF2F7] pl-2.5">
+                        <RingGauge value={evidencePct} size={28} strokeWidth={3.5} color="#2356D8" />
+                        <span className="font-mono text-[11px] font-semibold text-[#1D46B8]">
+                          留证 {archivedEvidencesCount}/{allEvidences.length}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* 项目背景（对齐图 5：浅蓝提示栏 + 展开/收起 + 文本框） */}
+                <div className="mt-3 overflow-hidden rounded-lg border border-[#DCE7FE]">
+                  <button
+                    type="button"
+                    onClick={() => setBgExpanded((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 bg-[#EEF3FF]/70 px-3 py-2 text-left"
+                  >
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className="font-bold text-slate-900">项目背景</span>
+                      <span className="rounded bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        提示
+                      </span>
+                      <span className="truncate text-[11px] text-slate-600">
+                        {methodologyConfig.diagnosisPrompts.backgroundHint}
+                      </span>
+                    </div>
+                    <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-[#2356D8]">
+                      {bgExpanded ? '收起' : '展开'}
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${bgExpanded ? 'rotate-180' : ''}`}
+                      />
+                    </span>
+                  </button>
+                  {bgExpanded && (
+                    <div className="bg-white p-2.5">
+                      <textarea
+                        rows={2}
+                        disabled={isClosed}
+                        value={project.background || ''}
+                        onChange={(e) => updateProject(project.id, { background: e.target.value })}
+                        placeholder="请输入项目背景"
+                        className="oa-input border-[#EDF2F7] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* 2. 7 步阶段推进板（严格对齐图 4：1-1~3-3 线索/商机/项目 + 第 7 步合同签约不变，各阶段要点可自定义） */}
+              <div
+                className={`rounded-xl border p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
+                  isClosed ? 'border-rose-200 bg-rose-50/35' : 'border-[#E2E8F0] bg-white'
+                }`}
+              >
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
+                    <span className="text-[13px] font-bold text-slate-900">销售推进阶段</span>
+                    <span className="text-[11px] text-slate-400">
+                      1-1 ~ 3-3 按公司方法论推进 · 合同签约闭环不变
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openMethodConfig('stages', { stageKey: activeStageKey })}
+                    className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                  >
+                    <Settings2 className="h-3 w-3 text-[#2356D8]" />
+                    自定义阶段与要点
+                  </button>
+                </div>
+
+                {isClosed && (
+                  <div className="mb-3 flex items-center justify-between rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[#BE123C]">
+                    <span className="flex items-center gap-1.5 font-semibold">
+                      <Lock className="h-3.5 w-3.5" />
+                      项目已关闭（丢单/取消）：{project.lossReason || '客户取消预算'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => reopenProjectStageSwitch(project.id)}
+                      className="rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-[#DC2626] ring-1 ring-rose-200 hover:bg-rose-100"
+                    >
+                      重新开启跟进
+                    </button>
+                  </div>
+                )}
+
+                {/* 贯通式 7 步横向阶梯进度轨（对齐图 4，无多层套盒，完整可读不截断） */}
+                <div className="no-scrollbar overflow-x-auto pb-1">
+                  <div className="grid min-w-[940px] grid-cols-7 divide-x divide-[#F1F5F9]">
+                    {methodologyConfig.stages.map((st, idx) => {
+                      const isPassed = !isClosed && idx < currentStageIdx;
+                      const isCurrent = !isClosed && idx === currentStageIdx;
+                      const isViewing = activeStageKey === st.stageKey;
+                      const stageDays = isCurrent ? stageStay : isPassed ? Math.max(2, (idx + 1) * 3) : 0;
+
+                      return (
+                        <button
+                          key={st.stageKey}
+                          type="button"
+                          onClick={() => setInspectStage(st.stageKey)}
+                          className={`group relative flex flex-col px-2.5 py-2.5 text-left transition-colors ${
+                            isViewing
+                              ? 'bg-[#EEF3FF]/65'
+                              : 'bg-white hover:bg-[#FAFBFD]'
+                          }`}
+                        >
+                          {isViewing && (
+                            <motion.span
+                              layoutId="prj-7step-active-underline"
+                              transition={{ type: 'spring', stiffness: 500, damping: 36 }}
+                              className="absolute inset-x-0 bottom-0 h-[2.5px] bg-[#2356D8]"
+                            />
+                          )}
+
+                          {/* 顶部贯通节点：大类圆标 + 连接线 + 停留天数 */}
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-bold transition ${
+                                isCurrent
+                                  ? 'bg-[#2356D8] text-white shadow-[0_2px_8px_rgba(35,86,216,0.32)] ring-2 ring-[#C7D8FE]'
+                                  : isPassed
+                                  ? 'bg-[#0F8A5F] text-white'
+                                  : 'bg-[#F1F5F9] text-slate-500 ring-1 ring-[#DCE3EE]'
+                              }`}
+                            >
+                              {st.groupLabel}
+                            </span>
+
+                            <div className="relative flex flex-1 items-center">
+                              <span
+                                className={`h-[2px] w-full rounded-full ${
+                                  idx === methodologyConfig.stages.length - 1
+                                    ? 'bg-transparent'
+                                    : isPassed
+                                    ? 'bg-[#0F8A5F]/60'
+                                    : isCurrent
+                                    ? 'bg-[#2356D8]/40'
+                                    : 'bg-[#E2E8F0]'
+                                }`}
+                              />
+                              <span
+                                className={`absolute right-0 -top-2.5 rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums leading-tight ${
+                                  isCurrent && stageStay >= methodologyConfig.stageWarnDays
+                                    ? 'bg-amber-50 text-[#B45309] ring-1 ring-amber-200/80'
+                                    : isCurrent
+                                    ? 'bg-[#EEF3FF] text-[#2356D8]'
+                                    : isPassed
+                                    ? isViewing
+                                      ? 'bg-[#EEF3FF] text-[#0F8A5F]'
+                                      : 'bg-white text-[#0F8A5F]'
+                                    : isViewing
+                                    ? 'bg-[#EEF3FF] text-slate-400'
+                                    : 'bg-white text-slate-400'
+                                }`}
+                              >
+                                {stageDays}天
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* 阶段标题与赢率（自动两行完整展示，不再难看截断） */}
+                          <div className="mt-2 flex items-start justify-between gap-1">
+                            <span
+                              className={`text-[11.5px] font-bold leading-snug ${
+                                isViewing || isCurrent ? 'text-[#1D46B8]' : 'text-slate-800'
+                              }`}
+                            >
+                              {st.locked ? st.title : `${st.code} ${st.title}`}
+                            </span>
+                            <span className="shrink-0 font-mono text-[10px] font-semibold text-slate-400">
+                              {st.winRate}%
+                            </span>
+                          </div>
+
+                          {/* 阶段核心推进要点（可自定义，默认直出 3 条） */}
+                          <div className="mt-2 space-y-1">
+                            {st.checkpoints.slice(0, 3).map((cp) => {
+                              const done = project.stageChecks?.[cp.id]?.passed ?? isPassed;
+                              return (
+                                <div
+                                  key={cp.id}
+                                  className={`flex items-start gap-1.5 text-[10.5px] leading-snug ${
+                                    done ? 'font-medium text-[#0F8A5F]' : 'text-slate-500'
+                                  }`}
+                                >
+                                  <span
+                                    className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${
+                                      done ? 'bg-[#0F8A5F]' : 'bg-slate-300'
+                                    }`}
+                                  />
+                                  <span className="line-clamp-1" title={cp.title}>
+                                    {cp.title}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 选中阶段操作区 */}
+                <div className="mt-4 border-t border-[#EDF2F7] pt-3.5">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13px] font-bold text-slate-900">
+                        {customStageCfg.locked
+                          ? `${customStageCfg.title}（${customStageCfg.winRate}% · 保持不变）`
+                          : `${customStageCfg.code} ${customStageCfg.title}（${customStageCfg.winRate}%）`}
+                      </span>
+                      {isIronActive && (
+                        <span className="rounded-full bg-[#2356D8] px-2 py-0.5 text-[10.5px] font-bold text-white">
+                          主责：{ironStageCfg.leadRole}
+                        </span>
+                      )}
+                      <span className="hidden text-[11px] text-slate-500 sm:inline">
+                        {customStageCfg.shortDesc}
+                      </span>
+                    </div>
+
+                    {isIronActive && (
+                      <SegmentedTabs
+                        layoutId="project-stage-work-tab"
+                        value={stageWorkTab}
+                        onChange={(v) => setStageWorkTab(v as 'checklist' | 'iron')}
+                        options={[
+                          { value: 'checklist', label: '阶段要点检查', count: stageCheckPassedCount },
+                          { value: 'iron', label: '铁三角协同', count: stageEvDoneCount },
+                        ]}
+                      />
+                    )}
+                  </div>
+
+                  {/* 签约成功里程碑确认条 */}
+                  <AnimatePresence>
+                    {(justSignedBanner || project.stage === '合同签约') && !isClosed && (
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.98, y: -4 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        className="mb-3 flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5"
+                      >
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0F8A5F] text-white">
+                          <Check className="h-3.5 w-3.5 stroke-[2.8]" />
+                        </span>
+                        <span className="font-bold text-[#0F8A5F]">
+                          项目已进入合同签约 · ¥{(project.expectedAmount / 10000).toFixed(2)} 万
+                        </span>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {gateAlert && (
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-[#92400E]">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-[#D97706]" />
+                        {gateAlert}
+                      </span>
+                      {gateReason === 'NEED_PRICE_APPROVAL' && priceGateEnabled && !priceApproved && (
+                        <button
+                          type="button"
+                          onClick={launchPriceApproval}
+                          className="rounded-lg bg-[#2356D8] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1B44B0]"
+                        >
+                          发起价格审批
+                        </button>
+                      )}
+                      {gateReason === 'NEED_POC_REPORT' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInspectStage('方案评估');
+                            setStageWorkTab('iron');
+                          }}
+                          className="rounded-lg bg-[#0F8A5F] px-2.5 py-1 text-[11px] font-semibold text-white"
+                        >
+                          前往 POC 签字确认
+                        </button>
+                      )}
+                      {gateReason === 'NEED_HANDOVER' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInspectStage('项目中标');
+                            setStageWorkTab('iron');
+                          }}
+                          className="rounded-lg bg-[#4338CA] px-2.5 py-1 text-[11px] font-semibold text-white"
+                        >
+                          前往三方交接签认
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {effectiveStageTab === 'checklist' && (
+                    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                      {customStageCfg.checkpoints.map((cp, idx) => {
+                        const stateRec = project.stageChecks?.[cp.id] || {
+                          passed: currentStageIdx > ACTIVE_PROJECT_STAGES.indexOf(customStageCfg.stageKey),
+                          note: '',
+                          selectedTags: [],
+                        };
+
+                        return (
+                          <div
+                            key={cp.id}
+                            className={`rounded-xl border p-3.5 transition ${
+                              stateRec.passed
+                                ? 'border-emerald-200 bg-emerald-50/20'
+                                : 'border-[#E2E8F0] bg-[#FAFBFD]'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-start gap-2">
+                                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#EEF3FF] text-[10.5px] font-bold text-[#1D46B8]">
+                                  {idx + 1}
+                                </span>
+                                <div>
+                                  <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                                    <span>{cp.title}</span>
+                                    {cp.required && <span className="text-[#DC2626]">*</span>}
+                                  </div>
+                                  <div className="mt-0.5 text-[11px] text-slate-600">{cp.question}</div>
+                                </div>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1 rounded-lg bg-white p-0.5 ring-1 ring-[#DCE3EE]">
+                                <button
+                                  type="button"
+                                  disabled={isClosed}
+                                  onClick={() => updateProjectCheckpoint(project.id, cp.id, true)}
+                                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                                    stateRec.passed ? 'bg-[#0F8A5F] text-white' : 'text-slate-500 hover:text-slate-800'
+                                  }`}
+                                >
+                                  是
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isClosed}
+                                  onClick={() => updateProjectCheckpoint(project.id, cp.id, false)}
+                                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                                    !stateRec.passed ? 'bg-slate-700 text-white' : 'text-slate-500 hover:text-slate-800'
+                                  }`}
+                                >
+                                  否
+                                </button>
+                              </div>
+                            </div>
+
+                            {cp.guideBullets.length > 0 && (
+                              <div className="mt-2 rounded-lg border border-[#DCE7FE] bg-[#EEF3FF]/50 px-3 py-2">
+                                <div className="text-[10.5px] font-bold text-[#1D46B8]">{cp.guideTitle}</div>
+                                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] leading-relaxed text-slate-600">
+                                  {cp.guideBullets.map((b, bIdx) => (
+                                    <li key={bIdx}>{b}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {/* 保留教练 5 条实战核查与决策链 6×4 交互 */}
+                            {cp.id === 's4-coach' && (
+                              <div className="mt-2 rounded-lg border border-emerald-200 bg-white p-2.5">
+                                <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                                  <span className="font-semibold text-slate-800">教练真实度 5 条验证</span>
+                                  <span
+                                    className={`font-bold tabular-nums ${
+                                      coachHitCount >= 3 ? 'text-[#0F8A5F]' : 'text-[#D97706]'
+                                    }`}
+                                  >
+                                    {coachHitCount} / 5 条
+                                  </span>
+                                </div>
+                                <div className="space-y-1">
+                                  {COACH_CRITERIA_ITEMS.map((item, cIdx) => (
+                                    <label
+                                      key={item}
+                                      className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-700"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        disabled={isClosed}
+                                        checked={Boolean(coachChecks[cIdx])}
+                                        onChange={() => toggleProjectCoachCriteria(project.id, cIdx)}
+                                        className="rounded border-[#CBD5E1] text-[#0F8A5F]"
+                                      />
+                                      <span>{item}</span>
+                                    </label>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {cp.id === 's4-chain' && (() => {
+                              const sel = project.decisionChainSelection || [];
+                              return (
+                                <div className="mt-2 space-y-1.5 rounded-lg border border-[#DCE7FE] bg-white p-2.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                                    <span className="font-semibold text-slate-800">
+                                      决策链角色立场（已标 {sel.length} 席）
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={isClosed || sel.length === 0}
+                                      onClick={() => syncDecisionChainToCustomer(project.id, sel)}
+                                      className="rounded bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE] hover:bg-[#2356D8] hover:text-white disabled:opacity-40"
+                                    >
+                                      同步至客户决策树
+                                    </button>
+                                  </div>
+                                  <div className="space-y-1">
+                                    {DECISION_CHAIN_ROLES.map((role) => {
+                                      const current = sel.find((x) => x.role === role);
+                                      return (
+                                        <div
+                                          key={role}
+                                          className="flex flex-wrap items-center justify-between gap-1 rounded bg-[#FAFBFD] px-2 py-1"
+                                        >
+                                          <span className="text-[11px] font-medium text-slate-700">{role}</span>
+                                          <div className="flex items-center gap-1">
+                                            {DECISION_CHAIN_STANCES.map((st) => {
+                                              const active = current?.stance === st;
+                                              return (
+                                                <button
+                                                  key={st}
+                                                  type="button"
+                                                  disabled={isClosed}
+                                                  onClick={() => {
+                                                    const next = active
+                                                      ? sel.filter((x) => x.role !== role)
+                                                      : [...sel.filter((x) => x.role !== role), { role, stance: st }];
+                                                    updateProject(project.id, { decisionChainSelection: next });
+                                                    updateProjectCheckpoint(project.id, cp.id, next.length >= 2);
+                                                  }}
+                                                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                                                    active
+                                                      ? st === '反对者'
+                                                        ? 'bg-[#DC2626] text-white'
+                                                        : st === '中立者'
+                                                        ? 'bg-[#D97706] text-white'
+                                                        : 'bg-[#0F8A5F] text-white'
+                                                      : 'bg-white text-slate-500 ring-1 ring-[#E2E8F0] hover:text-[#2356D8]'
+                                                  }`}
+                                                >
+                                                  {st}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              );
+                            })()}
+
+                            {cp.quickTags.length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-1">
+                                {cp.quickTags.map((tag) => {
+                                  const active = (stateRec.selectedTags || []).includes(tag);
+                                  return (
+                                    <button
+                                      key={tag}
+                                      type="button"
+                                      disabled={isClosed}
+                                      onClick={() => {
+                                        const prev = stateRec.selectedTags || [];
+                                        const next = active ? prev.filter((x) => x !== tag) : [...prev, tag];
+                                        updateProjectCheckpoint(project.id, cp.id, true, stateRec.note || tag, next);
+                                      }}
+                                      className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium transition ${
+                                        active
+                                          ? 'bg-[#2356D8] text-white'
+                                          : 'bg-white text-slate-600 ring-1 ring-[#DCE3EE] hover:border-[#2356D8]'
+                                      }`}
+                                    >
+                                      {active ? `✓ ${tag}` : `+ ${tag}`}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            <input
+                              disabled={isClosed}
+                              value={stateRec.note}
+                              onChange={(e) =>
+                                updateProjectCheckpoint(
+                                  project.id,
+                                  cp.id,
+                                  stateRec.passed,
+                                  e.target.value,
+                                  stateRec.selectedTags
+                                )
+                              }
+                              placeholder="填写判断依据或关键客户原话..."
+                              className="oa-input mt-2 h-8 py-1 text-[11.5px]"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* 铁三角三方协同视图 */}
+                  {isIronActive && effectiveStageTab === 'iron' && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#E2E8F0] md:grid-cols-3 md:divide-x md:divide-y-0">
+                        {(
+                          [
+                            { key: 'sales', role: '销售', owner: project.salesOwner, duty: ironStageCfg.roleMatrix.sales, bar: 'bg-[#2356D8]' },
+                            { key: 'presales', role: '售前', owner: project.preSalesOwner, duty: ironStageCfg.roleMatrix.presales, bar: 'bg-[#0F8A5F]' },
+                            { key: 'delivery', role: '交付', owner: project.afterSalesOwner || '何志伟', duty: ironStageCfg.roleMatrix.delivery, bar: 'bg-[#D97706]' },
+                          ] as const
+                        ).map((r) => (
+                          <div key={r.key} className={`relative p-3 ${r.duty.isLead ? 'bg-white' : 'bg-[#FAFBFD]'}`}>
+                            {r.duty.isLead && <span className={`absolute inset-x-0 top-0 h-[2.5px] ${r.bar}`} />}
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-900">
+                                {r.role} · {r.owner}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  r.duty.isLead ? 'bg-[#2356D8] text-white' : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {r.duty.isLead ? '主责' : '协同'}
+                              </span>
+                            </div>
+                            <ul className="mt-2 space-y-1 text-[11px] text-slate-600">
+                              {r.duty.tasks.map((t) => (
+                                <li key={t} className="flex items-start gap-1.5">
+                                  <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-slate-300" />
+                                  <span>{t}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+
+                      {ironStageCfg.stage === '方案评估' && (
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          {(
+                            [
+                              ['kickoff', 'POC 启动会'],
+                              ['midterm', 'POC 中期评审'],
+                              ['report', 'POC 价值汇报'],
+                              ['signedReportUploaded', '客户签字报告*'],
+                            ] as const
+                          ).map(([k, title]) => {
+                            const checked = Boolean(project.pocMeetings?.[k]);
+                            return (
+                              <button
+                                key={k}
+                                type="button"
+                                disabled={isClosed}
+                                onClick={() => updateProjectPocMeetings(project.id, { [k]: !checked })}
+                                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
+                                  checked
+                                    ? 'border-emerald-200 bg-emerald-50/40 font-semibold text-[#0F8A5F]'
+                                    : 'border-[#E2E8F0] bg-white text-slate-700 hover:border-[#2356D8]'
+                                }`}
+                              >
+                                <span>{title}</span>
+                                {checked ? <Check className="h-3.5 w-3.5" /> : <Circle className="h-3.5 w-3.5 text-slate-300" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {(ironStageCfg.stage === '项目中标' || ironStageCfg.stage === '合同签约') && (
+                        <div className="rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] p-3">
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="font-semibold text-slate-900">三方交接确认</span>
+                            <button
+                              type="button"
+                              disabled={isClosed}
+                              onClick={() =>
+                                updateProjectReviewGate(project.id, {
+                                  handoverSigned: !project.reviewGates?.handoverSigned,
+                                })
+                              }
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                                project.reviewGates?.handoverSigned
+                                  ? 'bg-[#0F8A5F] text-white'
+                                  : 'bg-[#2356D8] text-white'
+                              }`}
+                            >
+                              {project.reviewGates?.handoverSigned ? '✓ 三方已签认' : '确认交接清单'}
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            <input
+                              disabled={isClosed}
+                              value={project.reviewGates?.handoverClientGoal || ''}
+                              onChange={(e) =>
+                                updateProjectReviewGate(project.id, { handoverClientGoal: e.target.value })
+                              }
+                              placeholder="客户核心目标"
+                              className="oa-input h-8 bg-white text-[11px]"
+                            />
+                            <input
+                              disabled={isClosed}
+                              value={project.reviewGates?.handoverSolutionBoundary || ''}
+                              onChange={(e) =>
+                                updateProjectReviewGate(project.id, { handoverSolutionBoundary: e.target.value })
+                              }
+                              placeholder="方案与实施边界"
+                              className="oa-input h-8 bg-white text-[11px]"
+                            />
+                            <input
+                              disabled={isClosed}
+                              value={project.reviewGates?.handoverPocConclusion || ''}
+                              onChange={(e) =>
+                                updateProjectReviewGate(project.id, { handoverPocConclusion: e.target.value })
+                              }
+                              placeholder="POC 结论要点"
+                              className="oa-input h-8 bg-white text-[11px]"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {ironStageCfg.evidences.length > 0 && (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {ironStageCfg.evidences.map((ev) => {
+                            const done = Boolean(project.evidenceFiles?.[ev.key]);
+                            return (
+                              <button
+                                key={ev.key}
+                                type="button"
+                                disabled={isClosed}
+                                onClick={() => toggleProjectEvidence(project.id, ev.key)}
+                                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-[11px] font-medium ${
+                                  done
+                                    ? 'border-emerald-200 bg-emerald-50/30 text-slate-800'
+                                    : 'border-dashed border-[#CBD5E1] bg-white text-slate-600'
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5">
+                                  <FileCheck2 className={`h-3.5 w-3.5 ${done ? 'text-[#0F8A5F]' : 'text-slate-400'}`} />
+                                  {ev.label}
+                                </span>
+                                <span className={done ? 'font-semibold text-[#0F8A5F]' : 'text-slate-400'}>
+                                  {done ? '已归档' : '归档'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* 3. 项目诊断独立卡片（严格对齐图 5：项目风险 / 策略 / 下一步计划 + 一键同步至日报 + 项目诊断助手） */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
+                    <span className="text-[13px] font-bold text-slate-900">项目诊断</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openMethodConfig('options')}
+                      className="oa-btn-ghost h-7 px-2 text-[11px]"
+                    >
+                      <Settings2 className="h-3 w-3 text-slate-500" />
+                      自定义提示语
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiagAssistantOpen(true)}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#2356D8] to-[#4338CA] px-3 text-[11px] font-semibold text-white shadow-sm transition hover:opacity-95"
+                    >
+                      <Bot className="h-3.5 w-3.5" />
+                      <span>项目诊断助手</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 单层扁平细线分区（去容器套容器，平滑折叠） */}
+                <div className="divide-y divide-[#EDF2F7] overflow-hidden rounded-lg border border-[#E2E8F0]">
+                  {/* 项目风险 */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setRiskExpanded((v) => !v)}
+                      className="flex w-full items-center justify-between gap-2 bg-[#F4F7FE] px-3.5 py-2 text-left transition hover:bg-[#ECF2FE]"
+                    >
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="font-bold text-slate-900">项目风险</span>
+                        <span className="rounded bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                          提示
+                        </span>
+                        <span className="truncate text-[11px] text-slate-600">
+                          {methodologyConfig.diagnosisPrompts.riskHint}
+                        </span>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-[#2356D8]">
+                        {riskExpanded ? '收起' : '展开'}
+                        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${riskExpanded ? 'rotate-180' : ''}`} />
+                      </span>
+                    </button>
+                    {riskExpanded && (
+                      <div className="bg-white p-3">
+                        <textarea
+                          rows={2}
+                          disabled={isClosed}
+                          value={project.riskDetail || ''}
+                          onChange={(e) => updateProject(project.id, { riskDetail: e.target.value })}
+                          placeholder="请输入项目风险"
+                          className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 策略 */}
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setStrategyExpanded((v) => !v)}
+                      className="flex w-full items-center justify-between gap-2 bg-[#F4F7FE] px-3.5 py-2 text-left transition hover:bg-[#ECF2FE]"
+                    >
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="font-bold text-slate-900">策略</span>
+                        <span className="rounded bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                          提示
+                        </span>
+                        <span className="truncate text-[11px] text-slate-600">
+                          {methodologyConfig.diagnosisPrompts.strategyHint}
+                        </span>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-[#2356D8]">
+                        {strategyExpanded ? '收起' : '展开'}
+                        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${strategyExpanded ? 'rotate-180' : ''}`} />
+                      </span>
+                    </button>
+                    {strategyExpanded && (
+                      <div className="bg-white p-3">
+                        <textarea
+                          rows={2}
+                          disabled={isClosed}
+                          value={project.strategyPlan || ''}
+                          onChange={(e) => updateProject(project.id, { strategyPlan: e.target.value })}
+                          placeholder="请输入策略"
+                          className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 下一步计划（带右上角「同步至日报」一键操作！） */}
+                  <div>
+                    <div className="flex w-full items-center justify-between gap-2 bg-[#F4F7FE] px-3.5 py-2">
+                      <button
+                        type="button"
+                        onClick={() => setPlanExpanded((v) => !v)}
+                        className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
+                      >
+                        <span className="font-bold text-slate-900">下一步计划</span>
+                        <span className="rounded bg-[#2356D8] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                          提示
+                        </span>
+                        <span className="truncate text-[11px] text-slate-600">
+                          {methodologyConfig.diagnosisPrompts.nextPlanHint}
+                        </span>
+                      </button>
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        <button
+                          type="button"
+                          disabled={isClosed}
+                          onClick={() =>
+                            syncProjectNextPlanToDailyReport(project.id, project.nextPlan || '')
+                          }
+                          className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#2356D8] ring-1 ring-[#C7D8FE] transition hover:bg-[#2356D8] hover:text-white disabled:opacity-40"
+                        >
+                          <CalendarCheck2 className="h-3 w-3" />
+                          同步至日报
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPlanExpanded((v) => !v)}
+                          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#2356D8]"
+                        >
+                          {planExpanded ? '收起' : '展开'}
+                          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${planExpanded ? 'rotate-180' : ''}`} />
+                        </button>
+                      </div>
+                    </div>
+                    {planExpanded && (
+                      <div className="bg-white p-3">
+                        <textarea
+                          rows={2}
+                          disabled={isClosed}
+                          value={project.nextPlan || ''}
+                          onChange={(e) => updateProject(project.id, { nextPlan: e.target.value })}
+                          placeholder="请输入下一步计划"
+                          className="oa-input border-[#E2E8F0] bg-[#FAFBFD] py-2 text-xs focus:bg-white"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. 产品信息（多产品线拆分与预签汇总，对齐图 6 区块 1） */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
+                    <span className="text-[13px] font-bold text-slate-900">产品信息</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isClosed}
+                      onClick={syncFromQuoteSystem}
+                      className="oa-btn-subtle h-7 px-2.5 text-[11px] disabled:opacity-40"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      同步报价单价格
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isClosed}
+                      onClick={() => {
+                        setEditingLineId(null);
+                        setLineDraft({
+                          ownerGroup: methodologyConfig.options.productLineGroups[0] || '网络安全',
+                          productLine: '',
+                          brand: project.brand,
+                          amountWan: 0,
+                          salesScene: methodologyConfig.options.salesScenes[0] || '等保合规建设',
+                        });
+                        setAddingProductLine(true);
+                      }}
+                      className="oa-btn-brand h-7 px-2.5 text-[11px] disabled:opacity-40"
+                    >
+                      <Plus className="h-3 w-3" />
+                      新增
+                    </button>
+                  </div>
+                </div>
+
+                {addingProductLine && (
+                  <div className="mb-3 grid grid-cols-1 gap-2 rounded-lg border border-[#C7D8FE] bg-[#F8FAFF] p-3 sm:grid-cols-5">
+                    <select
+                      value={lineDraft.ownerGroup}
+                      onChange={(e) => setLineDraft((p) => ({ ...p, ownerGroup: e.target.value }))}
+                      className="oa-input h-8 py-1 text-xs"
+                    >
+                      {methodologyConfig.options.productLineGroups.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      value={lineDraft.productLine}
+                      onChange={(e) => setLineDraft((p) => ({ ...p, productLine: e.target.value }))}
+                      placeholder="产品线名称 *"
+                      className="oa-input h-8 py-1 text-xs"
+                    />
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      value={lineDraft.amountWan}
+                      onChange={(e) => setLineDraft((p) => ({ ...p, amountWan: Number(e.target.value) }))}
+                      placeholder="预签金额(万)"
+                      className="oa-input h-8 py-1 text-xs tabular-nums"
+                    />
+                    <select
+                      value={lineDraft.salesScene}
+                      onChange={(e) => setLineDraft((p) => ({ ...p, salesScene: e.target.value }))}
+                      className="oa-input h-8 py-1 text-xs"
+                    >
+                      {methodologyConfig.options.salesScenes.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center gap-1.5">
+                      <button type="button" onClick={saveProductLine} className="oa-btn-brand h-8 flex-1 text-xs">
+                        保存
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddingProductLine(false);
+                          setEditingLineId(null);
+                        }}
+                        className="oa-btn-ghost h-8 px-2 text-xs"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                  <table className="oa-table w-full text-xs">
+                    <thead>
+                      <tr>
+                        <th className="px-3 py-2">产品线归属</th>
+                        <th className="px-3 py-2">产品线</th>
+                        <th className="px-3 py-2 text-right">预签（合同）金额（万）</th>
+                        <th className="px-3 py-2">销售场景</th>
+                        <th className="px-3 py-2 text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {productLines.map((line) => (
+                        <tr key={line.id} className="oa-row">
+                          <td className="px-3 py-2.5 text-slate-600">{line.ownerGroup}</td>
+                          <td className="px-3 py-2.5 font-semibold text-slate-900">{line.productLine}</td>
+                          <td className="px-3 py-2.5 text-right font-bold tabular-nums text-slate-900">
+                            {Number(line.amountWan).toFixed(2)}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-500">{line.salesScene || '—'}</td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={isClosed}
+                                onClick={() => {
+                                  setEditingLineId(line.id);
+                                  setLineDraft({
+                                    ownerGroup: line.ownerGroup,
+                                    productLine: line.productLine,
+                                    brand: line.brand,
+                                    amountWan: line.amountWan,
+                                    salesScene: line.salesScene,
+                                  });
+                                  setAddingProductLine(true);
+                                }}
+                                className="text-[#2356D8] hover:underline disabled:opacity-40"
+                              >
+                                编辑
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isClosed || productLines.length <= 1}
+                                onClick={() => deleteProductLine(line.id)}
+                                className="text-[#DC2626] hover:underline disabled:opacity-30"
+                              >
+                                删除
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap items-center gap-6 px-1 text-xs text-slate-600">
+                  <span>
+                    预签（合同）金额汇总（万）：
+                    <strong className="ml-1 font-bold tabular-nums text-slate-900">
+                      {productLinesTotalWan.toFixed(2)}
+                    </strong>
+                  </span>
+                  <span>
+                    当前项目预签总额（万）：
+                    <strong className="ml-1 font-bold tabular-nums text-[#2356D8]">
+                      {(project.expectedAmount / 10000).toFixed(2)}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+
+              {/* 5. 项目跟踪记录（带未更新天数与跟踪人筛选，对齐图 6 区块 2） */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
+                    <span className="text-[13px] font-bold text-slate-900">项目跟踪记录</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                        unupdatedDays >= 14
+                          ? 'bg-rose-50 text-[#DC2626] ring-1 ring-rose-200'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      未更新天数：{unupdatedDays}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={trackerFilter}
+                      onChange={(e) => setTrackerFilter(e.target.value)}
+                      className="oa-input h-7 w-auto py-0.5 text-[11.5px]"
+                    >
+                      {trackers.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={isClosed}
+                      onClick={() => {
+                        setFollowStrategy(project.strategyPlan || '');
+                        setFollowPlan(project.nextPlan || '');
+                        setFollowText('');
+                        setFollowOpen(true);
+                      }}
+                      className="oa-btn-brand h-7 px-2.5 text-[11px] disabled:opacity-40"
+                    >
+                      <Plus className="h-3 w-3" />
+                      新增跟踪
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                  <table className="oa-table w-full text-xs">
+                    <thead>
+                      <tr>
+                        <th className="whitespace-nowrap px-3 py-2">所属推进阶段</th>
+                        <th className="px-3 py-2">策略</th>
+                        <th className="px-3 py-2">计划与进展</th>
+                        <th className="whitespace-nowrap px-3 py-2">跟踪人</th>
+                        <th className="whitespace-nowrap px-3 py-2 text-right">跟踪时间</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleFollowLogs.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-6 text-center text-slate-400">
+                            暂无跟踪记录 · 点击「新增跟踪」记录阶段策略与推进计划
+                          </td>
+                        </tr>
+                      ) : (
+                        visibleFollowLogs.map((log) => (
+                          <tr key={log.id} className="oa-row">
+                            <td className="whitespace-nowrap px-3 py-2.5">
+                              <StatusBadge value={log.stage} />
+                            </td>
+                            <td className="max-w-[220px] px-3 py-2.5 text-slate-700">
+                              {log.strategy || '—'}
+                            </td>
+                            <td className="max-w-[260px] px-3 py-2.5 text-slate-600">
+                              <div>{log.plan || log.content}</div>
+                              {log.plan && log.content && log.plan !== log.content && (
+                                <div className="mt-0.5 text-[11px] text-slate-400">{log.content}</div>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2.5">
+                              <AvatarChip name={log.operator} showName size="sm" />
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-slate-400">
+                              {log.date}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* 6. 报价单（按现有报价体系与价格毛利审批体系进行，严格对齐图 6 红字批注） */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
+                    <span className="text-[13px] font-bold text-slate-900">报价单</span>
+                    <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                      现有报价与毛利审批体系
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <SearchPillInput
+                      value={quoteSearch}
+                      onChange={setQuoteSearch}
+                      placeholder="请输入报价单号"
+                      widthClass="w-44"
+                    />
+                    {(project.items || []).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowQuoteItems((v) => !v)}
+                        className="oa-btn-ghost h-7 px-2.5 text-[11px]"
+                      >
+                        设备配置明细（{(project.items || []).length}）
+                      </button>
+                    )}
+                    {priceGateEnabled && (
+                      <button
+                        type="button"
+                        onClick={launchPriceApproval}
+                        className="oa-btn-brand h-7 px-2.5 text-[11px]"
+                      >
+                        <Plus className="h-3 w-3" />
+                        发起报价 / 价审
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                  <table className="oa-table w-full text-xs">
+                    <thead>
+                      <tr>
+                        <th className="px-3 py-2">报价 / 审批单号</th>
+                        <th className="px-3 py-2">报价名称</th>
+                        <th className="px-3 py-2 text-right">报价金额</th>
+                        <th className="px-3 py-2 text-right">毛利率</th>
+                        <th className="px-3 py-2">提交日期</th>
+                        <th className="px-3 py-2 text-right">状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredQuotes.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-6 text-center text-slate-400">
+                            暂无关联报价审批单 · 点击右上角「发起报价 / 价审」沿用现有报价体系提交
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredQuotes.map((r) => (
+                          <tr key={r.id} className="oa-row">
+                            <td className="px-3 py-2.5">
+                              <CodeChip value={r.code} copyable={false} />
+                            </td>
+                            <td className="px-3 py-2.5 font-medium text-slate-800">{r.title}</td>
+                            <td className="px-3 py-2.5 text-right">
+                              <AmountCell value={r.amount || 0} />
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-[#0F8A5F]">
+                              {r.marginRate ?? 22}%
+                            </td>
+                            <td className="px-3 py-2.5 tabular-nums text-slate-400">{r.date}</td>
+                            <td className="px-3 py-2.5 text-right">
+                              <StatusBadge value={r.status} />
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {showQuoteItems && (project.items || []).length > 0 && (
+                  <div className="mt-3 overflow-x-auto rounded-lg border border-[#DCE7FE]">
+                    <table className="oa-table w-full text-xs">
+                      <thead>
+                        <tr>
+                          <th className="px-3 py-2">产品与规格</th>
+                          <th className="px-3 py-2">品牌</th>
+                          <th className="px-3 py-2 text-right">数量</th>
+                          <th className="px-3 py-2 text-right">含税单价</th>
+                          <th className="px-3 py-2 text-right">小计</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(project.items || []).map((it) => (
+                          <tr key={it.id} className="oa-row">
+                            <td className="px-3 py-2">
+                              <div className="font-semibold text-slate-900">{it.productName}</div>
+                              <div className="font-mono text-[10.5px] text-slate-400">{it.model}</div>
+                            </td>
+                            <td className="px-3 py-2">
+                              <VendorLogo brand={it.brand} size="xs" showName />
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums">{it.qty}</td>
+                            <td className="px-3 py-2 text-right">
+                              <AmountCell value={it.unitPrice} />
+                            </td>
+                            <td className="px-3 py-2 text-right font-semibold">
+                              <AmountCell value={it.qty * it.unitPrice} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* 7. 赢单 / 丢单总结（对齐图 6 区块 4） */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
+                    <span className="text-[13px] font-bold text-slate-900">赢单/丢单总结</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (closingDraft.result === 'win') {
+                        if (!closingDraft.actualSignAmountWan || closingDraft.actualSignAmountWan <= 0) {
+                          pushToast('请填写实际签约金额(万)', 'warning');
+                          return;
+                        }
+                        if (!closingDraft.actualSignDate) {
+                          pushToast('请选择实际签约日期', 'warning');
+                          return;
+                        }
+                      } else if (!closingDraft.lossReason) {
+                        pushToast('请选择丢单原因', 'warning');
+                        return;
+                      }
+                      saveProjectClosingSummary(project.id, closingDraft);
+                    }}
+                    className="oa-btn-brand h-7 px-3 text-[11px]"
+                  >
+                    保存结项总结
+                  </button>
+                </div>
+
+                <div className="mb-3 flex flex-wrap items-center gap-6">
+                  <span className="font-medium text-slate-600">
+                    <span className="mr-0.5 text-[#DC2626]">*</span>项目结果：
+                  </span>
+                  <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-800">
+                    <input
+                      type="radio"
+                      name={`close-result-${project.id}`}
+                      checked={closingDraft.result === 'win'}
+                      onChange={() =>
+                        setClosingDraft((p) => ({ ...p, result: 'win', statusDesc: '已签约' }))
+                      }
+                      className="text-[#2356D8]"
+                    />
+                    <span>作为赢单结束</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-800">
+                    <input
+                      type="radio"
+                      name={`close-result-${project.id}`}
+                      checked={closingDraft.result === 'loss'}
+                      onChange={() =>
+                        setClosingDraft((p) => ({
+                          ...p,
+                          result: 'loss',
+                          statusDesc: '已丢单',
+                          lossReason:
+                            p.lossReason || methodologyConfig.options.lossReasons[0] || '',
+                        }))
+                      }
+                      className="text-[#DC2626]"
+                    />
+                    <span>作为丢单结束</span>
+                  </label>
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-[#EDF2F7] bg-[#F8FAFC] p-3.5">
+                  {closingDraft.result === 'win' ? (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div>
+                        <label className="mb-1 block font-medium text-slate-600">
+                          <span className="mr-0.5 text-[#DC2626]">*</span>状态描述
+                        </label>
+                        <select
+                          value={closingDraft.statusDesc}
+                          onChange={(e) =>
+                            setClosingDraft((p) => ({ ...p, statusDesc: e.target.value }))
+                          }
+                          className="oa-input bg-white"
+                        >
+                          <option value="已签约">已签约</option>
+                          <option value="已中标待签">已中标待签</option>
+                          <option value="已回款结项">已回款结项</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-medium text-slate-600">
+                          <span className="mr-0.5 text-[#DC2626]">*</span>实际签约金额(w)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={closingDraft.actualSignAmountWan ?? ''}
+                          onChange={(e) =>
+                            setClosingDraft((p) => ({
+                              ...p,
+                              actualSignAmountWan: e.target.value ? Number(e.target.value) : undefined,
+                            }))
+                          }
+                          placeholder="请输入万元数"
+                          className="oa-input bg-white tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-medium text-slate-600">
+                          <span className="mr-0.5 text-[#DC2626]">*</span>实际签约日期
+                        </label>
+                        <input
+                          type="date"
+                          value={closingDraft.actualSignDate || ''}
+                          onChange={(e) =>
+                            setClosingDraft((p) => ({ ...p, actualSignDate: e.target.value }))
+                          }
+                          className="oa-input bg-white"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-600">
+                        <span className="mr-0.5 text-[#DC2626]">*</span>丢单原因
+                      </label>
+                      <select
+                        value={closingDraft.lossReason || ''}
+                        onChange={(e) =>
+                          setClosingDraft((p) => ({ ...p, lossReason: e.target.value }))
+                        }
+                        className="oa-input bg-white"
+                      >
+                        {methodologyConfig.options.lossReasons.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="font-medium text-slate-600">说明</label>
+                      <span className="text-[11px] tabular-nums text-slate-400">
+                        {(closingDraft.remark || '').length} / 1000
+                      </span>
+                    </div>
+                    <textarea
+                      rows={3}
+                      maxLength={1000}
+                      value={closingDraft.remark || ''}
+                      onChange={(e) => setClosingDraft((p) => ({ ...p, remark: e.target.value }))}
+                      placeholder="请输入赢单关键经验或丢单复盘说明..."
+                      className="oa-input bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 铁三角产出概要（仅铁三角项目保留） */}
+              {isIronActive && (
+                <DrawerSection
+                  title="铁三角产出"
+                  icon={<Users className="h-3.5 w-3.5" />}
+                  tone="indigo"
+                  badge={
+                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#3730A3] ring-1 ring-indigo-200/80">
+                      {project.ironTriangleCode || project.code}
+                    </span>
+                  }
+                >
+                  <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-12">
+                    <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] sm:grid-cols-4 sm:divide-x sm:divide-y-0 lg:col-span-8">
+                      <div className="px-3 py-1 first:pl-0">
+                        <div className="text-[11px] text-slate-400">内部教练</div>
+                        <div className="mt-0.5 text-base font-bold tabular-nums text-[#3730A3]">
+                          {liveCoachCount} <span className="text-[11px] font-normal text-slate-400">位</span>
+                        </div>
+                      </div>
+                      <div className="px-3 py-1">
+                        <div className="text-[11px] text-slate-400">品牌线</div>
+                        <div className="mt-0.5 text-base font-bold tabular-nums text-[#2356D8]">
+                          {liveBrandLines} <span className="text-[11px] font-normal text-slate-400">条</span>
+                        </div>
+                      </div>
+                      <div className="px-3 py-1">
+                        <div className="text-[11px] text-slate-400">归档凭证</div>
+                        <div className="mt-0.5 text-base font-bold tabular-nums text-[#0F8A5F]">
+                          {archivedEvidencesCount}/{allEvidences.length}
+                        </div>
+                      </div>
+                      <div className="px-3 py-1">
+                        <div className="text-[11px] text-slate-400">POC 会议</div>
+                        <div className="mt-0.5 text-base font-bold tabular-nums text-slate-900">
+                          {pocDoneCount}/3 <span className="text-[11px] font-normal text-slate-400">场</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="border-t border-[#EDF2F7] pt-3 lg:col-span-4 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+                      <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                        <span className="text-slate-500">客户年度达成</span>
+                        <span className="font-bold tabular-nums text-slate-900">
+                          ¥{liveAnnualOutputWan.toFixed(1)}万 / ¥{kaTargetWan}万 ({kaTargetPct}%)
+                        </span>
+                      </div>
+                      <BulletBar
+                        value={kaTargetPct}
+                        target={100}
+                        color={kaTargetPct >= 100 ? '#0F8A5F' : '#2356D8'}
+                        height={7}
+                      />
+                    </div>
+                  </div>
+                </DrawerSection>
+              )}
+            </div>
+          )}
+
+          {/* ==================== TAB 2: 项目分析（图 7–10 全量自定义方法论） ==================== */}
+          {topTab === 'analysis' && (
+            <ProjectAnalysisView
+              project={project}
+              isClosed={isClosed}
+              onOpenCustomize={(section) =>
+                openMethodConfig('analysis', { analysisSection: section })
+              }
+            />
+          )}
+
+          {/* ==================== TAB 3: 日报记录 ==================== */}
+          {topTab === 'reports' && (
+            <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="h-3.5 w-1 rounded-full bg-[#2356D8]" />
+                  <span className="text-[13px] font-bold text-slate-900">
+                    关联日报记录（{relatedReports.length} 条）
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isClosed}
+                  onClick={() =>
+                    syncProjectNextPlanToDailyReport(
+                      project.id,
+                      project.nextPlan || project.strategyPlan || `推进项目「${project.name}」`
+                    )
+                  }
+                  className="oa-btn-brand h-7 px-2.5 text-[11px]"
+                >
+                  <CalendarCheck2 className="h-3 w-3" />
+                  同步当前计划到今日日报
+                </button>
+              </div>
+              <div className="space-y-2.5">
+                {relatedReports.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400">暂无关联日报记录</div>
+                ) : (
+                  relatedReports.map((r) => (
+                    <div key={r.id} className="rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] p-3">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <div className="flex items-center gap-2">
+                          <AvatarChip name={r.owner} showName size="sm" />
+                          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
+                            {r.workType}
+                          </span>
+                        </div>
+                        <span className="tabular-nums text-slate-400">{r.date}</span>
+                      </div>
+                      <div className="mt-1.5 font-medium text-slate-800">{r.plan}</div>
+                      <div className="mt-1 text-slate-600">{r.result}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ==================== TAB 4: 历史项目（同客户全量项目切换） ==================== */}
+          {topTab === 'history' && (
+            <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+              <div className="mb-3 flex items-center gap-2">
+                <History className="h-4 w-4 text-[#2356D8]" />
+                <span className="text-[13px] font-bold text-slate-900">
+                  {project.customerName} · 历史及关联项目（{historicalProjects.length} 个）
+                </span>
+              </div>
+              {historicalProjects.length === 0 ? (
+                <div className="py-10 text-center text-slate-400">该客户暂无其他历史项目</div>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                  <table className="oa-table w-full text-xs">
+                    <thead>
+                      <tr>
+                        <th className="px-3 py-2">项目编号</th>
+                        <th className="px-3 py-2">项目名称</th>
+                        <th className="px-3 py-2">阶段</th>
+                        <th className="px-3 py-2 text-right">金额(万)</th>
+                        <th className="px-3 py-2">负责人</th>
+                        <th className="px-3 py-2 text-right">状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {historicalProjects.map((hp) => (
+                        <tr
+                          key={hp.id}
+                          onClick={() => {
+                            setViewingId(hp.id);
+                            setTopTab('info');
+                          }}
+                          className="oa-row cursor-pointer"
+                        >
+                          <td className="px-3 py-2.5">
+                            <CodeChip value={hp.code} copyable={false} />
+                          </td>
+                          <td className="px-3 py-2.5 font-semibold text-slate-900 hover:text-[#2356D8]">
+                            {hp.name}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <StatusBadge value={hp.stage} />
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-bold tabular-nums">
+                            {(hp.expectedAmount / 10000).toFixed(1)}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-600">{hp.salesOwner}</td>
+                          <td className="px-3 py-2.5 text-right">
+                            <StatusBadge value={hp.projectStatus} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ==================== TAB 5: 合同与交付联动 ==================== */}
+          {topTab === 'linkage' && (
+            <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-white p-4">
+              <SegmentedTabs
+                layoutId="prj-linkage-subtab"
+                value={linkageSubTab}
+                onChange={(v) => setLinkageSubTab(v as LinkageSubTab)}
+                options={[
+                  { value: 'contract', label: '销售合同', count: relatedContracts.length },
+                  { value: 'test', label: '项目测试', count: relatedTests.length },
+                  { value: 'delivery', label: '项目交付', count: relatedDeliveries.length },
+                  { value: 'expense', label: '费用报销', count: relatedExpenses.length },
+                  { value: 'service', label: '服务工单', count: relatedServices.length },
+                ]}
+              />
+
+              {linkageSubTab === 'contract' && (
+                <table className="oa-table text-xs">
+                  <thead>
+                    <tr>
+                      <th className="px-3 py-2">合同号</th>
+                      <th className="px-3 py-2">标题</th>
+                      <th className="px-3 py-2 text-right">金额</th>
+                      <th className="px-3 py-2 text-right">状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {relatedContracts.length === 0 ? (
+                      <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联销售合同</td></tr>
+                    ) : (
+                      relatedContracts.map((c) => (
+                        <tr key={c.id} className="oa-row">
+                          <td className="px-3 py-2"><CodeChip value={c.code} copyable={false} /></td>
+                          <td className="px-3 py-2 font-medium">{c.title}</td>
+                          <td className="px-3 py-2 text-right"><AmountCell value={c.amount || 0} /></td>
+                          <td className="px-3 py-2 text-right"><StatusBadge value={c.status} /></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              )}
+
+              {linkageSubTab === 'test' && (
+                <table className="oa-table text-xs">
+                  <thead>
+                    <tr>
+                      <th className="px-3 py-2">测试单号</th>
+                      <th className="px-3 py-2">POC / 测试名称</th>
+                      <th className="px-3 py-2 text-right">进度</th>
+                      <th className="px-3 py-2 text-right">状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {relatedTests.length === 0 ? (
+                      <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联项目测试记录</td></tr>
+                    ) : (
+                      relatedTests.map((t) => (
+                        <tr key={t.id} className="oa-row">
+                          <td className="px-3 py-2"><CodeChip value={t.code} copyable={false} /></td>
+                          <td className="px-3 py-2 font-medium">{t.title}</td>
+                          <td className="px-3 py-2 text-right font-semibold tabular-nums">{t.progress || 0}%</td>
+                          <td className="px-3 py-2 text-right"><StatusBadge value={t.status} /></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              )}
+
+              {linkageSubTab === 'delivery' && (
+                <table className="oa-table text-xs">
+                  <thead>
+                    <tr>
+                      <th className="px-3 py-2">交付单号</th>
+                      <th className="px-3 py-2">名称</th>
+                      <th className="px-3 py-2 text-right">完成度</th>
+                      <th className="px-3 py-2 text-right">状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {relatedDeliveries.length === 0 ? (
+                      <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联 PMP 交付任务</td></tr>
+                    ) : (
+                      relatedDeliveries.map((d) => (
+                        <tr key={d.id} className="oa-row">
+                          <td className="px-3 py-2"><CodeChip value={d.code} copyable={false} /></td>
+                          <td className="px-3 py-2 font-medium">{d.title}</td>
+                          <td className="px-3 py-2 text-right font-semibold tabular-nums">{d.progress || 0}%</td>
+                          <td className="px-3 py-2 text-right"><StatusBadge value={d.status} /></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              )}
+
+              {linkageSubTab === 'expense' && (
+                <table className="oa-table text-xs">
+                  <thead>
+                    <tr>
+                      <th className="px-3 py-2">报销单号</th>
+                      <th className="px-3 py-2">费用事由</th>
+                      <th className="px-3 py-2 text-right">金额</th>
+                      <th className="px-3 py-2 text-right">状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {relatedExpenses.length === 0 ? (
+                      <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联项目费用报销</td></tr>
+                    ) : (
+                      relatedExpenses.map((ex) => (
+                        <tr key={ex.id} className="oa-row">
+                          <td className="px-3 py-2 font-mono text-[11px] text-[#1D46B8]">{String(ex.code || ex.id)}</td>
+                          <td className="px-3 py-2 font-medium text-slate-800">{String(ex.title || ex.type || '项目差旅与招待')}</td>
+                          <td className="px-3 py-2 text-right"><AmountCell value={Number(ex.amount || 0)} /></td>
+                          <td className="px-3 py-2 text-right"><StatusBadge value={String(ex.status || '审批完成')} /></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              )}
+
+              {linkageSubTab === 'service' && (
+                <table className="oa-table text-xs">
+                  <thead>
+                    <tr>
+                      <th className="px-3 py-2">工单号</th>
+                      <th className="px-3 py-2">问题标题</th>
+                      <th className="px-3 py-2">来源</th>
+                      <th className="px-3 py-2 text-right">状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {relatedServices.length === 0 ? (
+                      <tr><td colSpan={4} className="py-6 text-center text-slate-400">暂无关联服务工单</td></tr>
+                    ) : (
+                      relatedServices.map((sv) => (
+                        <tr key={sv.id} className="oa-row">
+                          <td className="px-3 py-2"><CodeChip value={sv.code} copyable={false} /></td>
+                          <td className="px-3 py-2 font-medium">{sv.title}</td>
+                          <td className="px-3 py-2 text-slate-500">{sv.ticketSource || '400热线'}</td>
+                          <td className="px-3 py-2 text-right"><StatusBadge value={sv.status} /></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </div>
+      </Drawer>
+
+      {/* 项目诊断助手弹窗 */}
+      <Modal
+        open={diagAssistantOpen}
+        onClose={() => setDiagAssistantOpen(false)}
+        title={`项目诊断助手 · ${project.name}`}
+        maxWidthClass="max-w-xl"
+        footer={
+          <>
+            <button type="button" onClick={() => setDiagAssistantOpen(false)} className="oa-btn-ghost text-xs">
+              关闭
+            </button>
+            <button
+              type="button"
+              disabled={isClosed}
+              onClick={() => {
+                updateProject(project.id, {
+                  riskDetail: diagSuggestions.riskTxt,
+                  strategyPlan: diagSuggestions.stratTxt,
+                  nextPlan: diagSuggestions.planTxt,
+                });
+                pushToast('已应用诊断建议至项目风险、策略与下一步计划', 'success');
+                setDiagAssistantOpen(false);
+              }}
+              className="oa-btn-brand text-xs"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              一键填入诊断区
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="rounded-xl border border-amber-200 bg-amber-50/45 p-3">
+            <div className="font-bold text-[#92400E]">项目风险识别</div>
+            <p className="mt-1 leading-relaxed text-slate-700">{diagSuggestions.riskTxt}</p>
+          </div>
+          <div className="rounded-xl border border-[#C7D8FE] bg-[#EEF3FF]/50 p-3">
+            <div className="font-bold text-[#1D46B8]">赢单策略建议</div>
+            <p className="mt-1 leading-relaxed text-slate-700">{diagSuggestions.stratTxt}</p>
+          </div>
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/45 p-3">
+            <div className="font-bold text-[#0F8A5F]">下一步行动计划</div>
+            <p className="mt-1 leading-relaxed text-slate-700">{diagSuggestions.planTxt}</p>
+          </div>
+        </div>
+      </Modal>
+
+      {/* 新增项目跟踪记录弹窗（策略 + 计划 + 说明 + 同步日报） */}
+      <Modal
+        open={followOpen}
+        onClose={() => setFollowOpen(false)}
+        title={`新增项目跟踪记录（${customStageCfg.code} ${customStageCfg.title}）`}
+        footer={
+          <>
+            <button type="button" onClick={() => setFollowOpen(false)} className="oa-btn-ghost text-xs">
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!followText.trim() && !followPlan.trim() && !followStrategy.trim()) return;
+                addProjectFollowLog(project.id, followText, syncDaily, {
+                  strategy: followStrategy,
+                  plan: followPlan,
+                });
+                setFollowText('');
+                setFollowOpen(false);
+              }}
+              className="oa-btn-brand text-xs"
+            >
+              保存跟踪记录
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <label className="mb-1 block font-medium text-slate-600">当前策略</label>
+            <input
+              value={followStrategy}
+              onChange={(e) => setFollowStrategy(e.target.value)}
+              placeholder="本阶段的核心打法或策略调整..."
+              className="oa-input"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-slate-600">下一步计划</label>
+            <input
+              value={followPlan}
+              onChange={(e) => setFollowPlan(e.target.value)}
+              placeholder="明确的时间节点、责任人与预期成果..."
+              className="oa-input"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-slate-600">本次进展说明</label>
+            <textarea
+              rows={3}
+              value={followText}
+              onChange={(e) => setFollowText(e.target.value)}
+              placeholder="记录本次客户沟通结论与关键反馈..."
+              className="oa-input"
+            />
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-slate-600">
+            <input
+              type="checkbox"
+              checked={syncDaily}
+              onChange={(e) => setSyncDaily(e.target.checked)}
+              className="rounded border-[#CBD5E1] text-[#2356D8]"
+            />
+            <span>同步记入今日工作日报</span>
+          </label>
+        </div>
+      </Modal>
+
+      {/* 标记丢单确认弹窗 */}
+      <Modal
+        open={lossOpen}
+        onClose={() => setLossOpen(false)}
+        title="标记丢单"
+        footer={
+          <>
+            <button type="button" onClick={() => setLossOpen(false)} className="oa-btn-ghost text-xs">
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                closeProjectStageSwitch(project.id, lossReason, lossRemark);
+                setLossRemark('');
+                setLossOpen(false);
+              }}
+              className="rounded-lg bg-[#DC2626] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+            >
+              确认丢单
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <label className="mb-1.5 block font-medium text-slate-600">丢单原因 *</label>
+            <select value={lossReason} onChange={(e) => setLossReason(e.target.value)} className="oa-input">
+              {methodologyConfig.options.lossReasons.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block font-medium text-slate-600">复盘说明</label>
+            <textarea
+              rows={3}
+              value={lossRemark}
+              onChange={(e) => setLossRemark(e.target.value)}
+              placeholder="简述丢单原因或竞品情况..."
+              className="oa-input"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* 销售预测弹窗 */}
+      <Modal
+        open={forecastOpen}
+        onClose={() => setForecastOpen(false)}
+        title="更新销售预测"
+        footer={
+          <>
+            <button type="button" onClick={() => setForecastOpen(false)} className="oa-btn-ghost text-xs">
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                updateProject(project.id, {
+                  forecastMonth: forecastMonthDraft,
+                  forecastBucket: forecastBucketDraft,
+                  forecastAmountWan: forecastAmtDraft
+                    ? Number(forecastAmtDraft)
+                    : Number((project.expectedAmount / 10000).toFixed(1)),
+                });
+                pushToast(`已更新销售预测：${forecastBucketDraft}（${forecastMonthDraft}）`, 'success');
+                setForecastOpen(false);
+              }}
+              className="oa-btn-brand text-xs"
+            >
+              保存预测
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="grid grid-cols-3 gap-2">
+            {(['本月冲刺', '本季必保', '下季储备'] as const).map((b) => (
+              <button
+                key={b}
+                type="button"
+                onClick={() => setForecastBucketDraft(b)}
+                className={`rounded-lg border py-2 font-semibold transition ${
+                  forecastBucketDraft === b
+                    ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8]'
+                    : 'border-[#E2E8F0] bg-white text-slate-600'
+                }`}
+              >
+                {b}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-600">预计签约月份</label>
+              <input
+                type="month"
+                value={forecastMonthDraft}
+                onChange={(e) => setForecastMonthDraft(e.target.value)}
+                className="oa-input"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-600">预测签约额（万元）</label>
+              <input
+                type="number"
+                value={forecastAmtDraft}
+                onChange={(e) => setForecastAmtDraft(e.target.value)}
+                placeholder={String(Number((project.expectedAmount / 10000).toFixed(1)))}
+                className="oa-input tabular-nums"
+              />
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* 就地打开方法论与阶段要点自定义抽屉 */}
+      <MethodologyConfigDrawer
+        open={methodConfigOpen}
+        onClose={() => setMethodConfigOpen(false)}
+        initialTab={methodConfigTab}
+        initialStageKey={methodStageKey}
+        initialAnalysisSection={methodAnalysisSection}
+      />
+    </>
+  );
+};

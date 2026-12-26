@@ -295,9 +295,9 @@ export function createDonutOption(opts: {
   const dataMap = new Map(opts.data.map((d) => [d.name, d.value]));
   const maxNameLen = Math.max(...opts.data.map((d) => d.name.length), 4);
   const isLongName = maxNameLen >= 6;
-  const nameWidth = isLongName ? Math.min(116, maxNameLen * 13 + 8) : 72;
-  const centerX = isLongName ? '28%' : '32%';
-  const titleLeft = isLongName ? '27%' : '31%';
+  const nameWidth = isLongName ? Math.min(104, maxNameLen * 12 + 6) : 68;
+  const centerX = isLongName ? '24%' : '28%';
+  const titleLeft = isLongName ? '23%' : '27%';
 
   return {
     animationDuration: 420,
@@ -345,7 +345,7 @@ export function createDonutOption(opts: {
     series: [
       {
         type: 'pie',
-        radius: ['56%', '78%'],
+        radius: ['52%', '74%'],
         center: [centerX, '50%'],
         padAngle: 3,
         animationDuration: 420,
@@ -445,6 +445,7 @@ interface EChartProps {
   emptyText?: string;
   theme?: 'commercial-oa-2026' | 'dark-command';
   onEvents?: Record<string, (params: unknown) => void>;
+  onChartReady?: (instance: echarts.ECharts) => void;
 }
 
 /**
@@ -459,11 +460,14 @@ export const EChart: React.FC<EChartProps> = ({
   emptyText = '暂无可视化数据',
   theme = 'commercial-oa-2026',
   onEvents,
+  onChartReady,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const eventsRef = useRef(onEvents);
   eventsRef.current = onEvents;
+  const readyRef = useRef(onChartReady);
+  readyRef.current = onChartReady;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -475,6 +479,7 @@ export const EChart: React.FC<EChartProps> = ({
       devicePixelRatio: Math.min(window.devicePixelRatio || 2, 2),
     });
     chartRef.current = instance;
+    readyRef.current?.(instance);
 
     let rafId: number | null = null;
     const observer = new ResizeObserver(() => {
@@ -548,6 +553,232 @@ export const EChart: React.FC<EChartProps> = ({
           {emptyText}
         </div>
       )}
+    </div>
+  );
+};
+
+interface DonutBreakdownProps {
+  data: DonutDatum[];
+  centerValue?: string | number;
+  centerLabel?: string;
+  unit?: string;
+  layout?: 'side' | 'stacked';
+  ringSize?: number;
+  activeName?: string;
+  onSelect?: (name: string) => void;
+  className?: string;
+}
+
+/**
+ * 2026 零重叠商业环形图 2.0（Tremor / Stripe 级双向悬浮联动）：
+ * - 悬浮图例项 ↔ 实时高亮对应环段并动态切换中心 KPI 读数
+ * - 悬浮环段 ↔ 同步点亮对应 HTML 图例行
+ * - 独立居中 ECharts 环 + 内圈精致虚线装饰环 + HTML 弹性图例，任意屏宽零重叠
+ */
+export const DonutBreakdown: React.FC<DonutBreakdownProps> = ({
+  data,
+  centerValue,
+  centerLabel = '总计',
+  unit = '',
+  layout = 'side',
+  ringSize = 148,
+  activeName,
+  onSelect,
+  className = '',
+}) => {
+  const [hoveredIndex, setHoveredIndex] = React.useState<number | null>(null);
+  const chartInstRef = React.useRef<echarts.ECharts | null>(null);
+  const total = data.reduce((s, d) => s + d.value, 0);
+
+  const hoveredItem = hoveredIndex !== null ? data[hoveredIndex] : null;
+  const hoveredPct =
+    hoveredItem && total > 0 ? Math.round((hoveredItem.value / total) * 100) : null;
+
+  const displayCenter = hoveredItem
+    ? `${hoveredItem.value.toLocaleString('zh-CN')}${unit}`
+    : centerValue !== undefined
+    ? String(centerValue)
+    : total.toLocaleString('zh-CN');
+  const displaySubLabel = hoveredItem
+    ? `${hoveredItem.name} · ${hoveredPct ?? 0}%`
+    : centerLabel;
+
+  const ringOption: EChartsOption = React.useMemo(
+    () => ({
+      animationDuration: 480,
+      animationEasing: 'cubicOut',
+      tooltip: { show: false },
+      series: [
+        {
+          type: 'pie',
+          radius: ['66%', '88%'],
+          center: ['50%', '50%'],
+          padAngle: data.filter((d) => d.value > 0).length > 1 ? 3.2 : 0,
+          avoidLabelOverlap: false,
+          itemStyle: {
+            borderRadius: 6,
+            borderColor: '#FFFFFF',
+            borderWidth: 2,
+          },
+          label: { show: false },
+          labelLine: { show: false },
+          emphasis: {
+            scale: true,
+            scaleSize: 4.5,
+            itemStyle: {
+              shadowBlur: 14,
+              shadowColor: 'rgba(15, 23, 42, 0.16)',
+            },
+          },
+          data: data.map((d, idx) => {
+            const dimmedByHover = hoveredIndex !== null && hoveredIndex !== idx;
+            const dimmedByFilter =
+              hoveredIndex === null && Boolean(activeName && activeName !== '全部' && activeName !== d.name);
+            return {
+              name: d.name,
+              value: d.value,
+              itemStyle: {
+                color: d.color,
+                opacity: dimmedByHover || dimmedByFilter ? 0.28 : 1,
+              },
+            };
+          }),
+        },
+      ],
+    }),
+    [data, activeName, hoveredIndex]
+  );
+
+  const ringEvents = React.useMemo(
+    () => ({
+      mouseover: (params: unknown) => {
+        const idx = (params as { dataIndex?: number })?.dataIndex;
+        if (typeof idx === 'number') setHoveredIndex(idx);
+      },
+      mouseout: () => setHoveredIndex(null),
+      ...(onSelect
+        ? {
+            click: (params: unknown) => {
+              const name = (params as { name?: string })?.name;
+              if (name) onSelect(name);
+            },
+          }
+        : {}),
+    }),
+    [onSelect]
+  );
+
+  const handleLegendEnter = (idx: number) => {
+    setHoveredIndex(idx);
+    const inst = chartInstRef.current;
+    if (inst && !inst.isDisposed()) {
+      inst.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: idx });
+    }
+  };
+
+  const handleLegendLeave = (idx: number) => {
+    setHoveredIndex(null);
+    const inst = chartInstRef.current;
+    if (inst && !inst.isDisposed()) {
+      inst.dispatchAction({ type: 'downplay', seriesIndex: 0, dataIndex: idx });
+    }
+  };
+
+  const isStacked = layout === 'stacked';
+  const innerGuideSize = Math.round(ringSize * 0.58);
+
+  return (
+    <div
+      className={`flex ${
+        isStacked
+          ? 'flex-col items-center gap-3'
+          : 'flex-col items-center gap-4 sm:flex-row sm:items-center sm:gap-5'
+      } ${className}`}
+    >
+      {/* 独立居中环形图（内嵌精致虚线环 + 动态联动中心指标） */}
+      <div
+        className="relative shrink-0"
+        style={{ width: `${ringSize}px`, height: `${ringSize}px` }}
+      >
+        <EChart
+          option={ringOption}
+          height={ringSize}
+          onEvents={ringEvents}
+          onChartReady={(inst) => {
+            chartInstRef.current = inst;
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-[#DCE3EE]"
+          style={{ width: `${innerGuideSize}px`, height: `${innerGuideSize}px` }}
+        />
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
+          <span
+            className={`font-bold leading-none tracking-tight tabular-nums transition-colors ${
+              hoveredItem ? 'text-[#2356D8]' : 'text-slate-900'
+            } ${displayCenter.length >= 6 ? 'text-[14px]' : displayCenter.length >= 5 ? 'text-[16px]' : 'text-[20px]'}`}
+          >
+            {displayCenter}
+          </span>
+          <span className="mt-1 max-w-[90%] truncate text-[10.5px] font-medium text-slate-400">
+            {displaySubLabel}
+          </span>
+        </div>
+      </div>
+
+      {/* 双向悬浮联动的结构化 HTML 图例列表 */}
+      <div className={`w-full min-w-0 flex-1 space-y-1 ${isStacked ? '' : 'max-w-[260px]'}`}>
+        {data.map((d, idx) => {
+          const pct = total > 0 ? Math.round((d.value / total) * 100) : 0;
+          const isHovered = hoveredIndex === idx;
+          const isActive = Boolean(activeName && activeName !== '全部' && activeName === d.name);
+          const isDimmed =
+            (hoveredIndex !== null && hoveredIndex !== idx) ||
+            (hoveredIndex === null && Boolean(activeName && activeName !== '全部' && activeName !== d.name));
+          return (
+            <button
+              key={d.name}
+              type="button"
+              onMouseEnter={() => handleLegendEnter(idx)}
+              onMouseLeave={() => handleLegendLeave(idx)}
+              onClick={() => onSelect?.(d.name)}
+              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-xs transition-all duration-150 ${
+                onSelect ? 'cursor-pointer' : 'cursor-default'
+              } ${
+                isHovered || isActive
+                  ? 'bg-[#EEF3FF] ring-1 ring-[#C7D8FE]'
+                  : 'hover:bg-[#F1F5F9]'
+              } ${isDimmed ? 'opacity-45' : ''}`}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  className={`h-2.5 w-2.5 shrink-0 rounded-full transition-transform ${
+                    isHovered ? 'scale-125' : ''
+                  }`}
+                  style={{ backgroundColor: d.color }}
+                />
+                <span className={`truncate font-medium ${isHovered ? 'text-[#1D46B8]' : 'text-slate-700'}`}>
+                  {d.name}
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-2 tabular-nums">
+                <span className="font-semibold text-slate-900">
+                  {d.value.toLocaleString('zh-CN')}
+                  {unit && <span className="ml-0.5 text-[10.5px] font-normal text-slate-400">{unit}</span>}
+                </span>
+                <span
+                  className={`inline-block w-9 rounded-full py-0.5 text-center text-[10.5px] font-semibold ${
+                    isHovered ? 'bg-[#2356D8] text-white' : 'bg-[#F3F6FA] text-slate-500'
+                  }`}
+                >
+                  {pct}%
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 };

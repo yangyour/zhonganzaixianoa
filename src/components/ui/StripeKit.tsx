@@ -77,7 +77,7 @@ export const DataTableCard: React.FC<{ children: React.ReactNode; className?: st
   className = '',
 }) => (
   <div
-    className={`mx-6 my-4 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] ${className}`}
+    className={`mx-4 my-4 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] lg:mx-6 ${className}`}
   >
     {children}
   </div>
@@ -98,7 +98,7 @@ const GRID_COLS_MAP: Record<NonNullable<MetricBandProps['cols']>, string> = {
 
 export const MetricBand: React.FC<MetricBandProps> = ({ cols = 4, children, className = '' }) => (
   <div
-    className={`grid gap-3.5 px-6 py-4 ${GRID_COLS_MAP[cols]} ${className}`}
+    className={`grid gap-3.5 px-4 py-4 lg:px-6 ${GRID_COLS_MAP[cols]} ${className}`}
   >
     {children}
   </div>
@@ -201,7 +201,7 @@ export const FilterToolbar: React.FC<{ children: React.ReactNode; className?: st
   className = '',
 }) => (
   <div
-    className={`border-y border-[#E2E8F0] bg-white px-6 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)] first:border-t-0 ${className}`}
+    className={`border-y border-[#E2E8F0] bg-white px-4 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.02)] first:border-t-0 lg:px-6 ${className}`}
   >
     {children}
   </div>
@@ -211,6 +211,7 @@ export interface TabOption {
   value: string;
   label: string;
   count?: number;
+  icon?: React.ReactNode;
 }
 
 interface SegmentedTabsProps {
@@ -248,6 +249,7 @@ export const SegmentedTabs: React.FC<SegmentedTabsProps> = ({
             />
           )}
           <span className="relative z-10 inline-flex items-center gap-1.5">
+            {opt.icon}
             <span>{opt.label}</span>
             {opt.count !== undefined && (
               <span
@@ -280,7 +282,7 @@ export const FilterPillGroup: React.FC<FilterPillGroupProps> = ({
   layoutId,
   className = '',
 }) => (
-  <div className={`flex flex-wrap items-center gap-1 ${className}`}>
+  <div className={`flex flex-wrap items-center gap-1.5 ${className}`}>
     {options.map((opt) => {
       const active = value === opt.value;
       return (
@@ -288,20 +290,21 @@ export const FilterPillGroup: React.FC<FilterPillGroupProps> = ({
           key={opt.value}
           type="button"
           onClick={() => onChange(opt.value)}
-          className={`relative rounded-full px-3 py-1 text-xs transition ${
+          className={`relative inline-flex h-[30px] items-center rounded-lg px-2.5 text-xs transition ${
             active
               ? 'font-semibold text-[#1D46B8]'
-              : 'font-medium text-slate-500 hover:bg-[#F3F6FA] hover:text-slate-800'
+              : 'bg-[#F8FAFC] font-medium text-slate-600 ring-1 ring-inset ring-[#E2E8F0]/90 hover:bg-[#F1F5F9] hover:text-slate-900'
           }`}
         >
           {active && (
             <motion.span
               layoutId={layoutId}
               transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-              className="absolute inset-0 rounded-full bg-[#EEF3FF] ring-1 ring-inset ring-[#C7D8FE]"
+              className="absolute inset-0 rounded-lg bg-[#EEF3FF] ring-1 ring-inset ring-[#93B4FD] shadow-[0_1px_2px_rgba(35,86,216,0.08)]"
             />
           )}
-          <span className="relative z-10 inline-flex items-center gap-1">
+          <span className="relative z-10 inline-flex items-center gap-1.5 leading-none">
+            {opt.icon}
             <span>{opt.label}</span>
             {opt.count !== undefined && (
               <span className="text-[10.5px] opacity-75 tabular-nums">{opt.count}</span>
@@ -353,6 +356,7 @@ interface SurfaceCardProps {
   title?: string;
   subtitle?: string;
   badge?: React.ReactNode;
+  badgeTone?: StripeTone;
   icon?: React.ReactNode;
   tone?: StripeTone;
   extra?: React.ReactNode;
@@ -365,6 +369,7 @@ export const SurfaceCard: React.FC<SurfaceCardProps> = ({
   title,
   subtitle,
   badge,
+  badgeTone = 'brand',
   icon,
   tone = 'brand',
   extra,
@@ -389,7 +394,17 @@ export const SurfaceCard: React.FC<SurfaceCardProps> = ({
             <div className="flex items-center gap-2">
               {title && <h2 className="truncate text-[13.5px] font-semibold text-slate-900">{title}</h2>}
               {badge !== undefined && badge !== null && (
-                <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]/70 tabular-nums">
+                <span
+                  className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset tabular-nums ${
+                    badgeTone === 'amber'
+                      ? 'bg-amber-50 text-[#B45309] ring-amber-200/80'
+                      : badgeTone === 'emerald'
+                      ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
+                      : badgeTone === 'rose'
+                      ? 'bg-rose-50 text-[#BE123C] ring-rose-200/80'
+                      : 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]/70'
+                  }`}
+                >
                   {badge}
                 </span>
               )}

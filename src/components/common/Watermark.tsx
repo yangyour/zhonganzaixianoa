@@ -20,8 +20,8 @@ export const Watermark: React.FC<WatermarkProps> = ({ enabled, userName }) => {
   const today = getTodayStr();
   const bgDataUri = useMemo(() => {
     const text = escapeXml(`${userName} · ${today} · ${BRAND_CONFIG.shortName}`);
-    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='320' height='190'>
-      <text x='50%' y='50%' fill='rgba(15, 23, 42, 0.045)' font-size='13' font-family='PingFang SC, Microsoft YaHei, sans-serif' text-anchor='middle' transform='rotate(-22 160 95)'>${text}</text>
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='380' height='220'>
+      <text x='50%' y='50%' fill='rgba(15, 23, 42, 0.026)' font-size='12' font-family='PingFang SC, Microsoft YaHei, sans-serif' text-anchor='middle' transform='rotate(-20 190 110)'>${text}</text>
     </svg>`;
     return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
   }, [userName, today]);

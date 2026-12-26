@@ -11,16 +11,16 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
+  DonutBreakdown,
   EChart,
   OA_CHART_COLORS,
   areaFade,
-  createDonutOption,
   createRichAxisTooltip,
   vGradient,
 } from '@/components/common/EChart';
 import { KpiCard } from '@/components/common/KpiCard';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { CategoryBar } from '@/components/ui/DataVizKit';
+import { CategoryBar, PipelineFunnel } from '@/components/ui/DataVizKit';
 import {
   MetricBand,
   PageShell,
@@ -31,10 +31,41 @@ import { AmountCell } from '@/components/ui/TableKit';
 import { useOAStore } from '@/store/OAStoreContext';
 
 export const ProjectTargetStepPage: React.FC = () => {
+  const navigate = useNavigate();
+  const { visibleProjects, visibleSalesTargets, getVisibleHubRows, getSalesFunnelMetrics } = useOAStore();
+  const visibleSalesContracts = getVisibleHubRows('salesContracts');
+  const funnelMetrics = useMemo(() => getSalesFunnelMetrics(visibleProjects), [getSalesFunnelMetrics, visibleProjects]);
+  const totalPipelineCount = funnelMetrics.reduce((s, m) => s + m.count, 0);
+  const totalPipelineWan = funnelMetrics.reduce((s, m) => s + m.amountWan, 0);
+  const totalWeightedWan = funnelMetrics.reduce((s, m) => s + m.weightedAmountWan, 0);
+
+  const totalTargetWan = useMemo(
+    () => visibleSalesTargets.reduce((s, t) => s + t.productTargetWan + t.renewTargetWan, 0),
+    [visibleSalesTargets]
+  );
+  const totalActualWan = useMemo(
+    () => Number(visibleSalesContracts.reduce((s, c) => s + (c.amount || 0) / 10000, 0).toFixed(1)),
+    [visibleSalesContracts]
+  );
+  const achieveRateStr = totalTargetWan > 0 ? `${((totalActualWan / totalTargetWan) * 100).toFixed(1)}%` : '0%';
+
   const rankOption: EChartsOption = useMemo(() => {
-    const targets = [2200, 1800, 1000, 1200, 800];
-    const actuals = [2510, 2124, 1080, 1152, 790];
-    const weighted = [2840, 2410, 1290, 1460, 960];
+    const names = visibleSalesTargets.map((t) => t.owner);
+    const targets = visibleSalesTargets.map((t) => t.productTargetWan + t.renewTargetWan);
+    const actuals = visibleSalesTargets.map((t) =>
+      Number(
+        visibleSalesContracts
+          .filter((c) => c.owner === t.owner)
+          .reduce((s, c) => s + (c.amount || 0) / 10000, 0)
+          .toFixed(1)
+      )
+    );
+    const weighted = visibleSalesTargets.map((t) => {
+      const pipe = visibleProjects
+        .filter((p) => p.salesOwner === t.owner && p.projectStatus === '跟单中')
+        .reduce((s, p) => s + (p.expectedAmount / 10000) * 0.55, 0);
+      return Number(pipe.toFixed(1));
+    });
 
     return {
       tooltip: createRichAxisTooltip({
@@ -55,7 +86,7 @@ export const ProjectTargetStepPage: React.FC = () => {
       }),
       legend: { bottom: 0, itemGap: 18, textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted } },
       grid: { left: 8, right: 16, top: 20, bottom: 34, containLabel: true },
-      xAxis: { type: 'category', data: ['王海洋', '陈志远', '吴思琪', '刘思远', '向望俊'], axisLine: { show: false } },
+      xAxis: { type: 'category', data: names.length ? names : ['当前视角'], axisLine: { show: false } },
       yAxis: {
         type: 'value',
         axisLabel: { formatter: '{value}万', color: OA_CHART_COLORS.muted, fontSize: 11 },
@@ -94,25 +125,15 @@ export const ProjectTargetStepPage: React.FC = () => {
         },
       ],
     };
-  }, []);
-
-  const funnelRows = [
-    { stage: '1. 线索挖掘', total: 254, outflow: 198, rate: 77.9, amount: '8,225万' },
-    { stage: '2. 需求挖掘', total: 198, outflow: 146, rate: 73.7, amount: '6,840万' },
-    { stage: '3. 方案评估', total: 146, outflow: 98, rate: 67.1, amount: '5,190万' },
-    { stage: '4. 标书评审', total: 98, outflow: 72, rate: 73.5, amount: '3,860万' },
-    { stage: '5. 商务谈判', total: 72, outflow: 54, rate: 75.0, amount: '2,940万' },
-    { stage: '6. 合同签约', total: 54, outflow: 46, rate: 85.2, amount: '2,380万' },
-    { stage: '7. 赢单交付', total: 46, outflow: 46, rate: 100, amount: '2,120万' },
-  ];
+  }, [visibleProjects, visibleSalesContracts, visibleSalesTargets]);
 
   return (
     <PageShell>
       <MetricBand cols={4}>
-        <KpiCard label="年度目标" value="6,200" unit="万" accent="blue" sparkline={[3600, 4200, 4800, 5300, 5800, 6200]} />
-        <KpiCard label="实际完成" value="6,928" unit="万" trend="111.74%" accent="emerald" sparkline={[3900, 4520, 5180, 5840, 6390, 6928]} />
-        <KpiCard label="赢单加权" value="1,892" unit="万" accent="violet" sparkline={[1120, 1280, 1410, 1590, 1740, 1892]} />
-        <KpiCard label="全周期转化率" value="28.4%" trend="+4.2%" accent="amber" sparkline={[21.5, 22.8, 24.1, 25.6, 27.0, 28.4]} />
+        <KpiCard label="年度目标（同源）" value={totalTargetWan.toLocaleString('zh-CN')} unit="万" accent="blue" sparkline={[360, 420, 480, 530, 580, totalTargetWan]} />
+        <KpiCard label="实际签约（同源）" value={totalActualWan.toLocaleString('zh-CN')} unit="万" trend={achieveRateStr} accent="emerald" sparkline={[120, 210, 290, 340, 410, Math.round(totalActualWan)]} />
+        <KpiCard label="在途赢单加权（同源）" value={totalWeightedWan.toFixed(1)} unit="万" accent="violet" sparkline={[112, 128, 141, 159, 174, Math.round(totalWeightedWan)]} />
+        <KpiCard label="全周期漏斗商机" value={totalPipelineCount} unit="个" trend={`¥${totalPipelineWan.toFixed(0)}万`} accent="amber" sparkline={[4, 6, 8, 9, 10, totalPipelineCount]} />
       </MetricBand>
 
       <div className="grid grid-cols-1 gap-4 p-6 pt-2 lg:grid-cols-12">
@@ -125,50 +146,22 @@ export const ProjectTargetStepPage: React.FC = () => {
           <EChart option={rankOption} height={276} />
         </SurfaceCard>
         <SurfaceCard
-          title="阶段转化漏斗"
+          title="标准七步法阶段转化漏斗（实时同源 · 点击下钻）"
           icon={<Filter className="h-3.5 w-3.5" />}
           tone="emerald"
-          noPadding
+          extra={
+            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#0F8A5F] ring-1 ring-emerald-200/80">
+              加权 ¥{totalWeightedWan.toFixed(1)}万 / 总盘 ¥{totalPipelineWan.toFixed(0)}万
+            </span>
+          }
           className="lg:col-span-6"
         >
-          <table className="oa-table text-xs">
-            <thead>
-              <tr>
-                <th className="px-5 py-2.5">阶段</th>
-                <th className="px-3 py-2.5 text-right">总数</th>
-                <th className="px-3 py-2.5 text-right">流出</th>
-                <th className="px-3 py-2.5">流出率</th>
-                <th className="px-5 py-2.5 text-right">商机额</th>
-              </tr>
-            </thead>
-            <tbody>
-              {funnelRows.map((r, i) => (
-                <tr key={r.stage} className="oa-row">
-                  <td className="px-5 py-2.5 font-semibold text-slate-800">
-                    <span className="mr-2 inline-flex h-4 w-5 items-center justify-center rounded bg-[#EEF3FF] font-mono text-[10px] font-bold text-[#1D46B8]">
-                      0{i + 1}
-                    </span>
-                    {r.stage.replace(/^\d+\.\s*/, '')}
-                  </td>
-                  <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{r.total}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums text-slate-800">{r.outflow}</td>
-                  <td className="px-3 py-2.5">
-                    <ProgressBar value={r.rate} widthClass="w-12" tone={r.rate >= 80 ? 'emerald' : 'brand'} />
-                  </td>
-                  <td className="px-5 py-2.5 text-right font-semibold tabular-nums text-slate-900">{r.amount}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td className="px-5 py-2.5 text-slate-900">全周期转化</td>
-                <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">254</td>
-                <td className="px-3 py-2.5 text-right tabular-nums text-[#0F8A5F]">46 赢单</td>
-                <td className="px-3 py-2.5 tabular-nums text-[#2356D8]">18.1%</td>
-                <td className="px-5 py-2.5 text-right tabular-nums text-[#2356D8]">2,120万</td>
-              </tr>
-            </tfoot>
-          </table>
+          <PipelineFunnel
+            stages={funnelMetrics}
+            onSelect={(stage) =>
+              navigate(`/application/sales/projectManage?stage=${encodeURIComponent(stage)}`)
+            }
+          />
         </SurfaceCard>
       </div>
     </PageShell>
@@ -176,51 +169,65 @@ export const ProjectTargetStepPage: React.FC = () => {
 };
 
 export const ProjectFeatureItemPage: React.FC = () => {
-  const pieFollow: EChartsOption = useMemo(
-    () =>
-      createDonutOption({
-        centerValue: 254,
-        centerLabel: '跟进项目',
-        unit: '个',
-        data: [
-          { value: 142, name: '主导项目', color: OA_CHART_COLORS.cobalt },
-          { value: 78, name: '选型报价', color: OA_CHART_COLORS.emerald },
-          { value: 34, name: '配合跟进', color: OA_CHART_COLORS.slateLight },
-        ],
-      }),
-    []
+  const { visibleProjects } = useOAStore();
+  const totalAmtWan = Number((visibleProjects.reduce((s, p) => s + p.expectedAmount, 0) / 10000).toFixed(1));
+  const followData = useMemo(
+    () => [
+      { value: visibleProjects.filter((p) => p.followMode === '主导项目').length, name: '主导项目', color: OA_CHART_COLORS.cobalt },
+      { value: visibleProjects.filter((p) => p.followMode === '选型报价').length, name: '选型报价', color: OA_CHART_COLORS.emerald },
+      { value: visibleProjects.filter((p) => p.followMode === '配合跟进').length, name: '配合跟进', color: OA_CHART_COLORS.slateLight },
+    ],
+    [visibleProjects]
   );
-  const pieSource: EChartsOption = useMemo(
-    () =>
-      createDonutOption({
-        centerValue: 254,
-        centerLabel: '商机总数',
-        unit: '个',
-        data: [
-          { value: 98, name: '老客复购', color: OA_CHART_COLORS.cobalt },
-          { value: 74, name: '原厂生态', color: OA_CHART_COLORS.emerald },
-          { value: 49, name: '自主拓展', color: OA_CHART_COLORS.amber },
-          { value: 33, name: '招投标', color: OA_CHART_COLORS.slateLight },
-        ],
-      }),
-    []
-  );
+  const sourceData = useMemo(() => {
+    const map = new Map<string, number>();
+    visibleProjects.forEach((p) => {
+      const key = p.source || '自主拓展';
+      map.set(key, (map.get(key) || 0) + 1);
+    });
+    const colors = [OA_CHART_COLORS.cobalt, OA_CHART_COLORS.emerald, OA_CHART_COLORS.amber, OA_CHART_COLORS.slateLight];
+    return Array.from(map.entries()).map(([name, value], i) => ({
+      name,
+      value,
+      color: colors[i % colors.length],
+    }));
+  }, [visibleProjects]);
 
   return (
     <PageShell>
       <MetricBand cols={3}>
-        <KpiCard label="当前项目" value={254} unit="个" accent="blue" sparkline={[186, 202, 218, 231, 242, 254]} />
-        <KpiCard label="年度新增项目" value={251} unit="个" trend="+34.2%" accent="emerald" sparkline={[140, 165, 188, 212, 234, 251]} />
-        <KpiCard label="年度新增金额" value="8,225.37" unit="万" trend="+28.6%" accent="violet" sparkline={[4820, 5540, 6290, 7010, 7640, 8225]} />
+        <KpiCard label="可见在途/历史项目" value={visibleProjects.length} unit="个" accent="blue" sparkline={[4, 6, 8, 9, 10, visibleProjects.length]} />
+        <KpiCard label="跟单中商机" value={visibleProjects.filter((p) => p.projectStatus === '跟单中').length} unit="个" accent="emerald" sparkline={[3, 4, 5, 6, 7, visibleProjects.filter((p) => p.projectStatus === '跟单中').length]} />
+        <KpiCard label="商机总盘金额" value={totalAmtWan.toLocaleString('zh-CN')} unit="万" accent="violet" sparkline={[320, 480, 620, 740, 860, Math.round(totalAmtWan)]} />
       </MetricBand>
 
       <div className="space-y-4 p-6 pt-2">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <SurfaceCard title="跟进方式" icon={<PieChart className="h-3.5 w-3.5" />} tone="brand">
-            <EChart option={pieFollow} height={232} />
+          <SurfaceCard title="跟进方式（实时同源）" icon={<PieChart className="h-3.5 w-3.5" />} tone="brand">
+            <div className="flex min-h-[212px] items-center justify-center py-2">
+              <DonutBreakdown
+                data={followData}
+                centerValue={visibleProjects.length}
+                centerLabel="可见项目"
+                unit="个"
+                layout="side"
+                ringSize={164}
+                className="w-full justify-center"
+              />
+            </div>
           </SurfaceCard>
           <SurfaceCard title="商机来源" icon={<TrendingUp className="h-3.5 w-3.5" />} tone="emerald">
-            <EChart option={pieSource} height={232} />
+            <div className="flex min-h-[212px] items-center justify-center py-2">
+              <DonutBreakdown
+                data={sourceData}
+                centerValue={254}
+                centerLabel="商机总数"
+                unit="个"
+                layout="side"
+                ringSize={164}
+                className="w-full justify-center"
+              />
+            </div>
           </SurfaceCard>
         </div>
 
@@ -291,7 +298,8 @@ export const ProjectFeatureItemPage: React.FC = () => {
 
 export const ProductDistributionWarnPage: React.FC = () => {
   const navigate = useNavigate();
-  const { projects } = useOAStore();
+  const { visibleProjects } = useOAStore();
+  const projects = visibleProjects;
   const matrixRows = [
     { state: '新增', huawei: { c: 92, a: 3420 }, ipg: { c: 54, a: 1280 }, wenting: { c: 28, a: 910 }, sangfor: { c: 77, a: 2615 } },
     { state: '跟单中', huawei: { c: 41, a: 1680 }, ipg: { c: 24, a: 640 }, wenting: { c: 14, a: 490 }, sangfor: { c: 35, a: 1290 } },

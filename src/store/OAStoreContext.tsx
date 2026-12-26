@@ -1,13 +1,49 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { BRAND_CONFIG } from '@/config/brand';
 import {
+  EDITION_PACKAGES,
+  type EditionId,
+  type FeatureFlagsMap,
+  type FeatureKey,
+} from '@/config/editions';
+import {
+  ACTIVE_PROJECT_STAGES,
+  IRON_DELIVERY_KCP_LIST,
+  STAGE_WIN_RATE,
+  computeDeliveryGrade,
+  type ProjectStageName,
+} from '@/config/salesSevenSteps';
+import {
+  C631S_PRESET_CONFIG,
+  METHODOLOGY_PRESETS,
+  cloneMethodologyConfig,
+  type MethodologyPresetId,
+  type SalesMethodologyConfig,
+} from '@/config/salesMethodology';
+import {
+  INITIAL_AI_PLATFORM_CONFIG,
+  cloneAiPlatformConfig,
+  type AiAgentProfile,
+  type AiKnowledgeEntry,
+  type AiPlatformConfig,
+} from '@/config/aiAgents';
+import type { KpiMetricDefinition } from '@/config/kpiLibrary';
+import {
   INITIAL_CUSTOMERS,
   INITIAL_DAILY_REPORTS,
   INITIAL_INFO_ARTICLES,
   INITIAL_PROJECTS,
+  ORG_EMPLOYEES,
   type DailyReportRow,
 } from '@/mock/businessData';
 import { INITIAL_CHANNELS } from '@/mock/channelData';
+import {
+  INITIAL_CUSTOMER_ASSETS,
+  INITIAL_KPI_TEMPLATES,
+  INITIAL_MSP_TICKETS,
+  INITIAL_SALES_TARGETS,
+  INITIAL_USER_ACTION_OVERRIDES,
+} from '@/mock/enhancedSeedData';
 import {
   DELIVERY_CHECK_LABELS,
   INITIAL_HUB_DATA,
@@ -24,19 +60,39 @@ import {
 import { getNowDateTimeStr, getNowMinuteStr, getTodayStr } from '@/utils/date';
 import type {
   ChannelPartnerRecord,
+  ContractExecRecord,
+  CustomerAssetItem,
+  CustomerClaimRequest,
+  CustomerContactItem,
   CustomerRecord,
+  CustomerTransferRecord,
+  DataScopeMode,
+  DeliveryKcpGates,
+  EditionStateConfig,
   EquipmentLineItem,
   GenericRow,
   HubRow,
   InfoArticle,
+  KpiDispatchRecord,
+  KpiTemplateConfig,
   LeadItem,
   LiveActivityEvent,
+  MspSyncedTicket,
   OverviewHubType,
   PermissionCode,
+  PmpRiskLog,
+  ProjectAnalysisEntry,
+  ProjectClosingSummary,
+  ProjectDeliveryPreReviews,
+  ProjectPocMeetings,
   ProjectRecord,
+  ProjectReviewGates,
   RolePersonaId,
+  SalesTargetRecord,
   StartWorkflowPreset,
+  UserActionOverride,
   UserProfile,
+  WecomGroupBinding,
   WorkflowDelegation,
   WorkflowTaskItem,
   WorkflowTemplate,
@@ -57,14 +113,36 @@ export interface TargetRatioState {
 
 export interface StageGateResult {
   ok: boolean;
-  reason?: 'NEED_STRATEGY' | 'NEED_PRICE_APPROVAL';
+  bypassedByEdition?: boolean;
+  reason?:
+    | 'NEED_STRATEGY'
+    | 'NEED_CHECKPOINTS'
+    | 'NEED_PRICE_APPROVAL'
+    | 'STAGE_CLOSED'
+    | 'NEED_POC_REPORT'
+    | 'NEED_HANDOVER';
   message?: string;
+}
+
+export interface SalesFunnelStageMetric {
+  stage: Exclude<ProjectStageName, '丢单/取消'>;
+  winRate: number;
+  count: number;
+  amountWan: number;
+  weightedAmountWan: number;
 }
 
 interface PersistedState {
   schemaVersion?: number;
   user: UserProfile | null;
   watermarkEnabled: boolean;
+  editionConfig: EditionStateConfig;
+  userActionOverrides: UserActionOverride[];
+  roleDeniedMenus: Record<string, string[]>;
+  roleDataScopes: Record<string, DataScopeMode>;
+  customKpiMetrics: KpiMetricDefinition[];
+  kpiDispatches: KpiDispatchRecord[];
+  wecomBindings: WecomGroupBinding[];
   tasks: WorkflowTaskItem[];
   delegations: WorkflowDelegation[];
   customers: CustomerRecord[];
@@ -72,27 +150,99 @@ interface PersistedState {
   projects: ProjectRecord[];
   leads: LeadItem[];
   hubData: Record<OverviewHubType, HubRow[]>;
+  mspTickets: MspSyncedTicket[];
+  customerAssets: CustomerAssetItem[];
+  salesTargets: SalesTargetRecord[];
+  kpiTemplates: KpiTemplateConfig[];
   liveEvents: LiveActivityEvent[];
   articles: InfoArticle[];
   dailyReports: DailyReportRow[];
   genericData: Record<string, GenericRow[]>;
   targetRatios: TargetRatioState;
+  methodologyConfig: SalesMethodologyConfig;
+  aiPlatformConfig: AiPlatformConfig;
+  customerClaimRequests: CustomerClaimRequest[];
+  customerTransfers: CustomerTransferRecord[];
 }
 
-const STORAGE_KEY = 'zhonganoa_refined_state_v4';
-const SCHEMA_VERSION = 4;
+const STORAGE_KEY = 'zhonganoa_refined_state_v13';
+const SCHEMA_VERSION = 13;
+
+const INITIAL_CUSTOMER_CLAIMS: CustomerClaimRequest[] = [
+  {
+    id: 'ccr-1',
+    code: 'KHGS-202612-001',
+    customerId: 'cus-12',
+    customerName: '立讯精密工业股份有限公司',
+    currentOwner: '王海洋',
+    applicant: '刘思远',
+    applicantDept: '销售二部（金融与大客户）',
+    approver: '陈志远',
+    reasonType: '已有关键人关系',
+    relationDesc: '已与客户东莞园区 IT 总监建立直接联系，对方近期计划启动产线隔离安全项目，原跟进已停滞超 30 天。',
+    status: '待审批',
+    createdAt: '2026-12-23 15:20',
+  },
+];
+
+const INITIAL_CUSTOMER_TRANSFERS: CustomerTransferRecord[] = [
+  {
+    id: 'ctr-1',
+    customerId: 'cus-09',
+    customerName: '深圳市元征科技股份有限公司',
+    fromOwner: '张晓明',
+    toOwner: '方明',
+    reasonType: '员工离职交接',
+    syncedProjectCount: 1,
+    remark: '张晓明离职前完成存量维保与在跟项目交接',
+    operator: '陈志远',
+    transferredAt: '2026-12-10 10:30',
+  },
+];
+
+const INITIAL_WECOM_BINDINGS: WecomGroupBinding[] = [
+  {
+    id: 'wb-1',
+    groupName: '【思乐数据】众安 MSP 安全托管群',
+    channelName: '企微群-MSP托管通道',
+    customerName: '深圳市思乐数据技术有限公司',
+    productLine: '深信服 AF/EDR',
+    autoCreate: true,
+  },
+  {
+    id: 'wb-2',
+    groupName: '【迈瑞医疗】零信任网关运维支持群',
+    channelName: '企微群-医疗大客 VIP',
+    customerName: '深圳迈瑞生物医疗电子股份有限公司',
+    productLine: '深信服 aTrust',
+    autoCreate: true,
+  },
+  {
+    id: 'wb-3',
+    groupName: '【比亚迪精密】研发图纸防泄密保障群',
+    channelName: '企微群-新能源制造通道',
+    customerName: '比亚迪精密制造有限公司',
+    productLine: 'IP-guard DLP',
+    autoCreate: true,
+  },
+];
+
+const DEFAULT_ROLE_DATA_SCOPES: Record<string, DataScopeMode> = Object.fromEntries(
+  BRAND_CONFIG.demoPersonas.map((p) => [p.id, p.dataScope])
+);
+
+const DEFAULT_ROLE_DENIED_MENUS: Record<string, string[]> = {
+  admin: [],
+  director: [],
+  sales: ['consign', 'commerce'],
+  sales_peer: ['consign', 'commerce'],
+  presales: ['commerce', 'operation'],
+  finance: ['sales', 'consign'],
+};
 
 const DEFAULT_PERSONA = BRAND_CONFIG.demoPersonas[0];
 
-const PROJECT_STAGE_ORDER: ProjectRecord['stage'][] = [
-  '线索挖掘',
-  '需求挖掘',
-  '方案评估',
-  '标书评审',
-  '商务谈判',
-  '合同签约',
-  '赢单交付',
-];
+const PROJECT_STAGE_ORDER: ProjectRecord['stage'][] = [...ACTIVE_PROJECT_STAGES];
 
 function buildUserFromPersona(
   personaId: RolePersonaId,
@@ -110,6 +260,8 @@ function buildUserFromPersona(
     avatarText: persona.avatarText,
     isAdmin: persona.isAdmin,
     personaId: persona.id,
+    dataScope: persona.dataScope,
+    managerName: persona.managerName,
     authMethod,
     permissions: [...persona.permissions],
   };
@@ -128,6 +280,39 @@ function getDefaultState(): PersistedState {
     schemaVersion: SCHEMA_VERSION,
     user: null,
     watermarkEnabled: BRAND_CONFIG.defaultWatermarkEnabled,
+    editionConfig: {
+      editionId: 'enterprise',
+      features: { ...EDITION_PACKAGES.enterprise.features },
+    },
+    userActionOverrides: INITIAL_USER_ACTION_OVERRIDES,
+    roleDeniedMenus: { ...DEFAULT_ROLE_DENIED_MENUS },
+    roleDataScopes: { ...DEFAULT_ROLE_DATA_SCOPES },
+    customKpiMetrics: [],
+    kpiDispatches: [
+      {
+        id: 'kd-1',
+        empName: '陈志远',
+        templateId: 'tpl-sales',
+        templateName: '大客户销售季度绩效模板',
+        cycle: '季度',
+        period: '2026 Q4',
+        status: '考核中',
+        autoScore: 93.4,
+        dispatchedAt: '2026-12-01',
+      },
+      {
+        id: 'kd-2',
+        empName: '王海洋',
+        templateId: 'tpl-sales',
+        templateName: '大客户销售季度绩效模板',
+        cycle: '季度',
+        period: '2026 Q4',
+        status: '待确认',
+        autoScore: 86.2,
+        dispatchedAt: '2026-12-01',
+      },
+    ],
+    wecomBindings: INITIAL_WECOM_BINDINGS,
     tasks: INITIAL_WORKFLOW_TASKS,
     delegations: INITIAL_DELEGATIONS,
     customers: INITIAL_CUSTOMERS,
@@ -135,11 +320,19 @@ function getDefaultState(): PersistedState {
     projects: INITIAL_PROJECTS,
     leads: INITIAL_LEADS,
     hubData: INITIAL_HUB_DATA,
+    mspTickets: INITIAL_MSP_TICKETS,
+    customerAssets: INITIAL_CUSTOMER_ASSETS,
+    salesTargets: INITIAL_SALES_TARGETS,
+    kpiTemplates: INITIAL_KPI_TEMPLATES,
     liveEvents: INITIAL_LIVE_EVENTS,
     articles: INITIAL_INFO_ARTICLES,
     dailyReports: INITIAL_DAILY_REPORTS,
     genericData: buildInitialGenericData(),
     targetRatios: { q1: 15, q2: 15, q3: 30, q4: 40 },
+    methodologyConfig: cloneMethodologyConfig(C631S_PRESET_CONFIG),
+    aiPlatformConfig: cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG),
+    customerClaimRequests: INITIAL_CUSTOMER_CLAIMS,
+    customerTransfers: INITIAL_CUSTOMER_TRANSFERS,
   };
 }
 
@@ -149,12 +342,30 @@ function loadState(): PersistedState {
     if (!raw) return getDefaultState();
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
     const defaults = getDefaultState();
+    if (parsed.schemaVersion !== SCHEMA_VERSION) {
+      return { ...defaults, user: parsed.user || null };
+    }
     return {
       ...defaults,
       ...parsed,
       schemaVersion: SCHEMA_VERSION,
+      editionConfig: parsed.editionConfig
+        ? {
+            editionId: parsed.editionConfig.editionId,
+            features: {
+              ...(EDITION_PACKAGES[parsed.editionConfig.editionId]?.features ||
+                defaults.editionConfig.features),
+              ...(parsed.editionConfig.features || {}),
+            },
+          }
+        : defaults.editionConfig,
+      userActionOverrides: parsed.userActionOverrides || defaults.userActionOverrides,
       channels: parsed.channels && parsed.channels.length ? parsed.channels : defaults.channels,
       leads: parsed.leads && parsed.leads.length ? parsed.leads : defaults.leads,
+      mspTickets: parsed.mspTickets && parsed.mspTickets.length ? parsed.mspTickets : defaults.mspTickets,
+      customerAssets: parsed.customerAssets && parsed.customerAssets.length ? parsed.customerAssets : defaults.customerAssets,
+      salesTargets: parsed.salesTargets && parsed.salesTargets.length ? parsed.salesTargets : defaults.salesTargets,
+      kpiTemplates: parsed.kpiTemplates && parsed.kpiTemplates.length ? parsed.kpiTemplates : defaults.kpiTemplates,
       liveEvents: parsed.liveEvents && parsed.liveEvents.length ? parsed.liveEvents : defaults.liveEvents,
       hubData: {
         ...defaults.hubData,
@@ -164,6 +375,10 @@ function loadState(): PersistedState {
         ...defaults.genericData,
         ...(parsed.genericData || {}),
       },
+      methodologyConfig: parsed.methodologyConfig || defaults.methodologyConfig,
+      aiPlatformConfig: parsed.aiPlatformConfig || defaults.aiPlatformConfig,
+      customerClaimRequests: parsed.customerClaimRequests || defaults.customerClaimRequests,
+      customerTransfers: parsed.customerTransfers || defaults.customerTransfers,
     };
   } catch {
     return getDefaultState();
@@ -287,13 +502,34 @@ function applyWorkflowWriteBack(
       });
     }
     nextHubData = { ...nextHubData, priceApproval: list };
+    // ATB 评审与价格毛利审批合并闭环：价格终审通过自动回写关联项目 ATB 状态
+    nextProjects = prev.projects.map((p) => {
+      if (
+        (task.linkedProjectId && p.id === task.linkedProjectId) ||
+        (task.customerName && p.customerName === task.customerName && p.projectStatus === '跟单中')
+      ) {
+        return {
+          ...p,
+          reviewGates: {
+            ati: p.reviewGates?.ati || '未触发',
+            atb: '已通过',
+            handoverSigned: Boolean(p.reviewGates?.handoverSigned),
+            handoverClientGoal: p.reviewGates?.handoverClientGoal,
+            handoverSolutionBoundary: p.reviewGates?.handoverSolutionBoundary,
+            handoverPocConclusion: p.reviewGates?.handoverPocConclusion,
+          },
+          evidenceFiles: { ...(p.evidenceFiles || {}), ev_5_atb_price: true },
+        };
+      }
+      return p;
+    });
     nextEvents = prependLiveEvent(
       nextEvents,
       '审批',
-      `${task.customerName || task.title} 价格审批终审通过${task.summaryAmount ? ` · ¥${(task.summaryAmount / 10000).toFixed(1)}万` : ''}`,
+      `${task.customerName || task.title} 价格毛利审批（含 ATB）终审通过${task.summaryAmount ? ` · ¥${(task.summaryAmount / 10000).toFixed(1)}万` : ''}`,
       'emerald'
     );
-    notice = '价格审批单已回写「审批完成」，关联项目签约门禁已自动解锁';
+    notice = '价格审批单已回写「审批完成」，关联项目 ATB 状态与签约门禁已自动解锁';
   } else if (targetHub === 'salesContracts') {
     const amount = task.summaryAmount || (matchIdx >= 0 ? list[matchIdx].amount || 0 : 0);
     let contractCode = task.docNo;
@@ -327,27 +563,75 @@ function applyWorkflowWriteBack(
       });
     }
 
-    // 自动联动生成项目交付任务（若尚未存在）
+    // 自动联动生成项目交付任务（仅当套餐开启了交付模块且尚未存在时）
     const deliveryList = [...(nextHubData.projectDelivery || [])];
+    const deliveryEnabled = prev.editionConfig?.features?.['consign.pmpDelivery'] !== false;
     const hasDelivery = deliveryList.some(
       (d) => d.linkedContractCode === contractCode || (task.customerName && d.title.includes(task.title.slice(0, 6)))
     );
-    if (!hasDelivery) {
+    if (deliveryEnabled && !hasDelivery) {
+      const linkedPrj = prev.projects.find(
+        (p) =>
+          (task.linkedProjectId && p.id === task.linkedProjectId) ||
+          (task.customerName && p.customerName === task.customerName)
+      );
+      const isIronDelivery = Boolean(
+        linkedPrj?.operationMode === 'ironTriangle' || linkedPrj?.isKeyProject || amount >= 500000
+      );
+      const deliveryGrade = computeDeliveryGrade(amount, isIronDelivery);
+      const deliveryOwner = linkedPrj?.afterSalesOwner || '何志伟';
       deliveryList.unshift({
         id: `pd-${Date.now()}`,
         code: `JF-${today.replace(/-/g, '').slice(0, 6)}-${Math.floor(Math.random() * 700 + 200)}`,
         title: `${task.title.replace(/销售合同|合同/g, '')}项目交付`,
         customer: task.customerName || '签约客户',
-        owner: '赵建国',
+        owner: deliveryOwner,
+        pmpTechOwner: deliveryOwner,
         amount,
         status: '启动',
         subGroup: '我司服务',
         progress: 15,
         date: today,
-        linkedProjectId: task.linkedProjectId,
+        linkedProjectId: task.linkedProjectId || linkedPrj?.id,
         linkedContractCode: contractCode,
+        isIronTriangle: isIronDelivery,
+        deliveryGrade,
+        ironTriangleCode: linkedPrj?.ironTriangleCode,
+        kcpGates: { kcp1: false, kcp2: false, kcp3: false, kcp4: false },
+        handoverSummary: linkedPrj
+          ? {
+              clientGoal:
+                linkedPrj.reviewGates?.handoverClientGoal ||
+                linkedPrj.driver ||
+                '按客户建设目标平稳上线并兑现业务价值',
+              solutionBoundary:
+                linkedPrj.reviewGates?.handoverSolutionBoundary ||
+                `按合同配置清单（${linkedPrj.brand}）实施与验收，不含范围外定制改造`,
+              pocConclusion:
+                linkedPrj.reviewGates?.handoverPocConclusion ||
+                (linkedPrj.pocMeetings?.signedReportUploaded
+                  ? 'POC 价值验证报告已获客户签字认可'
+                  : '技术方案与核心参数已通过客户评审确认'),
+              salesOwner: linkedPrj.salesOwner,
+              preSalesOwner: linkedPrj.preSalesOwner,
+              deliveryOwner,
+              signedAt: today,
+            }
+          : undefined,
         deliveryChecks: [false, false, false, false],
-        extra: `由销售合同 ${contractCode} 终审自动派发交付`,
+        pmpChecks: {
+          kickoffMeeting: false,
+          stakeholderNotified: false,
+          hldReviewed: false,
+          hardwareArrived: false,
+          envReady: false,
+          configBaseline: false,
+          cutoverVerified: false,
+          outcomeSelfCheck: false,
+          completionReport: false,
+          acceptanceSigned: false,
+        },
+        extra: `由销售合同 ${contractCode} 终审自动派发交付 · 交付定级 ${deliveryGrade}${deliveryGrade === 'SS' || deliveryGrade === 'S' ? '（纳入客服 PMO）' : ''}`,
       });
     }
     nextHubData = { ...nextHubData, salesContracts: list, projectDelivery: deliveryList };
@@ -356,9 +640,18 @@ function applyWorkflowWriteBack(
     nextProjects = prev.projects.map((p) => {
       if (
         (task.linkedProjectId && p.id === task.linkedProjectId) ||
-        (task.customerName && p.customerName === task.customerName && p.stage !== '赢单交付')
+        (task.customerName && p.customerName === task.customerName && p.stage !== '合同签约' && p.stage !== '丢单/取消')
       ) {
-        return { ...p, stage: '合同签约', projectStatus: '签约', winStatus: '必签', lastFollowAt: today, stagnantDays: 0 };
+        return {
+          ...p,
+          stage: '合同签约',
+          projectStatus: '签约',
+          winStatus: '必签',
+          lastFollowAt: today,
+          stagnantDays: 0,
+          stageStayDays: 0,
+          stageEnteredAt: today,
+        };
       }
       return p;
     });
@@ -375,10 +668,12 @@ function applyWorkflowWriteBack(
     nextEvents = prependLiveEvent(
       nextEvents,
       '签约',
-      `${task.customerName || task.title} 销售合同终审生效并自动派发交付 · ¥${(amount / 10000).toFixed(1)}万`,
+      `${task.customerName || task.title} 销售合同终审生效${deliveryEnabled ? '并自动派发交付' : ''} · ¥${(amount / 10000).toFixed(1)}万`,
       'emerald'
     );
-    notice = '销售合同已生效入账，同步更新项目阶段并自动生成项目交付单';
+    notice = deliveryEnabled
+      ? '销售合同已生效入账，同步更新项目阶段并自动生成项目交付单'
+      : '销售合同已生效入账，项目签约实绩已同步更新（交付模块未开启，自动旁路）';
   } else if (targetHub === 'purchaseContracts') {
     if (matchIdx >= 0) {
       list[matchIdx] = { ...list[matchIdx], status: '进行中', progress: Math.max(list[matchIdx].progress || 0, 50), extra: '审批通过 · 已下发供应商备货' };
@@ -493,6 +788,13 @@ function applyWorkflowWriteBack(
 interface OAStoreValue {
   user: UserProfile | null;
   watermarkEnabled: boolean;
+  editionConfig: EditionStateConfig;
+  userActionOverrides: UserActionOverride[];
+  roleDeniedMenus: Record<string, string[]>;
+  roleDataScopes: Record<string, DataScopeMode>;
+  customKpiMetrics: KpiMetricDefinition[];
+  kpiDispatches: KpiDispatchRecord[];
+  wecomBindings: WecomGroupBinding[];
   sidebarCollapsed: boolean;
   commandOpen: boolean;
   onboardingOpen: boolean;
@@ -503,17 +805,93 @@ interface OAStoreValue {
   tasks: WorkflowTaskItem[];
   delegations: WorkflowDelegation[];
   customers: CustomerRecord[];
+  visibleCustomers: CustomerRecord[];
   channels: ChannelPartnerRecord[];
   projects: ProjectRecord[];
+  visibleProjects: ProjectRecord[];
   leads: LeadItem[];
+  visibleLeads: LeadItem[];
   hubData: Record<OverviewHubType, HubRow[]>;
+  getVisibleHubRows: (hub: OverviewHubType) => HubRow[];
+  mspTickets: MspSyncedTicket[];
+  visibleMspTickets: MspSyncedTicket[];
+  customerAssets: CustomerAssetItem[];
+  visibleAssets: CustomerAssetItem[];
+  salesTargets: SalesTargetRecord[];
+  visibleSalesTargets: SalesTargetRecord[];
+  kpiTemplates: KpiTemplateConfig[];
   liveEvents: LiveActivityEvent[];
   articles: InfoArticle[];
   dailyReports: DailyReportRow[];
+  visibleDailyReports: DailyReportRow[];
   genericData: Record<string, GenericRow[]>;
   targetRatios: TargetRatioState;
+  methodologyConfig: SalesMethodologyConfig;
+  aiPlatformConfig: AiPlatformConfig;
+  aiDrawerOpen: boolean;
+  activeAiAgentId: string;
+  aiPrefillPrompt: string | null;
+  customerClaimRequests: CustomerClaimRequest[];
+  customerTransfers: CustomerTransferRecord[];
   todoCount: number;
   unreadCount: number;
+
+  // AI Digital Assistants & Department Agents
+  setAiDrawerOpen: (v: boolean) => void;
+  setActiveAiAgentId: (id: string) => void;
+  clearAiPrefillPrompt: () => void;
+  openAiAssistant: (agentId?: string, prefillPrompt?: string) => void;
+  updateAiPlatformConfig: (updater: (prev: AiPlatformConfig) => AiPlatformConfig) => void;
+  upsertAiAgent: (agent: AiAgentProfile) => void;
+  deleteAiAgent: (agentId: string) => void;
+  upsertAgentKnowledge: (agentId: string, entry: AiKnowledgeEntry) => void;
+  deleteAgentKnowledge: (agentId: string, entryId: string) => void;
+  resetAiPlatformConfig: () => void;
+  launchHrConversionWorkflow: () => void;
+
+  // Sales Methodology & Process Customization
+  updateMethodologyConfig: (updater: (prev: SalesMethodologyConfig) => SalesMethodologyConfig) => void;
+  applyMethodologyPreset: (presetId: MethodologyPresetId) => void;
+  resetMethodologyConfig: () => void;
+
+  // Customer Archive Claim & Handover
+  requestCustomerClaim: (payload: {
+    customerId: string;
+    reasonType: CustomerClaimRequest['reasonType'];
+    relationDesc: string;
+  }) => void;
+  handleCustomerClaim: (requestId: string, decision: '已同意' | '已驳回') => void;
+  handoverCustomers: (payload: {
+    customerIds: string[];
+    fromOwner: string;
+    toOwner: string;
+    reasonType: CustomerTransferRecord['reasonType'];
+    syncActiveProjects: boolean;
+    remark: string;
+  }) => void;
+
+  // Edition & FeatureGate & 4-Layer Permission
+  isFeatureEnabled: (key: FeatureKey) => boolean;
+  switchEdition: (editionId: EditionId) => void;
+  toggleFeature: (key: FeatureKey) => void;
+  setUserActionOverride: (
+    userId: string,
+    userName: string,
+    permission: PermissionCode,
+    effect: 'ALLOW' | 'DENY' | 'CLEAR',
+    reason?: string
+  ) => void;
+  toggleRoleMenuAccess: (personaId: string, menuKey: string) => void;
+  setRoleDataScope: (personaId: string, scope: DataScopeMode) => void;
+  getCurrentDisabledMenus: () => string[];
+  canViewRecord: (record: {
+    owner?: string;
+    salesOwner?: string;
+    preSalesOwner?: string;
+    afterSalesOwner?: string;
+    dept?: string;
+  }) => boolean;
+  getSalesFunnelMetrics: (sourceProjects?: ProjectRecord[]) => SalesFunnelStageMetric[];
 
   login: (username: string, password: string) => boolean;
   loginWithSSO: (method: NonNullable<UserProfile['authMethod']>, personaId?: RolePersonaId) => void;
@@ -558,7 +936,7 @@ interface OAStoreValue {
   addDelegation: (item: Omit<WorkflowDelegation, 'id'>) => void;
   deleteDelegation: (id: string) => void;
 
-  // Lead mutations (persisted in store)
+  // Lead mutations
   addLead: (customer: string, source: string, note?: string) => void;
   claimLead: (id: string) => void;
   commentLead: (id: string, comment: string) => void;
@@ -571,16 +949,78 @@ interface OAStoreValue {
     }
   ) => void;
 
-  // Project mutations & 7-step stage gate
+  // Project mutations & 7-step stage gate & Win analysis & Iron Triangle
   addProject: (project: Omit<ProjectRecord, 'id' | 'code'>) => void;
   updateProject: (id: string, patch: Partial<ProjectRecord>) => void;
   updateProjectStrategy: (id: string, strategyPlan: string) => void;
+  updateProjectCheckpoint: (
+    projectId: string,
+    checkpointId: string,
+    passed: boolean,
+    note?: string,
+    selectedTags?: string[]
+  ) => void;
+  toggleProjectCoachCriteria: (projectId: string, index: number) => void;
+  saveProjectWinAnalysis: (projectId: string, winAnalysis: Record<string, string>) => void;
+  updateProjectAnalysisEntry: (
+    projectId: string,
+    itemId: string,
+    patch: Partial<ProjectAnalysisEntry>
+  ) => void;
+  syncProjectNextPlanToDailyReport: (projectId: string, planText: string) => void;
+  saveProjectClosingSummary: (projectId: string, summary: ProjectClosingSummary) => void;
+  addProjectFollowLog: (
+    projectId: string,
+    content: string,
+    syncDailyReport?: boolean,
+    extra?: { strategy?: string; plan?: string }
+  ) => void;
+  closeProjectStageSwitch: (projectId: string, lossReason: string, remark?: string) => void;
+  reopenProjectStageSwitch: (projectId: string) => void;
   advanceProjectStage: (projectId: string, nextStage: ProjectRecord['stage']) => StageGateResult;
   isProjectPriceApproved: (projectId: string) => boolean;
+  toggleProjectEvidence: (projectId: string, evidenceKey: string) => void;
+  updateProjectPocMeetings: (projectId: string, patch: Partial<ProjectPocMeetings>) => void;
+  updateProjectDeliveryPreReview: (projectId: string, patch: Partial<ProjectDeliveryPreReviews>) => void;
+  updateProjectReviewGate: (projectId: string, patch: Partial<ProjectReviewGates>) => void;
+  toggleDeliveryKcp: (rowId: string, kcpKey: keyof DeliveryKcpGates) => void;
+  promoteCustomersToIronTriangle: (
+    customerIds: string[],
+    payload: {
+      salesOwner?: string;
+      preSalesOwner: string;
+      afterSalesOwner: string;
+      annualTargetWan?: number;
+      admissionNote: string;
+    }
+  ) => void;
 
-  // Hub mutations (persisted across routes + real gates + financial write-back)
+  // Hub / ERP / PMP / WeCom / MSP mutations
   updateHubRow: (hub: OverviewHubType, rowId: string, patch: Partial<HubRow>) => void;
   advanceHubStage: (hub: OverviewHubType, rowId: string, linearStages: string[]) => boolean;
+  syncContractToErp: (contractId: string, hub?: 'salesContracts' | 'purchaseContracts') => void;
+  addPmpRisk: (
+    hub: 'projectDelivery' | 'projectTest',
+    rowId: string,
+    risk: Omit<PmpRiskLog, 'id' | 'createdAt' | 'status'>
+  ) => void;
+  togglePmpCheck: (hub: 'projectDelivery' | 'projectTest', rowId: string, checkKey: string) => void;
+  notifyPmpStakeholders: (hub: 'projectDelivery' | 'projectTest', rowId: string) => void;
+  simulateWecomScreenshotTicket: (payload: {
+    customerName: string;
+    channelName: string;
+    groupName: string;
+    issuePoint: string;
+    note: string;
+    imageDataUrl?: string;
+  }) => void;
+  dispatchMspTicket: (payload: {
+    customerName: string;
+    customerCode: string;
+    title: string;
+    category: MspSyncedTicket['category'];
+    severity: MspSyncedTicket['severity'];
+  }) => void;
   toggleDeliveryCheck: (rowId: string, index: number) => void;
   toggleRenewalCheck: (rowId: string, index: number) => void;
   confirmRenewalWin: (rowId: string) => boolean;
@@ -592,20 +1032,56 @@ interface OAStoreValue {
     delta: number
   ) => void;
 
-  // Channel mutations
+  // Channel / Customer / Asset / Target / KPI / Daily Report / Generic mutations
   addChannel: (channel: Omit<ChannelPartnerRecord, 'id' | 'code' | 'followLogs'>) => void;
   updateChannel: (id: string, patch: Partial<ChannelPartnerRecord>) => void;
   handoverChannels: (ids: string[], newOwner: string) => void;
   addChannelFollowUp: (id: string, content: string) => void;
-
-  // Customer / Info / Daily Report / Generic mutations
   addCustomer: (customer: Omit<CustomerRecord, 'id'>) => void;
   updateCustomer: (id: string, patch: Partial<CustomerRecord>) => void;
   deleteCustomers: (ids: string[]) => void;
+  addCustomerContact: (customerId: string, contact: Omit<CustomerContactItem, 'id'>) => void;
+  toggleCustomerFollow: (customerId: string) => void;
+  syncDecisionChainToCustomer: (
+    projectId: string,
+    selection: { role: string; stance: string; contactName?: string }[]
+  ) => void;
+  addCustomerAsset: (asset: Omit<CustomerAssetItem, 'id'>) => void;
+  updateCustomerAssetsOwner: (ids: string[], newOwner: string) => void;
+  addContractExecRecord: (
+    hub: 'salesContracts' | 'purchaseContracts',
+    contractId: string,
+    record: Omit<ContractExecRecord, 'id' | 'operator'>
+  ) => boolean;
+  recordPurchasePayment: (poId: string, payAmount: number, remark?: string) => boolean;
+  addPmpFollowLog: (hub: 'projectDelivery' | 'projectTest', rowId: string, content: string) => void;
+  submitPmpReview: (
+    hub: 'projectDelivery' | 'projectTest',
+    rowId: string,
+    scores: { label: string; score: number }[]
+  ) => void;
+  replyWecomTicket: (rowId: string, text: string) => void;
+  create400Ticket: (payload: {
+    customer: string;
+    title: string;
+    snCode?: string;
+    owner?: string;
+    extra?: string;
+    ticketSource?: HubRow['ticketSource'];
+  }) => void;
+  upsertWecomBinding: (binding: Omit<WecomGroupBinding, 'id'> & { id?: string }) => void;
+  autoGenerateExpiringRenewals: () => number;
+  addCustomKpiMetric: (metric: KpiMetricDefinition) => void;
+  dispatchKpiEvaluations: (templateId: string, empNames: string[], period: string) => void;
+  calibrateKpiEvaluation: (dispatchId: string, score: number, note: string) => void;
+  saveKpiTemplate: (template: KpiTemplateConfig) => void;
+  upsertSalesTarget: (target: SalesTargetRecord) => void;
+  updateKaClientTarget: (customerId: string, annualTargetWan: number, quarterTargetWan?: number) => void;
   addArticle: (article: Omit<InfoArticle, 'id' | 'views'>) => void;
   markArticleRead: (id: string) => void;
   addDailyReport: (row: Omit<DailyReportRow, 'id' | 'code'>) => void;
-  reviewDailyReport: (id: string) => void;
+  reviewDailyReport: (id: string, comment?: string) => void;
+  markDailyReportRead: (id: string) => void;
   toggleDailyReportStatus: (id: string) => void;
   addGenericRecord: (moduleCode: string, row: Record<string, unknown>) => void;
   updateGenericRecord: (moduleCode: string, id: string, patch: Record<string, unknown>) => void;
@@ -620,6 +1096,9 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [activeAiAgentId, setActiveAiAgentId] = useState('agent-personal');
+  const [aiPrefillPrompt, setAiPrefillPrompt] = useState<string | null>(null);
   const [activeTaskModal, setActiveTaskModal] = useState<WorkflowTaskItem | null>(null);
   const [startTemplateModal, setStartTemplateModal] = useState<WorkflowTemplate | null>(null);
   const [startWorkflowPreset, setStartWorkflowPreset] = useState<StartWorkflowPreset | null>(null);
@@ -724,13 +1203,275 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [pushToast]
   );
 
+  const isFeatureEnabled = useCallback(
+    (key: FeatureKey): boolean => {
+      return Boolean(state.editionConfig?.features?.[key]);
+    },
+    [state.editionConfig]
+  );
+
+  const switchEdition = useCallback(
+    (editionId: EditionId) => {
+      const pkg = EDITION_PACKAGES[editionId];
+      if (!pkg) return;
+      setState((prev) => ({
+        ...prev,
+        editionConfig: {
+          editionId,
+          features: { ...pkg.features },
+        },
+      }));
+      pushToast(`已切换至「${pkg.name}」套餐（已开启模块保持 100% 自洽打通）`, 'success');
+    },
+    [pushToast]
+  );
+
+  const toggleFeature = useCallback(
+    (key: FeatureKey) => {
+      setState((prev) => ({
+        ...prev,
+        editionConfig: {
+          ...prev.editionConfig,
+          features: {
+            ...prev.editionConfig.features,
+            [key]: !prev.editionConfig.features[key],
+          },
+        },
+      }));
+    },
+    []
+  );
+
+  const setUserActionOverride = useCallback(
+    (
+      userId: string,
+      userName: string,
+      permission: PermissionCode,
+      effect: 'ALLOW' | 'DENY' | 'CLEAR',
+      reason?: string
+    ) => {
+      setState((prev) => {
+        const filtered = prev.userActionOverrides.filter(
+          (o) => !((o.userId === userId || o.userName === userName) && o.permission === permission)
+        );
+        if (effect === 'CLEAR') {
+          return { ...prev, userActionOverrides: filtered };
+        }
+        return {
+          ...prev,
+          userActionOverrides: [
+            { userId, userName, permission, effect, reason },
+            ...filtered,
+          ],
+        };
+      });
+      pushToast(
+        effect === 'CLEAR'
+          ? `已恢复 ${userName} 的默认角色权限`
+          : `已为 ${userName} 设置个人级动作权限：${effect === 'DENY' ? '禁止' : '允许'}`,
+        'success'
+      );
+    },
+    [pushToast]
+  );
+
   const hasPermission = useCallback(
     (code: PermissionCode): boolean => {
       if (!state.user) return false;
+      // 优先级 1：个人级动作权限覆盖（允许同级两人差异化：如王海洋可下载、方明禁止下载）
+      const override = state.userActionOverrides.find(
+        (o) =>
+          (o.userId === state.user?.id || o.userName === state.user?.name) &&
+          o.permission === code
+      );
+      if (override) return override.effect === 'ALLOW';
       if (state.user.isAdmin) return true;
       return Boolean(state.user.permissions?.includes(code));
     },
-    [state.user]
+    [state.user, state.userActionOverrides]
+  );
+
+  const toggleRoleMenuAccess = useCallback(
+    (personaId: string, menuKey: string) => {
+      setState((prev) => {
+        const cur = prev.roleDeniedMenus?.[personaId] || [];
+        const exists = cur.includes(menuKey);
+        const next = exists ? cur.filter((k) => k !== menuKey) : [...cur, menuKey];
+        return {
+          ...prev,
+          roleDeniedMenus: { ...(prev.roleDeniedMenus || {}), [personaId]: next },
+        };
+      });
+      pushToast('已更新该角色的菜单可见范围', 'success');
+    },
+    [pushToast]
+  );
+
+  const setRoleDataScope = useCallback(
+    (personaId: string, scope: DataScopeMode) => {
+      setState((prev) => ({
+        ...prev,
+        roleDataScopes: { ...(prev.roleDataScopes || {}), [personaId]: scope },
+        user:
+          prev.user && prev.user.personaId === personaId
+            ? { ...prev.user, dataScope: scope }
+            : prev.user,
+      }));
+      pushToast('角色行级数据隔离策略已保存并实时生效', 'success');
+    },
+    [pushToast]
+  );
+
+  const getCurrentDisabledMenus = useCallback((): string[] => {
+    const pid = state.user?.personaId;
+    if (!pid || state.user?.isAdmin) return [];
+    return state.roleDeniedMenus?.[pid] || [];
+  }, [state.user, state.roleDeniedMenus]);
+
+  const canViewRecord = useCallback(
+    (record: {
+      owner?: string;
+      salesOwner?: string;
+      preSalesOwner?: string;
+      afterSalesOwner?: string;
+      dept?: string;
+    }): boolean => {
+      const me = state.user;
+      if (!me) return false;
+      const pid = me.personaId || '';
+      const scope =
+        (pid && state.roleDataScopes?.[pid]) ||
+        me.dataScope ||
+        (me.isAdmin ? 'ALL' : 'SELF_ONLY');
+      if (scope === 'ALL' || me.isAdmin) return true;
+
+      const primaryOwner = record.salesOwner || record.owner || '';
+      if (scope === 'DEPT_AND_SUB') {
+        if (primaryOwner === me.name) return true;
+        // 严格上下级穿透：仅部门主管/直接上级可看下属，禁止同级平权穿透或越级看上级
+        const isLeader =
+          pid === 'director' ||
+          ORG_EMPLOYEES.some((emp) => emp.manager === me.name);
+        if (!isLeader) return false;
+        const subordinates = ORG_EMPLOYEES.filter(
+          (emp) =>
+            emp.manager === me.name ||
+            (emp.dept === me.department && emp.name !== me.name && emp.manager !== '向望俊')
+        ).map((e) => e.name);
+        return subordinates.includes(primaryOwner);
+      }
+
+      if (scope === 'BUSINESS_RELATED') {
+        // 售前/售后按业务关联度：只看与自己有关的记录，无关的一条都不看
+        return (
+          record.preSalesOwner === me.name ||
+          record.afterSalesOwner === me.name ||
+          primaryOwner === me.name
+        );
+      }
+
+      // SELF_ONLY：同级之间严格互不可见，下属不可看上级
+      return primaryOwner === me.name;
+    },
+    [state.user, state.roleDataScopes]
+  );
+
+  const visibleCustomers = useMemo(
+    () => state.customers.filter((c) => canViewRecord(c)),
+    [state.customers, canViewRecord]
+  );
+
+  const visibleProjects = useMemo(
+    () => state.projects.filter((p) => canViewRecord(p)),
+    [state.projects, canViewRecord]
+  );
+
+  const visibleDailyReports = useMemo(
+    () => state.dailyReports.filter((r) => canViewRecord({ owner: r.owner, dept: r.dept })),
+    [state.dailyReports, canViewRecord]
+  );
+
+  const visibleLeads = useMemo(
+    () =>
+      state.leads.filter(
+        (l) => l.status === '待认领' || canViewRecord({ owner: l.owner, salesOwner: l.salesOwner })
+      ),
+    [state.leads, canViewRecord]
+  );
+
+  const visibleCustomerNameSet = useMemo(
+    () => new Set(visibleCustomers.map((c) => c.name)),
+    [visibleCustomers]
+  );
+
+  const visibleAssets = useMemo(
+    () =>
+      state.customerAssets.filter((a) => {
+        if (
+          state.user?.isAdmin ||
+          (state.user?.personaId && state.roleDataScopes?.[state.user.personaId] === 'ALL')
+        ) {
+          return true;
+        }
+        return visibleCustomerNameSet.has(a.customerName);
+      }),
+    [state.customerAssets, state.user, state.roleDataScopes, visibleCustomerNameSet]
+  );
+
+  const visibleMspTickets = useMemo(
+    () =>
+      state.mspTickets.filter((t) => {
+        if (state.user?.isAdmin) return true;
+        return (
+          canViewRecord({ owner: t.engineer, afterSalesOwner: t.engineer }) ||
+          visibleCustomerNameSet.has(t.customerName)
+        );
+      }),
+    [state.mspTickets, state.user, canViewRecord, visibleCustomerNameSet]
+  );
+
+  const visibleSalesTargets = useMemo(
+    () => state.salesTargets.filter((t) => canViewRecord({ owner: t.owner, dept: t.dept })),
+    [state.salesTargets, canViewRecord]
+  );
+
+  const getVisibleHubRows = useCallback(
+    (hub: OverviewHubType): HubRow[] => {
+      const list = state.hubData[hub] || [];
+      if (state.user?.isAdmin) return list;
+      return list.filter(
+        (r) =>
+          canViewRecord({
+            owner: r.owner,
+            afterSalesOwner: r.pmpTechOwner,
+          }) || visibleCustomerNameSet.has(r.customer)
+      );
+    },
+    [state.hubData, state.user, canViewRecord, visibleCustomerNameSet]
+  );
+
+  const getSalesFunnelMetrics = useCallback(
+    (sourceProjects?: ProjectRecord[]): SalesFunnelStageMetric[] => {
+      const list = (sourceProjects || visibleProjects).filter(
+        (p) => p.projectStatus !== '丢单' && p.stage !== '丢单/取消'
+      );
+      return ACTIVE_PROJECT_STAGES.map((stage) => {
+        const matched = list.filter((p) => p.stage === stage);
+        const amountWan = Number(
+          (matched.reduce((s, p) => s + (p.expectedAmount || 0), 0) / 10000).toFixed(2)
+        );
+        const customStage = state.methodologyConfig?.stages.find((s) => s.stageKey === stage);
+        const winRate = customStage ? customStage.winRate : STAGE_WIN_RATE[stage];
+        return {
+          stage,
+          winRate,
+          count: matched.length,
+          amountWan,
+          weightedAmountWan: Number(((amountWan * winRate) / 100).toFixed(2)),
+        };
+      });
+    },
+    [visibleProjects, state.methodologyConfig]
   );
 
   const logout = useCallback(() => {
@@ -1517,6 +2258,25 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const project = state.projects.find((p) => p.id === projectId);
       if (!project) return { ok: false };
 
+      if (project.stageSwitchOpen === false || project.stage === '丢单/取消') {
+        const msg = '该项目阶段开关已关闭（丢单/取消），请先重新开启阶段开关后再推进！';
+        pushToast(msg, 'warning');
+        return { ok: false, reason: 'STAGE_CLOSED', message: msg };
+      }
+
+      if (nextStage === '丢单/取消') {
+        setState((prev) => ({
+          ...prev,
+          projects: prev.projects.map((p) =>
+            p.id === projectId
+              ? { ...p, stage: '丢单/取消', projectStatus: '丢单', stageSwitchOpen: false, lastFollowAt: getTodayStr() }
+              : p
+          ),
+        }));
+        pushToast('项目已标记为丢单/取消并锁定阶段轴', 'warning');
+        return { ok: true };
+      }
+
       const curIdx = PROJECT_STAGE_ORDER.indexOf(project.stage);
       const nextIdx = PROJECT_STAGE_ORDER.indexOf(nextStage);
       if (nextIdx <= curIdx) {
@@ -1530,21 +2290,64 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ok: true };
       }
 
-      // 门禁 1：进入「方案评估」及之后必须具备预签金额与推进策略计划
+      // 门禁 0：主导项目推进前校验当前阶段必检项（动态读取企业自定义方法论配置）
+      if (project.followMode === '主导项目') {
+        const stageCfg = state.methodologyConfig?.stages.find((s) => s.stageKey === project.stage);
+        const missingRequired = (stageCfg?.checkpoints || []).filter(
+          (cp) => cp.required && !project.stageChecks?.[cp.id]?.passed
+        );
+        if (missingRequired.length > 0) {
+          const stageLabel = stageCfg ? `${stageCfg.code} ${stageCfg.title}` : project.stage;
+          const msg = `请先在「${stageLabel}」确认必检要点「${missingRequired[0].title}」后再推进`;
+          pushToast(msg, 'warning');
+          return { ok: false, reason: 'NEED_CHECKPOINTS', message: msg };
+        }
+      }
+
+      // 门禁 1：进入「项目立项」及之后须具备预签金额与推进策略计划
       if (nextIdx >= 2 && (!project.strategyPlan?.trim() || project.expectedAmount <= 0)) {
-        const msg = '阶段门禁拦截：进入「方案评估」及后续阶段前，请先完善项目推进策略计划与预签金额！';
+        const msg = '请先完善推进策略与预签金额，再进入立项阶段';
         pushToast(msg, 'warning');
         return { ok: false, reason: 'NEED_STRATEGY', message: msg };
       }
 
-      // 门禁 2：进入「合同签约」或「赢单交付」必须先通过「项目价格审批」
-      if (nextIdx >= 5 && !checkProjectPriceApproved(project, state.hubData, state.tasks)) {
-        const msg = '签约门禁拦截：该项目尚未完成「项目价格审批」，请先发起并通过价格审批后再推进签约！';
+      // 门禁 1B（铁三角重点项目 · 2-1 价值认可留证）：须完成 POC 签字报告或技术认可
+      const ironEnabled = state.editionConfig.features['sales.ironTriangle'] !== false;
+      const isIronProject = ironEnabled && project.operationMode === 'ironTriangle';
+      if (
+        isIronProject &&
+        nextIdx >= 2 &&
+        !project.pocMeetings?.signedReportUploaded &&
+        !project.techApproved
+      ) {
+        const msg = '请先归档 POC 客户签字报告，再推进立项';
         pushToast(msg, 'warning');
-        return { ok: false, reason: 'NEED_PRICE_APPROVAL', message: msg };
+        return { ok: false, reason: 'NEED_POC_REPORT', message: msg };
+      }
+
+      // 门禁 2（松耦合套餐感知）：进入「合同签约」前校验价格审批（含 ATB）；若套餐关闭价格审批则自动旁路！
+      const priceGateEnabled = state.editionConfig.features['sales.priceApproval'];
+      let bypassedByEdition = false;
+      if (nextStage === '合同签约') {
+        if (priceGateEnabled && !checkProjectPriceApproved(project, state.hubData, state.tasks)) {
+          const msg = '请先完成价格审批，再推进签约';
+          pushToast(msg, 'warning');
+          return { ok: false, reason: 'NEED_PRICE_APPROVAL', message: msg };
+        }
+        if (isIronProject && !project.reviewGates?.handoverSigned) {
+          const msg = '请先完成三方交接确认，再推进签约';
+          pushToast(msg, 'warning');
+          return { ok: false, reason: 'NEED_HANDOVER', message: msg };
+        }
+        if (!priceGateEnabled) {
+          bypassedByEdition = true;
+        }
       }
 
       const today = getTodayStr();
+      const contractEnabled = state.editionConfig.features['commerce.salesContract'];
+      const deliveryEnabled = state.editionConfig.features['consign.pmpDelivery'];
+
       setState((prev) => {
         let nextHubData = { ...prev.hubData };
         let nextEvents = prev.liveEvents;
@@ -1555,77 +2358,98 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ? {
                 ...p,
                 stage: nextStage,
-                projectStatus: nextIdx >= 5 ? ('签约' as const) : p.projectStatus,
-                winStatus: nextIdx >= 5 ? ('必签' as const) : p.winStatus,
+                projectStatus: nextStage === '合同签约' ? ('签约' as const) : p.projectStatus,
+                winStatus: nextStage === '合同签约' ? ('必签' as const) : p.winStatus,
                 lastFollowAt: today,
                 stagnantDays: 0,
+                stageStayDays: 0,
+                stageEnteredAt: today,
               }
             : p
         );
 
         if (nextStage === '合同签约') {
-          const contracts = [...(nextHubData.salesContracts || [])];
-          const exists = contracts.some(
-            (c) => c.linkedProjectId === projectId || (c.customer === project.customerName && c.title.includes(project.name.slice(0, 6)))
-          );
-          if (!exists) {
-            const cCode = `XSHT-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 210)}`;
-            contracts.unshift({
-              id: `sc-${Date.now()}`,
-              code: cCode,
-              title: `${project.name}销售合同`,
-              customer: project.customerName,
-              owner: project.salesOwner,
-              amount: project.expectedAmount,
-              receivedAmount: 0,
-              invoiceAmount: 0,
-              status: '进行中',
-              subGroup: '总览',
-              progress: 10,
-              date: today,
-              linkedProjectId: projectId,
-              extra: '由项目签约门禁自动生成 · 待首付核销',
-            });
-            nextHubData = { ...nextHubData, salesContracts: contracts };
-            nextEvents = prependLiveEvent(
-              nextEvents,
-              '签约',
-              `${project.customerName}「${project.name}」进入合同签约 · ¥${(project.expectedAmount / 10000).toFixed(1)}万`,
-              'emerald'
+          if (contractEnabled) {
+            const contracts = [...(nextHubData.salesContracts || [])];
+            const exists = contracts.some(
+              (c) =>
+                c.linkedProjectId === projectId ||
+                (c.customer === project.customerName && c.title.includes(project.name.slice(0, 6)))
             );
+            if (!exists) {
+              const cCode = `XSHT-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 210)}`;
+              contracts.unshift({
+                id: `sc-${Date.now()}`,
+                code: cCode,
+                title: `${project.name}销售合同`,
+                customer: project.customerName,
+                owner: project.salesOwner,
+                amount: project.expectedAmount,
+                purchaseAmount: Math.round(project.expectedAmount * 0.72),
+                receivedAmount: 0,
+                invoiceAmount: 0,
+                status: '进行中',
+                subGroup: '总览',
+                brand: project.brand,
+                contractStageNode: '待审批',
+                progress: 10,
+                date: today,
+                linkedProjectId: projectId,
+                extra: '由项目签约门禁自动生成 · 制式标准合同待审批',
+              });
+              nextHubData = { ...nextHubData, salesContracts: contracts };
+            }
           }
-        } else if (nextStage === '赢单交付') {
-          const deliveries = [...(nextHubData.projectDelivery || [])];
-          const exists = deliveries.some(
-            (d) => d.linkedProjectId === projectId || d.title.includes(project.name.slice(0, 6))
-          );
-          if (!exists) {
-            deliveries.unshift({
-              id: `pd-${Date.now()}`,
-              code: `JF-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 210)}`,
-              title: `${project.name}实施交付`,
-              customer: project.customerName,
-              owner: '赵建国',
-              amount: project.expectedAmount,
-              status: '启动',
-              subGroup: '我司服务',
-              progress: 20,
-              date: today,
-              linkedProjectId: projectId,
-              deliveryChecks: [true, false, false, false],
-              extra: '已转入赢单交付阶段，开工确认已建立',
-            });
-            nextHubData = { ...nextHubData, projectDelivery: deliveries };
-          }
+          // 无论合同模块是否开启，均同步客户合作产值以保证基础版全链路自洽
           nextCustomers = prev.customers.map((c) =>
             c.name === project.customerName
               ? { ...c, coopCount: c.coopCount + 1, totalAmount: (c.totalAmount || 0) + project.expectedAmount }
               : c
           );
+          if (deliveryEnabled && !contractEnabled) {
+            const deliveries = [...(nextHubData.projectDelivery || [])];
+            const deliveryOwner = project.afterSalesOwner || '何志伟';
+            const isIronDel = Boolean(
+              project.operationMode === 'ironTriangle' || project.isKeyProject || project.expectedAmount >= 500000
+            );
+            const deliveryGrade = computeDeliveryGrade(project.expectedAmount, isIronDel);
+            deliveries.unshift({
+              id: `pd-${Date.now()}`,
+              code: `JF-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 210)}`,
+              title: `${project.name}PMP交付`,
+              customer: project.customerName,
+              owner: deliveryOwner,
+              pmpTechOwner: deliveryOwner,
+              amount: project.expectedAmount,
+              status: '启动',
+              subGroup: '我司服务',
+              progress: 15,
+              date: today,
+              linkedProjectId: projectId,
+              isIronTriangle: isIronDel,
+              deliveryGrade,
+              ironTriangleCode: project.ironTriangleCode,
+              kcpGates: { kcp1: false, kcp2: false, kcp3: false, kcp4: false },
+              handoverSummary: {
+                clientGoal: project.reviewGates?.handoverClientGoal || project.driver,
+                solutionBoundary:
+                  project.reviewGates?.handoverSolutionBoundary || `按 ${project.brand} 配置清单实施与验收`,
+                pocConclusion:
+                  project.reviewGates?.handoverPocConclusion || '技术方案已获客户签字确认',
+                salesOwner: project.salesOwner,
+                preSalesOwner: project.preSalesOwner,
+                deliveryOwner,
+                signedAt: today,
+              },
+              deliveryChecks: [false, false, false, false],
+              extra: `由签约赢单自动派发 PMP 交付单 · 定级 ${deliveryGrade}`,
+            });
+            nextHubData = { ...nextHubData, projectDelivery: deliveries };
+          }
           nextEvents = prependLiveEvent(
             nextEvents,
-            '交付',
-            `${project.customerName}「${project.name}」赢单转交付，已自动创建实施交付任务`,
+            '签约',
+            `${project.customerName}「${project.name}」正式签约 · ¥${(project.expectedAmount / 10000).toFixed(1)}万`,
             'emerald'
           );
         }
@@ -1641,15 +2465,717 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       pushToast(
         nextStage === '合同签约'
-          ? '价格门禁校验通过！已进入「合同签约」并自动生成销售合同台账'
-          : nextStage === '赢单交付'
-          ? '已进入「赢单交付」并自动派发项目交付任务'
-          : `项目已推进至「${nextStage}」`,
+          ? contractEnabled
+            ? '项目已签约，销售合同已生成'
+            : '项目已签约'
+          : `已推进至「${nextStage}」`,
         'success'
       );
-      return { ok: true };
+      return { ok: true, bypassedByEdition };
     },
-    [pushToast, state.projects, state.hubData, state.tasks]
+    [pushToast, state.projects, state.hubData, state.tasks, state.editionConfig, state.methodologyConfig]
+  );
+
+  const updateProjectCheckpoint = useCallback(
+    (
+      projectId: string,
+      checkpointId: string,
+      passed: boolean,
+      note?: string,
+      selectedTags?: string[]
+    ) => {
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => {
+          if (p.id !== projectId) return p;
+          const prevChecks = p.stageChecks || {};
+          const existing = prevChecks[checkpointId] || { passed: false, note: '', selectedTags: [] };
+          const nextChecks = {
+            ...prevChecks,
+            [checkpointId]: {
+              passed,
+              note: note !== undefined ? note : existing.note,
+              selectedTags: selectedTags !== undefined ? selectedTags : existing.selectedTags,
+            },
+          };
+          return {
+            ...p,
+            stageChecks: nextChecks,
+            techApproved: checkpointId === 's2-tech' ? passed : p.techApproved,
+            lastFollowAt: getTodayStr(),
+          };
+        }),
+      }));
+    },
+    []
+  );
+
+  const toggleProjectCoachCriteria = useCallback((projectId: string, index: number) => {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) => {
+        if (p.id !== projectId) return p;
+        const arr = [...(p.coachCriteriaChecks || [false, false, false, false, false])];
+        arr[index] = !arr[index];
+        return { ...p, coachCriteriaChecks: arr };
+      }),
+    }));
+  }, []);
+
+  const saveProjectWinAnalysis = useCallback(
+    (projectId: string, winAnalysis: Record<string, string>) => {
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === projectId ? { ...p, winAnalysis, lastFollowAt: getTodayStr() } : p
+        ),
+      }));
+      pushToast('项目分析已保存', 'success');
+    },
+    [pushToast]
+  );
+
+  const updateProjectAnalysisEntry = useCallback(
+    (projectId: string, itemId: string, patch: Partial<ProjectAnalysisEntry>) => {
+      const today = getTodayStr();
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => {
+          if (p.id !== projectId) return p;
+          const prevMap = p.analysisEntries || {};
+          const cur = prevMap[itemId] || { content: '', achieved: false };
+          return {
+            ...p,
+            lastFollowAt: today,
+            analysisEntries: {
+              ...prevMap,
+              [itemId]: {
+                ...cur,
+                ...patch,
+                updatedAt: today,
+              },
+            },
+          };
+        }),
+      }));
+    },
+    []
+  );
+
+  const syncProjectNextPlanToDailyReport = useCallback(
+    (projectId: string, planText: string) => {
+      const trimmed = planText.trim();
+      if (!trimmed) {
+        pushToast('请先填写下一步计划再同步至日报', 'warning');
+        return;
+      }
+      const today = getTodayStr();
+      const me = state.user?.name || '向望俊';
+      const dept = state.user?.department || '销售一部（政企与制造）';
+      setState((prev) => {
+        const target = prev.projects.find((p) => p.id === projectId);
+        if (!target) return prev;
+        const report = {
+          id: `dr-plan-${Date.now()}`,
+          day: Number(today.slice(8, 10)) || 25,
+          date: today,
+          code: `RB-${today.replace(/-/g, '')}-${String(Math.floor(Math.random() * 89 + 10))}`,
+          owner: me,
+          dept,
+          workType: '商务谈判' as const,
+          workMode: '远程会议' as const,
+          customerShort: target.customerShortName || target.customerName.slice(0, 6),
+          plan: `[${target.name}] ${trimmed}`,
+          result: `已同步项目下一步计划（阶段：${target.stage}）`,
+          status: '存在未闭环' as const,
+          reviewed: false,
+          readByOwner: false,
+        };
+        return {
+          ...prev,
+          projects: prev.projects.map((p) =>
+            p.id === projectId ? { ...p, nextPlan: trimmed, lastFollowAt: today, stagnantDays: 0 } : p
+          ),
+          dailyReports: [report, ...prev.dailyReports],
+        };
+      });
+      pushToast('下一步计划已同步至今日工作日报', 'success');
+    },
+    [pushToast, state.user]
+  );
+
+  const saveProjectClosingSummary = useCallback(
+    (projectId: string, summary: ProjectClosingSummary) => {
+      const today = getTodayStr();
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => {
+          if (p.id !== projectId) return p;
+          if (summary.result === 'win') {
+            return {
+              ...p,
+              closingSummary: { ...summary, updatedAt: today },
+              projectStatus: summary.statusDesc === '已签约' ? '签约' : p.projectStatus,
+              stage: summary.statusDesc === '已签约' ? '合同签约' : p.stage,
+              expectedAmount:
+                summary.actualSignAmountWan && summary.actualSignAmountWan > 0
+                  ? Math.round(summary.actualSignAmountWan * 10000)
+                  : p.expectedAmount,
+              expectedSignDate: summary.actualSignDate || p.expectedSignDate,
+              lastFollowAt: today,
+              stagnantDays: 0,
+            };
+          }
+          return {
+            ...p,
+            closingSummary: { ...summary, updatedAt: today },
+            projectStatus: '丢单',
+            stage: '丢单/取消',
+            stageSwitchOpen: false,
+            lossReason: summary.lossReason || p.lossReason || '客户取消项目',
+            lastFollowAt: today,
+          };
+        }),
+      }));
+      pushToast(
+        summary.result === 'win' ? '赢单总结已保存并同步项目结果' : '丢单总结已保存并归档项目',
+        summary.result === 'win' ? 'success' : 'warning'
+      );
+    },
+    [pushToast]
+  );
+
+  const updateMethodologyConfig = useCallback(
+    (updater: (prev: SalesMethodologyConfig) => SalesMethodologyConfig) => {
+      setState((prev) => ({
+        ...prev,
+        methodologyConfig: {
+          ...updater(prev.methodologyConfig),
+          updatedAt: getTodayStr(),
+        },
+      }));
+      pushToast('销售方法论配置已保存并全站生效', 'success');
+    },
+    [pushToast]
+  );
+
+  const applyMethodologyPreset = useCallback(
+    (presetId: MethodologyPresetId) => {
+      const preset = METHODOLOGY_PRESETS[presetId];
+      if (!preset) return;
+      setState((prev) => ({
+        ...prev,
+        methodologyConfig: {
+          ...cloneMethodologyConfig(preset.config),
+          updatedAt: getTodayStr(),
+        },
+      }));
+      pushToast(`已切换至「${preset.name}」模板，可继续按公司习惯自定义修改`, 'success');
+    },
+    [pushToast]
+  );
+
+  const resetMethodologyConfig = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      methodologyConfig: {
+        ...cloneMethodologyConfig(C631S_PRESET_CONFIG),
+        updatedAt: getTodayStr(),
+      },
+    }));
+    pushToast('已恢复默认 C631S 销售方法论配置', 'info');
+  }, [pushToast]);
+
+  const openAiAssistant = useCallback((agentId?: string, prefillPrompt?: string) => {
+    if (agentId) setActiveAiAgentId(agentId);
+    if (prefillPrompt) setAiPrefillPrompt(prefillPrompt);
+    setAiDrawerOpen(true);
+  }, []);
+
+  const clearAiPrefillPrompt = useCallback(() => {
+    setAiPrefillPrompt(null);
+  }, []);
+
+  const updateAiPlatformConfig = useCallback(
+    (updater: (prev: AiPlatformConfig) => AiPlatformConfig) => {
+      setState((prev) => ({
+        ...prev,
+        aiPlatformConfig: {
+          ...updater(prev.aiPlatformConfig),
+          updatedAt: getTodayStr(),
+        },
+      }));
+      pushToast('AI 智能体与知识库配置已保存生效', 'success');
+    },
+    [pushToast]
+  );
+
+  const upsertAiAgent = useCallback(
+    (agent: AiAgentProfile) => {
+      setState((prev) => {
+        const exists = prev.aiPlatformConfig.agents.some((a) => a.id === agent.id);
+        const agents = exists
+          ? prev.aiPlatformConfig.agents.map((a) => (a.id === agent.id ? agent : a))
+          : [...prev.aiPlatformConfig.agents, agent];
+        return {
+          ...prev,
+          aiPlatformConfig: {
+            ...prev.aiPlatformConfig,
+            agents,
+            updatedAt: getTodayStr(),
+          },
+        };
+      });
+      pushToast(`已保存智能体「${agent.name}」`, 'success');
+    },
+    [pushToast]
+  );
+
+  const deleteAiAgent = useCallback(
+    (agentId: string) => {
+      setState((prev) => ({
+        ...prev,
+        aiPlatformConfig: {
+          ...prev.aiPlatformConfig,
+          agents: prev.aiPlatformConfig.agents.filter((a) => a.id !== agentId || a.builtIn),
+          updatedAt: getTodayStr(),
+        },
+      }));
+      pushToast('已移除自定义部门智能体', 'info');
+    },
+    [pushToast]
+  );
+
+  const upsertAgentKnowledge = useCallback(
+    (agentId: string, entry: AiKnowledgeEntry) => {
+      setState((prev) => ({
+        ...prev,
+        aiPlatformConfig: {
+          ...prev.aiPlatformConfig,
+          updatedAt: getTodayStr(),
+          agents: prev.aiPlatformConfig.agents.map((ag) => {
+            if (ag.id !== agentId) return ag;
+            const exists = ag.knowledgeItems.some((k) => k.id === entry.id);
+            const items = exists
+              ? ag.knowledgeItems.map((k) => (k.id === entry.id ? entry : k))
+              : [entry, ...ag.knowledgeItems];
+            return { ...ag, knowledgeItems: items };
+          }),
+        },
+      }));
+      pushToast(`知识条目「${entry.title}」已保存并生效`, 'success');
+    },
+    [pushToast]
+  );
+
+  const deleteAgentKnowledge = useCallback(
+    (agentId: string, entryId: string) => {
+      setState((prev) => ({
+        ...prev,
+        aiPlatformConfig: {
+          ...prev.aiPlatformConfig,
+          updatedAt: getTodayStr(),
+          agents: prev.aiPlatformConfig.agents.map((ag) =>
+            ag.id === agentId
+              ? { ...ag, knowledgeItems: ag.knowledgeItems.filter((k) => k.id !== entryId) }
+              : ag
+          ),
+        },
+      }));
+      pushToast('已删除知识条目', 'info');
+    },
+    [pushToast]
+  );
+
+  const resetAiPlatformConfig = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      aiPlatformConfig: {
+        ...cloneAiPlatformConfig(INITIAL_AI_PLATFORM_CONFIG),
+        updatedAt: getTodayStr(),
+      },
+    }));
+    pushToast('已恢复默认 AI 数字助理与行政人事知识库', 'info');
+  }, [pushToast]);
+
+  const launchHrConversionWorkflow = useCallback(() => {
+    const me = state.user?.name || '向望俊';
+    const meDept = state.user?.department || '销售一部（政企与制造）';
+    const approver = state.user?.managerName || '陈志远';
+    const now = getNowMinuteStr();
+    const today = getTodayStr();
+    const docNo = `HRZZ-${today.slice(0, 7).replace('-', '')}-${String(Math.floor(Math.random() * 899 + 100))}`;
+
+    const wfTask: WorkflowTaskItem = {
+      id: `wf-hr-conv-${Date.now()}`,
+      instanceId: `inst-hr-${Date.now()}`,
+      docNo,
+      title: `新员工试用期转正申请（${me} · ${meDept}）`,
+      templateName: '试用期转正申请',
+      category: '人事行政',
+      currentNode: '直属主管评估',
+      stayDuration: '刚刚',
+      isOverdue: false,
+      dueDate: today,
+      initiator: me,
+      initiatorOrg: meDept,
+      assignee: approver,
+      receivedAt: now,
+      result: '待处理',
+      workflowStatus: '进行中',
+      taskState: '未打开',
+      isMyInitiated: true,
+      nodes: [
+        { id: 'n1', label: '提交转正申请与述职总结', role: '申请人', assignee: me, status: 'done', completedAt: now },
+        { id: 'n2', label: '直属主管评估', role: '直属主管', assignee: approver, status: 'active' },
+        { id: 'n3', label: 'HRBP 复核归档', role: '人力与行政部', assignee: '吴思琪', status: 'pending' },
+      ],
+      logs: [
+        {
+          id: `l-hr-${Date.now()}`,
+          nodeName: '提交转正申请与述职总结',
+          operator: me,
+          department: meDept,
+          action: '发起申请',
+          comment: '通过行政人事智能体一键发起试用期转正申请，已核对 4 项转正条件。',
+          timestamp: now,
+        },
+      ],
+    };
+
+    setState((prev) => ({
+      ...prev,
+      tasks: [wfTask, ...prev.tasks],
+    }));
+    pushToast(`已发起《试用期转正申请》（${docNo}），待 ${approver} 评估`, 'success');
+  }, [pushToast, state.user]);
+
+  const requestCustomerClaim = useCallback(
+    (payload: {
+      customerId: string;
+      reasonType: CustomerClaimRequest['reasonType'];
+      relationDesc: string;
+    }) => {
+      const cus = state.customers.find((c) => c.id === payload.customerId);
+      if (!cus) return;
+      const now = getNowMinuteStr();
+      const me = state.user?.name || '向望俊';
+      const meDept = state.user?.department || '销售一部（政企与制造）';
+      const ownerEmp = ORG_EMPLOYEES.find((e) => e.name === cus.salesOwner);
+      const approver = ownerEmp?.manager && ownerEmp.manager !== '-' ? ownerEmp.manager : '陈志远';
+      const taskId = `wf-claim-${Date.now()}`;
+      const code = `KHGS-${getTodayStr().slice(0, 7).replace('-', '')}-${String(Math.floor(Math.random() * 899 + 100))}`;
+
+      const reqItem: CustomerClaimRequest = {
+        id: `ccr-${Date.now()}`,
+        code,
+        customerId: cus.id,
+        customerName: cus.name,
+        currentOwner: cus.salesOwner,
+        applicant: me,
+        applicantDept: meDept,
+        approver,
+        reasonType: payload.reasonType,
+        relationDesc: payload.relationDesc.trim() || payload.reasonType,
+        status: '待审批',
+        createdAt: now,
+        linkedTaskId: taskId,
+      };
+
+      const wfTask: WorkflowTaskItem = {
+        id: taskId,
+        instanceId: `inst-${Date.now()}`,
+        docNo: code,
+        title: `客户归属划转申请：${cus.name}（${cus.salesOwner} → ${me}）`,
+        templateName: '客户归属划转申请',
+        category: '客户管理',
+        currentNode: '销售主管审批',
+        stayDuration: '刚刚',
+        isOverdue: false,
+        dueDate: getTodayStr(),
+        initiator: me,
+        initiatorOrg: meDept,
+        assignee: approver,
+        receivedAt: now,
+        result: '待处理',
+        workflowStatus: '进行中',
+        taskState: '未打开',
+        isMyInitiated: true,
+        customerName: cus.name,
+        nodes: [
+          { id: 'n1', label: '发起申请', role: '申请人', assignee: me, status: 'done', completedAt: now },
+          { id: 'n2', label: '销售主管审批', role: '部门主管', assignee: approver, status: 'active' },
+          { id: 'n3', label: '归属生效', role: '系统自动', status: 'pending' },
+        ],
+        logs: [
+          {
+            id: `l-${Date.now()}`,
+            nodeName: '发起申请',
+            operator: me,
+            department: meDept,
+            action: '发起申请',
+            comment: `申请将「${cus.name}」从 ${cus.salesOwner} 划转至本人名下：${payload.reasonType} — ${payload.relationDesc}`,
+            timestamp: now,
+          },
+        ],
+      };
+
+      setState((prev) => ({
+        ...prev,
+        customerClaimRequests: [reqItem, ...(prev.customerClaimRequests || [])],
+        tasks: [wfTask, ...prev.tasks],
+      }));
+      pushToast(`已向 ${approver} 发起「${cus.shortName || cus.name}」客户归属申请`, 'success');
+    },
+    [pushToast, state.customers, state.user]
+  );
+
+  const handleCustomerClaim = useCallback(
+    (requestId: string, decision: '已同意' | '已驳回') => {
+      const now = getNowMinuteStr();
+      const operator = state.user?.name || '向望俊';
+      setState((prev) => {
+        const req = (prev.customerClaimRequests || []).find((r) => r.id === requestId);
+        if (!req || req.status !== '待审批') return prev;
+        const nextReqs = prev.customerClaimRequests.map((r) =>
+          r.id === requestId ? { ...r, status: decision, handledAt: now } : r
+        );
+        const nextTasks = req.linkedTaskId
+          ? prev.tasks.map((t) =>
+              t.id === req.linkedTaskId
+                ? {
+                    ...t,
+                    result: decision === '已同意' ? ('同意' as const) : ('驳回' as const),
+                    workflowStatus: decision === '已同意' ? ('已完成' as const) : ('已作废' as const),
+                    taskState: '已完成' as const,
+                    handledAt: now,
+                  }
+                : t
+            )
+          : prev.tasks;
+
+        if (decision === '已驳回') {
+          return { ...prev, customerClaimRequests: nextReqs, tasks: nextTasks };
+        }
+
+        const nextCustomers = prev.customers.map((c) =>
+          c.id === req.customerId ? { ...c, salesOwner: req.applicant, lastVisitAt: getTodayStr() } : c
+        );
+        const transferRec: CustomerTransferRecord = {
+          id: `ctr-${Date.now()}`,
+          customerId: req.customerId,
+          customerName: req.customerName,
+          fromOwner: req.currentOwner,
+          toOwner: req.applicant,
+          reasonType: '归属申请通过',
+          syncedProjectCount: 0,
+          remark: `${req.reasonType}：${req.relationDesc}`,
+          operator,
+          transferredAt: now,
+        };
+        return {
+          ...prev,
+          customers: nextCustomers,
+          customerClaimRequests: nextReqs,
+          customerTransfers: [transferRec, ...(prev.customerTransfers || [])],
+          tasks: nextTasks,
+        };
+      });
+      pushToast(
+        decision === '已同意' ? '归属申请已通过，客户已划转至申请人名下' : '已驳回该客户归属申请',
+        decision === '已同意' ? 'success' : 'info'
+      );
+    },
+    [pushToast, state.user]
+  );
+
+  const handoverCustomers = useCallback(
+    (payload: {
+      customerIds: string[];
+      fromOwner: string;
+      toOwner: string;
+      reasonType: CustomerTransferRecord['reasonType'];
+      syncActiveProjects: boolean;
+      remark: string;
+    }) => {
+      if (payload.customerIds.length === 0 || !payload.toOwner.trim()) return;
+      const now = getNowMinuteStr();
+      const operator = state.user?.name || '向望俊';
+      const idSet = new Set(payload.customerIds);
+
+      setState((prev) => {
+        const targets = prev.customers.filter((c) => idSet.has(c.id));
+        const targetNameSet = new Set(targets.map((c) => c.name));
+        let syncedProjectsTotal = 0;
+
+        const nextProjects = payload.syncActiveProjects
+          ? prev.projects.map((p) => {
+              if (targetNameSet.has(p.customerName) && p.projectStatus === '跟单中') {
+                syncedProjectsTotal += 1;
+                return { ...p, salesOwner: payload.toOwner };
+              }
+              return p;
+            })
+          : prev.projects;
+
+        const nextCustomers = prev.customers.map((c) =>
+          idSet.has(c.id) ? { ...c, salesOwner: payload.toOwner } : c
+        );
+
+        const newTransfers: CustomerTransferRecord[] = targets.map((c, idx) => ({
+          id: `ctr-${Date.now()}-${idx}`,
+          customerId: c.id,
+          customerName: c.name,
+          fromOwner: c.salesOwner || payload.fromOwner,
+          toOwner: payload.toOwner,
+          reasonType: payload.reasonType,
+          syncedProjectCount: payload.syncActiveProjects
+            ? prev.projects.filter((p) => p.customerName === c.name && p.projectStatus === '跟单中').length
+            : 0,
+          remark: payload.remark.trim() || `${payload.reasonType}移交至 ${payload.toOwner}`,
+          operator,
+          transferredAt: now,
+        }));
+
+        const nextEvents = prependLiveEvent(
+          prev.liveEvents,
+          '立项',
+          `${payload.reasonType}：${targets.length} 家客户已交接给 ${payload.toOwner}${
+            syncedProjectsTotal > 0 ? `（含 ${syncedProjectsTotal} 个在跟项目）` : ''
+          }`,
+          'sky'
+        );
+
+        return {
+          ...prev,
+          customers: nextCustomers,
+          projects: nextProjects,
+          customerTransfers: [...newTransfers, ...(prev.customerTransfers || [])],
+          liveEvents: nextEvents,
+        };
+      });
+
+      pushToast(
+        `已完成 ${payload.customerIds.length} 家客户交接至「${payload.toOwner}」`,
+        'success'
+      );
+    },
+    [pushToast, state.user]
+  );
+
+  const addProjectFollowLog = useCallback(
+    (
+      projectId: string,
+      content: string,
+      syncDailyReport = false,
+      extra?: { strategy?: string; plan?: string }
+    ) => {
+      if (!content.trim() && !extra?.strategy?.trim() && !extra?.plan?.trim()) return;
+      const today = getTodayStr();
+      const me = state.user?.name || '向望俊';
+      const dept = state.user?.department || '销售一部（政企与制造）';
+      const displayContent = content.trim() || extra?.plan?.trim() || extra?.strategy?.trim() || '';
+      setState((prev) => {
+        const target = prev.projects.find((p) => p.id === projectId);
+        if (!target) return prev;
+        const log = {
+          id: `pfl-${Date.now()}`,
+          date: today,
+          operator: me,
+          stage: target.stage,
+          strategy: extra?.strategy?.trim() || target.strategyPlan || '',
+          plan: extra?.plan?.trim() || target.nextPlan || '',
+          content: displayContent,
+          syncDailyReport,
+        };
+        const nextDailyReports = syncDailyReport
+          ? [
+              {
+                id: `dr-pf-${Date.now()}`,
+                day: Number(today.slice(8, 10)) || 25,
+                date: today,
+                code: `RB-${today.replace(/-/g, '')}-${String(Math.floor(Math.random() * 89 + 10))}`,
+                owner: me,
+                dept,
+                workType: '商务谈判' as const,
+                workMode: '现场上门' as const,
+                customerShort: target.customerShortName || target.customerName.slice(0, 6),
+                plan: extra?.plan?.trim() || `项目「${target.name}」${target.stage}阶段推进`,
+                result: displayContent,
+                status: '已闭环' as const,
+                reviewed: false,
+                readByOwner: false,
+              },
+              ...prev.dailyReports,
+            ]
+          : prev.dailyReports;
+
+        return {
+          ...prev,
+          projects: prev.projects.map((p) =>
+            p.id === projectId
+              ? {
+                  ...p,
+                  followCount: p.followCount + 1,
+                  lastFollowAt: today,
+                  stagnantDays: 0,
+                  strategyPlan: extra?.strategy?.trim() ? extra.strategy.trim() : p.strategyPlan,
+                  nextPlan: extra?.plan?.trim() ? extra.plan.trim() : p.nextPlan,
+                  followLogs: [log, ...(p.followLogs || [])],
+                }
+              : p
+          ),
+          dailyReports: nextDailyReports,
+        };
+      });
+      pushToast(syncDailyReport ? '跟进已记录并同步生成今日工作日报' : '项目跟踪记录已保存', 'success');
+    },
+    [pushToast, state.user]
+  );
+
+  const closeProjectStageSwitch = useCallback(
+    (projectId: string, lossReason: string, remark?: string) => {
+      const today = getTodayStr();
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                stage: '丢单/取消',
+                projectStatus: '丢单',
+                stageSwitchOpen: false,
+                lossReason,
+                strategyPlan: remark ? `[丢单复盘] ${lossReason}：${remark}` : p.strategyPlan,
+                lastFollowAt: today,
+              }
+            : p
+        ),
+      }));
+      pushToast('已关闭阶段开关，项目已归档至丢单/取消并锁定阶段轴', 'warning');
+    },
+    [pushToast]
+  );
+
+  const reopenProjectStageSwitch = useCallback(
+    (projectId: string) => {
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                stage: '需求挖掘',
+                projectStatus: '跟单中',
+                stageSwitchOpen: true,
+                lastFollowAt: getTodayStr(),
+              }
+            : p
+        ),
+      }));
+      pushToast('已重新开启阶段开关，项目恢复至「需求挖掘」跟进态', 'info');
+    },
+    [pushToast]
   );
 
   // ================= 总览业务台账（持久化 + 验收门禁 + 回款核销联动） =================
@@ -1714,7 +3240,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const checks = row.renewalChecks || [false, false];
       if (!checks.every(Boolean)) {
         const missing = RENEWAL_CHECK_LABELS.filter((_, i) => !checks[i]);
-        pushToast(`防虚报门禁拦截：请先核实「${missing[0]}」后再确认续费赢单！`, 'warning');
+        pushToast(`请先核实「${missing[0]}」，再确认续签`, 'warning');
         return false;
       }
       const today = getTodayStr();
@@ -1772,12 +3298,25 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const nextStatus = linearStages[idx + 1];
       const isFinal = idx + 1 === linearStages.length - 1;
 
+      // 重点项目交付 KCP1~KCP4 刚性必过门禁（仅对铁三角/大项目生效，受 FeatureGate 控制）
+      if (
+        hub === 'projectDelivery' &&
+        row.isIronTriangle &&
+        state.editionConfig.features['sales.ironTriangle'] !== false
+      ) {
+        const requiredKcp = IRON_DELIVERY_KCP_LIST.find((k) => k.pmpGateBeforeStage === nextStatus);
+        if (requiredKcp && !row.kcpGates?.[requiredKcp.key]) {
+          pushToast(`请先通过 ${requiredKcp.code}（${requiredKcp.title}），再推进至「${nextStatus}」`, 'warning');
+          return false;
+        }
+      }
+
       // 项目交付终验结项门禁：必须勾选全部 4 项验收文档
       if (hub === 'projectDelivery' && nextStatus === '完成') {
         const checks = row.deliveryChecks || [false, false, false, false];
         if (!checks.every(Boolean)) {
           const missing = DELIVERY_CHECK_LABELS.filter((_, i) => !checks[i]);
-          pushToast(`终验门禁拦截：缺失「${missing.join('、')}」，请核验齐备后再结项！`, 'warning');
+          pushToast(`还缺 ${missing.join('、')}，补齐后可终验结项`, 'warning');
           return false;
         }
       }
@@ -1865,7 +3404,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return true;
     },
-    [pushToast, state.hubData]
+    [pushToast, state.hubData, state.editionConfig]
   );
 
   const recordContractPayment = useCallback(
@@ -2174,15 +3713,484 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [pushToast]
   );
 
-  const reviewDailyReport = useCallback(
-    (id: string) => {
+  const syncContractToErp = useCallback(
+    (contractId: string, hub: 'salesContracts' | 'purchaseContracts' = 'salesContracts') => {
+      const target = (state.hubData[hub] || []).find((c) => c.id === contractId);
+      if (!target) return;
       setState((prev) => ({
         ...prev,
-        dailyReports: prev.dailyReports.map((r) => (r.id === id ? { ...r, reviewed: true } : r)),
+        hubData: {
+          ...prev.hubData,
+          [hub]: prev.hubData[hub].map((r) =>
+            r.id === contractId
+              ? {
+                  ...r,
+                  erpSynced: true,
+                  financeSynced: true,
+                  extra: `${r.extra ? `${r.extra} · ` : ''}已实时推送 ERP 与财务立账`,
+                }
+              : r
+          ),
+        },
+        liveEvents: prependLiveEvent(
+          prev.liveEvents,
+          '审批',
+          `单据 ${target.code} 已双向同步至内部 ERP 订单系统与财务账套`,
+          'sky'
+        ),
       }));
-      pushToast('已批阅', 'success');
+      pushToast(`单据 ${target.code} 已成功推送至内部 ERP 与财务系统`, 'success');
+    },
+    [pushToast, state.hubData]
+  );
+
+  const addPmpRisk = useCallback(
+    (
+      hub: 'projectDelivery' | 'projectTest',
+      rowId: string,
+      risk: Omit<PmpRiskLog, 'id' | 'createdAt' | 'status'>
+    ) => {
+      const today = getTodayStr();
+      const newRisk: PmpRiskLog = {
+        ...risk,
+        id: `risk-${Date.now()}`,
+        status: '跟进中',
+        createdAt: today,
+      };
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          [hub]: prev.hubData[hub].map((r) =>
+            r.id === rowId ? { ...r, pmpRisks: [newRisk, ...(r.pmpRisks || [])] } : r
+          ),
+        },
+        liveEvents: prependLiveEvent(
+          prev.liveEvents,
+          '预警',
+          `PMP 交付上报「${risk.level}」：${risk.title}（影响 ${risk.impactDays} 天）`,
+          'amber'
+        ),
+      }));
+      pushToast(`已上报 PMP 风险「${risk.title}」并同步通知交付总监`, 'warning');
     },
     [pushToast]
+  );
+
+  const togglePmpCheck = useCallback(
+    (hub: 'projectDelivery' | 'projectTest', rowId: string, checkKey: string) => {
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          [hub]: prev.hubData[hub].map((r) => {
+            if (r.id !== rowId) return r;
+            const nextVal = !(r.pmpChecks || {})[checkKey];
+            const checks = { ...(r.pmpChecks || {}), [checkKey]: nextVal };
+            const doneCount = Object.values(checks).filter(Boolean).length;
+            const totalItems = Math.max(10, Object.keys(checks).length);
+            const pct = Math.min(98, Math.max(15, Math.round((doneCount / totalItems) * 100)));
+            // 与 KCP1~KCP4 双向同步，杜绝状态分裂
+            const nextKcp = r.kcpGates ? { ...r.kcpGates } : { kcp1: false, kcp2: false, kcp3: false, kcp4: false };
+            if (checkKey === 'kickoffMeeting') nextKcp.kcp1 = nextVal;
+            if (checkKey === 'hldReviewed') nextKcp.kcp2 = nextVal;
+            if (checkKey === 'outcomeSelfCheck') nextKcp.kcp3 = nextVal;
+            if (checkKey === 'acceptanceSigned') nextKcp.kcp4 = nextVal;
+            const nextDeliveryChecks = [...(r.deliveryChecks || [false, false, false, false])];
+            if (checkKey === 'acceptanceSigned') nextDeliveryChecks[3] = nextVal;
+            return {
+              ...r,
+              pmpChecks: checks,
+              kcpGates: hub === 'projectDelivery' ? nextKcp : r.kcpGates,
+              deliveryChecks: hub === 'projectDelivery' ? nextDeliveryChecks : r.deliveryChecks,
+              valueConfirmedAt:
+                hub === 'projectDelivery' && checkKey === 'outcomeSelfCheck' && nextVal
+                  ? getTodayStr()
+                  : r.valueConfirmedAt,
+              progress: r.status === '完成' ? 100 : pct,
+            };
+          }),
+        },
+      }));
+    },
+    []
+  );
+
+  const notifyPmpStakeholders = useCallback(
+    (hub: 'projectDelivery' | 'projectTest', rowId: string) => {
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          [hub]: prev.hubData[hub].map((r) =>
+            r.id === rowId
+              ? {
+                  ...r,
+                  pmpStakeholders: (r.pmpStakeholders || []).map((st) => ({ ...st, notified: true })),
+                  pmpChecks: { ...(r.pmpChecks || {}), kickoffNotified: true },
+                }
+              : r
+          ),
+        },
+      }));
+      pushToast('已向全部内外部项目启动会干系人发送邮件/日程通知', 'success');
+    },
+    [pushToast]
+  );
+
+  const simulateWecomScreenshotTicket = useCallback(
+    (payload: {
+      customerName: string;
+      channelName: string;
+      groupName: string;
+      issuePoint: string;
+      note: string;
+      imageDataUrl?: string;
+    }) => {
+      const today = getTodayStr();
+      const code = `PM-${today.slice(0, 4)}-${Math.floor(Math.random() * 8000 + 1000)}`;
+      const newRow: HubRow = {
+        id: `sm-wc-${Date.now()}`,
+        code,
+        title: `${payload.customerName.slice(0, 6)} · ${payload.issuePoint}`,
+        customer: payload.customerName,
+        owner: '何志伟',
+        status: '执行',
+        subGroup: '400工单问题',
+        brand: '深信服',
+        progress: 35,
+        date: today,
+        ticketSource: '企业微信群截图',
+        wecomGroupName: payload.groupName,
+        wecomChannelName: payload.channelName,
+        wecomIssuePoint: payload.issuePoint,
+        wecomScreenshotNote: payload.note,
+        wecomImageDataUrl: payload.imageDataUrl,
+        extra: `企微群「${payload.groupName}」截图自动建单 · 渠道：${payload.channelName}`,
+      };
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          serviceManage: [newRow, ...(prev.hubData.serviceManage || [])],
+        },
+        liveEvents: prependLiveEvent(
+          prev.liveEvents,
+          '交付',
+          `企微群截图智能建单 ${code}：自动归类至 ${payload.customerName}（${payload.issuePoint}）`,
+          'sky'
+        ),
+      }));
+      pushToast(`企微群截图已自动识别并归类建单 ${code}！`, 'success');
+    },
+    [pushToast]
+  );
+
+  const dispatchMspTicket = useCallback(
+    (payload: {
+      customerName: string;
+      customerCode: string;
+      title: string;
+      category: MspSyncedTicket['category'];
+      severity: MspSyncedTicket['severity'];
+    }) => {
+      const now = getNowMinuteStr();
+      const mspTicketNo = `MSP-${now.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 8000 + 1000)}`;
+      const newTicket: MspSyncedTicket = {
+        id: `msp-${Date.now()}`,
+        mspTicketNo,
+        customerName: payload.customerName,
+        customerCode: payload.customerCode,
+        title: payload.title,
+        category: payload.category,
+        severity: payload.severity,
+        status: '处理中',
+        engineer: '何志伟',
+        workHours: 0.5,
+        createdAt: now,
+      };
+      setState((prev) => ({
+        ...prev,
+        mspTickets: [newTicket, ...prev.mspTickets],
+        liveEvents: prependLiveEvent(
+          prev.liveEvents,
+          '交付',
+          `MSP 平台联动派单 ${mspTicketNo}：${payload.customerName} · ${payload.title}`,
+          'indigo'
+        ),
+      }));
+      pushToast(`已双向派发至外部 MSP 技服工单系统（${mspTicketNo}）`, 'success');
+    },
+    [pushToast]
+  );
+
+  const addCustomerAsset = useCallback(
+    (asset: Omit<CustomerAssetItem, 'id'>) => {
+      setState((prev) => ({
+        ...prev,
+        customerAssets: [{ ...asset, id: `ast-${Date.now()}` }, ...prev.customerAssets],
+      }));
+      pushToast(`已登记客户资产 SN: ${asset.snCode}`, 'success');
+    },
+    [pushToast]
+  );
+
+  const saveKpiTemplate = useCallback(
+    (template: KpiTemplateConfig) => {
+      setState((prev) => {
+        const exists = prev.kpiTemplates.some((t) => t.id === template.id);
+        return {
+          ...prev,
+          kpiTemplates: exists
+            ? prev.kpiTemplates.map((t) => (t.id === template.id ? template : t))
+            : [template, ...prev.kpiTemplates],
+        };
+      });
+      pushToast(`KPI 绩效模板「${template.name}」已保存生效`, 'success');
+    },
+    [pushToast]
+  );
+
+  const upsertSalesTarget = useCallback(
+    (target: SalesTargetRecord) => {
+      setState((prev) => {
+        const exists = prev.salesTargets.some((t) => t.id === target.id);
+        return {
+          ...prev,
+          salesTargets: exists
+            ? prev.salesTargets.map((t) => (t.id === target.id ? target : t))
+            : [target, ...prev.salesTargets],
+        };
+      });
+      pushToast(`已更新 ${target.owner} 的 ${target.year} 年度业绩目标`, 'success');
+    },
+    [pushToast]
+  );
+
+  const toggleProjectEvidence = useCallback((projectId: string, evidenceKey: string) => {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) => {
+        if (p.id !== projectId) return p;
+        const nextVal = !(p.evidenceFiles || {})[evidenceKey];
+        return {
+          ...p,
+          evidenceFiles: { ...(p.evidenceFiles || {}), [evidenceKey]: nextVal },
+        };
+      }),
+    }));
+  }, []);
+
+  const updateProjectPocMeetings = useCallback(
+    (projectId: string, patch: Partial<ProjectPocMeetings>) => {
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => {
+          if (p.id !== projectId) return p;
+          const nextPoc: ProjectPocMeetings = {
+            kickoff: p.pocMeetings?.kickoff ?? false,
+            midterm: p.pocMeetings?.midterm ?? false,
+            report: p.pocMeetings?.report ?? false,
+            signedReportUploaded: p.pocMeetings?.signedReportUploaded ?? false,
+            ...patch,
+          };
+          return {
+            ...p,
+            pocMeetings: nextPoc,
+            techApproved: nextPoc.signedReportUploaded ? true : p.techApproved,
+            evidenceFiles: {
+              ...(p.evidenceFiles || {}),
+              ev_2_poc_signed: nextPoc.signedReportUploaded,
+            },
+          };
+        }),
+      }));
+    },
+    []
+  );
+
+  const updateProjectDeliveryPreReview = useCallback(
+    (projectId: string, patch: Partial<ProjectDeliveryPreReviews>) => {
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => {
+          if (p.id !== projectId) return p;
+          const nextPre: ProjectDeliveryPreReviews = {
+            siteSurvey: p.deliveryPreReviews?.siteSurvey ?? false,
+            costCoverage: p.deliveryPreReviews?.costCoverage ?? false,
+            slaPreAudit: p.deliveryPreReviews?.slaPreAudit ?? false,
+            ...patch,
+          };
+          return {
+            ...p,
+            deliveryPreReviews: nextPre,
+            evidenceFiles: {
+              ...(p.evidenceFiles || {}),
+              ev_1_site_survey: nextPre.siteSurvey,
+              ev_4_sla_audit: nextPre.slaPreAudit,
+            },
+          };
+        }),
+      }));
+    },
+    []
+  );
+
+  const updateProjectReviewGate = useCallback(
+    (projectId: string, patch: Partial<ProjectReviewGates>) => {
+      setState((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => {
+          if (p.id !== projectId) return p;
+          const nextGate: ProjectReviewGates = {
+            ati: p.reviewGates?.ati || '未触发',
+            atb: p.reviewGates?.atb || '未触发',
+            handoverSigned: p.reviewGates?.handoverSigned ?? false,
+            handoverClientGoal: p.reviewGates?.handoverClientGoal,
+            handoverSolutionBoundary: p.reviewGates?.handoverSolutionBoundary,
+            handoverPocConclusion: p.reviewGates?.handoverPocConclusion,
+            ...patch,
+          };
+          return {
+            ...p,
+            reviewGates: nextGate,
+            evidenceFiles: {
+              ...(p.evidenceFiles || {}),
+              ev_7_tri_handover: nextGate.handoverSigned,
+              ...(nextGate.atb === '已通过' ? { ev_5_atb_price: true } : {}),
+            },
+          };
+        }),
+      }));
+      if (patch.handoverSigned) {
+        pushToast('三方交接清单已签认归档，客户目标、方案边界与 POC 结论将直通交付团队', 'success');
+      }
+    },
+    [pushToast]
+  );
+
+  const toggleDeliveryKcp = useCallback(
+    (rowId: string, kcpKey: keyof DeliveryKcpGates) => {
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          projectDelivery: prev.hubData.projectDelivery.map((row) => {
+            if (row.id !== rowId) return row;
+            const nextKcp: DeliveryKcpGates = {
+              kcp1: row.kcpGates?.kcp1 ?? false,
+              kcp2: row.kcpGates?.kcp2 ?? false,
+              kcp3: row.kcpGates?.kcp3 ?? false,
+              kcp4: row.kcpGates?.kcp4 ?? false,
+              [kcpKey]: !(row.kcpGates?.[kcpKey] ?? false),
+            };
+            const nextPmp = { ...(row.pmpChecks || {}) };
+            if (kcpKey === 'kcp1') nextPmp.kickoffMeeting = nextKcp.kcp1;
+            if (kcpKey === 'kcp2') nextPmp.hldReviewed = nextKcp.kcp2;
+            if (kcpKey === 'kcp3') nextPmp.outcomeSelfCheck = nextKcp.kcp3;
+            if (kcpKey === 'kcp4') nextPmp.acceptanceSigned = nextKcp.kcp4;
+            const nextChecks = [...(row.deliveryChecks || [false, false, false, false])];
+            if (kcpKey === 'kcp4' && nextKcp.kcp4) {
+              nextChecks[3] = true;
+            }
+            return {
+              ...row,
+              kcpGates: nextKcp,
+              pmpChecks: nextPmp,
+              deliveryChecks: nextChecks,
+              valueConfirmedAt: kcpKey === 'kcp3' && nextKcp.kcp3 ? getTodayStr() : row.valueConfirmedAt,
+            };
+          }),
+        },
+      }));
+      pushToast(`已更新重点项目交付关卡 ${kcpKey.toUpperCase()} 状态`, 'success');
+    },
+    [pushToast]
+  );
+
+  const promoteCustomersToIronTriangle = useCallback(
+    (
+      customerIds: string[],
+      payload: {
+        salesOwner?: string;
+        preSalesOwner: string;
+        afterSalesOwner: string;
+        annualTargetWan?: number;
+        admissionNote: string;
+      }
+    ) => {
+      if (customerIds.length === 0) return;
+      setState((prev) => ({
+        ...prev,
+        customers: prev.customers.map((c) =>
+          customerIds.includes(c.id)
+            ? {
+                ...c,
+                isIronTriangle: true,
+                operationStatus: '经营中' as const,
+                salesOwner: payload.salesOwner || c.salesOwner,
+                preSalesOwner: payload.preSalesOwner,
+                afterSalesOwner: payload.afterSalesOwner,
+                annualTargetWan: payload.annualTargetWan ?? c.annualTargetWan,
+                quarterTargetWan:
+                  payload.annualTargetWan !== undefined
+                    ? Math.round(payload.annualTargetWan * 0.35)
+                    : c.quarterTargetWan,
+                ironTriangleAdmissionNote: payload.admissionNote,
+              }
+            : c
+        ),
+        liveEvents: prependLiveEvent(
+          prev.liveEvents,
+          '立项',
+          `已将 ${customerIds.length} 家客户纳入 KA 铁三角运营池（售前 ${payload.preSalesOwner} / 交付 ${payload.afterSalesOwner}）`,
+          'indigo'
+        ),
+      }));
+      pushToast(`已将 ${customerIds.length} 家重点客户正式纳入 KA 铁三角运营池并绑定三方团队`, 'success');
+    },
+    [pushToast]
+  );
+
+  const updateKaClientTarget = useCallback(
+    (customerId: string, annualTargetWan: number, quarterTargetWan?: number) => {
+      setState((prev) => ({
+        ...prev,
+        customers: prev.customers.map((c) =>
+          c.id === customerId
+            ? {
+                ...c,
+                annualTargetWan,
+                quarterTargetWan: quarterTargetWan ?? Math.round(annualTargetWan * 0.4),
+              }
+            : c
+        ),
+      }));
+      pushToast('KA 客户年度产值目标已同步更新', 'success');
+    },
+    [pushToast]
+  );
+
+  const reviewDailyReport = useCallback(
+    (id: string, comment?: string) => {
+      const reviewer = state.user?.name || '陈志远';
+      setState((prev) => ({
+        ...prev,
+        dailyReports: prev.dailyReports.map((r) =>
+          r.id === id
+            ? {
+                ...r,
+                reviewed: true,
+                reviewer,
+                reviewComment: comment?.trim() || r.reviewComment || '已阅，按计划推进并及时反馈客户进展。',
+                readByOwner: false,
+              }
+            : r
+        ),
+      }));
+      pushToast('日报批复已提交，矩阵状态已同步更新', 'success');
+    },
+    [pushToast, state.user]
   );
 
   const toggleDailyReportStatus = useCallback(
@@ -2372,6 +4380,490 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [pushToast]
   );
 
+  const markDailyReportRead = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      dailyReports: prev.dailyReports.map((r) =>
+        r.id === id ? { ...r, readByOwner: true } : r
+      ),
+    }));
+  }, []);
+
+  const addCustomerContact = useCallback(
+    (customerId: string, contact: Omit<CustomerContactItem, 'id'>) => {
+      const nextContact: CustomerContactItem = {
+        ...contact,
+        id: `ct-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        status: contact.status || '在职',
+      };
+      setState((prev) => ({
+        ...prev,
+        customers: prev.customers.map((c) =>
+          c.id === customerId ? { ...c, contacts: [nextContact, ...(c.contacts || [])] } : c
+        ),
+      }));
+      pushToast(`已新增客户联系人「${contact.name}」并挂入决策关系树`, 'success');
+    },
+    [pushToast]
+  );
+
+  const toggleCustomerFollow = useCallback((customerId: string) => {
+    setState((prev) => ({
+      ...prev,
+      customers: prev.customers.map((c) =>
+        c.id === customerId ? { ...c, followed: !c.followed } : c
+      ),
+    }));
+  }, []);
+
+  const syncDecisionChainToCustomer = useCallback(
+    (projectId: string, selection: { role: string; stance: string; contactName?: string }[]) => {
+      const prj = state.projects.find((p) => p.id === projectId);
+      if (!prj) return;
+      setState((prev) => {
+        const nextProjects = prev.projects.map((p) =>
+          p.id === projectId ? { ...p, decisionChainSelection: selection } : p
+        );
+        const nextCustomers = prev.customers.map((c) => {
+          if (c.name !== prj.customerName) return c;
+          const existing = [...(c.contacts || [])];
+          selection.forEach((sel, idx) => {
+            const cname = sel.contactName?.trim() || `${sel.role}负责人`;
+            const matchIdx = existing.findIndex(
+              (ct) => ct.decisionRole === sel.role || ct.name === cname
+            );
+            if (matchIdx >= 0) {
+              existing[matchIdx] = {
+                ...existing[matchIdx],
+                stance: sel.stance as CustomerContactItem['stance'],
+                decisionRole: sel.role as CustomerContactItem['decisionRole'],
+              };
+            } else {
+              existing.push({
+                id: `ct-sync-${Date.now()}-${idx}`,
+                name: cname,
+                gender: '男',
+                dept: '信息与采购部',
+                title: sel.role,
+                tendency: sel.stance,
+                authority: sel.role,
+                phone: '13800138000',
+                email: 'contact@client.cn',
+                status: '在职',
+                parentId: existing[0]?.id,
+                stance: sel.stance as CustomerContactItem['stance'],
+                decisionRole: sel.role as CustomerContactItem['decisionRole'],
+              });
+            }
+          });
+          return { ...c, contacts: existing };
+        });
+        return { ...prev, projects: nextProjects, customers: nextCustomers };
+      });
+      pushToast(`已将 ${selection.length} 项决策链画像同步至客户 360° 联系人决策树`, 'success');
+    },
+    [state.projects, pushToast]
+  );
+
+  const updateCustomerAssetsOwner = useCallback(
+    (ids: string[], newOwner: string) => {
+      if (!ids.length || !newOwner.trim()) return;
+      setState((prev) => {
+        const affectedCustomers = new Set(
+          prev.customerAssets.filter((a) => ids.includes(a.id)).map((a) => a.customerName)
+        );
+        return {
+          ...prev,
+          customers: prev.customers.map((c) =>
+            affectedCustomers.has(c.name) ? { ...c, salesOwner: newOwner.trim() } : c
+          ),
+        };
+      });
+      pushToast(`已将所选 ${ids.length} 条资产归属客户接口人变更为 ${newOwner}`, 'success');
+    },
+    [pushToast]
+  );
+
+  const addContractExecRecord = useCallback(
+    (
+      hub: 'salesContracts' | 'purchaseContracts',
+      contractId: string,
+      record: Omit<ContractExecRecord, 'id' | 'operator'>
+    ): boolean => {
+      const row = (state.hubData[hub] || []).find((r) => r.id === contractId);
+      if (!row) return false;
+      if (
+        record.kind === 'address' &&
+        row.contractStageNode &&
+        row.contractStageNode !== '待审批' &&
+        row.contractStageNode !== '待采购'
+      ) {
+        pushToast('地址变更门禁拦截：仅「待采购」之前节点允许变更收货地址！', 'warning');
+        return false;
+      }
+      const today = record.date || getTodayStr();
+      const rec: ContractExecRecord = {
+        ...record,
+        id: `cer-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        date: today,
+        operator: state.user?.name || '向望俊',
+      };
+      setState((prev) => {
+        const nextRows = prev.hubData[hub].map((r) => {
+          if (r.id !== contractId) return r;
+          const nextInvoice =
+            record.kind === 'invoice'
+              ? (r.invoiceAmount || 0) + (record.amount || 0)
+              : r.invoiceAmount;
+          const nextStage =
+            record.kind === 'inbound' && r.contractStageNode === '待入库'
+              ? '待出库'
+              : record.kind === 'outbound' && r.contractStageNode === '待出库'
+              ? '待交付'
+              : r.contractStageNode;
+          return {
+            ...r,
+            invoiceAmount: nextInvoice,
+            deliveryAddress: record.kind === 'address' && record.address ? record.address : r.deliveryAddress,
+            contractStageNode: nextStage,
+            contractExecRecords: [rec, ...(r.contractExecRecords || [])],
+          };
+        });
+
+        let nextAssets = prev.customerAssets;
+        if (record.kind === 'inbound' && record.snCodes && record.snCodes.length > 0) {
+          const targetCustomer =
+            hub === 'purchaseContracts' && row.linkedContractCode
+              ? prev.hubData.salesContracts.find((sc) => sc.code === row.linkedContractCode)?.customer || row.customer
+              : row.customer;
+          const endYear = Number(today.slice(0, 4)) + 1;
+          const serviceEnd = `${endYear}${today.slice(4)}`;
+          const addedAssets: CustomerAssetItem[] = record.snCodes.map((sn, i) => ({
+            id: `ast-in-${Date.now()}-${i}`,
+            customerName: targetCustomer,
+            brand: row.brand || '深信服',
+            productName: row.title.slice(0, 18),
+            spec: '采购入库自动建档设备',
+            snCode: sn.trim(),
+            gatewayId: `GW-${sn.trim().slice(-6)}`,
+            qty: 1,
+            serviceStart: today,
+            serviceEnd,
+            contractCode: row.linkedContractCode || row.code,
+            status: '在使用',
+          }));
+          nextAssets = [...addedAssets, ...prev.customerAssets];
+        }
+
+        return {
+          ...prev,
+          hubData: { ...prev.hubData, [hub]: nextRows },
+          customerAssets: nextAssets,
+        };
+      });
+      pushToast(
+        record.kind === 'inbound' && record.snCodes?.length
+          ? `入库单已登记，${record.snCodes.length} 台设备 SN 已自动沉淀至客户资产台账`
+          : '合同履约单据已登记保存',
+        'success'
+      );
+      return true;
+    },
+    [state.hubData, state.user, pushToast]
+  );
+
+  const recordPurchasePayment = useCallback(
+    (poId: string, payAmount: number, remark?: string): boolean => {
+      const po = (state.hubData.purchaseContracts || []).find((r) => r.id === poId);
+      if (!po || !payAmount || payAmount <= 0) {
+        pushToast('请输入有效付款核销金额', 'warning');
+        return false;
+      }
+      const total = po.amount || 0;
+      const paid = po.receivedAmount || 0;
+      const nextPaid = Math.min(total || paid + payAmount, paid + payAmount);
+      const pct = total > 0 ? Math.min(100, Math.round((nextPaid / total) * 100)) : 100;
+      const today = getTodayStr();
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          purchaseContracts: prev.hubData.purchaseContracts.map((r) =>
+            r.id === poId
+              ? {
+                  ...r,
+                  receivedAmount: nextPaid,
+                  progress: pct,
+                  status: pct >= 100 ? '已完成' : '执行中',
+                  extra: `${today} 已登记供应商付款 ¥${payAmount.toLocaleString('zh-CN')}${remark ? `（${remark}）` : ''}`,
+                }
+              : r
+          ),
+        },
+      }));
+      pushToast(`已登记采购付款核销 ¥${payAmount.toLocaleString('zh-CN')}`, 'success');
+      return true;
+    },
+    [state.hubData.purchaseContracts, pushToast]
+  );
+
+  const addPmpFollowLog = useCallback(
+    (hub: 'projectDelivery' | 'projectTest', rowId: string, content: string) => {
+      if (!content.trim()) return;
+      const log = {
+        id: `pmpf-${Date.now()}`,
+        date: getNowMinuteStr(),
+        operator: state.user?.name || '何志伟',
+        content: content.trim(),
+      };
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          [hub]: prev.hubData[hub].map((r) =>
+            r.id === rowId
+              ? { ...r, pmpFollowLogs: [log, ...(r.pmpFollowLogs || [])] }
+              : r
+          ),
+        },
+      }));
+      pushToast('今日实施跟进进展已记录', 'success');
+    },
+    [state.user, pushToast]
+  );
+
+  const submitPmpReview = useCallback(
+    (
+      hub: 'projectDelivery' | 'projectTest',
+      rowId: string,
+      scores: { label: string; score: number }[]
+    ) => {
+      const avg =
+        scores.length > 0
+          ? Number((scores.reduce((s, it) => s + it.score, 0) / scores.length).toFixed(2))
+          : 4.8;
+      const row = (state.hubData[hub] || []).find((r) => r.id === rowId);
+      const today = getTodayStr();
+      const nextYear = `${Number(today.slice(0, 4)) + 1}${today.slice(4)}`;
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          [hub]: prev.hubData[hub].map((r) =>
+            r.id === rowId ? { ...r, pmpReviewScores: scores, pmpReviewScore: avg } : r
+          ),
+        },
+        customerAssets: row
+          ? prev.customerAssets.map((a) =>
+              a.customerName === row.customer &&
+              (!row.linkedContractCode || a.contractCode === row.linkedContractCode)
+                ? { ...a, serviceStart: today, serviceEnd: nextYear, status: '在使用' }
+                : a
+            )
+          : prev.customerAssets,
+      }));
+      pushToast(`五维满意度评价（${avg} 分）已回写，并已自动刷新客户资产维保有效期至 ${nextYear}`, 'success');
+    },
+    [state.hubData, pushToast]
+  );
+
+  const replyWecomTicket = useCallback(
+    (rowId: string, text: string) => {
+      if (!text.trim()) return;
+      const reply = {
+        id: `wr-${Date.now()}`,
+        sender: state.user?.name || '何志伟',
+        time: getNowMinuteStr(),
+        text: text.trim(),
+        side: 'oa' as const,
+      };
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          serviceManage: prev.hubData.serviceManage.map((r) =>
+            r.id === rowId
+              ? {
+                  ...r,
+                  wecomReplies: [...(r.wecomReplies || []), reply],
+                  extra: `已回推原企微群：${text.trim()}`,
+                }
+              : r
+          ),
+        },
+      }));
+      pushToast('处置回复已实时推送回原企业微信群', 'success');
+    },
+    [state.user, pushToast]
+  );
+
+  const create400Ticket = useCallback(
+    (payload: {
+      customer: string;
+      title: string;
+      snCode?: string;
+      owner?: string;
+      extra?: string;
+      ticketSource?: HubRow['ticketSource'];
+    }) => {
+      const today = getTodayStr();
+      const code = `PM-${today.slice(0, 7).replace('-', '')}-${Math.floor(Math.random() * 700 + 200)}`;
+      const nextRow: HubRow = {
+        id: `srv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        code,
+        title: payload.title,
+        customer: payload.customer,
+        owner: payload.owner || state.user?.name || '何志伟',
+        status: '启动',
+        progress: 20,
+        date: today,
+        snCode: payload.snCode,
+        ticketSource: payload.ticketSource || '400热线',
+        extra: payload.extra || '已按 7×24 SLA 建单受理，等待工程师响应排查。',
+      };
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          serviceManage: [nextRow, ...prev.hubData.serviceManage],
+        },
+      }));
+      pushToast(`已创建 400 服务工单 ${code}`, 'success');
+    },
+    [state.user, pushToast]
+  );
+
+  const upsertWecomBinding = useCallback(
+    (binding: Omit<WecomGroupBinding, 'id'> & { id?: string }) => {
+      setState((prev) => {
+        const list = prev.wecomBindings || [];
+        if (binding.id && list.some((b) => b.id === binding.id)) {
+          return {
+            ...prev,
+            wecomBindings: list.map((b) => (b.id === binding.id ? { ...b, ...binding, id: b.id } : b)),
+          };
+        }
+        return {
+          ...prev,
+          wecomBindings: [{ ...binding, id: `wb-${Date.now()}` }, ...list],
+        };
+      });
+      pushToast(`企微群「${binding.groupName}」已绑定至客户「${binding.customerName}」`, 'success');
+    },
+    [pushToast]
+  );
+
+  const autoGenerateExpiringRenewals = useCallback((): number => {
+    const today = new Date('2026-12-24');
+    const existing = state.hubData.renewProject || [];
+    const created: HubRow[] = [];
+
+    for (const asset of state.customerAssets) {
+      const end = new Date(asset.serviceEnd);
+      const diffDays = Math.round((end.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+      if (diffDays > 90) continue;
+      const alreadyExists = existing.some(
+        (r) =>
+          (r.snCode && r.snCode === asset.snCode) ||
+          (r.customer === asset.customerName && r.title.includes(asset.productName.slice(0, 6)))
+      );
+      if (alreadyExists) continue;
+      const cus = state.customers.find((c) => c.name === asset.customerName);
+      const linkedSc = state.hubData.salesContracts.find((sc) => sc.code === asset.contractCode);
+      const lastPremium = linkedSc?.amount ? Math.round(linkedSc.amount * 0.18) : 120000;
+      created.push({
+        id: `rn-auto-${Date.now()}-${created.length}`,
+        code: `RPL-202612-${810 + created.length}`,
+        title: `${asset.customerName.slice(0, 4)} ${asset.brand} ${asset.productName} 维保续费`,
+        customer: asset.customerName,
+        owner: cus?.salesOwner || '林小燕',
+        amount: Math.round(lastPremium * 1.05),
+        lastYearPremium: lastPremium,
+        renewCount: 2,
+        brand: asset.brand,
+        status: diffDays <= 30 ? '必签' : diffDays <= 60 ? '可控' : '参与',
+        progress: diffDays <= 30 ? 60 : 30,
+        date: '2026-12-24',
+        expiryDate: asset.serviceEnd,
+        daysToExpiry: diffDays,
+        snCode: asset.snCode,
+        renewalChecks: [false, false],
+        extra: `系统自动扫描临期资产（${asset.serviceEnd} 到期）派生续费商机`,
+      });
+    }
+
+    if (created.length > 0) {
+      setState((prev) => ({
+        ...prev,
+        hubData: {
+          ...prev.hubData,
+          renewProject: [...created, ...prev.hubData.renewProject],
+        },
+        liveEvents: prependLiveEvent(
+          prev.liveEvents,
+          '续费',
+          `自动扫描 90 天内到期维保资产，新派生 ${created.length} 条续费商机`,
+          'amber'
+        ),
+      }));
+      pushToast(`扫描完成：已自动派生 ${created.length} 条 90 天内临期续费商机！`, 'success');
+    } else {
+      pushToast('扫描完成：全部 90 天内到期维保合同均已生成续费商机', 'info');
+    }
+    return created.length;
+  }, [state.customerAssets, state.customers, state.hubData, pushToast]);
+
+  const addCustomKpiMetric = useCallback(
+    (metric: KpiMetricDefinition) => {
+      setState((prev) => ({
+        ...prev,
+        customKpiMetrics: [metric, ...(prev.customKpiMetrics || [])],
+      }));
+      pushToast(`已向 KPI 指标库新增自定义指标「${metric.name}」`, 'success');
+    },
+    [pushToast]
+  );
+
+  const dispatchKpiEvaluations = useCallback(
+    (templateId: string, empNames: string[], period: string) => {
+      const tpl = state.kpiTemplates.find((t) => t.id === templateId);
+      if (!tpl || !empNames.length) return;
+      const today = getTodayStr();
+      const added: KpiDispatchRecord[] = empNames.map((emp, idx) => ({
+        id: `kd-${Date.now()}-${idx}`,
+        empName: emp,
+        templateId: tpl.id,
+        templateName: tpl.name,
+        cycle: tpl.cycle,
+        period,
+        status: '考核中',
+        autoScore: 88,
+        dispatchedAt: today,
+      }));
+      setState((prev) => ({
+        ...prev,
+        kpiDispatches: [...added, ...(prev.kpiDispatches || [])],
+      }));
+      pushToast(`已向 ${empNames.join('、')} 批量派发《${tpl.name}》（${period}）`, 'success');
+    },
+    [state.kpiTemplates, pushToast]
+  );
+
+  const calibrateKpiEvaluation = useCallback(
+    (dispatchId: string, score: number, note: string) => {
+      setState((prev) => ({
+        ...prev,
+        kpiDispatches: (prev.kpiDispatches || []).map((d) =>
+          d.id === dispatchId
+            ? { ...d, calibratedScore: score, calibrationNote: note, status: '已完成' }
+            : d
+        ),
+      }));
+      pushToast('主管复核校准评分已保存并归档', 'success');
+    },
+    [pushToast]
+  );
+
   const todoCount = useMemo(
     () => state.tasks.filter((t) => !t.isUnread && !t.isRead && t.result === '待处理').length,
     [state.tasks]
@@ -2386,6 +4878,13 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     () => ({
       user: state.user,
       watermarkEnabled: state.watermarkEnabled,
+      editionConfig: state.editionConfig,
+      userActionOverrides: state.userActionOverrides,
+      roleDeniedMenus: state.roleDeniedMenus || {},
+      roleDataScopes: state.roleDataScopes || {},
+      customKpiMetrics: state.customKpiMetrics || [],
+      kpiDispatches: state.kpiDispatches || [],
+      wecomBindings: state.wecomBindings || [],
       sidebarCollapsed,
       commandOpen,
       onboardingOpen,
@@ -2396,17 +4895,62 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       tasks: state.tasks,
       delegations: state.delegations,
       customers: state.customers,
+      visibleCustomers,
       channels: state.channels,
       projects: state.projects,
+      visibleProjects,
       leads: state.leads,
+      visibleLeads,
       hubData: state.hubData,
+      getVisibleHubRows,
+      mspTickets: state.mspTickets,
+      visibleMspTickets,
+      customerAssets: state.customerAssets,
+      visibleAssets,
+      salesTargets: state.salesTargets,
+      visibleSalesTargets,
+      kpiTemplates: state.kpiTemplates,
       liveEvents: state.liveEvents,
       articles: state.articles,
       dailyReports: state.dailyReports,
+      visibleDailyReports,
       genericData: state.genericData,
       targetRatios: state.targetRatios,
+      methodologyConfig: state.methodologyConfig,
+      aiPlatformConfig: state.aiPlatformConfig,
+      aiDrawerOpen,
+      activeAiAgentId,
+      aiPrefillPrompt,
+      customerClaimRequests: state.customerClaimRequests || [],
+      customerTransfers: state.customerTransfers || [],
       todoCount,
       unreadCount,
+      setAiDrawerOpen,
+      setActiveAiAgentId,
+      clearAiPrefillPrompt,
+      openAiAssistant,
+      updateAiPlatformConfig,
+      upsertAiAgent,
+      deleteAiAgent,
+      upsertAgentKnowledge,
+      deleteAgentKnowledge,
+      resetAiPlatformConfig,
+      launchHrConversionWorkflow,
+      updateMethodologyConfig,
+      applyMethodologyPreset,
+      resetMethodologyConfig,
+      requestCustomerClaim,
+      handleCustomerClaim,
+      handoverCustomers,
+      isFeatureEnabled,
+      switchEdition,
+      toggleFeature,
+      setUserActionOverride,
+      toggleRoleMenuAccess,
+      setRoleDataScope,
+      getCurrentDisabledMenus,
+      canViewRecord,
+      getSalesFunnelMetrics,
       login,
       loginWithSSO,
       switchPersona,
@@ -2439,10 +4983,31 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addProject,
       updateProject,
       updateProjectStrategy,
+      updateProjectCheckpoint,
+      toggleProjectCoachCriteria,
+      saveProjectWinAnalysis,
+      updateProjectAnalysisEntry,
+      syncProjectNextPlanToDailyReport,
+      saveProjectClosingSummary,
+      addProjectFollowLog,
+      closeProjectStageSwitch,
+      reopenProjectStageSwitch,
       advanceProjectStage,
       isProjectPriceApproved,
+      toggleProjectEvidence,
+      updateProjectPocMeetings,
+      updateProjectDeliveryPreReview,
+      updateProjectReviewGate,
+      toggleDeliveryKcp,
+      promoteCustomersToIronTriangle,
       updateHubRow,
       advanceHubStage,
+      syncContractToErp,
+      addPmpRisk,
+      togglePmpCheck,
+      notifyPmpStakeholders,
+      simulateWecomScreenshotTicket,
+      dispatchMspTicket,
       toggleDeliveryCheck,
       toggleRenewalCheck,
       confirmRenewalWin,
@@ -2456,10 +5021,30 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addCustomer,
       updateCustomer,
       deleteCustomers,
+      addCustomerContact,
+      toggleCustomerFollow,
+      syncDecisionChainToCustomer,
+      addCustomerAsset,
+      updateCustomerAssetsOwner,
+      addContractExecRecord,
+      recordPurchasePayment,
+      addPmpFollowLog,
+      submitPmpReview,
+      replyWecomTicket,
+      create400Ticket,
+      upsertWecomBinding,
+      autoGenerateExpiringRenewals,
+      addCustomKpiMetric,
+      dispatchKpiEvaluations,
+      calibrateKpiEvaluation,
+      saveKpiTemplate,
+      upsertSalesTarget,
+      updateKaClientTarget,
       addArticle,
       markArticleRead,
       addDailyReport,
       reviewDailyReport,
+      markDailyReportRead,
       toggleDailyReportStatus,
       addGenericRecord,
       updateGenericRecord,
@@ -2468,15 +5053,35 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }),
     [
       state,
+      visibleCustomers,
+      visibleProjects,
+      visibleDailyReports,
+      visibleLeads,
+      visibleAssets,
+      visibleMspTickets,
+      visibleSalesTargets,
+      getVisibleHubRows,
       sidebarCollapsed,
       commandOpen,
       onboardingOpen,
+      aiDrawerOpen,
+      activeAiAgentId,
+      aiPrefillPrompt,
       activeTaskModal,
       startTemplateModal,
       startWorkflowPreset,
       toasts,
       todoCount,
       unreadCount,
+      isFeatureEnabled,
+      switchEdition,
+      toggleFeature,
+      setUserActionOverride,
+      toggleRoleMenuAccess,
+      setRoleDataScope,
+      getCurrentDisabledMenus,
+      canViewRecord,
+      getSalesFunnelMetrics,
       login,
       loginWithSSO,
       switchPersona,
@@ -2505,10 +5110,46 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addProject,
       updateProject,
       updateProjectStrategy,
+      updateProjectCheckpoint,
+      toggleProjectCoachCriteria,
+      saveProjectWinAnalysis,
+      updateProjectAnalysisEntry,
+      syncProjectNextPlanToDailyReport,
+      saveProjectClosingSummary,
+      addProjectFollowLog,
+      updateMethodologyConfig,
+      applyMethodologyPreset,
+      resetMethodologyConfig,
+      openAiAssistant,
+      clearAiPrefillPrompt,
+      updateAiPlatformConfig,
+      upsertAiAgent,
+      deleteAiAgent,
+      upsertAgentKnowledge,
+      deleteAgentKnowledge,
+      resetAiPlatformConfig,
+      launchHrConversionWorkflow,
+      requestCustomerClaim,
+      handleCustomerClaim,
+      handoverCustomers,
+      closeProjectStageSwitch,
+      reopenProjectStageSwitch,
       advanceProjectStage,
       isProjectPriceApproved,
+      toggleProjectEvidence,
+      updateProjectPocMeetings,
+      updateProjectDeliveryPreReview,
+      updateProjectReviewGate,
+      toggleDeliveryKcp,
+      promoteCustomersToIronTriangle,
       updateHubRow,
       advanceHubStage,
+      syncContractToErp,
+      addPmpRisk,
+      togglePmpCheck,
+      notifyPmpStakeholders,
+      simulateWecomScreenshotTicket,
+      dispatchMspTicket,
       toggleDeliveryCheck,
       toggleRenewalCheck,
       confirmRenewalWin,
@@ -2522,10 +5163,30 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       addCustomer,
       updateCustomer,
       deleteCustomers,
+      addCustomerContact,
+      toggleCustomerFollow,
+      syncDecisionChainToCustomer,
+      addCustomerAsset,
+      updateCustomerAssetsOwner,
+      addContractExecRecord,
+      recordPurchasePayment,
+      addPmpFollowLog,
+      submitPmpReview,
+      replyWecomTicket,
+      create400Ticket,
+      upsertWecomBinding,
+      autoGenerateExpiringRenewals,
+      addCustomKpiMetric,
+      dispatchKpiEvaluations,
+      calibrateKpiEvaluation,
+      saveKpiTemplate,
+      upsertSalesTarget,
+      updateKaClientTarget,
       addArticle,
       markArticleRead,
       addDailyReport,
       reviewDailyReport,
+      markDailyReportRead,
       toggleDailyReportStatus,
       addGenericRecord,
       updateGenericRecord,

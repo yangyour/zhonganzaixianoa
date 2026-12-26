@@ -33,6 +33,7 @@ export interface MonthDayCell {
   weekday: number; // 0=周日 .. 6=周六
   isWeekend: boolean;
   isFuture: boolean;
+  isToday: boolean;
 }
 
 /**
@@ -56,6 +57,7 @@ export function getMonthCalendarDays(yearMonth: string, referenceDate: Date = ne
       weekday,
       isWeekend: weekday === 0 || weekday === 6,
       isFuture: dateStr > todayKey,
+      isToday: dateStr === todayKey,
     });
   }
   return cells;

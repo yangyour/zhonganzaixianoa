@@ -41,19 +41,29 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight') go(stepIndex + 1);
-      else if (e.key === 'ArrowLeft') go(stepIndex - 1);
-      else if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowRight') {
+        if (stepIndex < totalSteps - 1) {
+          setDirection(1);
+          setStepIndex((s) => Math.min(totalSteps - 1, s + 1));
+        }
+      } else if (e.key === 'ArrowLeft') {
+        if (stepIndex > 0) {
+          setDirection(-1);
+          setStepIndex((s) => Math.max(0, s - 1));
+        }
+      } else if (e.key === 'Escape') {
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [open, stepIndex, onClose]);
 
   const steps = [
     {
       id: 'workspace',
       title: '一切井然有序',
-      desc: '顶部切换业务域，左侧聚焦当前工作区，点击下方模块试试。',
+      desc: '顶部切业务域，左侧聚焦当前工作，点一下试试。',
       visual: (
         <div className="mx-auto w-full max-w-[332px] overflow-hidden rounded-xl border border-[#DCE3EE] bg-white shadow-sm">
           <div className="flex h-8 items-center justify-between border-b border-[#E2E8F0] bg-[#F3F6FA] px-3">
@@ -130,7 +140,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
     {
       id: 'command',
       title: '随时直达任何页面',
-      desc: '按下 Ctrl + K，用方向键与回车即可跳转页面、发起流程或查客户。',
+      desc: '按 Ctrl + K，搜页面、查客户或发起流程。',
       visual: (
         <div className="flex flex-col items-center justify-center py-2">
           <div className="flex items-center gap-2">
@@ -164,8 +174,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
     },
     {
       id: 'workflow',
-      title: '审批更轻，关键时刻有确认感',
-      desc: '点击下方卡片里的「同意」，体验真实的节点流转反馈。',
+      title: '关键节点有确认感',
+      desc: '点一下「同意」，实时查看流转反馈。',
       visual: (
         <div className="mx-auto w-full max-w-[332px] rounded-xl border border-[#DCE3EE] bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between gap-2">
@@ -213,7 +223,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
                           : 'bg-[#E5EBF3] text-slate-500'
                       }`}
                     >
-                      {done ? '✓' : i + 1}
+                      {done ? <Check className="h-3 w-3 stroke-[2.8]" /> : i + 1}
                     </span>
                     <span className="text-[10px] text-slate-500">{label}</span>
                   </div>
@@ -229,8 +239,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ open, onClose 
     },
     {
       id: 'insight',
-      title: '目标与回款实时联动',
-      desc: '从线索立项到合同回款自动汇总，切换季度即可查看达成进度。',
+      title: '业绩与回款一眼看清',
+      desc: '切换季度，实时查看签约与回款进度。',
       visual: (() => {
         const qStats = {
           Q1: { signed: '620 万', rate: 103, collection: '545 万' },

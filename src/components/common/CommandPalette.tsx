@@ -38,14 +38,36 @@ interface PaletteActionItem {
 }
 
 export const CommandPalette: React.FC = () => {
-  const { commandOpen, setCommandOpen, customers, projects, openStartWorkflow } = useOAStore();
+  const {
+    user,
+    commandOpen,
+    setCommandOpen,
+    visibleCustomers,
+    visibleProjects,
+    editionConfig,
+    isFeatureEnabled,
+    getCurrentDisabledMenus,
+    openStartWorkflow,
+  } = useOAStore();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const navigate = useNavigate();
 
-  const allRoutes = useMemo(() => getAllFlatRoutes(), []);
+  const disabledMenus = useMemo(() => getCurrentDisabledMenus(), [getCurrentDisabledMenus]);
+  const allRoutes = useMemo(
+    () => getAllFlatRoutes(editionConfig.features, Boolean(user?.isAdmin), disabledMenus),
+    [editionConfig.features, user?.isAdmin, disabledMenus]
+  );
+
+  const activeTemplates = useMemo(
+    () =>
+      WORKFLOW_TEMPLATES.filter(
+        (t) => !t.hidden && (!t.featureKey || isFeatureEnabled(t.featureKey))
+      ),
+    [isFeatureEnabled]
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -99,8 +121,8 @@ export const CommandPalette: React.FC = () => {
     });
 
     const matchedTemplates = !q
-      ? WORKFLOW_TEMPLATES.filter((t) => t.frequent).slice(0, 4)
-      : WORKFLOW_TEMPLATES.filter(
+      ? activeTemplates.filter((t) => t.frequent).slice(0, 4)
+      : activeTemplates.filter(
           (t) => t.name.toLowerCase().includes(q) || t.category.toLowerCase().includes(q)
         ).slice(0, 4);
 
@@ -120,7 +142,7 @@ export const CommandPalette: React.FC = () => {
     });
 
     if (q) {
-      customers
+      visibleCustomers
         .filter((c) => c.name.toLowerCase().includes(q) || c.salesOwner.toLowerCase().includes(q))
         .slice(0, 3)
         .forEach((c) => {
@@ -132,13 +154,16 @@ export const CommandPalette: React.FC = () => {
             rightText: c.salesOwner,
             icon: 'customer',
             onSelect: () => {
-              navigate(`/application/basics/application-list/lx_client_info?q=${encodeURIComponent(c.name)}`);
+              const target = isFeatureEnabled('basics.customerOp')
+                ? `/application/basics/CustomerOperationManage?q=${encodeURIComponent(c.name)}`
+                : `/application/basics/application-list/lx_client_info?q=${encodeURIComponent(c.name)}`;
+              navigate(target);
               setCommandOpen(false);
             },
           });
         });
 
-      projects
+      visibleProjects
         .filter((p) => p.name.toLowerCase().includes(q) || p.customerName.toLowerCase().includes(q))
         .slice(0, 3)
         .forEach((p) => {
@@ -157,28 +182,41 @@ export const CommandPalette: React.FC = () => {
         });
     }
 
-    const matchedAdmin = !q
-      ? ADMIN_ROUTES.slice(0, 2)
-      : ADMIN_ROUTES.filter(
-          (a) => a.label.toLowerCase().includes(q) || a.appName.toLowerCase().includes(q)
-        ).slice(0, 4);
+    if (user?.isAdmin) {
+      const matchedAdmin = !q
+        ? ADMIN_ROUTES.slice(0, 2)
+        : ADMIN_ROUTES.filter(
+            (a) => a.label.toLowerCase().includes(q) || a.appName.toLowerCase().includes(q)
+          ).slice(0, 4);
 
-    matchedAdmin.forEach((adm) => {
-      list.push({
-        id: adm.key,
-        section: '管理后台',
-        title: adm.label,
-        subtitle: adm.appName,
-        icon: 'admin',
-        onSelect: () => {
-          navigate(adm.path);
-          setCommandOpen(false);
-        },
+      matchedAdmin.forEach((adm) => {
+        list.push({
+          id: adm.key,
+          section: '管理后台',
+          title: adm.label,
+          subtitle: adm.appName,
+          icon: 'admin',
+          onSelect: () => {
+            navigate(adm.path);
+            setCommandOpen(false);
+          },
+        });
       });
-    });
+    }
 
     return list;
-  }, [allRoutes, customers, navigate, openStartWorkflow, projects, q, setCommandOpen]);
+  }, [
+    activeTemplates,
+    allRoutes,
+    isFeatureEnabled,
+    navigate,
+    openStartWorkflow,
+    q,
+    setCommandOpen,
+    user?.isAdmin,
+    visibleCustomers,
+    visibleProjects,
+  ]);
 
   useEffect(() => {
     setActiveIndex(0);

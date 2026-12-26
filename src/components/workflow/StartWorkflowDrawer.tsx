@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Calculator, CheckCircle2, Plus, Trash2 } from 'lucide-react';
-import { Drawer } from '@/components/common/Drawer';
+import { AlertTriangle, Calculator, CheckCircle2, FileText, Plus, Trash2 } from 'lucide-react';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
 import { STANDARD_PRODUCT_CATALOG } from '@/mock/hubSeedData';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { EquipmentLineItem } from '@/types/oa';
@@ -178,6 +178,14 @@ export const StartWorkflowDrawer: React.FC = () => {
           ? `${startTemplateModal.category} · 平均耗时 ${startTemplateModal.avgDays}${needsPricing ? ' · 含标准设备算价与毛利校验' : ''}`
           : ''
       }
+      badge={
+        startTemplateModal ? (
+          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
+            {startTemplateModal.category}
+          </span>
+        ) : undefined
+      }
+      tone={isLowMargin ? 'rose' : 'brand'}
       widthClass={needsPricing ? 'max-w-3xl' : 'max-w-xl'}
       footer={
         <div className="flex w-full items-center justify-between gap-3">
@@ -217,70 +225,73 @@ export const StartWorkflowDrawer: React.FC = () => {
     >
       {startTemplateModal && (
         <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-          <div>
-            <label className="mb-1.5 block font-medium text-slate-600">审批标题 *</label>
-            <input
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="oa-input"
-            />
-          </div>
+          <DrawerSection title="流程申请基础信息" icon={<FileText className="h-3.5 w-3.5" />} tone="brand">
+            <div className="space-y-3.5">
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">审批标题 *</label>
+                <input
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="oa-input"
+                />
+              </div>
 
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <div>
-              <label className="mb-1.5 block font-medium text-slate-600">关联商机项目（自动联动门禁）</label>
-              <select
-                value={linkedProjectId}
-                onChange={(e) => handleProjectChange(e.target.value)}
-                className="oa-input"
-              >
-                <option value="">不直接绑定项目</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    [{p.code}] {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1.5 block font-medium text-slate-600">关联客户</label>
-              <select
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                className="oa-input"
-              >
-                <option value="">不关联客户</option>
-                {customers.map((c) => (
-                  <option key={c.id} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block font-medium text-slate-600">关联商机项目（自动联动门禁）</label>
+                  <select
+                    value={linkedProjectId}
+                    onChange={(e) => handleProjectChange(e.target.value)}
+                    className="oa-input"
+                  >
+                    <option value="">不直接绑定项目</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        [{p.code}] {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1.5 block font-medium text-slate-600">关联客户</label>
+                  <select
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    className="oa-input"
+                  >
+                    <option value="">不关联客户</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
-          {!needsPricing && (
-            <div>
-              <label className="mb-1.5 block font-medium text-slate-600">涉及金额（元）</label>
-              <input
-                type="number"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="选填"
-                className="oa-input tabular-nums"
-              />
+              {!needsPricing && (
+                <div>
+                  <label className="mb-1.5 block font-medium text-slate-600">涉及金额（元）</label>
+                  <input
+                    type="number"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    placeholder="选填"
+                    className="oa-input tabular-nums"
+                  />
+                </div>
+              )}
             </div>
-          )}
+          </DrawerSection>
 
           {/* 标准产品设备算价与毛利红线测算子表 */}
           {needsPricing && (
-            <div className="rounded-xl border border-[#DCE3EE] bg-[#F8FAFC] p-3.5">
-              <div className="mb-2.5 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 font-semibold text-slate-800">
-                  <Calculator className="h-3.5 w-3.5 text-[#2356D8]" />
-                  <span>标准产品设备算价明细（实时测算毛利）</span>
-                </div>
+            <DrawerSection
+              title="标准产品设备算价明细（实时测算毛利）"
+              icon={<Calculator className="h-3.5 w-3.5" />}
+              tone={isLowMargin ? 'rose' : 'emerald'}
+              extra={
                 <button
                   type="button"
                   onClick={() => setLines((prev) => [...prev, makeDraftLine(prev.length)])}
@@ -289,7 +300,8 @@ export const StartWorkflowDrawer: React.FC = () => {
                   <Plus className="h-3 w-3" />
                   添加设备行
                 </button>
-              </div>
+              }
+            >
 
               <div className="overflow-x-auto rounded-lg border border-[#E2E8F0] bg-white">
                 <table className="w-full min-w-[600px] text-left text-[11.5px]">
@@ -405,39 +417,43 @@ export const StartWorkflowDrawer: React.FC = () => {
                   <span>当前报价综合毛利率低于 18% 管控红线，提交后将自动标记特价预警并抄送分管总监复核。</span>
                 </div>
               )}
-            </div>
+            </DrawerSection>
           )}
 
-          <div>
-            <label className="mb-1.5 block font-medium text-slate-600">紧急程度</label>
-            <div className="flex gap-2">
-              {['常规', '加急', '特急'].map((lv) => (
-                <button
-                  key={lv}
-                  type="button"
-                  onClick={() => setUrgency(lv)}
-                  className={`rounded-full border px-3.5 py-1 text-xs font-medium transition ${
-                    urgency === lv
-                      ? 'border-[#2356D8] bg-[#2356D8] text-white shadow-sm'
-                      : 'border-[#D8E0EB] bg-[#F8FAFC] text-slate-600 hover:border-[#C7D8FE] hover:text-[#2356D8]'
-                  }`}
-                >
-                  {lv}
-                </button>
-              ))}
-            </div>
-          </div>
+          <DrawerSection title="紧急程度与补充说明" icon={<CheckCircle2 className="h-3.5 w-3.5" />} tone="amber">
+            <div className="space-y-3.5">
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">紧急程度</label>
+                <div className="flex gap-2">
+                  {['常规', '加急', '特急'].map((lv) => (
+                    <button
+                      key={lv}
+                      type="button"
+                      onClick={() => setUrgency(lv)}
+                      className={`rounded-full border px-3.5 py-1 text-xs font-medium transition ${
+                        urgency === lv
+                          ? 'border-[#2356D8] bg-[#2356D8] text-white shadow-sm'
+                          : 'border-[#D8E0EB] bg-[#F8FAFC] text-slate-600 hover:border-[#C7D8FE] hover:text-[#2356D8]'
+                      }`}
+                    >
+                      {lv}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <div>
-            <label className="mb-1.5 block font-medium text-slate-600">申请说明</label>
-            <textarea
-              rows={3}
-              value={remark}
-              onChange={(e) => setRemark(e.target.value)}
-              placeholder="补充特价理由、账期说明或交付要求"
-              className="oa-input"
-            />
-          </div>
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">申请说明</label>
+                <textarea
+                  rows={3}
+                  value={remark}
+                  onChange={(e) => setRemark(e.target.value)}
+                  placeholder="补充特价理由、账期说明或交付要求"
+                  className="oa-input"
+                />
+              </div>
+            </div>
+          </DrawerSection>
         </form>
       )}
     </Drawer>

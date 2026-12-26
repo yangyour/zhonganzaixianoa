@@ -1,18 +1,28 @@
 import React, { useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
-import { BarChart3, Download, Layers, SlidersHorizontal, Sparkles, TrendingUp } from 'lucide-react';
+import {
+  BarChart3,
+  Download,
+  Layers,
+  SlidersHorizontal,
+  Sparkles,
+  TrendingUp,
+} from 'lucide-react';
 import {
   EChart,
   OA_CHART_COLORS,
   createRichAxisTooltip,
-  hGradient,
   vGradient,
 } from '@/components/common/EChart';
 import { KpiCard } from '@/components/common/KpiCard';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { VendorLogo } from '@/components/common/VendorLogo';
 import { Modal } from '@/components/common/Modal';
 import { BarList, CategoryBar } from '@/components/ui/DataVizKit';
+import { BenchmarkRankChart } from '@/components/ui/BenchmarkRankChart';
+import { OrgPerformanceMatrix } from '@/components/ui/OrgPerformanceMatrix';
 import {
+  FilterPillGroup,
   FilterToolbar,
   MetricBand,
   PageShell,
@@ -45,64 +55,210 @@ const BRAND_KEYS: BrandDef[] = [
 ];
 
 export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mode }) => {
-  const { targetRatios, updateTargetRatios, pushToast } = useOAStore();
+  const {
+    visibleSalesTargets,
+    getVisibleHubRows,
+    visibleProjects,
+    targetRatios,
+    updateTargetRatios,
+    hasPermission,
+    pushToast,
+  } = useOAStore();
+  const [year, setYear] = useState<'2026' | '2025'>('2026');
+  const [contractType, setContractType] = useState<'全部' | '新购' | '续费'>('全部');
   const [quarter, setQuarter] = useState<'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4'>('ALL');
   const [brandFilter, setBrandFilter] = useState('全部品牌');
+  const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
   const [ratioOpen, setRatioOpen] = useState(false);
   const [ratioDraft, setRatioDraft] = useState(targetRatios);
 
+  const visibleSalesContracts = getVisibleHubRows('salesContracts');
+  const yearFactor = year === '2026' ? 1 : 0.84;
+  const typeFactor = contractType === '全部' ? 1 : contractType === '新购' ? 0.74 : 0.26;
   const multiplier =
-    quarter === 'ALL' ? 1 : (targetRatios[quarter.toLowerCase() as keyof typeof targetRatios] || 25) / 100;
+    (quarter === 'ALL' ? 1 : (targetRatios[quarter.toLowerCase() as keyof typeof targetRatios] || 25) / 100) *
+    yearFactor *
+    typeFactor;
+
+  const normalizeBrandKey = (b?: string): BrandDef['key'] => {
+    const s = (b || '').toLowerCase();
+    if (s.includes('华为') || s.includes('huawei')) return 'huawei';
+    if (s.includes('深信服') || s.includes('sangfor')) return 'sangfor';
+    if (s.includes('ipg') || s.includes('ip-guard')) return 'ipg';
+    return 'wenting';
+  };
+
+  interface PivotCell {
+    t: number;
+    a: number;
+  }
+  interface PivotNode {
+    id: string;
+    name: string;
+    level: 'dept' | 'team' | 'rep';
+    roleHint?: string;
+    huawei: PivotCell;
+    sangfor: PivotCell;
+    ipg: PivotCell;
+    wenting: PivotCell;
+    children?: PivotNode[];
+  }
+
+  // 从 Store 的 visibleSalesTargets + visibleSalesContracts + visibleProjects 实时构建 3 级透视树（含 mode 差异计算）
+  const pivotTree: PivotNode[] = useMemo(() => {
+    const emptyCells = (): Record<BrandDef['key'], PivotCell> => ({
+      huawei: { t: 0, a: 0 },
+      sangfor: { t: 0, a: 0 },
+      ipg: { t: 0, a: 0 },
+      wenting: { t: 0, a: 0 },
+    });
+    const addCells = (dst: Record<BrandDef['key'], PivotCell>, src: Record<BrandDef['key'], PivotCell>) => {
+      (['huawei', 'sangfor', 'ipg', 'wenting'] as const).forEach((k) => {
+        dst[k].t += src[k].t;
+        dst[k].a += src[k].a;
+      });
+    };
+
+    const deptMap = new Map<string, Map<string, PivotNode[]>>();
+    const modeScale = mode === 'originalTarget' ? 0.92 : mode === 'strategicTarget' ? 0.78 : 1;
+
+    visibleSalesTargets.forEach((st) => {
+      const cells = emptyCells();
+      st.brandTargets.forEach((bt) => {
+        if (mode === 'strategicTarget' && !bt.isStrategic) return;
+        const bk = normalizeBrandKey(bt.brand);
+        cells[bk].t += Math.round(bt.targetWan * multiplier * modeScale);
+      });
+      visibleSalesContracts
+        .filter((sc) => sc.owner === st.owner)
+        .forEach((sc) => {
+          const bk = normalizeBrandKey(sc.brand);
+          cells[bk].a += Math.round(((sc.amount || 0) / 10000) * multiplier);
+        });
+      // 若当期尚无直接绑定合同，用已签约商机自动回填
+      if (cells.huawei.a + cells.sangfor.a + cells.ipg.a + cells.wenting.a === 0) {
+        visibleProjects
+          .filter((p) => p.salesOwner === st.owner && p.projectStatus === '签约')
+          .forEach((p) => {
+            const bk = normalizeBrandKey(p.brand);
+            cells[bk].a += Math.round((p.expectedAmount / 10000) * multiplier);
+          });
+      }
+
+      const repNode: PivotNode = {
+        id: `rep-${st.id}`,
+        name: st.owner,
+        level: 'rep',
+        roleHint: `主管 ${st.leader}`,
+        ...cells,
+      };
+      const teamName = `${st.leader}团队`;
+      if (!deptMap.has(st.dept)) deptMap.set(st.dept, new Map());
+      const tMap = deptMap.get(st.dept)!;
+      const arr = tMap.get(teamName) || [];
+      arr.push(repNode);
+      tMap.set(teamName, arr);
+    });
+
+    const result: PivotNode[] = [];
+    let dIdx = 1;
+    deptMap.forEach((tMap, deptName) => {
+      const deptCells = emptyCells();
+      const teamNodes: PivotNode[] = [];
+      let tIdx = 1;
+      tMap.forEach((reps, teamName) => {
+        const teamCells = emptyCells();
+        reps.forEach((r) => addCells(teamCells, r));
+        addCells(deptCells, teamCells);
+        teamNodes.push({
+          id: `team-${dIdx}-${tIdx}`,
+          name: teamName,
+          level: 'team',
+          ...teamCells,
+          children: reps,
+        });
+        tIdx += 1;
+      });
+      result.push({
+        id: `dept-${dIdx}`,
+        name: deptName,
+        level: 'dept',
+        ...deptCells,
+        children: teamNodes,
+      });
+      dIdx += 1;
+    });
+    return result;
+  }, [mode, multiplier, visibleProjects, visibleSalesContracts, visibleSalesTargets]);
+
+  const liveBrandDefs: BrandDef[] = useMemo(() => {
+    const labels: { key: BrandDef['key']; label: string }[] = [
+      { key: 'huawei', label: '华为' },
+      { key: 'sangfor', label: '深信服' },
+      { key: 'ipg', label: 'IPG' },
+      { key: 'wenting', label: '文亭' },
+    ];
+    return labels.map(({ key, label }) => {
+      const target = pivotTree.reduce((s, n) => s + n[key].t, 0);
+      const actual = pivotTree.reduce((s, n) => s + n[key].a, 0);
+      const opp = Math.round(
+        visibleProjects
+          .filter((p) => p.projectStatus === '跟单中' && normalizeBrandKey(p.brand) === key)
+          .reduce((s, p) => s + p.expectedAmount / 10000, 0)
+      );
+      return { key, label, target, actual, opp };
+    });
+  }, [pivotTree, visibleProjects]);
 
   const visibleBrands = useMemo(
-    () => (brandFilter === '全部品牌' ? BRAND_KEYS : BRAND_KEYS.filter((b) => b.label === brandFilter)),
-    [brandFilter]
+    () => (brandFilter === '全部品牌' ? liveBrandDefs : liveBrandDefs.filter((b) => b.label === brandFilter)),
+    [brandFilter, liveBrandDefs]
   );
 
-  const pivotRows = useMemo(
-    () => [
-      {
-        dept: '大客户销售部',
-        huawei: { t: Math.round(1100 * multiplier), a: Math.round(1340 * multiplier) },
-        sangfor: { t: Math.round(800 * multiplier), a: Math.round(920 * multiplier) },
-        ipg: { t: Math.round(450 * multiplier), a: Math.round(512 * multiplier) },
-        wenting: { t: Math.round(250 * multiplier), a: Math.round(240 * multiplier) },
-      },
-      {
-        dept: '销售一部',
-        huawei: { t: Math.round(950 * multiplier), a: Math.round(1180 * multiplier) },
-        sangfor: { t: Math.round(750 * multiplier), a: Math.round(842 * multiplier) },
-        ipg: { t: Math.round(400 * multiplier), a: Math.round(450 * multiplier) },
-        wenting: { t: Math.round(300 * multiplier), a: Math.round(270 * multiplier) },
-      },
-      {
-        dept: '客户经营部',
-        huawei: { t: Math.round(260 * multiplier), a: Math.round(290 * multiplier) },
-        sangfor: { t: Math.round(310 * multiplier), a: Math.round(344 * multiplier) },
-        ipg: { t: Math.round(150 * multiplier), a: Math.round(160 * multiplier) },
-        wenting: { t: Math.round(80 * multiplier), a: Math.round(70 * multiplier) },
-      },
-      {
-        dept: '软件开发部',
-        huawei: { t: Math.round(120 * multiplier), a: Math.round(95 * multiplier) },
-        sangfor: { t: Math.round(130 * multiplier), a: Math.round(110 * multiplier) },
-        ipg: { t: Math.round(90 * multiplier), a: Math.round(65 * multiplier) },
-        wenting: { t: Math.round(60 * multiplier), a: Math.round(40 * multiplier) },
-      },
-    ],
-    [multiplier]
-  );
+  const pivotRows = pivotTree;
+
+  const toggleExpandAll = (expand: boolean) => {
+    const next: Record<string, boolean> = {};
+    const walk = (nodes: PivotNode[]) => {
+      nodes.forEach((n) => {
+        if (n.children && n.children.length > 0) {
+          next[n.id] = expand;
+          walk(n.children);
+        }
+      });
+    };
+    walk(pivotTree);
+    setExpandedNodes(next);
+  };
+
+  const flattenedVisibleNodes = useMemo(() => {
+    const out: PivotNode[] = [];
+    const walk = (nodes: PivotNode[]) => {
+      nodes.forEach((n) => {
+        out.push(n);
+        if (n.children && n.children.length > 0 && expandedNodes[n.id]) {
+          walk(n.children);
+        }
+      });
+    };
+    walk(pivotTree);
+    return out;
+  }, [pivotTree, expandedNodes]);
 
   const brandBarOption: EChartsOption = useMemo(() => {
     const targets = visibleBrands.map((b) => Math.round(b.target * multiplier));
     const actuals = visibleBrands.map((b) => Math.round(b.actual * multiplier));
     const opps = visibleBrands.map((b) => Math.round(b.opp * multiplier));
+    const achieveRates = visibleBrands.map((_, i) =>
+      targets[i] > 0 ? Number(((actuals[i] / targets[i]) * 100).toFixed(1)) : 0
+    );
 
     return {
       tooltip: createRichAxisTooltip({
         unit: '万',
         pointerType: 'shadow',
-        valueFormatter: (v) => `¥${v.toLocaleString('zh-CN')}万`,
+        valueFormatter: (v, name) =>
+          name === '达成率' ? `${v.toFixed(1)}%` : `¥${v.toLocaleString('zh-CN')}万`,
         footerFormatter: (items) => {
           const idx = items[0]?.dataIndex ?? 0;
           const t = targets[idx] || 1;
@@ -111,50 +267,50 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           const delta = a - t;
           const ok = pct >= 100;
           return `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;">
-            <span style="color:#64748B;">目标达成 (${delta >= 0 ? '+' : ''}¥${delta}万)</span>
+            <span style="color:#64748B;">目标差额 (${delta >= 0 ? '+' : ''}¥${delta}万)</span>
             <span style="background:${ok ? '#ECFDF5' : '#FFFBEB'};color:${ok ? '#0F8A5F' : '#B45309'};padding:1px 7px;border-radius:999px;font-weight:700;font-variant-numeric:tabular-nums;">${pct.toFixed(1)}%</span>
           </div>`;
         },
       }),
       legend: { bottom: 0, itemGap: 18, textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted } },
-      grid: { left: 8, right: 16, top: 26, bottom: 32, containLabel: true },
+      grid: { left: 8, right: 14, top: 30, bottom: 34, containLabel: true },
       xAxis: { type: 'category', data: visibleBrands.map((b) => b.label), axisLine: { show: false } },
-      yAxis: {
-        type: 'value',
-        axisLabel: { formatter: '{value}万', color: OA_CHART_COLORS.muted, fontSize: 11 },
-        splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
-      },
+      yAxis: [
+        {
+          type: 'value',
+          axisLabel: { formatter: '{value}万', color: OA_CHART_COLORS.muted, fontSize: 11 },
+          splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
+        },
+        {
+          type: 'value',
+          min: 0,
+          max: 150,
+          axisLabel: { formatter: '{value}%', color: OA_CHART_COLORS.muted, fontSize: 10.5 },
+          splitLine: { show: false },
+        },
+      ],
       series: [
         {
           name: '目标',
           type: 'bar',
           barMaxWidth: 26,
-          barGap: '18%',
+          barGap: '20%',
           data: targets,
-          itemStyle: { color: '#D4E0F7', borderRadius: [5, 5, 0, 0] },
+          itemStyle: { color: '#DCE6F9', borderRadius: [6, 6, 0, 0] },
           emphasis: { focus: 'series' },
+          blur: { itemStyle: { opacity: 0.25 } },
         },
         {
           name: mode === 'strategicTarget' ? '签约' : '实际',
           type: 'bar',
           barMaxWidth: 26,
-          data: actuals.map((val, i) => {
-            const pct = targets[i] > 0 ? (val / targets[i]) * 100 : 0;
-            return {
-              value: val,
-              label: {
-                show: true,
-                position: 'top',
-                distance: 5,
-                formatter: `${pct.toFixed(1)}%`,
-                color: pct >= 100 ? '#0F8A5F' : '#B45309',
-                fontSize: 10.5,
-                fontWeight: 700,
-              },
-            };
-          }),
-          itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [5, 5, 0, 0] },
-          emphasis: { focus: 'series' },
+          data: actuals,
+          itemStyle: { color: vGradient('#2356D8', '#5280F5'), borderRadius: [6, 6, 0, 0] },
+          emphasis: {
+            focus: 'series',
+            itemStyle: { shadowBlur: 12, shadowColor: 'rgba(35,86,216,0.25)' },
+          },
+          blur: { itemStyle: { opacity: 0.25 } },
         },
         ...(mode === 'strategicTarget'
           ? [
@@ -163,123 +319,59 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                 type: 'bar' as const,
                 barMaxWidth: 26,
                 data: opps,
-                itemStyle: { color: vGradient('#0F8A5F', '#2DB887'), borderRadius: [5, 5, 0, 0] },
+                itemStyle: { color: vGradient('#0E7490', '#22B8CF'), borderRadius: [6, 6, 0, 0] },
                 emphasis: { focus: 'series' as const },
+                blur: { itemStyle: { opacity: 0.25 } },
               },
             ]
           : []),
+        {
+          name: '达成率',
+          type: 'line',
+          yAxisIndex: 1,
+          smooth: 0.35,
+          symbol: 'circle',
+          symbolSize: 8,
+          data: achieveRates,
+          lineStyle: { color: '#0F8A5F', width: 2.4 },
+          itemStyle: { color: '#0F8A5F', borderColor: '#FFFFFF', borderWidth: 2 },
+          label: {
+            show: true,
+            position: 'top',
+            distance: 6,
+            formatter: '{c}%',
+            color: '#0F8A5F',
+            fontSize: 10.5,
+            fontWeight: 700,
+          },
+          markLine: {
+            symbol: ['none', 'none'],
+            silent: true,
+            lineStyle: { color: '#94A3B8', type: 'dashed', width: 1 },
+            label: {
+              position: 'insideEndTop',
+              formatter: '100%达标线',
+              fontSize: 10,
+              color: '#64748B',
+            },
+            data: [{ yAxis: 100 }],
+          },
+        },
       ],
     };
   }, [multiplier, mode, visibleBrands]);
 
   if (mode === 'customerOp') {
-    const contributionValues = [1285, 1060, 940, 825, 760, 645, 580, 495];
-    const contributionTotal = contributionValues.reduce((s, v) => s + v, 0);
-
-    const customerContributionOption: EChartsOption = {
-      tooltip: createRichAxisTooltip({
-        pointerType: 'none',
-        valueFormatter: (v) => `¥${v.toLocaleString('zh-CN')}万`,
-        footerFormatter: (items) => {
-          const val = Number(items[0]?.value ?? 0);
-          const share = contributionTotal > 0 ? ((val / contributionTotal) * 100).toFixed(1) : '0.0';
-          return `<div style="display:flex;align-items:center;justify-content:space-between;gap:14px;">
-            <span style="color:#64748B;">占核心客户 TOP 8 签约比重</span>
-            <span style="background:#EEF3FF;color:#1D46B8;padding:1px 7px;border-radius:999px;font-weight:700;font-variant-numeric:tabular-nums;">${share}%</span>
-          </div>`;
-        },
-      }),
-      grid: { left: 8, right: 68, top: 10, bottom: 4, containLabel: true },
-      xAxis: {
-        type: 'value',
-        max: 1450,
-        axisLabel: {
-          formatter: (v: number) => `¥${v}万`,
-          color: OA_CHART_COLORS.muted,
-          fontSize: 11,
-        },
-        splitLine: { lineStyle: { color: OA_CHART_COLORS.grid, type: 'dashed' } },
-      },
-      yAxis: {
-        type: 'category',
-        inverse: true,
-        axisLine: { show: false },
-        axisTick: { show: false },
-        axisLabel: {
-          margin: 12,
-          formatter: (name: string, index: number) => {
-            const r = index + 1;
-            const k = r === 1 ? 'r1' : r <= 3 ? 'r2' : 'rn';
-            return `{${k}|${String(r).padStart(2, '0')}}  {lbl|${name}}`;
-          },
-          rich: {
-            r1: {
-              width: 20,
-              height: 18,
-              lineHeight: 18,
-              align: 'center',
-              borderRadius: 5,
-              backgroundColor: '#2356D8',
-              color: '#FFFFFF',
-              fontSize: 10,
-              fontWeight: 700,
-            },
-            r2: {
-              width: 20,
-              height: 18,
-              lineHeight: 18,
-              align: 'center',
-              borderRadius: 5,
-              backgroundColor: '#EEF3FF',
-              color: '#1D46B8',
-              fontSize: 10,
-              fontWeight: 700,
-            },
-            rn: {
-              width: 20,
-              height: 18,
-              lineHeight: 18,
-              align: 'center',
-              borderRadius: 5,
-              backgroundColor: '#F1F5F9',
-              color: '#64748B',
-              fontSize: 10,
-              fontWeight: 600,
-            },
-            lbl: { color: OA_CHART_COLORS.ink, fontSize: 12, fontWeight: 500 },
-          },
-        },
-        data: ['迈瑞医疗', '华强智造', '比亚迪精密', '南方电网', '顺丰科技', '广发证券', '招商局港口', '大族激光'],
-      },
-      series: [
-        {
-          name: '年度签约产出',
-          type: 'bar',
-          barWidth: 12,
-          showBackground: true,
-          backgroundStyle: { color: '#F1F5F9', borderRadius: 6 },
-          data: contributionValues.map((v, i) => ({
-            value: v,
-            itemStyle: {
-              borderRadius: 6,
-              color:
-                i < 3
-                  ? hGradient('#1B44B0', '#4C7CF3')
-                  : hGradient('#5B87F6', '#93B4FA'),
-            },
-          })),
-          label: {
-            show: true,
-            position: 'right',
-            distance: 8,
-            formatter: (p: { value: unknown }) => `¥${Number(p.value).toLocaleString('zh-CN')}万`,
-            color: '#334155',
-            fontSize: 11,
-            fontWeight: 600,
-          },
-        },
-      ],
-    };
+    const customerRankItems = [
+      { id: 'c1', name: '迈瑞医疗', subtitle: '医疗器械 · 战略KA', value: 1285 },
+      { id: 'c2', name: '华强智造', subtitle: '高端制造 · 战略KA', value: 1060 },
+      { id: 'c3', name: '比亚迪精密', subtitle: '汽车制造 · 战略KA', value: 940 },
+      { id: 'c4', name: '南方电网', subtitle: '能源央企 · 核心客户', value: 825 },
+      { id: 'c5', name: '顺丰科技', subtitle: '物流科技 · 核心客户', value: 760 },
+      { id: 'c6', name: '广发证券', subtitle: '证券金融 · 核心客户', value: 645 },
+      { id: 'c7', name: '招商局港口', subtitle: '港口物流 · 重点客户', value: 580 },
+      { id: 'c8', name: '大族激光', subtitle: '装备制造 · 重点客户', value: 495 },
+    ];
 
     return (
       <PageShell>
@@ -292,7 +384,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
 
         <div className="grid grid-cols-1 gap-4 p-6 pt-2 lg:grid-cols-12">
           <SurfaceCard title="核心客户价值贡献 TOP 8（签约产出）" icon={<BarChart3 className="h-3.5 w-3.5" />} tone="brand" className="lg:col-span-7">
-            <EChart option={customerContributionOption} height={292} />
+            <BenchmarkRankChart items={customerRankItems} variant="amount" />
           </SurfaceCard>
           <SurfaceCard title="产出结构" icon={<Sparkles className="h-3.5 w-3.5" />} tone="emerald" className="lg:col-span-5">
             <div className="space-y-4">
@@ -345,7 +437,9 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
                   { brand: '文亭', clients: 9, newPct: '92.4%', renewPct: '88.0%', totalVal: 89.9 },
                 ].map((row) => (
                   <tr key={row.brand} className="oa-row">
-                    <td className="px-5 py-3"><StatusBadge value={row.brand} /></td>
+                    <td className="px-5 py-3">
+                      <VendorLogo brand={row.brand} size="sm" variant="tile" showName />
+                    </td>
                     <td className="px-3 py-3 text-right tabular-nums text-slate-700">{row.clients}</td>
                     <td className="px-3 py-3 text-right tabular-nums text-slate-700">{row.newPct}</td>
                     <td className="px-3 py-3 text-right tabular-nums text-slate-700">{row.renewPct}</td>
@@ -381,46 +475,20 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     );
   }
 
-  const renderTriple = (cell: { t: number; a: number }, emphasize = false) => {
-    const pctNum = cell.t > 0 ? (cell.a / cell.t) * 100 : 0;
-    const pct = pctNum.toFixed(1);
-    const hit = pctNum >= 100;
-    return (
-      <div className="space-y-1 text-right tabular-nums">
-        <div className="flex items-baseline justify-end gap-1.5">
-          <span className={`font-bold ${emphasize ? 'text-[#2356D8]' : 'text-slate-900'}`}>
-            {cell.a.toLocaleString('zh-CN')}
-          </span>
-          <span
-            className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ring-1 ring-inset ${
-              hit
-                ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
-                : 'bg-amber-50 text-[#B45309] ring-amber-200/80'
-            }`}
-          >
-            {pct}%
-          </span>
-        </div>
-        <div className="ml-auto h-1 w-20 overflow-hidden rounded-full bg-[#E8EDF5]">
-          <div
-            className={`h-full rounded-full ${hit ? 'bg-[#0F8A5F]' : 'bg-[#D97706]'}`}
-            style={{ width: `${Math.min(100, Math.round(pctNum))}%` }}
-          />
-        </div>
-        <div className="text-[10.5px] text-slate-400">目标 {cell.t.toLocaleString('zh-CN')}</div>
-      </div>
-    );
-  };
-
   const exportPivotCsv = () => {
-    const headers = ['部门', '合计实际', '合计目标', ...visibleBrands.map((b) => `${b.label}实际`)];
-    const rows = pivotRows.map((row) => {
+    if (!hasPermission('data:export')) {
+      pushToast('权限拦截：当前账号无「数据导出」权限，已拒绝导出透视表', 'warning');
+      return;
+    }
+    const headers = ['层级', '组织/人员', '合计实际', '合计目标', ...visibleBrands.map((b) => `${b.label}实际`)];
+    const rows = flattenedVisibleNodes.map((row) => {
       const sumA = visibleBrands.reduce((s, b) => s + row[b.key].a, 0);
       const sumT = visibleBrands.reduce((s, b) => s + row[b.key].t, 0);
-      return [row.dept, sumA, sumT, ...visibleBrands.map((b) => row[b.key].a)];
+      const levelLabel = row.level === 'dept' ? '部门' : row.level === 'team' ? '小组' : '业务员';
+      return [levelLabel, row.name, sumA, sumT, ...visibleBrands.map((b) => row[b.key].a)];
     });
-    exportSafeCsv(`业绩透视_${quarter}_${brandFilter}`, headers, rows);
-    pushToast('已安全导出透视表', 'success');
+    exportSafeCsv(`业绩透视_${year}_${quarter}_${contractType}_${brandFilter}`, headers, rows);
+    pushToast('已安全导出三级业绩透视表', 'success');
   };
 
   const ratioSum = ratioDraft.q1 + ratioDraft.q2 + ratioDraft.q3 + ratioDraft.q4;
@@ -428,7 +496,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
   return (
     <PageShell>
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <SegmentedTabs
             layoutId={`ana-q-${mode}`}
             value={quarter}
@@ -438,23 +506,38 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
               label: q === 'ALL' ? '全年' : q,
             }))}
           />
-          <span className="hidden text-xs tabular-nums text-slate-400 md:inline">
-            Q1 {targetRatios.q1}% · Q2 {targetRatios.q2}% · Q3 {targetRatios.q3}% · Q4 {targetRatios.q4}%
-          </span>
+          <SegmentedTabs
+            layoutId={`ana-year-${mode}`}
+            value={year}
+            onChange={(v) => setYear(v as '2026' | '2025')}
+            options={[
+              { value: '2026', label: '2026' },
+              { value: '2025', label: '2025' },
+            ]}
+          />
+          <SegmentedTabs
+            layoutId={`ana-type-${mode}`}
+            value={contractType}
+            onChange={(v) => setContractType(v as '全部' | '新购' | '续费')}
+            options={[
+              { value: '全部', label: '全部合同' },
+              { value: '新购', label: '新购' },
+              { value: '续费', label: '续费' },
+            ]}
+          />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <FilterPillGroup
+            layoutId={`ana-brand-${mode}`}
             value={brandFilter}
-            onChange={(e) => setBrandFilter(e.target.value)}
-            className="oa-input h-8 w-auto py-1 text-xs"
-          >
-            <option>全部品牌</option>
-            <option>华为</option>
-            <option>深信服</option>
-            <option>IPG</option>
-            <option>文亭</option>
-          </select>
+            onChange={setBrandFilter}
+            options={['全部品牌', '华为', '深信服', 'IPG', '文亭'].map((b) => ({
+              value: b,
+              label: b === '全部品牌' ? '全部' : b,
+              icon: b !== '全部品牌' ? <VendorLogo brand={b} size="xs" /> : undefined,
+            }))}
+          />
           <button
             type="button"
             onClick={() => {
@@ -464,11 +547,11 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
             className="oa-btn-ghost h-8 text-xs"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            调整比例
+            季度比例
           </button>
           <button type="button" onClick={exportPivotCsv} className="oa-btn-brand h-8 px-3.5 text-xs">
             <Download className="h-3.5 w-3.5" />
-            导出透视表
+            导出
           </button>
         </div>
       </FilterToolbar>
@@ -478,74 +561,17 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           <EChart option={brandBarOption} height={240} />
         </SurfaceCard>
 
-        <SurfaceCard
-          title={`部门 × 品牌透视表${brandFilter !== '全部品牌' ? ` · ${brandFilter}` : ''}`}
-          icon={<Layers className="h-3.5 w-3.5" />}
-          tone="emerald"
-          extra={<span className="text-xs text-slate-400">单位：万元</span>}
-          noPadding
-        >
-          <div className="overflow-x-auto">
-            <table className="oa-table min-w-[640px] text-xs">
-              <thead>
-                <tr className="divide-x divide-[#EDF2F7]">
-                  <th className="sticky left-0 z-20 bg-[#F6F8FB] px-5 py-2.5">部门</th>
-                  <th className="bg-[#EEF3FF]/60 px-4 py-2.5 text-right text-[#1D46B8]">
-                    {brandFilter === '全部品牌' ? '总业绩' : `${brandFilter}小计`}
-                  </th>
-                  {visibleBrands.map((b) => (
-                    <th key={b.key} className="px-4 py-2.5 text-right">
-                      {b.label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {pivotRows.map((row) => {
-                  const totalCell = {
-                    t: visibleBrands.reduce((s, b) => s + row[b.key].t, 0),
-                    a: visibleBrands.reduce((s, b) => s + row[b.key].a, 0),
-                  };
-                  return (
-                    <tr key={row.dept} className="oa-row group divide-x divide-[#EDF2F7]">
-                      <td className="sticky left-0 z-10 bg-white px-5 py-3 font-semibold text-slate-900 transition-colors group-hover:bg-[#F5F8FF] group-hover:text-[#2356D8]">
-                        {row.dept}
-                      </td>
-                      <td className="bg-[#F8FAFF] px-4 py-3">{renderTriple(totalCell, true)}</td>
-                      {visibleBrands.map((b) => (
-                        <td key={b.key} className="px-4 py-3">
-                          {renderTriple(row[b.key])}
-                        </td>
-                      ))}
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr className="divide-x divide-[#E2E8F0]">
-                  <td className="sticky left-0 z-10 bg-[#F6F8FB] px-5 py-3 font-bold text-slate-900">全公司合计</td>
-                  <td className="bg-[#EEF3FF]/70 px-4 py-3">
-                    {renderTriple(
-                      {
-                        t: pivotRows.reduce((s, r) => s + visibleBrands.reduce((sb, b) => sb + r[b.key].t, 0), 0),
-                        a: pivotRows.reduce((s, r) => s + visibleBrands.reduce((sb, b) => sb + r[b.key].a, 0), 0),
-                      },
-                      true
-                    )}
-                  </td>
-                  {visibleBrands.map((b) => (
-                    <td key={b.key} className="px-4 py-3">
-                      {renderTriple({
-                        t: pivotRows.reduce((s, r) => s + r[b.key].t, 0),
-                        a: pivotRows.reduce((s, r) => s + r[b.key].a, 0),
-                      })}
-                    </td>
-                  ))}
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </SurfaceCard>
+        <OrgPerformanceMatrix
+          title={`组织业绩透视${brandFilter !== '全部品牌' ? ` · ${brandFilter}` : ''}`}
+          nodes={pivotRows}
+          brands={visibleBrands}
+          brandFilterLabel={brandFilter}
+          expandedNodes={expandedNodes}
+          onToggleNode={(id) =>
+            setExpandedNodes((prev) => ({ ...prev, [id]: !prev[id] }))
+          }
+          onToggleExpandAll={toggleExpandAll}
+        />
       </div>
 
       {/* 季度权重就地调整弹窗 */}
@@ -571,18 +597,31 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           </button>
         }
       >
-        <div className="grid grid-cols-2 gap-3 text-xs">
+        <div className="space-y-3 text-xs">
           {(['q1', 'q2', 'q3', 'q4'] as const).map((k) => (
-            <div key={k}>
-              <label className="mb-1 block font-medium uppercase text-slate-600">{k} (%)</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={ratioDraft[k]}
-                onChange={(e) => setRatioDraft((prev) => ({ ...prev, [k]: Number(e.target.value) || 0 }))}
-                className="oa-input tabular-nums"
-              />
+            <div key={k} className="rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] p-2.5">
+              <div className="mb-1 flex items-center justify-between">
+                <label className="font-semibold uppercase text-slate-700">{k} 季度权重</label>
+                <span className="font-mono font-bold text-[#2356D8]">{ratioDraft[k]}%</span>
+              </div>
+              <div className="flex items-center gap-3">
+                <input
+                  type="range"
+                  min={0}
+                  max={60}
+                  value={ratioDraft[k]}
+                  onChange={(e) => setRatioDraft((prev) => ({ ...prev, [k]: Number(e.target.value) || 0 }))}
+                  className="flex-1 accent-[#2356D8]"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={ratioDraft[k]}
+                  onChange={(e) => setRatioDraft((prev) => ({ ...prev, [k]: Number(e.target.value) || 0 }))}
+                  className="oa-input h-7 w-16 py-0 text-right tabular-nums"
+                />
+              </div>
             </div>
           ))}
         </div>

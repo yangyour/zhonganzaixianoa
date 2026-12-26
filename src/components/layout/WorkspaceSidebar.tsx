@@ -24,6 +24,7 @@ interface WorkspaceSidebarProps {
   onToggleCollapse: () => void;
   todoCount: number;
   unreadCount: number;
+  isAdmin?: boolean;
   onOpenCommand: () => void;
 }
 
@@ -43,6 +44,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   onToggleCollapse,
   todoCount,
   unreadCount,
+  isAdmin = true,
   onOpenCommand,
 }) => {
   const location = useLocation();
@@ -56,6 +58,23 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     setFilterText('');
     setFilterOpen(false);
   }, [activeModule.id]);
+
+  // 自动应用分组 defaultCollapsed，但若当前路由落在该分组内则自动展开
+  useEffect(() => {
+    setCollapsedGroups((prev) => {
+      const next = { ...prev };
+      for (const node of activeModule.sidebar) {
+        if (!isNavGroup(node)) continue;
+        const hasActive = node.children.some((c) => c.path === location.pathname);
+        if (hasActive) {
+          next[node.key] = false;
+        } else if (node.defaultCollapsed && next[node.key] === undefined) {
+          next[node.key] = true;
+        }
+      }
+      return next;
+    });
+  }, [activeModule, location.pathname]);
 
   useEffect(() => {
     if (!filterOpen) return;
@@ -223,10 +242,13 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           </NavTooltip>
         ) : (
           <>
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
               <span className={`h-2 w-2 shrink-0 rounded-full ${activeAccent.dot}`} />
               <span className="truncate text-xs font-semibold text-slate-700">
                 {activeModule.name}
+              </span>
+              <span className="rounded bg-[#E7EDF5] px-1.5 py-0.2 font-mono text-[10px] font-medium tabular-nums text-slate-500">
+                {totalLeaves}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-0.5">
@@ -336,7 +358,10 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               }
 
               return (
-                <div key={node.key} className={idx > 0 ? 'pt-2.5' : 'pt-0.5'}>
+                <div
+                  key={node.key}
+                  className={idx > 0 ? 'mt-2 border-t border-[#E4EAF2] pt-2.5' : 'pt-0.5'}
+                >
                   <button
                     type="button"
                     onClick={() => toggleGroup(node.key)}
@@ -346,6 +371,11 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                       <span className="truncate text-[11px] font-semibold tracking-wide text-slate-400 group-hover:text-slate-700">
                         {node.label}
                       </span>
+                      {isClosed && (
+                        <span className="rounded bg-[#E5EBF3] px-1 text-[9.5px] font-medium tabular-nums text-slate-500">
+                          {node.children.length}
+                        </span>
+                      )}
                       {isClosed && hasActiveChild && (
                         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2356D8]" />
                       )}
@@ -381,43 +411,72 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         )}
       </nav>
 
-      {/* 底部极简快捷条 */}
+      {/* 底部极简快捷条（管理后台仅管理员可见，普通岗位直达全局命令面板） */}
       <div className="shrink-0 border-t border-[#E2E8F0] px-2 py-1.5">
         {collapsed ? (
           <div className="flex justify-center">
-            <NavTooltip label="管理后台" subtitle="组织机构与系统管理">
-              <button
-                type="button"
-                onClick={() => navigate('/admin/organization/orguser')}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
-                aria-label="进入管理后台"
-              >
-                <Settings className="h-4 w-4" strokeWidth={1.85} />
-              </button>
-            </NavTooltip>
+            {isAdmin ? (
+              <NavTooltip label="管理后台" subtitle="组织机构与系统管理">
+                <button
+                  type="button"
+                  onClick={() => navigate('/admin/organization/orguser')}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
+                  aria-label="进入管理后台"
+                >
+                  <Settings className="h-4 w-4" strokeWidth={1.85} />
+                </button>
+              </NavTooltip>
+            ) : (
+              <NavTooltip label="快速搜索跳转" subtitle="⌘K">
+                <button
+                  type="button"
+                  onClick={onOpenCommand}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white hover:text-[#2356D8]"
+                  aria-label="打开全局命令面板"
+                >
+                  <Search className="h-4 w-4" strokeWidth={1.85} />
+                </button>
+              </NavTooltip>
+            )}
           </div>
         ) : (
           <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => navigate('/admin/organization/orguser')}
-              className="group flex flex-1 items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] font-medium text-slate-500 transition hover:bg-white/85 hover:text-[#2356D8]"
-            >
-              <Settings
-                className="h-3.5 w-3.5 text-slate-400 transition-transform duration-300 group-hover:rotate-45 group-hover:text-[#2356D8]"
-                strokeWidth={1.9}
-              />
-              <span>管理后台</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenCommand}
-              className="flex items-center gap-1 rounded-md border border-[#D8E0EB] bg-white px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 transition hover:border-[#2356D8]/45 hover:text-[#2356D8]"
-              title="打开全局命令面板"
-            >
-              <Search className="h-2.5 w-2.5" />
-              <kbd className="font-sans">⌘K</kbd>
-            </button>
+            {isAdmin ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate('/admin/organization/orguser')}
+                  className="group flex flex-1 items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] font-medium text-slate-500 transition hover:bg-white/85 hover:text-[#2356D8]"
+                >
+                  <Settings
+                    className="h-3.5 w-3.5 text-slate-400 transition-transform duration-300 group-hover:rotate-45 group-hover:text-[#2356D8]"
+                    strokeWidth={1.9}
+                  />
+                  <span>管理后台</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenCommand}
+                  className="flex items-center gap-1 rounded-md border border-[#D8E0EB] bg-white px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 transition hover:border-[#2356D8]/45 hover:text-[#2356D8]"
+                  title="打开全局命令面板"
+                >
+                  <Search className="h-2.5 w-2.5" />
+                  <kbd className="font-sans">⌘K</kbd>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenCommand}
+                className="flex flex-1 items-center justify-between rounded-lg border border-[#D8E0EB] bg-white px-2.5 py-1 text-[11px] font-medium text-slate-500 transition hover:border-[#2356D8]/45 hover:text-[#2356D8]"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Search className="h-3 w-3" />
+                  <span>快速跳转页面</span>
+                </span>
+                <kbd className="font-sans text-[10px] text-slate-400">⌘K</kbd>
+              </button>
+            )}
           </div>
         )}
       </div>
