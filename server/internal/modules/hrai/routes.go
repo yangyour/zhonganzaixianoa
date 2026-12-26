@@ -101,6 +101,20 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	for _, kind := range []string{"iron-triangle-recommend", "delivery-dispatch-recommend", "offboard-successor-recommend"} {
 		core.GET("/ai/"+kind, m.recommend(kind))
 	}
+	core.POST("/ai/iron-triangle", m.recommend("iron-triangle-recommend"))
+	core.POST("/ai/tech-dispatch", m.recommend("delivery-dispatch-recommend"))
+	core.POST("/ai/handover-successor", hr, m.recommend("offboard-successor-recommend"))
+	core.POST("/ai/vendor-cert-readiness", m.vendorReadiness)
+	core.GET("/ai/credential-audit", hr, m.credentialAudit)
+	core.POST("/ai/leave-conflict", m.leaveConflict)
+	core.POST("/ai/resume-parse", hr, m.parseResume)
+	core.POST("/ai/interview-copilot", hr, m.interviewAdvice)
+	talentHR.POST("/ai/talent-roi", m.roi)
+	talentHR.POST("/ai/discover-contributions", m.discoverContributions)
+	talentHR.POST("/ai/portrait-mine", m.minePortrait)
+	for _, kind := range []string{"perf-calibration", "competency-anchor", "retention-merit", "idp-draft"} {
+		talentHR.POST("/ai/"+kind, m.talentAdvice(kind))
+	}
 	ai := auth.Group("/ai", m.feature("synergy.portal"))
 	ai.GET("/llm-config", admin, m.getLLMConfig)
 	ai.PUT("/llm-config", admin, m.saveLLMConfig)

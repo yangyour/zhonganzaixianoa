@@ -292,11 +292,41 @@ func (m module) recommend(kind string) gin.HandlerFunc {
 		}
 		var rows []recommendation
 		deliveryLoad := "0"
-		if kind == "delivery-dispatch-recommend" && m.Features.IsEnabled(c.Request.Context(), "consign.pmpDelivery") {
+		if kind != "offboard-successor-recommend" && m.Features.IsEnabled(c.Request.Context(), "consign.pmpDelivery") {
 			deliveryLoad = "(SELECT count(*) FROM del_pmp_orders d WHERE d.tech_lead_id=a.id AND d.pmp_stage<>'完成')"
 		}
 		brand := c.Query("vendorBrand")
-		err := m.db(c).Raw(`SELECT a.id employee_id,a.name,a.track,coalesce(a.dept_id=(SELECT dept_id FROM sys_users WHERE id=?),false) same_dept,
+		var in struct {
+			Brand, FromOwner string
+			IsDelivery       *bool
+		}
+		if c.Request.Method == "POST" {
+			if c.ShouldBindJSON(&in) != nil {
+				result(c, nil, errInvalid)
+				return
+			}
+			brand = strings.TrimSpace(in.Brand)
+			if in.IsDelivery != nil && !*in.IsDelivery && kind == "delivery-dispatch-recommend" {
+				tracks = []string{"售前方案"}
+			}
+			if kind == "offboard-successor-recommend" {
+				var ids []string
+				if e := m.db(c).Table("sys_users").Where("id=? OR name=?", in.FromOwner, in.FromOwner).Limit(2).Pluck("id", &ids).Error; e != nil {
+					result(c, nil, e)
+					return
+				}
+				if len(ids) != 1 {
+					result(c, nil, errInvalid)
+					return
+				}
+				source = ids[0]
+			}
+		}
+		extra := ""
+		if kind == "offboard-successor-recommend" && c.Request.Method == "POST" {
+			extra = "(SELECT count(*) FROM crm_customers WHERE owner_id=a.id) clients,(SELECT grade FROM hr_annual_growth_records WHERE employee_id=a.id ORDER BY year DESC LIMIT 1) grade,"
+		}
+		err := m.db(c).Raw(`SELECT a.id employee_id,a.name,a.track,a.title,u.dept_name,`+extra+`coalesce(a.dept_id=(SELECT dept_id FROM sys_users WHERE id=?),false) same_dept,
  (SELECT count(*) FROM hr_employee_certificates e WHERE e.employee_id=a.id AND expire_date>=current_date AND (?='' OR vendor_brand=?)) certificates,
  (SELECT count(*) FROM sal_projects p WHERE `+activeProjects+` AND a.id IN (owner_id,pre_sales_owner_id,delivery_owner_id)) projects, `+deliveryLoad+` deliveries
  FROM hr_employee_archives a JOIN sys_users u ON u.id=a.id WHERE a.status='active' AND u.status='active'
@@ -318,21 +348,53 @@ func (m module) recommend(kind string) gin.HandlerFunc {
 			}
 		}
 		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Score > rows[j].Score })
+		if c.Request.Method == "POST" {
+			team := gin.H{"preSales": nil, "delivery": nil}
+			out := make([]gin.H, 0, len(rows))
+			for _, r := range rows {
+				load := fmt.Sprintf("在途项目 %d 个，交付单 %d 个", r.Projects, r.Deliveries)
+				item := gin.H{"empId": r.EmployeeID, "name": r.Name, "title": r.Title, "reason": strings.Join(r.Reasons, "，")}
+				switch kind {
+				case "iron-triangle-recommend":
+					k := map[string]string{"售前方案": "preSales", "交付售后": "delivery"}[r.Track]
+					if k != "" && team[k] == nil {
+						item["hasBrandCert"], item["loadLabel"] = r.Certificates > 0 && brand != "", load
+						team[k] = item
+					}
+				case "delivery-dispatch-recommend":
+					item["matchedCertText"], item["loadText"], item["score"], item["isHeavyLoad"] = r.Reasons[1], load, r.Score, r.Projects+r.Deliveries >= 5
+				case "offboard-successor-recommend":
+					item["dept"], item["perfGrade"], item["currentClients"] = r.DeptName, r.Grade, r.Clients
+					item["matchedVendors"] = []string{}
+					item["draftRemark"] = fmt.Sprintf("由%s接手，当前负责 %d 家客户。", r.Name, r.Clients)
+				}
+				out = append(out, item)
+			}
+			if kind == "iron-triangle-recommend" {
+				result(c, team, err)
+			} else {
+				result(c, out, err)
+			}
+			return
+		}
 		advice(c, rows, "基础 50 分，同部门加 20 分，每张有效证书加 10 分（上限 30），每个在途项目或交付单减 4 分（上限 40）", err)
 	}
 }
 
 func (m module) roi(c *gin.Context) {
-	var rows []struct {
-		EmployeeID string   `json:"employeeId"`
-		AnnualCost float64  `json:"annualCost"`
-		Received   float64  `json:"received"`
-		ROI        *float64 `json:"roi"`
+	type roiRow struct {
+		Name, Title, DeptName, Track, Grade string
+		EmployeeID                          string   `json:"employeeId"`
+		AnnualCost                          float64  `json:"annualCost"`
+		Received                            float64  `json:"received"`
+		ROI                                 *float64 `json:"roi"`
 	}
+	var rows []roiRow
 	db := m.db(c)
 	var err error
 	if db.Dialector.Name() == "postgres" {
-		err = db.Raw(`SELECT a.id employee_id,p.base_salary*12 annual_cost,
+		err = db.Raw(`SELECT a.id employee_id,a.name,a.title,a.track,(SELECT dept_name FROM sys_users WHERE id=a.id) dept_name,
+ (SELECT grade FROM hr_annual_growth_records WHERE employee_id=a.id ORDER BY year DESC LIMIT 1) grade,p.base_salary*12 annual_cost,
  coalesce((SELECT sum(received_amount) FROM com_sales_contracts WHERE owner_id=a.id AND created_at>=date_trunc('year',current_date)),0) received
  FROM hr_employee_archives a JOIN LATERAL (SELECT base_salary FROM hr_payroll_slips WHERE employee_id=a.id AND month<=current_date ORDER BY month DESC LIMIT 1) p ON true
  WHERE a.status='active' ORDER BY a.id`).Scan(&rows).Error
@@ -345,18 +407,45 @@ func (m module) roi(c *gin.Context) {
  ORDER BY a.id`).Scan(&rows).Error
 	}
 	if rows == nil {
-		rows = make([]struct {
-			EmployeeID string   `json:"employeeId"`
-			AnnualCost float64  `json:"annualCost"`
-			Received   float64  `json:"received"`
-			ROI        *float64 `json:"roi"`
-		}, 0)
+		rows = []roiRow{}
 	}
 	for i, r := range rows {
 		if r.AnnualCost > 0 {
 			ratio := math.Round(r.Received/r.AnnualCost*100) / 100
 			rows[i].ROI = &ratio
 		}
+	}
+	if c.Request.Method == "POST" {
+		out := make([]gin.H, 0, len(rows))
+		var totalCost, totalOutput, avg float64
+		for _, r := range rows {
+			totalCost += r.AnnualCost
+			totalOutput += r.Received
+			ratio := 0.0
+			if r.ROI != nil {
+				ratio = *r.ROI
+			}
+			out = append(out, gin.H{"empId": r.EmployeeID, "name": r.Name, "title": r.Title, "dept": r.DeptName, "track": r.Track, "perfGrade": r.Grade, "annualCostWan": r.AnnualCost / 10000, "attributedOutputWan": r.Received / 10000, "roiMultiple": ratio, "outputNote": "本年新签合同已收金额"})
+		}
+		if totalCost > 0 {
+			avg = math.Round(totalOutput/totalCost*100) / 100
+		}
+		for _, row := range out {
+			high := row["annualCostWan"].(float64)*10000*float64(len(out)) >= totalCost
+			productive := row["roiMultiple"].(float64) >= avg && row["roiMultiple"].(float64) > 0
+			switch {
+			case high && productive:
+				row["quadrant"] = "高产领航标杆"
+			case productive:
+				row["quadrant"] = "高产低薪洼地"
+			case high:
+				row["quadrant"] = "高薪低效关注"
+			default:
+				row["quadrant"] = "新锐蓄力成长"
+			}
+		}
+		result(c, gin.H{"rows": out, "totalAnnualCostWan": totalCost / 10000, "totalAttributedWan": totalOutput / 10000, "avgRoiMultiple": avg}, err)
+		return
 	}
 	advice(c, rows, "本年新签合同实收金额 ÷ 最近月基本工资的 12 倍，成本为零时不计算", err)
 }

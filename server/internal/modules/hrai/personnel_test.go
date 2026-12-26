@@ -85,6 +85,31 @@ func testPersonnel(t *testing.T, d *shared.Deps, call func(string, string, strin
 		t.Fatal(raw)
 	}
 	call("POST", "/hr/salary-honors", fmt.Sprintf(`{"empId":%q,"afterSalary":6500,"reason":"晋升","changeType":"晋升调薪"}`, id), 409)
+	for _, kind := range []string{"retention-merit", "perf-calibration", "competency-anchor", "idp-draft"} {
+		path := "/hr/ai/" + kind
+		payload := fmt.Sprintf(`{"empId":%q,"draftGrade":"A","draftScore":91}`, id)
+		user("POST", path, payload, 403)
+		if body := call("POST", path, payload, 200); body == "" {
+			t.Fatal(kind)
+		}
+	}
+	call("POST", "/hr/ai/interview-copilot", fmt.Sprintf(`{"candidateId":%q}`, cand), 200)
+	call("POST", "/hr/ai/discover-contributions", `{"dismissedKeys":[]}`, 200)
+	call("POST", "/hr/ai/tech-dispatch", `{"brand":"华为","isDelivery":false}`, 200)
+	call("POST", "/hr/ai/iron-triangle", `{"brand":"华为"}`, 200)
+	call("POST", "/hr/ai/handover-successor", `{"fromOwner":"方明"}`, 200)
+	call("POST", "/hr/ai/leave-conflict", fmt.Sprintf(`{"leaveId":%q}`, lv), 200)
+	call("POST", "/hr/ai/talent-roi", "", 200)
+	call("GET", "/hr/ai/credential-audit", "", 200)
+	if b := call("POST", "/hr/ai/resume-parse", `{"rawText":"姓名：何测试，工作年限：4年，应聘岗位：高级售前，证书：华为认证"}`, 200); !strings.Contains(b, `"workYears":4`) {
+		t.Fatal(b)
+	}
+	if b := call("POST", "/hr/ai/portrait-mine", `{"track":"售前方案"}`, 200); !strings.Contains(b, "周测试") {
+		t.Fatal(b)
+	}
+	if b := call("POST", "/hr/ai/vendor-cert-readiness", `{"vendorStats":[{"brand":"华为"}]}`, 200); !strings.Contains(b, "周测试") {
+		t.Fatal(b)
+	}
 	call("POST", emp+"/lifecycle", `{"action":"离职归档","detail":"离职"}`, 200)
 	call("GET", "/hr/bootstrap", "", 200)
 }

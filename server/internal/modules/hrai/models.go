@@ -100,6 +100,10 @@ type talentGridRow struct {
 }
 
 type recommendation struct {
+	Title        string   `json:"title"`
+	DeptName     string   `json:"-"`
+	Grade        string   `json:"-"`
+	Clients      int      `json:"-"`
 	EmployeeID   string   `json:"employeeId"`
 	Name         string   `json:"name"`
 	Track        string   `json:"track"`
