@@ -44,6 +44,7 @@ import { ACTIVE_PROJECT_STAGES, SALES_SEVEN_STEPS } from '@/config/salesSevenSte
 import { API_MODE } from '@/services/http';
 import {
   advanceProjectStage as advanceProjectStageApi,
+  getMethodologyConfig,
   validateStageAdvanceGate,
 } from '@/services/api/methodology.api';
 import {
@@ -111,7 +112,7 @@ export const SalesProjectBoardPage: React.FC = () => {
     visibleProjects,
     visibleSalesTargets,
     customers,
-    methodologyConfig,
+    methodologyConfig: storedConfig,
     isFeatureEnabled,
     isProjectPriceApproved,
     updateProject,
@@ -120,6 +121,21 @@ export const SalesProjectBoardPage: React.FC = () => {
     hasPermission,
     pushToast,
   } = useOAStore();
+
+  const [methodologyConfig, setMethodologyConfig] = useState(storedConfig);
+  useEffect(() => {
+    if (API_MODE !== 'remote') {
+      setMethodologyConfig(storedConfig);
+      return;
+    }
+    const controller = new AbortController();
+    void getMethodologyConfig(storedConfig, controller.signal).then((result) => {
+      if (controller.signal.aborted) return;
+      if (result.source === 'remote') setMethodologyConfig(result.data);
+      else pushToast('销售方法论加载失败，请刷新重试', 'warning');
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [storedConfig, pushToast]);
 
   const loanEnabled = isFeatureEnabled('commerce.loan');
 
@@ -212,7 +228,6 @@ export const SalesProjectBoardPage: React.FC = () => {
           {
             projects: fallbackProjectsRef.current,
             targets: fallbackTargetsRef.current,
-            methodologyConfig,
             empDeptMap: baseEmpDeptMap,
           },
           signal
@@ -226,7 +241,7 @@ export const SalesProjectBoardPage: React.FC = () => {
         // AbortError 或网络异常时保持安全兜底
       }
     },
-    [methodologyConfig, baseEmpDeptMap]
+    [baseEmpDeptMap]
   );
 
   useEffect(() => {
@@ -677,7 +692,7 @@ export const SalesProjectBoardPage: React.FC = () => {
             rows.map((p) => {
               const stay = getProjectStageStayDays(p);
               const escLevel = classifyEscalationLevel(p, warnDays, escalationDays);
-              const isOverdue = p.projectStatus === '跟单中' && p.expectedSignDate < rhythmDates.today;
+              const isOverdue = p.stageSwitchOpen !== false && p.projectStatus === '跟单中' && p.expectedSignDate < rhythmDates.today;
               const isEditing = inlineEditId === p.id;
 
               return (
@@ -733,6 +748,7 @@ export const SalesProjectBoardPage: React.FC = () => {
                     <td className="whitespace-nowrap px-2 py-2.5">
                       <select
                         value={p.stage}
+                        disabled={p.stageSwitchOpen === false}
                         onChange={(e) => void handleInlineStageChange(p as NormalizedProjectRecord, e.target.value as ProjectRecord['stage'])}
                         className="h-6 max-w-[132px] rounded-md border border-[#DCE3EE] bg-white px-1.5 text-[11px] font-medium text-slate-700 outline-none focus:border-[#2356D8]"
                       >
@@ -1763,6 +1779,7 @@ export const SalesProjectBoardPage: React.FC = () => {
       <ProjectLifecycleDrawer
         projectId={activeProjectId}
         projectOverride={activeProjectRecord}
+        methodologyOverride={methodologyConfig}
         remoteProjects={sourceProjects}
         onProjectPatched={handleRemoteProjectPatch}
         onClose={() => setActiveProjectId(null)}
