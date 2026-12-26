@@ -145,4 +145,5 @@ func testLiveCards(t *testing.T, d *shared.Deps) {
 	if got := ordinary("POST", "/ai/chat", `{"message":"我有哪些待办","includeLiveBusinessData":false}`, 200); strings.Contains(got, "todo_tasks_list") {
 		t.Fatal("disabled live data")
 	}
+	testConfiguredModelPG(t, deps, admin)
 }

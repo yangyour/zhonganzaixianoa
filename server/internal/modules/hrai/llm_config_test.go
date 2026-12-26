@@ -19,7 +19,7 @@ func TestLLMConfigLifecycleAndSources(t *testing.T) {
 	user("POST", path, "{}", 403)
 	user("DELETE", path, "", 403)
 	key := uuid.NewString()
-	payload := fmt.Sprintf(`{"mode":"custom_api","providerName":"服务商","modelName":"test-model","endpointUrl":"https://reader:private@example.invalid/ai?token=private&api-version=2025","apiKey":%q,"includeCompanyArticles":false,"includeLiveBusinessData":false}`, key)
+	payload := fmt.Sprintf(`{"mode":"custom_api","providerName":"服务商","modelName":"test-model","endpointUrl":"https://example.invalid/ai?api-version=2025","apiKey":%q,"includeCompanyArticles":false,"includeLiveBusinessData":false}`, key)
 	check := func(body string) {
 		t.Helper()
 		for _, s := range []string{"private", key, "api_key_enc", "apiKeyEnc"} {
@@ -32,6 +32,11 @@ func TestLLMConfigLifecycleAndSources(t *testing.T) {
 				t.Fatal("missing field", s)
 			}
 		}
+	}
+	const legacy = "https://reader:private@example.invalid/ai?token=private&api-version=2025"
+	admin("POST", path, fmt.Sprintf(`{"mode":"custom_api","endpointUrl":%q}`, legacy), 400)
+	if safeEndpoint(legacy) != "https://example.invalid/ai?api-version=2025" {
+		t.Fatal("legacy credential masking")
 	}
 	check(admin("POST", path, payload, 200))
 	admin("POST", path, "{}", 409)

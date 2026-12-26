@@ -1088,7 +1088,7 @@ func (m module) saveLLMConfig(c *gin.Context) {
 	if in.EndpointURL != nil {
 		endpoint := clean(*in.EndpointURL)
 		safe := safeEndpoint(endpoint)
-		if endpoint != "" && safe == "" {
+		if endpoint != "" && (safe == "" || !validModelURL(endpoint) || !validModelURL(safe)) {
 			response.BadRequest(c, "请检查模型接口地址")
 			return
 		}
@@ -1097,8 +1097,12 @@ func (m module) saveLLMConfig(c *gin.Context) {
 	if in.ClearAPIKey {
 		fields["api_key_enc"] = ""
 	} else if key != "" && !isMaskedInput(key) {
+		if in.EndpointURL == nil || fields["endpoint_url"] == "" {
+			response.BadRequest(c, "请同时填写模型接口地址")
+			return
+		}
 		enc, err := m.sealSecret(key)
-		if err != nil {
+		if err != nil || m.modelKey(enc) == "" {
 			response.ServerError(c, "密钥保管服务未配置")
 			return
 		}
@@ -1125,6 +1129,11 @@ func (m module) saveLLMConfig(c *gin.Context) {
 		}
 		sort.Strings(cols)
 		onConflict.DoUpdates = clause.AssignmentColumns(cols)
+		// 更换接口时不能把原服务的凭据交给新地址。与地址更新放在同一条 SQL，兼容部分更新。
+		if _, explicitKey := fields["api_key_enc"]; in.EndpointURL != nil && !explicitKey {
+			onConflict.DoUpdates = append(onConflict.DoUpdates, clause.Assignment{Column: clause.Column{Name: "api_key_enc"},
+				Value: gorm.Expr("CASE WHEN ai_llm_configs.endpoint_url=excluded.endpoint_url THEN ai_llm_configs.api_key_enc ELSE '' END")})
+		}
 	}
 	res := db.Table("ai_llm_configs").Clauses(onConflict).Create(&fields)
 	if res.Error != nil {
@@ -2166,6 +2175,10 @@ func aiSources(db *gorm.DB, articles, live *bool) (bool, bool, error) {
 var roiQuestion = regexp.MustCompile(`(?i)人效|\broi\b|投入产出|人力成本`)
 
 func (m module) chat(c *gin.Context) {
+	m.chatWithModel(c, modelTransport)
+}
+
+func (m module) chatWithModel(c *gin.Context, transport http.RoundTripper) {
 	var in struct {
 		IncludeCompanyArticles  *bool  `json:"includeCompanyArticles"`
 		AgentID                 string `json:"agentId"`
@@ -2207,6 +2220,25 @@ func (m module) chat(c *gin.Context) {
 		return
 	}
 
+	respond := func(local gin.H, publicKnowledge bool) {
+		mode := local["mode"].(string)
+		intent := modelIntent(question, mode, publicKnowledge)
+		if tip, configured := m.modelTipFor(c.Request.Context(), m.db(c), transport, intent); configured {
+			mode = "custom_fallback"
+			if tip != "" {
+				mode = "custom_api"
+				text := local["answer"].(string) + "\n参考建议：" + tip
+				local["content"], local["answer"] = text, text
+				local["localMode"], local["mode"] = local["mode"], mode
+				tag, _ := local["sourceTag"].(string)
+				if tag == "" {
+					tag = "知识库"
+				}
+				local["sourceTag"] = tag + " · 模型建议"
+			}
+		}
+		result(c, local, ledger(in.AgentID, mode, local["hitCount"].(int)))
+	}
 	articles, live, err := aiSources(m.db(c), in.IncludeCompanyArticles, in.IncludeLiveBusinessData)
 	if err != nil {
 		result(c, nil, err)
@@ -2231,10 +2263,11 @@ func (m module) chat(c *gin.Context) {
 	if live && in.AgentID == "agent-personal" && (strings.Contains(question, "待办") || strings.Contains(strings.ToLower(question), "todo")) &&
 		m.Features.IsEnabled(c.Request.Context(), "sales.priceApproval") && m.Perm != nil && m.Perm.HasAction(c.Request.Context(), u, "workflow.todo", "view") {
 		reply, e := m.todoReply(c, u)
-		if e == nil {
-			e = ledger(in.AgentID, "live_todo", reply["hitCount"].(int))
+		if e != nil {
+			result(c, nil, e)
+			return
 		}
-		result(c, reply, e)
+		respond(reply, false)
 		return
 	}
 	if live && isSalesDeliverySummaryQuery(question) {
@@ -2243,8 +2276,7 @@ func (m module) chat(c *gin.Context) {
 			result(c, nil, err)
 			return
 		} else if ok {
-			_ = ledger(in.AgentID, "live_aggregate", agg["hitCount"].(int))
-			response.OK(c, agg)
+			respond(agg, false)
 			return
 		}
 	}
@@ -2308,8 +2340,7 @@ func (m module) chat(c *gin.Context) {
 		} else if kb.ID == "hr-probation" {
 			resp["widget"] = gin.H{"type": "probation_readiness"}
 		}
-		err = ledger(in.AgentID, mode, 1)
-		result(c, resp, err)
+		respond(resp, kb.Visibility == "public")
 		return
 	} else if len(facts) > 0 {
 		answer = strings.Join(facts, "，")
@@ -2317,8 +2348,7 @@ func (m module) chat(c *gin.Context) {
 		answer = "未找到相关知识"
 	}
 
-	err = ledger(in.AgentID, mode, len(hits))
-	result(c, gin.H{
+	respond(gin.H{
 		"content":    answer,
 		"answer":     answer,
 		"mode":       mode,
@@ -2327,7 +2357,7 @@ func (m module) chat(c *gin.Context) {
 		"card":       card,
 		"highlights": highlights,
 		"timestamp":  time.Now().Format("15:04"),
-	}, err)
+	}, len(hits) > 0 && hits[0].Visibility == "public")
 }
 
 func (m module) matchBuiltInKnowledge(db *gorm.DB, u *shared.AuthUser, agentID, question string) (knowledgeItem, bool) {
