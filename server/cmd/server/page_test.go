@@ -67,7 +67,8 @@ func TestIsolatedPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	pool.SetMaxOpenConns(6)
+	pool.SetMaxOpenConns(3)
+	pool.SetMaxIdleConns(1)
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -75,7 +76,16 @@ func TestIsolatedPages(t *testing.T) {
 		}
 	}
 	check(db.Exec("CREATE SCHEMA " + schema).Error)
-	defer func() { check(db.Exec("DROP SCHEMA " + schema + " CASCADE").Error) }()
+	// A full schema has over a hundred relations. Serialize teardown across suites
+	// so several simultaneous exits cannot exhaust the host's lock table.
+	defer func() {
+		check(db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('zhonganoa:page:cleanup',0))").Error; err != nil {
+				return err
+			}
+			return tx.Exec("DROP SCHEMA " + schema + " CASCADE").Error
+		}))
+	}()
 	var active string
 	check(db.Raw("SELECT current_schema()").Row().Scan(&active))
 	if active != schema {
