@@ -39,6 +39,9 @@ func (s service) syncQuotation(c *gin.Context, tx *gorm.DB, u *shared.AuthUser, 
 		return nil, invalid("报价单已变化，请刷新")
 	}
 	if a != nil {
+		if err := copyQuotationEquipment(tx, p.ID, a); err != nil {
+			return nil, err
+		}
 		amount, matched = a.SalesTotal, true
 	} else {
 		err = tx.Raw(`SELECT coalesce(sum(i.subtotal),p.expected_amount),count(i.id)>0 FROM sal_projects p
@@ -57,6 +60,45 @@ func (s service) syncQuotation(c *gin.Context, tx *gorm.DB, u *shared.AuthUser, 
 	}
 	wan := new(big.Rat).Quo(decimal(amount), big.NewRat(10000, 1))
 	return gin.H{"projectId": p.ID, "matched": matched, "syncedAmountYuan": amount, "syncedAmountWan": json.Number(wan.FloatString(2))}, nil
+}
+
+// The caller holds the project row lock. Copy only sales-facing values.
+func copyQuotationEquipment(tx *gorm.DB, projectID string, a *Approval) error {
+	if len(a.Items) == 0 {
+		return invalid("报价单缺少设备明细")
+	}
+	if err := tx.Exec("DELETE FROM sal_project_products WHERE project_id=?", projectID).Error; err != nil {
+		return err
+	}
+	result := tx.Exec(`INSERT INTO sal_project_products
+        (id,project_id,line_no,vendor_brand,product_model,product_name,quantity,unit_price,subtotal,
+        is_strategic,is_gift,list_price,tax_rate,service_years)
+        SELECT 'quote-item:'||id,?,row_number() OVER (ORDER BY id),vendor_brand,product_model,
+            coalesce(nullif(product_line,''),product_model),quantity,sales_unit_price,
+            CASE WHEN is_gift THEN 0 ELSE sales_unit_price*quantity END,
+            is_strategic,is_gift,list_price,tax_rate*100,service_years
+        FROM sal_price_approval_items WHERE approval_id=?`, projectID, a.ID)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(a.Items)) {
+		return invalid("报价单明细已变化，请刷新")
+	}
+	// Preserve first appearance order for the primary vendor. Fail the entire
+	// transaction if the stored total does not agree with the copied lines.
+	result = tx.Exec(`UPDATE sal_projects SET vendor_brands_json=(
+        SELECT coalesce(jsonb_agg(vendor_brand ORDER BY first_line),'[]'::jsonb) FROM (
+            SELECT vendor_brand,min(line_no) first_line FROM sal_project_products
+            WHERE project_id=? AND vendor_brand<>'' GROUP BY vendor_brand
+        ) b
+    ) WHERE id=? AND (SELECT sum(subtotal) FROM sal_project_products WHERE project_id=?)=?::numeric`, projectID, projectID, projectID, a.SalesTotal)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return invalid("报价总额与设备明细不一致")
+	}
+	return nil
 }
 
 func (s service) uploadAttachment(c *gin.Context) {

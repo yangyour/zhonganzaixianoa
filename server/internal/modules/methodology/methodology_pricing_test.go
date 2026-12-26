@@ -273,7 +273,7 @@ func TestPostgresRoutes(t *testing.T) {
 	}
 	schema := "be9_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	run("CREATE SCHEMA " + schema + "; SET LOCAL search_path=" + schema)
-	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql", "028_price_details.sql", "028_price_details.sql"} {
+	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql", "028_price_details.sql", "028_price_details.sql", "030_project_equipment.sql", "030_project_equipment.sql"} {
 		b, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -385,6 +385,11 @@ func TestPostgresRoutes(t *testing.T) {
 			t.Fatal(count, err)
 		}
 	})
+	if os.Getenv("METHODOLOGY_TEST_MINIO") == "1" {
+		t.Run("RealMinIOAttachment", func(t *testing.T) {
+			checkRealAttachment(t, cfg, deps, router)
+		})
+	}
 	call("POST", base+"sync-quotation", "{}", 200)
 	// 使用 M07 的实际项目表沿七步法推进，检查业务人员无法自行通过 ATI/ATB。
 	run(`UPDATE sal_projects SET owner_id='owner',is_iron_triangle=true WHERE id='sal-p-1'`)
@@ -485,6 +490,14 @@ func TestPostgresRoutes(t *testing.T) {
 		}
 	}
 	latest := path + "/latest-by-project/p"
+	run(`INSERT INTO sal_project_products(id,project_id,vendor_brand,product_model,quantity,unit_price,subtotal)
+        VALUES('old-row','p','旧品牌','旧型号',1,1,1);
+        UPDATE sal_price_approvals SET sales_total=999 WHERE project_id='p';`)
+	call("POST", base+"sync-quotation", `{"quotationId":"`+a.ID+`"}`, 400)
+	if err := tx.Table("sal_project_products").Where("project_id='p' AND id='old-row'").Count(&n).Error; err != nil || n != 1 {
+		t.Fatal("equipment rollback failed", err)
+	}
+	run("UPDATE sal_price_approvals SET sales_total=1000 WHERE project_id='p'")
 	call("POST", base+"sync-quotation", `{"quotationId":"other"}`, 400)
 	if synced := call("POST", base+"sync-quotation", `{"quotationId":"`+a.ID+`"}`, 200); !strings.Contains(synced, `"syncedAmountYuan":1000`) {
 		t.Fatal(synced)
@@ -492,6 +505,17 @@ func TestPostgresRoutes(t *testing.T) {
 	if err := tx.Table("sal_projects").Where("id='p' AND expected_amount=1000").Count(&n).Error; err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
+	call("POST", base+"sync-quotation", `{"quotationId":"`+a.ID+`"}`, 200)
+	var consistent bool
+	if err := tx.Raw(`SELECT count(*)=2 AND sum(subtotal)=1000 AND count(*) FILTER(WHERE is_gift AND subtotal=0)=1
+        AND NOT bool_or(id='old-row') AND (SELECT vendor_brands_json='["原厂"]'::jsonb FROM sal_projects WHERE id='p')
+        FROM sal_project_products WHERE project_id='p'`).Scan(&consistent).Error; err != nil || !consistent {
+		t.Fatal("equipment not replaced", err)
+	}
+	run("UPDATE sal_projects SET equipment_changed_at=clock_timestamp() WHERE id='p'")
+	call("POST", base+"sync-quotation", `{"quotationId":"`+a.ID+`"}`, 400)
+	call("POST", base+"advance-stage", "", 400)
+	run("UPDATE sal_projects SET equipment_changed_at=NULL WHERE id='p'")
 	call("POST", path+"/"+a.ID+"/action", `{"action":"cancel"}`, 400)
 	call("GET", path+"/"+a.ID, "", 200)
 	if got = call("GET", latest, "", 200); !strings.Contains(got, "purchaseUnitPrice") || !strings.Contains(got, "approved") || !strings.Contains(got, "30天") {
@@ -525,6 +549,10 @@ func TestPostgresRoutes(t *testing.T) {
 	}
 	if got := call("GET", path+"/project/reject/latest", "", 200); !strings.Contains(got, res.ID) {
 		t.Fatal(got)
+	}
+	call("POST", "sales/projects/reject/sync-quotation", `{"quotationId":"`+res.ID+`"}`, 200)
+	if err := tx.Table("sal_project_products").Where("project_id='reject' AND product_name='交换机' AND product_model='S1' AND tax_rate=13 AND subtotal=100").Count(&n).Error; err != nil || n != 1 {
+		t.Fatal("quote item mismatch", err)
 	}
 	call("POST", "sales/projects/reject/stage-switch", `{"active":false}`, 200)
 	call("POST", "sales/projects/reject/closing-summary", `{"resultType":"cancelled","reasonCode":"budget","summaryText":"预算取消"}`, 200)

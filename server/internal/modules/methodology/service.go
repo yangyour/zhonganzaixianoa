@@ -149,12 +149,16 @@ func (s service) CheckProjectPricingGate(ctx context.Context, tx *gorm.DB, p *pr
 	}
 	var latest struct {
 		Required bool
+		Stale    bool
 		Status   string
 	}
-	err := approvalQuery(tx).Select("a.below_redline OR a.is_special AS required,"+effectiveStatus+" AS status").
+	err := approvalQuery(tx).Joins("JOIN sal_projects sp ON sp.id=a.project_id").Select("coalesce(a.created_at < sp.equipment_changed_at,false) AS stale,a.below_redline OR a.is_special AS required,"+effectiveStatus+" AS status").
 		Where("a.project_id=?", p.ID).Order("a.created_at DESC,a.id DESC").Limit(1).Find(&latest).Error
 	if err != nil {
 		return err
+	}
+	if latest.Stale {
+		return invalid("设备明细已更改，请重新提交报价")
 	}
 	if (latest.Required || latest.Status == "rejected") && latest.Status != "approved" {
 		return invalid("请先完成价格审批，再推进签约")
@@ -515,7 +519,7 @@ func (s service) getByID(db *gorm.DB, u *shared.AuthUser, id string, unmask bool
 
 func (s service) latest(db *gorm.DB, u *shared.AuthUser, projectID string) (*Approval, error) {
 	var a Approval
-	err := s.visibleApprovals(db, u).Where("a.project_id=? AND ("+effectiveStatus+") IN ('approved','pending')", projectID).
+	err := s.visibleApprovals(db, u).Where("(sp.equipment_changed_at IS NULL OR a.created_at>=sp.equipment_changed_at) AND a.project_id=? AND ("+effectiveStatus+") IN ('approved','pending')", projectID).
 		Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN (" + effectiveStatus + ")='approved' THEN 0 ELSE 1 END, a.created_at DESC,a.id DESC"}}).Take(&a).Error
 	if err != nil {
 		return nil, err
