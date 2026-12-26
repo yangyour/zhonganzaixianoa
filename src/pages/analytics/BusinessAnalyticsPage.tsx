@@ -525,13 +525,13 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       return;
     }
     const ac = new AbortController();
-    getQuarterRatios(targetRatios, ac.signal)
+    getQuarterRatios(targetRatios, ac.signal, year)
       .then((res) => {
         if (res.source === 'remote') setRemoteRatios(res.data);
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [targetRatios]);
+  }, [targetRatios, year]);
 
   const visibleSalesContracts = useMemo(
     () => getVisibleHubRows('salesContracts'),
@@ -852,7 +852,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
       activeCustomers = remoteCo.activeCustomers;
       repeatCustomers = remoteCo.repeatCustomers;
       signedCustomers = remoteCo.signedCustomers;
-      avgSat = localAvgSat;
+      avgSat = '—';
       totalOutputWan = safeRound(remoteCo.totalOutputWan, 1);
       repeatAmt = safeRound(remoteCo.repeatAmtWan, 1);
       renewAmt = safeRound(remoteCo.renewAmtWan, 1);
@@ -885,7 +885,7 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
           sharePct: safePercent(count, totalCustomers, 1),
           sumWan,
           avgWan,
-          sat: count > 0 ? localSatByTier.get(tier) || avgSat : '—',
+          sat: '—',
         };
       });
 
@@ -1497,9 +1497,10 @@ export const BusinessAnalyticsPage: React.FC<BusinessAnalyticsPageProps> = ({ mo
     }
     setSavingRatio(true);
     try {
-      const res = await saveQuarterRatios(ratioDraft);
+      const res = await saveQuarterRatios(ratioDraft, year);
       setRemoteRatios(res.data);
-      updateTargetRatios(res.data);
+      if (year === String(new Date().getFullYear())) updateTargetRatios(res.data);
+      else pushToast('季度权重已保存', 'success');
       setRatioOpen(false);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '季度比例更新失败', 'error');

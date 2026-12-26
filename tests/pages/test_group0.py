@@ -170,3 +170,31 @@ def test_offline_does_not_show_local_ka_data(page,login):
     page.get_by_role("button",name="重新加载").click()
     expect(page.get_by_role("button",name="调目标").first).to_be_visible()
 
+
+def test_bi_new_sales_match_server(page,login):
+    login(page)
+    with page.expect_response(api('/analytics/bi-matrix')) as res:
+        page.goto('/application/analysis/salesBoardQuarterlyStatistics')
+    assert res.value.ok
+    with page.expect_response(lambda r:api('/analytics/bi-matrix')(r) and 'contractType=' in r.url) as resp:
+        page.get_by_role("button",name='新购',exact=True).click()
+    assert resp.value.ok
+    amount=resp.value.json()['data']['total']['total']['signedWan']
+    amount_text=f"{amount:,.1f}".removesuffix(".0")
+    expect(page.get_by_text("实际签约完成",exact=True).locator("../..")).to_contain_text('¥'+amount_text,timeout=3500)
+    page.get_by_role("button",name='全年',exact=True).click()
+    capture(page,"M14-bi")
+
+def test_sales_target_failed_save_keeps_editor(page,login):
+    login(page)
+    with page.expect_response(api('/targets/sales-sandbox')) as res:
+        page.goto('/application/target/application-list/lx_sales_target')
+    assert res.value.ok
+    page.get_by_role("button",name="拆解",exact=True).first.click()
+    save=page.get_by_role("button",name="保存配置")
+    page.route("**/targets/sales",lambda r:r.abort("connectionreset"))
+    save.click()
+    expect(page.get_by_text(re.compile("保存未确认|保存失败")).first).to_be_visible(timeout=3500)
+    expect(save).to_be_visible()
+    capture(page,"M14-sales-failure")
+

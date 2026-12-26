@@ -93,6 +93,7 @@ export const SalesTargetBoardPage: React.FC = () => {
   const [editing, setEditing] = useState<SalesTargetRecord | null>(null);
   const [saving, setSaving] = useState(false);
   const [newBrandName, setNewBrandName] = useState('安恒');
+  const [revision,reload] = useState(0);
   const [remoteSandbox, setRemoteSandbox] = useState<SalesTargetSandboxData | null>(null);
   const [remoteRatios, setRemoteRatios] = useState<QuarterRatioConfig | null>(null);
 
@@ -156,11 +157,12 @@ export const SalesTargetBoardPage: React.FC = () => {
       ac.signal
     )
       .then((res) => {
-        if (res.source === 'remote') setRemoteSandbox(res.data);
+        if (!ac.signal.aborted && res.source === 'remote') setRemoteSandbox(res.data);
       })
       .catch(() => {});
     return () => ac.abort();
   }, [
+    revision,
     period,
     deptFilter,
     keyword,
@@ -287,7 +289,14 @@ export const SalesTargetBoardPage: React.FC = () => {
     setSaving(true);
     try {
       const res = await upsertSalesTargetApi(editing);
-      upsertSalesTarget(res.data);
+      if (API_MODE === 'remote') {
+        if (res.source !== 'remote') {
+          pushToast('保存未确认，请刷新核对后重试', 'warning');
+          return;
+        }
+        reload(n => n + 1);
+        pushToast('销售目标已保存', 'success');
+      } else upsertSalesTarget(res.data);
       setEditing(null);
     } finally {
       setSaving(false);

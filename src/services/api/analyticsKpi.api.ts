@@ -414,9 +414,9 @@ function adaptRemoteSalesSandbox(
   ctx: SalesTargetSandboxContext,
   local: SalesTargetSandboxData
 ): SalesTargetSandboxData {
-  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return local;
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) throw new Error('响应数据不完整');
   const raw = remote as Record<string, unknown>;
-  if (!Array.isArray(raw.rows)) return local;
+  if (!Array.isArray(raw.rows)) throw new Error('报表缺少明细');
 
   const period = (typeof raw.period === 'string' ? raw.period : params.period || 'YEAR') as SalesTargetPeriod;
   const periodFactor = safeNumber(raw.periodFactor, resolvePeriodFactor(period, ctx.quarterRatios));
@@ -431,7 +431,7 @@ function adaptRemoteSalesSandbox(
       : rowObj) as Record<string, unknown>;
 
     const ownerName = String(recRaw.owner || '').trim() || `销售${idx + 1}`;
-    const matchedLocal = ctx.salesTargets.find((t) => t.owner === ownerName);
+
     const brandTargetsRaw = Array.isArray(recRaw.brandTargets) ? recRaw.brandTargets : [];
     const brandTargets = brandTargetsRaw.map((bt) => {
       const b = (bt || {}) as Record<string, unknown>;
@@ -445,8 +445,8 @@ function adaptRemoteSalesSandbox(
     const record: SalesTargetRecord = {
       id: String(recRaw.id || recRaw.ownerId || `remote-st-${idx}`),
       owner: ownerName,
-      dept: String(recRaw.dept || matchedLocal?.dept || '销售部'),
-      leader: String(recRaw.leader || matchedLocal?.leader || '部门主管'),
+      dept: String(recRaw.dept || '—'),
+      leader: String(recRaw.leader || '—'),
       year: safeNumber(recRaw.year, params.year || 2026),
       productTargetWan: Math.max(0, safeNumber(recRaw.productTargetWan)),
       renewTargetWan: Math.max(0, safeNumber(recRaw.renewTargetWan)),
@@ -611,7 +611,8 @@ export async function upsertSalesTarget(
       method: 'PUT',
       body: JSON.stringify(normalized),
     });
-    return { data: res.data || normalized, source: 'remote' };
+    if (!res.data?.id) throw new Error('未收到目标编号');
+    return { data: res.data, source: 'remote' };
   } catch (err) {
     return { data: normalized, source: 'fallback', fallbackReason: getErrMessage(err) };
   }
@@ -967,13 +968,14 @@ export async function upsertKaClientTarget(
  */
 export async function getQuarterRatios(
   fallback: QuarterRatioConfig = { q1: 15, q2: 15, q3: 30, q4: 40 },
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  year?: string
 ): Promise<AnalyticsApiResult<QuarterRatioConfig>> {
   if (API_MODE !== 'remote') {
     return { data: fallback, source: 'mock' };
   }
   try {
-    const res = await request<Record<string, unknown>>(ANALYTICS_KPI_ENDPOINTS.targets.quarterRatios, {
+    const res = await request<Record<string, unknown>>(ANALYTICS_KPI_ENDPOINTS.targets.quarterRatios + (year ? '?year=' + year : ''), {
       method: 'GET',
       signal,
     });
@@ -996,7 +998,7 @@ export async function getQuarterRatios(
  * PUT /api/v1/targets/quarter-ratios
  */
 export async function saveQuarterRatios(
-  ratios: QuarterRatioConfig
+  ratios: QuarterRatioConfig, year?: string
 ): Promise<AnalyticsApiResult<QuarterRatioConfig>> {
   const check = validateQuarterRatios(ratios);
   if (!check.ok) {
@@ -1006,7 +1008,7 @@ export async function saveQuarterRatios(
   try {
     const { data } = await request<QuarterRatioConfig>(ANALYTICS_KPI_ENDPOINTS.targets.quarterRatios, {
       method: 'PUT',
-      body: JSON.stringify(ratios),
+      body: JSON.stringify({ ...ratios, year: year ? Number(year) : undefined }),
     });
     if (!data || !validateQuarterRatios(data).ok ||
         (['q1', 'q2', 'q3', 'q4'] as const).some(k => data[k] !== ratios[k])) {
@@ -1023,7 +1025,7 @@ export async function saveQuarterRatios(
  * 二、经营分析 BI、实时进度与指挥大屏 API（/api/v1/analytics/*）
  * ========================================================================== */
 
-export type AnalyticsMatrixBrandKey = 'huawei' | 'sangfor' | 'ipg' | 'wenting';
+export type AnalyticsMatrixBrandKey = `vendor:${string}` | 'huawei' | 'sangfor' | 'ipg' | 'wenting';
 
 export interface AnalyticsPivotCell {
   t: number;
@@ -1031,6 +1033,7 @@ export interface AnalyticsPivotCell {
 }
 
 export interface AnalyticsPivotNode {
+  [brand: `vendor:${string}`]: AnalyticsPivotCell;
   id: string;
   name: string;
   level: 'dept' | 'team' | 'rep';
@@ -1368,20 +1371,9 @@ function adaptRemoteBusinessMatrix(
   ctx: BusinessAnalyticsMatrixContext,
   local: BusinessAnalyticsMatrixData
 ): BusinessAnalyticsMatrixData {
-  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return local;
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) throw new Error('报表数据不完整');
   const raw = remote as Record<string, unknown>;
-  if (!Array.isArray(raw.rows)) return local;
-
-  const isStrategic = params.mode === 'strategicTarget';
-  const typeFactor = params.contractType === '全部' ? 1 : params.contractType === '新购' ? 0.74 : 0.26;
-  const modeScale = params.mode === 'originalTarget' ? 0.92 : isStrategic ? 0.78 : 1;
-  const qFactor =
-    params.quarter === 'ALL'
-      ? 1
-      : safeNumber(
-          ctx.quarterRatios[params.quarter.toLowerCase() as keyof QuarterRatioConfig],
-          25
-        ) / 100;
+  if (!Array.isArray(raw.rows) || !Array.isArray(raw.brands) || !raw.total) throw new Error('报表数据不完整');
 
   const mapLevel = (lvl: unknown): 'dept' | 'team' | 'rep' => {
     const s = String(lvl || '').toLowerCase();
@@ -1404,14 +1396,8 @@ function adaptRemoteBusinessMatrix(
       Record<string, unknown>
     >;
     Object.entries(brandMap).forEach(([brandName, cell]) => {
-      const bk = isStrategic
-        ? resolveStrategicBrandKey(brandName)
-        : normalizeMatrixBrandKey(brandName);
-      if (!bk || !cell) return;
-      const tVal = safeRound(safeNumber(cell.targetWan) * typeFactor * modeScale, 1);
-      const aVal = safeRound(safeNumber(cell.signedWan) * typeFactor, 1);
-      cells[bk].t = safeRound(cells[bk].t + tVal, 1);
-      cells[bk].a = safeRound(cells[bk].a + aVal, 1);
+      // The API already applied the chosen year, quarter and contract type.
+      cells[`vendor:${brandName}`] = {t: safeNumber(cell.targetWan), a: safeNumber(cell.signedWan)};
     });
 
     const children = Array.isArray(n.children)
@@ -1428,7 +1414,29 @@ function adaptRemoteBusinessMatrix(
   };
 
   const nodes = raw.rows.map((r, i) => mapNode(r, i));
-  const finalized = finalizeBusinessMatrix(nodes, params, ctx, qFactor * typeFactor, qFactor);
+  const total = raw.total as {total: {targetWan: number; signedWan: number}};
+  const target = safeRound(total.total.targetWan, 1);
+  const actual = safeRound(total.total.signedWan, 1);
+  const stats = (raw.brandStats || {}) as Record<string, Record<string, number>>;
+  const brands = raw.brands.map((label: string): AnalyticsBrandSummary => {
+    const key = `vendor:${label}` as const;
+    const t = safeRound(nodes.reduce((sum, n) => sum + (n[key]?.t || 0), 0), 1);
+    const a = safeRound(nodes.reduce((sum, n) => sum + (n[key]?.a || 0), 0), 1);
+    const b = stats[label];
+    return {
+      key, label, target: t, actual: a, achievePct: safePercent(a, t, 1),
+      opp: safeRound(safeNumber(b?.pipelineWan), 1),
+      clientCount: safeNumber(b?.clientCount),
+      newAchievePct: safePercent(safeNumber(b?.newWan), t, 1),
+      renewAchievePct: safePercent(safeNumber(b?.renewWan), t, 1),
+    };
+  });
+  const finalized: BusinessAnalyticsMatrixData = {
+    nodes, brands, visibleBrands: brands,
+    uniqueCoveredClients: safeNumber(raw.coveredCustomers), totalCustomerBase: safeNumber(raw.customerBase),
+    companyTotal: { target, actual, gap: safeRound(actual-target,1), achievePct: safePercent(actual,target,1) },
+    multiplier: 1,
+  };
 
   if (raw.customerOp && typeof raw.customerOp === 'object' && !Array.isArray(raw.customerOp)) {
     const co = raw.customerOp as Record<string, unknown>;
@@ -1769,9 +1777,9 @@ function adaptRemoteRealtimeProgress(
   remote: unknown,
   local: RealtimeProgressData
 ): RealtimeProgressData {
-  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return local;
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) throw new Error('响应数据不完整');
   const raw = remote as Record<string, unknown>;
-  if (!Array.isArray(raw.rows)) return local;
+  if (!Array.isArray(raw.rows)) throw new Error('报表缺少明细');
 
   const syncedAt = formatRemoteDateTime(raw.syncedAt, local.syncedAt);
   const rows: RealtimeProgressRow[] = raw.rows.map((item, idx) => {
@@ -2181,7 +2189,7 @@ function adaptRemoteCommandScreen(
   ctx: CommandScreenContext,
   local: CommandScreenSnapshot
 ): CommandScreenSnapshot {
-  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return local;
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) throw new Error('响应数据不完整');
   const r = remote as Record<string, unknown>;
   if (typeof r.grandTotalWan !== 'number' && !Array.isArray(r.monthlySigned)) return local;
 

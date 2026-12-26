@@ -355,7 +355,7 @@ export const KaClientTargetPage: React.FC = () => {
                               {row.annualTargetWan > 0 ? `¥${row.annualTargetWan}万` : '未设'}
                             </div>
                             <div className="mt-0.5 text-[10px] text-slate-400">
-                              Q4 {row.quarterTargetWan > 0 ? `¥${row.quarterTargetWan}万` : '—'}
+                              Q4 ¥{row.quarterTargetWan}万
                             </div>
                           </div>
                         )}
