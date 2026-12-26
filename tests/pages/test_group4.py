@@ -181,3 +181,99 @@ def test_group4_finance(page, login, base_url, purchase, invoice):
     rows = visit(page, base_url, route, endpoint)["items"]
     actual = next(r for r in rows if r["id"] == doc["id"])
     assert round(actual[field] - doc[field], 2) == 0.03
+
+
+@pytest.mark.parametrize("delivery", [True, False])
+def test_group4_pmp(page, login, base_url, delivery):
+    login(page, "admin")
+    route = "consign/projectDelivery" if delivery else "consign/projectTest"
+    api = "delivery/orders"
+    visit(page, base_url, route, api)
+    new = "新增交付" if delivery else "新增测试"
+    title = new + uuid4().hex[:10]
+    dialog = page.get_by_role("dialog", name=new)
+    button(page, new).click()
+    name = dialog.get_by_label("项目名称")
+    name.fill(title)
+    button(dialog, "取消").click()
+    expect(dialog).to_be_hidden()
+    button(page, new).click()
+    expect(name).to_have_value("")
+    name.fill(title)
+    choose(dialog.get_by_label("客户"))
+    dialog.get_by_label("合同金额").fill("500000" if delivery else "0")
+    order = submit_once(page, dialog, "创建", api)
+    assert order["orderType"] == ("DELIVERY" if delivery else "POC_TEST")
+    assert order["pmpStage"] == "启动"
+    if delivery:
+        assert order["gradeLevel"] == "A"
+    path = api + "/" + order["id"] + "/"
+    drawer = page.get_by_role("dialog", name=title)
+    row = page.locator("tbody tr").filter(has_text=title)
+
+    def click_and_read(control, action):
+        with page.expect_response(lambda r: r.url.endswith(path + action) and r.request.method == "POST") as event:
+            control.click()
+        return data(event.value)
+
+    def reopen():
+        rows = visit(page, base_url, route, api)
+        found = [doc for doc in rows if doc["id"] == order["id"]]
+        assert len(found) == 1
+        row.click()
+        expect(drawer).to_be_visible()
+        return found[0]
+
+    reopen()
+    button(drawer, "推进至「执行」").click()
+    expect(page.get_by_text(re.compile("请先完成「启动」"))).to_be_visible()
+    button(drawer, "验收与评价").click()
+    expect(button(drawer, "提交满意度评价")).to_be_disabled()
+    drawer.get_by_role("button", name=re.compile("^执行清单")).click()
+    checks = drawer.get_by_role("checkbox")
+    expect(checks).to_have_count(14 if delivery else 10)
+    expect(checks.nth(3)).to_be_disabled()
+    if delivery:
+        page.context.set_offline(True)
+        try:
+            checks.first.click()
+            expect(page.get_by_text("检查项未保存，请刷新核对")).to_be_visible()
+            expect(checks.first).not_to_be_checked()
+        finally:
+            page.context.set_offline(False)
+        drawer.get_by_role("button", name=re.compile("^启动会与干系人")).click()
+        drawer.get_by_label("会议地点").fill(title)
+        with page.expect_response(lambda r: r.url.endswith(path[:-1]) and r.request.method == "PUT") as saved:
+            button(drawer, "保存排期").click()
+        assert data(saved.value)["handoverSummary"]["pmpMeetingLocation"] == title
+        assert reopen()["handoverSummary"]["pmpMeetingLocation"] == title
+        expect(drawer.get_by_role("button", name=re.compile("^KCP2"))).to_be_disabled()
+    for stage, count, gate in [("执行", 3, 1), ("收尾", 7 if delivery else 4, 2),
+                               ("复核", 4 if delivery else 3, 3), ("推送", 0, None),
+                               ("评价", 0, None), ("完成", 0, 4)]:
+        for _ in range(count):
+            item = drawer.get_by_role("checkbox", checked=False, disabled=False).first
+            assert click_and_read(item, "checklist")["checked"]
+        if delivery and gate:
+            control = drawer.get_by_role("button", name=re.compile(f"^KCP{gate}"))
+            assert click_and_read(control, "kcp")["passed"]
+        if stage == "完成":
+            button(drawer, "验收与评价").click()
+            score = drawer.get_by_role("slider").first
+            score.press("Home")
+            review = click_and_read(button(drawer, "提交满意度评价"), "review")
+            assert review["timeliness"] == 1
+            expect(button(drawer, "已提交评价")).to_be_disabled()
+        if stage == "收尾":
+            evidence(page, "m11-delivery" if delivery else "m11-poc")
+        result = click_and_read(button(drawer, f"推进至「{stage}」"), "advance")
+        assert result["toStage"] == stage
+        if stage == "执行":
+            current = reopen()
+            assert sum(current["checklist"].values()) == 3
+            expect(checks.first).to_be_disabled()
+    current = reopen()
+    assert current["pmpStage"] == "完成" and all(current["checklist"].values())
+    assert current["review"]["timeliness"] == 1
+    expect(drawer.get_by_role("checkbox", disabled=False)).to_have_count(0)
+    evidence(page, "m11-complete-" + order["orderType"])
