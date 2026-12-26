@@ -74,6 +74,7 @@ func TestStartTemplateCatalog(t *testing.T) {
 		}
 		return n
 	}
+	var started []Instance
 	seen := map[string]bool{}
 	before := count(t)
 	var expected totals
@@ -119,6 +120,7 @@ func TestStartTemplateCatalog(t *testing.T) {
 				expected.Tasks++
 			}
 			created := start()
+			started = append(started, created)
 			if created.ID == "" || created.InstanceNo == "" || created.Status != "RUNNING" || created.TemplateCode != tpl.Code {
 				t.Fatal("invalid instance response")
 			}
@@ -151,4 +153,33 @@ func TestStartTemplateCatalog(t *testing.T) {
 		t.Fatalf("unexpected persisted totals: %+v", added)
 	}
 	t.Logf("catalog=%d started=%d rejected=%d tasks=%d start_logs=%d writeback_events=%d", len(catalog), added.Instances, blocked, added.Tasks, added.Logs, added.Events)
+
+	// 用各节点的实际处理人走完流程，保留抄送为待阅。没有绑定业务单据的模板不生成执行指令。
+	for _, inst := range started {
+		t.Run(inst.TemplateCode+"_final", func(t *testing.T) {
+			for idx, node := range inst.Nodes {
+				if node.Type != "APPROVE" {
+					continue
+				}
+				for _, p := range node.Assignees {
+					actor = &shared.AuthUser{ID: canonicalUserID(p.ID), Username: bareUserID(p.ID), Name: p.Name}
+					var task Task
+					if err := db.Take(&task, "instance_id=? AND node_index=? AND assignee_id=? AND state='PENDING' AND task_type='APPROVE'", inst.ID, idx, actor.ID).Error; err != nil {
+						t.Fatal(err)
+					}
+					for range 2 {
+						request(t, http.MethodPost, "tasks/"+task.ID+"/action", `{"action":"approve","version":1}`, task.ID, 200, 0)
+					}
+					assertCount(t, db, "wf_approval_logs", "task_id=? AND action='approve'", 1, task.ID)
+				}
+			}
+			assertCount(t, db, "wf_instances", "id=? AND status='APPROVED'", 1, inst.ID)
+			assertCount(t, db, "wf_writeback_events", "instance_id=? AND payload->'operations'='[]'::jsonb", 1, inst.ID)
+			assertCount(t, db, "wf_event_outbox", "instance_id=? AND payload->>'event'='workflow.approved' AND attempts=0", 1, inst.ID)
+		})
+	}
+	if got := count(t).Events - after.Events; got != 31 {
+		t.Fatal("final events", got)
+	}
+	t.Log("31 enabled templates reached final approval with exactly one event each")
 }

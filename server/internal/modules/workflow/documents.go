@@ -180,6 +180,5 @@ func WithdrawExpense(tx *gorm.DB, deps *shared.Deps, u *shared.AuthUser, id stri
 	if err := tx.Where("instance_id=? AND state='PENDING' AND task_type='APPROVE'", i.ID).Take(&task).Error; err != nil {
 		return err
 	}
-	_, err := (&Service{deps: deps}).apply(tx, u, i.ID, task.ID, ActionRequest{Action: "withdraw", Comment: "申请人变更报销单"}, "")
-	return err
+	return (&Service{deps: deps}).apply(tx, u, i.ID, task.ID, ActionRequest{Action: "withdraw", Comment: "申请人变更报销单"}, "")
 }

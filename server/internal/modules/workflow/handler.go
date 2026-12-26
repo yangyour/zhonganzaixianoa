@@ -348,6 +348,7 @@ func (m *Module) delegations(c *gin.Context) {
 }
 func (m *Module) delegate(c *gin.Context) {
 	var r struct {
+		IdempotencyKey string   `json:"idempotencyKey"`
 		Delegatee      string   `json:"delegatee"`
 		Type           string   `json:"type"`
 		TemplateCodes  []string `json:"templateCodes"`
@@ -391,7 +392,10 @@ func (m *Module) delegate(c *gin.Context) {
 		return
 	}
 	d.ID = c.Param("id")
-	err := saveDelegation(m.db(c), &d)
+	if key := c.GetHeader("Idempotency-Key"); key != "" {
+		r.IdempotencyKey = key
+	}
+	err := saveDelegation(m.db(c), &d, r.IdempotencyKey)
 	finish(c, d, err)
 }
 func (m *Module) revoke(c *gin.Context) {
@@ -400,7 +404,7 @@ func (m *Module) revoke(c *gin.Context) {
 		id = c.Query("id")
 	}
 	u := shared.CurrentUser(c)
-	q := m.db(c).Model(&Delegation{}).Where("id=? AND active", id)
+	q := m.db(c).Model(&Delegation{}).Where("id=?", id)
 	if !u.IsAdmin {
 		q = q.Where("delegator_id IN ?", userAliases(u))
 	}

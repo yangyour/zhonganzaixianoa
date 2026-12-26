@@ -190,6 +190,15 @@ func testDB(t *testing.T) *gorm.DB {
 			t.Fatal(err)
 		}
 	}
+	outbox, err := os.ReadFile("../../../migrations/034_workflow_dispatch.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.Exec(string(outbox)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := db.Exec(`CREATE TABLE sys_users(id text PRIMARY KEY,username text, name text,status text DEFAULT 'active');
         INSERT INTO sys_users(id,username,name) SELECT 'user:'||x,x,x FROM unnest(ARRAY['admin','wanghy','lijh','wusq','chenzy']) x`).Error; err != nil {
 		t.Fatal(err)
@@ -234,6 +243,8 @@ func TestWorkflow(t *testing.T) {
 		}
 		return envelope.Data
 	}
+	request("wanghy", "POST", "instances/unknown/retry-events", "{}", 403)
+	request("admin", "POST", "instances/unknown/retry-events", "{}", 404)
 	assertCount(t, db, "wf_templates", "true", 33)
 	assertCount(t, db, "wf_instances", "true", 20)
 	request("", "GET", "templates", "", 401)
