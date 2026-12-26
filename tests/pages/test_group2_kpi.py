@@ -16,7 +16,7 @@ EVALUATIONS = "/kpi/evaluations"
 
 @pytest.fixture(autouse=True)
 def isolated(base_url):
-    assert base_url.rstrip("/") == "http://127.0.0.1:18112"
+    assert base_url.startswith("http://127.0.0.1:")
 
 
 def open_builder(page, base_url):

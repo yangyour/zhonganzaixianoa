@@ -388,3 +388,31 @@ def test_m16_runtime(page, login, base_url):
     expect(table.get_by_text(re.compile(r"^\d+ ms$"))).to_have_count(0)
     expect(page.get_by_text("授权席位", exact=True)).to_have_count(0)
     capture(page, "m16-runtime")
+
+def test_external_config_staged_before_use(page, login):
+    login(page, "admin")
+    page.goto("/admin/system/integration-setting")
+    with page.expect_response(api("/admin/system/external-configs")):
+        page.get_by_text("外部服务", exact=True).click()
+    code="ocr_"+uuid4().hex[:9]
+    page.get_by_text("新增对接").click()
+    page.get_by_placeholder("例如 amap_map").fill(code)
+    page.get_by_placeholder("例如 高德地图服务").fill(code)
+    page.get_by_placeholder("例如 高德开放平台").fill("测试配置")
+    page.get_by_placeholder("https://", exact=True).fill("https://ocr.invalid/v1")
+    page.get_by_label("服务类别", exact=True).click()
+    page.locator(".ant-select-item-option-content").filter(has_text="截图识别").first.click()
+    page.get_by_placeholder("留空保持当前 Key").fill(uuid4().hex)
+    with page.expect_response(api("/admin/system/external-configs","POST")) as result:
+        page.get_by_text("保存配置",exact=True).click()
+    item=result.value.json()["data"]
+    assert item["enabled"] is False and item["serviceType"]=="截图识别" and item["apiKeyMasked"]
+    page.get_by_placeholder("编码 / 服务名称 / 地址").fill(code)
+    row=page.locator("tr").filter(has_text=code)
+    expect(row.get_by_text("测试",exact=True)).to_be_disabled()
+    row.get_by_text("配置",exact=True).click()
+    page.get_by_placeholder("https://",exact=True).fill("https://another.invalid")
+    expect(page.get_by_text("更换地址后需重新填写凭据")).to_be_visible()
+    with page.expect_response(api("/admin/system/external-configs/"+item["id"],"PUT")) as changed:
+        page.get_by_text("保存配置",exact=True).click()
+    assert not changed.value.json()["data"]["apiKeyMasked"]
