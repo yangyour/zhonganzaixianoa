@@ -219,6 +219,7 @@ export interface PurchaseOrderListResult {
 }
 
 export interface CreatePurchaseOrderPayload {
+  expiryDate?: string;
   title: string;
   supplierName: string;
   brand: string;
@@ -909,6 +910,7 @@ export function normalizePurchaseOrderRow(
     status,
     progress: Math.max(0, Math.min(100, Math.round(rawProgress ?? derivedProgress))),
     date: toDateOnly(r.date ?? r.createdAt ?? r.created_at, ''),
+    expiryDate: toDateOnly(r.expiryDate ?? r.dueDate ?? r.due_date, '') || undefined,
     linkedContractCode:
       typeof r.linkedContractCode === 'string' && r.linkedContractCode.trim()
         ? r.linkedContractCode.trim()
@@ -1716,6 +1718,7 @@ export async function createPurchaseOrder(
       status: '待入库',
       progress: 45,
       date: today,
+      expiryDate: payload.expiryDate || undefined,
       linkedContractCode: payload.linkedContractCode,
       linkedProjectId: payload.linkedProjectId,
       erpSynced: false,

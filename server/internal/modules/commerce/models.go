@@ -140,32 +140,33 @@ func (s contract) MarshalJSON() ([]byte, error) {
 }
 
 type purchase struct {
-	ReviewStatus       string    `json:"-" gorm:"->"`
-	WorkflowID         string    `json:"workflowId,omitempty" gorm:"->"`
-	ID                 string    `json:"id"`
-	OrderNo            string    `json:"code"`
-	ContractID         string    `json:"contractId"`
-	LinkedContractCode string    `json:"linkedContractCode" gorm:"->;column:linked_contract_code"`
-	Title              string    `json:"title"`
-	SupplierName       string    `json:"customer"`
-	OwnerName          string    `json:"-" gorm:"->;column:owner_name"`
-	Brand              string    `json:"brand"`
-	TotalAmount        money     `json:"-"`
-	InvoicedAmount     money     `json:"-"`
-	InvoiceAmount      any       `json:"invoiceAmount" gorm:"-"`
-	Remark             string    `json:"remark"`
-	ERPSynced          bool      `json:"erpSynced"`
-	PaidAmount         money     `json:"-"`
-	Amount             any       `json:"amount" gorm:"-"`
-	Paid               any       `json:"paidAmount" gorm:"-"`
-	Status             string    `json:"status"`
-	InboundBatches     int       `json:"inboundBatches" gorm:"->;column:inbound_batches"`
-	InboundSnCount     int       `json:"inboundSnCount" gorm:"->;column:inbound_sn_count"`
-	OutboundBatches    int       `json:"outboundBatches" gorm:"->;column:outbound_batches"`
-	InboundStatus      string    `json:"inboundStatus" gorm:"-"`
-	InboundProgress    int       `json:"inboundProgress" gorm:"-"`
-	Progress           int       `json:"progress" gorm:"-"`
-	CreatedAt          time.Time `json:"-"`
+	ReviewStatus       string     `json:"-" gorm:"->"`
+	WorkflowID         string     `json:"workflowId,omitempty" gorm:"->"`
+	ID                 string     `json:"id"`
+	OrderNo            string     `json:"code"`
+	ContractID         string     `json:"contractId"`
+	LinkedContractCode string     `json:"linkedContractCode" gorm:"->;column:linked_contract_code"`
+	Title              string     `json:"title"`
+	SupplierName       string     `json:"customer"`
+	OwnerName          string     `json:"-" gorm:"->;column:owner_name"`
+	Brand              string     `json:"brand"`
+	TotalAmount        money      `json:"-"`
+	InvoicedAmount     money      `json:"-"`
+	InvoiceAmount      any        `json:"invoiceAmount" gorm:"-"`
+	Remark             string     `json:"remark"`
+	ERPSynced          bool       `json:"erpSynced"`
+	PaidAmount         money      `json:"-"`
+	DueDate            *time.Time `json:"-" gorm:"type:date"`
+	Amount             any        `json:"amount" gorm:"-"`
+	Paid               any        `json:"paidAmount" gorm:"-"`
+	Status             string     `json:"status"`
+	InboundBatches     int        `json:"inboundBatches" gorm:"->;column:inbound_batches"`
+	InboundSnCount     int        `json:"inboundSnCount" gorm:"->;column:inbound_sn_count"`
+	OutboundBatches    int        `json:"outboundBatches" gorm:"->;column:outbound_batches"`
+	InboundStatus      string     `json:"inboundStatus" gorm:"-"`
+	InboundProgress    int        `json:"inboundProgress" gorm:"-"`
+	Progress           int        `json:"progress" gorm:"-"`
+	CreatedAt          time.Time  `json:"-"`
 }
 
 func (p *purchase) enrich(fallbackOwners ...string) {
@@ -218,16 +219,23 @@ func (p purchase) MarshalJSON() ([]byte, error) {
 	}
 	type alias purchase
 	owner := defaultPurchaseOwner(p.OwnerName)
+	var expiry *string
+	if p.DueDate != nil {
+		date := p.DueDate.Format(time.DateOnly)
+		expiry = &date
+	}
 	return json.Marshal(struct {
 		alias
-		Owner     string `json:"owner"`
-		OwnerName string `json:"ownerName"`
-		Date      string `json:"date"`
+		Owner      string  `json:"owner"`
+		OwnerName  string  `json:"ownerName"`
+		ExpiryDate *string `json:"expiryDate"`
+		Date       string  `json:"date"`
 	}{
-		alias:     alias(p),
-		Owner:     owner,
-		OwnerName: owner,
-		Date:      formatDateOnly(p.CreatedAt),
+		alias:      alias(p),
+		Owner:      owner,
+		OwnerName:  owner,
+		ExpiryDate: expiry,
+		Date:       formatDateOnly(p.CreatedAt),
 	})
 }
 
@@ -237,6 +245,7 @@ type item struct {
 	Quantity    int    `json:"quantity"`
 }
 type purchaseInput struct {
+	DueDate                                                            *time.Time
 	ContractID, LinkedContractCode, Title, SupplierName, Brand, Remark string
 	Amount                                                             money
 	Items                                                              []item

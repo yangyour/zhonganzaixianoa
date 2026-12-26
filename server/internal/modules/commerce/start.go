@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -97,7 +98,16 @@ func (m module) submitDocument(c *gin.Context, in documentInput, template string
 		return
 	}
 	kind := "salesContract"
+	var due *time.Time
 	if isPurchase {
+		if m.purchaseDenied(c) {
+			response.Forbidden(c, "无权新建采购合同")
+			return
+		}
+		if in.DueDate != "" && in.ExpiryDate != "" && in.DueDate != in.ExpiryDate {
+			response.BadRequest(c, "付款到期日不一致")
+			return
+		}
 		kind = "purchaseContract"
 		in.SupplierName = strings.TrimSpace(in.SupplierName)
 		if in.SupplierName == "" || (in.ContractID == "" && in.LinkedContractCode == "") {
@@ -111,6 +121,14 @@ func (m module) submitDocument(c *gin.Context, in documentInput, template string
 	if err := in.normalize(); err != nil {
 		reply(c, nil, err)
 		return
+	}
+	if isPurchase && in.ExpiryDate != "" {
+		date, err := time.Parse(time.DateOnly, in.ExpiryDate)
+		if err != nil || date.Year() < 1 {
+			response.BadRequest(c, "请检查付款到期日")
+			return
+		}
+		due = &date
 	}
 	form := drawer
 	if form == nil {
@@ -132,7 +150,7 @@ func (m module) submitDocument(c *gin.Context, in documentInput, template string
 		}
 		if !previous {
 			if isPurchase {
-				po, err := m.createPurchase(tx, u, f, purchaseInput{ContractID: in.ContractID, LinkedContractCode: in.LinkedContractCode, Title: in.Title, SupplierName: in.SupplierName, Brand: in.Brand, Amount: in.Amount, Remark: in.Remark, Items: in.Items})
+				po, err := m.createPurchase(tx, u, f, purchaseInput{DueDate: due, ContractID: in.ContractID, LinkedContractCode: in.LinkedContractCode, Title: in.Title, SupplierName: in.SupplierName, Brand: in.Brand, Amount: in.Amount, Remark: in.Remark, Items: in.Items})
 				if err != nil {
 					return err
 				}

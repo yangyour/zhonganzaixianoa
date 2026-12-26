@@ -21,6 +21,8 @@ export const ContractApprovalModal: React.FC<Props> = ({ purchase, sale, onClose
   const [supplier, setSupplier] = useState('');
   const [brand, setBrand] = useState(sale?.brand || '');
   const [amount, setAmount] = useState('');
+  const dueInput = useRef<HTMLInputElement>(null);
+  const [expiryDate, setExpiryDate] = useState('');
   const [term, setTerm] = useState('0');
   const [businessType, setBusinessType] = useState('自产');
   const [options, setOptions] = useState<{ id: string; name: string }[]>([]);
@@ -53,16 +55,16 @@ export const ContractApprovalModal: React.FC<Props> = ({ purchase, sale, onClose
   const valid = title.trim() && party && (!purchase || supplier.trim()) &&
     /^[0-9]{1,12}([.][0-9]{1,2})?$/.test(amount) && Number(amount) > 0 && /^[0-9]{1,5}$/.test(term);
   const submit = async () => {
-    if (!valid || busy) return;
+    if (!valid || busy || dueInput.current?.reportValidity() === false) return;
     setBusy(true);
     setError('');
     const fields = { title: title.trim(), brand: brand.trim(), amount: Number(amount) };
-    const body = JSON.stringify([fields, party, supplier, businessType, term]);
+    const body = JSON.stringify([fields, party, supplier, businessType, term, expiryDate]);
     if (attempt.current.body !== body) attempt.current = { body, key: generateIdempotencyKey('contract') };
     const idempotencyKey = attempt.current.key;
     try {
       if (purchase) {
-        await createPurchaseOrder({ ...fields, supplierName: supplier.trim(), linkedContractCode: party, idempotencyKey });
+        await createPurchaseOrder({ ...fields, supplierName: supplier.trim(), linkedContractCode: party, expiryDate: expiryDate || undefined, idempotencyKey });
       } else {
         await submitSalesContract({ ...fields, customerId: party, businessType, paymentTermDays: Number(term), idempotencyKey });
       }
@@ -90,7 +92,10 @@ export const ContractApprovalModal: React.FC<Props> = ({ purchase, sale, onClose
             {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select>
         </label>
-        {purchase && <label className="col-span-2">供应商<input className="oa-input mt-1" value={supplier} onChange={e => setSupplier(e.target.value)} /></label>}
+        {purchase && <>
+          <label>供应商<input className="oa-input mt-1" value={supplier} onChange={e => setSupplier(e.target.value)} /></label>
+          <label>付款到期日<input className="oa-input mt-1 tabular-nums" type="date" ref={dueInput} max="9999-12-31" value={expiryDate} onChange={e => setExpiryDate(e.target.value)} /></label>
+        </>}
         <label>合同金额（元）<input className="oa-input mt-1 tabular-nums" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} /></label>
         <label>品牌<input className="oa-input mt-1" value={brand} onChange={e => setBrand(e.target.value)} /></label>
         {!purchase && <>

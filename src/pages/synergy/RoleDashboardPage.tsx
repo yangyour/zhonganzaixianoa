@@ -1,4 +1,5 @@
 import { API_MODE } from '@/services/http';
+import { getTodayStr } from '@/utils/date';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Select } from 'antd';
@@ -654,18 +655,21 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         .toFixed(1)
     );
 
-    const apDueSoonList = pc.filter((p) => p.status !== '已完成' && (p.progress || 0) >= 50);
-    const apOverdueList = pc.filter((p) => p.status !== '已完成' && (p.progress || 0) < 50);
-    const apDueSoonWan = Number(
-      apDueSoonList
-        .reduce((s, p) => s + (((p.amount || 0) * (100 - (p.progress || 60))) / 100) / 10000, 0)
-        .toFixed(1)
+    const sevenDays = new Date();
+    const today = getTodayStr(sevenDays);
+    sevenDays.setDate(sevenDays.getDate() + 7);
+    const limit = getTodayStr(sevenDays);
+    const unpaid = rawPurchaseContracts.filter((p) =>
+      (ownerFilter === '全部可见' || p.owner === ownerFilter) &&
+      ['待入库', '部分入库', '已入库', '待出库', '已出库', '已完成'].includes(p.status) &&
+      (p.amount ?? 0) > (p.receivedAmount ?? 0)
     );
-    const apOverdueWan = Number(
-      apOverdueList
-        .reduce((s, p) => s + (((p.amount || 0) * (100 - (p.progress || 25))) / 100) / 10000, 0)
-        .toFixed(1)
-    );
+    const apDueSoonList = unpaid.filter((p) => p.expiryDate && p.expiryDate >= today && p.expiryDate <= limit);
+    const apOverdueList = unpaid.filter((p) => p.expiryDate && p.expiryDate < today);
+    const unpaidWan = (rows: typeof unpaid) =>
+      rows.reduce((sum, p) => sum + Math.round(((p.amount ?? 0) - (p.receivedAmount ?? 0)) * 100), 0) / 1e6;
+    const apDueSoonWan = unpaidWan(apDueSoonList);
+    const apOverdueWan = unpaidWan(apOverdueList);
 
     const totalSalesAmtWan = Number(
       (sc.reduce((s, c) => s + (c.amount || 0), 0) / 10000).toFixed(1)
@@ -724,6 +728,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
   }, [
     isRemoteActive,
     rawLoanContracts,
+    rawPurchaseContracts,
+    ownerFilter,
     remoteDashboard?.bizStats,
     scopedPurchaseContracts,
     scopedSalesContracts,
@@ -772,8 +778,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
   const bizArApEmpty =
     bizStats.arDueSoonWan <= 0 &&
     bizStats.arOverdueWan <= 0 &&
-    bizStats.apDueSoonWan <= 0 &&
-    bizStats.apOverdueWan <= 0 &&
+    (bizStats.apDueSoonWan ?? 0) <= 0 &&
+    (bizStats.apOverdueWan ?? 0) <= 0 &&
     bizStats.arDueSoonCnt <= 0 &&
     bizStats.arOverdueCnt <= 0 &&
     bizStats.apDueSoonCnt <= 0 &&
@@ -784,9 +790,9 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
     const maxAmt = Math.max(
       bizStats.arDueSoonWan,
       bizStats.arOverdueWan,
-      bizStats.apDueSoonWan,
-      bizStats.apOverdueWan,
-      30
+      bizStats.apDueSoonWan ?? 0,
+      bizStats.apOverdueWan ?? 0,
+      0.01
     );
     const maxCnt = Math.max(
       bizStats.arDueSoonCnt,
@@ -795,11 +801,15 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       bizStats.apOverdueCnt,
       2
     );
-    const amtAxisMax = Math.max(30, Math.ceil((maxAmt * 1.28) / 10) * 10);
+    const amtAxisMax = maxAmt < 1 ? Math.ceil(maxAmt * 128) / 100 : Math.ceil(maxAmt * 1.28);
     return {
       tooltip: createRichAxisTooltip({
         pointerType: 'shadow',
-        valueFormatter: (v, name) => (name.includes('笔数') ? `${v} 笔` : `¥${v} 万`),
+        valueFormatter: (v, name) => {
+          if (!Number.isFinite(v)) return '已隐藏';
+          if (name.includes('笔数')) return `${v} 笔`;
+          return `¥${(v * 10000).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        },
       }),
       legend: {
         top: 2,
@@ -842,7 +852,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       ],
       series: [
         {
-          name: '涉及金额(万)',
+          name: '未结金额',
           type: 'bar',
           barMaxWidth: 26,
           barGap: '46%',
@@ -856,7 +866,11 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             show: true,
             position: 'top',
             distance: 8,
-            formatter: '¥{c}万',
+            formatter: (p: { value?: unknown }) => {
+              const value = Number(p.value);
+              if (!value) return '';
+              return value < 1 ? `¥${Number((value * 10000).toFixed(2))}` : `¥${Number(value.toFixed(2))}万`;
+            },
             fontSize: 10.5,
             fontWeight: 700,
             color: '#1E293B',
@@ -871,11 +885,11 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               itemStyle: { color: vGradient('#EF4444', '#DC2626'), borderRadius: [6, 6, 0, 0] },
             },
             {
-              value: bizStats.apDueSoonWan,
+              value: bizStats.apDueSoonWan ?? '-',
               itemStyle: { color: vGradient('#4C7CF3', '#2356D8'), borderRadius: [6, 6, 0, 0] },
             },
             {
-              value: bizStats.apOverdueWan,
+              value: bizStats.apOverdueWan ?? '-',
               itemStyle: { color: vGradient('#FB923C', '#EA580C'), borderRadius: [6, 6, 0, 0] },
             },
           ],
@@ -1923,6 +1937,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                   />
                   {isRemoteActive && remoteDashboard?.bizStats && (
                     <div className="flex gap-4 text-xs text-slate-600">
+                      {remoteDashboard.bizStats.apDueSoonWan === null && <span>应付金额已隐藏</span>}
                       {!!remoteDashboard.bizStats.arUndatedCnt && <span>应收未填到期日 {remoteDashboard.bizStats.arUndatedCnt} 笔</span>}
                       {!!remoteDashboard.bizStats.apUndatedCnt && <span>应付未填到期日 {remoteDashboard.bizStats.apUndatedCnt} 笔</span>}
                     </div>

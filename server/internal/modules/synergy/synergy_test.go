@@ -525,6 +525,30 @@ WHERE id='demo-XSHT-202612-0194';`)
 	if stats := record("GET", "dashboards/business?period=month", "")["bizStats"].(map[string]any); stats["purchaseTotal"] != 2.0 || stats["apDueSoonCnt"] != 0.0 || stats["apUndatedCnt"] != 2.0 {
 		t.Fatal("purchase scope, period or due date", stats)
 	}
+	t.Run("AP balances and Shanghai date boundaries", func(t *testing.T) {
+		run(`ALTER TABLE com_purchase_orders ADD COLUMN due_date date;
+            UPDATE com_purchase_orders SET due_date=(now() AT TIME ZONE 'Asia/Shanghai')::date+
+              CASE id WHEN 'a' THEN 0 WHEN 'b' THEN -1 WHEN 'd' THEN 1 END;
+            INSERT INTO com_purchase_orders VALUES
+                ('partial','old',now()-interval '1 year',427.33,27.32,'已出库',(now() AT TIME ZONE 'Asia/Shanghai')::date+7),
+                ('later','c1',now(),100000,0,'待入库',(now() AT TIME ZONE 'Asia/Shanghai')::date+8),
+                ('paid','c1',now(),100,100,'已出库',(now() AT TIME ZONE 'Asia/Shanghai')::date-7),
+                ('pending','c1',now(),1050,0,'待审批',(now() AT TIME ZONE 'Asia/Shanghai')::date-7),
+                ('cancel','c1',now(),1050,0,'已撤回',(now() AT TIME ZONE 'Asia/Shanghai')::date-7),
+                ('reject','c1',now(),1050,0,'已驳回',(now() AT TIME ZONE 'Asia/Shanghai')::date-7);`)
+		const path = "dashboards/business?period=month"
+		if stats := record("GET", path, "")["bizStats"].(map[string]any); stats["apDueSoonCnt"] != 2.0 || stats["apOverdueCnt"] != 1.0 || stats["apDueSoonWan"] != nil || stats["apUndatedCnt"] != 1.0 {
+			t.Fatal("restricted AP", stats)
+		}
+		user = admin
+		defer func() { user = owner }()
+		if stats := record("GET", path+"&owner=wanghy", "")["bizStats"].(map[string]any); stats["apDueSoonCnt"] != 2.0 || stats["apDueSoonWan"] != 1.040001 || stats["apOverdueWan"] != 1.0 || stats["apOverdueCnt"] != 1.0 || stats["apUndatedCnt"] != 1.0 {
+			t.Fatal("owner AP", stats)
+		}
+		if stats := record("GET", path+"&owner=fangm", "")["bizStats"].(map[string]any); stats["apDueSoonCnt"] != 1.0 || stats["apDueSoonWan"] != 1.0 || stats["apOverdueCnt"] != 0.0 {
+			t.Fatal("peer AP", stats)
+		}
+	})
 	run(`UPDATE tgt_sales_targets SET year=year-1`)
 	if got := record("GET", "portal/overview", ""); got["salesRate"] != 0.0 {
 		t.Fatal("previous year's target reused")

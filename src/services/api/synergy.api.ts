@@ -190,9 +190,9 @@ export interface RoleBizStats {
   apUndatedCnt?: number;
   arUndatedCnt?: number;
   apDueSoonCnt: number;
-  apDueSoonWan: number;
+  apDueSoonWan: number | null;
   apOverdueCnt: number;
-  apOverdueWan: number;
+  apOverdueWan: number | null;
   totalSalesAmtWan: number;
   erpSyncPct: number;
   closedRatePct: number;
@@ -233,7 +233,7 @@ export interface RoleDashboardPayload {
   onsiteLoadCount?: number;
   scopedCustomers?: RoleRemoteCustomerItem[];
   bizStats?: RoleBizStats;
-  arApAlerts?: { key: string; amountWan: number; count: number }[];
+  arApAlerts?: { key: string; amountWan: number | null; count: number }[];
   salesDonutData?: { name: string; value: number }[];
   purchaseDonutData?: { name: string; value: number }[];
 }

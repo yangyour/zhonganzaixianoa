@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
+	"zhonganoa-server/internal/modules/rbac"
 	"zhonganoa-server/internal/response"
 	"zhonganoa-server/internal/shared"
 )
@@ -81,8 +82,13 @@ func rate(part, total money) int {
 	return int(math.Round(float64(part) * 100 / float64(total)))
 }
 
+func (m module) purchaseDenied(c *gin.Context) bool {
+	return rbac.MenuDenied(m.deps.Perm, shared.CurrentUser(c), "commerce", "com-contracts", "purchaseContractsOverview")
+}
+
 func (m module) sales(c *gin.Context) {
 	f := m.flags(c.Request.Context())
+	showPurchase := f.purchase && !m.purchaseDenied(c)
 	q := m.contracts(m.db(c), shared.CurrentUser(c), f)
 	mode := c.DefaultQuery("contractMode", c.Query("businessType"))
 	if mode != "" && mode != "全部" {
@@ -91,7 +97,7 @@ func (m module) sales(c *gin.Context) {
 	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
 		pattern := "%" + kw + "%"
 		filter := "concat_ws(' ',c.title,c.contract_no,c.customer_name,c.brand) ILIKE ?"
-		if f.purchase {
+		if showPurchase {
 			q = q.Where("("+filter+" OR EXISTS (SELECT 1 FROM com_purchase_orders p WHERE p.contract_id=c.id AND "+activeOrder+" AND p.order_no ILIKE ?))", pattern, pattern)
 		} else {
 			q = q.Where(filter, pattern)
@@ -122,6 +128,9 @@ func (m module) sales(c *gin.Context) {
 	list := []contract{}
 	for _, s := range rows {
 		s.advance(f)
+		if !showPurchase {
+			s.LinkedPurchaseCode, s.PurchaseAmount = "", nil
+		}
 		s.warn(now)
 		switch c.Query("subGroup") {
 		case "账期合同":
@@ -151,7 +160,7 @@ func (m module) sales(c *gin.Context) {
 	}
 	items, meta := pageRows(c, list)
 	metrics := gin.H{"totalSales": total, "totalReceived": received, "unreceived": total - received, "invoicedTotal": invoiced, "syncedCount": synced, "collectionRate": rate(received, total)}
-	if f.purchase && m.unmasked(c) {
+	if showPurchase && m.unmasked(c) {
 		metrics["totalPurchase"] = purchased
 	}
 	response.OK(c, gin.H{"items": items, "stageCounts": counts, "meta": meta, "metrics": metrics})
@@ -172,6 +181,10 @@ func (m module) purchaseQuery(c *gin.Context) *gorm.DB {
 		Select("p.*, " + reviewedStatus + " AS review_status, " + purchaseWorkflow + ", c.contract_no AS linked_contract_code, COALESCE(NULLIF(TRIM(c.owner_name), ''), '未分配') AS owner_name, ib.inbound_batches, ib.inbound_sn_count, ob.outbound_batches")
 }
 func (m module) purchases(c *gin.Context) {
+	if m.purchaseDenied(c) {
+		response.Forbidden(c, "无权查看采购合同")
+		return
+	}
 	q := m.purchaseQuery(c)
 	if state := c.Query("erpStatus"); state == "已同步" || state == "待同步" {
 		q = q.Where("p.erp_synced=?", state == "已同步")
@@ -467,6 +480,7 @@ func (m module) urge(c *gin.Context) {
 
 func (m module) fulfillment(c *gin.Context) {
 	f := m.flags(c.Request.Context())
+	showPurchase := f.purchase && !m.purchaseDenied(c)
 	allowed := m.unmasked(c)
 	u := shared.CurrentUser(c)
 	var s contract
@@ -488,6 +502,9 @@ func (m module) fulfillment(c *gin.Context) {
 			return err
 		}
 		s.advance(f)
+		if !showPurchase {
+			s.LinkedPurchaseCode, s.PurchaseAmount = "", nil
+		}
 		s.warn(time.Now())
 		if err := tx.Table("com_sales_contract_items").Where("contract_id=?", s.ID).Order("id").Find(&lines).Error; err != nil {
 			return err
@@ -509,7 +526,7 @@ func (m module) fulfillment(c *gin.Context) {
 		related := func(table string) *gorm.DB {
 			return tx.Table(table).Where("contract_id=?", s.ID).Order("created_at DESC,id")
 		}
-		if f.purchase {
+		if showPurchase {
 			if err = tx.Table("com_purchase_orders AS p").
 				Joins(`LEFT JOIN LATERAL (
  SELECT count(*) AS inbound_batches,
@@ -553,7 +570,7 @@ func (m module) fulfillment(c *gin.Context) {
 			}
 		}
 		if f.finance {
-			flows, err = m.flows(c, tx, s.ID, allowed && f.purchase)
+			flows, err = m.flows(c, tx, s.ID, allowed && showPurchase)
 			if err != nil {
 				return err
 			}
@@ -561,7 +578,7 @@ func (m module) fulfillment(c *gin.Context) {
 			if err != nil {
 				return err
 			}
-			if f.purchase && allowed {
+			if showPurchase && allowed {
 				purchaseInvoices, err = records(related("fin_invoices").Where("purchase_order_id IS NOT NULL"), "jsonb_build_object('id',id,'purchaseOrderId',purchase_order_id,'kind','invoice','code',invoice_no,'invoiceType',invoice_type,'taxRate',tax_rate,'amount',amount,'operator',operator_id,'remark',remark,'date',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'))")
 				if err != nil {
 					return err
@@ -600,11 +617,11 @@ func (m module) fulfillment(c *gin.Context) {
 			break
 		}
 	}
-	tab("purchase", "采购订单", f.purchase, purchaseApproved)
-	tab("inbound", "入库单", f.purchase, len(orders) > 0 && s.PendingInbound == 0)
-	tab("outbound", "出库单", f.purchase, len(orders) > 0 && s.PendingOutbound == 0)
+	tab("purchase", "采购订单", showPurchase, purchaseApproved)
+	tab("inbound", "入库单", showPurchase, len(orders) > 0 && s.PendingInbound == 0)
+	tab("outbound", "出库单", showPurchase, len(orders) > 0 && s.PendingOutbound == 0)
 	tab("invoice", "开票信息", f.finance, s.InvoicedAmount == s.TotalAmount)
-	tab("return", "销售退还", f.purchase, len(returns) > 0)
+	tab("return", "销售退还", showPurchase, len(returns) > 0)
 	tab("files", "附件与变更", true, s.Sealed || len(s.Attachments) > 2 || len(s.AddressRecords) > 2)
 	if f.delivery {
 		checks = append(checks, gin.H{"key": "delivery", "label": "交付签收", "done": s.DeliveredAt != nil, "owner": s.OwnerName})

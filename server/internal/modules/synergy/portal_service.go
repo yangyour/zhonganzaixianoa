@@ -280,6 +280,10 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 		cols := schema[table]
 		data[table] = []fact{}
 		switch table {
+		case "com_purchase_orders":
+			if rbac.MenuDenied(m.deps.Perm, u, "commerce", "com-contracts", "purchaseContractsOverview") {
+				continue
+			}
 		case "syn_daily_reports":
 			if rbac.MenuDenied(m.deps.Perm, u, "syn-portals", "workReportDashboard") {
 				continue
@@ -312,8 +316,13 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 			continue
 		}
 		fields := []string{}
+		// 采购状态环按下单周期，欠款按实际付款日统计。金额仅在数据库按日汇总。
+		payable := table == "com_purchase_orders" && cols["due_date"] && cols["paid_amount"] && cols["total_amount"] && cols["status"]
 		seenField := map[string]bool{}
 		for _, key := range strings.Fields(commonFields + " " + sources[table]) {
+			if payable && (key == "paid_amount" || key == "total_amount" || key == "amount") {
+				continue
+			}
 			if cols[key] && !seenField[key] {
 				seenField[key] = true
 				parts := strings.Split(key, "_")
@@ -327,7 +336,7 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 			continue
 		}
 
-		var newProjects *gorm.DB
+		var newProjects, payableOrders *gorm.DB
 		buildBaseQuery := func() (*gorm.DB, bool) {
 			q := db.Table(table)
 			owner := firstColumn(cols, "owner_id", "sales_owner_id", "tech_lead_id", "assignee_id", "engineer_id", "owner", "sales_owner", "engineer", "engineer_name")
@@ -449,6 +458,9 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 					}
 				}
 			case "com_purchase_orders":
+				if payable {
+					payableOrders = q.Session(&gorm.Session{}).Where("total_amount>paid_amount")
+				}
 				if date := firstColumn(cols, "order_date", "date"); date != "" {
 					q = q.Where(date+">=? AND "+date+"<?", startStr, endStr)
 				} else if cols["created_at"] {
@@ -501,6 +513,12 @@ func (m *Module) load(c *gin.Context, role, period string, now time.Time) (dataS
 			return nil, err
 		}
 		data[table] = rows
+		if payableOrders != nil {
+			data["payableAlerts"], err = payableBalances(db, payableOrders, now, m.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount"), schema["wf_instances"] != nil)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if newProjects != nil {
 			projectFields := []string{`owner_id AS "ownerId"`, `expected_amount AS "expectedAmount"`}
 			if cols["owner_name"] {
@@ -1291,6 +1309,22 @@ func aftersales(data dataSet) gin.H {
 	}
 }
 
+// 只按已生效采购单的未付余额预警。历史单据可以没有审批实例，不拿入库、出库进度替代付款。
+func payableBalances(db, q *gorm.DB, now time.Time, unmask, hasWorkflow bool) ([]fact, error) {
+	q = q.Where("status IN ('待入库','部分入库','已入库','待出库','已出库','已完成')").
+		Where("(due_date IS NULL OR due_date<=?)", now.AddDate(0, 0, 7).Format(time.DateOnly))
+	if hasWorkflow {
+		q = q.Where(`COALESCE((SELECT w.status='APPROVED' AND w.amount=com_purchase_orders.total_amount FROM wf_instances w
+            WHERE w.related_biz_type='purchaseContract' AND w.template_code='wf_purchase_contract'
+              AND w.related_biz_id=com_purchase_orders.id ORDER BY w.created_at DESC,w.id DESC LIMIT 1),true)`)
+	}
+	fields := []string{`due_date AS "dueDate"`, `count(*) AS "orderCount"`}
+	if unmask {
+		fields = append(fields, `sum(total_amount-paid_amount) AS amount`)
+	}
+	return queryFactRows(db, q.Group("due_date"), fields)
+}
+
 func business(data dataSet, now time.Time) gin.H {
 	sc, pc := data["com_sales_contracts"], data["com_purchase_orders"]
 	donePurchase := 0
@@ -1395,7 +1429,11 @@ func business(data dataSet, now time.Time) gin.H {
 	stats["erpSyncPct"] = pct(synced, len(sc))
 	stats["closedRatePct"] = pct(stages[0], len(sc))
 	bars := []gin.H{}
-	for i, rows := range [][]fact{sc, pc} {
+	alerts, aggregated := data["payableAlerts"]
+	if !aggregated {
+		alerts = pc
+	}
+	for i, rows := range [][]fact{sc, alerts} {
 		prefix := []string{"ar", "ap"}[i]
 		paid := []string{"receivedAmount", "paidAmount"}[i]
 		var amounts [2]float64
@@ -1406,16 +1444,15 @@ func business(data dataSet, now time.Time) gin.H {
 			if r.done() || r.text("status") == "待审批" || r.text("status") == "审批中" {
 				continue
 			}
-			amt := r.amount()
-			left := amt - r.num(paid)
-			if r[paid] == nil {
-				left = amt
-			}
-			if left <= 0 {
+			left := r.amount() - r.num(paid)
+			count := 1
+			if i == 1 && aggregated {
+				count = int(r.num("orderCount"))
+			} else if left <= 0 {
 				continue
 			}
 			if len(due) < 10 || !validDate(due[:10]) {
-				unknown++
+				unknown += count
 				continue
 			}
 			due = due[:10]
@@ -1427,12 +1464,15 @@ func business(data dataSet, now time.Time) gin.H {
 				idx = 1
 			}
 			amounts[idx] += left
-			counts[idx]++
+			counts[idx] += count
 		}
 		stats[prefix+"UndatedCnt"] = unknown
 		for j, suffix := range []string{"DueSoon", "Overdue"} {
 			k := prefix + suffix
 			wan := round1(amounts[j] / 10000)
+			if i == 1 {
+				wan = math.Round(amounts[j]*100) / 1e6
+			}
 			stats[k+"Cnt"] = counts[j]
 			stats[k+"Wan"] = wan
 			bars = append(bars, gin.H{"key": k, "amountWan": wan, "count": counts[j]})
@@ -1508,6 +1548,15 @@ func (m *Module) dashboard(c *gin.Context) {
 		out = aftersales(data)
 	case "business":
 		out = business(data, now)
+		if !m.deps.Perm.HasAction(c.Request.Context(), shared.CurrentUser(c), "field", "unmaskAmount") {
+			stats := out["bizStats"].(gin.H)
+			stats["apDueSoonWan"], stats["apOverdueWan"] = nil, nil
+			for _, bar := range out["arApAlerts"].([]gin.H) {
+				if strings.HasPrefix(bar["key"].(string), "ap") {
+					bar["amountWan"] = nil
+				}
+			}
+		}
 	}
 	if role == "sales" || role == "presales" {
 		out["funnelMetrics"], out["weightedForecastWan"] = funnel(data["sal_projects"])
