@@ -50,7 +50,7 @@ func TestEditionContractDispatch(t *testing.T) {
 	schema := fmt.Sprintf("edition_flow_%d", time.Now().UnixNano())
 	check(tx.Exec("CREATE SCHEMA " + schema).Error)
 	check(tx.Exec("SET LOCAL search_path TO " + schema).Error)
-	for _, n := range []int{1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 15, 19, 25, 27, 30} {
+	for _, n := range []int{1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 15, 19, 25, 27, 30, 34, 37} {
 		names, err := filepath.Glob(fmt.Sprintf("../../migrations/%03d_*.sql", n))
 		check(err)
 		if len(names) != 1 {
@@ -139,6 +139,9 @@ func TestEditionContractDispatch(t *testing.T) {
 		}
 		if count("del_pmp_orders", "contract_id=? AND order_type='DELIVERY' AND contract_amount=120.50", inst.RelatedBizID) != want || count("wf_writeback_events", "instance_id=?", inst.ID) != 1 {
 			t.Fatal("dispatch count", tier)
+		}
+		if count("wf_event_outbox", "instance_id=? AND message_id=?", inst.ID, inst.ID) != 1 {
+			t.Fatal("missing durable approval event", tier)
 		}
 		if tier == "enterprise" && count("int_erp_sync_outbox", "biz_id=? AND biz_type='sales'", inst.RelatedBizID) != 1 {
 			t.Fatal("ERP job missing")

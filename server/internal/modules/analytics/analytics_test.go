@@ -362,7 +362,9 @@ func TestPostgresAnalytics(t *testing.T) {
 	self := router(&shared.Deps{DB: db, Features: flags}, &shared.AuthUser{ID: "user:fangm"})
 	request(t, self, "GET", path+"/evidence", "", 404)
 	if err := db.Exec(`INSERT INTO syn_daily_reports(id,report_date,report_month,owner_id,owner_name,dept_id,dept_name,work_type,work_mode,plan_content,status)
- VALUES ('visit','2026-05-01','2026-05','user:wanghy','王海洋','dept:sales-1','销售','客户拜访','现场上门','上门核查','已闭环')`).Error; err != nil {
+ VALUES ('visit','2026-05-01','2026-05','user:wanghy','王海洋','dept:sales-1','销售','客户拜访','现场上门','上门核查','已闭环'),
+ ('visit-2','2026-05-01','2026-05','user:wanghy','王海洋','dept:sales-1','销售','客户拜访','现场上门','同日复核','已闭环'),
+ ('visit-3','2026-05-02','2026-05','user:wanghy','王海洋','dept:sales-1','销售','客户拜访','现场上门','未结束','跟进中')`).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range rows {
@@ -613,4 +615,25 @@ func TestScopedTargetDeletionAndBrandFilters(t *testing.T) {
 	request(t, r, "DELETE", url, "", 200)
 	check(0)
 	request(t, r, "DELETE", url, "", 404)
+}
+
+func TestPresalesRecognitionUsesAnalysis(t *testing.T) {
+	db := postgresDB(t)
+	r := router(&shared.Deps{DB: db, Features: switches{}}, &shared.AuthUser{ID: "admin", IsAdmin: true})
+	if err := db.Exec(`INSERT INTO sal_projects(id,project_no,name,customer_name,owner_id,owner_name,dept_id,dept_name,expected_amount,risk_type,vendor_brands_json,stage,pre_sales_owner_id,created_at)
+        VALUES('tech-check','tech-check','方案','客户','user:wanghy','销售','dept:sales-1','销售',100,'常规','[]','2-1','user:lijh','2093-04-12');
+        INSERT INTO sal_project_analyses(project_id,elements_json) VALUES('tech-check','{"an-tech":{"achieved":true}}')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	path := "/kpi/evaluations/live/evidence?userId=user:lijh&metricCode=KPI_PRESALES_TECH_OK&period=2093%20Q2"
+	score := func() float64 { return decode[evaluation](t, request(t, r, "GET", path, "", 200)).ActualValue }
+	if score() != 100 {
+		t.Fatal("technical acceptance missing")
+	}
+	if err := db.Exec(`UPDATE sal_project_analyses SET elements_json='{}' WHERE project_id='tech-check'`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if score() != 0 {
+		t.Fatal("revoked technical acceptance still counted")
+	}
 }

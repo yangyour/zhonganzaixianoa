@@ -123,7 +123,7 @@ func main() {
 	serviceticket.RegisterRoutesWithWebhooks(authed, public, deps)
 	operation.RegisterRoutes(authed, deps)
 	analytics.RegisterRoutes(authed, deps)
-	hrai.RegisterRoutes(authed, deps)
+	hrai.RegisterRoutesWithWebhook(authed, public, deps)
 
 	srv := &http.Server{Handler: r, ReadHeaderTimeout: 10 * time.Second}
 	for _, addr := range cfg.ListenAddresses() {

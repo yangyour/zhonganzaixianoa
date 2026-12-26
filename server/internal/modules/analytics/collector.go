@@ -45,7 +45,7 @@ var sources = []source{
 		`sal_price_approvals a ON a.owner_id=e.uid AND a.status='approved' AND a.created_at>=e.lo AND a.created_at<e.hi`},
 	{"dailyReportCount", "synergy.dailyReport", "syn_daily_reports", "syn_daily_reports", `r.id,r.plan_content,r.report_date,1,0`, reportJoin},
 	{"KPI_ONSITE_VISITS", "synergy.dailyReport", "syn_daily_reports", "syn_daily_reports",
-		`r.id,r.plan_content,r.report_date,1,0`, reportJoin + ` AND r.work_mode='现场上门'`},
+		`r.id,r.plan_content,r.report_date,(row_number() OVER (PARTITION BY e.id,r.report_date ORDER BY r.created_at,r.id)=1)::int,0`, reportJoin + ` AND r.work_mode='现场上门' AND r.status='已闭环'`},
 	{"KPI_PROJECT_FOLLOWS", "sales.projects", "sal_project_follow_logs", "sal_project_follow_logs",
 		`f.id::text,f.content,f.created_at::date,1,0`,
 		`sal_project_follow_logs f ON f.actor_id=e.uid AND f.created_at>=e.lo AND f.created_at<e.hi
@@ -55,10 +55,10 @@ var sources = []source{
 		`sal_projects p ON p.owner_id=e.uid AND p.created_at>=e.lo AND p.created_at<e.hi`},
 	{"KPI_REPORT_ONTIME", "synergy.dailyReport", "syn_daily_reports", "syn_daily_reports",
 		`r.id,r.plan_content,r.report_date,100*((r.created_at AT TIME ZONE 'Asia/Shanghai')::date<=r.report_date)::int,1`, reportJoin},
-	{"KPI_PRESALES_WIN", "sales.projects", "sal_projects sal_project_checkpoints", "sal_projects",
-		`p.id,p.name,p.created_at::date,100*coalesce(k.checked,false)::int,1`,
+	{"KPI_PRESALES_WIN", "sales.projects", "sal_projects sal_project_analyses", "sal_projects",
+		`p.id,p.name,p.created_at::date,100*coalesce(k.elements_json @> '{"an-tech":{"achieved":true}}',false)::int,1`,
 		`sal_projects p ON p.pre_sales_owner_id=e.uid AND p.created_at>=e.lo AND p.created_at<e.hi
- LEFT JOIN sal_project_checkpoints k ON k.project_id=p.id AND k.stage_code='2-1' AND k.checkpoint_key='s2-keyman' AND k.checked_at<e.hi`},
+ LEFT JOIN sal_project_analyses k ON k.project_id=p.id`},
 	{"KPI_PRESALES_WIN_AMT", "sales.projects", "sal_projects", "sal_projects",
 		`p.id,p.project_no,p.stage_entered_at::date,p.expected_amount/10000,0`,
 		`sal_projects p ON p.pre_sales_owner_id=e.uid AND p.stage='4-1' AND p.stage_entered_at>=e.lo AND p.stage_entered_at<e.hi`},
