@@ -796,8 +796,8 @@ export const CustomerOperationPage: React.FC = () => {
       </div>
 
       {/* 单行分层 Tab + 4 列组切换 + 动作按钮 */}
-      <FilterToolbar className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <FilterToolbar className="mt-4 flex flex-wrap items-center justify-between gap-1.5 xl:flex-nowrap">
+        <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
           <SegmentedTabs
             layoutId="customer-op-tier"
             value={activeTier}
@@ -817,21 +817,21 @@ export const CustomerOperationPage: React.FC = () => {
             value={tableLens}
             onChange={(v) => setTableLens(v as typeof tableLens)}
             options={[
-              { value: 'overview', label: '综合经营' },
+              { value: 'overview', label: '综合' },
               { value: 'revenue', label: '3年产值' },
-              { value: 'target', label: '年度目标' },
-              { value: 'plan', label: '推进计划' },
-              { value: 'wide', label: '全景宽表' },
+              { value: 'target', label: '目标' },
+              { value: 'plan', label: '计划' },
+              { value: 'wide', label: '全景' },
             ]}
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜索客户或负责人"
-            widthClass="w-44"
+            placeholder="搜客户 / 负责人"
+            widthClass="w-36"
           />
           {isFeatureEnabled('integration.erpFinance') && (
             <button
@@ -842,7 +842,7 @@ export const CustomerOperationPage: React.FC = () => {
                   'success'
                 )
               }
-              className="oa-btn-ghost h-8 text-xs"
+              className="oa-btn-ghost h-8 px-2 text-xs whitespace-nowrap"
             >
               <RefreshCw className="h-3.5 w-3.5 text-[#0F8A5F]" />
               核对 ERP
@@ -852,16 +852,16 @@ export const CustomerOperationPage: React.FC = () => {
             <button
               type="button"
               onClick={handleBatchPromoteIronTriangle}
-              className="oa-btn-ghost h-8 text-xs"
+              className="oa-btn-ghost h-8 px-2 text-xs whitespace-nowrap"
             >
               <ArrowRightLeft className="h-3.5 w-3.5" />
-              转铁三角{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
+              铁三角{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
             </button>
           )}
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="oa-btn-brand h-8 px-3 text-xs"
+            className="oa-btn-brand h-8 px-2.5 text-xs whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             新增客户

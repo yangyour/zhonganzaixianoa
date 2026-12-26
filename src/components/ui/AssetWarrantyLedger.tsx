@@ -275,7 +275,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
               <div className="pl-5">产品型号与规格</div>
               <div>原厂品牌</div>
               <div>SN 码 / 网关 ID</div>
-              <div className="text-right">数量</div>
+              <div className="pr-3 text-right">数量</div>
               <div className="pl-4">维保周期与剩余天数</div>
               <div className="text-right">状态</div>
             </div>
@@ -295,7 +295,7 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
               </div>
             ) : (
               groups.map((group) => {
-                const isCollapsed = Boolean(collapsed[group.key]);
+                const isCollapsed = groups.length === 1 ? false : Boolean(collapsed[group.key]);
                 return (
                   <div key={group.key} className="border-b border-[#E2E8F0] last:border-b-0">
                     {/* 一级折叠行：客户公司 */}

@@ -804,11 +804,8 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
       >
         <div className="space-y-4 text-xs">
           {/* 标签画像与资料完整度行 */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span title={tierLabel}>
-                <StatusBadge value={customer.tier} />
-              </span>
               {customer.industryPosition && (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-[#0F8A5F] ring-1 ring-emerald-200/80">
                   {customer.industryPosition}
@@ -895,8 +892,8 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
           {/* 主体双栏：左 9 业务页签（按套餐裁剪）+ 右侧动态时间轴 */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div className="space-y-3 lg:col-span-9">
-              {/* 一级页签导航 */}
-              <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white p-1.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+              {/* 一级页签导航（单行紧凑防孤儿折行） */}
+              <div className="flex items-center gap-0.5 overflow-x-auto rounded-xl border border-[#E2E8F0] bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
                 {availableTabs.map((t) => {
                   const active = mainTab === t.key;
                   return (
@@ -904,7 +901,7 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                       key={t.key}
                       type="button"
                       onClick={() => setMainTab(t.key)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11.5px] font-medium whitespace-nowrap transition ${
                         active
                           ? 'bg-[#EEF3FF] font-semibold text-[#1D46B8] ring-1 ring-[#C7D8FE]'
                           : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -933,11 +930,14 @@ export const Customer360Drawer: React.FC<Customer360DrawerProps> = ({
                       <button
                         key={s.key}
                         type="button"
-                        onClick={() => setMainSubTab(s.key)}
+                        onClick={() => {
+                          setMainSubTab(s.key);
+                          if (s.key === 'contacts') setShowMetrics(false);
+                        }}
                         className={`rounded-full px-3 py-1 text-[11px] font-medium transition ${
                           mainSubTab === s.key
-                            ? 'bg-slate-900 text-white'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            ? 'bg-[#2356D8] text-white shadow-xs'
+                            : 'bg-slate-100 text-slate-600 hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
                         }`}
                       >
                         {s.label}

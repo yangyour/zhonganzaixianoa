@@ -480,8 +480,8 @@ export const CustomerArchivePage: React.FC = () => {
       </MetricBand>
 
       {/* 单行筛选与主操作工具条 */}
-      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-1.5 xl:flex-nowrap">
+        <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
           <SegmentedTabs
             layoutId="cus-archive-scope"
             value={scopeTab}
@@ -489,8 +489,8 @@ export const CustomerArchivePage: React.FC = () => {
             options={[
               { value: 'all', label: '全公司', count: stats.total },
               { value: 'mine', label: '我负责', count: stats.mine },
-              { value: 'others', label: '他人跟进', count: stats.others },
-              { value: 'pendingHandover', label: '待交接/沉默', count: stats.needHandover },
+              { value: 'others', label: '他人', count: stats.others },
+              { value: 'pendingHandover', label: '待交接', count: stats.needHandover },
             ]}
           />
           <Select
@@ -502,7 +502,7 @@ export const CustomerArchivePage: React.FC = () => {
               setDeptFilter(val || '全部部门');
               setOwnerFilter('全部负责人');
             }}
-            className="w-36"
+            className="w-28"
             options={deptSelectOptions}
             optionRender={(opt) => (
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -517,7 +517,7 @@ export const CustomerArchivePage: React.FC = () => {
             optionFilterProp="label"
             value={ownerFilter}
             onChange={(val) => setOwnerFilter(val || '全部负责人')}
-            className="w-36"
+            className="w-28"
             options={ownerSelectOptions}
             optionRender={(opt) => (
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -533,12 +533,12 @@ export const CustomerArchivePage: React.FC = () => {
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <SearchPillInput
             value={keyword}
             onChange={setKeyword}
-            placeholder="搜企业名 / 信用代码 / 归属人"
-            widthClass="w-56"
+            placeholder="搜企业名 / 归属人"
+            widthClass="w-40"
           />
           <button
             type="button"
@@ -546,7 +546,7 @@ export const CustomerArchivePage: React.FC = () => {
               setRecordsTab(stats.pendingClaims > 0 ? 'claims' : 'transfers');
               setRecordsDrawerOpen(true);
             }}
-            className="oa-btn-ghost h-8 px-2.5 text-xs"
+            className="oa-btn-ghost h-8 px-2 text-xs whitespace-nowrap"
           >
             <History className="h-3.5 w-3.5 text-[#2356D8]" />
             <span>申请与交接</span>
@@ -559,10 +559,10 @@ export const CustomerArchivePage: React.FC = () => {
           <button
             type="button"
             onClick={openBatchHandover}
-            className="oa-btn-ghost h-8 px-2.5 text-xs"
+            className="oa-btn-ghost h-8 px-2 text-xs whitespace-nowrap"
           >
             <ArrowRightLeft className="h-3.5 w-3.5 text-[#0F8A5F]" />
-            <span>客户交接{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
+            <span>交接{selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}</span>
           </button>
           <button
             type="button"
