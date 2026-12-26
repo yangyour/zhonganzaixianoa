@@ -131,3 +131,77 @@ def test_m05_contact_and_scope(page, login, base_url):
     assert page.evaluate("""async path => (await fetch('/api/v1' + path, {
         headers: {Authorization: 'Bearer ' + localStorage.getItem('zhonganoa_jwt_token')}
     })).status""", path) == 403
+
+
+def fill_asset(page, customer, sn):
+    button(page, "新增资产").click()
+    picker = page.get_by_text("所属客户", exact=True).locator("..").get_by_role("combobox")
+    picker.fill(customer)
+    page.locator(".ant-select-item-option").filter(has_text=customer).first.click()
+    page.get_by_placeholder("XSHT-202612-0612").fill("HT-" + sn)
+    page.get_by_placeholder("选填合同摘要").fill("合同" + sn)
+    page.get_by_placeholder("如：下一代应用防火墙").fill("设备" + sn)
+    page.get_by_placeholder("如：AF-2000-FH2130B").fill("Model-17")
+    page.get_by_placeholder("输入设备序列号").fill(sn)
+    page.get_by_placeholder("留空默认同 SN 码").fill("GW-" + sn)
+
+
+def test_m06_ledger(page, login, base_url):
+    login(page, "admin")
+    sn = "S" + uuid4().hex[:10]
+    customer = "设备核查" + sn
+    create_customer(page, base_url, customer)
+    page.goto(base_url + ASSETS)
+    fill_asset(page, customer, sn)
+    page.get_by_placeholder("填写设备备注").fill("机房" + sn)
+    with page.expect_response(api("/assets", "POST")) as saved:
+        button(page, "保存入库").click()
+    asset = data(saved.value)
+    assert asset["productName"] == "设备" + sn
+    assert asset["contractName"] == "合同" + sn
+    assert asset["remark"] == "机房" + sn
+    page.reload()
+    for query in (sn, "GW-" + sn):
+        page.get_by_placeholder("SN 快速反查 / 客户 / 合同号").fill(query)
+        with page.expect_response(api("/assets/sn-lookup")) as lookup:
+            button(page, "反查").click()
+        assert asset["id"] in str(data(lookup.value))
+        expect(page.get_by_text("设备" + sn).first).to_be_visible()
+    page.get_by_role("button").filter(has_text="设备" + sn).first.click()
+    expect(page.get_by_text("机房" + sn, exact=True)).to_be_visible()
+    expect(page.get_by_text("合同" + sn, exact=True)).to_be_visible()
+    capture(page, "M06-asset")
+    fill_asset(page, customer, sn)
+    with page.expect_response(api("/assets", "POST")) as duplicate:
+        button(page, "保存入库").click()
+    assert duplicate.value.status == 409
+    expect(page.get_by_placeholder("输入设备序列号")).to_have_value(sn)
+    button(page, "取消").click()
+
+
+@pytest.mark.parametrize("kind", ["supplier", "product"])
+def test_m06_master(page, login, base_url, kind):
+    login(page, "admin")
+    code = "G3" + uuid4().hex[:10]
+    endpoint = "/master/" + kind + "s"
+    page.goto(base_url + "/application/basics/application-list/lx_" + kind + "_info")
+    button(page, "新建").click()
+    if kind == "supplier":
+        fields = {"留空自动生成，如 GYS-801": code, "供应商名称": "供应" + code,
+                  "开户行": "隔离测试行", "对公银行账号": "0000000000000000"}
+    else:
+        fields = {"产品编码": code, "产品名称": "产品" + code, "型号": code,
+                  "规格参数": "规格" + code, "标准参考价": "150"}
+        page.locator("form select").first.select_option(index=1)
+    for label, value in fields.items():
+        page.get_by_placeholder(label, exact=True).last.fill(value)
+    with page.expect_response(api(endpoint, "POST")) as saved:
+        button(page, "保存").click()
+    record = data(saved.value)
+    assert record["code"] == code
+    with page.expect_response(api(endpoint)) as result:
+        page.reload()
+    assert record["id"] in str(data(result.value))
+    page.get_by_placeholder("搜索列表内容...").fill(code)
+    expect(page.get_by_text(record["name"], exact=True).first).to_be_visible()
+    capture(page, "M06-" + kind)

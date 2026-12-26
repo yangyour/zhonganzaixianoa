@@ -32,6 +32,7 @@ export interface AssetLedgerItem {
   serviceEnd: string;
   contractCode?: string;
   contractName?: string;
+  remark?: string;
   status: string;
 }
 
@@ -446,6 +447,11 @@ export const AssetWarrantyLedger: React.FC<AssetWarrantyLedgerProps> = ({
                                       {row.spec && row.spec.trim() !== row.productName.trim() && (
                                         <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
                                           {row.spec}
+                                        </div>
+                                      )}
+                                      {row.remark && (
+                                        <div className="mt-0.5 truncate text-[11px] text-slate-500" title={row.remark}>
+                                          {row.remark}
                                         </div>
                                       )}
                                     </div>

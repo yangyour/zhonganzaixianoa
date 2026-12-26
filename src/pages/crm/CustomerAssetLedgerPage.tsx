@@ -33,6 +33,7 @@ import {
 import { CodeChip } from '@/components/ui/TableKit';
 import {
   assetChannelApi,
+  exportAssets,
   canonicalBrandName,
   computeWarrantyTrack,
   groupCustomerAssets,
@@ -43,6 +44,10 @@ import {
 import { getTodayStr } from '@/utils/date';
 import { exportSafeCsv } from '@/utils/exportCsv';
 
+import { API_MODE } from '@/services/http';
+import { listScopedCustomers } from '@/services/api/customer.api';
+
+const remote = API_MODE === 'remote';
 const COMMON_BRANDS = Object.keys(VENDOR_REGISTRY).slice(0, 12);
 
 export const CustomerAssetLedgerPage: React.FC = () => {
@@ -79,7 +84,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importRaw, setImportRaw] = useState(
-    '深信服,下一代防火墙,AF-2000-FH2130B,SF-IMP-9901,2028-12-31'
+    remote ? '' : '深信服,下一代防火墙,AF-2000-FH2130B,SF-IMP-9901,2028-12-31'
   );
   const [qrOpen, setQrOpen] = useState(false);
   const [ownerModalOpen, setOwnerModalOpen] = useState(false);
@@ -97,10 +102,22 @@ export const CustomerAssetLedgerPage: React.FC = () => {
   const [nextOwner, setNextOwner] = useState('何志伟');
 
   // 新增资产表单状态
-  const [cusName, setCusName] = useState(
-    visibleCustomers[0]?.name || '深圳市思乐数据技术有限公司'
-  );
-  const [contractCode, setContractCode] = useState('XSHT-202612-0612');
+  const [cusName, setCusName] = useState(remote ? '' : visibleCustomers[0]?.name || '');
+  const [remark, setRemark] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [scopedNames, setScopedNames] = useState<string[]>([]);
+  useEffect(() => {
+    if (!remote || (!createOpen && !importOpen)) return;
+    const controller = new AbortController();
+    setScopedNames([]);
+    void listScopedCustomers({}, { signal: controller.signal }).then((res) => {
+      if (controller.signal.aborted) return;
+      if (res.source === 'remote') setScopedNames(res.data.items.map((c) => c.name));
+      else pushToast('客户列表加载失败', 'warning');
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [user?.id, createOpen, importOpen]);
+  const [contractCode, setContractCode] = useState(remote ? '' : 'XSHT-202612-0612');
   const [contractName, setContractName] = useState('');
   const [brand, setBrand] = useState('深信服');
   const [productName, setProductName] = useState('');
@@ -189,9 +206,10 @@ export const CustomerAssetLedgerPage: React.FC = () => {
     return () => controller.abort();
   }, [user?.id, debouncedKeyword, brandFilter, statusFilter, reloadSeq, visibleAssets]);
 
-  const effectiveBaseAssets = remoteAllResult ? remoteAllResult.items : visibleAssets;
+  const effectiveBaseAssets = remoteAllResult?.items ?? (remote ? [] : visibleAssets);
 
   const customerNameOptions = useMemo(() => {
+    if (remote) return scopedNames.map((name) => ({ value: name, label: name }));
     const names = Array.from(
       new Set([
         ...effectiveBaseAssets.map((a) => a.customerName),
@@ -199,7 +217,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
       ])
     ).filter(Boolean);
     return names.map((name) => ({ value: name, label: name }));
-  }, [effectiveBaseAssets, visibleCustomers]);
+  }, [effectiveBaseAssets, visibleCustomers, scopedNames]);
 
   const brands = useMemo(
     () => [
@@ -240,7 +258,7 @@ export const CustomerAssetLedgerPage: React.FC = () => {
   const activeSummary = activeResult.summary;
   const totalUnfilteredItems = remoteAllResult
     ? remoteAllResult.summary.totalItems
-    : visibleAssets.length;
+    : effectiveBaseAssets.length;
   const hasActiveFilter = Boolean(
     keyword.trim() || brandFilter !== '全部' || statusFilter !== '全部'
   );
@@ -254,6 +272,11 @@ export const CustomerAssetLedgerPage: React.FC = () => {
     setSnSearching(true);
     try {
       const result = await assetChannelApi.lookupAssetBySn(q, effectiveBaseAssets);
+      if (result.source === 'fallback') {
+        setSnPopoverOpen(false);
+        pushToast(result.fallbackReason?.includes('(409)') ? '编号对应多台设备，请核对' : '反查失败，请重试', 'warning');
+        return;
+      }
       setSnLookupResult(result);
       setSnPopoverOpen(true);
       if (result.exactMatch) {
@@ -277,9 +300,18 @@ export const CustomerAssetLedgerPage: React.FC = () => {
     setSnPopoverOpen(false);
   };
 
-  const handleExport = () => {
+  const handleExport = async () => {
     if (!canExport) {
       pushToast('当前账号未授予导出权限', 'error');
+      return;
+    }
+    if (remote) {
+      try {
+        await exportAssets(keyword, brandFilter, statusFilter);
+        pushToast('已导出台账', 'success');
+      } catch {
+        pushToast('导出失败，请核对权限后重试', 'warning');
+      }
       return;
     }
     exportSafeCsv(
@@ -319,7 +351,28 @@ export const CustomerAssetLedgerPage: React.FC = () => {
     pushToast(`已导出 ${filteredItems.length} 条客户资产记录`, 'success');
   };
 
+  const saveAssets = async (save: () => Promise<void>) => {
+    if (saving) return;
+    if (!cusName || (remote && !scopedNames.includes(cusName))) {
+      pushToast('请选择所属客户', 'warning');
+      return;
+    }
+    setSaving(true);
+    try {
+      await save();
+    } catch (error) {
+      const duplicate = error instanceof Error && error.message.includes('(409)');
+      pushToast(duplicate ? '设备编号已存在，请核对 SN 码和网关 ID' : '资产未保存，请核对后重试', 'warning');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleCreate = async () => {
+    if (!serviceStart || !serviceEnd || serviceEnd < serviceStart) {
+      pushToast('请核对维保起止日期', 'warning');
+      return;
+    }
     if (!productName.trim() || !snCode.trim()) {
       pushToast('请填写产品名称与设备 SN 码', 'warning');
       return;
@@ -334,23 +387,13 @@ export const CustomerAssetLedgerPage: React.FC = () => {
       qty: Math.max(1, Number(qty) || 1),
       serviceStart: serviceStart || getTodayStr(),
       serviceEnd,
-      contractCode: contractCode.trim() || 'XSHT-202612-NEW',
+      contractCode: contractCode.trim(),
+      remark: remark.trim(),
       contractName: contractName.trim() || undefined,
     });
-    addCustomerAsset({
-      customerName: saved.customerName,
-      brand: saved.brand,
-      productName: saved.productName,
-      spec: saved.spec,
-      snCode: saved.snCode,
-      gatewayId: saved.gatewayId,
-      qty: saved.qty,
-      serviceStart: saved.serviceStart,
-      serviceEnd: saved.serviceEnd,
-      contractCode: saved.contractCode,
-      contractName: saved.contractName,
-      status: saved.status,
-    });
+    if (remote) pushToast('资产已入库', 'success');
+    else addCustomerAsset(saved);
+    setRemark('');
     setProductName('');
     setSpec('');
     setSnCode('');
@@ -365,40 +408,41 @@ export const CustomerAssetLedgerPage: React.FC = () => {
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
+    if (!lines.length) {
+      pushToast('请输入资产信息', 'warning');
+      return;
+    }
     let added = 0;
-    for (const line of lines) {
-      const [b, prod, sp, sn, end] = line.split(/[,，]/).map((s) => s.trim());
-      if (!sn) continue;
-      const saved = await assetChannelApi.upsertCustomerAsset({
-        customerName: cusName,
-        brand: b || '深信服',
-        productName: prod || '网络安全硬件设备',
-        spec: sp || '标准型号',
-        snCode: sn,
-        gatewayId: sn,
-        qty: 1,
-        serviceStart: getTodayStr(),
-        serviceEnd: end || '2028-12-31',
-        contractCode: 'XSHT-IMPORT',
-      });
-      addCustomerAsset({
-        customerName: saved.customerName,
-        brand: saved.brand,
-        productName: saved.productName,
-        spec: saved.spec,
-        snCode: saved.snCode,
-        gatewayId: saved.gatewayId,
-        qty: saved.qty,
-        serviceStart: saved.serviceStart,
-        serviceEnd: saved.serviceEnd,
-        contractCode: saved.contractCode,
-        status: saved.status,
-      });
-      added += 1;
+    try {
+      for (const line of lines) {
+        const [b, prod, sp, sn, end] = line.split(/[,，]/).map((s) => s.trim());
+        if (!sn || !prod || !b || !sp || !end) {
+          pushToast('请补全每行资产信息', 'warning');
+          return;
+        }
+        const saved = await assetChannelApi.upsertCustomerAsset({
+          customerName: cusName,
+          brand: b,
+          productName: prod,
+          spec: sp,
+          snCode: sn,
+          gatewayId: sn,
+          qty: 1,
+          serviceStart: getTodayStr(),
+          serviceEnd: end,
+          contractCode: 'XSHT-IMPORT',
+        });
+        if (!remote) addCustomerAsset(saved);
+        added += 1;
+      }
+    } finally {
+      if (added) {
+        setImportRaw(lines.slice(added).join('\n'));
+        setReloadSeq((n) => n + 1);
+      }
     }
     if (added > 0) {
       pushToast(`已导入 ${added} 条资产至「${cusName}」`, 'success');
-      setReloadSeq((n) => n + 1);
     }
     setImportOpen(false);
   };
@@ -622,7 +666,8 @@ export const CustomerAssetLedgerPage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setMoreOpen(false);
-                      setOwnerModalOpen(true);
+                      if (remote) pushToast('请在客户档案办理交接', 'warning');
+                      else setOwnerModalOpen(true);
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 transition hover:bg-[#F3F6FA] hover:text-slate-900"
                   >
@@ -650,7 +695,16 @@ export const CustomerAssetLedgerPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
+            onClick={() => {
+              setProductName('');
+              setSpec('');
+              setSnCode('');
+              setGatewayId('');
+              setRemark('');
+              setContractName('');
+              if (remote) setContractCode('');
+              setCreateOpen(true);
+            }}
             className="oa-btn-brand h-8 px-3 text-xs"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -722,15 +776,15 @@ export const CustomerAssetLedgerPage: React.FC = () => {
       {/* 新增客户资产弹窗 */}
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => { if (!saving) setCreateOpen(false); }}
         title="新增客户资产设备"
         icon={<HardDrive className="h-4 w-4" />}
         footer={
           <>
-            <button type="button" onClick={() => setCreateOpen(false)} className="oa-btn-ghost text-xs">
+            <button type="button" disabled={saving} onClick={() => setCreateOpen(false)} className="oa-btn-ghost text-xs">
               取消
             </button>
-            <button type="button" onClick={() => void handleCreate()} className="oa-btn-brand text-xs">
+            <button type="button" disabled={saving} onClick={() => void saveAssets(handleCreate)} className="oa-btn-brand text-xs">
               保存入库
             </button>
           </>
@@ -852,23 +906,28 @@ export const CustomerAssetLedgerPage: React.FC = () => {
               />
             </div>
           </div>
+          <label className="block font-medium text-slate-600">
+            备注
+            <input className="oa-input mt-1" placeholder="填写设备备注" value={remark} onChange={(e) => setRemark(e.target.value)} />
+          </label>
         </div>
       </Modal>
 
       {/* 批量导入客户资产弹窗 */}
       <Modal
         open={importOpen}
-        onClose={() => setImportOpen(false)}
+        onClose={() => { if (!saving) setImportOpen(false); }}
         title="批量导入客户资产"
         icon={<Upload className="h-4 w-4" />}
         footer={
           <>
-            <button type="button" onClick={() => setImportOpen(false)} className="oa-btn-ghost text-xs">
+            <button type="button" disabled={saving} onClick={() => setImportOpen(false)} className="oa-btn-ghost text-xs">
               取消
             </button>
             <button
               type="button"
-              onClick={() => void handleBatchImport()}
+              disabled={saving}
+              onClick={() => void saveAssets(handleBatchImport)}
               className="oa-btn-brand text-xs"
             >
               确认导入
