@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
+import { DatePicker, Select } from 'antd';
 import {
   AlertTriangle,
   CheckCheck,
@@ -8,13 +9,26 @@ import {
   FileCheck2,
   Filter,
   GitPullRequestArrow,
+  Loader2,
   Plus,
   RefreshCw,
+  Send,
+  ShieldAlert,
   Trash2,
   Wallet,
   X,
 } from 'lucide-react';
-import { useOAStore } from '@/store/OAStoreContext';
+import { useOAStore, WORKFLOW_TEMPLATES } from '@/store/OAStoreContext';
+import { ORG_EMPLOYEES } from '@/mock/businessData';
+import { API_MODE } from '@/services/http';
+import {
+  detectDelegationCycle,
+  generateIdempotencyKey,
+  sanitizeOfficialTemplates,
+  workflowApi,
+  type WorkflowViewMode,
+} from '@/services/api/workflow.api';
+import type { WorkflowDelegation, WorkflowTaskItem } from '@/types/oa';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { Modal } from '@/components/common/Modal';
 import {
@@ -41,19 +55,13 @@ import {
   type TableDensity,
 } from '@/components/ui/TableKit';
 
-export type WorkflowViewMode =
-  | 'todo'
-  | 'unread'
-  | 'finished'
-  | 'read'
-  | 'mine'
-  | 'delegation'
-  | 'query-instance'
-  | 'query-task';
+export type { WorkflowViewMode };
 
 interface WorkflowCenterPageProps {
   mode: WorkflowViewMode;
 }
+
+type RangePickerValue = React.ComponentProps<typeof DatePicker.RangePicker>['value'];
 
 const VIEW_TITLE: Record<WorkflowViewMode, string> = {
   todo: '我的待办',
@@ -65,6 +73,12 @@ const VIEW_TITLE: Record<WorkflowViewMode, string> = {
   'query-instance': '流程实例查询',
   'query-task': '任务查询',
 };
+
+const ACTIVE_EMPLOYEES = ORG_EMPLOYEES.filter((emp) => emp.status === '在职');
+
+function shortDept(dept: string): string {
+  return dept.split('（')[0].split('/')[0].trim();
+}
 
 export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) => {
   const navigate = useNavigate();
@@ -79,9 +93,12 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     hasPermission,
     addDelegation,
     deleteDelegation,
+    isFeatureEnabled,
     pushToast,
     user,
   } = useOAStore();
+
+  const currentUserName = user?.name || '向望俊';
   const canBatchApprove = hasPermission('workflow:batchApprove');
   const showSelectionCol = mode === 'unread' || (mode === 'todo' && canBatchApprove);
 
@@ -96,40 +113,171 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
+  // 远程模式同步快照与加载状态
+  const [remoteTasks, setRemoteTasks] = useState<WorkflowTaskItem[] | null>(null);
+  const [remoteDelegations, setRemoteDelegations] = useState<WorkflowDelegation[] | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // 批量处理与防连点状态
+  const [batchBusy, setBatchBusy] = useState<'approve' | 'transfer' | 'read' | null>(null);
+  const [batchTransferOpen, setBatchTransferOpen] = useState(false);
+  const [batchTransferTo, setBatchTransferTo] = useState<string>('周明辉');
+  const [rowBusyId, setRowBusyId] = useState<string | null>(null);
+
+  // 流程委托筛选与新建弹窗状态
+  const [delStatusFilter, setDelStatusFilter] = useState('全部');
+  const [delKeyword, setDelKeyword] = useState('');
   const [delModalOpen, setDelModalOpen] = useState(false);
-  const [delDelegatee, setDelDelegatee] = useState('周明辉');
-  const [delType, setDelType] = useState<'流程审批委托' | '全权代理委托' | '指定模板委托'>('指定模板委托');
-  const [delStart, setDelStart] = useState('2026-12-23');
-  const [delEnd, setDelEnd] = useState('2026-12-31');
-  const [delScope, setDelScope] = useState('费用报销、销售合同、采购合同');
+  const [delDelegatee, setDelDelegatee] = useState<string | undefined>(undefined);
+  const [delType, setDelType] = useState<WorkflowDelegation['type']>('指定模板委托');
+  const [delDateRange, setDelDateRange] = useState<RangePickerValue>(null);
+  const [delStart, setDelStart] = useState('');
+  const [delEnd, setDelEnd] = useState('');
+  const [delScopeCodes, setDelScopeCodes] = useState<string[]>([]);
+  const [delSaving, setDelSaving] = useState(false);
+
+  // 切换 8 大视图时自动复位筛选与勾选状态
+  useEffect(() => {
+    setSubFilter('全部');
+    setSelectedIds([]);
+    setPage(1);
+    setBatchTransferOpen(false);
+  }, [mode]);
+
+  const syncRemoteView = useCallback(
+    async (silent = true) => {
+      if (API_MODE !== 'remote') {
+        if (!silent) {
+          setRefreshing(true);
+          window.setTimeout(() => {
+            setRefreshing(false);
+            pushToast('列表已刷新', 'info');
+          }, 220);
+        }
+        return;
+      }
+      setRefreshing(true);
+      try {
+        if (mode === 'delegation') {
+          const list = await workflowApi.listDelegations(delegations);
+          setRemoteDelegations(list);
+        } else {
+          const res = await workflowApi.listTasks(
+            mode,
+            { page: 1, pageSize: 200 },
+            { localTasks: tasks, currentUserName }
+          );
+          setRemoteTasks(res.items);
+        }
+        if (!silent) pushToast('数据已同步', 'info');
+      } catch (err) {
+        if (!silent) {
+          pushToast(err instanceof Error ? err.message : '数据刷新失败', 'error');
+        }
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [mode, delegations, tasks, currentUserName, pushToast]
+  );
+
+  useEffect(() => {
+    if (API_MODE === 'remote') {
+      void syncRemoteView(true);
+    }
+  }, [mode, syncRemoteView]);
+
+  const effectiveTasks = API_MODE === 'remote' && remoteTasks ? remoteTasks : tasks;
+  const effectiveDelegations = API_MODE === 'remote' && remoteDelegations ? remoteDelegations : delegations;
+
+  const officialTemplates = useMemo(
+    () => sanitizeOfficialTemplates(WORKFLOW_TEMPLATES, isFeatureEnabled),
+    [isFeatureEnabled]
+  );
+
+  const employeeOptions = useMemo(
+    () =>
+      ACTIVE_EMPLOYEES.map((emp) => ({
+        value: emp.name,
+        label: emp.name,
+        userId: emp.id,
+        dept: shortDept(emp.dept),
+        title: emp.title,
+        role: emp.role,
+        disabled: emp.name === currentUserName,
+        searchText: `${emp.name} ${emp.username} ${emp.dept} ${emp.title} ${emp.role}`,
+      })),
+    [currentUserName]
+  );
+
+  const groupedTemplateOptions = useMemo(() => {
+    const groups = new Map<string, { label: string; value: string; searchText: string }[]>();
+    for (const tpl of officialTemplates) {
+      const list = groups.get(tpl.category) || [];
+      list.push({
+        label: tpl.name,
+        value: tpl.name,
+        searchText: `${tpl.name} ${tpl.category} ${tpl.subCategory || ''} ${tpl.code}`,
+      });
+      groups.set(tpl.category, list);
+    }
+    return Array.from(groups.entries()).map(([label, options]) => ({
+      label,
+      options,
+    }));
+  }, [officialTemplates]);
 
   const baseTasks = useMemo(() => {
     switch (mode) {
       case 'todo':
-        return tasks.filter((t) => !t.isUnread && !t.isRead && t.result === '待处理');
+        return effectiveTasks.filter((t) => !t.isUnread && !t.isRead && t.result === '待处理');
       case 'unread':
-        return tasks.filter((t) => t.isUnread);
+        return effectiveTasks.filter((t) => t.isUnread);
       case 'finished':
-        return tasks.filter((t) => !t.isUnread && !t.isRead && t.result !== '待处理');
+        return effectiveTasks.filter((t) => !t.isUnread && !t.isRead && t.result !== '待处理');
       case 'read':
-        return tasks.filter((t) => t.isRead);
+        return effectiveTasks.filter((t) => t.isRead);
       case 'mine':
-        return tasks.filter((t) => t.isMyInitiated || t.initiator === (user?.name || '向望俊'));
+        return effectiveTasks.filter((t) => t.isMyInitiated || t.initiator === currentUserName);
       case 'query-instance':
       case 'query-task':
-        return tasks;
+        return effectiveTasks;
       default:
         return [];
     }
-  }, [tasks, mode, user]);
+  }, [effectiveTasks, mode, currentUserName]);
 
   const tabOptions = useMemo(() => {
-    if (mode === 'todo') return ['全部', '系统转办', '已超时'];
-    if (mode === 'mine') return ['全部', '进行中', '已完成', '已作废'];
-    if (mode === 'query-instance') return ['全部', '进行中', '已完成', '已作废', '流程异常'];
-    if (mode === 'query-task') return ['全部', '未打开', '处理中', '已完成', '被取消'];
+    if (mode === 'todo') {
+      return [
+        { value: '全部', label: '全部', count: baseTasks.length },
+        { value: '系统转办', label: '系统转办', count: baseTasks.filter((t) => t.source === '系统转办').length },
+        { value: '已超时', label: '已超时', count: baseTasks.filter((t) => t.isOverdue).length },
+      ];
+    }
+    if (mode === 'mine') {
+      return ['全部', '进行中', '已完成', '已作废'].map((st) => ({
+        value: st,
+        label: st,
+        count: st === '全部' ? baseTasks.length : baseTasks.filter((t) => t.workflowStatus === st).length,
+      }));
+    }
+    if (mode === 'query-instance') {
+      return ['全部', '进行中', '已完成', '已作废', '流程异常'].map((st) => ({
+        value: st,
+        label: st,
+        count: st === '全部' ? baseTasks.length : baseTasks.filter((t) => t.workflowStatus === st).length,
+      }));
+    }
+    if (mode === 'query-task') {
+      return ['全部', '未打开', '处理中', '已完成', '被取消'].map((st) => ({
+        value: st,
+        label: st,
+        count: st === '全部' ? baseTasks.length : baseTasks.filter((t) => t.taskState === st).length,
+      }));
+    }
     return [];
-  }, [mode]);
+  }, [mode, baseTasks]);
 
   const filteredTasks = useMemo(() => {
     const list = baseTasks.filter((t) => {
@@ -149,11 +297,12 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
           t.title.toLowerCase().includes(kw) ||
           t.docNo.toLowerCase().includes(kw) ||
           t.templateName.toLowerCase().includes(kw) ||
-          t.initiator.toLowerCase().includes(kw);
+          t.initiator.toLowerCase().includes(kw) ||
+          (t.customerName || '').toLowerCase().includes(kw);
         if (!hit) return false;
       }
       if (filterTemplate && t.templateName !== filterTemplate) return false;
-      if (filterInitiator && !t.initiator.includes(filterInitiator)) return false;
+      if (filterInitiator && t.initiator !== filterInitiator) return false;
       return true;
     });
     if (!sortState) return list;
@@ -179,100 +328,434 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
   const cellPy = rowPadY(density);
 
   const templatesInData = useMemo(
-    () => Array.from(new Set(tasks.map((t) => t.templateName))),
-    [tasks]
+    () => Array.from(new Set(effectiveTasks.map((t) => t.templateName))),
+    [effectiveTasks]
+  );
+
+  const initiatorsInData = useMemo(
+    () => Array.from(new Set(effectiveTasks.map((t) => t.initiator))),
+    [effectiveTasks]
   );
 
   const summary = useMemo(() => {
     const overdueCount = filteredTasks.filter((t) => t.isOverdue).length;
     const totalAmount = filteredTasks.reduce((sum, t) => sum + (t.summaryAmount || 0), 0);
     const doneCount = filteredTasks.filter((t) => t.workflowStatus === '已完成' || t.result === '同意').length;
-    return { overdueCount, totalAmount, doneCount };
-  }, [filteredTasks]);
+    const selectedAmount = filteredTasks
+      .filter((t) => selectedIds.includes(t.id))
+      .reduce((sum, t) => sum + (t.summaryAmount || 0), 0);
+    return { overdueCount, totalAmount, doneCount, selectedAmount };
+  }, [filteredTasks, selectedIds]);
 
-  // 流程委托视图
+  const activeAdvancedCount = (filterTemplate ? 1 : 0) + (filterInitiator ? 1 : 0);
+
+  // 实时循环委托校验
+  const cycleCheck = useMemo(() => {
+    if (!delDelegatee) return { hasCycle: false };
+    return detectDelegationCycle(currentUserName, delDelegatee, effectiveDelegations, {
+      startDate: delStart || undefined,
+      endDate: delEnd || undefined,
+    });
+  }, [currentUserName, delDelegatee, effectiveDelegations, delStart, delEnd]);
+
+  const filteredDelegations = useMemo(() => {
+    return effectiveDelegations.filter((d) => {
+      if (delStatusFilter !== '全部' && d.status !== delStatusFilter) return false;
+      if (delKeyword.trim()) {
+        const kw = delKeyword.trim().toLowerCase();
+        const hit =
+          d.delegator.toLowerCase().includes(kw) ||
+          d.delegatee.toLowerCase().includes(kw) ||
+          d.type.toLowerCase().includes(kw) ||
+          d.scope.toLowerCase().includes(kw);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [effectiveDelegations, delStatusFilter, delKeyword]);
+
+  const openNewDelegationModal = () => {
+    const fallbackDelegatee =
+      ACTIVE_EMPLOYEES.find((e) => e.name !== currentUserName && e.name === '周明辉')?.name ||
+      ACTIVE_EMPLOYEES.find((e) => e.name !== currentUserName)?.name;
+    setDelDelegatee(fallbackDelegatee);
+    setDelType('指定模板委托');
+    setDelDateRange(null);
+    setDelStart('');
+    setDelEnd('');
+    setDelScopeCodes(['费用报销', '销售合同', '采购合同']);
+    setDelModalOpen(true);
+  };
+
+  const handleCreateDelegation = async () => {
+    if (!delDelegatee) {
+      pushToast('请选择受托人', 'warning');
+      return;
+    }
+    if (!delStart || !delEnd) {
+      pushToast('请选择委托有效期', 'warning');
+      return;
+    }
+    if (cycleCheck.hasCycle) {
+      pushToast(cycleCheck.reason || '检测到循环委托，无法保存', 'warning');
+      return;
+    }
+    const targetEmp = ACTIVE_EMPLOYEES.find((e) => e.name === delDelegatee);
+    const scopeText =
+      delType === '全权代理委托' || delScopeCodes.length === 0
+        ? '全部业务流程'
+        : delScopeCodes.join('、');
+
+    setDelSaving(true);
+    try {
+      const res = await workflowApi.createDelegation(
+        {
+          delegator: currentUserName,
+          delegatorId: user?.id,
+          delegatee: delDelegatee,
+          delegateeId: targetEmp?.id,
+          type: delType,
+          startDate: delStart,
+          endDate: delEnd,
+          scope: scopeText,
+          templateCodes: delType === '全权代理委托' ? [] : delScopeCodes,
+          status: '生效中',
+          idempotencyKey: generateIdempotencyKey('del'),
+        },
+        effectiveDelegations
+      );
+      if (API_MODE === 'remote') {
+        setRemoteDelegations((prev) => [res.delegation, ...(prev || [])]);
+        pushToast('已新增流程委托规则', 'success');
+      } else {
+        addDelegation({
+          delegator: res.delegation.delegator,
+          delegatee: res.delegation.delegatee,
+          type: res.delegation.type,
+          startDate: res.delegation.startDate,
+          endDate: res.delegation.endDate,
+          status: res.delegation.status,
+          scope: res.delegation.scope,
+        });
+      }
+      setDelModalOpen(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '保存委托失败', 'error');
+    } finally {
+      setDelSaving(false);
+    }
+  };
+
+  const handleDeleteDelegation = async (id: string) => {
+    if (rowBusyId) return;
+    setRowBusyId(id);
+    try {
+      await workflowApi.deleteDelegation(id);
+      if (API_MODE === 'remote') {
+        setRemoteDelegations((prev) => (prev || []).filter((d) => d.id !== id));
+        pushToast('已删除委托规则', 'info');
+      } else {
+        deleteDelegation(id);
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '删除失败', 'error');
+    } finally {
+      setRowBusyId(null);
+    }
+  };
+
+  const handleBatchApprove = async () => {
+    if (!selectedIds.length || batchBusy) return;
+    setBatchBusy('approve');
+    try {
+      await workflowApi.batchApprove(selectedIds, '同意，按流程执行', {
+        action: 'approve',
+        idempotencyKey: generateIdempotencyKey('batch-ok'),
+      });
+      if (API_MODE === 'remote') {
+        await syncRemoteView(true);
+        pushToast(`已批量同意 ${selectedIds.length} 条待办`, 'success');
+      } else {
+        batchApproveTasks(selectedIds, '同意');
+      }
+      setSelectedIds([]);
+      setBatchTransferOpen(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '批量审批失败', 'error');
+    } finally {
+      setBatchBusy(null);
+    }
+  };
+
+  const handleBatchTransfer = async () => {
+    if (!selectedIds.length || !batchTransferTo || batchBusy) return;
+    const emp = ACTIVE_EMPLOYEES.find((e) => e.name === batchTransferTo);
+    setBatchBusy('transfer');
+    try {
+      await workflowApi.batchApprove(selectedIds, `批量转办给 ${batchTransferTo}`, {
+        action: 'transfer',
+        targetUserId: emp?.id,
+        targetUserName: batchTransferTo,
+        idempotencyKey: generateIdempotencyKey('batch-tr'),
+      });
+      if (API_MODE === 'remote') {
+        await syncRemoteView(true);
+        pushToast(`已批量转办 ${selectedIds.length} 条待办给 ${batchTransferTo}`, 'success');
+      } else {
+        batchApproveTasks(selectedIds, '转办', batchTransferTo);
+      }
+      setSelectedIds([]);
+      setBatchTransferOpen(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '批量转办失败', 'error');
+    } finally {
+      setBatchBusy(null);
+    }
+  };
+
+  const handleBatchRead = async (ids: string[]) => {
+    if (!ids.length || batchBusy) return;
+    setBatchBusy('read');
+    try {
+      await workflowApi.batchMarkRead(ids, generateIdempotencyKey('batch-read'));
+      if (API_MODE === 'remote') {
+        await syncRemoteView(true);
+        pushToast(`已将 ${ids.length} 条待阅标记为已阅`, 'success');
+      } else {
+        markUnreadAsRead(ids);
+      }
+      setSelectedIds([]);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '操作失败', 'error');
+    } finally {
+      setBatchBusy(null);
+    }
+  };
+
+  const handleUrge = async (taskId: string) => {
+    if (rowBusyId) return;
+    setRowBusyId(taskId);
+    try {
+      await workflowApi.actOnTask(taskId, {
+        action: 'urge',
+        idempotencyKey: generateIdempotencyKey('urge'),
+      });
+      if (API_MODE === 'remote') {
+        pushToast('已发送催办提醒', 'info');
+      } else {
+        urgeTask(taskId);
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '催办失败', 'error');
+    } finally {
+      setRowBusyId(null);
+    }
+  };
+
+  const handleWithdraw = async (taskId: string) => {
+    if (rowBusyId) return;
+    setRowBusyId(taskId);
+    try {
+      await workflowApi.actOnTask(taskId, {
+        action: 'withdraw',
+        idempotencyKey: generateIdempotencyKey('withdraw'),
+      });
+      if (API_MODE === 'remote') {
+        await syncRemoteView(true);
+        pushToast('已撤回流程', 'warning');
+      } else {
+        withdrawTask(taskId);
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '撤回失败', 'error');
+    } finally {
+      setRowBusyId(null);
+    }
+  };
+
+  // ==================== 流程委托视图 ====================
   if (mode === 'delegation') {
+    const activeCount = effectiveDelegations.filter((d) => d.status === '生效中').length;
+    const activeRatio = effectiveDelegations.length
+      ? Math.round((activeCount / effectiveDelegations.length) * 100)
+      : 0;
+
     return (
       <PageShell>
         <MetricBand cols={3}>
           <MetricTile
             label="委托规则总数"
-            value={delegations.length}
+            value={effectiveDelegations.length}
             unit="条"
             icon={<GitPullRequestArrow className="h-3.5 w-3.5" />}
             tone="brand"
           />
           <MetricTile
             label="生效中规则"
-            value={delegations.filter((d) => d.status === '生效中').length}
+            value={activeCount}
             unit="条"
             icon={<FileCheck2 className="h-3.5 w-3.5" />}
             tone="emerald"
             highlight
+            onClick={() => setDelStatusFilter((prev) => (prev === '生效中' ? '全部' : '生效中'))}
           />
           <MetricTile
             label="规则生效占比"
-            value={`${delegations.length ? Math.round((delegations.filter((d) => d.status === '生效中').length / delegations.length) * 100) : 0}%`}
+            value={`${activeRatio}%`}
             icon={<Clock className="h-3.5 w-3.5" />}
             tone="amber"
-            progress={delegations.length ? Math.round((delegations.filter((d) => d.status === '生效中').length / delegations.length) * 100) : 0}
+            progress={activeRatio}
           />
         </MetricBand>
 
-        <FilterToolbar className="flex items-center justify-between gap-2.5">
-          <span className="text-xs font-medium tabular-nums text-slate-500">共 {delegations.length} 条委托规则</span>
-          <button
-            type="button"
-            onClick={() => setDelModalOpen(true)}
-            className="oa-btn-primary h-8 px-3.5 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            新增委托
-          </button>
+        <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
+          <SegmentedTabs
+            layoutId="wf-del-status"
+            value={delStatusFilter}
+            onChange={setDelStatusFilter}
+            options={[
+              { value: '全部', label: '全部', count: effectiveDelegations.length },
+              { value: '生效中', label: '生效中', count: activeCount },
+              {
+                value: '已到期',
+                label: '已到期',
+                count: effectiveDelegations.filter((d) => d.status === '已到期').length,
+              },
+            ]}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchPillInput
+              value={delKeyword}
+              onChange={setDelKeyword}
+              placeholder="搜索委托人、受托人或流程"
+              widthClass="w-56"
+            />
+            <button
+              type="button"
+              onClick={() => void syncRemoteView(false)}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-[#D8E0EB] bg-[#F8FAFC] text-slate-600 transition hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#2356D8]"
+              title="刷新"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={openNewDelegationModal}
+              className="oa-btn-primary h-8 px-3.5 text-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新增委托
+            </button>
+          </div>
         </FilterToolbar>
 
         <DataTableCard>
           <div className="overflow-x-auto">
-            <table className="oa-table text-[13px]">
+            <table className="oa-table min-w-[780px] text-[13px]">
               <thead>
                 <tr>
                   <th className="pl-5 pr-3 py-2.5">委托人</th>
-                  <th className="px-4 py-2.5">被委托人</th>
+                  <th className="px-4 py-2.5">受托人</th>
                   <th className="px-4 py-2.5">委托类型</th>
-                  <th className="px-4 py-2.5">受托期限</th>
-                  <th className="px-4 py-2.5">适用范围</th>
+                  <th className="px-4 py-2.5">委托有效期</th>
+                  <th className="px-4 py-2.5">适用流程范围</th>
                   <th className="px-4 py-2.5">状态</th>
                   <th className="pl-3 pr-5 py-2.5 text-right">操作</th>
                 </tr>
               </thead>
               <tbody>
-                {delegations.map((d) => (
-                  <tr key={d.id} className="oa-row group">
-                    <td className="pl-5 pr-3 py-3"><AvatarChip name={d.delegator} showName /></td>
-                    <td className="px-4 py-3 font-semibold text-[#1D46B8]">{d.delegatee}</td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{d.type}</td>
-                    <td className="px-4 py-3 text-xs tabular-nums text-slate-500">
-                      {d.startDate} ~ {d.endDate}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{d.scope}</td>
-                    <td className="px-4 py-3"><StatusBadge value={d.status} /></td>
-                    <td className="pl-3 pr-5 py-3 text-right">
-                      <ActionPill variant="danger" onClick={() => deleteDelegation(d.id)}>
-                        <Trash2 className="h-3 w-3" />
-                        删除
-                      </ActionPill>
-                    </td>
-                  </tr>
-                ))}
+                {filteredDelegations.length === 0 ? (
+                  <TableEmptyState
+                    colSpan={7}
+                    title="暂无委托规则"
+                    onReset={
+                      delStatusFilter !== '全部' || delKeyword
+                        ? () => {
+                            setDelStatusFilter('全部');
+                            setDelKeyword('');
+                          }
+                        : undefined
+                    }
+                  />
+                ) : (
+                  filteredDelegations.map((d) => {
+                    const emp = ACTIVE_EMPLOYEES.find((e) => e.name === d.delegatee);
+                    const scopeTokens = d.scope
+                      .split(/[、,，]/)
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    return (
+                      <tr key={d.id} className="oa-row group">
+                        <td className="pl-5 pr-3 py-3">
+                          <AvatarChip name={d.delegator} showName />
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="inline-flex items-center gap-2">
+                            <AvatarChip name={d.delegatee} />
+                            <div>
+                              <div className="text-xs font-semibold text-[#1D46B8]">{d.delegatee}</div>
+                              {emp && (
+                                <div className="text-[11px] text-slate-400">
+                                  {shortDept(emp.dept)} · {emp.title}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-600">{d.type}</td>
+                        <td className="px-4 py-3 text-xs tabular-nums text-slate-600">
+                          {d.startDate} ~ {d.endDate}
+                        </td>
+                        <td className="max-w-[280px] px-4 py-3">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {scopeTokens.slice(0, 3).map((token) => (
+                              <span
+                                key={token}
+                                className="inline-flex rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-medium text-slate-600"
+                              >
+                                {token}
+                              </span>
+                            ))}
+                            {scopeTokens.length > 3 && (
+                              <span
+                                title={scopeTokens.slice(3).join('、')}
+                                className="inline-flex rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[11px] font-semibold text-[#1D46B8]"
+                              >
+                                +{scopeTokens.length - 3}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge value={d.status} />
+                        </td>
+                        <td className="pl-3 pr-5 py-3 text-right">
+                          <ActionPill
+                            variant="danger"
+                            onClick={() => void handleDeleteDelegation(d.id)}
+                          >
+                            {rowBusyId === d.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3 w-3" />
+                            )}
+                            删除
+                          </ActionPill>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
           <TableFooter
-            total={delegations.length}
+            total={effectiveDelegations.length}
+            filteredTotal={filteredDelegations.length}
             summaryMetrics={[
               {
                 label: '生效中',
-                value: `${delegations.filter((d) => d.status === '生效中').length} 条`,
+                value: `${activeCount} 条`,
                 tone: 'emerald',
               },
             ]}
@@ -283,77 +766,142 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
           open={delModalOpen}
           onClose={() => setDelModalOpen(false)}
           title="新增流程委托"
+          icon={<GitPullRequestArrow className="h-4 w-4" />}
+          maxWidthClass="max-w-xl"
           footer={
             <>
-              <button type="button" onClick={() => setDelModalOpen(false)} className="oa-btn-ghost text-xs">
+              <button
+                type="button"
+                onClick={() => setDelModalOpen(false)}
+                className="oa-btn-ghost text-xs"
+              >
                 取消
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  addDelegation({
-                    delegator: user?.name || '向望俊',
-                    delegatee: delDelegatee,
-                    type: delType,
-                    startDate: delStart,
-                    endDate: delEnd,
-                    status: '生效中',
-                    scope: delScope,
-                  });
-                  setDelModalOpen(false);
-                }}
+                disabled={delSaving || cycleCheck.hasCycle || !delDelegatee || !delStart || !delEnd}
+                onClick={() => void handleCreateDelegation()}
                 className="oa-btn-primary text-xs"
               >
-                保存
+                {delSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                保存委托
               </button>
             </>
           }
         >
-          <div className="space-y-3.5 text-xs">
-            <div>
-              <label className="mb-1.5 block font-medium text-slate-600">被委托人</label>
-              <select
-                value={delDelegatee}
-                onChange={(e) => setDelDelegatee(e.target.value)}
-                className="oa-input"
-              >
-                <option>周明辉</option>
-                <option>林婉晴</option>
-                <option>陈志远</option>
-                <option>孙晓梅</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1.5 block font-medium text-slate-600">委托类型</label>
-              <select
-                value={delType}
-                onChange={(e) => setDelType(e.target.value as typeof delType)}
-                className="oa-input"
-              >
-                <option value="指定模板委托">指定模板委托</option>
-                <option value="流程审批委托">流程审批委托</option>
-                <option value="全权代理委托">全权代理委托</option>
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">开始日期</label>
-                <input type="date" value={delStart} onChange={(e) => setDelStart(e.target.value)} className="oa-input" />
+                <label className="mb-1.5 block font-medium text-slate-700">受托人 *</label>
+                <Select
+                  className="w-full"
+                  showSearch
+                  value={delDelegatee}
+                  onChange={(val) => setDelDelegatee(val)}
+                  placeholder="搜索姓名、部门或岗位"
+                  optionFilterProp="searchText"
+                  options={employeeOptions}
+                  status={cycleCheck.hasCycle ? 'error' : undefined}
+                  optionRender={(oriOption) => {
+                    const data = oriOption.data as (typeof employeeOptions)[number];
+                    return (
+                      <div className="flex items-center justify-between gap-2 py-0.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <AvatarChip name={data.label} size="sm" />
+                          <span className="truncate font-medium text-slate-900">{data.label}</span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10.5px] text-slate-600">
+                            {data.dept}
+                          </span>
+                          <span className="rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D46B8]">
+                            {data.title}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  }}
+                />
               </div>
+
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">结束日期</label>
-                <input type="date" value={delEnd} onChange={(e) => setDelEnd(e.target.value)} className="oa-input" />
+                <label className="mb-1.5 block font-medium text-slate-700">委托类型 *</label>
+                <Select
+                  className="w-full"
+                  value={delType}
+                  onChange={(val) => setDelType(val)}
+                  options={[
+                    { value: '指定模板委托', label: '指定模板委托' },
+                    { value: '流程审批委托', label: '流程审批委托' },
+                    { value: '全权代理委托', label: '全权代理委托' },
+                  ]}
+                />
               </div>
             </div>
+
             <div>
-              <label className="mb-1.5 block font-medium text-slate-600">适用范围</label>
-              <input value={delScope} onChange={(e) => setDelScope(e.target.value)} className="oa-input" />
+              <label className="mb-1.5 block font-medium text-slate-700">委托有效期 *</label>
+              <DatePicker.RangePicker
+                className="w-full"
+                format="YYYY-MM-DD"
+                placeholder={['开始日期', '结束日期']}
+                value={delDateRange}
+                onChange={(dates, dateStrings) => {
+                  setDelDateRange(dates);
+                  setDelStart(dateStrings[0] || '');
+                  setDelEnd(dateStrings[1] || '');
+                }}
+              />
             </div>
+
+            <div>
+              <label className="mb-1.5 block font-medium text-slate-700">适用流程范围</label>
+              {delType === '全权代理委托' ? (
+                <div className="flex h-[34px] items-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-slate-500">
+                  全部业务流程（全权代理生效期间覆盖所有审批流）
+                </div>
+              ) : (
+                <Select
+                  mode="multiple"
+                  allowClear
+                  showSearch
+                  className="w-full"
+                  maxTagCount="responsive"
+                  placeholder="选择适用流程（留空表示全部流程）"
+                  optionFilterProp="searchText"
+                  value={delScopeCodes}
+                  onChange={(vals) => setDelScopeCodes(vals)}
+                  options={groupedTemplateOptions}
+                />
+              )}
+            </div>
+
+            <AnimatePresence>
+              {cycleCheck.hasCycle && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-[#BE123C]"
+                >
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]" />
+                  <div>
+                    <div className="font-semibold">委托关系冲突</div>
+                    <div className="mt-0.5 leading-relaxed">{cycleCheck.reason}</div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </Modal>
       </PageShell>
     );
   }
+
+  // ==================== 其余 7 大任务/实例视图 ====================
+  const overdueRatio = filteredTasks.length
+    ? Math.round(((filteredTasks.length - summary.overdueCount) / filteredTasks.length) * 100)
+    : 100;
 
   return (
     <PageShell>
@@ -386,27 +934,40 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
           tone={mode === 'todo' && summary.overdueCount > 0 ? 'rose' : 'amber'}
           progress={
             mode === 'todo'
-              ? filteredTasks.length
-                ? Math.round(((filteredTasks.length - summary.overdueCount) / filteredTasks.length) * 100)
-                : 100
+              ? overdueRatio
               : baseTasks.length
               ? Math.round((filteredTasks.length / baseTasks.length) * 100)
               : 0
           }
+          onClick={
+            mode === 'todo' && summary.overdueCount > 0
+              ? () => {
+                  setSubFilter((prev) => (prev === '已超时' ? '全部' : '已超时'));
+                  setPage(1);
+                }
+              : undefined
+          }
         />
       </MetricBand>
 
-      {/* 分段过滤与搜索控制带 */}
-      <FilterToolbar className="space-y-2.5">
+      {/* 单行筛选与主行动工具条 */}
+      <FilterToolbar className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            {tabOptions.length > 0 && (
+            {tabOptions.length > 0 ? (
               <SegmentedTabs
                 layoutId={`wf-subtab-${mode}`}
                 value={subFilter}
-                onChange={setSubFilter}
-                options={tabOptions.map((tab) => ({ value: tab, label: tab }))}
+                onChange={(v) => {
+                  setSubFilter(v);
+                  setPage(1);
+                }}
+                options={tabOptions}
               />
+            ) : (
+              <span className="text-xs font-medium tabular-nums text-slate-500">
+                共 {filteredTasks.length} 条{VIEW_TITLE[mode]}
+              </span>
             )}
           </div>
 
@@ -417,7 +978,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                 setKeyword(v);
                 setPage(1);
               }}
-              placeholder="搜索标题、单号或发起人"
+              placeholder="搜索标题、单号、客户或发起人"
               widthClass="w-56"
             />
             <DensityToggle value={density} onChange={setDensity} />
@@ -425,60 +986,41 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               type="button"
               onClick={() => setShowAdvanced((v) => !v)}
               className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${
-                showAdvanced || filterTemplate || filterInitiator
+                showAdvanced || activeAdvancedCount > 0
                   ? 'border-[#2356D8] bg-[#2356D8] text-white shadow-sm'
                   : 'border-[#D8E0EB] bg-[#F8FAFC] text-slate-700 hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#1D46B8]'
               }`}
             >
               <Filter className="h-3 w-3" />
               筛选
+              {activeAdvancedCount > 0 && (
+                <span className="rounded-full bg-white/20 px-1.5 text-[10.5px] font-semibold tabular-nums">
+                  {activeAdvancedCount}
+                </span>
+              )}
             </button>
-            {mode === 'todo' && canBatchApprove && selectedIds.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    batchApproveTasks(selectedIds, '同意');
-                    setSelectedIds([]);
-                  }}
-                  className="oa-btn-subtle h-8 px-3 text-xs"
-                >
-                  <CheckCheck className="h-3.5 w-3.5" />
-                  批量同意 ({selectedIds.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    batchApproveTasks(selectedIds, '转办', '周明辉');
-                    setSelectedIds([]);
-                  }}
-                  className="oa-btn-ghost h-8 px-3 text-xs"
-                >
-                  批量转办
-                </button>
-              </>
-            )}
-            {mode === 'unread' && filteredTasks.length > 0 && (
+            {mode === 'unread' && filteredTasks.length > 0 && selectedIds.length === 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  const targets = selectedIds.length ? selectedIds : filteredTasks.map((t) => t.id);
-                  markUnreadAsRead(targets);
-                  setSelectedIds([]);
-                }}
+                disabled={batchBusy !== null}
+                onClick={() => void handleBatchRead(filteredTasks.map((t) => t.id))}
                 className="oa-btn-ghost h-8 text-xs"
               >
-                <CheckCheck className="h-3.5 w-3.5" />
-                {selectedIds.length ? `已阅 (${selectedIds.length})` : '全部已阅'}
+                {batchBusy === 'read' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCheck className="h-3.5 w-3.5" />
+                )}
+                全部已阅
               </button>
             )}
             <button
               type="button"
-              onClick={() => pushToast('已刷新', 'info')}
+              onClick={() => void syncRemoteView(false)}
               className="flex h-8 w-8 items-center justify-center rounded-full border border-[#D8E0EB] bg-[#F8FAFC] text-slate-600 transition hover:border-[#C7D8FE] hover:bg-[#EEF3FF] hover:text-[#2356D8]"
               title="刷新"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"
@@ -523,39 +1065,47 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
         )}
       </FilterToolbar>
 
-      {/* 按需展开的二级筛选 */}
+      {/* 按需展开的二级折叠筛选 */}
       <AnimatePresence initial={false}>
         {showAdvanced && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.16 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             className="overflow-hidden border-b border-[#E2E8F0] bg-[#F3F6FA]/70"
           >
-            <div className="grid grid-cols-1 gap-3 px-6 py-3.5 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 px-4 py-3 sm:grid-cols-3 lg:px-6">
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-slate-500">流程模板</label>
-                <select
-                  value={filterTemplate}
-                  onChange={(e) => setFilterTemplate(e.target.value)}
-                  className="oa-input h-8 py-1 text-xs"
-                >
-                  <option value="">全部</option>
-                  {templatesInData.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
+                <Select
+                  allowClear
+                  showSearch
+                  size="small"
+                  className="w-full"
+                  placeholder="全部模板"
+                  value={filterTemplate || undefined}
+                  onChange={(v) => {
+                    setFilterTemplate(v || '');
+                    setPage(1);
+                  }}
+                  options={templatesInData.map((name) => ({ value: name, label: name }))}
+                />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-slate-500">发起人</label>
-                <input
-                  value={filterInitiator}
-                  onChange={(e) => setFilterInitiator(e.target.value)}
-                  placeholder="姓名"
-                  className="oa-input h-8 py-1 text-xs"
+                <Select
+                  allowClear
+                  showSearch
+                  size="small"
+                  className="w-full"
+                  placeholder="全部发起人"
+                  value={filterInitiator || undefined}
+                  onChange={(v) => {
+                    setFilterInitiator(v || '');
+                    setPage(1);
+                  }}
+                  options={initiatorsInData.map((name) => ({ value: name, label: name }))}
                 />
               </div>
               <div className="flex items-end">
@@ -566,10 +1116,11 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                     setFilterInitiator('');
                     setKeyword('');
                     setSubFilter('全部');
+                    setPage(1);
                   }}
-                  className="oa-btn-ghost h-8 text-xs"
+                  className="oa-btn-ghost h-[30px] text-xs"
                 >
-                  重置
+                  重置筛选
                 </button>
               </div>
             </div>
@@ -577,10 +1128,10 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
         )}
       </AnimatePresence>
 
-      {/* 商业化浮卡流程审批表 */}
+      {/* 主审批表格浮卡 */}
       <DataTableCard>
         <div className="overflow-x-auto">
-          <table className="oa-table min-w-[880px] text-[13px]">
+          <table className="oa-table min-w-[900px] text-[13px]">
             <thead>
               <tr>
                 {showSelectionCol && (
@@ -591,7 +1142,11 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                       onChange={() => {
                         const pageIds = pagedTasks.map((t) => t.id);
                         const allOnPage = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
-                        setSelectedIds(allOnPage ? [] : pageIds);
+                        setSelectedIds((prev) =>
+                          allOnPage
+                            ? prev.filter((id) => !pageIds.includes(id))
+                            : Array.from(new Set([...prev, ...pageIds]))
+                        );
                       }}
                       className="rounded border-[#CBD5E1]"
                     />
@@ -622,7 +1177,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                   {mode === 'unread' || mode === 'read' ? '来源' : '当前节点'}
                 </th>
                 <th className="whitespace-nowrap px-3 py-2.5">
-                  {mode === 'finished' ? '结果' : '停留 / 状态'}
+                  {mode === 'finished' ? '结果' : '时效 / 状态'}
                 </th>
                 <SortableTh
                   label="发起人"
@@ -637,8 +1192,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             <tbody>
               {pagedTasks.length === 0 ? (
                 <TableEmptyState
-                  colSpan={8}
-                  title="暂无匹配流程数据"
+                  colSpan={showSelectionCol ? 8 : 7}
+                  title="暂无匹配流程"
                   onReset={
                     subFilter !== '全部' || keyword || filterTemplate || filterInitiator
                       ? () => {
@@ -646,6 +1201,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                           setKeyword('');
                           setFilterTemplate('');
                           setFilterInitiator('');
+                          setPage(1);
                         }
                       : undefined
                   }
@@ -679,12 +1235,24 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                         </td>
                       )}
                       <td className={`max-w-[340px] ${showSelectionCol ? 'px-3' : 'pl-5 pr-3'} ${cellPy}`}>
-                        <div className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                          {task.title}
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-semibold text-slate-900 group-hover:text-[#2356D8]">
+                            {task.title}
+                          </span>
+                          {mode === 'todo' && task.source === '系统转办' && (
+                            <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D46B8]">
+                              转办
+                            </span>
+                          )}
                         </div>
-                        {task.summaryAmount !== undefined && (
-                          <div className="mt-0.5 text-[11px]">
-                            <AmountCell value={task.summaryAmount} tone="brand" />
+                        {(task.summaryAmount !== undefined || task.customerName) && (
+                          <div className="mt-0.5 flex items-center gap-2 text-[11px]">
+                            {task.summaryAmount !== undefined && (
+                              <AmountCell value={task.summaryAmount} tone="brand" />
+                            )}
+                            {task.customerName && (
+                              <span className="truncate text-slate-400">{task.customerName}</span>
+                            )}
                           </div>
                         )}
                       </td>
@@ -703,11 +1271,38 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                         ) : mode === 'mine' || mode === 'query-instance' ? (
                           <StatusBadge value={task.workflowStatus} />
                         ) : mode === 'query-task' ? (
-                          <StatusBadge value={task.taskState} />
+                          <div className="flex items-center gap-1.5">
+                            <StatusBadge value={task.taskState} />
+                            {task.isOverdue && task.taskState !== '已完成' && (
+                              <span className="rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#BE123C] ring-1 ring-inset ring-rose-200">
+                                超时
+                              </span>
+                            )}
+                          </div>
                         ) : task.isOverdue ? (
-                          <StatusBadge value="已超时" />
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-[#BE123C] ring-1 ring-inset ring-rose-200/90 tabular-nums">
+                              <AlertTriangle className="h-3 w-3 shrink-0 text-[#DC2626]" />
+                              已超时 · {task.stayDuration}
+                            </span>
+                            {task.dueDate && task.dueDate !== '-' && (
+                              <div className="text-[10.5px] tabular-nums text-rose-500/80">
+                                截止 {task.dueDate.slice(5)}
+                              </div>
+                            )}
+                          </div>
                         ) : (
-                          <span className="text-xs tabular-nums text-slate-500">{task.stayDuration}</span>
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1 text-xs tabular-nums text-slate-600">
+                              <Clock className="h-3 w-3 text-slate-400" />
+                              {task.stayDuration}
+                            </span>
+                            {task.dueDate && task.dueDate !== '-' && (
+                              <div className="text-[10.5px] tabular-nums text-slate-400">
+                                截止 {task.dueDate.slice(5)}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
                       <td className={`whitespace-nowrap px-3 ${cellPy}`}>
@@ -726,8 +1321,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                         <div className="inline-flex items-center gap-1.5">
                           {mode === 'mine' && task.workflowStatus === '进行中' && (
                             <>
-                              <ActionPill onClick={() => urgeTask(task.id)}>催办</ActionPill>
-                              <ActionPill variant="danger" onClick={() => withdrawTask(task.id)}>
+                              <ActionPill onClick={() => void handleUrge(task.id)}>催办</ActionPill>
+                              <ActionPill variant="danger" onClick={() => void handleWithdraw(task.id)}>
                                 撤回
                               </ActionPill>
                             </>
@@ -744,6 +1339,121 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
             </tbody>
           </table>
         </div>
+
+        {/* 空间连续的批量勾选底栏 */}
+        <AnimatePresence initial={false}>
+          {showSelectionCol && selectedIds.length > 0 && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden border-t border-[#C7D8FE] bg-[#EEF3FF]/90"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                  <span className="font-semibold text-[#1D46B8]">
+                    已勾选 {selectedIds.length} 项
+                  </span>
+                  {summary.selectedAmount > 0 && (
+                    <span className="text-slate-600">
+                      合计金额 <strong className="text-[#2356D8]">¥{summary.selectedAmount.toLocaleString('zh-CN')}</strong>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedIds([]);
+                      setBatchTransferOpen(false);
+                    }}
+                    className="text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline"
+                  >
+                    取消勾选
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {mode === 'todo' && canBatchApprove && (
+                    <>
+                      {batchTransferOpen && (
+                        <div className="flex items-center gap-1.5">
+                          <Select
+                            size="small"
+                            showSearch
+                            className="w-52"
+                            value={batchTransferTo}
+                            onChange={(val) => setBatchTransferTo(val)}
+                            placeholder="选择转办接收人"
+                            optionFilterProp="searchText"
+                            options={employeeOptions}
+                            optionRender={(oriOption) => {
+                              const data = oriOption.data as (typeof employeeOptions)[number];
+                              return (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-medium text-slate-900">{data.label}</span>
+                                  <span className="text-[10.5px] text-slate-400">
+                                    {data.dept} · {data.title}
+                                  </span>
+                                </div>
+                              );
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={batchBusy !== null || !batchTransferTo}
+                            onClick={() => void handleBatchTransfer()}
+                            className="oa-btn-primary h-[30px] px-3 text-xs"
+                          >
+                            {batchBusy === 'transfer' && <Loader2 className="h-3 w-3 animate-spin" />}
+                            确认转办
+                          </button>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        disabled={batchBusy !== null}
+                        onClick={() => setBatchTransferOpen((v) => !v)}
+                        className="oa-btn-ghost h-[30px] px-3 text-xs"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        {batchTransferOpen ? '收起转办' : '批量转办'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={batchBusy !== null}
+                        onClick={() => void handleBatchApprove()}
+                        className="oa-btn-primary h-[30px] px-3.5 text-xs"
+                      >
+                        {batchBusy === 'approve' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <CheckCheck className="h-3.5 w-3.5" />
+                        )}
+                        批量同意 ({selectedIds.length})
+                      </button>
+                    </>
+                  )}
+                  {mode === 'unread' && (
+                    <button
+                      type="button"
+                      disabled={batchBusy !== null}
+                      onClick={() => void handleBatchRead(selectedIds)}
+                      className="oa-btn-primary h-[30px] px-3.5 text-xs"
+                    >
+                      {batchBusy === 'read' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CheckCheck className="h-3.5 w-3.5" />
+                      )}
+                      批量标记已阅 ({selectedIds.length})
+                    </button>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         <TableFooter
           total={baseTasks.length}
           filteredTotal={filteredTasks.length}
@@ -753,7 +1463,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
               ? [{ label: '涉及金额', value: `¥${summary.totalAmount.toLocaleString('zh-CN')}`, tone: 'brand' as const }]
               : []),
             ...(mode === 'todo' && summary.overdueCount > 0
-              ? [{ label: '超时提醒', value: `${summary.overdueCount} 项`, tone: 'rose' as const }]
+              ? [{ label: '超期提醒', value: `${summary.overdueCount} 项`, tone: 'rose' as const }]
               : []),
           ]}
           page={safePage}
