@@ -533,10 +533,10 @@ export const InfoReleasePage: React.FC = () => {
   };
 
   return (
-    <PageShell className="flex min-h-full">
-      <div className="flex min-h-0 flex-1">
+    <PageShell className="flex min-h-full min-w-0 w-full overflow-x-hidden">
+      <div className="flex min-h-0 min-w-0 w-full flex-1">
         {/* 左侧成熟 antd Tree 资讯目录树 */}
-        <aside className="hidden w-64 shrink-0 border-r border-[#E2E8F0] bg-[#F3F6FA] p-3 md:flex md:flex-col">
+        <aside className="hidden w-52 shrink-0 border-r border-[#E2E8F0] bg-[#F3F6FA] p-3 md:flex md:flex-col lg:w-56">
           <div className="mb-2.5 flex items-center justify-between px-2">
             <span className="text-[11.5px] font-semibold tracking-wide text-slate-500">
               资讯目录树
@@ -562,7 +562,7 @@ export const InfoReleasePage: React.FC = () => {
           </div>
         </aside>
 
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 overflow-x-hidden">
           <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2.5">
               {/* 窄屏目录快选 */}
@@ -605,12 +605,12 @@ export const InfoReleasePage: React.FC = () => {
                 value={keyword}
                 onChange={setKeyword}
                 placeholder="搜索标题、摘要或发布人..."
-                widthClass="w-56"
+                widthClass="w-48 lg:w-52"
               />
               <button
                 type="button"
                 onClick={() => setCreateOpen(true)}
-                className="oa-btn-brand h-8 px-3.5 text-xs"
+                className="oa-btn-brand h-8 shrink-0 px-3.5 text-xs"
               >
                 <Plus className="h-3.5 w-3.5" />
                 发布公告
@@ -620,7 +620,7 @@ export const InfoReleasePage: React.FC = () => {
 
           <DataTableCard>
             <div className="overflow-x-auto">
-              <table className="oa-table text-[13px]">
+              <table className="oa-table w-full text-[13px]">
                 <thead>
                   <tr>
                     <SortableTh
@@ -628,25 +628,25 @@ export const InfoReleasePage: React.FC = () => {
                       sortKey="date"
                       sortState={sortState}
                       onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                      className="pl-5 pr-3"
+                      className="pl-4 pr-2.5"
                     />
-                    <th className="px-3 py-2.5">标题与摘要</th>
+                    <th className="max-w-[300px] px-2.5 py-2.5">标题与摘要</th>
                     <SortableTh
                       label="栏目"
                       sortKey="category"
                       sortState={sortState}
                       onSort={(k) => setSortState((p) => cycleSort(p, k))}
-                      className="px-3"
+                      className="px-2.5"
                     />
-                    <th className="whitespace-nowrap px-3 py-2.5">发布人</th>
-                    <th className="whitespace-nowrap px-3 py-2.5">已读回执</th>
+                    <th className="whitespace-nowrap px-2.5 py-2.5">发布人</th>
+                    <th className="whitespace-nowrap px-2.5 py-2.5">已读回执</th>
                     <SortableTh
                       label="阅读 / 版本"
                       sortKey="views"
                       sortState={sortState}
                       onSort={(k) => setSortState((p) => cycleSort(p, k))}
                       align="right"
-                      className="pl-3 pr-5"
+                      className="pl-2.5 pr-4"
                     />
                   </tr>
                 </thead>
@@ -691,35 +691,43 @@ export const InfoReleasePage: React.FC = () => {
                             art.unread ? 'bg-[#F8FAFF]/60 shadow-[inset_3px_0_0_#2356D8]' : ''
                           }`}
                         >
-                          <td className="whitespace-nowrap pl-5 pr-3 py-3 text-xs tabular-nums text-slate-400">
+                          <td className="whitespace-nowrap pl-4 pr-2.5 py-3 text-xs tabular-nums text-slate-400">
                             {art.date}
                           </td>
-                          <td className="max-w-[360px] px-3 py-3">
-                            <div className="flex items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]">
-                              {art.unread && (
-                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2356D8]" />
-                              )}
-                              {art.pinned && (
-                                <Pin className="h-3 w-3 shrink-0 text-[#2356D8]" aria-label="置顶" />
-                              )}
-                              <span className="truncate">{art.title}</span>
-                            </div>
-                            {art.summary && (
-                              <div className="mt-0.5 truncate text-[11px] text-slate-400">
-                                {art.summary}
+                          <td className="max-w-[300px] px-2.5 py-3">
+                            <div className="w-full max-w-[260px] overflow-hidden xl:max-w-[300px]">
+                              <div
+                                className="flex items-center gap-1.5 font-semibold text-slate-900 group-hover:text-[#2356D8]"
+                                title={art.title}
+                              >
+                                {art.unread && (
+                                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2356D8]" />
+                                )}
+                                {art.pinned && (
+                                  <Pin className="h-3 w-3 shrink-0 text-[#2356D8]" aria-label="置顶" />
+                                )}
+                                <span className="truncate">{art.title}</span>
                               </div>
-                            )}
+                              {art.summary && (
+                                <div
+                                  className="mt-0.5 truncate text-[11px] text-slate-400"
+                                  title={art.summary}
+                                >
+                                  {art.summary}
+                                </div>
+                              )}
+                            </div>
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3">
-                            <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
+                          <td className="whitespace-nowrap px-2.5 py-3">
+                            <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
                               {art.category}
                             </span>
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3">
+                          <td className="whitespace-nowrap px-2.5 py-3">
                             <AvatarChip name={art.author} showName />
                           </td>
-                          <td className="whitespace-nowrap px-3 py-3">
-                            <div className="w-28">
+                          <td className="whitespace-nowrap px-2.5 py-3">
+                            <div className="w-24">
                               <div className="mb-1 flex items-center justify-between text-[11px] tabular-nums">
                                 <span className="font-semibold text-slate-700">
                                   {receipt.readCount}/{receipt.total} 人
@@ -739,9 +747,9 @@ export const InfoReleasePage: React.FC = () => {
                               />
                             </div>
                           </td>
-                          <td className="whitespace-nowrap pl-3 pr-5 py-3 text-right text-xs tabular-nums">
+                          <td className="whitespace-nowrap pl-2.5 pr-4 py-3 text-right text-xs tabular-nums">
                             <span className="font-medium text-slate-600">{art.views} 阅读</span>
-                            <span className="ml-2 rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] text-slate-400">
+                            <span className="ml-1.5 rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] text-slate-400">
                               {art.version}
                             </span>
                           </td>

@@ -371,7 +371,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
           options={[
             {
               value: 'knowledge',
-              label: '专属知识库 QA',
+              label: '专属知识问答',
               count: activeKnowledgeItems.length,
             },
             { value: 'profile', label: '人设与快捷提问' },
@@ -480,8 +480,8 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
               </div>
               <div className="relative mt-2 flex items-center justify-between text-[10.5px] text-slate-400">
                 <span className="truncate">{ag.department}</span>
-                <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.2 font-medium tabular-nums text-slate-500">
-                  {(Array.isArray(ag.knowledgeItems) ? ag.knowledgeItems : []).length}条
+                <span className="shrink-0 rounded-full bg-[#F1F5F9] px-1.5 py-0.5 font-medium tabular-nums text-slate-500 ring-1 ring-inset ring-slate-200/70">
+                  {(Array.isArray(ag.knowledgeItems) ? ag.knowledgeItems : []).length} 条
                 </span>
               </div>
             </motion.button>
@@ -491,7 +491,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
 
       {/* Tab 内容区：空间连续过渡 */}
       <AnimatePresence mode="wait">
-      {/* Tab 1：专属知识库 QA 维护（薪酬构成、转正条件、报销标准等按公司自由改写） */}
+      {/* Tab 1：专属知识问答维护（薪酬构成、转正条件、报销标准等按公司自由改写） */}
       {tab === 'knowledge' && activeAgent && (
         <motion.div
           key={`knowledge-${activeAgent.id}`}
@@ -555,7 +555,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                       </button>
 
                       <div className="flex items-center gap-2">
-                        <span className="hidden text-[10.5px] text-slate-400 tabular-nums sm:inline">
+                        <span className="hidden shrink-0 items-center rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-slate-500 ring-1 ring-inset ring-slate-200/80 sm:inline-flex">
                           {entryKeywords.length} 个关键词
                         </span>
                         <button
@@ -995,7 +995,7 @@ export const AiAgentConfigPanel: React.FC<AiAgentConfigPanelProps> = ({
                 >
                   <div className="grid grid-cols-1 gap-3.5 pt-1 sm:grid-cols-3">
                     <div>
-                      <label className="mb-1 block font-medium text-slate-600">接口地址（Endpoint）</label>
+                      <label className="mb-1 block font-medium text-slate-600">接口地址</label>
                       <input
                         value={draft.llm.endpointUrl}
                         onChange={(e) =>

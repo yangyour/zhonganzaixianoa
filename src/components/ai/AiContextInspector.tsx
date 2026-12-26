@@ -351,10 +351,10 @@ export const AiContextInspector: React.FC<AiContextInspectorProps> = ({
                       />
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="text-[11.5px] font-bold tabular-nums text-slate-900">
-                          ¥{targetMetrics.signedWan.toFixed(1)}万
+                          ¥{targetMetrics.signedWan.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}万
                           <span className="font-normal text-slate-400">
                             {' '}
-                            / ¥{targetMetrics.targetWan.toFixed(0)}万
+                            / ¥{targetMetrics.targetWan.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}万
                           </span>
                         </div>
                         <BulletBar value={targetMetrics.pct} target={100} height={7} />

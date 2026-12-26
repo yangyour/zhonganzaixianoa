@@ -24,7 +24,6 @@ import { Modal } from '@/components/common/Modal';
 import {
   ActionPill,
   AvatarChip,
-  DataTableCard,
   FilterToolbar,
   MetricBand,
   MetricTile,
@@ -2059,24 +2058,14 @@ export const WorkReportDashboardPage: React.FC = () => {
       {viewMode === 'plan' && (
         <div className="space-y-4 px-4 pb-6 lg:px-6">
           {/* 月度重点工作计划 */}
-          <DataTableCard className="mx-0 my-0 lg:mx-0">
-            <div className="flex items-center justify-between border-b border-[#EDF2F7] px-5 py-3">
-              <div className="flex items-center gap-2 text-[13.5px] font-semibold text-slate-900">
-                <ClipboardList className="h-4 w-4 text-[#2356D8]" />
-                <span>月度重点工作计划</span>
-                <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1D46B8]">
-                  {workPlans.length} 项
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPlanCreateOpen(true)}
-                className="oa-btn-ghost h-7 px-2.5 text-xs"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                新建计划
-              </button>
-            </div>
+          <SurfaceCard
+            title="月度重点工作计划"
+            badge={`${workPlans.length} 项`}
+            icon={<ClipboardList className="h-3.5 w-3.5" />}
+            tone="brand"
+            noPadding
+            className="isolate"
+          >
             <div className="overflow-x-auto">
               <table className="oa-table text-xs">
                 <thead>
@@ -2095,7 +2084,10 @@ export const WorkReportDashboardPage: React.FC = () => {
                     <TableEmptyState colSpan={7} title="当月暂无重点工作计划" />
                   ) : (
                     workPlans.map((wp) => (
-                      <tr key={wp.id} className="oa-row">
+                      <tr
+                        key={wp.id}
+                        className="transition-colors duration-100 hover:bg-[#F5F8FF]"
+                      >
                         <td className="whitespace-nowrap pl-5 pr-3 py-3 font-mono text-[11px] text-[#1D46B8]">
                           {wp.docNo}
                         </td>
@@ -2123,7 +2115,7 @@ export const WorkReportDashboardPage: React.FC = () => {
               </table>
             </div>
             <TableFooter total={workPlans.length} />
-          </DataTableCard>
+          </SurfaceCard>
 
           {/* 日报跟进中事项 */}
           <SurfaceCard
@@ -2132,6 +2124,7 @@ export const WorkReportDashboardPage: React.FC = () => {
             icon={<Activity className="h-3.5 w-3.5" />}
             tone="brand"
             noPadding
+            className="isolate"
           >
             <div className="overflow-x-auto">
               <table className="oa-table text-xs">
@@ -2151,7 +2144,10 @@ export const WorkReportDashboardPage: React.FC = () => {
                     <TableEmptyState colSpan={7} title="当前筛选下暂无跟进中事项" />
                   ) : (
                     ongoingFollowups.map((r) => (
-                      <tr key={r.id} className="oa-row">
+                      <tr
+                        key={r.id}
+                        className="transition-colors duration-100 hover:bg-[#F5F8FF]"
+                      >
                         <td className="whitespace-nowrap pl-5 pr-3 py-3 tabular-nums text-slate-500">
                           {r.date}
                         </td>

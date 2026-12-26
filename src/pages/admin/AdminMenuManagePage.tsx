@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Empty,
   InputNumber,
@@ -12,6 +12,8 @@ import {
 import {
   ChevronsDownUp,
   ChevronsUpDown,
+  Eye,
+  EyeOff,
   FileCode2,
   FolderTree,
   KeyRound,
@@ -202,6 +204,7 @@ export const AdminMenuManagePage: React.FC = () => {
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   const [initializedExpand, setInitializedExpand] = useState(false);
   const [togglingVisibleId, setTogglingVisibleId] = useState<string | null>(null);
+  const tableHostRef = useRef<HTMLDivElement | null>(null);
 
   // 新建 / 编辑抽屉状态
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -497,7 +500,7 @@ export const AdminMenuManagePage: React.FC = () => {
         title: '类型',
         dataIndex: 'menuType',
         key: 'menuType',
-        width: 88,
+        width: 84,
         render: (menuType: SysMenuType) => {
           const meta = MENU_TYPE_META[menuType];
           return (
@@ -513,7 +516,7 @@ export const AdminMenuManagePage: React.FC = () => {
         title: '排序',
         dataIndex: 'sortOrder',
         key: 'sortOrder',
-        width: 58,
+        width: 56,
         align: 'center',
         render: (val: number) => (
           <span className="font-mono text-xs font-medium tabular-nums text-slate-600">{val}</span>
@@ -523,7 +526,7 @@ export const AdminMenuManagePage: React.FC = () => {
         title: '路由路径',
         dataIndex: 'path',
         key: 'path',
-        width: 296,
+        width: 364,
         render: (val: string, record) =>
           val ? (
             <Tooltip title={record.path}>
@@ -723,50 +726,57 @@ export const AdminMenuManagePage: React.FC = () => {
         </div>
       </FilterToolbar>
 
-      <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden [&_.ant-table-cell-fix-left]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-left]:!bg-[#F8FAFC] [&_.ant-table-row:hover>td.ant-table-cell-fix-left]:!bg-[#F8FAFC] [&_.ant-table-cell-fix-right]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-right]:!bg-[#F8FAFC] [&_.ant-table-row:hover>td.ant-table-cell-fix-right]:!bg-[#F8FAFC]">
-        <Table<SysMenuNode>
-          rowKey="id"
-          size="small"
-          loading={loading}
-          columns={columns}
-          dataSource={displayedTree}
-          pagination={false}
-          scroll={{ x: 1238 }}
-          expandable={{
-            expandedRowKeys: expandedKeys,
-            onExpandedRowsChange: (keys) => {
-              setExpandedKeys(keys.map(String));
-            },
-            indentSize: 20,
-          }}
-          locale={{
-            emptyText: (
-              <div className="py-10">
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={
-                    <div className="space-y-2">
-                      <div className="text-xs text-slate-500">暂无匹配菜单项</div>
-                      {isFiltering && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTypeFilter('ALL');
-                            setStatusFilter('ALL');
-                            setKeyword('');
-                          }}
-                          className="oa-btn-subtle h-7 px-3 text-xs"
-                        >
-                          清空筛选
-                        </button>
-                      )}
-                    </div>
-                  }
-                />
-              </div>
-            ),
-          }}
-        />
+      <DataTableCard className="!overflow-clip [&_.ant-table-thead_th::before]:!hidden [&_.ant-table-sticky-holder]:!bg-[#F8FAFC] [&_.ant-table-sticky-holder]:shadow-[0_1px_2px_rgba(15,23,42,0.05)] [&_.ant-table-cell-fix-left]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-left]:!bg-[#F8FAFC] [&_.ant-table-row:hover>td.ant-table-cell-fix-left]:!bg-[#F8FAFC] [&_.ant-table-cell-fix-right]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-right]:!bg-[#F8FAFC] [&_.ant-table-row:hover>td.ant-table-cell-fix-right]:!bg-[#F8FAFC]">
+        <div ref={tableHostRef}>
+          <Table<SysMenuNode>
+            rowKey="id"
+            size="small"
+            loading={loading}
+            columns={columns}
+            dataSource={displayedTree}
+            pagination={false}
+            scroll={{ x: 1300 }}
+            sticky={{
+              offsetHeader: 0,
+              getContainer: () =>
+                (tableHostRef.current?.closest('.overflow-y-auto') as HTMLElement | null) ?? window,
+            }}
+            expandable={{
+              expandedRowKeys: expandedKeys,
+              onExpandedRowsChange: (keys) => {
+                setExpandedKeys(keys.map(String));
+              },
+              indentSize: 20,
+            }}
+            locale={{
+              emptyText: (
+                <div className="py-10">
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={
+                      <div className="space-y-2">
+                        <div className="text-xs text-slate-500">暂无匹配菜单项</div>
+                        {isFiltering && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTypeFilter('ALL');
+                              setStatusFilter('ALL');
+                              setKeyword('');
+                            }}
+                            className="oa-btn-subtle h-7 px-3 text-xs"
+                          >
+                            清空筛选
+                          </button>
+                        )}
+                      </div>
+                    }
+                  />
+                </div>
+              ),
+            }}
+          />
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] bg-[#F8FAFC]/85 px-5 py-2.5 text-xs text-slate-500 tabular-nums">
           <div className="flex flex-wrap items-center gap-3">
@@ -809,6 +819,7 @@ export const AdminMenuManagePage: React.FC = () => {
         }
         widthClass="max-w-xl"
         allowFullscreen={false}
+        bodyClassName="!py-3.5"
         footer={
           <div className="flex w-full items-center justify-between gap-2">
             <span className="text-xs text-slate-400">
@@ -835,11 +846,15 @@ export const AdminMenuManagePage: React.FC = () => {
           </div>
         }
       >
-        <div className="space-y-4 text-xs">
-          <DrawerSection title="菜单类型与层级" icon={<FolderTree className="h-3.5 w-3.5" />}>
-            <div className="space-y-3.5">
+        <div className="space-y-3 text-xs">
+          <DrawerSection
+            title="菜单类型与层级"
+            icon={<FolderTree className="h-3.5 w-3.5" />}
+            noPadding
+          >
+            <div className="space-y-2.5 px-4 py-3">
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">菜单类型 *</label>
+                <label className="mb-1 block font-medium text-slate-600">菜单类型 *</label>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
@@ -855,7 +870,7 @@ export const AdminMenuManagePage: React.FC = () => {
                         key={opt.value}
                         type="button"
                         onClick={() => setFormType(opt.value)}
-                        className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                        className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
                           active
                             ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8] shadow-[0_1px_3px_rgba(35,86,216,0.12)]'
                             : 'border-[#E2E8F0] bg-white text-slate-600 hover:border-[#BAC6D8] hover:text-slate-900'
@@ -870,7 +885,7 @@ export const AdminMenuManagePage: React.FC = () => {
               </div>
 
               <div>
-                <label className="mb-1.5 block font-medium text-slate-600">上级菜单</label>
+                <label className="mb-1 block font-medium text-slate-600">上级菜单</label>
                 <TreeSelect
                   className="w-full"
                   showSearch
@@ -883,20 +898,20 @@ export const AdminMenuManagePage: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block font-medium text-slate-600">
+                  <label className="mb-1 block font-medium text-slate-600">
                     {formType === 'F' ? '权限名称 *' : '菜单名称 *'}
                   </label>
                   <input
                     value={formTitle}
                     onChange={(e) => setFormTitle(e.target.value)}
                     placeholder={formType === 'F' ? '如：导出客户台账' : '如：客户档案'}
-                    className="oa-input"
+                    className="oa-input py-1.5"
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <div className="mb-1 flex items-center justify-between gap-2">
                     <label className="font-medium text-slate-600">
                       {formType === 'F' ? '按钮编码 *' : '菜单编码 *'}
                     </label>
@@ -913,7 +928,7 @@ export const AdminMenuManagePage: React.FC = () => {
                     readOnly={Boolean(editingMenu?.isSystem)}
                     onChange={(e) => setFormMenuKey(e.target.value)}
                     placeholder={formType === 'F' ? '如：crm_customer_export' : '如：crm_customer_list'}
-                    className="oa-input font-mono disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-slate-500"
+                    className="oa-input py-1.5 font-mono disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-slate-500"
                   />
                 </div>
               </div>
@@ -924,70 +939,71 @@ export const AdminMenuManagePage: React.FC = () => {
             title={formType === 'F' ? '权限标识配置' : '路由、权限与图标'}
             icon={formType === 'F' ? <KeyRound className="h-3.5 w-3.5" /> : <FileCode2 className="h-3.5 w-3.5" />}
             tone={formType === 'F' ? 'indigo' : 'cyan'}
+            noPadding
           >
-            <div className="space-y-3.5">
+            <div className="space-y-2.5 px-4 py-3">
               {formType === 'F' ? (
                 <div>
-                  <label className="mb-1.5 block font-semibold text-[#1D46B8]">
+                  <label className="mb-1 block font-semibold text-[#1D46B8]">
                     权限标识 *
                   </label>
                   <input
                     value={formPerms}
                     onChange={(e) => setFormPerms(e.target.value)}
                     placeholder="如：crm:customer:export"
-                    className="oa-input border-[#93B4FD] bg-[#F8FAFF] font-mono focus:bg-white"
+                    className="oa-input border-[#93B4FD] bg-[#F8FAFF] py-1.5 font-mono focus:bg-white"
                   />
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1.5 block font-medium text-slate-600">
+                      <label className="mb-1 block font-medium text-slate-600">
                         {formType === 'C' ? '路由路径 *' : '路由路径'}
                       </label>
                       <input
                         value={formPath}
                         onChange={(e) => setFormPath(e.target.value)}
                         placeholder="如：/basics/clients"
-                        className="oa-input font-mono"
+                        className="oa-input py-1.5 font-mono"
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 block font-medium text-slate-600">访问权限码</label>
+                      <label className="mb-1 block font-medium text-slate-600">访问权限码</label>
                       <input
                         value={formPerms}
                         onChange={(e) => setFormPerms(e.target.value)}
                         placeholder="如：crm:customer:view"
-                        className="oa-input font-mono"
+                        className="oa-input py-1.5 font-mono"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {formType === 'C' && (
                       <div>
-                        <label className="mb-1.5 block font-medium text-slate-600">页面组件</label>
+                        <label className="mb-1 block font-medium text-slate-600">页面组件</label>
                         <input
                           value={formComponent}
                           onChange={(e) => setFormComponent(e.target.value)}
                           placeholder="如：crm/CustomerPage"
-                          className="oa-input font-mono"
+                          className="oa-input py-1.5 font-mono"
                         />
                       </div>
                     )}
                     <div className={formType === 'M' ? 'sm:col-span-2' : ''}>
-                      <label className="mb-1.5 block font-medium text-slate-600">所属功能模块</label>
+                      <label className="mb-1 block font-medium text-slate-600">所属功能模块</label>
                       <input
                         value={formFeatureKey}
                         onChange={(e) => setFormFeatureKey(e.target.value)}
                         placeholder="如：basics.customer"
-                        className="oa-input font-mono"
+                        className="oa-input py-1.5 font-mono"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <div className="mb-1.5 flex items-center justify-between">
+                    <div className="mb-1 flex items-center justify-between">
                       <label className="font-medium text-slate-600">菜单图标</label>
                       {formIcon && (
                         <button
@@ -1008,14 +1024,14 @@ export const AdminMenuManagePage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setFormIcon(iconName)}
-                              className={`flex h-9 items-center justify-center rounded-lg border transition ${
+                              className={`flex h-7 items-center justify-center rounded-md border transition ${
                                 selected
                                   ? 'border-[#2356D8] bg-[#EEF3FF] text-[#2356D8] shadow-[0_1px_2px_rgba(35,86,216,0.16)]'
                                   : 'border-[#E2E8F0] bg-white text-slate-500 hover:border-[#9BB8FD] hover:bg-[#FAFBFD] hover:text-slate-900'
                               }`}
                               aria-label={iconName}
                             >
-                              <IconComp className="h-4 w-4" strokeWidth={selected ? 2.15 : 1.85} />
+                              <IconComp className="h-3.5 w-3.5" strokeWidth={selected ? 2.15 : 1.85} />
                             </button>
                           </Tooltip>
                         );
@@ -1025,7 +1041,7 @@ export const AdminMenuManagePage: React.FC = () => {
                 </>
               )}
 
-              <div className="space-y-3 border-t border-[#EDF2F7] pt-3.5">
+              <div className="space-y-2 border-t border-[#EDF2F7] pt-2.5">
                 <div className="flex items-center justify-between gap-4">
                   <label className="font-medium text-slate-700">排序号</label>
                   <InputNumber
@@ -1038,18 +1054,31 @@ export const AdminMenuManagePage: React.FC = () => {
                 </div>
 
                 {formType !== 'F' && (
-                  <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-3">
+                  <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-2">
                     <span className="font-medium text-slate-700">导航显示</span>
                     <div className="inline-flex items-center gap-2">
                       <Switch size="small" checked={formVisible} onChange={setFormVisible} />
-                      <span className="text-[11.5px] text-slate-500">
-                        {formVisible ? '显示' : '隐藏'}
+                      <span className="inline-flex w-[76px] shrink-0 justify-end">
+                        <span
+                          className={`inline-flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11.5px] font-medium leading-tight ring-1 ring-inset ${
+                            formVisible
+                              ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
+                              : 'bg-[#F1F5F9] text-slate-500 ring-slate-200/90'
+                          }`}
+                        >
+                          {formVisible ? (
+                            <Eye className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <EyeOff className="h-3 w-3 shrink-0" />
+                          )}
+                          <span>{formVisible ? '显示' : '隐藏'}</span>
+                        </span>
                       </span>
                     </div>
                   </div>
                 )}
 
-                <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-3">
+                <div className="flex items-center justify-between border-t border-[#EDF2F7] pt-2">
                   <span className="font-medium text-slate-700">启用状态</span>
                   <div className="inline-flex items-center gap-2">
                     <Switch
@@ -1057,7 +1086,12 @@ export const AdminMenuManagePage: React.FC = () => {
                       checked={formStatus === 'active'}
                       onChange={(checked) => setFormStatus(checked ? 'active' : 'disabled')}
                     />
-                    <StatusBadge value={formStatus === 'active' ? '生效中' : '已停用'} />
+                    <span className="inline-flex w-[76px] shrink-0 justify-end">
+                      <StatusBadge
+                        value={formStatus === 'active' ? '生效中' : '已停用'}
+                        className="w-full justify-center"
+                      />
+                    </span>
                   </div>
                 </div>
               </div>

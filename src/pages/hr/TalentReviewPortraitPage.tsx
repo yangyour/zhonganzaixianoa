@@ -201,6 +201,13 @@ export const TalentReviewPortraitPage: React.FC = () => {
     },
     [channelEnabled]
   );
+  const formatMoldName = useCallback(
+    (name: string) => {
+      if (channelEnabled) return name;
+      return name.replace(/与渠道|渠道与|渠道/g, '');
+    },
+    [channelEnabled]
+  );
   const {
     employees,
     portraitMolds,
@@ -671,7 +678,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
 
         {/* 右侧：岗位标杆人才画像模具 */}
         <SurfaceCard
-          title={activeMold.moldName}
+          title={formatMoldName(activeMold.moldName)}
           icon={<Compass className="h-3.5 w-3.5" />}
           noPadding
           extra={
@@ -924,7 +931,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
       <Drawer
         open={editMoldOpen}
         onClose={() => setEditMoldOpen(false)}
-        title={`微调「${activeMold.moldName}」`}
+        title={`微调「${formatMoldName(activeMold.moldName)}」`}
         subtitle={`保存后实时重算全员契合度与招聘选才匹配标准`}
         badge={
           <span className="rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8]">
@@ -1074,7 +1081,7 @@ export const TalentReviewPortraitPage: React.FC = () => {
       <Drawer
         open={mineOpen}
         onClose={() => setMineOpen(false)}
-        title={`高绩效标杆反推 · ${activeMold.moldName}`}
+        title={`高绩效标杆反推 · ${formatMoldName(activeMold.moldName)}`}
         subtitle={`高绩样本：${minedProfile.starNames.join('、')} · 辅助建议（人工采纳后更新模具）`}
         tone="emerald"
         widthClass="max-w-2xl"

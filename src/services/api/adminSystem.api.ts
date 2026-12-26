@@ -1892,6 +1892,38 @@ const KNOWN_ROLE_DISPLAY_NAMES: Record<string, string> = {
   'role:business-finance': '商务职员',
 };
 
+const KNOWN_POST_DISPLAY_NAMES: Record<string, string> = {
+  'post:post_gm': '总经理',
+  'post:post_admin': '系统管理员',
+  'post:post_sales_director': '销售总监',
+  'post:post_sales_ka': '高级客户经理',
+  'post:post_sales': '客户经理',
+  'post:post_presales': '售前架构师',
+  'post:post_delivery': '交付工程师',
+  'post:post_service': '售后工程师',
+  'post:post_finance': '商务财务主管',
+  'post:post_business': '商务财务专员',
+};
+
+const KNOWN_CONFIG_DISPLAY_NAMES: Record<string, string> = {
+  'security.watermark.enabled': '系统参数 · 防泄密暗水印开关',
+  'security.session.timeout_minutes': '系统参数 · 会话超时时长',
+  'security.password.min_length': '系统参数 · 密码最小长度',
+  'security.login.lock_threshold': '系统参数 · 登录错误锁定阈值',
+  'ai.default_model': '系统参数 · 默认 AI 模型',
+  'ai.embedding_model': '系统参数 · 知识库向量模型',
+  'workflow.default_timeout_hours': '系统参数 · 默认审批时限',
+  'workflow.default_sla_hours': '系统参数 · 默认审批时限',
+  'workflow.auto_remind_enabled': '系统参数 · 审批自动催办',
+  'commerce.contract.prefix': '系统参数 · 销售合同编号前缀',
+  'consign.kcp.required_grades': '系统参数 · KCP 必填级别',
+  'sales.margin.redline_pct': '系统参数 · 销售报价毛利红线',
+  'sales.pool.recycle_days': '系统参数 · 公海回收天数',
+  'operation.renewal.notice_days': '系统参数 · 续费提醒天数',
+  'company.name': '系统参数 · 企业名称',
+  'system.company_name': '系统参数 · 企业名称',
+};
+
 function resolveAccountDisplayName(value: string): string {
   const key = value.trim().toLowerCase().replace(/^user:/, '');
   return KNOWN_ACCOUNT_DISPLAY_NAMES[key] || '';
@@ -1902,6 +1934,9 @@ const AUDIT_MODULE_LABELS: Record<string, string> = {
   users: '组织架构',
   org: '组织架构',
   roles: '组织角色',
+  posts: '岗位管理',
+  menus: '菜单管理',
+  configs: '参数配置',
   dictionaries: '数据字典',
   'dictionary-items': '数据字典',
   settings: '系统设置',
@@ -1909,6 +1944,7 @@ const AUDIT_MODULE_LABELS: Record<string, string> = {
   admins: '管理员授权',
   auth: '统一认证',
   'oauth-clients': '开放接口',
+  'external-configs': '外部对接',
   customer: '客户渠道',
   customers: '客户渠道',
   assetchannel: '渠道资产',
@@ -2143,7 +2179,15 @@ function isOpaqueInternalId(val: string): boolean {
   if (!s || s === '-') return true;
   if (/^\d+$/.test(s)) return true;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return true;
-  if (/^[a-z]{1,6}\d*[-_:][a-z0-9_:-]{1,24}$/i.test(s)) return true;
+  if (
+    /^(?:menu|post|role|user|dept|config|dict|org|admin|oauth|client|sys_settings|settings|ext|external):[^\s]+$/i.test(
+      s
+    )
+  ) {
+    return true;
+  }
+  if (/^[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+$/i.test(s)) return true;
+  if (/^[a-z]{1,12}\d*[-_:][a-z0-9_.:-]{1,64}$/i.test(s)) return true;
   return false;
 }
 
@@ -2172,10 +2216,42 @@ function formatAuditTarget(
   if (lower === 'dict:catalog') return '全量标准业务数据字典目录';
   if (lower === 'admin:super') return '系统超级管理员授权';
 
+  if (lower.startsWith('config:')) {
+    const configKey = lower.slice('config:'.length).trim();
+    if (KNOWN_CONFIG_DISPLAY_NAMES[configKey]) {
+      return KNOWN_CONFIG_DISPLAY_NAMES[configKey];
+    }
+    const cfgName =
+      pickReadableString(afterData, ['configName', 'name', 'title']) ||
+      pickReadableString(beforeData, ['configName', 'name', 'title']);
+    if (cfgName && hasChinese(cfgName)) {
+      return `系统参数 · ${cfgName}`;
+    }
+    return '系统参数配置';
+  }
+  if (KNOWN_CONFIG_DISPLAY_NAMES[lower]) {
+    return KNOWN_CONFIG_DISPLAY_NAMES[lower];
+  }
+
+  if (lower.startsWith('menu:')) {
+    const mTitle =
+      pickReadableString(afterData, ['title', 'name']) ||
+      pickReadableString(beforeData, ['title', 'name']);
+    return mTitle && hasChinese(mTitle) ? `系统菜单 · ${mTitle}` : '系统菜单配置';
+  }
+  if (lower.startsWith('post:')) {
+    const pName =
+      KNOWN_POST_DISPLAY_NAMES[lower] ||
+      pickReadableString(afterData, ['name', 'title']) ||
+      pickReadableString(beforeData, ['name', 'title']);
+    return pName && hasChinese(pName) ? `岗位体系 · ${pName}` : '岗位体系配置';
+  }
   if (lower.startsWith('user:')) {
-    const disp = resolveAccountDisplayName(lower);
-    const uname = trimmed.slice(5);
-    return disp ? `员工档案 · ${disp}` : `员工档案 (${uname})`;
+    const disp =
+      resolveAccountDisplayName(lower) ||
+      pickReadableString(afterData, ['name', 'realName', 'displayName']) ||
+      pickReadableString(beforeData, ['name', 'realName', 'displayName']);
+    return disp && hasChinese(disp) ? `员工档案 · ${disp}` : '员工档案记录';
   }
   if (lower.startsWith('dept:')) {
     const dName = KNOWN_DEPT_DISPLAY_NAMES[lower] || pickReadableString(afterData, ['name']) || pickReadableString(beforeData, ['name']);
@@ -2309,6 +2385,22 @@ function normalizeAuditLogRecord(raw: Record<string, unknown>): AuditLogRecord {
       }
     } catch {
       // keep raw detail string
+    }
+  }
+  const configDetailMatch = /^(保存参数|删除参数)\s+([a-z0-9_.:-]+)$/i.exec(detailStr);
+  if (configDetailMatch) {
+    const verb = configDetailMatch[1];
+    const rawCfgKey = configDetailMatch[2].toLowerCase().replace(/^config:/, '');
+    const mappedCfg = KNOWN_CONFIG_DISPLAY_NAMES[rawCfgKey];
+    const cfgName =
+      pickReadableString(resolvedAfter, ['configName', 'name']) ||
+      pickReadableString(resolvedBefore, ['configName', 'name']);
+    if (mappedCfg) {
+      detailStr = `${verb} · ${mappedCfg.replace(/^系统参数\s*·\s*/, '')}`;
+    } else if (cfgName && hasChinese(cfgName)) {
+      detailStr = `${verb} · ${cfgName}`;
+    } else {
+      detailStr = `${verb}配置`;
     }
   }
   const rawOperator = String(raw.operator || raw.userName || '').trim();

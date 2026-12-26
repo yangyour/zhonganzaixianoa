@@ -245,8 +245,8 @@ export const EnterprisePortalPage: React.FC = () => {
           key: 'sales',
           title: period === 'year' ? '销售目标完成率' : '本季销售完成率',
           rate: salesRate,
-          actualWan: Math.round(signedWan),
-          targetWan: Math.round(rawTotalTargetWan),
+          actualWan: Number(signedWan.toFixed(1)),
+          targetWan: Number(rawTotalTargetWan.toFixed(1)),
           hasTarget: rawTotalTargetWan > 0,
           sparkline: buildSpark(salesRate, [0.45, 0.58, 0.72, 0.84, 0.93, 1]),
           to: '/application/analysis/salesBoardQuarterlyStatistics',
@@ -255,8 +255,8 @@ export const EnterprisePortalPage: React.FC = () => {
           key: 'strategic',
           title: period === 'year' ? '战略产品完成率' : '本季战略产品率',
           rate: strategicRate,
-          actualWan: Math.round(strategicSignedWan),
-          targetWan: Math.round(rawStrategicTargetWan),
+          actualWan: Number(strategicSignedWan.toFixed(1)),
+          targetWan: Number(rawStrategicTargetWan.toFixed(1)),
           hasTarget: rawStrategicTargetWan > 0,
           sparkline: buildSpark(strategicRate, [0.42, 0.56, 0.69, 0.81, 0.92, 1]),
           to: '/application/analysis/strategicProductsStatistics',
@@ -265,8 +265,8 @@ export const EnterprisePortalPage: React.FC = () => {
           key: 'collection',
           title: period === 'year' ? '公司回款完成率' : '本季回款完成率',
           rate: collectRate,
-          actualWan: Math.round(receivedWan),
-          targetWan: Math.round(contractTotalWan),
+          actualWan: Number(receivedWan.toFixed(1)),
+          targetWan: Number(contractTotalWan.toFixed(1)),
           hasTarget: contractTotalWan > 0,
           sparkline: buildSpark(collectRate, [0.52, 0.64, 0.74, 0.83, 0.91, 1]),
           to: contractFeatureEnabled
@@ -287,6 +287,17 @@ export const EnterprisePortalPage: React.FC = () => {
     contractFeatureEnabled,
   ]);
 
+  // 统一顶部指标卡与排行榜完成率口径：基于实绩/目标精确相除并统一 toFixed(1)，杜绝同屏 0.1% 舍入偏差
+  const computeUnifiedRate = useCallback(
+    (actualWan: number, targetWan: number, fallbackRate: number): number => {
+      if (Number.isFinite(targetWan) && targetWan > 0 && Number.isFinite(actualWan)) {
+        return safeRate(actualWan, targetWan, 1);
+      }
+      return Number.isFinite(fallbackRate) ? Number(Math.max(0, fallbackRate).toFixed(1)) : 0;
+    },
+    []
+  );
+
   // remote 模式优先拉取远程接口，异常优雅兜底
   useEffect(() => {
     const controller = new AbortController();
@@ -298,15 +309,35 @@ export const EnterprisePortalPage: React.FC = () => {
         if (res.source === 'remote' && res.data.metrics.length > 0) {
           setRemoteOverview(res.data);
           if (period === 'year') {
-            const sRate = res.data.metrics.find((m) => m.key === 'sales')?.rate ?? 0;
-            const stRate = res.data.metrics.find((m) => m.key === 'strategic')?.rate ?? 0;
+            const salesMetric = res.data.metrics.find((m) => m.key === 'sales');
+            const strategicMetric = res.data.metrics.find((m) => m.key === 'strategic');
+            const sRate = salesMetric
+              ? computeUnifiedRate(salesMetric.actualWan, salesMetric.targetWan, salesMetric.rate)
+              : 0;
+            const stRate = strategicMetric
+              ? computeUnifiedRate(
+                  strategicMetric.actualWan,
+                  strategicMetric.targetWan,
+                  strategicMetric.rate
+                )
+              : 0;
             setAnnualRates({ sales: sRate, strategic: stRate });
           }
         } else {
           setRemoteOverview(null);
           if (period === 'year') {
-            const sRate = localOverview.metrics.find((m) => m.key === 'sales')?.rate ?? 0;
-            const stRate = localOverview.metrics.find((m) => m.key === 'strategic')?.rate ?? 0;
+            const salesMetric = localOverview.metrics.find((m) => m.key === 'sales');
+            const strategicMetric = localOverview.metrics.find((m) => m.key === 'strategic');
+            const sRate = salesMetric
+              ? computeUnifiedRate(salesMetric.actualWan, salesMetric.targetWan, salesMetric.rate)
+              : 0;
+            const stRate = strategicMetric
+              ? computeUnifiedRate(
+                  strategicMetric.actualWan,
+                  strategicMetric.targetWan,
+                  strategicMetric.rate
+                )
+              : 0;
             setAnnualRates({ sales: sRate, strategic: stRate });
           }
           if (res.source === 'fallback' && res.fallbackReason) {
@@ -321,9 +352,26 @@ export const EnterprisePortalPage: React.FC = () => {
       active = false;
       controller.abort();
     };
-  }, [period, localOverview, pushToast]);
+  }, [period, localOverview, pushToast, computeUnifiedRate]);
 
-  const activeOverview = remoteOverview ?? localOverview;
+  const activeOverview = useMemo<PortalOverviewData>(() => {
+    const base = remoteOverview ?? localOverview;
+    return {
+      ...base,
+      metrics: base.metrics.map((m) => ({
+        ...m,
+        rate: computeUnifiedRate(m.actualWan, m.targetWan, m.rate),
+      })),
+      personalRankings: base.personalRankings.map((it) => ({
+        ...it,
+        value: computeUnifiedRate(it.actualWan, it.targetWan, it.value),
+      })),
+      teamRankings: base.teamRankings.map((it) => ({
+        ...it,
+        value: computeUnifiedRate(it.actualWan, it.targetWan, it.value),
+      })),
+    };
+  }, [remoteOverview, localOverview, computeUnifiedRate]);
 
   const effectiveTodoCount =
     typeof remoteOverview?.todoCount === 'number' ? remoteOverview.todoCount : todoCount;
@@ -465,6 +513,7 @@ export const EnterprisePortalPage: React.FC = () => {
         {
           name: '完成率',
           type: 'bar',
+          z: 3,
           barWidth: rankingItems.length <= 2 ? 22 : rankingItems.length > 6 ? 13 : 16,
           showBackground: true,
           backgroundStyle: {
@@ -490,8 +539,12 @@ export const EnterprisePortalPage: React.FC = () => {
             fontWeight: 600,
             color: '#0F172A',
             fontFamily: 'Inter, "PingFang SC", sans-serif',
+            backgroundColor: 'rgba(255, 255, 255, 0.92)',
+            borderRadius: 4,
+            padding: [1, 4],
           },
           markLine: {
+            z: 1,
             symbol: ['none', 'none'],
             silent: true,
             animation: true,
@@ -506,6 +559,7 @@ export const EnterprisePortalPage: React.FC = () => {
                 label: {
                   show: true,
                   position: 'start',
+                  align: rankingMean < axisMax * 0.18 ? 'left' : 'center',
                   distance: [0, 6],
                   formatter: meanLabelText,
                   backgroundColor: '#ECFDF5',
@@ -520,18 +574,35 @@ export const EnterprisePortalPage: React.FC = () => {
               },
             ],
           },
-          data: rankingItems.map((it, idx) => ({
-            value: it.value,
-            itemStyle: {
-              borderRadius: [0, 6, 6, 0],
-              color:
-                idx === 0 && it.value > 0
-                  ? hGradient('#2356D8', '#1B44B0')
-                  : it.value >= rankingMean && it.value > 0
-                  ? hGradient('#5B87F6', '#2356D8')
-                  : hGradient('#CBD5E1', '#94A3B8'),
-            },
-          })),
+          data: rankingItems.map((it, idx) => {
+            const nearMeanLeft =
+              rankingMean > 0 && it.value <= rankingMean && rankingMean - it.value <= axisMax * 0.06;
+            const crossesMean =
+              rankingMean > 0 && it.value < rankingMean && rankingMean - it.value <= axisMax * 0.14;
+            return {
+              value: it.value,
+              label:
+                nearMeanLeft || crossesMean
+                  ? {
+                      distance: nearMeanLeft ? 16 : 10,
+                      backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                      borderColor: '#E2E8F0',
+                      borderWidth: 0.8,
+                      borderRadius: 4,
+                      padding: [2, 6],
+                    }
+                  : undefined,
+              itemStyle: {
+                borderRadius: [0, 6, 6, 0],
+                color:
+                  idx === 0 && it.value > 0
+                    ? hGradient('#2356D8', '#1B44B0')
+                    : it.value >= rankingMean && it.value > 0
+                    ? hGradient('#5B87F6', '#2356D8')
+                    : hGradient('#CBD5E1', '#94A3B8'),
+              },
+            };
+          }),
         },
       ],
     };

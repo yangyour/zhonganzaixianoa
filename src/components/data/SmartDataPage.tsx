@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  CalendarDays,
   Check,
   CheckCircle2,
   Columns3,
@@ -18,6 +19,7 @@ import {
   Trash2,
   TrendingUp,
   Upload,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -415,7 +417,11 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
     }
   };
 
-  const renderCell = (col: ModuleSchema['columns'][number], value: unknown) => {
+  const renderCell = (
+    col: ModuleSchema['columns'][number],
+    value: unknown,
+    options?: { inTable?: boolean; isFirstCol?: boolean }
+  ) => {
     if (value === null || value === undefined || value === '') {
       return <span className="text-slate-300">-</span>;
     }
@@ -460,16 +466,53 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         if (PERSON_COL_PATTERN.test(col.key) && text !== '-' && text.length <= 6) {
           return <AvatarChip name={text} showName />;
         }
-        return <span className="text-slate-700">{text}</span>;
+        if (options?.inTable) {
+          return (
+            <span
+              className={`block truncate ${options.isFirstCol ? '' : 'text-slate-700'} ${
+                visibleCols.length >= 7 ? 'max-w-[184px]' : 'max-w-[204px]'
+              }`}
+            >
+              {text}
+            </span>
+          );
+        }
+        return <span className="break-words text-slate-700">{text}</span>;
       }
     }
   };
 
   const summaryStats = useMemo(() => {
     const currencyCol = schema.columns.find((c) => c.type === 'currency');
+    const attendeesCol = schema.columns.find(
+      (c) => /attendees|participants|headcount/i.test(c.key) || /参训|人数|人次/.test(c.label)
+    );
+    const dateCol = schema.columns.find(
+      (c) => c.type === 'date' || /(?:date|createdAt|startTime)$/i.test(c.key)
+    );
     const progressCol = schema.columns.find((c) => c.type === 'progress');
     const totalAmount = currencyCol
       ? filteredRows.reduce((acc, r) => acc + (Number(r[currencyCol.key]) || 0), 0)
+      : 0;
+    const totalAttendees = attendeesCol
+      ? filteredRows.reduce((acc, r) => {
+          const match = String(r[attendeesCol.key] ?? '').match(/\d+/);
+          return acc + (match ? Number(match[0]) : 0);
+        }, 0)
+      : 0;
+    const currentYm = getTodayStr().slice(0, 7);
+    const monthAddedCount = dateCol
+      ? filteredRows.filter((r) => String(r[dateCol.key] ?? '').startsWith(currentYm)).length
+      : 0;
+    const primaryKey = schema.columns[0]?.key;
+    const validRecordCount = primaryKey
+      ? filteredRows.filter((r) => {
+          const val = r[primaryKey];
+          return val !== undefined && val !== null && String(val).trim() !== '';
+        }).length
+      : filteredRows.length;
+    const validRecordRatio = filteredRows.length
+      ? Math.round((validRecordCount / filteredRows.length) * 100)
       : 0;
     const avgProgress = progressCol && filteredRows.length
       ? Math.round(
@@ -499,7 +542,18 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
       ? filteredRows.filter((r) => positiveStatusSet.has(String(r[schema.statusKey!] || ''))).length
       : filteredRows.length;
     const filterRatio = rows.length ? Math.round((filteredRows.length / rows.length) * 100) : 0;
-    return { currencyCol, totalAmount, avgProgress, positiveCount, filterRatio };
+    return {
+      currencyCol,
+      totalAmount,
+      attendeesCol,
+      totalAttendees,
+      dateCol,
+      monthAddedCount,
+      validRecordRatio,
+      avgProgress,
+      positiveCount,
+      filterRatio,
+    };
   }, [filteredRows, rows.length, schema.columns, schema.statusKey]);
 
   const activeFilterEntries = useMemo(
@@ -531,18 +585,44 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
         />
         {summaryStats.currencyCol ? (
           <MetricTile
-            label={`汇总${summaryStats.currencyCol.label}`}
+            label={`合计${summaryStats.currencyCol.label}`}
             value={`¥${(summaryStats.totalAmount / 10000).toFixed(1)}`}
             unit="万元"
             icon={<Wallet className="h-3.5 w-3.5" />}
             tone="emerald"
             highlight
           />
+        ) : summaryStats.attendeesCol ? (
+          <MetricTile
+            label={/参训/.test(summaryStats.attendeesCol.label) ? '累计参训人次' : '累计参与人次'}
+            value={summaryStats.totalAttendees}
+            unit="人次"
+            icon={<Users className="h-3.5 w-3.5" />}
+            tone="emerald"
+            highlight
+          />
+        ) : schema.statusKey ? (
+          <MetricTile
+            label="已完成 / 正常记录"
+            value={summaryStats.positiveCount}
+            unit="条"
+            icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+            tone="emerald"
+            highlight
+          />
+        ) : summaryStats.dateCol ? (
+          <MetricTile
+            label="本月新增"
+            value={summaryStats.monthAddedCount}
+            unit="条"
+            icon={<CalendarDays className="h-3.5 w-3.5" />}
+            tone="emerald"
+            highlight
+          />
         ) : (
           <MetricTile
-            label={schema.statusKey ? '达标 / 活跃记录' : '已启用展示字段'}
-            value={schema.statusKey ? summaryStats.positiveCount : visibleCols.length}
-            unit={schema.statusKey ? '条正常态' : `共 ${schema.columns.length} 列`}
+            label="有效记录占比"
+            value={`${summaryStats.validRecordRatio}%`}
             icon={<CheckCircle2 className="h-3.5 w-3.5" />}
             tone="emerald"
             highlight
@@ -910,19 +990,32 @@ export const SmartDataPage = <T extends { id: string } = GenericRow>({
                       <td className={`whitespace-nowrap px-2.5 ${cellPy} text-xs tabular-nums text-slate-400`}>
                         {rowNum}
                       </td>
-                      {visibleCols.map((col, colIdx) => (
-                        <td
-                          key={col.key}
-                          className={`max-w-[260px] truncate px-3 ${cellPy} text-xs ${
-                            col.type === 'currency' ? 'text-right whitespace-nowrap' : ''
-                          } ${
-                            colIdx === 0 ? 'font-semibold text-slate-900 group-hover:text-[#2356D8]' : ''
-                          }`}
-                          title={col.type === 'text' || !col.type ? String(row[col.key] ?? '') : undefined}
-                        >
-                          {renderCell(col, row[col.key])}
-                        </td>
-                      ))}
+                      {visibleCols.map((col, colIdx) => {
+                        const isPlainTextCol = !col.type || col.type === 'text';
+                        const isLastVisibleCol = colIdx === visibleCols.length - 1;
+                        const rawVal = row[col.key];
+                        const rawText =
+                          rawVal === undefined || rawVal === null ? '' : String(rawVal);
+                        return (
+                          <td
+                            key={col.key}
+                            className={`${
+                              isPlainTextCol
+                                ? `max-w-[220px] truncate pl-3 ${isLastVisibleCol ? 'pr-5' : 'pr-4'}`
+                                : `max-w-[260px] truncate px-3 ${isLastVisibleCol ? 'pr-5' : ''}`
+                            } ${cellPy} text-xs ${
+                              col.type === 'currency' ? 'text-right whitespace-nowrap' : ''
+                            } ${
+                              colIdx === 0
+                                ? 'font-semibold text-slate-900 group-hover:text-[#2356D8]'
+                                : ''
+                            }`}
+                            title={isPlainTextCol && rawText ? rawText : undefined}
+                          >
+                            {renderCell(col, rawVal, { inTable: true, isFirstCol: colIdx === 0 })}
+                          </td>
+                        );
+                      })}
                       <td
                         className={`sticky right-0 z-10 whitespace-nowrap pl-3.5 pr-5 ${cellPy} text-right shadow-[inset_1px_0_0_#E2E8F0,-6px_0_10px_-4px_rgba(15,23,42,0.06)] transition-colors ${
                           selected

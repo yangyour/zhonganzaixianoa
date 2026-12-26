@@ -106,6 +106,23 @@ function shortDept(dept: string): string {
   return dept.split('（')[0].split('/')[0].trim();
 }
 
+function formatWorkflowAmountMetric(amount: number): { value: string; unit: string } {
+  const safeAmount = Math.round(amount * 100) / 100;
+  if (safeAmount >= 10000) {
+    return {
+      value: `¥${(safeAmount / 10000).toLocaleString('zh-CN', {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      })}`,
+      unit: '万元',
+    };
+  }
+  return {
+    value: `¥${safeAmount.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`,
+    unit: '元',
+  };
+}
+
 export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) => {
   const navigate = useNavigate();
   const {
@@ -977,10 +994,7 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
     ? Math.round((summary.overdueCount / filteredTasks.length) * 100)
     : 0;
   const showAmountMetric = summary.baseTotalAmount > 0 || summary.totalAmount > 0;
-  const formattedTotalWan = (summary.totalAmount / 10000).toLocaleString('zh-CN', {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  });
+  const amountMetric = formatWorkflowAmountMetric(summary.totalAmount);
   const hasActiveFilters = Boolean(
     subFilter !== '全部' || keyword.trim() || filterTemplate || filterInitiator
   );
@@ -998,8 +1012,8 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
         />
         <MetricTile
           label={showAmountMetric ? '涉及审批金额' : '已办结 / 通过'}
-          value={showAmountMetric ? `¥${formattedTotalWan}` : summary.doneCount}
-          unit={showAmountMetric ? '万元' : '条'}
+          value={showAmountMetric ? amountMetric.value : summary.doneCount}
+          unit={showAmountMetric ? amountMetric.unit : '条'}
           icon={<Wallet className="h-3.5 w-3.5" />}
           tone="emerald"
           highlight
@@ -1439,7 +1453,13 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
                   </span>
                   {summary.selectedAmount > 0 && (
                     <span className="text-slate-600">
-                      合计金额 <strong className="text-[#2356D8]">¥{summary.selectedAmount.toLocaleString('zh-CN')}</strong>
+                      合计金额{' '}
+                      <strong className="text-[#2356D8]">
+                        ¥
+                        {(Math.round(summary.selectedAmount * 100) / 100).toLocaleString('zh-CN', {
+                          maximumFractionDigits: 2,
+                        })}
+                      </strong>
                     </span>
                   )}
                   <button
@@ -1542,7 +1562,15 @@ export const WorkflowCenterPage: React.FC<WorkflowCenterPageProps> = ({ mode }) 
           selectedCount={selectedIds.length}
           summaryMetrics={[
             ...(summary.totalAmount > 0
-              ? [{ label: '涉及金额', value: `¥${summary.totalAmount.toLocaleString('zh-CN')}`, tone: 'brand' as const }]
+              ? [
+                  {
+                    label: '涉及金额',
+                    value: `¥${(Math.round(summary.totalAmount * 100) / 100).toLocaleString('zh-CN', {
+                      maximumFractionDigits: 2,
+                    })}`,
+                    tone: 'brand' as const,
+                  },
+                ]
               : []),
             ...(mode === 'todo' && summary.overdueCount > 0
               ? [{ label: '超期提醒', value: `${summary.overdueCount} 项`, tone: 'rose' as const }]

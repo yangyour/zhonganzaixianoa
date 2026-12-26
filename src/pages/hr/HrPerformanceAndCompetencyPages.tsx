@@ -990,6 +990,27 @@ export const CompetencyAssessPage: React.FC = () => {
     },
     [channelEnabled]
   );
+  const formatContribDimension = useCallback(
+    (dim: string) => {
+      if (channelEnabled) return dim;
+      if (dim === '新开渠道') return '新业务开拓';
+      if (dim === '渠道技术赋能') return '生态技术赋能';
+      return dim.replace(/渠道/g, '生态');
+    },
+    [channelEnabled]
+  );
+  const formatContribCopy = useCallback(
+    (text: string) => {
+      if (channelEnabled) return text;
+      return text
+        .replace(/核心二级渠道/g, '行业重点客户')
+        .replace(/核心渠道伙伴/g, '行业生态伙伴')
+        .replace(/渠道伙伴/g, '生态伙伴')
+        .replace(/渠道售前/g, '生态技术团队')
+        .replace(/渠道/g, '生态');
+    },
+    [channelEnabled]
+  );
   const getDimSuggestions = useCallback(
     (track: HrRoleTrack) => {
       const base = DIMENSION_SUGGESTIONS[track];
@@ -1567,11 +1588,15 @@ export const CompetencyAssessPage: React.FC = () => {
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5 leading-snug">
                             <span className="shrink-0 rounded bg-[#EEF3FF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#1D46B8]">
-                              {ct.dimension}
+                              {formatContribDimension(ct.dimension)}
                             </span>
-                            <span className="font-medium text-slate-900">{ct.title}</span>
+                            <span className="font-medium text-slate-900">
+                              {formatContribCopy(ct.title)}
+                            </span>
                           </div>
-                          <div className="mt-0.5 text-[11px] text-slate-400">{ct.metricText}</div>
+                          <div className="mt-0.5 text-[11px] text-slate-400">
+                            {formatContribCopy(ct.metricText)}
+                          </div>
                         </div>
                         <span className="mt-0.5 shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-[#0F8A5F] tabular-nums ring-1 ring-inset ring-emerald-200/75">
                           +{ct.points}

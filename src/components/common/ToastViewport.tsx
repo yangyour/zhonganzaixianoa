@@ -8,7 +8,7 @@ export const ToastViewport: React.FC = () => {
   const { toasts, dismissToast } = useOAStore();
 
   return createPortal(
-    <div className="pointer-events-none fixed right-5 top-[56px] z-[80] flex flex-col items-end gap-2">
+    <div className="pointer-events-none fixed bottom-3 left-1/2 z-[80] flex -translate-x-1/2 flex-col-reverse items-center gap-2">
       <AnimatePresence mode="popLayout">
         {toasts.map((t) => {
           const badge =
@@ -25,9 +25,9 @@ export const ToastViewport: React.FC = () => {
             <motion.div
               layout
               key={t.id}
-              initial={{ opacity: 0, x: 12, y: -4, scale: 0.97 }}
-              animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
-              exit={{ opacity: 0, x: 10, scale: 0.97 }}
+              initial={{ opacity: 0, y: 10, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.97 }}
               transition={{ type: 'spring', stiffness: 480, damping: 34 }}
               className="group pointer-events-auto flex items-center gap-2.5 rounded-full border border-[#DCE3EE] bg-white px-4 py-2 text-[13px] font-medium text-slate-800 shadow-[0_8px_24px_rgba(15,23,42,0.10)]"
             >

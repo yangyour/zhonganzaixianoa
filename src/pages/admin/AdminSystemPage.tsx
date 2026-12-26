@@ -146,14 +146,59 @@ const SCOPE_OPTIONS = [
 
 interface JsonDiffRow {
   key: string;
+  label: string;
+  isTranslated: boolean;
   kind: 'added' | 'removed' | 'changed' | 'same';
   beforeText: string;
   afterText: string;
 }
 
+const AUDIT_DIFF_FIELD_LABELS: Record<string, string> = {
+  configKey: '参数键名',
+  configName: '参数名称',
+  configGroup: '参数分组',
+  configValue: '参数值',
+  valueType: '数据类型',
+  isBuiltin: '系统内置',
+  watermarkEnabled: '防泄密暗水印',
+  sessionTimeoutMinutes: '会话超时时长',
+  passwordMinLength: '密码最小长度',
+  loginLockThreshold: '错误锁定阈值',
+  name: '名称',
+  title: '标题',
+  code: '编码',
+  status: '状态',
+  remark: '备注',
+  username: '账号',
+  role: '角色',
+  modules: '管理范围',
+  orgScope: '数据范围',
+  isSystem: '系统管理员',
+  version: '版本',
+  sortOrder: '排序号',
+  category: '分类',
+  levelBand: '职级范围',
+  path: '路由地址',
+  visible: '是否显示',
+  perms: '权限标识',
+  menuKey: '菜单标识',
+  menuType: '菜单类型',
+  clientId: '客户端标识',
+  redirectUri: '回调地址',
+  grantTypes: '授权模式',
+  scopes: '权限范围',
+  accessTokenValidity: '有效期（秒）',
+};
+
+function formatVersionTag(version?: string): string {
+  const clean = (version || BRAND_CONFIG.version).trim().replace(/^v+/i, '');
+  return clean ? `v${clean}` : `v${BRAND_CONFIG.version}`;
+}
+
 function formatJsonValue(v: unknown): string {
   if (v === undefined) return '—';
-  if (v === null) return 'null';
+  if (v === null) return '空';
+  if (typeof v === 'boolean') return v ? '是' : '否';
   if (typeof v === 'string') return v;
   return JSON.stringify(v);
 }
@@ -176,8 +221,11 @@ function buildJsonDiffRows(
     if (!hasB && hasA) kind = 'added';
     else if (hasB && !hasA) kind = 'removed';
     else if (bStr !== aStr) kind = 'changed';
+    const mappedLabel = AUDIT_DIFF_FIELD_LABELS[key];
     return {
       key,
+      label: mappedLabel || key,
+      isTranslated: Boolean(mappedLabel),
       kind,
       beforeText: hasB ? formatJsonValue(bVal) : '—',
       afterText: hasA ? formatJsonValue(aVal) : '—',
@@ -1162,10 +1210,10 @@ export const AdminSystemPage: React.FC = () => {
         ),
       },
       {
-        title: 'Secret',
+        title: '密钥',
         dataIndex: 'clientSecretMasked',
         key: 'secret',
-        width: 145,
+        width: 148,
         render: (val: string) => (
           <span className="font-mono text-xs text-slate-500">{val}</span>
         ),
@@ -1203,17 +1251,18 @@ export const AdminSystemPage: React.FC = () => {
         title: '有效期',
         dataIndex: 'accessTokenValidity',
         key: 'validity',
-        width: 84,
-        align: 'right',
+        width: 108,
+        align: 'center',
         render: (val: number) => (
-          <span className="text-xs tabular-nums text-slate-600">{val}s</span>
+          <span className="whitespace-nowrap text-xs tabular-nums text-slate-600">{val} 秒</span>
         ),
       },
       {
         title: '状态',
         dataIndex: 'status',
         key: 'status',
-        width: 86,
+        width: 108,
+        align: 'center',
         render: (val: '启用' | '停用') => (
           <StatusBadge value={val === '启用' ? '生效中' : '已停用'} />
         ),
@@ -1317,9 +1366,13 @@ export const AdminSystemPage: React.FC = () => {
         title: '来源 IP',
         dataIndex: 'ip',
         key: 'ip',
-        width: 132,
+        width: 158,
         render: (val: string) => (
-          <CodeChip value={val} onCopied={(v) => pushToast(`已复制 IP ${v}`, 'info')} />
+          <CodeChip
+            value={val}
+            className="pr-5"
+            onCopied={(v) => pushToast(`已复制 IP ${v}`, 'info')}
+          />
         ),
       },
       {
@@ -1346,9 +1399,9 @@ export const AdminSystemPage: React.FC = () => {
         ),
       },
       {
-        title: '详情',
+        title: '变更详情',
         key: 'detail',
-        width: 82,
+        width: 96,
         align: 'right',
         render: (_, rec) => (
           <span onClick={(e) => e.stopPropagation()}>
@@ -1430,9 +1483,13 @@ export const AdminSystemPage: React.FC = () => {
         title: '来源 IP',
         dataIndex: 'ip',
         key: 'ip',
-        width: 132,
+        width: 158,
         render: (val: string) => (
-          <CodeChip value={val} onCopied={(v) => pushToast(`已复制 IP ${v}`, 'info')} />
+          <CodeChip
+            value={val}
+            className="pr-5"
+            onCopied={(v) => pushToast(`已复制 IP ${v}`, 'info')}
+          />
         ),
       },
       {
@@ -1857,7 +1914,7 @@ export const AdminSystemPage: React.FC = () => {
               </div>
             </FilterToolbar>
 
-            <div className="max-w-4xl space-y-5 p-6 text-xs">
+            <div className="w-full space-y-5 px-4 py-5 text-xs lg:px-6">
               {intTab === 'storage' && runtime && (
                 <SurfaceCard
                   title="云端隔离组件挂载"
@@ -1869,39 +1926,51 @@ export const AdminSystemPage: React.FC = () => {
                     />
                   }
                 >
-                  <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5">
                     {runtime.components.map((comp, idx) => (
                       <div
                         key={comp.key}
-                        className={`px-4 py-3 ${idx > 0 ? 'lg:border-l lg:border-[#EDF2F7]' : ''}`}
+                        className={`flex flex-col justify-between px-4 py-3.5 ${
+                          idx > 0 ? 'border-t border-[#EDF2F7] xl:border-t-0 xl:border-l' : ''
+                        } ${idx === 1 ? 'sm:border-t-0 sm:border-l' : ''} ${
+                          idx >= 2 && idx % 2 === 1 ? 'sm:border-l' : ''
+                        }`}
                       >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="truncate text-xs font-semibold text-slate-900">
-                            {comp.key === 'postgres'
-                              ? 'PostgreSQL'
-                              : comp.key === 'redis'
-                              ? 'Redis'
-                              : comp.key === 'minio'
-                              ? 'MinIO'
-                              : comp.key === 'rabbitmq'
-                              ? 'RabbitMQ'
-                              : '向量服务'}
-                          </span>
-                          <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${
-                              comp.status === 'online'
-                                ? 'bg-[#0F8A5F]'
-                                : comp.status === 'degraded'
-                                ? 'bg-[#D97706]'
-                                : 'bg-[#DC2626]'
-                            }`}
-                          />
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-slate-900">
+                              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8]">
+                                {getRuntimeComponentIcon(comp.key)}
+                              </span>
+                              {comp.key === 'postgres'
+                                ? 'PostgreSQL'
+                                : comp.key === 'redis'
+                                ? 'Redis'
+                                : comp.key === 'minio'
+                                ? 'MinIO'
+                                : comp.key === 'rabbitmq'
+                                ? 'RabbitMQ'
+                                : '向量服务'}
+                            </span>
+                            <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums text-slate-500">
+                              <span
+                                className={`h-2 w-2 rounded-full ${
+                                  comp.status === 'online'
+                                    ? 'bg-[#0F8A5F]'
+                                    : comp.status === 'degraded'
+                                    ? 'bg-[#D97706]'
+                                    : 'bg-[#DC2626]'
+                                }`}
+                              />
+                              {comp.status === 'online' ? `${comp.latencyMs}ms` : '待响应'}
+                            </span>
+                          </div>
+                          <div className="mt-2 break-words text-[11.5px] leading-relaxed text-slate-600">
+                            {comp.isolation}
+                          </div>
                         </div>
-                        <div className="mt-1 truncate font-mono text-[11px] text-slate-500" title={comp.isolation}>
-                          {comp.isolation}
-                        </div>
-                        <div className="mt-1 font-mono text-[10.5px] tabular-nums text-slate-400">
-                          {comp.endpoint} · {comp.latencyMs}ms
+                        <div className="mt-2.5 font-mono text-[11px] tabular-nums text-slate-400">
+                          {comp.endpoint}
                         </div>
                       </div>
                     ))}
@@ -1954,7 +2023,17 @@ export const AdminSystemPage: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 block font-medium text-slate-600">独立存储桶</label>
+                      <label className="mb-1.5 flex items-center justify-between font-medium text-slate-600">
+                        <span>独立存储桶</span>
+                        <button
+                          type="button"
+                          onClick={() => copyText(settings.storage.bucket, '存储桶名称')}
+                          className="inline-flex items-center gap-1 text-[11px] text-slate-400 transition hover:text-[#2356D8]"
+                        >
+                          <Copy className="h-3 w-3" />
+                          复制桶名
+                        </button>
+                      </label>
                       <input
                         value={settings.storage.bucket}
                         onChange={(e) =>
@@ -1984,15 +2063,8 @@ export const AdminSystemPage: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label className="mb-1.5 flex items-center justify-between font-medium text-slate-600">
-                        <span>Access Key（{settings.storage.accessKeyMasked}）</span>
-                        <button
-                          type="button"
-                          onClick={() => copyText(settings.storage.bucket, ' Bucket 名称')}
-                          className="text-[11px] text-slate-400 hover:text-[#2356D8]"
-                        >
-                          复制桶名
-                        </button>
+                      <label className="mb-1.5 block font-medium text-slate-600">
+                        Access Key（{settings.storage.accessKeyMasked}）
                       </label>
                       <input
                         type={showStorageSecretInput ? 'text' : 'password'}
@@ -2022,7 +2094,7 @@ export const AdminSystemPage: React.FC = () => {
                         type={showStorageSecretInput ? 'text' : 'password'}
                         value={newStorageSecretKey}
                         onChange={(e) => setNewStorageSecretKey(e.target.value)}
-                        placeholder="留空保持环境变量注入凭据"
+                        placeholder="留空保持当前密钥"
                         autoComplete="new-password"
                         className="oa-input font-mono"
                       />
@@ -2308,7 +2380,7 @@ export const AdminSystemPage: React.FC = () => {
                 loading={oauthLoading}
                 columns={oauthColumns}
                 dataSource={visibleOAuthClients}
-                scroll={{ x: 'max-content' }}
+                scroll={{ x: 1080 }}
                 pagination={{
                   pageSize: 10,
                   showSizeChanger: false,
@@ -2414,7 +2486,7 @@ export const AdminSystemPage: React.FC = () => {
                   loading={logsLoading}
                   columns={auditColumns}
                   dataSource={auditLogs}
-                  scroll={{ x: 960 }}
+                  scroll={{ x: 1080 }}
                   onRow={(rec) => ({
                     onClick: () => {
                       setDiffMode('table');
@@ -2435,7 +2507,7 @@ export const AdminSystemPage: React.FC = () => {
                   loading={logsLoading}
                   columns={loginColumns}
                   dataSource={loginLogs}
-                  scroll={{ x: 920 }}
+                  scroll={{ x: 960 }}
                   pagination={{
                     defaultPageSize: 12,
                     showSizeChanger: true,
@@ -2458,7 +2530,7 @@ export const AdminSystemPage: React.FC = () => {
                   }
                 />
                 <span className="font-mono text-xs font-semibold text-slate-700">
-                  v{runtime.version}
+                  {formatVersionTag(runtime.version)}
                 </span>
                 <span className="text-xs tabular-nums text-slate-400">
                   最近探测 {runtime.checkedAt}
@@ -2522,7 +2594,7 @@ export const AdminSystemPage: React.FC = () => {
                 />
               </SurfaceCard>
 
-              <SurfaceCard title="运行节点参数" badge={BRAND_CONFIG.version} noPadding>
+              <SurfaceCard title="运行节点参数" badge={formatVersionTag(runtime.version)} noPadding>
                 <dl className="grid grid-cols-2 divide-y divide-[#EDF2F7] text-xs sm:grid-cols-3 sm:divide-y-0">
                   {[
                     ['后端服务', runtime.serviceName],
@@ -2825,7 +2897,7 @@ export const AdminSystemPage: React.FC = () => {
             auditDetail.hashVerified ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
                 <ShieldCheck className="h-3 w-3" />
-                SHA-256 校验通过
+                哈希校验通过
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#BE123C] ring-1 ring-inset ring-rose-200/80">
@@ -2859,7 +2931,7 @@ export const AdminSystemPage: React.FC = () => {
             </DrawerSection>
 
             <DrawerSection
-              title="变更前后对比 (JSON Diff)"
+              title="变更前后对比"
               tone="brand"
               extra={
                 <SegmentedTabs
@@ -2868,7 +2940,7 @@ export const AdminSystemPage: React.FC = () => {
                   onChange={(v) => setDiffMode(v as 'table' | 'raw')}
                   options={[
                     { value: 'table', label: '字段对比' },
-                    { value: 'raw', label: '原始 JSON' },
+                    { value: 'raw', label: '完整数据' },
                   ]}
                 />
               }
@@ -2904,8 +2976,12 @@ export const AdminSystemPage: React.FC = () => {
                             : ''
                         }
                       >
-                        <td className="py-2.5 pl-4 font-mono font-semibold text-slate-700">
-                          {row.key}
+                        <td
+                          className={`py-2.5 pl-4 font-semibold text-slate-700 ${
+                            row.isTranslated ? '' : 'font-mono'
+                          }`}
+                        >
+                          {row.label}
                         </td>
                         <td
                           className={`py-2.5 pr-2 font-mono break-all ${
@@ -2932,13 +3008,13 @@ export const AdminSystemPage: React.FC = () => {
               ) : (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <div className="mb-1.5 font-medium text-slate-500">Before</div>
+                    <div className="mb-1.5 font-medium text-slate-500">变更前</div>
                     <pre className="max-h-64 overflow-auto rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 font-mono text-[11px] leading-relaxed text-slate-700">
                       {JSON.stringify(auditDetail.beforeData, null, 2)}
                     </pre>
                   </div>
                   <div>
-                    <div className="mb-1.5 font-medium text-slate-500">After</div>
+                    <div className="mb-1.5 font-medium text-slate-500">变更后</div>
                     <pre className="max-h-64 overflow-auto rounded-lg border border-[#C7D8FE] bg-[#F5F8FF] p-3 font-mono text-[11px] leading-relaxed text-slate-800">
                       {JSON.stringify(auditDetail.afterData, null, 2)}
                     </pre>
@@ -2948,17 +3024,17 @@ export const AdminSystemPage: React.FC = () => {
             </DrawerSection>
 
             <DrawerSection
-              title="防篡改哈希链 (SHA-256)"
+              title="防篡改哈希链"
               icon={<ShieldCheck className="h-3.5 w-3.5" />}
               tone={auditDetail.hashVerified ? 'emerald' : 'rose'}
             >
               <div className="space-y-2.5">
                 <div className="rounded-lg border border-[#E2E8F0] bg-[#FAFBFD] px-3 py-2">
                   <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span>前序哈希 (prev_hash)</span>
+                    <span>前序哈希</span>
                     <button
                       type="button"
-                      onClick={() => copyText(auditDetail.prevHash, ' prev_hash')}
+                      onClick={() => copyText(auditDetail.prevHash, '前序哈希')}
                       className="inline-flex items-center gap-1 hover:text-[#2356D8]"
                     >
                       <Copy className="h-3 w-3" />
@@ -2971,10 +3047,10 @@ export const AdminSystemPage: React.FC = () => {
                 </div>
                 <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3 py-2">
                   <div className="flex items-center justify-between text-[11px] text-[#0F8A5F]">
-                    <span>当前哈希 (curr_hash · Block #{auditDetail.seqNo})</span>
+                    <span>当前哈希 · #{auditDetail.seqNo}</span>
                     <button
                       type="button"
-                      onClick={() => copyText(auditDetail.currHash, ' curr_hash')}
+                      onClick={() => copyText(auditDetail.currHash, '当前哈希')}
                       className="inline-flex items-center gap-1 hover:text-emerald-900"
                     >
                       <Copy className="h-3 w-3" />
@@ -3173,7 +3249,7 @@ export const AdminSystemPage: React.FC = () => {
             />
           </div>
           <div>
-            <label className="mb-1 block font-medium text-slate-600">权限范围 (Scopes)</label>
+            <label className="mb-1 block font-medium text-slate-600">权限范围</label>
             <Select
               mode="multiple"
               className="w-full"
@@ -3243,10 +3319,10 @@ export const AdminSystemPage: React.FC = () => {
                 {revealedSecretModal.clientId}
               </div>
               <div className="mt-3 flex items-center justify-between text-[11px] text-slate-400">
-                <span>Client Secret</span>
+                <span>客户端密钥</span>
                 <button
                   type="button"
-                  onClick={() => copyText(revealedSecretModal.secret, ' Client Secret')}
+                  onClick={() => copyText(revealedSecretModal.secret, '客户端密钥')}
                   className="inline-flex items-center gap-1 font-medium text-[#2356D8] hover:underline"
                 >
                   <Copy className="h-3 w-3" />

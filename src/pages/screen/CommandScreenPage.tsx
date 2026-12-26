@@ -708,8 +708,8 @@ export const CommandScreenPage: React.FC = () => {
                       : 'text-amber-400'
                   }`}
                 >
-                  {snap.grandTotalWan >= snap.targetTotalWan ? '+' : ''}¥
-                  {(snap.grandTotalWan - snap.targetTotalWan).toLocaleString('zh-CN')}万
+                  {snap.grandTotalWan >= snap.targetTotalWan ? '+' : '-'}¥
+                  {Math.abs(snap.grandTotalWan - snap.targetTotalWan).toLocaleString('zh-CN')}万
                 </div>
               </div>
             </div>

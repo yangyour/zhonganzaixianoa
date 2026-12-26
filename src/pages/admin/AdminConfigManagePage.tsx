@@ -300,7 +300,7 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '参数键名',
         dataIndex: 'configKey',
         key: 'configKey',
-        width: 256,
+        width: 228,
         sorter: (a, b) => a.configKey.localeCompare(b.configKey),
         render: (val: string) => (
           <Tooltip title={val}>
@@ -335,7 +335,7 @@ export const AdminConfigManagePage: React.FC = () => {
         title: '当前值',
         dataIndex: 'configValue',
         key: 'configValue',
-        width: 136,
+        width: 172,
         render: (val: string, record) => {
           if (record.valueType === 'boolean') {
             const isTrue = val.toLowerCase() === 'true';
@@ -530,7 +530,7 @@ export const AdminConfigManagePage: React.FC = () => {
           loading={loading}
           columns={columns}
           dataSource={filteredConfigs}
-          scroll={{ x: 1040 }}
+          scroll={{ x: 1154 }}
           pagination={{
             defaultPageSize: 12,
             showSizeChanger: true,
@@ -756,8 +756,12 @@ export const AdminConfigManagePage: React.FC = () => {
 
                 {formValueType === 'boolean' ? (
                   <div className="flex items-center justify-between rounded-lg bg-[#FAFBFD] px-3.5 py-2.5 ring-1 ring-inset ring-[#E2E8F0]">
-                    <span className="font-mono text-xs font-semibold text-slate-700">
-                      {formValue === 'true' ? 'true · 开启' : 'false · 关闭'}
+                    <span
+                      className={`text-xs font-semibold ${
+                        formValue === 'true' ? 'text-[#0F8A5F]' : 'text-slate-500'
+                      }`}
+                    >
+                      {formValue === 'true' ? '已开启' : '已关闭'}
                     </span>
                     <Switch
                       checked={formValue === 'true'}

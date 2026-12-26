@@ -401,8 +401,18 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
   const salesStats = useMemo(() => {
     if (isRemoteActive && remoteDashboard?.salesStats) {
       const rs = remoteDashboard.salesStats;
+      const withRev = Number(rs.activeCustWithRev ?? 0);
+      const withOpp = Number(rs.activeCustWithOpp ?? 0);
+      const effectiveWithOpp = Math.max(withOpp, withRev);
+      const custConvPct =
+        effectiveWithOpp > 0
+          ? Math.min(100, Math.round(safeRate(withRev, effectiveWithOpp, 0)))
+          : 0;
       return {
         ...rs,
+        activeCustWithOpp: effectiveWithOpp,
+        activeCustWithRev: withRev,
+        custConvPct,
         overdueProjectList: (rs.overdueProjectList || []).map(toProjectRecord),
         keyFollowingProjects: (rs.keyFollowingProjects || []).map(toProjectRecord),
       };
@@ -416,8 +426,9 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       )
       .sort((a, b) => b.expectedAmount - a.expectedAmount);
     const overdueCustomers = scopedCustomers.filter((c) => (c.unfollowedDays || 0) > 15);
-    const activeCustWithOpp = scopedCustomers.filter((c) => c.projectCount > 0).length;
+    const rawCustWithOpp = scopedCustomers.filter((c) => c.projectCount > 0).length;
     const activeCustWithRev = scopedCustomers.filter((c) => (c.totalAmount || 0) > 0).length;
+    const activeCustWithOpp = Math.max(rawCustWithOpp, activeCustWithRev);
 
     const totalProj = scopedProjects.length;
     const leadMode = scopedProjects.filter((p) => p.followMode === '主导项目').length;
@@ -786,7 +797,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
         itemHeight: 10,
         textStyle: { fontSize: 11.5, color: OA_CHART_COLORS.muted },
       },
-      grid: { left: 12, right: 16, top: 48, bottom: 20, containLabel: true },
+      grid: { left: 12, right: 16, top: 44, bottom: 14, containLabel: true },
       xAxis: {
         type: 'category',
         data: ['应收账款\n7天将到期', '应收账款\n已超期', '应付货款\n7天将到期', '应付货款\n已超期'],
@@ -938,6 +949,12 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       afterSalesScores.reduce((s, item) => s + item.score, 0) / afterSalesScores.length
     ).toFixed(2);
   }, [afterSalesScores, isRemoteActive, remoteDashboard?.avgAfterSalesScore]);
+
+  const hasAfterSalesScore = Number(avgAfterSalesScore) > 0;
+  const hasAfterSalesRadarData = useMemo(
+    () => afterSalesScores.some((item) => item.score > 0),
+    [afterSalesScores]
+  );
 
   const afterSalesStats = useMemo(() => {
     if (isRemoteActive && remoteDashboard) {
@@ -1256,16 +1273,16 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                       size={76}
                       strokeWidth={6.5}
                       color="#0F8A5F"
-                      subLabel={`${salesStats.activeCustWithRev}/${salesStats.activeCustWithOpp}家`}
+                      subLabel={`${salesStats.activeCustWithRev}/${Math.max(salesStats.activeCustWithOpp, salesStats.activeCustWithRev)}家`}
                     />
                     <div className="mt-1.5 text-[11px] font-semibold text-slate-700">客户转化率</div>
                   </div>
                   <div className="flex flex-col items-center py-1">
                     <RingGauge
-                      value={Math.min(100, Math.round(salesStats.expenseRatioPct * 10))}
+                      value={Math.min(100, salesStats.expenseRatioPct)}
                       size={76}
                       strokeWidth={6.5}
-                      color="#D97706"
+                      color={salesStats.expenseRatioPct > 10 ? '#DC2626' : '#D97706'}
                       label={formatSafePercent(salesStats.expenseRatioPct, 1)}
                       subLabel={`¥${salesStats.totalExpenseWan}万`}
                     />
@@ -1617,13 +1634,36 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               accent="amber"
               onClick={() => navigate('/application/consign/serviceManagementOverview')}
             />
-            <KpiCard
-              label="五维满意度"
-              value={avgAfterSalesScore}
-              unit="/ 5.0"
-              trend="交付评价"
-              accent="emerald"
-            />
+            {hasAfterSalesScore ? (
+              <KpiCard
+                label="五维满意度"
+                value={avgAfterSalesScore}
+                unit="/ 5.0"
+                trend="交付评价"
+                accent="emerald"
+              />
+            ) : (
+              <div className="relative overflow-hidden rounded-xl border border-[#E2E8F0] bg-white py-3.5 pl-4 pr-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+                <span
+                  className="absolute bottom-3 left-0 top-3 w-[3px] rounded-r-full bg-slate-300"
+                  aria-hidden="true"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-medium text-slate-500">五维满意度</span>
+                  <span className="inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-semibold text-slate-500 ring-1 ring-inset ring-slate-200/80">
+                    待评价
+                  </span>
+                </div>
+                <div className="mt-2 flex items-end justify-between gap-2">
+                  <div className="flex min-w-0 items-baseline gap-1.5">
+                    <span className="truncate whitespace-nowrap tabular-nums text-[22px] font-bold leading-none tracking-tight text-slate-900 xl:text-[24px]">
+                      {avgAfterSalesScore}
+                    </span>
+                    <span className="shrink-0 text-xs font-medium text-slate-400">/ 5.0</span>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-4 p-4 pt-4 lg:grid-cols-12 lg:p-6 lg:pt-4">
@@ -1702,20 +1742,43 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             <SurfaceCard
               title="五维服务满意度"
               icon={<ShieldCheck className="h-3.5 w-3.5" />}
-              tone="emerald"
+              tone={hasAfterSalesRadarData ? 'emerald' : 'slate'}
               className="lg:col-span-5"
             >
-              <ScoreRadar items={afterSalesScores} benchmark={4.5} />
-              <div className="mt-2.5 grid grid-cols-5 divide-x divide-[#EDF2F7] border-t border-[#EDF2F7] pt-2.5 text-center">
-                {afterSalesScores.map((s) => (
-                  <div key={s.label} className="px-1 py-1">
-                    <div className="text-[10.5px] text-slate-400">{s.label}</div>
-                    <div className="mt-0.5 text-xs font-bold tabular-nums text-[#2356D8]">
-                      {s.score.toFixed(2)}
-                    </div>
+              {hasAfterSalesRadarData ? (
+                <>
+                  <ScoreRadar items={afterSalesScores} benchmark={4.5} />
+                  <div className="mt-2.5 grid grid-cols-5 divide-x divide-[#EDF2F7] border-t border-[#EDF2F7] pt-2.5 text-center">
+                    {afterSalesScores.map((s) => (
+                      <div key={s.label} className="px-1 py-1">
+                        <div className="text-[10.5px] text-slate-400">{s.label}</div>
+                        <div className="mt-0.5 text-xs font-bold tabular-nums text-[#2356D8]">
+                          {s.score.toFixed(2)}
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                </>
+              ) : (
+                <div className="flex flex-col items-center justify-center pt-10 text-center">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F3F6FA] text-slate-400 ring-1 ring-inset ring-[#E2E8F0]">
+                    <ShieldCheck className="h-5 w-5" />
+                  </div>
+                  <div className="mt-3 text-xs font-semibold text-slate-600">
+                    暂无已回收交付评价
+                  </div>
+                  <div className="mt-10 grid w-full grid-cols-5 divide-x divide-[#EDF2F7] border-t border-[#EDF2F7] pt-2.5 text-center">
+                    {afterSalesScores.map((s) => (
+                      <div key={s.label} className="px-1 py-1">
+                        <div className="text-[10.5px] text-slate-400">{s.label}</div>
+                        <div className="mt-0.5 text-xs font-semibold tabular-nums text-slate-300">
+                          —
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </SurfaceCard>
           </div>
         </>
@@ -1724,11 +1787,12 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
       {/* ===================== 商务个人看板 ===================== */}
       {role === 'business' && (
         <>
-          <div className="grid grid-cols-2 gap-3.5 px-4 pt-4 md:grid-cols-4 lg:px-6">
+          <div className="grid grid-cols-2 gap-3 px-4 pt-3 md:grid-cols-4 lg:px-6">
             <KpiCard
               label="待处理销售合同"
               value={bizStats.pendingSales}
               unit="单"
+              subLabel={`总计 ${bizStats.salesTotal} 单 · 已完结 ${bizStats.doneSales} 单`}
               accent="blue"
               onClick={() => navigate('/application/commerce/contractsOverview')}
             />
@@ -1736,6 +1800,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
               label="待处理采购订单"
               value={bizStats.pendingPurchase}
               unit="单"
+              subLabel={`总计 ${bizStats.purchaseTotal} 单 · 已完结 ${bizStats.donePurchase} 单`}
               accent="emerald"
               onClick={() => navigate('/application/commerce/purchaseContractsOverview')}
             />
@@ -1754,6 +1819,7 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 label="待处理借测单"
                 value={bizStats.pendingLoans}
                 unit="单"
+                subLabel={bizStats.pendingLoans > 0 ? '待审结 / 归还' : '当前无在途借测'}
                 accent="amber"
                 onClick={() => navigate('/application/commerce/loanContractsOverview')}
               />
@@ -1769,8 +1835,8 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
             )}
           </div>
 
-          <div className="space-y-4 p-4 pt-4 lg:p-6 lg:pt-4">
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+          <div className="space-y-3 px-4 pb-4 pt-3 lg:px-6">
+            <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
               <SurfaceCard
                 title="销 / 采合同履约分布"
                 icon={<Activity className="h-3.5 w-3.5" />}
@@ -1785,44 +1851,47 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     <ArrowRight className="h-3 w-3" />
                   </button>
                 }
+                noPadding
                 className="xl:col-span-6"
               >
-                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 sm:divide-x sm:divide-[#EDF2F7]">
-                  <div className="sm:pr-2">
-                    <div className="mb-2 flex items-center justify-between text-xs">
-                      <span className="font-semibold text-slate-700">销售合同</span>
-                      <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                        共 {bizStats.salesTotal} 单
-                      </span>
+                <div className="px-5 py-3.5">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:divide-x sm:divide-[#EDF2F7]">
+                    <div className="sm:pr-2">
+                      <div className="mb-1.5 flex items-center justify-between text-xs">
+                        <span className="font-semibold text-slate-700">销售合同</span>
+                        <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                          共 {bizStats.salesTotal} 单
+                        </span>
+                      </div>
+                      <DonutBreakdown
+                        key={`biz-sales-donut-${period}-${ownerFilter}`}
+                        data={salesDonutData}
+                        centerValue={bizStats.salesTotal}
+                        centerLabel="销售合同"
+                        unit="单"
+                        layout="stacked"
+                        ringSize={120}
+                        onSelect={() => navigate('/application/commerce/contractsOverview')}
+                      />
                     </div>
-                    <DonutBreakdown
-                      key={`biz-sales-donut-${period}-${ownerFilter}`}
-                      data={salesDonutData}
-                      centerValue={bizStats.salesTotal}
-                      centerLabel="销售合同"
-                      unit="单"
-                      layout="stacked"
-                      ringSize={132}
-                      onSelect={() => navigate('/application/commerce/contractsOverview')}
-                    />
-                  </div>
-                  <div className="sm:pl-5">
-                    <div className="mb-2 flex items-center justify-between text-xs">
-                      <span className="font-semibold text-slate-700">采购订单</span>
-                      <span className="font-mono text-[11px] tabular-nums text-slate-400">
-                        共 {bizStats.purchaseTotal} 单
-                      </span>
+                    <div className="sm:pl-5">
+                      <div className="mb-1.5 flex items-center justify-between text-xs">
+                        <span className="font-semibold text-slate-700">采购订单</span>
+                        <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                          共 {bizStats.purchaseTotal} 单
+                        </span>
+                      </div>
+                      <DonutBreakdown
+                        key={`biz-purchase-donut-${period}-${ownerFilter}`}
+                        data={purchaseDonutData}
+                        centerValue={bizStats.purchaseTotal}
+                        centerLabel="采购订单"
+                        unit="单"
+                        layout="stacked"
+                        ringSize={120}
+                        onSelect={() => navigate('/application/commerce/purchaseContractsOverview')}
+                      />
                     </div>
-                    <DonutBreakdown
-                      key={`biz-purchase-donut-${period}-${ownerFilter}`}
-                      data={purchaseDonutData}
-                      centerValue={bizStats.purchaseTotal}
-                      centerLabel="采购订单"
-                      unit="单"
-                      layout="stacked"
-                      ringSize={132}
-                      onSelect={() => navigate('/application/commerce/purchaseContractsOverview')}
-                    />
                   </div>
                 </div>
               </SurfaceCard>
@@ -1836,89 +1905,103 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                     超期应收 ¥{bizStats.arOverdueWan}万
                   </span>
                 }
+                noPadding
                 className="xl:col-span-6"
               >
-                <EChart
-                  key={`biz-ar-ap-chart-${period}-${ownerFilter}`}
-                  option={arApAlertOption}
-                  height={272}
-                  empty={bizArApEmpty}
-                  emptyText="当前周期暂无到期或超期账款"
-                />
+                <div className="px-4 py-3">
+                  <EChart
+                    key={`biz-ar-ap-chart-${period}-${ownerFilter}`}
+                    option={arApAlertOption}
+                    height={240}
+                    empty={bizArApEmpty}
+                    emptyText="当前周期暂无到期或超期账款"
+                  />
+                </div>
               </SurfaceCard>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
               <SurfaceCard
                 title="自产与过单业务履约"
                 icon={<Award className="h-3.5 w-3.5" />}
                 tone="emerald"
+                noPadding
                 className="lg:col-span-7"
               >
-                <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-                  <div className="py-1 sm:pr-4">
-                    <div className="text-[11px] font-medium text-slate-500">自产业务</div>
-                    <div className="mt-1.5 whitespace-nowrap text-xl font-bold tabular-nums text-[#2356D8]">
-                      {bizStats.selfOwnedCount}{' '}
-                      <span className="text-xs font-normal text-slate-400">单</span>
+                <div className="px-5 py-3.5">
+                  <div className="grid grid-cols-2 divide-y divide-[#EDF2F7] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+                    <div className="py-0.5 sm:pr-4">
+                      <div className="text-[11px] font-medium text-slate-500">自产业务</div>
+                      <div className="mt-1 whitespace-nowrap text-xl font-bold tabular-nums text-[#2356D8]">
+                        {bizStats.selfOwnedCount}{' '}
+                        <span className="text-xs font-normal text-slate-400">单</span>
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] tabular-nums text-slate-400">
+                        ¥{bizStats.selfOwnedWan}万
+                      </div>
                     </div>
-                    <div className="mt-1 truncate text-[11px] tabular-nums text-slate-400">
-                      ¥{bizStats.selfOwnedWan}万
+                    <div className="py-0.5 sm:px-4">
+                      <div className="text-[11px] font-medium text-slate-500">过单业务</div>
+                      <div className="mt-1 whitespace-nowrap text-xl font-bold tabular-nums text-slate-900">
+                        {bizStats.passThroughCount}{' '}
+                        <span className="text-xs font-normal text-slate-400">单</span>
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] tabular-nums text-slate-400">
+                        ¥{bizStats.passThroughWan}万
+                      </div>
+                    </div>
+                    <div className="py-0.5 sm:px-4">
+                      <div className="text-[11px] font-medium text-slate-500">ERP 同步率</div>
+                      <div
+                        className={`mt-1 whitespace-nowrap text-xl font-bold tabular-nums ${
+                          bizStats.erpSyncPct >= 80
+                            ? 'text-[#0F8A5F]'
+                            : bizStats.erpSyncPct > 0
+                            ? 'text-[#D97706]'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {formatSafePercent(bizStats.erpSyncPct, 1)}
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] tabular-nums text-slate-400">
+                        总销单 {bizStats.salesTotal} 份
+                      </div>
+                    </div>
+                    <div className="py-0.5 sm:pl-4">
+                      <div className="text-[11px] font-medium text-slate-500">履约完结率</div>
+                      <div className="mt-1 whitespace-nowrap text-xl font-bold tabular-nums text-[#2356D8]">
+                        {formatSafePercent(bizStats.closedRatePct, 1)}
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] tabular-nums text-slate-400">
+                        已完结 {bizStats.doneSales} 单
+                      </div>
                     </div>
                   </div>
-                  <div className="py-1 sm:px-4">
-                    <div className="text-[11px] font-medium text-slate-500">过单业务</div>
-                    <div className="mt-1.5 whitespace-nowrap text-xl font-bold tabular-nums text-slate-900">
-                      {bizStats.passThroughCount}{' '}
-                      <span className="text-xs font-normal text-slate-400">单</span>
+                  <div className="mt-3 border-t border-[#EDF2F7] pt-2.5">
+                    <div className="mb-1.5 flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-700">自产 / 过单结构占比</span>
+                      <span className="tabular-nums text-[11px] text-slate-400">
+                        合同总额 ¥{bizStats.totalSalesAmtWan}万
+                      </span>
                     </div>
-                    <div className="mt-1 truncate text-[11px] tabular-nums text-slate-400">
-                      ¥{bizStats.passThroughWan}万
-                    </div>
+                    <CategoryBar
+                      height={9}
+                      segments={[
+                        {
+                          label: '自产业务',
+                          value: bizStats.selfOwnedPct,
+                          displayValue: `${bizStats.selfOwnedPct}%`,
+                          color: '#2356D8',
+                        },
+                        {
+                          label: '过单业务',
+                          value: bizStats.passThroughPct,
+                          displayValue: `${bizStats.passThroughPct}%`,
+                          color: '#0F8A5F',
+                        },
+                      ]}
+                    />
                   </div>
-                  <div className="py-1 sm:px-4">
-                    <div className="text-[11px] font-medium text-slate-500">ERP 同步率</div>
-                    <div className="mt-1.5 whitespace-nowrap text-xl font-bold tabular-nums text-[#0F8A5F]">
-                      {formatSafePercent(bizStats.erpSyncPct, 1)}
-                    </div>
-                    <div className="mt-1 truncate text-[11px] tabular-nums text-slate-400">
-                      总销单 {bizStats.salesTotal} 份
-                    </div>
-                  </div>
-                  <div className="py-1 sm:pl-4">
-                    <div className="text-[11px] font-medium text-slate-500">履约完结率</div>
-                    <div className="mt-1.5 whitespace-nowrap text-xl font-bold tabular-nums text-[#2356D8]">
-                      {formatSafePercent(bizStats.closedRatePct, 1)}
-                    </div>
-                    <div className="mt-1 truncate text-[11px] tabular-nums text-slate-400">
-                      已完结 {bizStats.doneSales} 单
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-4 border-t border-[#EDF2F7] pt-3">
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-700">自产 / 过单结构占比</span>
-                    <span className="tabular-nums text-[11px] text-slate-400">
-                      合同总额 ¥{bizStats.totalSalesAmtWan}万
-                    </span>
-                  </div>
-                  <CategoryBar
-                    height={9}
-                    segments={[
-                      {
-                        label: '自产业务',
-                        value: bizStats.selfOwnedPct,
-                        displayValue: `${bizStats.selfOwnedPct}%`,
-                        color: '#2356D8',
-                      },
-                      {
-                        label: '过单业务',
-                        value: bizStats.passThroughPct,
-                        displayValue: `${bizStats.passThroughPct}%`,
-                        color: '#0F8A5F',
-                      },
-                    ]}
-                  />
                 </div>
               </SurfaceCard>
 
@@ -1926,9 +2009,10 @@ export const RoleDashboardPage: React.FC<RoleDashboardPageProps> = ({ role }) =>
                 title="异常账期合同监控"
                 icon={<AlertTriangle className="h-3.5 w-3.5" />}
                 tone="amber"
+                noPadding
                 className="lg:col-span-5"
               >
-                <div className="space-y-4 text-xs">
+                <div className="space-y-3.5 px-5 py-3.5 text-xs">
                   <div>
                     <div className="mb-1.5 flex items-center justify-between">
                       <span className="text-slate-600">账期超期合同占比</span>

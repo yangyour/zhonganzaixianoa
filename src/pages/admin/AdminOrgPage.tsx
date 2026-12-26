@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  ConfigProvider,
   Dropdown,
   Empty,
   Input,
@@ -746,11 +747,21 @@ export const AdminOrgPage: React.FC = () => {
     }
   };
 
-  const handleToggleUserStatus = async (user: OrgUserItem, enabled: boolean) => {
+  const isProtectedAdminUser = useCallback(
+    (target: OrgUserItem) =>
+      target.username === 'admin' || target.username === user?.username,
+    [user?.username]
+  );
+
+  const handleToggleUserStatus = async (targetUser: OrgUserItem, enabled: boolean) => {
+    if (!enabled && isProtectedAdminUser(targetUser)) {
+      pushToast('超级管理员不可停用', 'warning');
+      return;
+    }
     try {
-      await updateOrgUser(user.id, { status: enabled ? 'active' : 'disabled' });
+      await updateOrgUser(targetUser.id, { status: enabled ? 'active' : 'disabled' });
       await loadAllOrgData();
-      pushToast(enabled ? `已启用 ${user.name}` : `已停用 ${user.name}`, 'info');
+      pushToast(enabled ? `已启用 ${targetUser.name}` : `已停用 ${targetUser.name}`, 'info');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '状态切换失败', 'error');
     }
@@ -1121,14 +1132,22 @@ export const AdminOrgPage: React.FC = () => {
               </div>
             );
           }
+          const isProtectedAdmin = isProtectedAdminUser(record);
           return (
             <div className="flex items-center gap-1.5">
-              <Switch
-                size="small"
-                checked={status === 'active'}
-                onChange={(checked) => void handleToggleUserStatus(record, checked)}
-                aria-label={`${record.name}账号启停`}
-              />
+              <span
+                className="inline-flex"
+                title={isProtectedAdmin ? '超级管理员不可停用' : undefined}
+              >
+                <Switch
+                  size="small"
+                  checked={status === 'active'}
+                  disabled={isProtectedAdmin}
+                  title={isProtectedAdmin ? '超级管理员不可停用' : undefined}
+                  onChange={(checked) => void handleToggleUserStatus(record, checked)}
+                  aria-label={`${record.name}账号启停`}
+                />
+              </span>
               <StatusBadge value={getUserStatusLabel(status)} />
             </div>
           );
@@ -1161,8 +1180,7 @@ export const AdminOrgPage: React.FC = () => {
             );
           }
 
-          const isProtectedAdmin =
-            record.username === 'admin' || record.username === user?.username;
+          const isProtectedAdmin = isProtectedAdminUser(record);
           const moreMenu: MenuProps = {
             items: [
               {
@@ -1225,7 +1243,7 @@ export const AdminOrgPage: React.FC = () => {
         },
       },
     ],
-    [empKeyword, pushToast]
+    [empKeyword, isProtectedAdminUser, pushToast]
   );
 
   return (
@@ -1247,24 +1265,36 @@ export const AdminOrgPage: React.FC = () => {
       {/* ===================== 视图 1：部门与成员 (orguser) ===================== */}
       {activeSub === 'orguser' && (
         <div className="flex min-w-0 flex-1 gap-4 overflow-hidden p-4">
-          {/* 左侧 248px 独立白卡：企业部门树 */}
-          <div className="hidden w-[248px] shrink-0 flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] lg:flex">
-            <DeptTreePanel
-              depts={depts}
-              selectedDeptId={selectedDeptId}
-              onSelect={(id) => {
-                setSelectedDeptId(id);
-                setTablePage(1);
+          {/* 左侧独立白卡：企业部门树 */}
+          <div className="hidden w-[268px] shrink-0 flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] lg:flex xl:w-[272px]">
+            <ConfigProvider
+              theme={{
+                components: {
+                  Tree: {
+                    indentSize: 20,
+                    switcherSize: 20,
+                  },
+                },
               }}
-              totalMemberCount={activeGroupCount}
-              loading={loadingOrg && depts.length === 0}
-              editable
-              onAddDept={(parent) => openDeptModal('create', parent)}
-              onEditDept={(dept) => openDeptModal('edit', dept)}
-              onDeleteDept={(dept) => void handleDeleteDept(dept)}
-              onMoveSort={(dept, dir) => void handleMoveDeptSort(dept, dir)}
-              onDropDept={(info) => void handleDropDept(info)}
-            />
+            >
+              <DeptTreePanel
+                className="[&>div:nth-child(2)]:!px-3 [&>div:nth-child(2)]:!py-2 [&>div:nth-child(2)>button]:!gap-2 [&>div:nth-child(2)>button]:!py-2 [&>div:nth-child(2)>button]:!pl-3 [&>div:nth-child(2)>button]:!pr-2.5 [&>div:nth-child(2)>button]:!text-[13px] [&>div:nth-child(2)>button]:!leading-5 [&>div:nth-child(2)>button]:!tracking-[0.02em] [&>div:nth-child(2)>button>span:last-child]:!tracking-normal [&>div:nth-child(2)>button_span.flex]:!min-w-0 [&>div:nth-child(2)>button_span.flex]:!gap-2 [&_.ant-tree-node-content-wrapper]:!px-1.5"
+                depts={depts}
+                selectedDeptId={selectedDeptId}
+                onSelect={(id) => {
+                  setSelectedDeptId(id);
+                  setTablePage(1);
+                }}
+                totalMemberCount={activeGroupCount}
+                loading={loadingOrg && depts.length === 0}
+                editable
+                onAddDept={(parent) => openDeptModal('create', parent)}
+                onEditDept={(dept) => openDeptModal('edit', dept)}
+                onDeleteDept={(dept) => void handleDeleteDept(dept)}
+                onMoveSort={(dept, dir) => void handleMoveDeptSort(dept, dir)}
+                onDropDept={(info) => void handleDropDept(info)}
+              />
+            </ConfigProvider>
           </div>
 
           {/* 右侧单行工具条 + 高质感 Antd Table */}
@@ -1896,6 +1926,7 @@ export const AdminOrgPage: React.FC = () => {
                 <span className="font-medium text-slate-600">账号状态</span>
                 <Select
                   value={uStatus}
+                  disabled={Boolean(editingUser && isProtectedAdminUser(editingUser))}
                   onChange={(val) => setUStatus(val)}
                   style={{ width: 140 }}
                   options={[

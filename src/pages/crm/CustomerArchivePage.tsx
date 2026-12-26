@@ -21,6 +21,7 @@ import { useHRStore } from '@/store/HRStoreContext';
 import { useOAStore } from '@/store/OAStoreContext';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
+import { INITIAL_HR_EMPLOYEES } from '@/mock/hrSeedData';
 import { recommendCustomerHandoverSuccessor } from '@/utils/hrAiEngine';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { VendorLogo } from '@/components/common/VendorLogo';
@@ -530,25 +531,52 @@ const CustomerArchiveContent: React.FC = () => {
     return projects.filter((p) => names.has(p.customerName) && p.projectStatus === '跟单中').length;
   }, [handoverTargetCustomers, projects]);
 
-  const handoverRecs = useMemo(
-    () =>
-      recommendCustomerHandoverSuccessor({
-        fromOwner: canApproveOrHandoverAll ? handoverFromOwner : meName,
-        targetCustomers: handoverTargetCustomers,
-        allCustomers: archiveCustomers,
-        projects,
-        employees: hrEmployees,
-      }),
-    [
-      canApproveOrHandoverAll,
-      handoverFromOwner,
-      meName,
-      handoverTargetCustomers,
-      archiveCustomers,
+  const handoverRecs = useMemo(() => {
+    const effectiveFrom = canApproveOrHandoverAll ? handoverFromOwner : meName;
+    const hrSalesPeers = hrEmployees.filter(
+      (e) => e.status !== '已离职' && e.track === '销售序列' && e.name !== effectiveFrom
+    );
+    const candidateEmployees =
+      hrSalesPeers.length > 0
+        ? hrEmployees
+        : activeSalesEmployees
+            .filter((e) => e.name !== effectiveFrom)
+            .map((emp) => {
+              const seedMatch = INITIAL_HR_EMPLOYEES.find((s) => s.name === emp.name);
+              if (seedMatch) return seedMatch;
+              const baseTemplate = INITIAL_HR_EMPLOYEES[0];
+              return {
+                ...baseTemplate,
+                id: emp.id,
+                empCode: emp.id,
+                name: emp.name,
+                username: emp.username || emp.id,
+                dept: emp.dept,
+                title: emp.role,
+                track: '销售序列' as const,
+                certificates: [],
+                contributions: [],
+                salaryHonorLogs: [],
+              };
+            });
+
+    return recommendCustomerHandoverSuccessor({
+      fromOwner: effectiveFrom,
+      targetCustomers: handoverTargetCustomers,
+      allCustomers: archiveCustomers,
       projects,
-      hrEmployees,
-    ]
-  );
+      employees: candidateEmployees,
+    });
+  }, [
+    canApproveOrHandoverAll,
+    handoverFromOwner,
+    meName,
+    handoverTargetCustomers,
+    archiveCustomers,
+    projects,
+    hrEmployees,
+    activeSalesEmployees,
+  ]);
 
   const handoverFromOptions = useMemo(() => {
     const names = canApproveOrHandoverAll
@@ -1415,7 +1443,7 @@ const CustomerArchiveContent: React.FC = () => {
                         </span>
                       )}
                       <span className="tabular-nums text-[10.5px] text-slate-500">
-                        绩效 {rec.perfGrade} 级 · 现管 {rec.currentClients} 家
+                        {canApproveOrHandoverAll ? `绩效 ${rec.perfGrade} 级 · ` : ''}现管 {rec.currentClients} 家
                       </span>
                     </button>
                   );

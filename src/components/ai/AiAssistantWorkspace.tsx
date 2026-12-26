@@ -141,6 +141,17 @@ function formatPersonalRoleSubtitle(role?: string | null): string {
   return cleaned || '个人专属工作助理';
 }
 
+function formatWelcomeSubtitle(raw?: string | null): string {
+  const trimmed = (raw || '').trim();
+  if (
+    trimmed ===
+    '已同步您的实时待办、商机进度与日报数据。可直接让我汇总今日重点、生成日报草稿或盘点业绩缺口。'
+  ) {
+    return '已同步您的待办、商机与日报数据，可直接汇总今日重点、生成日报草稿或盘点业绩缺口。';
+  }
+  return trimmed;
+}
+
 /**
  * 轻量富文本内联高亮：温和突出「核心术语」与《文档名称》，提升扫读节奏
  */
@@ -1339,8 +1350,8 @@ export const AiAssistantWorkspace: React.FC<AiAssistantWorkspaceProps> = ({
                 <h2 className="text-[18px] font-bold tracking-tight text-slate-900">
                   {displayAgentTitle}
                 </h2>
-                <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-slate-500">
-                  {activeAgent.welcomeMessage}
+                <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-slate-500 [text-wrap:balance]">
+                  {formatWelcomeSubtitle(activeAgent.welcomeMessage)}
                 </p>
 
                 {/* 实时状态胶囊（个人助理）或专属知识主题胶囊（部门智能体） */}

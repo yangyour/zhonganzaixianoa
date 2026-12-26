@@ -658,11 +658,12 @@ export const RenewProjectBoardPage: React.FC = () => {
           />
           <button
             type="button"
+            disabled={Boolean(forbiddenReason)}
             onClick={() => {
               const chosen = board.items.filter((i) => selectedIds.includes(i.id));
               openRenewMergeWorkflow(chosen);
             }}
-            className={`h-8 text-xs ${
+            className={`h-8 text-xs disabled:cursor-not-allowed disabled:opacity-45 ${
               selectedIds.length > 0
                 ? 'inline-flex items-center gap-1.5 rounded-lg border border-[#93B4FD] bg-[#EEF3FF] px-3 font-semibold text-[#1D46B8] transition hover:bg-[#E0E9FF]'
                 : 'oa-btn-ghost'
@@ -687,11 +688,12 @@ export const RenewProjectBoardPage: React.FC = () => {
           </button>
           <button
             type="button"
+            disabled={Boolean(forbiddenReason)}
             onClick={() => {
               const tpl = WORKFLOW_TEMPLATES.find((t) => t.code === 'wf_renew') || WORKFLOW_TEMPLATES[0];
               openStartWorkflow(tpl);
             }}
-            className="oa-btn-brand h-8 px-3.5 text-xs"
+            className="oa-btn-brand h-8 px-3.5 text-xs disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Plus className="h-3.5 w-3.5" />
             发起续费

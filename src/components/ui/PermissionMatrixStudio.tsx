@@ -1781,7 +1781,7 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
               type="text"
               value={roleKeyword}
               onChange={(e) => setRoleKeyword(e.target.value)}
-              placeholder="搜角色名或编码"
+              placeholder="搜角色名"
               className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
             />
             {roleKeyword && (

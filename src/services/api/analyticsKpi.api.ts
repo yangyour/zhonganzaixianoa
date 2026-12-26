@@ -2588,9 +2588,12 @@ function enrichRemoteKpiMetric(
     : unit === '元' && base?.unit === '万'
     ? '万'
     : unit;
+  const rawName = String(m.name || base?.name || code);
+  const displayName =
+    isGrossMarginMetric && rawName === '净毛利额' ? '平均毛利率' : rawName;
   return {
     code,
-    name: String(m.name || base?.name || code),
+    name: displayName,
     category: (String(m.category || base?.category || '过程行为类') as KpiCategory),
     unit: displayUnit,
     defaultWeight: safeNumber(m.defaultWeight, base?.defaultWeight ?? 15),
