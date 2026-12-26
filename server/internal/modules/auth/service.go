@@ -1,0 +1,110 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"zhonganoa-server/internal/shared"
+)
+
+const activeStatus = "active"
+
+func (a account) user(sid string) *shared.AuthUser {
+	return &shared.AuthUser{
+		ID: a.ID, Username: a.Username, Name: a.Name, Department: a.DeptName, DeptID: a.DeptID,
+		Role: a.RoleName, RoleIDs: a.RoleIDs, IsAdmin: a.IsAdmin, IsDeptLead: a.IsDeptLead,
+		ManagerID: a.ManagerID, DataScope: a.DataScope, SessionID: sid, Permissions: []string{},
+	}
+}
+
+// Resolve the UI's PermissionCode set through the same enforcer as business routes.
+func (m *Module) fillPermissions(ctx context.Context, u *shared.AuthUser) {
+	for _, code := range []string{
+		"admin:access", "data:export", "data:download", "data:batchDelete",
+		"field:unmaskPhone", "field:unmaskAmount", "workflow:batchApprove",
+		"screen:view", "channel:manage", "kpi:manage", "edition:manage",
+	} {
+		resource, action, _ := strings.Cut(code, ":")
+		allowed := u.IsAdmin
+		if m.deps.Perm != nil {
+			allowed = m.deps.Perm.HasAction(ctx, u, resource, action)
+		}
+		if allowed {
+			u.Permissions = append(u.Permissions, code)
+		}
+	}
+}
+
+func matches(hash, password string) bool {
+	return len(password) > 0 && len(password) <= 72 && bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+}
+
+func (m *Module) startSession(ctx context.Context, a account, entry loginLog) (session, string, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return session{}, "", err
+	}
+	now := time.Now().Truncate(time.Second)
+	s := session{
+		ID: hex.EncodeToString(id[:]), UserID: a.ID, Username: a.Username, DisplayName: a.Name,
+		RoleName: a.RoleName, AuthMethod: "账号密码", IP: entry.IP, Device: entry.UserAgent,
+		CreatedAt: now, ExpiresAt: now.Add(sessionLifetime),
+	}
+	token, err := m.signToken(s)
+	if err != nil {
+		return session{}, "", err
+	}
+	d := m.deps
+	if d.Redis == nil {
+		return session{}, "", errors.New("redis unavailable")
+	}
+	entry.Status, entry.Message = "success", "登录成功"
+	err = d.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&s).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&entry).Error; err != nil {
+			return err
+		}
+		return d.Redis.Set(ctx, d.RedisKey("session:"+s.ID), a.ID, time.Until(s.ExpiresAt)).Err()
+	})
+	return s, token, err
+}
+
+func (m *Module) revoke(ctx context.Context, sid string) error {
+	// Persist first. A failed Redis write must never make a revoked JWT usable.
+	var s session
+	res := m.deps.DB.WithContext(ctx).Model(&s).Clauses(clause.Returning{}).
+		Where("id = ?", sid).Update("revoked", true)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return m.blacklist(ctx, s)
+}
+
+func (m *Module) blacklist(ctx context.Context, s session) error {
+	d := m.deps
+	if d.Redis == nil {
+		return errors.New("redis unavailable")
+	}
+	_, err := d.Redis.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		if ttl := time.Until(s.ExpiresAt); ttl > 0 {
+			pipe.Set(ctx, d.RedisKey("blacklist:"+s.ID), "1", ttl)
+		}
+		pipe.Del(ctx, d.RedisKey("session:"+s.ID))
+		return nil
+	})
+	return err
+}

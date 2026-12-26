@@ -1,0 +1,175 @@
+package auth
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
+
+	"zhonganoa-server/internal/response"
+	"zhonganoa-server/internal/shared"
+)
+
+func (m *Module) login(c *gin.Context) {
+	var in struct {
+		Username string `json:"username" binding:"required"`
+		Password string `json:"password" binding:"required"`
+	}
+	ctx := c.Request.Context()
+	db := m.deps.DB.WithContext(ctx)
+	bindErr := c.ShouldBindJSON(&in)
+	entry := loginLog{
+		Username: strings.TrimSpace(in.Username), IP: c.ClientIP(), UserAgent: c.Request.UserAgent(),
+		Status: "failed", Message: "账号或密码错误",
+	}
+	if bindErr != nil || entry.Username == "" {
+		entry.Message = "请输入账号和密码"
+		if err := db.Create(&entry).Error; err != nil {
+			unavailable(c)
+			return
+		}
+		response.BadRequest(c, entry.Message)
+		return
+	}
+	var a account
+	err := db.Table("sys_users").Where("username = ? AND status = ?", entry.Username, activeStatus).Take(&a).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		unavailable(c)
+		return
+	}
+	if err != nil || !matches(a.PasswordHash, in.Password) {
+		if err := db.Create(&entry).Error; err != nil {
+			unavailable(c)
+			return
+		}
+		response.Unauthorized(c, entry.Message)
+		return
+	}
+	s, token, err := m.startSession(ctx, a, entry)
+	if err != nil {
+		unavailable(c)
+		return
+	}
+	u := a.user(s.ID)
+	m.fillPermissions(ctx, u)
+	response.OK(c, gin.H{"token": token, "user": u, "sessionId": s.ID})
+}
+
+func (m *Module) me(c *gin.Context) {
+	response.OK(c, shared.CurrentUser(c))
+}
+
+func (m *Module) logout(c *gin.Context)      { m.endSession(c, shared.CurrentUser(c).SessionID) }
+func (m *Module) forceLogout(c *gin.Context) { m.endSession(c, c.Param("id")) }
+
+func (m *Module) endSession(c *gin.Context, sid string) {
+	err := m.revoke(c.Request.Context(), sid)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.NotFound(c, "会话不存在")
+		return
+	}
+	if err != nil {
+		unavailable(c)
+		return
+	}
+	response.OK(c, gin.H{"sessionId": sid})
+}
+
+func (m *Module) password(c *gin.Context) {
+	var in struct {
+		Old string `json:"oldPassword" binding:"required"`
+		New string `json:"newPassword" binding:"required"`
+	}
+	if c.ShouldBindJSON(&in) != nil || utf8.RuneCountInString(strings.TrimSpace(in.New)) < 6 || len(in.New) > 72 || in.Old == in.New {
+		response.BadRequest(c, "新密码至少 6 位，且不能与原密码相同")
+		return
+	}
+	db := m.deps.DB.WithContext(c.Request.Context())
+	id := shared.CurrentUser(c).ID
+	var a account
+	if err := db.Table("sys_users").Select("password_hash").Where("id = ?", id).Take(&a).Error; err != nil {
+		unavailable(c)
+		return
+	}
+	if !matches(a.PasswordHash, in.Old) {
+		response.BadRequest(c, "原密码错误")
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(in.New), bcrypt.DefaultCost)
+	if err != nil {
+		unavailable(c)
+		return
+	}
+	// Another password change may have completed during bcrypt verification.
+	result := db.Table("sys_users").Where("id = ? AND password_hash = ? AND status = ?", id, a.PasswordHash, activeStatus).
+		Updates(map[string]any{"password_hash": string(hash), "updated_at": gorm.Expr("NOW()")})
+	if result.Error != nil {
+		unavailable(c)
+		return
+	}
+	if result.RowsAffected != 1 {
+		response.BadRequest(c, "账号已变更，请重试")
+		return
+	}
+	response.OK(c, gin.H{"updated": true})
+}
+
+func (m *Module) sessions(c *gin.Context) {
+	var rows []session
+	ctx := c.Request.Context()
+	err := m.deps.DB.WithContext(ctx).Model(&session{}).
+		Joins("JOIN sys_users u ON u.id = sys_auth_sessions.user_id").
+		Where("u.status = ? AND NOT revoked AND expires_at > NOW()", activeStatus).
+		Order("sys_auth_sessions.created_at DESC, sys_auth_sessions.id DESC").Find(&rows).Error
+	if err != nil {
+		unavailable(c)
+		return
+	}
+	if len(rows) == 0 {
+		response.OK(c, rows)
+		return
+	}
+	// A Redis eviction ends the session even if the database TTL has not elapsed.
+	keys := make([]string, len(rows))
+	for i, s := range rows {
+		keys[i] = m.deps.RedisKey("session:" + s.ID)
+	}
+	owners, err := m.deps.Redis.MGet(ctx, keys...).Result()
+	if err != nil {
+		unavailable(c)
+		return
+	}
+	online := rows[:0]
+	for i, s := range rows {
+		if owners[i] == s.UserID {
+			s.IsCurrent = s.ID == shared.CurrentUser(c).SessionID
+			online = append(online, s)
+		}
+	}
+	response.OK(c, online)
+}
+
+func (m *Module) loginLogs(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	size, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
+	if page < 1 || size < 1 || size > 100 || page > 1_000_000 {
+		response.BadRequest(c, "分页参数无效")
+		return
+	}
+	db := m.deps.DB.WithContext(c.Request.Context()).Model(&loginLog{})
+	var total int64
+	var rows []loginLog
+	if err := db.Count(&total).Error; err != nil {
+		unavailable(c)
+		return
+	}
+	if err := db.Order("created_at DESC, id DESC").Offset((page - 1) * size).Limit(size).Find(&rows).Error; err != nil {
+		unavailable(c)
+		return
+	}
+	response.OKPage(c, rows, page, size, total)
+}

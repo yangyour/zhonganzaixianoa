@@ -1,0 +1,179 @@
+//go:build integration
+
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"zhonganoa-server/internal/config"
+	"zhonganoa-server/internal/database"
+	"zhonganoa-server/internal/infra"
+	"zhonganoa-server/internal/shared"
+)
+
+type testPermissions struct {
+	shared.PermissionEnforcer
+	download bool
+}
+
+func (p *testPermissions) HasAction(_ context.Context, u *shared.AuthUser, resource, action string) bool {
+	return u.IsAdmin || (p.download && u.ID == "user:wanghy" && resource == "data" && action == "download")
+}
+
+// Exercise the actual PostgreSQL and Redis adapters without changing public tables.
+func TestAuthIntegration(t *testing.T) {
+	cfg := config.Load()
+	if cfg.PGDatabase != "zhonganoa" || cfg.PGUser != "zhonganoa_app" || cfg.RedisKeyPrefix != "zhonganoa:" {
+		t.Fatal("expected dedicated OA database and Redis prefix")
+	}
+	db, err := database.ConnectPostgres(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	schema := fmt.Sprintf("auth_test_%d", time.Now().UnixNano())
+	exec := func(q string) {
+		t.Helper()
+		if err := tx.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE SCHEMA " + schema)
+	exec("SET LOCAL search_path TO " + schema)
+	migration, err := os.ReadFile("../../../migrations/001_auth_sessions.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(migration))
+	exec(string(migration))
+	var seeds []account
+	if err := tx.Table("sys_users").Find(&seeds).Error; err != nil || len(seeds) != 7 {
+		t.Fatalf("seeds: %d, %v", len(seeds), err)
+	}
+	for _, a := range seeds {
+		if a.ID != "user:"+a.Username || !matches(a.PasswordHash, "123") || len(a.RoleIDs) == 0 {
+			t.Fatalf("bad seed %s", a.Username)
+		}
+	}
+
+	rdb, err := infra.ConnectRedis(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdb.Close()
+	permissions := &testPermissions{download: true}
+	deps := &shared.Deps{Cfg: cfg, DB: tx, Redis: rdb, Perm: permissions}
+	m := NewModule(deps)
+	r := gin.New()
+	m.RegisterRoutes(r.Group("/api/v1"), r.Group("/api/v1", m.AuthMiddleware()))
+	request := func(method, path, token, body string, status int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/v1/auth/"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("User-Agent", "BE-1 integration")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("%s %s got HTTP %d, want %d", method, path, w.Code, status)
+		}
+		return w.Body.String()
+	}
+	ctx := context.Background()
+	var keys []string
+	defer func() {
+		if len(keys) > 0 {
+			if err := rdb.Del(ctx, keys...).Err(); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	login := func(name, password string) (string, string) {
+		t.Helper()
+		raw := request("POST", "login", "", fmt.Sprintf(`{"username":%q,"password":%q}`, name, password), 200)
+		var out struct {
+			Data struct {
+				Token, SessionID string
+				User             shared.AuthUser
+			}
+		}
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		d := out.Data
+		if d.SessionID == "" || d.Token == "" || d.User.SessionID != d.SessionID || d.User.Username != name || strings.Contains(raw, "$2a$") {
+			t.Fatal("invalid login response")
+		}
+		keys = append(keys, deps.RedisKey("session:"+d.SessionID), deps.RedisKey("blacklist:"+d.SessionID))
+		return d.Token, d.SessionID
+	}
+	request("POST", "login", "", `{"username":"admin","password":"wrong"}`, 401)
+	admin, _ := login("admin", "123")
+	user, sid := login("wanghy", "123")
+	if !strings.Contains(request("GET", "me", user, "", 200), "data:download") {
+		t.Fatal("missing role permission")
+	}
+	permissions.download = false
+	if strings.Contains(request("GET", "me", user, "", 200), "data:download") {
+		t.Fatal("stale permission")
+	}
+	request("GET", "sessions", user, "", 403)
+	request("DELETE", "sessions/"+sid, user, "", 403)
+	request("GET", "login-logs", user, "", 403)
+	list := request("GET", "sessions", admin, "", 200)
+	if !strings.Contains(list, sid) || !strings.Contains(list, `"isCurrent":true`) || !strings.Contains(list, `"name":"王海洋"`) {
+		t.Fatal("missing session fields")
+	}
+	if !strings.Contains(request("GET", "login-logs", admin, "", 200), `"status":"failed"`) {
+		t.Fatal("missing failed login")
+	}
+	request("PUT", "password", user, `{"oldPassword":"wrong","newPassword":"changed"}`, 400)
+	request("PUT", "password", user, `{"oldPassword":"123","newPassword":"changed"}`, 200)
+	exec(string(migration))
+	request("POST", "login", "", `{"username":"wanghy","password":"123"}`, 401)
+	other, _ := login("wanghy", "changed")
+	request("GET", "me", user, "", 200)
+	start := time.Now()
+	request("DELETE", "sessions/"+sid, admin, "", 200)
+	request("GET", "me", user, "", 401)
+	elapsed := time.Since(start)
+	t.Logf("force logout through first 401: %s", elapsed)
+	if elapsed >= time.Second {
+		t.Fatal("revocation too slow")
+	}
+	if ttl, err := rdb.TTL(ctx, deps.RedisKey("blacklist:"+sid)).Result(); err != nil || ttl <= 0 || ttl > sessionLifetime {
+		t.Fatal("invalid blacklist TTL")
+	}
+	if strings.Contains(request("GET", "sessions", admin, "", 200), sid) {
+		t.Fatal("revoked session still online")
+	}
+	// A stale cache entry must not undo revocation persisted in PostgreSQL.
+	if err := rdb.Del(ctx, deps.RedisKey("blacklist:"+sid)).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.Set(ctx, deps.RedisKey("session:"+sid), "user:wanghy", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	request("GET", "me", user, "", 401)
+	request("GET", "me", other, "", 200)
+	exec("UPDATE sys_users SET status='disabled' WHERE username='wanghy'")
+	request("GET", "me", other, "", 401)
+	request("POST", "logout", admin, "", 200)
+	request("GET", "me", admin, "", 401)
+}
