@@ -1,0 +1,433 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"zhonganoa-server/internal/shared"
+)
+
+var (
+	errForbidden  = errors.New("无权处理此任务")
+	errConflict   = errors.New("任务已变更，请刷新")
+	errInvalid    = errors.New("请检查流程参数")
+	errCycle      = errors.New("不能循环委托")
+	amountPattern = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,15})(\.[0-9]{1,2})?$`)
+)
+
+type Service struct{ deps *shared.Deps }
+
+func (s *Service) start(ctx context.Context, u *shared.AuthUser, r StartRequest) (*Instance, error) {
+	if r.Amount == "" {
+		r.Amount = "0"
+	}
+	if len(r.FormData) == 0 {
+		r.FormData = []byte("{}")
+	}
+	if !amountPattern.MatchString(r.Amount.String()) || strings.TrimSpace(r.Title) == "" || r.FormData[0] != '{' {
+		return nil, errInvalid
+	}
+	var i Instance
+	err := s.deps.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var t Template
+		if err := tx.Take(&t, "code = ?", r.TemplateCode).Error; err != nil {
+			return err
+		}
+		nodes, err := snapshot(t, Person{u.ID, u.Name})
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		i = Instance{ID: uuid.NewString(), InstanceNo: "WF-" + now.Format("20060102") + "-" + uuid.NewString()[:12],
+			TemplateCode: t.Code, TemplateName: t.Name, Title: r.Title, InitiatorID: u.ID, InitiatorName: u.Name, DeptName: u.Department,
+			Status: "RUNNING", CurrentNodeIndex: 2, Nodes: nodes, FormData: r.FormData, Amount: r.Amount, RelatedBizType: r.RelatedBizType,
+			RelatedBizID: r.RelatedBizID, SLADeadline: now.Add(time.Duration(t.SLAHours) * time.Hour), Version: 1}
+		if err := tx.Create(&i).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&ApprovalLog{InstanceID: i.ID, NodeIndex: 1, ActorID: u.ID, ActorName: u.Name, Action: "start"}).Error; err != nil {
+			return err
+		}
+		return dispatch(tx, &i)
+	})
+	return &i, err
+}
+
+const activeRule = `active AND CURRENT_DATE BETWEEN start_date AND end_date AND
+ (scope_templates='[]'::jsonb OR jsonb_exists(scope_templates, ?))`
+
+// 自动派发仅改变收件人。原处理人保留办理权，受托人每次访问时重新核验日期和范围。
+const ownerSQL = `COALESCE(NULLIF(t.delegated_from,''), t.assignee_id)`
+const canHandle = `(` + ownerSQL + ` = ? OR EXISTS (
+ SELECT 1 FROM wf_delegations d WHERE d.delegator_id=` + ownerSQL + ` AND d.delegatee_id=?
+ AND d.active AND CURRENT_DATE BETWEEN d.start_date AND d.end_date
+ AND (d.scope_templates='[]'::jsonb OR jsonb_exists(d.scope_templates,i.template_code))))`
+
+func assign(tx *gorm.DB, i *Instance, p Person) error {
+	n := i.Nodes[i.CurrentNodeIndex]
+	t := Task{ID: uuid.NewString(), InstanceID: i.ID, NodeIndex: i.CurrentNodeIndex, NodeName: n.Label,
+		AssigneeID: p.ID, AssigneeName: p.Name, TaskType: n.Type, State: "PENDING", Result: "待处理", Version: 1}
+	if n.Type == "APPROVE" {
+		var d Delegation
+		q := tx.Where("delegator_id = ?", p.ID).Where(activeRule, i.TemplateCode).Order("created_at DESC, id").Limit(1).Find(&d)
+		if q.Error != nil {
+			return q.Error
+		}
+		if q.RowsAffected > 0 {
+			t.DelegatedFrom = p.ID
+			t.AssigneeID = d.DelegateeID
+			t.AssigneeName = d.DelegateeName
+		}
+	}
+	return tx.Create(&t).Error
+}
+
+// 会签节点同时派发，传阅不阻塞下一审批节点。
+func dispatch(tx *gorm.DB, i *Instance) error {
+	for ; i.CurrentNodeIndex < len(i.Nodes); i.CurrentNodeIndex++ {
+		n := i.Nodes[i.CurrentNodeIndex]
+		if n.Type == "END" {
+			next, err := TransitionInstance(i.Status, "approve")
+			if err != nil {
+				return errConflict
+			}
+			i.Status = next
+			return nil
+		}
+		for _, p := range n.Assignees {
+			if err := assign(tx, i, p); err != nil {
+				return err
+			}
+		}
+		if n.Type == "APPROVE" {
+			return nil
+		}
+	}
+	return errInvalid
+}
+
+var releaseLock = redis.NewScript(`if redis.call('get', KEYS[1]) == ARGV[1] then
+ return redis.call('del', KEYS[1]) end return 0`)
+
+func (s *Service) lock(ctx context.Context, id string) (func(), error) {
+	d := s.deps
+	noop := func() {}
+	if d.Redis == nil || d.Cfg == nil {
+		return noop, nil
+	}
+	key, token := d.RedisKey("wf_lock:"+id), uuid.NewString()
+	ok, err := d.Redis.SetNX(ctx, key, token, 15*time.Second).Result()
+	// PostgreSQL 实例行锁和任务版本检查始终执行。
+	if err != nil {
+		return noop, nil
+	}
+	if !ok {
+		return noop, errConflict
+	}
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		releaseLock.Run(ctx, d.Redis, []string{key}, token)
+	}, nil
+}
+
+func (s *Service) act(ctx context.Context, u *shared.AuthUser, ids []string, r ActionRequest, key string) error {
+	if len(ids) == 0 || len(ids) > 100 || len(key) > 256 {
+		return errInvalid
+	}
+	switch r.Action {
+	case "approve", "reject", "withdraw", "urge", "read":
+		if r.TargetID != "" || r.TargetName != "" {
+			return errInvalid
+		}
+	case "transfer", "add_sign":
+		if strings.TrimSpace(r.TargetID) == "" || strings.TrimSpace(r.TargetName) == "" {
+			return errInvalid
+		}
+	default:
+		return errInvalid
+	}
+	// 按实例顺序加行锁，两个交叉批次不会以相反次序等待。
+	db := s.deps.DB.WithContext(ctx)
+	var tasks []struct {
+		ID, InstanceID string
+		Allowed        bool
+	}
+	// 锁前过滤无权请求，事务内再核验委托是否仍生效。
+	q := db.Table(inboxJoin).Where("t.id IN ?", ids).Order("t.instance_id,t.id")
+	if u.IsAdmin {
+		q = q.Select("t.id,t.instance_id,true AS allowed")
+	} else {
+		q = q.Select("t.id,t.instance_id,"+canHandle+" AS allowed", u.ID, u.ID)
+	}
+	if err := q.Scan(&tasks).Error; err != nil {
+		return err
+	}
+	if len(tasks) != len(ids) {
+		return gorm.ErrRecordNotFound
+	}
+	for _, t := range tasks {
+		if !t.Allowed {
+			return errForbidden
+		}
+	}
+	for _, t := range tasks {
+		unlock, err := s.lock(ctx, t.ID)
+		if err != nil && key == "" {
+			return err
+		}
+		// 带幂等键的竞争请求进入数据库等待首笔提交，再核对原始动作。
+		if err == nil {
+			defer unlock()
+		}
+	}
+	var events []workflowEvent
+	err := db.Transaction(func(tx *gorm.DB) error {
+		for _, t := range tasks {
+			ev, err := s.apply(tx, u, t.InstanceID, t.ID, r, key)
+			if err != nil {
+				return err
+			}
+			if ev != nil {
+				events = append(events, *ev)
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		for _, event := range events {
+			s.publish(event)
+		}
+	}
+	return err
+}
+
+func (s *Service) apply(tx *gorm.DB, u *shared.AuthUser, instanceID, id string, r ActionRequest, key string) (*workflowEvent, error) {
+	var i Instance
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&i, "id=?", instanceID).Error; err != nil {
+		return nil, err
+	}
+	var t Task
+	if err := tx.Take(&t, "id=? AND instance_id=?", id, i.ID).Error; err != nil {
+		return nil, err
+	}
+	if !u.IsAdmin {
+		var allowed bool
+		err := tx.Raw("SELECT "+canHandle+" FROM wf_tasks t JOIN wf_instances i ON i.id=t.instance_id WHERE t.id=?", u.ID, u.ID, id).Scan(&allowed).Error
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, errForbidden
+		}
+	}
+	if key != "" {
+		var prev ApprovalLog
+		q := tx.Where("task_id=? AND idempotency_key=?", id, key).Limit(1).Find(&prev)
+		if q.Error != nil {
+			return nil, q.Error
+		}
+		if q.RowsAffected > 0 {
+			if prev.ActorID != u.ID || prev.Action != r.Action || prev.Comment != r.Comment || prev.TargetID != r.TargetID || prev.TargetName != r.TargetName {
+				return nil, errConflict
+			}
+			return nil, nil
+		}
+	}
+	if t.State != "PENDING" || (r.Version != 0 && r.Version != t.Version) {
+		return nil, errConflict
+	}
+	if (t.TaskType == "CC") != (r.Action == "read") {
+		return nil, errInvalid
+	}
+	if r.Action != "read" && (i.Status != "RUNNING" || t.NodeIndex != i.CurrentNodeIndex) {
+		return nil, errConflict
+	}
+
+	changes := map[string]any{"version": t.Version + 1}
+	switch r.Action {
+	case "urge", "add_sign":
+	default:
+		event := r.Action
+		if event == "withdraw" {
+			event = "cancel"
+		}
+		next, err := TransitionTask(t.State, event)
+		if err != nil {
+			return nil, errConflict
+		}
+		changes["state"] = "DONE"
+		if next == "CANCELLED" {
+			changes["state"] = "CANCELLED"
+		}
+		changes["result"] = taskResults[next]
+		changes["comment"] = r.Comment
+		changes["acted_at"] = time.Now()
+		changes["is_read"] = next == "READ"
+		changes["idempotency_key"] = key
+	}
+	q := tx.Model(&Task{}).Where("id=? AND version=? AND state='PENDING'", id, t.Version).Updates(changes)
+	if q.Error != nil {
+		return nil, q.Error
+	}
+	if q.RowsAffected != 1 {
+		return nil, errConflict
+	}
+	log := ApprovalLog{InstanceID: i.ID, TaskID: &id, NodeIndex: t.NodeIndex, ActorID: u.ID, ActorName: u.Name, Action: r.Action,
+		Comment: r.Comment, TargetID: r.TargetID, TargetName: r.TargetName, IdempotencyKey: key}
+	if err := tx.Create(&log).Error; err != nil {
+		return nil, err
+	}
+
+	switch r.Action {
+	case "transfer", "add_sign":
+		if r.TargetID == t.AssigneeID || r.TargetID == t.DelegatedFrom {
+			return nil, errInvalid
+		}
+		var count int64
+		if err := tx.Model(&Task{}).Where("instance_id=? AND node_index=? AND state='PENDING' AND (assignee_id=? OR delegated_from=?)", i.ID, t.NodeIndex, r.TargetID, r.TargetID).Count(&count).Error; err != nil {
+			return nil, err
+		}
+		if count > 0 {
+			return nil, errConflict
+		}
+		return nil, assign(tx, &i, Person{r.TargetID, r.TargetName})
+	case "read":
+		return nil, nil
+	case "urge":
+		return reminder(&i, &t, log)
+	case "reject", "withdraw":
+		next, err := TransitionInstance(i.Status, r.Action)
+		if err != nil {
+			return nil, errConflict
+		}
+		i.Status = next
+		cancelled, err := TransitionTask("PENDING", "cancel")
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.Model(&Task{}).Where("instance_id=? AND state='PENDING'", i.ID).Updates(map[string]any{
+			"state": cancelled, "version": gorm.Expr("version+1"), "acted_at": time.Now()}).Error; err != nil {
+			return nil, err
+		}
+	case "approve":
+		var pending int64
+		if err := tx.Model(&Task{}).Where("instance_id=? AND node_index=? AND task_type='APPROVE' AND state='PENDING'", i.ID, t.NodeIndex).Count(&pending).Error; err != nil {
+			return nil, err
+		}
+		if pending != 0 {
+			return nil, nil
+		}
+		i.CurrentNodeIndex++
+		if err := dispatch(tx, &i); err != nil {
+			return nil, err
+		}
+	}
+	q = tx.Model(&Instance{}).Where("id=? AND version=? AND status='RUNNING'", i.ID, i.Version).Updates(map[string]any{
+		"current_node_index": i.CurrentNodeIndex, "status": i.Status, "version": i.Version + 1})
+	if q.Error != nil {
+		return nil, q.Error
+	}
+	if q.RowsAffected != 1 {
+		return nil, errConflict
+	}
+	if i.Status == "APPROVED" {
+		return s.record(tx, &i)
+	}
+	return nil, nil
+}
+
+// 递归时收窄有效日期与模板交集，互不重叠的委托不会形成环。
+func createsCycle(edges []Delegation, d Delegation) bool {
+	graph := map[string][]Delegation{}
+	for _, e := range edges {
+		if e.Active {
+			graph[e.DelegatorID] = append(graph[e.DelegatorID], e)
+		}
+	}
+	path := map[string]bool{}
+	var visit func(string, time.Time, time.Time, []string) bool
+	visit = func(id string, from, to time.Time, scope []string) bool {
+		if id == d.DelegatorID {
+			return true
+		}
+		if path[id] {
+			return false
+		}
+		path[id] = true
+		defer delete(path, id)
+		for _, edge := range graph[id] {
+			start, end := from, to
+			if edge.StartDate.After(start) {
+				start = edge.StartDate
+			}
+			if edge.EndDate.Before(end) {
+				end = edge.EndDate
+			}
+			if start.After(end) {
+				continue
+			}
+			common := scope
+			if len(scope) == 0 {
+				common = edge.ScopeTemplates
+			} else if len(edge.ScopeTemplates) > 0 {
+				common = nil
+				for _, code := range scope {
+					if slices.Contains(edge.ScopeTemplates, code) {
+						common = append(common, code)
+					}
+				}
+				if len(common) == 0 {
+					continue
+				}
+			}
+			if visit(edge.DelegateeID, start, end, common) {
+				return true
+			}
+		}
+		return false
+	}
+	return visit(d.DelegateeID, d.StartDate, d.EndDate, d.ScopeTemplates)
+}
+
+func createDelegation(db *gorm.DB, d *Delegation) error {
+	if d.StartDate.After(d.EndDate) || strings.TrimSpace(d.DelegateeID) == "" || strings.TrimSpace(d.DelegateeName) == "" {
+		return errInvalid
+	}
+	if d.ScopeTemplates == nil {
+		d.ScopeTemplates = []string{}
+	}
+	d.ID = uuid.NewString()
+	d.Active = true
+	return db.Transaction(func(tx *gorm.DB) error {
+		// 串行校验并插入，避免 A→B 与 B→A 同时通过各自的快照。
+		if err := tx.Exec("LOCK TABLE wf_delegations IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
+			return err
+		}
+		if len(d.ScopeTemplates) > 0 {
+			var n int64
+			if err := tx.Model(&Template{}).Where("code IN ?", d.ScopeTemplates).Count(&n).Error; err != nil {
+				return err
+			}
+			if int(n) != len(d.ScopeTemplates) {
+				return errInvalid
+			}
+		}
+		var edges []Delegation
+		if err := tx.Where("active AND start_date <= ? AND end_date >= ?", d.EndDate, d.StartDate).Find(&edges).Error; err != nil {
+			return err
+		}
+		if createsCycle(edges, *d) {
+			return errCycle
+		}
+		return tx.Create(d).Error
+	})
+}
