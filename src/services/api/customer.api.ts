@@ -46,6 +46,7 @@ export type CustomerOpPeriod = 'year' | 'quarter' | 'month';
 
 export type RemoteCustomerRecord = CustomerRecord & {
   ownerId?: string;
+  listingKnown?: boolean;
   salesDept?: string;
   creditCode?: string;
   canRequestTransfer?: boolean;
@@ -144,7 +145,8 @@ export interface Customer360Payload {
   reports?: DailyReportRow[];
 }
 
-export type CreateCustomerPayload = Omit<CustomerRecord, 'id'> & {
+export type CreateCustomerPayload = Omit<CustomerRecord, 'id' | 'isListed'> & {
+  isListed?: CustomerRecord['isListed'];
   creditCode?: string;
 };
 
@@ -379,7 +381,7 @@ export function normalizeRemoteCustomer(
   const industry1 =
     (typeof r.industry1 === 'string' && r.industry1.trim()) ||
     (typeof r.industry === 'string' && r.industry.trim()) ||
-    '信息技术';
+    '—';
   const industry2 =
     (typeof r.industry2 === 'string' && r.industry2.trim()) || industry1;
 
@@ -517,14 +519,15 @@ export function normalizeRemoteCustomer(
       (r.operationStatus as CustomerRecord['operationStatus']) ||
       (y2026 > 0 ? '经营中' : '待经营'),
     satisfaction: safeNumber(r.satisfaction, 4.8),
-    isListed: r.isListed === '否' ? '否' : '是',
+    listingKnown: r.isListed === '是' || r.isListed === '否',
+    isListed: r.isListed === '是' ? '是' : '否',
     lastVisitAt: lastVisitDate || '待跟进',
     unfollowedDays,
     profileCompleteness: safeNumber(r.profileCompleteness, creditCodeRaw ? 90 : 82),
     projectCount: safeNumber(r.projectCount, 0),
     source: (typeof r.source === 'string' && r.source.trim()) || '企业客户建档',
-    scale: (typeof r.scale === 'string' && r.scale.trim()) || '1000-5000人',
-    address: (typeof r.address === 'string' && r.address.trim()) || '深圳市南山区',
+    scale: typeof r.scale === 'string' ? r.scale.trim() : '',
+    address: typeof r.address === 'string' ? r.address.trim() : '',
     activeStatus,
     totalAmount,
     isIronTriangle: Boolean(r.isIronTriangle),
@@ -689,20 +692,8 @@ export function findCustomerCollision(
   const normCredit = normalizeCreditCode(input.creditCode);
   const normName = normalizeCompanyName(input.name);
 
-  const merged: CustomerRecord[] = [];
-  const seenNames = new Set<string>();
-  const addPool = (list: Iterable<CustomerRecord>) => {
-    for (const c of list) {
-      const key = normalizeCompanyName(c.name);
-      if (!key || seenNames.has(key)) continue;
-      seenNames.add(key);
-      merged.push(c);
-    }
-  };
-  addPool(existingCustomers);
-
   if (normCredit.length >= 15) {
-    for (const c of merged) {
+    for (const c of existingCustomers) {
       if (input.excludeId && c.id === input.excludeId) continue;
       const existingCredit = getCustomerCreditCode(c);
       if (existingCredit === normCredit) {
@@ -712,7 +703,7 @@ export function findCustomerCollision(
   }
 
   if (normName.length >= 4) {
-    for (const c of merged) {
+    for (const c of existingCustomers) {
       if (input.excludeId && c.id === input.excludeId) continue;
       if (normalizeCompanyName(c.name) === normName) {
         return { matchedBy: 'name', customer: c, creditCode: getCustomerCreditCode(c) };
@@ -1279,6 +1270,7 @@ export async function createCustomer(
 
   const localRecord: CustomerRecord = {
     ...customerFields,
+    isListed: customerFields.isListed ?? '否',
     id: generatedId,
     code: generatedCode,
     lastVisitAt: customerFields.lastVisitAt || getTodayStr(),

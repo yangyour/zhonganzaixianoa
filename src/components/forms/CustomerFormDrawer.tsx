@@ -95,12 +95,12 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
   const [qixinMeta, setQixinMeta] = useState<Partial<QixinBusinessInfo> | null>(null);
   const [qixinLoading, setQixinLoading] = useState(false);
 
-  const [isListed, setIsListed] = useState<'是' | '否'>('是');
+  const [isListed, setIsListed] = useState<'是' | '否' | undefined>(isRemoteApiMode() ? undefined : '是');
   const [source, setSource] = useState(sourceOptions[0] || '原厂生态协同');
   const [tier, setTier] = useState<'明星客户' | '金牛客户' | '潜力客户' | '常规客户'>('潜力客户');
-  const [scale, setScale] = useState('2000-5000人');
-  const [industry1, setIndustry1] = useState('先进制造');
-  const [industry2, setIndustry2] = useState('智能装备与电子');
+  const [scale, setScale] = useState(isRemoteApiMode() ? '' : '2000-5000人');
+  const [industry1, setIndustry1] = useState(isRemoteApiMode() ? '' : '先进制造');
+  const [industry2, setIndustry2] = useState(isRemoteApiMode() ? '' : '智能装备与电子');
   const [salesOwner, setSalesOwner] = useState(meName);
   const [preSalesOwner, setPreSalesOwner] = useState('李嘉豪');
   const [afterSalesOwner, setAfterSalesOwner] = useState('何志伟');
@@ -232,6 +232,12 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
     setCreditCode('');
     setQixinMeta(null);
     setAddress('');
+    if (isRemoteApiMode()) {
+      setScale('');
+      setIndustry1('');
+      setIndustry2('');
+      setIsListed(undefined);
+    }
     setAttachments([]);
     setInlineClaimOpen(false);
     setInlineClaimDesc('');
@@ -396,7 +402,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
         deliveryCount: 0,
         operationStatus: '待经营',
         satisfaction: 5.0,
-        isListed,
+        isListed: isListed ?? '否',
         lastVisitAt: today,
         unfollowedDays: 0,
         profileCompleteness: normalizedCredit ? 86 : 74,
@@ -416,6 +422,7 @@ export const CustomerFormDrawer: React.FC<CustomerFormDrawerProps> = ({
 
       const res = await customerApi.createCustomer({
         ...baseCustomer,
+        isListed,
         creditCode: normalizedCredit || undefined,
       });
 
