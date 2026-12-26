@@ -1055,10 +1055,8 @@ export async function createLead(payload: CreateLeadPayload): Promise<SalesApiRe
         estimatedAmount: Number(estimatedAmount.toFixed(2)),
       }),
     });
-    const adapted = res.data ? normalizeLeadDto(res.data) : localItem;
-    if (payload.note?.trim() && adapted.comments.length === 0) {
-      adapted.comments = [payload.note.trim()];
-    }
+    if (!res.data) throw new Error('未收到线索信息，请刷新后核对');
+    const adapted = normalizeLeadDto(res.data);
     return { data: adapted, source: 'remote' };
   } catch (err) {
     return { data: localItem, source: 'fallback', fallbackReason: getErrorMessage(err) };
@@ -1164,9 +1162,8 @@ export async function claimLead(
         };
       }
       return {
-        ok: true,
-        message: '已认领线索，进入跟进中',
-        data: updatedLocal,
+        ok: false,
+        message: '认领失败，请刷新后重试',
         source: 'fallback',
       };
     }
@@ -1221,6 +1218,24 @@ export async function addLeadComment(
  * 线索一键转为正式销售项目（带入客户信息与预估产品设备清单）
  * POST /api/v1/sales/leads/:id/convert
  */
+function projectProduct(it: EquipmentLineItem, brand?: string) {
+  return {
+    vendorBrand: it.brand?.trim() || brand || '华为',
+    productModel: it.model?.trim() || it.productName?.trim() || '标准配置',
+    productName: it.productName?.trim(),
+    invoiceName: it.invoiceName?.trim(),
+    spec: it.spec?.trim(),
+    unit: it.unit,
+    listPrice: it.listPrice,
+    taxRate: it.taxRate,
+    serviceYears: it.serviceYears,
+    quantity: Math.max(1, Math.round(toFiniteNumber(it.qty, 1))),
+    unitPrice: Number(Math.max(0, toFiniteNumber(it.unitPrice, 0)).toFixed(2)),
+    isStrategic: Boolean(it.isStrategic),
+    isGift: Boolean(it.isGift),
+  };
+}
+
 export async function convertLeadToProject(
   id: string,
   payload: ConvertLeadPayload
@@ -1249,14 +1264,7 @@ export async function convertLeadToProject(
   try {
     const products = (payload.items || [])
       .filter((it) => it.productName.trim() || it.model.trim() || it.unitPrice > 0)
-      .map((it) => ({
-        vendorBrand: it.brand?.trim() || payload.brand || '华为',
-        productModel: it.model?.trim() || it.productName?.trim() || '标准配置',
-        quantity: Math.max(1, Math.round(toFiniteNumber(it.qty, 1))),
-        unitPrice: Number(Math.max(0, toFiniteNumber(it.unitPrice, 0)).toFixed(2)),
-        isStrategic: Boolean(it.isStrategic),
-        isGift: Boolean(it.isGift),
-      }));
+      .map((it) => projectProduct(it, payload.brand));
 
     const res = await request<Record<string, unknown>>(SALES_PROJECT_ENDPOINTS.leadConvert(id), {
       method: 'POST',
@@ -1273,7 +1281,7 @@ export async function convertLeadToProject(
       }),
     });
     const rd = res.data;
-    if (rd && typeof rd === 'object') {
+    if (rd?.projectId && rd.projectCode) {
       const mappedProject = rd.project ? normalizeProjectDto(rd.project) : undefined;
       return {
         data: {
@@ -1293,7 +1301,7 @@ export async function convertLeadToProject(
         source: 'remote',
       };
     }
-    return { data: localResult, source: 'remote' };
+    throw new Error('立项结果不完整，请刷新后核对');
   } catch (err) {
     return { data: localResult, source: 'fallback', fallbackReason: getErrorMessage(err) };
   }
@@ -1711,7 +1719,8 @@ export async function queryProjectsBoard(
       signal,
     });
     const adapted = adaptBackendBoardPayload(res.data, params, fallbackContext);
-    return { data: adapted || localSnapshot, source: 'remote' };
+    if (!adapted) throw new Error('项目列表加载失败');
+    return { data: adapted, source: 'remote' };
   } catch (err) {
     if (isAbortError(err)) throw err;
     return {
@@ -1754,14 +1763,7 @@ export async function createProject(
   try {
     const products =
       payload.items && payload.items.length > 0
-        ? payload.items.map((it) => ({
-            vendorBrand: it.brand?.trim() || payload.brand || '华为',
-            productModel: it.model?.trim() || it.productName?.trim() || '标准配置',
-            quantity: Math.max(1, Math.round(toFiniteNumber(it.qty, 1))),
-            unitPrice: Number(Math.max(0, toFiniteNumber(it.unitPrice, 0)).toFixed(2)),
-            isStrategic: Boolean(it.isStrategic),
-            isGift: Boolean(it.isGift),
-          }))
+        ? payload.items.map((it) => projectProduct(it, payload.brand))
         : [
             {
               vendorBrand: payload.brand || '华为',

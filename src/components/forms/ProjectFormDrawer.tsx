@@ -1,3 +1,5 @@
+import { API_MODE } from '@/services/http';
+import { listScopedCustomers } from '@/services/api/customer.api';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Briefcase, Package, Plus, RotateCcw, Sparkles, Trash2, Upload, Users } from 'lucide-react';
 import { Drawer, DrawerSection } from '@/components/common/Drawer';
@@ -32,7 +34,7 @@ function getDefaultExpectedSignDate(): string {
 
 export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onClose }) => {
   const {
-    customers,
+    customers: localCustomers,
     projects,
     methodologyConfig,
     getVisibleHubRows,
@@ -48,7 +50,21 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
   const hrCoreEnabled = isFeatureEnabled('hr.core');
   const ironTriangleEnabled = isFeatureEnabled('sales.ironTriangle');
   const riskOptions = methodologyConfig.options.riskTypes;
+  const [scoped, setScoped] = useState<CustomerRecord[]>([]);
+  const customers = API_MODE === 'remote' ? scoped : localCustomers;
   const firstCustomer = customers[0];
+  useEffect(() => {
+    if (!open || API_MODE !== 'remote') return;
+    const controller = new AbortController();
+    setScoped([]);
+    setCustomerName('');
+    void listScopedCustomers({}, { signal: controller.signal }).then((res) => {
+      if (controller.signal.aborted) return;
+      if (res.source === 'remote') setScoped(res.data.items);
+      else pushToast('客户列表加载失败', 'warning');
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [open, user?.id]);
 
   const [customerName, setCustomerName] = useState(firstCustomer?.name || '');
   const [brand, setBrand] = useState<string>('深信服');
@@ -309,10 +325,15 @@ export const ProjectFormDrawer: React.FC<ProjectFormDrawerProps> = ({ open, onCl
 
     setSubmitting(true);
     try {
-      await createProjectApi(payload);
-      addProject(payload);
+      const result = await createProjectApi(payload);
+      if (result.source === 'fallback') {
+        pushToast('项目未保存，请核对客户及产品明细', 'warning');
+        return;
+      }
+      if (result.source === 'remote') pushToast('项目已创建', 'success');
+      else addProject(payload);
 
-      if (operationMode === 'ironTriangle' && promoteKaPool && matchedCus && !matchedCus.isIronTriangle) {
+      if (result.source === 'mock' && operationMode === 'ironTriangle' && promoteKaPool && matchedCus && !matchedCus.isIronTriangle) {
         updateCustomer(matchedCus.id, {
           isIronTriangle: true,
           operationStatus: '经营中',

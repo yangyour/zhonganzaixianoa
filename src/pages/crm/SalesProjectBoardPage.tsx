@@ -237,7 +237,7 @@ export const SalesProjectBoardPage: React.FC = () => {
   }, [reloadRemoteBoard]);
 
   const sourceProjects: NormalizedProjectRecord[] = useMemo(
-    () => (API_MODE === 'remote' && remoteProjects !== null ? remoteProjects : (visibleProjects as NormalizedProjectRecord[])),
+    () => (API_MODE === 'remote' ? remoteProjects ?? [] : (visibleProjects as NormalizedProjectRecord[])),
     [remoteProjects, visibleProjects]
   );
 
@@ -541,12 +541,16 @@ export const SalesProjectBoardPage: React.FC = () => {
         lastFollowAt: rhythmDates.today,
         stagnantDays: 0,
       };
-      await quickUpdateProjectStrategy(project.id, {
+      const result = await quickUpdateProjectStrategy(project.id, {
         strategyPlan: strategyClean,
         nextPlan: nextPlanClean,
         winStatus: winStatusDraft,
       });
 
+      if (result.source === 'fallback') {
+        pushToast('策略未保存，请刷新后重试', 'warning');
+        return;
+      }
       const inStore = visibleProjects.some((x) => x.id === project.id);
       handleRemoteProjectPatch(project.id, patch);
 
@@ -568,8 +572,12 @@ export const SalesProjectBoardPage: React.FC = () => {
     }
   };
 
-  const handleInlineRiskChange = (project: ProjectRecord, nextRisk: ProjectRecord['riskType']) => {
-    void quickUpdateProjectStrategy(project.id, { riskType: nextRisk });
+  const handleInlineRiskChange = async (project: ProjectRecord, nextRisk: ProjectRecord['riskType']) => {
+    const result = await quickUpdateProjectStrategy(project.id, { riskType: nextRisk });
+    if (result.source === 'fallback') {
+      pushToast('风险类型未保存', 'warning');
+      return;
+    }
     handleRemoteProjectPatch(project.id, { riskType: nextRisk });
     if (visibleProjects.some((x) => x.id === project.id)) {
       updateProject(project.id, { riskType: nextRisk });
@@ -606,7 +614,7 @@ export const SalesProjectBoardPage: React.FC = () => {
       return;
     }
 
-    await advanceProjectStageApi(project.id, {
+    const result = await advanceProjectStageApi(project.id, {
       targetStage: nextStage,
       currentStage: project.stage,
       project,
@@ -616,6 +624,10 @@ export const SalesProjectBoardPage: React.FC = () => {
       priceApproved: effectivePriceApproved,
     });
 
+    if (result.source === 'fallback' || !result.data.ok) {
+      pushToast(result.fallbackReason || result.data.message || '阶段未更新', 'warning');
+      return;
+    }
     const patch: Partial<ProjectRecord> = {
       stage: nextStage,
       projectStatus:
@@ -754,9 +766,13 @@ export const SalesProjectBoardPage: React.FC = () => {
                       <td className="whitespace-nowrap px-2 py-2.5">
                         <select
                           value={p.winStatus}
-                          onChange={(e) => {
+                          onChange={async (e) => {
                             const nextWin = e.target.value as PoolType;
-                            void quickUpdateProjectStrategy(p.id, { winStatus: nextWin });
+                            const result = await quickUpdateProjectStrategy(p.id, { winStatus: nextWin });
+                            if (result.source === 'fallback') {
+                              pushToast('项目分组未更新', 'warning');
+                              return;
+                            }
                             handleRemoteProjectPatch(p.id, { winStatus: nextWin });
                             if (visibleProjects.some((x) => x.id === p.id)) {
                               updateProject(p.id, { winStatus: nextWin });

@@ -205,3 +205,83 @@ def test_m06_master(page, login, base_url, kind):
     page.get_by_placeholder("搜索列表内容...").fill(code)
     expect(page.get_by_text(record["name"], exact=True).first).to_be_visible()
     capture(page, "M06-" + kind)
+
+
+def new_lead(page, base_url, name):
+    page.goto(base_url + LEADS)
+    button(page, "新增线索").click()
+    page.get_by_placeholder("输入客户全称").fill(name)
+    page.get_by_placeholder("如：核心网安全升级").fill("组网" + name)
+    page.get_by_placeholder("如：50", exact=True).fill("12.3")
+    with page.expect_response(api("/sales/leads", "POST")) as response:
+        button(page, "保存入池").click()
+    return data(response.value)["id"]
+
+
+def claim(page, name, lead_id):
+    row = page.locator("tr").filter(has_text=name)
+    with page.expect_response(api(f"/sales/leads/{lead_id}/claim", "POST")) as result:
+        button(row, "认领").click()
+    data(result.value)
+    page.get_by_text("我的线索", exact=True).first.click()
+    expect(button(row, "转立项")).to_be_visible()
+    return row
+
+
+def convert(page, row, lead_id, name):
+    button(row, "转立项").click()
+    page.get_by_placeholder("设备名称").fill("网关" + name)
+    page.get_by_placeholder("规格型号").fill("GW19")
+    with page.expect_response(api(f"/sales/leads/{lead_id}/convert", "POST")) as converted:
+        button(page, "确认立项").click()
+    project = data(converted.value)
+    assert float(project["expectedAmount"]) == 123000
+    expect(page.get_by_text(project["projectCode"], exact=True).first).to_be_visible()
+    return project
+
+
+def test_m07_claim_and_convert(page, login, base_url):
+    login(page, "admin")
+    name = "线索" + uuid4().hex[:10]
+    lead_id = new_lead(page, base_url, name)
+    stale = page.context.new_page()
+    stale.goto(base_url + LEADS)
+    second = button(stale.locator("tr").filter(has_text=name), "认领")
+    expect(second).to_be_visible()
+    row = claim(page, name, lead_id)
+    with stale.expect_response(api(f"/sales/leads/{lead_id}/claim", "POST")) as rejected:
+        second.click()
+    assert rejected.value.status == 409
+    expect(second).to_be_hidden()
+    stale.close()
+    button(row, "转立项").click()
+    button(page, "取消").click()
+    project = convert(page, row, lead_id, name)
+    with page.expect_response(api("/sales/projects/board")) as board:
+        button(row, project["projectCode"]).click()
+    assert project["projectId"] in str(data(board.value))
+    expect(page.get_by_text(project["projectName"], exact=True).first).to_be_visible()
+    capture(page, "M07-board")
+    assert project["project"]["items"][0]["productName"] == "网关" + name
+
+
+def test_m07_reject_out_of_scope_conversion(page, login, base_url):
+    login(page, "admin")
+    name = "越权核查" + uuid4().hex[:10]
+    create_customer(page, base_url, name)
+    lead_id = new_lead(page, base_url, name)
+    page.context.clear_cookies()
+    page.evaluate("localStorage.clear()")
+    login(page, "wanghy")
+    page.goto(base_url + LEADS)
+    row = claim(page, name, lead_id)
+    button(row, "转立项").click()
+    with page.expect_response(api(f"/sales/leads/{lead_id}/convert", "POST")) as result:
+        button(page, "确认立项").click()
+    assert result.value.status in (403, 404)
+    expect(page.get_by_text("立项失败，请核对客户归属和线索状态")).to_be_visible()
+    expect(button(page, "确认立项")).to_be_enabled()
+    button(page, "取消").click()
+    page.reload()
+    page.get_by_text("我的线索", exact=True).first.click()
+    expect(button(row, "转立项")).to_be_visible()
