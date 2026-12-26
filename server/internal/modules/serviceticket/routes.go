@@ -18,14 +18,23 @@ import (
 
 // RegisterRoutes 接入带用户上下文的路由组。外部网关回调还必须单独验签。
 func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
+	RegisterRoutesWithWebhooks(r, r, deps)
+}
+
+// RegisterRoutesWithWebhooks 只有两个验签回调使用网关入口，员工接口仍须通过登录校验。
+func RegisterRoutesWithWebhooks(authed, public *gin.RouterGroup, deps *shared.Deps) {
 	s := service{deps}
-	g := r.Group("/service-tickets", func(c *gin.Context) {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 12<<20)
-	}, s.feature("consign.ticket400", "400 工单"))
+	group := func(r *gin.RouterGroup) *gin.RouterGroup {
+		return r.Group("/service-tickets", func(c *gin.Context) {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 12<<20)
+		}, s.feature("consign.ticket400", "400 工单"))
+	}
+	callbacks := group(public)
+	g := group(authed)
 	wecom := s.feature("integration.wecomTicket", "企微工单")
 	msp := s.feature("integration.msp", "MSP 服务")
-	g.POST("/wecom/webhook", wecom, signed("WECOM_WEBHOOK_SECRET"), s.webhook)
-	g.POST("/msp/webhook", msp, signed("MSP_WEBHOOK_SECRET"), s.mspWebhook)
+	callbacks.POST("/wecom/webhook", wecom, signed("WECOM_WEBHOOK_SECRET"), s.webhook)
+	callbacks.POST("/msp/webhook", msp, signed("MSP_WEBHOOK_SECRET"), s.mspWebhook)
 	g.Use(func(c *gin.Context) {
 		if u := shared.CurrentUser(c); u == nil || u.ID == "" {
 			response.Unauthorized(c, "请先登录")

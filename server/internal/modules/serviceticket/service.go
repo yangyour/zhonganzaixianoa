@@ -323,14 +323,37 @@ func (s service) enqueue(ctx context.Context, queue string, r reply) error {
 	return nil
 }
 
-func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket, key string) error {
-	if strings.TrimSpace(t.EventType) == "" || t.WorkHours < 0 || t.WorkHours > 999999.99 {
-		return inputError("请核对事件类型和工时")
+func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket, key string, hoursProvided bool) error {
+	t.Title, t.EventType, t.Status = strings.TrimSpace(t.Title), strings.TrimSpace(t.EventType), strings.TrimSpace(t.Status)
+	t.ExternalTicketID = strings.TrimSpace(t.ExternalTicketID)
+	if u != nil && (t.EventType == "" || t.Title == "") {
+		return inputError("请填写派单标题和事件类型")
+	}
+	if u == nil && (t.ExternalTicketID == "" || strings.TrimSpace(t.CustomerID) == "") {
+		return inputError("缺少 MSP 工单号或客户编号")
 	}
 	if err := s.customer(db, u, &t.Customer); err != nil {
 		return err
 	}
-	columns := []string{"customer_name", "event_type", "direction", "synced_at"}
+	columns := []string{"customer_name", "direction"}
+	if t.EventType != "" {
+		columns = append(columns, "event_type")
+	} else {
+		// 增量回调可只传状态或工时，不能据此创建无类型的工单。
+		if t.Status == "" && !hoursProvided {
+			return inputError("请提供工单变更内容")
+		}
+		var existing mspTicket
+		if err := db.Select("event_type").Where("external_ticket_id=? AND customer_id=?", t.ExternalTicketID, t.CustomerID).Take(&existing).Error; err != nil {
+			return err
+		}
+		t.EventType = existing.EventType
+	}
+	switch t.Status {
+	case "已完成", "CLOSED", "closed":
+		t.Status = "已闭环"
+	}
+	statusProvided := t.Status != ""
 	if t.Title != "" {
 		columns = append(columns, "title")
 	}
@@ -343,7 +366,7 @@ func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket, key stri
 	if t.Status != "" {
 		columns = append(columns, "status")
 	}
-	if t.WorkHours != 0 {
+	if hoursProvided {
 		columns = append(columns, "work_hours")
 	}
 	if t.Severity == "" {
@@ -397,14 +420,18 @@ func (s service) syncMSP(db *gorm.DB, u *shared.AuthUser, t *mspTicket, key stri
 		}
 		return db.Model(t).Select("external_ticket_id", "status").Updates(t).Error
 	}
-	t.ExternalTicketID = strings.TrimSpace(t.ExternalTicketID)
-	if t.ExternalTicketID == "" {
-		return inputError("缺少 MSP 工单号")
+	// 绩效按 synced_at 归月。闭环重推或工时更正保留原闭环时间。
+	updates := clause.AssignmentColumns(columns)
+	stamp := "excluded.synced_at"
+	if !statusProvided || t.Status == "已闭环" || t.Status == "已关闭" {
+		stamp = `CASE WHEN srv_msp_synced_tickets.status IN ('已闭环','已关闭','已完成','closed','CLOSED')
+ THEN srv_msp_synced_tickets.synced_at ELSE excluded.synced_at END`
 	}
+	updates = append(updates, clause.Assignment{Column: clause.Column{Name: "synced_at"}, Value: gorm.Expr(stamp)})
 	// 同一外部编号只能更新原客户，不能借回调把工单转到其他客户。
 	r := db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "external_ticket_id"}},
-		DoUpdates: clause.AssignmentColumns(columns),
+		DoUpdates: updates,
 		Where:     clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "srv_msp_synced_tickets.customer_id = excluded.customer_id"}}},
 	}, clause.Returning{}).Create(t)
 	if r.Error != nil {

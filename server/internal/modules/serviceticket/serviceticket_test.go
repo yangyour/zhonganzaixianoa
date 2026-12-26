@@ -285,6 +285,9 @@ func TestWarrantyAndProgress(t *testing.T) {
 		if assigned.Status != "待受理" || assigned.AssigneeName != "实施人员" {
 			t.Fatal(assigned)
 		}
+		if request(r, "PUT", path, `{"workHours":1.001}`, "").Code != 400 {
+			t.Fatal("超精度工时")
+		}
 		tracked := result[Ticket](t, request(r, "PUT", path, `{"workHours":1.25}`, ""))
 		if tracked.Status != "待受理" || tracked.WorkHours != 1.25 || tracked.AssigneeID != "eng" {
 			t.Fatal(tracked)
@@ -431,6 +434,56 @@ func TestMSP(t *testing.T) {
 	rows := result[[]mspTicket](t, request(r, "GET", "/msp?customerId=crm:002082", "", ""))
 	if len(rows) != 1 || rows[0].WorkHours != 4.25 || rows[0].Status != "已闭环" || rows[0].Title != "服务器异常" || rows[0].EngineerName != "工程师" || rows[0].Severity != "紧急" {
 		t.Fatal(rows)
+	}
+}
+
+func TestSignedGateways(t *testing.T) {
+	d := fixture(t)
+	r := gin.New()
+	authed := r.Group("", func(c *gin.Context) { c.AbortWithStatus(401) })
+	RegisterRoutesWithWebhooks(authed, r.Group(""), d)
+	token := uuid.NewString()
+	t.Setenv("MSP_WEBHOOK_SECRET", token)
+	t.Setenv("WECOM_WEBHOOK_SECRET", token)
+	for _, path := range []string{"/400", "/inspections", "/msp", "/wecom/bindings"} {
+		if request(r, "GET", path, "", token).Code != 401 {
+			t.Fatalf("员工接口绕过登录 %s", path)
+		}
+	}
+	if request(r, "POST", "/msp/dispatch", "{}", token).Code != 401 {
+		t.Fatal("派发绕过登录")
+	}
+	for _, path := range []string{"/msp/webhook", "/wecom/webhook"} {
+		if request(r, "POST", path, "{}", "invalid").Code != 401 {
+			t.Fatal("未拒绝错误签名")
+		}
+	}
+	if request(r, "POST", "/wecom/webhook", "{}", token).Code != 400 {
+		t.Fatal("企微回调未通过验签")
+	}
+	const endpoint = "/msp/webhook"
+	send := func(fields string) *httptest.ResponseRecorder {
+		return request(r, "POST", endpoint, `{"externalTicketId":"t1","customerId":"crm:002082",`+fields+"}", token)
+	}
+	if send(`"workHours":1`).Code != 404 {
+		t.Fatal("缺少原单仍写入")
+	}
+	first := result[mspTicket](t, send(`"eventType":"安全事件","workHours":2.5,"status":"处理中"`))
+	closed := result[mspTicket](t, send(`"status":"CLOSED"`))
+	if first.ID == "" || closed.ID != first.ID || closed.EventType != "安全事件" || closed.WorkHours != 2.5 || closed.Status != "已闭环" {
+		t.Fatal("状态回调未保留原记录")
+	}
+	if send(`"workHours":0.001`).Code != 400 {
+		t.Fatal("超精度工时")
+	}
+	replay := result[mspTicket](t, send(`"status":"已完成"`))
+	corrected := result[mspTicket](t, send(`"workHours":0`))
+	if corrected.WorkHours != 0 || corrected.Status != "已闭环" || !closed.SyncedAt.Equal(replay.SyncedAt) || !closed.SyncedAt.Equal(corrected.SyncedAt) {
+		t.Fatal("闭环日期或更正工时有误")
+	}
+	rows := result[[]mspTicket](t, request(router(d), "GET", "/msp?customerId=crm:002082&status=已闭环", "", ""))
+	if len(rows) != 1 || rows[0].WorkHours != 0 || !rows[0].SyncedAt.Equal(closed.SyncedAt) {
+		t.Fatal("工时与客户记录不符")
 	}
 }
 

@@ -2,6 +2,7 @@ package serviceticket
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -244,7 +245,7 @@ func (s service) advance(c *gin.Context) {
 	if id := c.Param("id"); id != "" {
 		in.ID = id
 	}
-	if in.ID == "" || in.WorkHours != nil && (*in.WorkHours < 0 || *in.WorkHours > 999999.99) {
+	if in.ID == "" || !validHours(in.WorkHours) {
 		response.BadRequest(c, "请核对工单编号和工时")
 		return
 	}
@@ -442,10 +443,25 @@ func (s service) deleteInspection(c *gin.Context) {
 func (s service) dispatch(c *gin.Context)   { s.msp(c, shared.CurrentUser(c)) }
 func (s service) mspWebhook(c *gin.Context) { s.msp(c, nil) }
 func (s service) msp(c *gin.Context, u *shared.AuthUser) {
-	var t mspTicket
-	if !read(c, &t) {
+	var in struct {
+		mspTicket
+		WorkHours *float64 `json:"workHours"`
+	}
+	if !read(c, &in) {
 		return
 	}
-	err := s.syncMSP(s.db(c), u, &t, strings.TrimSpace(c.GetHeader("Idempotency-Key")))
+	if !validHours(in.WorkHours) || (u != nil && in.WorkHours != nil && *in.WorkHours != 0) {
+		response.BadRequest(c, "请核对服务工时")
+		return
+	}
+	t := in.mspTicket
+	if in.WorkHours != nil {
+		t.WorkHours = *in.WorkHours
+	}
+	err := s.syncMSP(s.db(c), u, &t, strings.TrimSpace(c.GetHeader("Idempotency-Key")), in.WorkHours != nil)
 	s.done(c, t.ID, t, err)
+}
+
+func validHours(v *float64) bool {
+	return v == nil || (*v >= 0 && *v <= 999999.99 && math.Round(*v*100)/100 == *v)
 }
