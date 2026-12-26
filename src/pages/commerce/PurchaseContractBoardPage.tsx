@@ -180,7 +180,12 @@ const ALL_PURCHASE_TABS: { id: PurchaseTab; label: string; requireFinance?: bool
   { id: 'return', label: '采购退还' },
 ];
 
-export const PurchaseContractBoardPage: React.FC = () => {
+export const PurchaseContractBoardPage: React.FC<{
+  financeTab?: 'payment' | 'invoice';
+  onSwitchInvoice?: () => void;
+}> = ({ financeTab, onSwitchInvoice }) => {
+  const action = financeTab === 'invoice' ? '进项开票' : financeTab ? '付款核销' : '履约';
+  const [loadError, setLoadError] = useState('');
   const {
     user,
     getVisibleHubRows,
@@ -217,6 +222,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
+    setLoadError('');
     const controller = new AbortController();
     void (async () => {
       try {
@@ -224,10 +230,11 @@ export const PurchaseContractBoardPage: React.FC = () => {
         if (!controller.signal.aborted && res.source === 'remote') {
           setRemotePurchases(res.data.items);
         }
-      } catch {
+      } catch (error) {
         if (!controller.signal.aborted) {
           setRemotePurchases([]);
-          pushToast('采购合同加载失败', 'error');
+          setLoadError(error instanceof Error && error.message.includes('403')
+            ? '当前账号无法查看该台账' : '采购合同加载失败');
         }
       }
     })();
@@ -428,7 +435,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
   const openPurchaseDrawer = (row: HubRow) => {
     setRemoteDrawerExecs([]);
     setActiveId(row.id);
-    setDetailTab('main');
+    setDetailTab(financeTab || 'main');
     setPayAmount('');
     setPayBankNo('');
     setPayRemark('');
@@ -622,6 +629,17 @@ export const PurchaseContractBoardPage: React.FC = () => {
     [inboundWarrantyYears]
   );
 
+  if (loadError) {
+    return (
+      <PageShell>
+        <div role="alert" className="flex items-center gap-3 p-5 text-sm text-slate-600">
+          {loadError}
+          <button onClick={() => setReloadSeq(n => n + 1)} className="oa-btn-ghost text-xs">重试</button>
+        </div>
+      </PageShell>
+    );
+  }
+
   return (
     <PageShell>
       {/* 顶部 4 栏上游采购核心指标 */}
@@ -721,14 +739,20 @@ export const PurchaseContractBoardPage: React.FC = () => {
             placeholder="搜采购单 / 供应商 / 销单"
             widthClass="w-60"
           />
-          <button
-            type="button"
-            onClick={launchPurchaseWorkflow}
-            className="oa-btn-brand h-8 px-3.5 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            新增采购合同
-          </button>
+          {financeTab ? onSwitchInvoice && (
+            <button type="button" onClick={onSwitchInvoice} className="oa-btn-ghost h-8 text-xs">
+              切换至销项开票
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={launchPurchaseWorkflow}
+              className="oa-btn-brand h-8 px-3.5 text-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新增采购合同
+            </button>
+          )}
         </div>
       </FilterToolbar>
 
@@ -764,7 +788,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
               {filtered.length === 0 ? (
                 <TableEmptyState
                   colSpan={7}
-                  title="暂无符合条件的采购合同"
+                  title={API_MODE === 'remote' && remotePurchases === null ? '加载中…' : '暂无符合条件的采购合同'}
                   onReset={() => {
                     setStatusFilter('全部');
                     setBrandFilter('全部');
@@ -911,7 +935,7 @@ export const PurchaseContractBoardPage: React.FC = () => {
                         className="whitespace-nowrap pl-2 pr-4 py-2.5 text-right"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <ActionPill onClick={() => openPurchaseDrawer(row)}>履约</ActionPill>
+                        <ActionPill onClick={() => openPurchaseDrawer(row)}>{action}</ActionPill>
                       </td>
                     </tr>
                   );

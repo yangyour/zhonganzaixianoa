@@ -121,7 +121,12 @@ function isCreditContractRow(row: HubRow): boolean {
   );
 }
 
-export const SalesContractBoardPage: React.FC = () => {
+export const SalesContractBoardPage: React.FC<{
+  financeTab?: 'payment' | 'invoice';
+  onSwitchInvoice?: () => void;
+}> = ({ financeTab, onSwitchInvoice }) => {
+  const action = financeTab === 'invoice' ? '销项开票' : financeTab ? '收款核销' : '履约';
+  const [loadError, setLoadError] = useState('');
   const {
     user,
     genericData,
@@ -235,6 +240,7 @@ export const SalesContractBoardPage: React.FC = () => {
 
   useEffect(() => {
     if (API_MODE !== 'remote') return;
+    setLoadError('');
     const controller = new AbortController();
     const trimmedKeyword = debouncedKeyword.trim();
     const isUnfilteredOverview =
@@ -279,12 +285,13 @@ export const SalesContractBoardPage: React.FC = () => {
           setRemoteStageCounts(null);
           setRemoteQueryActive(false);
         }
-      } catch {
+      } catch (error) {
         if (!controller.signal.aborted) {
           setRemoteContracts([]);
           setRemoteStageCounts(null);
           setRemoteTabCounts(null);
-          pushToast('销售合同加载失败', 'error');
+          setLoadError(error instanceof Error && error.message.includes('403')
+            ? '当前账号无法查看该台账' : '销售合同加载失败');
         }
       }
     })();
@@ -876,6 +883,17 @@ export const SalesContractBoardPage: React.FC = () => {
     [outboundWarrantyYears]
   );
 
+  if (loadError) {
+    return (
+      <PageShell>
+        <div role="alert" className="flex items-center gap-3 p-5 text-sm text-slate-600">
+          {loadError}
+          <button onClick={() => setReloadSeq(n => n + 1)} className="oa-btn-ghost text-xs">重试</button>
+        </div>
+      </PageShell>
+    );
+  }
+
   return (
     <PageShell>
       {/* 顶部 4 栏经营指标带 */}
@@ -1179,14 +1197,20 @@ export const SalesContractBoardPage: React.FC = () => {
             placeholder="合同号、采购单号、客户"
             widthClass="w-48"
           />
-          <button
-            type="button"
-            onClick={() => launchContractWorkflow('wf_sales_contract')}
-            className="oa-btn-brand h-8 px-3.5 text-xs"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            新增销售合同
-          </button>
+          {financeTab ? onSwitchInvoice && (
+            <button type="button" onClick={onSwitchInvoice} className="oa-btn-ghost h-8 text-xs">
+              切换至进项开票
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => launchContractWorkflow('wf_sales_contract')}
+              className="oa-btn-brand h-8 px-3.5 text-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新增销售合同
+            </button>
+          )}
         </div>
       </FilterToolbar>
 
@@ -1232,7 +1256,7 @@ export const SalesContractBoardPage: React.FC = () => {
               {filtered.length === 0 ? (
                 <TableEmptyState
                   colSpan={7}
-                  title="暂无符合条件的销售合同"
+                  title={API_MODE === 'remote' && remoteContracts === null ? '加载中…' : '暂无符合条件的销售合同'}
                   onReset={() => {
                     setTopTab('总览');
                     setStageNodeFilter('全部');
@@ -1254,7 +1278,7 @@ export const SalesContractBoardPage: React.FC = () => {
                   return (
                     <tr
                       key={row.id}
-                      onClick={() => openContractDrawer(row, 'main')}
+                      onClick={() => openContractDrawer(row, financeTab || 'main')}
                       className={`oa-row group cursor-pointer ${isAlert ? 'oa-row-danger' : ''}`}
                     >
                       <td className="max-w-[260px] pl-4 pr-2 py-2.5">
@@ -1377,15 +1401,15 @@ export const SalesContractBoardPage: React.FC = () => {
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1">
-                          <button
+                          {!financeTab && <button
                             type="button"
                             onClick={() => setPreviewContractId(row.id)}
                             className="rounded-full px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-[#EDF2F7] hover:text-[#2356D8]"
                           >
                             制式
-                          </button>
-                          <ActionPill onClick={() => openContractDrawer(row, 'main')}>
-                            履约
+                          </button>}
+                          <ActionPill onClick={() => openContractDrawer(row, financeTab || 'main')}>
+                            {action}
                           </ActionPill>
                         </div>
                       </td>
