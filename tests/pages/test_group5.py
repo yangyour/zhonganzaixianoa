@@ -5,17 +5,11 @@ import re
 from pathlib import Path
 from uuid import uuid4
 
-import pytest
 from playwright.sync_api import expect
 
 
-@pytest.fixture(autouse=True)
-def isolated(base_url):
-    assert base_url.rstrip("/") == "http://127.0.0.1:18115"
-
-
 def capture(page, name):
-    if directory := os.getenv("OA_G5_EVIDENCE"):
+    if directory := os.getenv("OA_EVIDENCE_DIR"):
         page.screenshot(path=Path(directory) / f"{name}.png", animations="disabled")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 

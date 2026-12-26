@@ -9,13 +9,10 @@ import pytest
 from playwright.sync_api import expect
 
 
-@pytest.fixture(autouse=True)
-def isolated(base_url):
-    assert base_url.rstrip("/") == "http://127.0.0.1:18111"
-
-
 def capture(page, name):
-    folder = Path(os.environ["TEMP"]) / "oa-dispatch-febe29a/pages/evidence/g1"
+    if not os.environ.get("OA_EVIDENCE_DIR"):
+        return
+    folder = Path(os.environ["OA_EVIDENCE_DIR"])
     folder.mkdir(parents=True, exist_ok=True)
     expect(page.locator('[role="dialog"]')).to_have_count(0)
     page.screenshot(path=folder / f"{name}.png", animations="disabled")

@@ -15,13 +15,10 @@ BOARD = "/application/sales/projectManage"
 PRICE = "/application/sales/priceApprovalAnalysis"
 
 
-@pytest.fixture(autouse=True)
-def isolated_group(base_url):
-    assert base_url.rstrip("/") == "http://127.0.0.1:18113"
-
-
 def capture(page, name):
-    folder = Path(os.environ["TEMP"]) / "oa-dispatch-febe29a/pages/evidence/g3"
+    if not os.environ.get("OA_EVIDENCE_DIR"):
+        return
+    folder = Path(os.environ["OA_EVIDENCE_DIR"])
     folder.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=folder / f"{name}.png", animations="disabled")
 

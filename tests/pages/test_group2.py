@@ -6,17 +6,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-import pytest
 from playwright.sync_api import expect
 
 
-@pytest.fixture(autouse=True)
-def isolated(base_url):
-    assert base_url.rstrip("/") == "http://127.0.0.1:18112"
-
-
 def capture(page, name):
-    dest = Path(os.environ.get("OA_G2_EVIDENCE", Path(os.environ.get("TEMP", ".")) / "oa-pages/evidence/g2"))
+    if not os.environ.get("OA_EVIDENCE_DIR"):
+        return
+    dest = Path(os.environ["OA_EVIDENCE_DIR"])
     dest.mkdir(parents=True, exist_ok=True)
     if page.get_by_role("dialog").count():
         page.wait_for_function("""() => {

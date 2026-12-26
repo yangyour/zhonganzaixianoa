@@ -4,11 +4,6 @@ package main
 
 import (
 	"context"
-	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,6 +14,13 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/infra"
@@ -46,6 +48,7 @@ func TestIsolatedPages(t *testing.T) {
 	defer deadline()
 	schema := "page_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	cfg.RedisKeyPrefix += schema + ":"
+	cfg.EmbeddingBaseURL = "http://127.0.0.1:11434/v1/embeddings"
 	cfg.JWTSecret = uuid.NewString() + uuid.NewString()
 	t.Setenv("JWT_SECRET", cfg.JWTSecret)
 	t.Setenv("OA_OAUTH_KEY", uuid.NewString())
@@ -104,6 +107,18 @@ func TestIsolatedPages(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r, err := newRouter(&shared.Deps{Cfg: cfg, DB: db, Redis: cache})
 	check(err)
+	// Serve only the frozen Vite bundle, never the repository or server environment.
+	dist := os.Getenv("OA_PAGE_DIST")
+	var assets http.Handler
+	if dist != "" {
+		if !filepath.IsAbs(dist) || filepath.Base(dist) != "dist" {
+			t.Fatal("use an absolute Vite dist path")
+		}
+		if _, err := os.Stat(filepath.Join(dist, "index.html")); err != nil {
+			t.Fatal("missing Vite build")
+		}
+		assets = http.StripPrefix("/assets/", http.FileServer(http.Dir(filepath.Join(dist, "assets"))))
+	}
 	socket := filepath.Join(dir, "api.sock")
 	l, err := net.Listen("unix", socket)
 	check(err)
@@ -112,6 +127,14 @@ func TestIsolatedPages(t *testing.T) {
 		w.Header().Set("X-OA-Isolated", schema)
 		if q.URL.Path == "/api/v1/admin/system/settings/test" || strings.HasPrefix(q.URL.Path, "/api/v1/admin/system/external-configs/") && strings.HasSuffix(q.URL.Path, "/test") {
 			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if assets != nil && q.Method == http.MethodGet && !strings.HasPrefix(q.URL.Path, "/api/") {
+			if strings.HasPrefix(q.URL.Path, "/assets/") {
+				assets.ServeHTTP(w, q)
+			} else {
+				http.ServeFile(w, q, filepath.Join(dist, "index.html"))
+			}
 			return
 		}
 		r.ServeHTTP(w, q)

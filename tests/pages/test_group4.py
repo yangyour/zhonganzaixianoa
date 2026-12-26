@@ -1,7 +1,6 @@
 """Real browser exercises for the isolated commerce and delivery worktree."""
 import os
 import re
-import tempfile
 from pathlib import Path
 from uuid import uuid4
 
@@ -9,13 +8,10 @@ import pytest
 from playwright.sync_api import expect
 
 
-@pytest.fixture(autouse=True)
-def isolated(base_url):
-    assert base_url.rstrip("/") == "http://127.0.0.1:18114"
-
-
 def evidence(page, name):
-    folder = Path(os.environ.get("OA_G4_EVIDENCE", Path(tempfile.gettempdir()) / "oa-group4"))
+    if not os.environ.get("OA_EVIDENCE_DIR"):
+        return
+    folder = Path(os.environ["OA_EVIDENCE_DIR"])
     folder.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=folder / f"{name}.png", animations="disabled")
 

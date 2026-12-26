@@ -4,7 +4,7 @@ import re
 from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import sync_playwright, expect, TimeoutError as BrowserTimeout
 
 
 @pytest.fixture(scope="session")
@@ -28,6 +28,9 @@ def browser():
 
 @pytest.fixture
 def page(browser, base_url):
+    if directory := os.getenv("OA_EVIDENCE_DIR"):
+        from pathlib import Path
+        Path(directory).mkdir(parents=True, exist_ok=True)
     ctx = browser.new_context(base_url=base_url, viewport={"width": 1536, "height": 960},
                               locale="zh-CN", timezone_id="Asia/Shanghai", service_workers="block")
     health = ctx.request.get(base_url + "/api/v1/health", timeout=20000)
@@ -70,7 +73,7 @@ def login(base_url):
         skip = page.get_by_role("button", name="跳过", exact=True)
         try:
             skip.wait_for(state="visible", timeout=1300)
-        except Exception:
+        except BrowserTimeout:
             return
         skip.click()
         expect(skip).not_to_be_visible()
