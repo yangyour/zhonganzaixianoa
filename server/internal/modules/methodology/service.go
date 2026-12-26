@@ -345,7 +345,7 @@ func startWorkflow(tx *gorm.DB, u *shared.AuthUser, a *Approval) error {
 	return nil
 }
 
-func createApproval(tx *gorm.DB, u *shared.AuthUser, p project, items []PriceItem, payments []Payment, expense json.Number) (*Approval, error) {
+func createApproval(tx *gorm.DB, u *shared.AuthUser, p project, fields QuoteFields, items []PriceItem, payments []Payment, expense json.Number) (*Approval, error) {
 	if p.Stage == "4-1" || p.Stage == "lost" {
 		return nil, invalid("项目已结束")
 	}
@@ -358,7 +358,16 @@ func createApproval(tx *gorm.DB, u *shared.AuthUser, p project, items []PriceIte
 		return nil, err
 	}
 	id := uuid.NewString()
-	a := &Approval{ID: id, ApprovalNo: "JGSP-" + time.Now().Format("20060102") + "-" + id[:12], ProjectID: p.ID, ProjectName: p.Name,
+	if fields.Title == "" {
+		fields.Title = p.Name
+	}
+	if fields.BusinessType == "" {
+		fields.BusinessType = "自产"
+	}
+	if fields.ServiceType == "" {
+		fields.ServiceType = "我司服务"
+	}
+	a := &Approval{QuoteFields: fields, ID: id, ApprovalNo: "JGSP-" + time.Now().Format("20060102") + "-" + id[:12], ProjectID: p.ID, ProjectName: p.Name,
 		CustomerName: p.CustomerName, OwnerID: p.OwnerID, Financials: fin, Status: "pending", WorkflowID: uuid.NewString(), Items: items, Payments: payments}
 	if err = prepareDetails(a); err != nil {
 		return nil, err
@@ -389,9 +398,9 @@ func (s service) visibleApprovals(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 	return approvalQuery(db).
 		Joins("LEFT JOIN sal_projects AS sp ON sp.id=a.project_id").
 		Where("a.project_id IN (?)", s.projects(db, u).Select("p.id")).
-		Select(`a.id,a.approval_no,a.project_id,a.project_name,a.customer_name,a.owner_id,
+		Select(`a.id,a.approval_no,a.title,a.business_type,a.service_type,a.apply_reason,a.sales_payment_cycle,a.project_id,a.project_name,a.customer_name,a.owner_id,
  COALESCE(NULLIF(sp.owner_name,''), a.owner_id) AS owner_name,
- COALESCE(NULLIF(sp.vendor_brands_json->>0,''), '') AS brand,
+ COALESCE((SELECT nullif(i.vendor_brand,'') FROM sal_price_approval_items i WHERE i.approval_id=a.id ORDER BY i.id LIMIT 1),sp.vendor_brands_json->>0,'') AS brand,
  a.sales_total,a.purchase_cost,a.expense_estimate,a.net_margin,a.margin_rate,a.redline_rate,
  a.below_redline,a.strategic_amount,a.is_special,a.created_at,a.workflow_id,
  CASE WHEN w.status='RUNNING' THEN COALESCE(w.nodes_json->(w.current_node_index)->>'label','') ELSE '' END AS current_node_name,` +
@@ -506,7 +515,8 @@ func (s service) getByID(db *gorm.DB, u *shared.AuthUser, id string, unmask bool
 
 func (s service) latest(db *gorm.DB, u *shared.AuthUser, projectID string) (*Approval, error) {
 	var a Approval
-	err := s.visibleApprovals(db, u).Where("a.project_id=? AND ("+effectiveStatus+") IN ('approved','draft')", projectID).Take(&a).Error
+	err := s.visibleApprovals(db, u).Where("a.project_id=? AND ("+effectiveStatus+") IN ('approved','pending')", projectID).
+		Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN (" + effectiveStatus + ")='approved' THEN 0 ELSE 1 END, a.created_at DESC,a.id DESC"}}).Take(&a).Error
 	if err != nil {
 		return nil, err
 	}

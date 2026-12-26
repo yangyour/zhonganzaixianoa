@@ -242,12 +242,30 @@ func (s service) syncReport(c *gin.Context, tx *gorm.DB, u *shared.AuthUser, p p
 }
 
 func (s service) closeProject(c *gin.Context, tx *gorm.DB, u *shared.AuthUser, p project) (any, error) {
-	var in struct{ ResultType, ReasonCode, SummaryText, Result, LossReason, Remark string }
+	var in struct {
+		ResultType, ReasonCode, SummaryText, Result, LossReason, Remark, StatusDesc string
+		ActualSignAmountWan                                                         json.Number
+		ActualSignDate                                                              string
+	}
 	if c.ShouldBindJSON(&in) != nil {
 		return nil, invalid("请检查复盘内容")
 	}
+	if in.Result != "" && in.ResultType != "" {
+		return nil, invalid("请只提交一种结项结果")
+	}
+	if in.Result == "win" {
+		if _, err := time.Parse(time.DateOnly, in.ActualSignDate); err != nil || !amountPattern.MatchString(in.ActualSignAmountWan.String()) || decimal(in.ActualSignAmountWan).Sign() <= 0 {
+			return nil, invalid("请填写实际签约金额和日期")
+		}
+	} else if in.Result == "loss" && strings.TrimSpace(in.LossReason) == "" {
+		return nil, invalid("请选择丢单原因")
+	}
 	if in.ResultType == "" {
 		in.ResultType = map[string]string{"win": "won", "loss": "lost"}[in.Result]
+	}
+	if in.ResultType != "won" || in.Result == "" {
+		in.ActualSignAmountWan = ""
+		in.ActualSignDate = ""
 	}
 	if in.SummaryText == "" {
 		in.SummaryText = in.Remark
@@ -273,8 +291,8 @@ func (s service) closeProject(c *gin.Context, tx *gorm.DB, u *shared.AuthUser, p
 	default:
 		return nil, invalid("请选择结项结果")
 	}
-	res := tx.Exec(`INSERT INTO sal_project_closing_summaries(project_id,result_type,reason_code,summary_text,created_by)
- VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, p.ID, in.ResultType, in.ReasonCode, in.SummaryText, u.ID)
+	res := tx.Exec(`INSERT INTO sal_project_closing_summaries(project_id,result_type,reason_code,summary_text,created_by,status_desc,actual_sign_amount_wan,actual_sign_date)
+ VALUES(?,?,?,?,?,?,NULLIF(?,'')::numeric,NULLIF(?,'')::date) ON CONFLICT DO NOTHING`, p.ID, in.ResultType, in.ReasonCode, in.SummaryText, u.ID, in.StatusDesc, in.ActualSignAmountWan.String(), in.ActualSignDate)
 	if res.Error != nil {
 		return nil, res.Error
 	}
@@ -286,13 +304,14 @@ func (s service) closeProject(c *gin.Context, tx *gorm.DB, u *shared.AuthUser, p
 
 func (s service) postApproval(c *gin.Context) {
 	var in struct {
+		QuoteFields
 		ProjectID, LinkedProjectID              string
 		ExpenseEstimate, EstimatedExpenseAmount json.Number
 		Items                                   []struct {
 			PriceItem
-			Brand, Model         string
-			Qty                  int
-			UnitPrice, CostPrice json.Number
+			Brand, Model, ProductName string
+			Qty                       int
+			UnitPrice, CostPrice      json.Number
 		}
 		Payments, PurchaseLines []Payment
 	}
@@ -315,10 +334,27 @@ func (s service) postApproval(c *gin.Context) {
 	items := make([]PriceItem, len(in.Items))
 	for i, row := range in.Items {
 		item := row.PriceItem
+		if item.ProductLine == "" {
+			item.ProductLine = row.ProductName
+		}
+		if item.VendorBrand == "" {
+			item.VendorBrand = row.Brand
+		}
+		if item.ProductModel == "" {
+			item.ProductModel = row.Model
+		}
+		if item.SalesUnitPrice == "" {
+			item.SalesUnitPrice = row.UnitPrice
+		}
+		if item.PurchaseUnitPrice == "" {
+			item.PurchaseUnitPrice = row.CostPrice
+		}
 		if row.Qty != 0 && item.Quantity == 0 {
-			item.Quantity, item.VendorBrand, item.ProductModel = row.Qty, row.Brand, row.Model
-			item.SalesUnitPrice, item.PurchaseUnitPrice = row.UnitPrice, row.CostPrice
+			item.Quantity = row.Qty
 			item.TaxRate = percentToRate(item.TaxRate)
+			if item.PurchaseUnitPrice == "" {
+				item.PurchaseUnitPrice = "0"
+			}
 		}
 		items[i] = item
 	}
@@ -329,13 +365,26 @@ func (s service) postApproval(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		a, err = createApproval(tx, u, p, items, in.Payments, in.ExpenseEstimate)
+		a, err = createApproval(tx, u, p, in.QuoteFields, items, in.Payments, in.ExpenseEstimate)
 		return err
 	})
-	if err == nil && !s.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount") {
+	if err != nil {
+		reply(c, nil, err)
+		return
+	}
+	if !s.deps.Perm.HasAction(ctx, u, "field", "unmaskAmount") {
 		a.mask()
 	}
-	reply(c, a, err)
+	row := gin.H{"id": a.ID, "code": a.ApprovalNo, "title": a.Title, "customer": a.CustomerName, "owner": u.Name,
+		"status": "审批中", "date": a.CreatedAt.Format(time.DateOnly), "linkedProjectId": a.ProjectID, "brand": a.Items[0].VendorBrand,
+		"amount": a.SalesTotal, "businessType": a.BusinessType, "serviceType": a.ServiceType}
+	if a.PurchaseCost != "" {
+		row["purchaseAmount"] = a.PurchaseCost
+	}
+	response.OK(c, struct {
+		*Approval
+		Row gin.H `json:"row"`
+	}{a, row})
 }
 
 func mapPriceStatusFilter(raw string) string {
@@ -377,7 +426,15 @@ func (s service) listApprovals(c *gin.Context) {
 	}
 	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
 		like := "%" + kw + "%"
-		q = q.Where("(a.approval_no ILIKE ? OR a.project_name ILIKE ? OR a.customer_name ILIKE ? OR COALESCE(sp.owner_name, a.owner_id) ILIKE ?)", like, like, like, like)
+		q = q.Where("(a.title ILIKE ? OR a.approval_no ILIKE ? OR a.project_name ILIKE ? OR a.customer_name ILIKE ? OR COALESCE(sp.owner_name, a.owner_id) ILIKE ?)", like, like, like, like, like)
+	}
+	for key, col := range map[string]string{"businessType": "a.business_type", "serviceType": "a.service_type", "customer": "a.customer_name"} {
+		if v := strings.TrimSpace(c.Query(key)); v != "" && v != "全部" {
+			q = q.Where(col+"=?", v)
+		}
+	}
+	if brand := strings.TrimSpace(c.Query("brand")); brand != "" && brand != "全部" {
+		q = q.Where("EXISTS (SELECT 1 FROM sal_price_approval_items i WHERE i.approval_id=a.id AND i.vendor_brand=?)", brand)
 	}
 	if c.Query("belowRedlineOnly") == "true" {
 		q = q.Where("a.below_redline = true")
@@ -524,17 +581,27 @@ func (s service) actApproval(c *gin.Context) {
 		if err := s.visibleApprovals(tx, u).Where("a.id=?", id).Take(&out).Error; err != nil {
 			return err
 		}
-		if out.WorkflowID != "" && out.Status == "pending" {
+		if out.Status != "pending" && out.Status != "draft" {
+			return invalid("审批已结束")
+		}
+		if out.WorkflowID != "" {
 			return invalid("请通过审批流程待办处理该价格单")
 		}
 		if !u.IsAdmin && (nextStatus != "cancelled" || !sameUserAlias(u, out.OwnerID)) {
 			return denied
 		}
-		if err := tx.Table("sal_price_approvals").Where("id=?", out.ID).Update("status", nextStatus).Error; err != nil {
+		if _, err := s.lockProject(tx, u, out.ProjectID); err != nil {
 			return err
 		}
+		result := tx.Table("sal_price_approvals").Where("id=? AND workflow_id IS NULL AND status=?", out.ID, out.Status).Update("status", nextStatus)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return invalid("审批状态已变化")
+		}
 		if nextStatus == "approved" {
-			if err := tx.Table("sal_projects").Where("id=?", out.ProjectID).
+			if err := tx.Table("sal_projects").Where("id=? AND ?=(SELECT id FROM sal_price_approvals WHERE project_id=? ORDER BY created_at DESC,id DESC LIMIT 1)", out.ProjectID, out.ID, out.ProjectID).
 				Updates(map[string]any{"price_approved": true, "updated_at": time.Now()}).Error; err != nil {
 				return err
 			}

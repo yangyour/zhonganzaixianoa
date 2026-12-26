@@ -97,7 +97,16 @@ type Financials struct {
 	StrategicAmount json.Number `json:"strategicAmount"`
 	IsSpecial       bool        `json:"isSpecial"`
 }
+type QuoteFields struct {
+	Title             string `json:"title"`
+	BusinessType      string `json:"businessType"`
+	ServiceType       string `json:"serviceType"`
+	ApplyReason       string `json:"applyReason"`
+	SalesPaymentCycle string `json:"salesPaymentCycle"`
+}
+
 type Approval struct {
+	QuoteFields
 	ID                   string `json:"id"`
 	ApprovalNo           string `json:"approvalNo"`
 	ProjectID            string `json:"projectId"`

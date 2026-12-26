@@ -1,8 +1,13 @@
 package methodology
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/minio/minio-go/v7"
+	"io"
+	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -17,6 +22,10 @@ import (
 	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/shared"
 )
+
+type attachmentTransport func(*http.Request) (*http.Response, error)
+
+func (fn attachmentTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
 
 func TestCalculatePriceFinancials(t *testing.T) {
 	paid := PriceItem{Quantity: 2, SalesUnitPrice: "500.10", PurchaseUnitPrice: "350.05", TaxRate: "0.13", IsStrategic: true}
@@ -264,7 +273,7 @@ func TestPostgresRoutes(t *testing.T) {
 	}
 	schema := "be9_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	run("CREATE SCHEMA " + schema + "; SET LOCAL search_path=" + schema)
-	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql"} {
+	for _, name := range []string{"004_workflow_engine.sql", "005_synergy_portal_reports.sql", "008_sales_leads_projects.sql", "009_sales_methodology_pricing.sql", "009_sales_methodology_pricing.sql", "024_price_details.sql", "024_price_details.sql"} {
 		b, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -322,11 +331,65 @@ func TestPostgresRoutes(t *testing.T) {
 	}
 	call("POST", base+"stage-switch", `{"active":true}`, 200)
 	call("POST", base+"advance-stage", "", 400)
-	config := seedConfig(t)
+	preset := seedConfig(t)
+	entries := map[string]Entry{}
+	for _, item := range preset.AnalysisItems {
+		entries[item.ID] = Entry{Content: "项目分析", Achieved: true}
+	}
+	payload, err := json.Marshal(Analysis{Entries: entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("PUT", base+"analysis", string(payload), 200)
+	var analysis Analysis
+	if err := json.Unmarshal([]byte(call("GET", base+"analysis", "", 200)), &analysis); err != nil || len(analysis.Entries) != 14 {
+		t.Fatal(analysis, err)
+	}
+	call("POST", "sales/projects/other/attachments", "", 404)
+	call("POST", base+"attachments", "", 400)
+	t.Run("Attachment", func(t *testing.T) {
+		var key string
+		mock := attachmentTransport(func(r *http.Request) (*http.Response, error) {
+			if r.Method != "PUT" || !strings.HasPrefix(r.URL.Path, "/zhonganoa-files/sales/attachments/") {
+				t.Fatal(r.Method, r.URL.Path)
+			}
+			key = strings.TrimPrefix(r.URL.Path, "/zhonganoa-files/")
+			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		})
+		client, err := minio.New("storage.invalid", &minio.Options{Transport: mock, Region: "us-east-1", BucketLookup: minio.BucketLookupPath})
+		if err != nil {
+			t.Fatal(err)
+		}
+		deps.Cfg = &config.Config{MinioBucket: "zhonganoa-files"}
+		deps.MinIO = client
+		var buf bytes.Buffer
+		form := multipart.NewWriter(&buf)
+		file, err := form.CreateFormFile("file", "plan.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = file.Write([]byte("plan"))
+		_ = form.WriteField("uploader", "other")
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("POST", "/api/v1/"+base+"attachments", &buf)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != 200 || key == "" || strings.Contains(w.Body.String(), "other") {
+			t.Fatal(w.Body.String())
+		}
+		var count int64
+		if err := tx.Table("sal_project_attachments").Where("project_id='p' AND uploaded_by='owner' AND object_key=? AND size_bytes=4", key).Count(&count).Error; err != nil || count != 1 {
+			t.Fatal(count, err)
+		}
+	})
+	call("POST", base+"sync-quotation", "{}", 200)
 	// 使用 M07 的实际项目表沿七步法推进，检查业务人员无法自行通过 ATI/ATB。
 	run(`UPDATE sal_projects SET owner_id='owner',is_iron_triangle=true WHERE id='sal-p-1'`)
 	iron := "sales/projects/sal-p-1/"
-	for i, stage := range config.Stages[:6] {
+	for i, stage := range preset.Stages[:6] {
 		for _, cp := range stage.Checkpoints {
 			if cp.Required {
 				call("POST", iron+"checkpoints", `{"checkpointKey":"`+cp.ID+`","checked":true}`, 200)
@@ -345,14 +408,14 @@ func TestPostgresRoutes(t *testing.T) {
 		call("POST", iron+"advance-stage", `{"currentStage":"`+stageCodes[i]+`","targetStage":"`+stageCodes[i+1]+`"}`, 200)
 	}
 	call("POST", iron+"advance-stage", "", 400)
-	for _, cp := range config.Stages[5].Checkpoints {
+	for _, cp := range preset.Stages[5].Checkpoints {
 		if cp.Required {
 			for _, id := range []string{"p", "x", "normal", "reject"} {
 				call("POST", "sales/projects/"+id+"/checkpoints", `{"checkpointKey":"`+cp.ID+`","checked":true}`, 200)
 			}
 		}
 	}
-	for _, item := range config.AnalysisItems {
+	for _, item := range preset.AnalysisItems {
 		if item.Section == "winForce" && item.IsCenterCore {
 			call("PUT", base+"analysis", `{"entries":{"`+item.ID+`":{"achieved":true}},"fCount":33}`, 200)
 			if got := call("GET", base+"analysis", "", 200); !strings.Contains(got, "1W0F") {
@@ -422,11 +485,20 @@ func TestPostgresRoutes(t *testing.T) {
 		}
 	}
 	latest := path + "/latest-by-project/p"
+	call("POST", base+"sync-quotation", `{"quotationId":"other"}`, 400)
+	if synced := call("POST", base+"sync-quotation", `{"quotationId":"`+a.ID+`"}`, 200); !strings.Contains(synced, `"syncedAmountYuan":1000`) {
+		t.Fatal(synced)
+	}
+	if err := tx.Table("sal_projects").Where("id='p' AND expected_amount=1000").Count(&n).Error; err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	call("POST", path+"/"+a.ID+"/action", `{"action":"cancel"}`, 400)
+	call("GET", path+"/"+a.ID, "", 200)
 	if got = call("GET", latest, "", 200); !strings.Contains(got, "purchaseUnitPrice") || !strings.Contains(got, "approved") || !strings.Contains(got, "30天") {
 		t.Fatal(got)
 	}
 	perm.unmask = false
-	for _, url := range []string{latest, path} {
+	for _, url := range []string{latest, path, path + "/" + a.ID} {
 		got = call("GET", url, "", 200)
 		if !strings.Contains(got, a.ID) || strings.Contains(got, "purchase") || strings.Contains(got, "marginRate") || strings.Contains(got, "netMargin") {
 			t.Fatal(got)
@@ -438,6 +510,21 @@ func TestPostgresRoutes(t *testing.T) {
 	}
 	if err := tx.Table("sal_projects").Where("id IN ('p','x','normal') AND stage='4-1' AND win_rate=100 AND price_approved=(id='p')").Count(&n).Error; err != nil || n != 3 {
 		t.Fatalf("签约状态不符 %d: %v", n, err)
+	}
+	form := `{"linkedProjectId":"reject","title":"重新报价","serviceType":"原厂服务","businessType":"过单","items":[{"brand":"华为","productName":"交换机","model":"S1","qty":1,"unitPrice":100,"costPrice":80,"taxRate":13}]}`
+	created := call("POST", path, form, 200)
+	var res struct {
+		ID  string
+		Row struct{ ID, Code string }
+	}
+	if json.Unmarshal([]byte(created), &res) != nil || res.ID == "" || res.ID != res.Row.ID || !strings.HasPrefix(res.Row.Code, "JGSP-") || strings.Contains(created, "purchase") {
+		t.Fatal(created)
+	}
+	if got := call("GET", path+"?brand=华为&businessType=过单&serviceType=原厂服务&customer=客户", "", 200); !strings.Contains(got, res.ID) || strings.Contains(got, a.ID) {
+		t.Fatal(got)
+	}
+	if got := call("GET", path+"/project/reject/latest", "", 200); !strings.Contains(got, res.ID) {
+		t.Fatal(got)
 	}
 	call("POST", "sales/projects/reject/stage-switch", `{"active":false}`, 200)
 	call("POST", "sales/projects/reject/closing-summary", `{"resultType":"cancelled","reasonCode":"budget","summaryText":"预算取消"}`, 200)

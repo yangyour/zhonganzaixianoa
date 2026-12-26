@@ -46,6 +46,8 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	p.PUT("/analysis", s.withProject(s.analysis))
 	p.POST("/stage-switch", s.withProject(s.stageSwitch))
 	p.POST("/sync-daily-report", feature("synergy.dailyReport"), s.withProject(s.syncReport))
+	p.POST("/sync-quotation", feature("sales.priceApproval"), s.withProject(s.syncQuotation))
+	p.POST("/attachments", s.uploadAttachment)
 	p.POST("/closing-summary", s.withProject(s.closeProject))
 	registerPriceRoutes := func(group *gin.RouterGroup) {
 		group.GET("", s.listApprovals)
