@@ -85,6 +85,8 @@ import {
   type OrgUserStatus,
   type ResetPasswordResult,
 } from '@/services/api/org.api';
+import { listAdminPosts } from '@/services/api/adminFoundation.api';
+import { AdminPostManagePage } from '@/pages/admin/AdminPostManagePage';
 import { useOAStore } from '@/store/OAStoreContext';
 import type { DataScopeMode, PermissionCode } from '@/types/oa';
 
@@ -333,7 +335,7 @@ const OrgMemberTransfer: React.FC<{
 
 export const AdminOrgPage: React.FC = () => {
   const { sub = 'orguser' } = useParams();
-  const activeSub = sub === 'orgrole' ? 'orgrole' : 'orguser';
+  const activeSub = sub === 'orgrole' ? 'orgrole' : sub === 'post' ? 'post' : 'orguser';
   const navigate = useNavigate();
 
   const {
@@ -347,6 +349,7 @@ export const AdminOrgPage: React.FC = () => {
   const [depts, setDepts] = useState<OrgDeptNode[]>([]);
   const [allUsers, setAllUsers] = useState<OrgUserItem[]>([]);
   const [roles, setRoles] = useState<OrgRoleItem[]>([]);
+  const [postCount, setPostCount] = useState<number | undefined>(undefined);
   const [loadingOrg, setLoadingOrg] = useState(false);
 
   // 部门与成员视图状态
@@ -427,7 +430,8 @@ export const AdminOrgPage: React.FC = () => {
   const [savingRole, setSavingRole] = useState(false);
 
   useEffect(() => {
-    const label = activeSub === 'orgrole' ? '组织角色' : '部门与成员';
+    const label =
+      activeSub === 'orgrole' ? '角色管理' : activeSub === 'post' ? '岗位管理' : '部门与成员';
     const targetTitle = `${label} · ${BRAND_CONFIG.shortName}`;
     document.title = targetTitle;
     const rafId = window.requestAnimationFrame(() => {
@@ -439,14 +443,18 @@ export const AdminOrgPage: React.FC = () => {
   const loadAllOrgData = useCallback(async () => {
     setLoadingOrg(true);
     try {
-      const [deptTree, userRes, roleList] = await Promise.all([
+      const [deptTree, userRes, roleList, postList] = await Promise.all([
         listOrgDepts(),
         listOrgUsers({ status: 'all' }),
         listOrgRoles(),
+        listAdminPosts().catch(() => null),
       ]);
       setDepts(deptTree);
       setAllUsers(userRes.items);
       setRoles(roleList);
+      if (postList) {
+        setPostCount(postList.length);
+      }
       setSelectedRoleId((prev) =>
         prev && roleList.some((r) => r.id === prev) ? prev : roleList[0]?.id || ''
       );
@@ -1204,7 +1212,7 @@ export const AdminOrgPage: React.FC = () => {
   return (
     <div className="flex h-full w-full overflow-hidden bg-[#F7F9FC]">
       <AdminSidebar
-        title="组织与角色"
+        title="组织与岗位"
         icon="Users"
         accentGradient="from-[#2356D8] to-[#1B44B0]"
         layoutId="admin-org-nav"
@@ -1212,7 +1220,8 @@ export const AdminOrgPage: React.FC = () => {
         onSelect={(id) => navigate(`/admin/organization/${id}`)}
         items={[
           { id: 'orguser', label: '部门与成员', icon: 'UsersRound', count: activeGroupCount },
-          { id: 'orgrole', label: '组织角色', icon: 'Shield', count: roles.length },
+          { id: 'orgrole', label: '角色管理', icon: 'Shield', count: roles.length },
+          { id: 'post', label: '岗位管理', icon: 'Briefcase', count: postCount },
         ]}
       />
 
@@ -1643,6 +1652,13 @@ export const AdminOrgPage: React.FC = () => {
               </SurfaceCard>
             </div>
           )}
+        </div>
+      )}
+
+      {/* ===================== 视图 3：岗位管理 (post) ===================== */}
+      {activeSub === 'post' && (
+        <div className="min-w-0 flex-1 overflow-y-auto bg-[#F7F9FC]">
+          <AdminPostManagePage onCountChange={setPostCount} />
         </div>
       )}
 

@@ -1,0 +1,1030 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Empty,
+  InputNumber,
+  Popconfirm,
+  Switch,
+  Table,
+  Tooltip,
+  TreeSelect,
+  type TableColumnsType,
+} from 'antd';
+import {
+  ChevronsDownUp,
+  ChevronsUpDown,
+  FileCode2,
+  FolderTree,
+  KeyRound,
+  Plus,
+  RefreshCw,
+} from 'lucide-react';
+import {
+  createAdminMenu,
+  deleteAdminMenu,
+  flattenMenuTree,
+  listAdminMenus,
+  updateAdminMenu,
+  type SysMenuNode,
+  type SysMenuType,
+  type UpsertSysMenuPayload,
+} from '@/services/api/adminFoundation.api';
+import { getNavIcon } from '@/config/navIcons';
+import { Drawer, DrawerSection } from '@/components/common/Drawer';
+import { StatusBadge } from '@/components/common/StatusBadge';
+import {
+  ActionPill,
+  DataTableCard,
+  FilterPillGroup,
+  FilterToolbar,
+  PageShell,
+  SearchPillInput,
+  SegmentedTabs,
+} from '@/components/ui/StripeKit';
+import { CodeChip } from '@/components/ui/TableKit';
+import { useOAStore } from '@/store/OAStoreContext';
+
+const ROOT_PARENT_VALUE = '__ROOT__';
+
+const MENU_TYPE_META: Record<
+  SysMenuType,
+  { label: string; shortLabel: string; pillClass: string; iconChipClass: string }
+> = {
+  M: {
+    label: '目录',
+    shortLabel: '目录 M',
+    pillClass: 'bg-[#EEF3FF] text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]',
+    iconChipClass: 'bg-[#EEF3FF] text-[#2356D8]',
+  },
+  C: {
+    label: '菜单',
+    shortLabel: '页面菜单 C',
+    pillClass: 'bg-cyan-50 text-[#0E7490] ring-1 ring-inset ring-cyan-200/80',
+    iconChipClass: 'bg-cyan-50 text-[#0E7490]',
+  },
+  F: {
+    label: '按钮',
+    shortLabel: '按钮/字段权限 F',
+    pillClass: 'bg-indigo-50 text-[#3730A3] ring-1 ring-inset ring-indigo-200/80',
+    iconChipClass: 'bg-indigo-50 text-[#4338CA]',
+  },
+};
+
+const PICKER_ICON_NAMES: string[] = [
+  'LayoutDashboard',
+  'Home',
+  'Users',
+  'UsersRound',
+  'Building2',
+  'BriefcaseBusiness',
+  'FolderKanban',
+  'FileSignature',
+  'Receipt',
+  'Rocket',
+  'LifeBuoy',
+  'BarChart3',
+  'Target',
+  'Award',
+  'Bot',
+  'Database',
+  'BookOpen',
+  'Settings',
+  'Shield',
+  'KeyRound',
+  'SlidersHorizontal',
+  'Cable',
+  'ScrollText',
+  'Layers',
+];
+
+interface MenuTreeSelectOption {
+  value: string;
+  label: string;
+  title: React.ReactNode;
+  children?: MenuTreeSelectOption[];
+}
+
+function normalizeMenuTree(nodes: SysMenuNode[]): SysMenuNode[] {
+  return [...nodes]
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((node) => {
+      const normalizedChildren =
+        node.children && node.children.length > 0 ? normalizeMenuTree(node.children) : undefined;
+      return {
+        ...node,
+        children: normalizedChildren,
+      };
+    });
+}
+
+function collectExpandableIds(nodes: SysMenuNode[]): string[] {
+  const ids: string[] = [];
+  const walk = (list: SysMenuNode[]) => {
+    for (const node of list) {
+      if (node.children && node.children.length > 0) {
+        ids.push(node.id);
+        walk(node.children);
+      }
+    }
+  };
+  walk(nodes);
+  return ids;
+}
+
+function filterMenuTree(
+  nodes: SysMenuNode[],
+  predicate: (node: SysMenuNode) => boolean
+): SysMenuNode[] {
+  const result: SysMenuNode[] = [];
+  for (const node of nodes) {
+    const filteredChildren = node.children ? filterMenuTree(node.children, predicate) : [];
+    const selfMatched = predicate(node);
+    if (selfMatched || filteredChildren.length > 0) {
+      result.push({
+        ...node,
+        children: filteredChildren.length > 0 ? filteredChildren : undefined,
+      });
+    }
+  }
+  return result;
+}
+
+function updateNodeInTree(
+  nodes: SysMenuNode[],
+  id: string,
+  updater: (node: SysMenuNode) => SysMenuNode
+): SysMenuNode[] {
+  return nodes.map((node) => {
+    const updatedSelf = node.id === id ? updater(node) : node;
+    if (updatedSelf.children && updatedSelf.children.length > 0) {
+      return {
+        ...updatedSelf,
+        children: updateNodeInTree(updatedSelf.children, id, updater),
+      };
+    }
+    return updatedSelf;
+  });
+}
+
+function buildParentSelectTree(
+  nodes: SysMenuNode[],
+  excludeId?: string | null
+): MenuTreeSelectOption[] {
+  const result: MenuTreeSelectOption[] = [];
+  for (const node of nodes) {
+    if (node.id === excludeId) continue;
+    if (node.menuType === 'F') continue;
+    const Icon = getNavIcon(node.icon, node.menuType === 'M' ? FolderTree : FileCode2);
+    const children = node.children ? buildParentSelectTree(node.children, excludeId) : [];
+    result.push({
+      value: node.id,
+      label: `${node.title} ${node.menuKey}`,
+      title: (
+        <span className="inline-flex items-center gap-1.5 text-xs">
+          <Icon className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          <span className="font-medium text-slate-800">{node.title}</span>
+          <span className="rounded bg-[#F1F5F9] px-1 py-0.5 text-[10px] text-slate-500">
+            {MENU_TYPE_META[node.menuType].label}
+          </span>
+        </span>
+      ),
+      children: children.length > 0 ? children : undefined,
+    });
+  }
+  return result;
+}
+
+export const AdminMenuManagePage: React.FC = () => {
+  const { pushToast } = useOAStore();
+
+  const [menuTree, setMenuTree] = useState<SysMenuNode[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<'ALL' | SysMenuType>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'active' | 'disabled'>('ALL');
+  const [keyword, setKeyword] = useState('');
+  const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+  const [initializedExpand, setInitializedExpand] = useState(false);
+  const [togglingVisibleId, setTogglingVisibleId] = useState<string | null>(null);
+
+  // 新建 / 编辑抽屉状态
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingMenu, setEditingMenu] = useState<SysMenuNode | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [formParentId, setFormParentId] = useState<string>(ROOT_PARENT_VALUE);
+  const [formType, setFormType] = useState<SysMenuType>('M');
+  const [formTitle, setFormTitle] = useState('');
+  const [formMenuKey, setFormMenuKey] = useState('');
+  const [formIcon, setFormIcon] = useState('LayoutDashboard');
+  const [formPath, setFormPath] = useState('');
+  const [formComponent, setFormComponent] = useState('');
+  const [formPerms, setFormPerms] = useState('');
+  const [formFeatureKey, setFormFeatureKey] = useState('');
+  const [formSortOrder, setFormSortOrder] = useState<number>(10);
+  const [formVisible, setFormVisible] = useState(true);
+  const [formStatus, setFormStatus] = useState<'active' | 'disabled'>('active');
+
+  const loadMenus = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await listAdminMenus();
+      const normalized = normalizeMenuTree(res.tree);
+      setMenuTree(normalized);
+      setInitializedExpand((alreadyInit) => {
+        if (!alreadyInit) {
+          setExpandedKeys(normalized.filter((n) => n.children && n.children.length > 0).map((n) => n.id));
+        }
+        return true;
+      });
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '加载菜单树失败', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    void loadMenus();
+  }, [loadMenus]);
+
+  const flatMenus = useMemo(() => flattenMenuTree(menuTree), [menuTree]);
+
+  const typeCounts = useMemo(() => {
+    let m = 0;
+    let c = 0;
+    let f = 0;
+    for (const item of flatMenus) {
+      if (item.menuType === 'M') m += 1;
+      else if (item.menuType === 'C') c += 1;
+      else if (item.menuType === 'F') f += 1;
+    }
+    return { all: flatMenus.length, M: m, C: c, F: f };
+  }, [flatMenus]);
+
+  const isFiltering = typeFilter !== 'ALL' || statusFilter !== 'ALL' || keyword.trim().length > 0;
+
+  const displayedTree = useMemo(() => {
+    if (!isFiltering) return menuTree;
+    const kw = keyword.trim().toLowerCase();
+    return filterMenuTree(menuTree, (node) => {
+      if (typeFilter !== 'ALL' && node.menuType !== typeFilter) return false;
+      if (statusFilter !== 'ALL' && node.status !== statusFilter) return false;
+      if (kw) {
+        return (
+          node.title.toLowerCase().includes(kw) ||
+          node.menuKey.toLowerCase().includes(kw) ||
+          (node.path || '').toLowerCase().includes(kw) ||
+          (node.perms || '').toLowerCase().includes(kw) ||
+          (node.featureKey || '').toLowerCase().includes(kw)
+        );
+      }
+      return true;
+    });
+  }, [menuTree, isFiltering, typeFilter, statusFilter, keyword]);
+
+  const allExpandableIds = useMemo(() => collectExpandableIds(displayedTree), [displayedTree]);
+
+  useEffect(() => {
+    if (isFiltering) {
+      setExpandedKeys(allExpandableIds);
+    }
+  }, [isFiltering, allExpandableIds]);
+
+  const allExpanded = useMemo(() => {
+    if (allExpandableIds.length === 0) return false;
+    const expandedSet = new Set(expandedKeys);
+    return allExpandableIds.every((id) => expandedSet.has(id));
+  }, [allExpandableIds, expandedKeys]);
+
+  const handleToggleExpandAll = () => {
+    if (allExpanded) {
+      setExpandedKeys([]);
+    } else {
+      setExpandedKeys(allExpandableIds);
+    }
+  };
+
+  const parentSelectOptions = useMemo<MenuTreeSelectOption[]>(() => {
+    return [
+      {
+        value: ROOT_PARENT_VALUE,
+        label: '顶级目录 根节点',
+        title: (
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D46B8]">
+            <FolderTree className="h-3.5 w-3.5" />
+            <span>顶级目录（根节点）</span>
+          </span>
+        ),
+        children: buildParentSelectTree(menuTree, editingMenu?.id),
+      },
+    ];
+  }, [menuTree, editingMenu?.id]);
+
+  const openCreateDrawer = useCallback(
+    (parentNode: SysMenuNode | null = null) => {
+      setEditingMenu(null);
+      if (parentNode) {
+        setFormParentId(parentNode.id);
+        setFormType(parentNode.menuType === 'M' ? 'C' : 'F');
+        setFormSortOrder(((parentNode.children?.length ?? 0) + 1) * 10);
+        setFormIcon(parentNode.menuType === 'M' ? 'FileCode2' : '');
+      } else {
+        setFormParentId(ROOT_PARENT_VALUE);
+        setFormType('M');
+        setFormSortOrder((menuTree.length + 1) * 10);
+        setFormIcon('LayoutDashboard');
+      }
+      setFormTitle('');
+      setFormMenuKey('');
+      setFormPath('');
+      setFormComponent('');
+      setFormPerms('');
+      setFormFeatureKey('');
+      setFormVisible(true);
+      setFormStatus('active');
+      setDrawerOpen(true);
+    },
+    [menuTree.length]
+  );
+
+  const openEditDrawer = useCallback((node: SysMenuNode) => {
+    setEditingMenu(node);
+    setFormParentId(node.parentId || ROOT_PARENT_VALUE);
+    setFormType(node.menuType);
+    setFormTitle(node.title);
+    setFormMenuKey(node.menuKey);
+    setFormIcon(node.icon || '');
+    setFormPath(node.path || '');
+    setFormComponent(node.component || '');
+    setFormPerms(node.perms || '');
+    setFormFeatureKey(node.featureKey || '');
+    setFormSortOrder(node.sortOrder ?? 10);
+    setFormVisible(Boolean(node.visible));
+    setFormStatus(node.status || 'active');
+    setDrawerOpen(true);
+  }, []);
+
+  const handleToggleVisible = useCallback(
+    async (node: SysMenuNode, checked: boolean) => {
+      setTogglingVisibleId(node.id);
+      try {
+        await updateAdminMenu(node.id, { visible: checked });
+        setMenuTree((prev) =>
+          updateNodeInTree(prev, node.id, (item) => ({ ...item, visible: checked }))
+        );
+        pushToast(`「${node.title}」已${checked ? '设为显示' : '设为隐藏'}`, 'success');
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '更新显示状态失败', 'error');
+      } finally {
+        setTogglingVisibleId(null);
+      }
+    },
+    [pushToast]
+  );
+
+  const handleDeleteMenu = useCallback(
+    async (node: SysMenuNode) => {
+      try {
+        await deleteAdminMenu(node.id);
+        pushToast(`已删除「${node.title}」`, 'success');
+        await loadMenus();
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '删除菜单失败', 'error');
+      }
+    },
+    [loadMenus, pushToast]
+  );
+
+  const handleSaveMenu = async () => {
+    if (!formTitle.trim()) {
+      pushToast('请输入菜单名称', 'warning');
+      return;
+    }
+    if (!formMenuKey.trim()) {
+      pushToast('请输入菜单唯一标识', 'warning');
+      return;
+    }
+    if (formType === 'C' && !formPath.trim()) {
+      pushToast('页面菜单请填写路由路径', 'warning');
+      return;
+    }
+    if (formType === 'F' && !formPerms.trim()) {
+      pushToast('按钮权限请填写权限标识', 'warning');
+      return;
+    }
+
+    const payload: UpsertSysMenuPayload = {
+      parentId: formParentId === ROOT_PARENT_VALUE ? null : formParentId,
+      menuKey: formMenuKey.trim(),
+      menuType: formType,
+      title: formTitle.trim(),
+      path: formType === 'F' ? '' : formPath.trim(),
+      component: formType === 'C' ? formComponent.trim() : '',
+      icon: formType === 'F' ? '' : formIcon.trim(),
+      perms: formPerms.trim(),
+      featureKey: formFeatureKey.trim(),
+      sortOrder: Number(formSortOrder) || 0,
+      visible: formVisible,
+      status: formStatus,
+    };
+
+    setSaving(true);
+    try {
+      if (editingMenu) {
+        await updateAdminMenu(editingMenu.id, payload);
+        pushToast(`已更新「${payload.title}」`, 'success');
+      } else {
+        await createAdminMenu(payload);
+        if (payload.parentId) {
+          setExpandedKeys((prev) =>
+            prev.includes(payload.parentId!) ? prev : [...prev, payload.parentId!]
+          );
+        }
+        pushToast(`已创建「${payload.title}」`, 'success');
+      }
+      setDrawerOpen(false);
+      await loadMenus();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '保存菜单失败', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const columns: TableColumnsType<SysMenuNode> = useMemo(
+    () => [
+      {
+        title: '菜单名称',
+        dataIndex: 'title',
+        key: 'title',
+        width: 268,
+        fixed: 'left',
+        render: (title: string, record) => {
+          const meta = MENU_TYPE_META[record.menuType];
+          const Icon = getNavIcon(
+            record.icon,
+            record.menuType === 'F'
+              ? KeyRound
+              : record.menuType === 'C'
+              ? FileCode2
+              : FolderTree
+          );
+          return (
+            <span className="inline-flex max-w-[calc(100%-28px)] items-center gap-2 align-middle">
+              <span
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${meta.iconChipClass}`}
+              >
+                <Icon className="h-3 w-3" strokeWidth={2} />
+              </span>
+              <span
+                className={`truncate text-[12.5px] ${
+                  record.menuType === 'M'
+                    ? 'font-semibold text-slate-900'
+                    : record.menuType === 'C'
+                    ? 'font-medium text-slate-800'
+                    : 'text-slate-700'
+                }`}
+                title={title}
+              >
+                {title}
+              </span>
+              {record.isSystem && (
+                <span className="shrink-0 rounded bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-medium leading-none text-slate-500 ring-1 ring-inset ring-slate-200/80">
+                  内置
+                </span>
+              )}
+            </span>
+          );
+        },
+      },
+      {
+        title: '类型',
+        dataIndex: 'menuType',
+        key: 'menuType',
+        width: 78,
+        render: (menuType: SysMenuType) => {
+          const meta = MENU_TYPE_META[menuType];
+          return (
+            <span
+              className={`inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ${meta.pillClass}`}
+            >
+              {meta.label}
+            </span>
+          );
+        },
+      },
+      {
+        title: '排序',
+        dataIndex: 'sortOrder',
+        key: 'sortOrder',
+        width: 68,
+        align: 'center',
+        render: (val: number) => (
+          <span className="font-mono text-xs font-medium tabular-nums text-slate-600">{val}</span>
+        ),
+      },
+      {
+        title: '路由路径',
+        dataIndex: 'path',
+        key: 'path',
+        width: 224,
+        render: (val: string) =>
+          val ? (
+            <Tooltip title={val}>
+              <CodeChip
+                value={val}
+                className="max-w-[206px] [&>span]:truncate"
+                onCopied={(v) => pushToast(`已复制路由 ${v}`, 'info')}
+              />
+            </Tooltip>
+          ) : (
+            <span className="text-xs text-slate-300">—</span>
+          ),
+      },
+      {
+        title: '权限标识',
+        dataIndex: 'perms',
+        key: 'perms',
+        width: 210,
+        render: (val: string) =>
+          val ? (
+            <Tooltip title={val}>
+              <CodeChip
+                value={val}
+                className="max-w-[192px] [&>span]:truncate"
+                onCopied={(v) => pushToast(`已复制权限标识 ${v}`, 'info')}
+              />
+            </Tooltip>
+          ) : (
+            <span className="text-xs text-slate-300">—</span>
+          ),
+      },
+      {
+        title: '显示',
+        dataIndex: 'visible',
+        key: 'visible',
+        width: 72,
+        align: 'center',
+        render: (visible: boolean, record) => (
+          <Switch
+            size="small"
+            checked={visible}
+            loading={togglingVisibleId === record.id}
+            onChange={(checked) => void handleToggleVisible(record, checked)}
+            aria-label={`${record.title}显示开关`}
+          />
+        ),
+      },
+      {
+        title: '状态',
+        dataIndex: 'status',
+        key: 'status',
+        width: 92,
+        render: (status: 'active' | 'disabled') => (
+          <StatusBadge value={status === 'active' ? '生效中' : '已停用'} />
+        ),
+      },
+      {
+        title: '操作',
+        key: 'actions',
+        width: 204,
+        fixed: 'right',
+        align: 'right',
+        render: (_, record) => (
+          <div className="inline-flex items-center justify-end gap-1.5">
+            {record.menuType !== 'F' && (
+              <ActionPill
+                variant="neutral"
+                className="!px-2 !py-0.5 !text-[11.5px]"
+                onClick={() => openCreateDrawer(record)}
+              >
+                新增下级
+              </ActionPill>
+            )}
+            <ActionPill
+              className="!px-2.5 !py-0.5 !text-[11.5px]"
+              onClick={() => openEditDrawer(record)}
+            >
+              编辑
+            </ActionPill>
+            <Popconfirm
+              title={`确认删除「${record.title}」？`}
+              description={
+                record.children && record.children.length > 0
+                  ? `该节点下包含 ${record.children.length} 个下级节点`
+                  : undefined
+              }
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => void handleDeleteMenu(record)}
+            >
+              <ActionPill variant="danger" className="!px-2.5 !py-0.5 !text-[11.5px]">
+                删除
+              </ActionPill>
+            </Popconfirm>
+          </div>
+        ),
+      },
+    ],
+    [handleDeleteMenu, handleToggleVisible, openCreateDrawer, openEditDrawer, pushToast, togglingVisibleId]
+  );
+
+  const visibleCount = useMemo(() => flattenMenuTree(displayedTree).length, [displayedTree]);
+
+  return (
+    <PageShell>
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-2.5 xl:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 xl:flex-nowrap">
+          <SegmentedTabs
+            layoutId="admin-menu-type-tab"
+            value={typeFilter}
+            onChange={(v) => setTypeFilter(v as 'ALL' | SysMenuType)}
+            options={[
+              { value: 'ALL', label: '全部', count: typeCounts.all },
+              { value: 'M', label: '目录', count: typeCounts.M },
+              { value: 'C', label: '菜单', count: typeCounts.C },
+              { value: 'F', label: '按钮', count: typeCounts.F },
+            ]}
+          />
+
+          <FilterPillGroup
+            layoutId="admin-menu-status-pill"
+            value={statusFilter}
+            onChange={(v) => setStatusFilter(v as 'ALL' | 'active' | 'disabled')}
+            options={[
+              { value: 'ALL', label: '全部' },
+              { value: 'active', label: '启用' },
+              { value: 'disabled', label: '停用' },
+            ]}
+          />
+
+          <SearchPillInput
+            value={keyword}
+            onChange={setKeyword}
+            placeholder="搜菜单名、路由或权限标识"
+            widthClass="w-60"
+          />
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={allExpandableIds.length === 0}
+            onClick={handleToggleExpandAll}
+            className="oa-btn-ghost h-8 px-2.5 text-xs"
+          >
+            {allExpanded ? (
+              <>
+                <ChevronsDownUp className="h-3.5 w-3.5 text-slate-500" />
+                <span>收起全部</span>
+              </>
+            ) : (
+              <>
+                <ChevronsUpDown className="h-3.5 w-3.5 text-slate-500" />
+                <span>展开全部</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadMenus()}
+            className="oa-btn-ghost h-8 px-2.5 text-xs"
+            title="刷新菜单树"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-slate-500 ${loading ? 'animate-spin' : ''}`} />
+            <span>刷新</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openCreateDrawer(null)}
+            className="oa-btn-brand h-8 px-3.5 text-xs"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>新建菜单</span>
+          </button>
+        </div>
+      </FilterToolbar>
+
+      <DataTableCard className="[&_.ant-table-thead_th::before]:!hidden [&_.ant-table-cell-fix-left]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-left]:!bg-[#F8FAFC] [&_.ant-table-row:hover>td.ant-table-cell-fix-left]:!bg-[#F8FAFC] [&_.ant-table-cell-fix-right]:!bg-white [&_.ant-table-thead_.ant-table-cell-fix-right]:!bg-[#F8FAFC] [&_.ant-table-row:hover>td.ant-table-cell-fix-right]:!bg-[#F8FAFC]">
+        <Table<SysMenuNode>
+          rowKey="id"
+          size="small"
+          loading={loading}
+          columns={columns}
+          dataSource={displayedTree}
+          pagination={false}
+          scroll={{ x: 1200 }}
+          expandable={{
+            expandedRowKeys: expandedKeys,
+            onExpandedRowsChange: (keys) => {
+              setExpandedKeys(keys.map(String));
+            },
+            indentSize: 20,
+          }}
+          locale={{
+            emptyText: (
+              <div className="py-10">
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={
+                    <div className="space-y-2">
+                      <div className="text-xs text-slate-500">暂无匹配菜单项</div>
+                      {isFiltering && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTypeFilter('ALL');
+                            setStatusFilter('ALL');
+                            setKeyword('');
+                          }}
+                          className="oa-btn-subtle h-7 px-3 text-xs"
+                        >
+                          清空筛选
+                        </button>
+                      )}
+                    </div>
+                  }
+                />
+              </div>
+            ),
+          }}
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EDF2F7] bg-[#F8FAFC]/85 px-5 py-2.5 text-xs text-slate-500 tabular-nums">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>
+              {isFiltering ? (
+                <>
+                  匹配 <strong className="font-semibold text-slate-900">{visibleCount}</strong> / 共{' '}
+                  {typeCounts.all} 项
+                </>
+              ) : (
+                <>
+                  共 <strong className="font-semibold text-slate-900">{typeCounts.all}</strong> 项菜单节点
+                </>
+              )}
+            </span>
+            <span className="h-3 w-px bg-[#D8E0EB]" />
+            <span>目录 {typeCounts.M}</span>
+            <span>菜单 {typeCounts.C}</span>
+            <span>按钮 {typeCounts.F}</span>
+          </div>
+          {initializedExpand && (
+            <span className="text-[11.5px] text-slate-400">
+              已展开 {expandedKeys.filter((id) => allExpandableIds.includes(id)).length} / {allExpandableIds.length} 组
+            </span>
+          )}
+        </div>
+      </DataTableCard>
+
+      {/* 新建 / 编辑菜单抽屉 */}
+      <Drawer
+        open={drawerOpen}
+        onClose={() => !saving && setDrawerOpen(false)}
+        title={editingMenu ? `编辑菜单 · ${editingMenu.title}` : '新建菜单'}
+        badge={
+          <span
+            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ${MENU_TYPE_META[formType].pillClass}`}
+          >
+            {MENU_TYPE_META[formType].shortLabel}
+          </span>
+        }
+        widthClass="max-w-xl"
+        allowFullscreen={false}
+        footer={
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="text-xs text-slate-400">
+              {editingMenu?.isSystem ? '系统内置菜单，请谨慎调整路由与标识' : '保存后立即生效'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setDrawerOpen(false)}
+                className="oa-btn-ghost text-xs"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSaveMenu()}
+                className="oa-btn-brand text-xs"
+              >
+                {saving ? '保存中...' : editingMenu ? '保存修改' : '创建菜单'}
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-xs">
+          <DrawerSection title="节点类型与层级" icon={<FolderTree className="h-3.5 w-3.5" />}>
+            <div className="space-y-3.5">
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">菜单类型 *</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { value: 'M', label: '目录 M', icon: FolderTree },
+                      { value: 'C', label: '页面菜单 C', icon: FileCode2 },
+                      { value: 'F', label: '按钮权限 F', icon: KeyRound },
+                    ] as const
+                  ).map((opt) => {
+                    const active = formType === opt.value;
+                    const TypeIcon = opt.icon;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setFormType(opt.value)}
+                        className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                          active
+                            ? 'border-[#2356D8] bg-[#EEF3FF] text-[#1D46B8] shadow-[0_1px_3px_rgba(35,86,216,0.12)]'
+                            : 'border-[#E2E8F0] bg-white text-slate-600 hover:border-[#BAC6D8] hover:text-slate-900'
+                        }`}
+                      >
+                        <TypeIcon className="h-3.5 w-3.5 shrink-0" />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block font-medium text-slate-600">上级菜单</label>
+                <TreeSelect
+                  className="w-full"
+                  showSearch
+                  treeDefaultExpandAll
+                  treeNodeFilterProp="label"
+                  value={formParentId}
+                  onChange={(val) => setFormParentId(val || ROOT_PARENT_VALUE)}
+                  treeData={parentSelectOptions}
+                  placeholder="选择上级目录或菜单"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block font-medium text-slate-600">
+                    {formType === 'F' ? '权限名称 *' : '菜单名称 *'}
+                  </label>
+                  <input
+                    value={formTitle}
+                    onChange={(e) => setFormTitle(e.target.value)}
+                    placeholder={formType === 'F' ? '如：导出客户台账' : '如：客户档案'}
+                    className="oa-input"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block font-medium text-slate-600">菜单标识 (menuKey) *</label>
+                  <input
+                    value={formMenuKey}
+                    onChange={(e) => setFormMenuKey(e.target.value)}
+                    placeholder="如：crm_customer_list"
+                    className="oa-input font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+          </DrawerSection>
+
+          <DrawerSection
+            title={formType === 'F' ? '权限标识配置' : '路由、权限与图标'}
+            icon={formType === 'F' ? <KeyRound className="h-3.5 w-3.5" /> : <FileCode2 className="h-3.5 w-3.5" />}
+            tone={formType === 'F' ? 'indigo' : 'cyan'}
+          >
+            <div className="space-y-3.5">
+              {formType === 'F' ? (
+                <div>
+                  <label className="mb-1.5 block font-semibold text-[#1D46B8]">
+                    权限标识 (perms) *
+                  </label>
+                  <input
+                    value={formPerms}
+                    onChange={(e) => setFormPerms(e.target.value)}
+                    placeholder="如：crm:customer:export"
+                    className="oa-input border-[#93B4FD] bg-[#F8FAFF] font-mono focus:bg-white"
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block font-medium text-slate-600">
+                        {formType === 'C' ? '路由路径 *' : '路由路径'}
+                      </label>
+                      <input
+                        value={formPath}
+                        onChange={(e) => setFormPath(e.target.value)}
+                        placeholder="/application/basics/clientArchive"
+                        className="oa-input font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block font-medium text-slate-600">权限标识 (perms)</label>
+                      <input
+                        value={formPerms}
+                        onChange={(e) => setFormPerms(e.target.value)}
+                        placeholder="如：crm:customer:view"
+                        className="oa-input font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                    {formType === 'C' && (
+                      <div>
+                        <label className="mb-1.5 block font-medium text-slate-600">前端组件路径</label>
+                        <input
+                          value={formComponent}
+                          onChange={(e) => setFormComponent(e.target.value)}
+                          placeholder="如：pages/crm/CustomerArchivePage"
+                          className="oa-input font-mono"
+                        />
+                      </div>
+                    )}
+                    <div className={formType === 'M' ? 'sm:col-span-2' : ''}>
+                      <label className="mb-1.5 block font-medium text-slate-600">模块开关键</label>
+                      <input
+                        value={formFeatureKey}
+                        onChange={(e) => setFormFeatureKey(e.target.value)}
+                        placeholder="如：basics.customer"
+                        className="oa-input font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="font-medium text-slate-600">菜单图标</label>
+                      {formIcon && (
+                        <button
+                          type="button"
+                          onClick={() => setFormIcon('')}
+                          className="text-[11px] font-medium text-slate-400 hover:text-[#2356D8]"
+                        >
+                          清除（{formIcon}）
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-8 gap-1.5">
+                      {PICKER_ICON_NAMES.map((iconName) => {
+                        const IconComp = getNavIcon(iconName);
+                        const selected = formIcon === iconName;
+                        return (
+                          <Tooltip key={iconName} title={iconName}>
+                            <button
+                              type="button"
+                              onClick={() => setFormIcon(iconName)}
+                              className={`flex h-9 items-center justify-center rounded-lg border transition ${
+                                selected
+                                  ? 'border-[#2356D8] bg-[#EEF3FF] text-[#2356D8] shadow-[0_1px_2px_rgba(35,86,216,0.16)]'
+                                  : 'border-[#E2E8F0] bg-white text-slate-500 hover:border-[#9BB8FD] hover:bg-[#FAFBFD] hover:text-slate-900'
+                              }`}
+                              aria-label={iconName}
+                            >
+                              <IconComp className="h-4 w-4" strokeWidth={selected ? 2.15 : 1.85} />
+                            </button>
+                          </Tooltip>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="grid grid-cols-1 gap-3.5 border-t border-[#EDF2F7] pt-3.5 sm:grid-cols-3 sm:items-center">
+                <div>
+                  <label className="mb-1 block font-medium text-slate-600">排序号</label>
+                  <InputNumber
+                    min={0}
+                    max={9999}
+                    value={formSortOrder}
+                    onChange={(v) => setFormSortOrder(Number(v ?? 0))}
+                    className="w-full tabular-nums"
+                  />
+                </div>
+                <div className="flex items-center justify-between rounded-lg bg-[#FAFBFD] px-3 py-2 ring-1 ring-inset ring-[#EDF2F7]">
+                  <span className="font-medium text-slate-700">导航显示</span>
+                  <Switch size="small" checked={formVisible} onChange={setFormVisible} />
+                </div>
+                <div className="flex items-center justify-between rounded-lg bg-[#FAFBFD] px-3 py-2 ring-1 ring-inset ring-[#EDF2F7]">
+                  <span className="font-medium text-slate-700">启用状态</span>
+                  <Switch
+                    size="small"
+                    checked={formStatus === 'active'}
+                    onChange={(checked) => setFormStatus(checked ? 'active' : 'disabled')}
+                  />
+                </div>
+              </div>
+            </div>
+          </DrawerSection>
+        </div>
+      </Drawer>
+    </PageShell>
+  );
+};

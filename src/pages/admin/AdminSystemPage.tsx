@@ -33,6 +33,7 @@ import {
   Server,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   X,
   XCircle,
@@ -92,6 +93,8 @@ import {
 import { CodeChip } from '@/components/ui/TableKit';
 import { useOAStore } from '@/store/OAStoreContext';
 import { UnifiedAuthCenterPage } from '@/pages/admin/UnifiedAuthCenterPage';
+import { AdminMenuManagePage } from '@/pages/admin/AdminMenuManagePage';
+import { AdminConfigManagePage } from '@/pages/admin/AdminConfigManagePage';
 import { MethodologyConfigPanel } from '@/components/crm/MethodologyConfigPanel';
 import { AiAgentConfigPanel } from '@/components/ai/AiAgentConfigPanel';
 
@@ -104,6 +107,7 @@ const CONNECT_SIDEBAR = [
 
 const SYSTEM_SIDEBAR = [
   { id: 'common-setting', label: '常规设置', icon: 'Settings' },
+  { id: 'param-config', label: '参数配置', icon: 'SlidersHorizontal' },
   { id: 'manager-setting', label: '管理员设置', icon: 'UserCog' },
   { id: 'log', label: '审计日志', icon: 'ScrollText' },
   { id: 'license', label: '运行信息', icon: 'Info' },
@@ -111,13 +115,15 @@ const SYSTEM_SIDEBAR = [
 
 const SYSTEM_PAGE_TITLES: Record<string, string> = {
   'common-setting': '常规设置',
+  'param-config': '参数配置',
+  'menu-manage': '菜单管理',
   'manager-setting': '管理员设置',
   log: '审计日志',
   license: '系统运行状态',
   dataDictionary: '数据字典',
   'integration-setting': '通知与存储',
   apiConfiguration: '开放接口',
-  'portal-auth': '套餐与权限',
+  'portal-auth': '权限与套餐',
   'sales-methodology': '销售方法论',
   'ai-agents': 'AI 智能体',
 };
@@ -1518,6 +1524,7 @@ export const AdminSystemPage: React.FC = () => {
     []
   );
 
+  const isMenuDomain = sub === 'menu-manage';
   const isDictDomain = sub === 'dataDictionary';
   const isAuthDomain = sub === 'portal-auth';
   const isMethodologyDomain = sub === 'sales-methodology';
@@ -1541,7 +1548,7 @@ export const AdminSystemPage: React.FC = () => {
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-[#F7F9FC]">
-      {!isDictDomain && !isAuthDomain && !isMethodologyDomain && !isAiAgentsDomain && (
+      {!isMenuDomain && !isDictDomain && !isAuthDomain && !isMethodologyDomain && !isAiAgentsDomain && (
         <AdminSidebar
           title={isConnectDomain ? '通知与接口' : '系统与审计'}
           icon={isConnectDomain ? 'Plug' : 'SlidersHorizontal'}
@@ -1554,7 +1561,13 @@ export const AdminSystemPage: React.FC = () => {
       )}
 
       <div className="flex-1 overflow-y-auto bg-[#F7F9FC]">
-        {/* 0. 统一门户鉴权与角色脱敏中心 */}
+        {/* 0. 菜单管理（全宽树形工作台） */}
+        {sub === 'menu-manage' && <AdminMenuManagePage />}
+
+        {/* 0.1 参数配置（系统配置工作台） */}
+        {sub === 'param-config' && <AdminConfigManagePage />}
+
+        {/* 0.2 统一门户鉴权与角色脱敏中心 */}
         {sub === 'portal-auth' && <UnifiedAuthCenterPage />}
 
         {/* 0.5 销售方法论与流程自定义配置中心 */}
@@ -2231,6 +2244,14 @@ export const AdminSystemPage: React.FC = () => {
                   placeholder="编码 / 名称 / 选项"
                   widthClass="w-48"
                 />
+                <button
+                  type="button"
+                  onClick={() => navigate('/admin/system/param-config')}
+                  className="oa-btn-ghost h-8 px-2.5 text-xs"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
+                  参数配置
+                </button>
                 <button
                   type="button"
                   onClick={() => setNewDictOpen(true)}

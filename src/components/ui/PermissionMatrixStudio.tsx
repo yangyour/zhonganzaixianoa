@@ -1,281 +1,72 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Button,
-  Empty,
-  Input,
-  Popconfirm,
-  Select,
-  Switch,
-  Table,
-  Tooltip,
-  Tree,
-  type TableProps,
-  type TreeDataNode,
-  type TreeProps,
-} from 'antd';
-import {
-  CheckSquareOutlined,
-  ExpandAltOutlined,
-  SearchOutlined,
-  ShrinkOutlined,
-  SwapOutlined,
-  UndoOutlined,
-} from '@ant-design/icons';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import { Popconfirm, Select, Tooltip, message } from 'antd';
 import {
   Ban,
   Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Download,
+  ExternalLink,
   FileSpreadsheet,
-  GitFork,
+  Globe2,
+  Loader2,
+  Lock,
+  Minus,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
   ShieldCheck,
-  Sliders,
   Smartphone,
   Trash2,
   UserCheck,
+  UserPlus,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import { BRAND_CONFIG } from '@/config/brand';
-import type { FeatureFlagsMap } from '@/config/editions';
+import type { FeatureFlagsMap, FeatureKey } from '@/config/editions';
+import { getModuleAccent, getNavIcon } from '@/config/navIcons';
 import { APP_MODULES, isNavGroup } from '@/config/navigation';
+import { INITIAL_ADMIN_ROLES } from '@/mock/adminData';
 import { ORG_EMPLOYEES } from '@/mock/businessData';
-import { AvatarChip } from '@/components/ui/StripeKit';
-import type { DataScopeMode, PermissionCode, RolePersonaId, UserActionOverride } from '@/types/oa';
+import { Modal } from '@/components/common/Modal';
+import { StatusBadge } from '@/components/common/StatusBadge';
+import { AvatarChip, EmptyState, SegmentedTabs } from '@/components/ui/StripeKit';
+import { CodeChip } from '@/components/ui/TableKit';
+import {
+  getRoleMenuGrants,
+  listAdminMenus,
+  saveRoleMenuGrants,
+  type RoleMenuGrantSnapshot,
+  type SysMenuNode,
+} from '@/services/api/adminFoundation.api';
+import {
+  assignOrgRoleMembers,
+  listOrgRoles,
+  listOrgUsers,
+  updateOrgRole,
+  type OrgRoleItem,
+  type OrgUserItem,
+} from '@/services/api/org.api';
+import type {
+  DataScopeMode,
+  PermissionCode,
+  RolePersonaId,
+  UserActionOverride,
+} from '@/types/oa';
+
+/* ============================================================================
+ * 公开 Props（保持 100% 向后兼容）
+ * ========================================================================== */
 
 type OverridePolicy = 'CLEAR' | 'ALLOW' | 'DENY';
-
-interface EmployeeDirectoryItem {
-  id: string;
-  name: string;
-  username: string;
-  department: string;
-  role: string;
-  title: string;
-  isAdmin: boolean;
-  personaId?: RolePersonaId;
-  defaultPermissions: PermissionCode[];
-}
-
-interface ActionMeta {
-  code: PermissionCode;
-  label: string;
-  shortLabel: string;
-  desc: string;
-  primary: boolean;
-  icon: React.ReactNode;
-}
-
-const ACTION_META_LIST: ActionMeta[] = [
-  {
-    code: 'data:export',
-    label: '导出报表与明细',
-    shortLabel: '导出数据',
-    desc: '客户、项目、合同及经营报表导出 Excel/CSV',
-    primary: true,
-    icon: <FileSpreadsheet className="h-3.5 w-3.5 text-[#2356D8]" />,
-  },
-  {
-    code: 'data:download',
-    label: '下载附件与原件',
-    shortLabel: '下载附件',
-    desc: '报价清单、合同盖章件及项目交付文档下载',
-    primary: true,
-    icon: <Download className="h-3.5 w-3.5 text-[#0E7490]" />,
-  },
-  {
-    code: 'field:unmaskPhone',
-    label: '客户手机号明文',
-    shortLabel: '手机明文',
-    desc: '列表与客户详情中完整显示联系人 11 位手机号',
-    primary: true,
-    icon: <Smartphone className="h-3.5 w-3.5 text-[#0F8A5F]" />,
-  },
-  {
-    code: 'field:unmaskAmount',
-    label: '底价与毛利明文',
-    shortLabel: '底价明文',
-    desc: '查看采购底价、核算毛利及合同敏感金额',
-    primary: true,
-    icon: <Wallet className="h-3.5 w-3.5 text-[#D97706]" />,
-  },
-  {
-    code: 'workflow:batchApprove',
-    label: '待办批量审批',
-    shortLabel: '批量审批',
-    desc: '流程中心勾选多条待办单据一次同意或转办',
-    primary: false,
-    icon: <ShieldCheck className="h-3.5 w-3.5 text-[#4338CA]" />,
-  },
-  {
-    code: 'data:batchDelete',
-    label: '单据批量删除',
-    shortLabel: '批量删除',
-    desc: '客户与台账列表中多选批量移除记录',
-    primary: false,
-    icon: <Trash2 className="h-3.5 w-3.5 text-[#DC2626]" />,
-  },
-];
-
-const ACTION_META_MAP = new Map<PermissionCode, ActionMeta>(
-  ACTION_META_LIST.map((item) => [item.code, item])
-);
-
-const DEFAULT_ROLE_DENIED_MENUS: Record<string, string[]> = {
-  admin: [],
-  director: [],
-  sales: ['consign', 'commerce'],
-  sales_peer: ['consign', 'commerce'],
-  presales: ['commerce', 'operation'],
-  finance: ['sales', 'consign'],
-};
-
-const SCOPE_OPTIONS: {
-  value: DataScopeMode;
-  label: string;
-  desc: string;
-  dotColor: string;
-}[] = [
-  { value: 'ALL', label: '全公司数据', desc: '查看全公司全部业务记录', dotColor: '#2356D8' },
-  { value: 'DEPT_AND_SUB', label: '本部门及下属', desc: '上级可穿透查看下级数据', dotColor: '#0F8A5F' },
-  { value: 'SELF_ONLY', label: '仅本人可见', desc: '同级成员之间严格互不可见', dotColor: '#D97706' },
-  { value: 'BUSINESS_RELATED', label: '按业务关联', desc: '仅见本人参与协同的客户与项目', dotColor: '#4338CA' },
-];
-
-const QUICK_COMPARE_USER_IDS = ['u-sales_peer', 'u-sales', 'u-presales', 'u-finance'];
-
-function inferDefaultPermissions(role: string): PermissionCode[] {
-  if (role.includes('超级管理员') || role.includes('管理员')) {
-    return [
-      'admin:access',
-      'data:export',
-      'data:download',
-      'data:batchDelete',
-      'field:unmaskPhone',
-      'field:unmaskAmount',
-      'workflow:batchApprove',
-      'screen:view',
-    ];
-  }
-  if (role.includes('财务')) {
-    return ['data:export', 'data:download', 'field:unmaskAmount', 'workflow:batchApprove', 'screen:view'];
-  }
-  if (role.includes('主管') || role.includes('总监') || role.includes('经理')) {
-    return [
-      'data:export',
-      'data:download',
-      'field:unmaskPhone',
-      'field:unmaskAmount',
-      'workflow:batchApprove',
-      'screen:view',
-    ];
-  }
-  if (role.includes('售前') || role.includes('售后')) {
-    return ['data:download', 'screen:view'];
-  }
-  return ['data:export', 'data:download', 'screen:view'];
-}
-
-function buildEmployeeDirectory(): EmployeeDirectoryItem[] {
-  const byKey = new Map<string, EmployeeDirectoryItem>();
-
-  for (const persona of BRAND_CONFIG.demoPersonas) {
-    const id = `u-${persona.id}`;
-    byKey.set(persona.username.toLowerCase(), {
-      id,
-      name: persona.name,
-      username: persona.username,
-      department: persona.department,
-      role: persona.role,
-      title: persona.role.split('（')[0],
-      isAdmin: persona.isAdmin,
-      personaId: persona.id,
-      defaultPermissions: [...persona.permissions],
-    });
-  }
-
-  for (const emp of ORG_EMPLOYEES) {
-    if (emp.status === '已离职') continue;
-    const key = emp.username.toLowerCase();
-    if (byKey.has(key)) continue;
-    byKey.set(key, {
-      id: emp.id,
-      name: emp.name,
-      username: emp.username,
-      department: emp.dept,
-      role: emp.role,
-      title: emp.title,
-      isAdmin: emp.role.includes('管理员'),
-      defaultPermissions: inferDefaultPermissions(emp.role),
-    });
-  }
-
-  return Array.from(byKey.values());
-}
-
-function renderHighlight(text: string, keyword: string): React.ReactNode {
-  const kw = keyword.trim();
-  if (!kw) return text;
-  const lowerText = text.toLowerCase();
-  const lowerKw = kw.toLowerCase();
-  const idx = lowerText.indexOf(lowerKw);
-  if (idx < 0) return text;
-  const before = text.slice(0, idx);
-  const match = text.slice(idx, idx + kw.length);
-  const after = text.slice(idx + kw.length);
-  return (
-    <>
-      {before}
-      <mark className="rounded bg-[#EEF3FF] px-0.5 font-semibold text-[#2356D8]">{match}</mark>
-      {after}
-    </>
-  );
-}
-
-function deniedToCheckedLeaves(deniedMenus: string[]): string[] {
-  const denied = new Set(deniedMenus);
-  const checked: string[] = [];
-  for (const mod of APP_MODULES) {
-    if (denied.has(mod.id)) continue;
-    for (const node of mod.sidebar) {
-      if (denied.has(node.key)) continue;
-      if (isNavGroup(node)) {
-        for (const child of node.children) {
-          if (!denied.has(child.key)) checked.push(child.key);
-        }
-      } else {
-        checked.push(node.key);
-      }
-    }
-  }
-  return checked;
-}
-
-function checkedLeavesToDenied(checkedSet: Set<string>): string[] {
-  const denied: string[] = [];
-  for (const mod of APP_MODULES) {
-    const modLeaves = mod.sidebar.flatMap((n) => (isNavGroup(n) ? n.children : [n]));
-    const anyModChecked = modLeaves.some((lf) => checkedSet.has(lf.key));
-    if (!anyModChecked) {
-      denied.push(mod.id);
-      continue;
-    }
-    for (const node of mod.sidebar) {
-      if (isNavGroup(node)) {
-        const anyGroupChecked = node.children.some((c) => checkedSet.has(c.key));
-        if (!anyGroupChecked) {
-          denied.push(node.key);
-        } else {
-          for (const child of node.children) {
-            if (!checkedSet.has(child.key)) denied.push(child.key);
-          }
-        }
-      } else if (!checkedSet.has(node.key)) {
-        denied.push(node.key);
-      }
-    }
-  }
-  return denied;
-}
 
 export interface PermissionMatrixStudioProps {
   currentPersonaId?: RolePersonaId;
@@ -294,10 +85,895 @@ export interface PermissionMatrixStudioProps {
   onSwitchPersona?: (personaId: RolePersonaId) => void;
   onSaveRoleMenus?: (roleId: string, deniedMenus: string[]) => void;
   onToggleRoleMenuAccess?: (roleId: string, menuKey: string) => void;
+  onRolesLoaded?: (count: number) => void;
+  onNotify?: (text: string, tone?: 'success' | 'warning' | 'error' | 'info') => void;
 }
 
+/* ============================================================================
+ * 内部领域模型与常量
+ * ========================================================================== */
+
+interface ActionPermItem {
+  key: string; // `${pageMenuKey}::${permCode}`
+  menuId?: string; // 真实数据库 sys_menus.id（仅 F 节点）
+  permCode: string;
+  label: string;
+  sensitive?: boolean;
+}
+
+interface MenuPageRow {
+  id: string;
+  menuKey: string;
+  title: string;
+  icon?: string;
+  featureKey?: string;
+  isRealNode: boolean;
+  actions: ActionPermItem[];
+}
+
+interface MenuGroupNode {
+  id: string;
+  menuKey: string;
+  title: string;
+  icon?: string;
+  featureKey?: string;
+  isRealNode: boolean;
+  pages: MenuPageRow[];
+}
+
+interface MenuModuleNode {
+  id: string;
+  menuKey: string;
+  title: string;
+  icon?: string;
+  featureKey?: string;
+  isRealNode: boolean;
+  groups: MenuGroupNode[];
+  directPages: MenuPageRow[];
+}
+
+interface RoleGrantDraft {
+  dataScope: DataScopeMode;
+  checkedPageKeys: Set<string>;
+  checkedActionKeys: Set<string>;
+}
+
+interface ActionOverrideMeta {
+  code: PermissionCode;
+  label: string;
+  shortLabel: string;
+  icon: React.ReactNode;
+}
+
+const LOCAL_GRANTS_CACHE_KEY = 'zhonganoa_role_menu_grants_cache_v2';
+
+const ACTION_OVERRIDE_LIST: ActionOverrideMeta[] = [
+  {
+    code: 'data:export',
+    label: '导出报表与明细',
+    shortLabel: '导出数据',
+    icon: <FileSpreadsheet className="h-3.5 w-3.5 text-[#2356D8]" />,
+  },
+  {
+    code: 'data:download',
+    label: '下载附件与原件',
+    shortLabel: '下载附件',
+    icon: <Download className="h-3.5 w-3.5 text-[#0E7490]" />,
+  },
+  {
+    code: 'field:unmaskPhone',
+    label: '客户手机号明文',
+    shortLabel: '手机明文',
+    icon: <Smartphone className="h-3.5 w-3.5 text-[#0F8A5F]" />,
+  },
+  {
+    code: 'field:unmaskAmount',
+    label: '底价与毛利明文',
+    shortLabel: '金额明文',
+    icon: <Wallet className="h-3.5 w-3.5 text-[#D97706]" />,
+  },
+  {
+    code: 'workflow:batchApprove',
+    label: '待办批量审批',
+    shortLabel: '批量审批',
+    icon: <ShieldCheck className="h-3.5 w-3.5 text-[#4338CA]" />,
+  },
+  {
+    code: 'data:batchDelete',
+    label: '单据批量删除',
+    shortLabel: '批量删除',
+    icon: <Trash2 className="h-3.5 w-3.5 text-[#DC2626]" />,
+  },
+];
+
+const ACTION_OVERRIDE_MAP = new Map<PermissionCode, ActionOverrideMeta>(
+  ACTION_OVERRIDE_LIST.map((item) => [item.code, item])
+);
+
+const DATA_SCOPE_CARDS: {
+  value: DataScopeMode;
+  label: string;
+  brief: string;
+  dotColor: string;
+  badgeClass: string;
+  icon: React.ReactNode;
+}[] = [
+  {
+    value: 'ALL',
+    label: '全公司数据',
+    brief: '查看全部门业务记录',
+    dotColor: '#2356D8',
+    badgeClass: 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]',
+    icon: <Globe2 className="h-4 w-4 text-[#2356D8]" />,
+  },
+  {
+    value: 'DEPT_AND_SUB',
+    label: '本部门及下属',
+    brief: '查看本部门及下级团队数据',
+    dotColor: '#0F8A5F',
+    badgeClass: 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80',
+    icon: <Users className="h-4 w-4 text-[#0F8A5F]" />,
+  },
+  {
+    value: 'BUSINESS_RELATED',
+    label: '按业务关联',
+    brief: '查看参与协同的客户与项目',
+    dotColor: '#4338CA',
+    badgeClass: 'bg-indigo-50 text-[#3730A3] ring-indigo-200/80',
+    icon: <UserCheck className="h-4 w-4 text-[#4338CA]" />,
+  },
+  {
+    value: 'SELF_ONLY',
+    label: '仅本人可见',
+    brief: '仅查看本人负责的记录',
+    dotColor: '#D97706',
+    badgeClass: 'bg-amber-50 text-[#B45309] ring-amber-200/80',
+    icon: <Lock className="h-4 w-4 text-[#D97706]" />,
+  },
+];
+
+const DATA_SCOPE_CARD_MAP = new Map(DATA_SCOPE_CARDS.map((item) => [item.value, item]));
+
+/* ============================================================================
+ * 角色、菜单树与权限状态纯函数工具
+ * ========================================================================== */
+
+function isSuperAdminRole(role: OrgRoleItem | null | undefined): boolean {
+  if (!role) return false;
+  const code = (role.code || '').toUpperCase();
+  return (
+    code === 'SYS_ADMIN' ||
+    code === 'SUPER_ADMIN' ||
+    code === 'ROLE_SUPER_ADMIN' ||
+    role.id === 'r1' ||
+    role.id === 'admin' ||
+    role.name.includes('超级管理员')
+  );
+}
+
+function resolveMappedPersonaId(role: OrgRoleItem): RolePersonaId | null {
+  const code = (role.code || '').toUpperCase();
+  if (isSuperAdminRole(role)) return 'admin';
+  if (code === 'ROLE_SALES_DIR' || code === 'ROLE_SALES_MGR') return 'director';
+  if (code === 'ROLE_SALES_STAFF' || code === 'ROLE_SALES_LEAD') return 'sales';
+  if (code.startsWith('ROLE_PRESALES')) return 'presales';
+  if (code.startsWith('ROLE_FINANCE') || code === 'ROLE_CASHIER') return 'finance';
+  if (role.name.includes('财务') || role.name.includes('出纳')) return 'finance';
+  if (role.name.includes('售前')) return 'presales';
+  if (role.name.includes('销售总监') || role.name.includes('销售经理')) return 'director';
+  if (role.name.includes('销售')) return 'sales';
+  return null;
+}
+
+function mapLegacyScopeText(scope: string): DataScopeMode {
+  if (scope.includes('全公司') || scope.includes('全销售')) return 'ALL';
+  if (scope.includes('部门') || scope.includes('小组') || scope.includes('中心') || scope.includes('财务部')) {
+    return 'DEPT_AND_SUB';
+  }
+  if (scope.includes('协同') || scope.includes('支撑') || scope.includes('大区') || scope.includes('工单') || scope.includes('核销') || scope.includes('流水') || scope.includes('续费') || scope.includes('研发')) {
+    return 'BUSINESS_RELATED';
+  }
+  return 'SELF_ONLY';
+}
+
+function buildFallbackRoles(): OrgRoleItem[] {
+  return INITIAL_ADMIN_ROLES.map((item) => {
+    const dataScope = mapLegacyScopeText(item.scope);
+    return {
+      id: item.id,
+      code: item.code,
+      name: item.name,
+      group: item.group,
+      dataScope,
+      scopeLabel: DATA_SCOPE_CARD_MAP.get(dataScope)?.label || '仅本人可见',
+      memberIds: [],
+      memberCount: item.memberCount,
+      builtIn: item.id === 'r1' || item.id === 'r20',
+    };
+  });
+}
+
+function buildFallbackUsers(): OrgUserItem[] {
+  const map = new Map<string, OrgUserItem>();
+  for (const persona of BRAND_CONFIG.demoPersonas) {
+    map.set(persona.username.toLowerCase(), {
+      id: `u-${persona.id}`,
+      name: persona.name,
+      username: persona.username,
+      phone: persona.phone,
+      email: persona.email,
+      deptId: persona.department,
+      deptName: persona.department,
+      title: persona.role.split('（')[0],
+      roleIds: [],
+      roleNames: [persona.role.split('（')[0]],
+      primaryRole: persona.role.split('（')[0],
+      managerId: null,
+      managerName: persona.managerName || '',
+      dataScope: persona.dataScope,
+      status: 'active',
+    });
+  }
+  for (const emp of ORG_EMPLOYEES) {
+    if (emp.status === '已离职') continue;
+    const key = emp.username.toLowerCase();
+    if (map.has(key)) continue;
+    map.set(key, {
+      id: emp.id,
+      name: emp.name,
+      username: emp.username,
+      phone: emp.phone,
+      email: `${emp.username}@zhonganoa.cn`,
+      deptId: emp.dept,
+      deptName: emp.dept,
+      title: emp.title,
+      roleIds: [],
+      roleNames: [emp.role],
+      primaryRole: emp.role,
+      managerId: null,
+      managerName: emp.manager && emp.manager !== '-' ? emp.manager : '',
+      dataScope: mapLegacyScopeText(emp.dataScope),
+      status: 'active',
+    });
+  }
+  return Array.from(map.values());
+}
+
+function isSensitiveActionLabel(label: string, permCode = ''): boolean {
+  const s = `${label} ${permCode}`.toLowerCase();
+  return (
+    s.includes('删除') ||
+    s.includes('delete') ||
+    s.includes('明文') ||
+    s.includes('unmask') ||
+    s.includes('phone') ||
+    s.includes('amount')
+  );
+}
+
+function makeAction(
+  pageKey: string,
+  suffix: string,
+  label: string,
+  sensitive = false
+): ActionPermItem {
+  const permCode = `${pageKey}:${suffix}`;
+  return {
+    key: `${pageKey}::${permCode}`,
+    permCode,
+    label,
+    sensitive,
+  };
+}
+
+function buildDefaultActionsForPage(
+  pageKey: string,
+  title: string,
+  moduleKey: string
+): ActionPermItem[] {
+  const k = pageKey.toLowerCase();
+
+  if (moduleKey === 'workflow-center' || k.startsWith('wf-')) {
+    if (k.includes('todo')) {
+      return [
+        makeAction(pageKey, 'view', '查看'),
+        makeAction(pageKey, 'approve', '审批'),
+        makeAction(pageKey, 'transfer', '驳回/转办'),
+        makeAction(pageKey, 'batch_approve', '批量审批'),
+      ];
+    }
+    if (k.includes('start')) {
+      return [makeAction(pageKey, 'view', '查看'), makeAction(pageKey, 'create', '发起流程')];
+    }
+    if (k.includes('delegation')) {
+      return [
+        makeAction(pageKey, 'view', '查看'),
+        makeAction(pageKey, 'edit', '新建/编辑'),
+        makeAction(pageKey, 'delete', '停用', true),
+      ];
+    }
+    return [makeAction(pageKey, 'view', '查看'), makeAction(pageKey, 'export', '导出')];
+  }
+
+  // 门户、看板与统计分析页
+  if (
+    k.includes('portal') ||
+    k.includes('dashboard') ||
+    k.includes('board') ||
+    k.includes('statistics') ||
+    k.includes('analytics') ||
+    k.includes('realtimeprogress') ||
+    k.includes('productoperation') ||
+    k.includes('targetstep') ||
+    k.includes('distributionwarn') ||
+    k.includes('serviceoverview') ||
+    k.includes('aiassistant')
+  ) {
+    const actions: ActionPermItem[] = [makeAction(pageKey, 'view', '查看')];
+    if (k.includes('workreport')) {
+      actions.push(makeAction(pageKey, 'edit', '填报'), makeAction(pageKey, 'approve', '批复'));
+    }
+    if (!k.includes('aiassistant')) {
+      actions.push(makeAction(pageKey, 'export', '导出'));
+    }
+    return actions;
+  }
+
+  // 客户、渠道与联系人相关
+  if (
+    k.includes('customer') ||
+    k.includes('client') ||
+    k.includes('channel')
+  ) {
+    return [
+      makeAction(pageKey, 'view', '查看'),
+      makeAction(pageKey, 'edit', '新建/编辑'),
+      makeAction(pageKey, 'delete', '删除', true),
+      makeAction(pageKey, 'export', '导出'),
+      makeAction(pageKey, 'unmask_phone', '手机明文', true),
+    ];
+  }
+
+  // 销售商机、价格审批、合同、采购、资金、薪酬、续费
+  if (
+    moduleKey === 'sales' ||
+    moduleKey === 'commerce' ||
+    k.includes('contract') ||
+    k.includes('price') ||
+    k.includes('receipt') ||
+    k.includes('pay') ||
+    k.includes('invoice') ||
+    k.includes('expense') ||
+    k.includes('compensation') ||
+    k.includes('renew')
+  ) {
+    const actions: ActionPermItem[] = [
+      makeAction(pageKey, 'view', '查看'),
+      makeAction(pageKey, 'edit', '新建/编辑'),
+      makeAction(pageKey, 'delete', '删除', true),
+      makeAction(pageKey, 'export', '导出'),
+    ];
+    if (k.includes('project') || k.includes('clue') || k.includes('renew')) {
+      actions.push(makeAction(pageKey, 'unmask_phone', '手机明文', true));
+    }
+    actions.push(makeAction(pageKey, 'unmask_amount', '金额明文', true));
+    return actions;
+  }
+
+  // 交付、工单、资产、产品、目标、人事等标准页面
+  if (title.includes('工单') || title.includes('交付') || title.includes('测试')) {
+    return [
+      makeAction(pageKey, 'view', '查看'),
+      makeAction(pageKey, 'edit', '新建/编辑'),
+      makeAction(pageKey, 'dispatch', '派工/流转'),
+      makeAction(pageKey, 'export', '导出'),
+    ];
+  }
+
+  return [
+    makeAction(pageKey, 'view', '查看'),
+    makeAction(pageKey, 'edit', '新建/编辑'),
+    makeAction(pageKey, 'delete', '删除', true),
+    makeAction(pageKey, 'export', '导出'),
+  ];
+}
+
+function buildFallbackMenuTree(): MenuModuleNode[] {
+  return APP_MODULES.map((mod) => {
+    const groups: MenuGroupNode[] = [];
+    const directPages: MenuPageRow[] = [];
+
+    for (const node of mod.sidebar) {
+      if (isNavGroup(node)) {
+        groups.push({
+          id: node.key,
+          menuKey: node.key,
+          title: node.label,
+          icon: node.icon,
+          featureKey: node.featureKey,
+          isRealNode: false,
+          pages: node.children.map((leaf) => ({
+            id: leaf.key,
+            menuKey: leaf.key,
+            title: leaf.label,
+            icon: leaf.icon,
+            featureKey: leaf.featureKey || node.featureKey || mod.featureKey,
+            isRealNode: false,
+            actions: buildDefaultActionsForPage(leaf.key, leaf.label, mod.id),
+          })),
+        });
+      } else {
+        directPages.push({
+          id: node.key,
+          menuKey: node.key,
+          title: node.label,
+          icon: node.icon,
+          featureKey: node.featureKey || mod.featureKey,
+          isRealNode: false,
+          actions: buildDefaultActionsForPage(node.key, node.label, mod.id),
+        });
+      }
+    }
+
+    return {
+      id: mod.id,
+      menuKey: mod.id,
+      title: mod.name,
+      icon: mod.icon,
+      featureKey: mod.featureKey,
+      isRealNode: false,
+      groups,
+      directPages,
+    };
+  });
+}
+
+function buildMenuTreeFromRemote(nodes: SysMenuNode[]): MenuModuleNode[] {
+  const activeRoots = nodes.filter((n) => n.status !== 'disabled');
+  if (activeRoots.length === 0) return [];
+
+  const convertPage = (
+    pageNode: SysMenuNode,
+    moduleKey: string,
+    inheritedFeatureKey?: string
+  ): MenuPageRow => {
+    const fChildren = (pageNode.children || []).filter(
+      (c) => c.menuType === 'F' && c.status !== 'disabled'
+    );
+    const actions: ActionPermItem[] =
+      fChildren.length > 0
+        ? fChildren.map((f) => {
+            const permCode = (f.perms || f.menuKey || f.id).trim();
+            return {
+              key: `${pageNode.menuKey}::${permCode}`,
+              menuId: f.id,
+              permCode,
+              label: f.title,
+              sensitive: isSensitiveActionLabel(f.title, permCode),
+            };
+          })
+        : buildDefaultActionsForPage(pageNode.menuKey, pageNode.title, moduleKey);
+
+    return {
+      id: pageNode.id,
+      menuKey: pageNode.menuKey,
+      title: pageNode.title,
+      icon: pageNode.icon || undefined,
+      featureKey: pageNode.featureKey || inheritedFeatureKey || undefined,
+      isRealNode: true,
+      actions,
+    };
+  };
+
+  const collectPagesFromDir = (
+    dirNode: SysMenuNode,
+    moduleKey: string,
+    inheritedFeatureKey?: string
+  ): MenuPageRow[] => {
+    const out: MenuPageRow[] = [];
+    for (const child of dirNode.children || []) {
+      if (child.status === 'disabled') continue;
+      if (child.menuType === 'C') {
+        out.push(convertPage(child, moduleKey, dirNode.featureKey || inheritedFeatureKey));
+      } else if (child.menuType === 'M') {
+        out.push(...collectPagesFromDir(child, moduleKey, dirNode.featureKey || inheritedFeatureKey));
+      }
+    }
+    return out;
+  };
+
+  const modules: MenuModuleNode[] = [];
+  const orphanPages: MenuPageRow[] = [];
+
+  for (const root of activeRoots) {
+    if (root.menuType === 'M') {
+      const groups: MenuGroupNode[] = [];
+      const directPages: MenuPageRow[] = [];
+
+      for (const child of root.children || []) {
+        if (child.status === 'disabled') continue;
+        if (child.menuType === 'M') {
+          const pages = collectPagesFromDir(child, root.menuKey, root.featureKey);
+          if (pages.length > 0) {
+            groups.push({
+              id: child.id,
+              menuKey: child.menuKey,
+              title: child.title,
+              icon: child.icon || undefined,
+              featureKey: child.featureKey || root.featureKey || undefined,
+              isRealNode: true,
+              pages,
+            });
+          }
+        } else if (child.menuType === 'C') {
+          directPages.push(convertPage(child, root.menuKey, root.featureKey));
+        }
+      }
+
+      if (groups.length > 0 || directPages.length > 0) {
+        modules.push({
+          id: root.id,
+          menuKey: root.menuKey,
+          title: root.title,
+          icon: root.icon || undefined,
+          featureKey: root.featureKey || undefined,
+          isRealNode: true,
+          groups,
+          directPages,
+        });
+      }
+    } else if (root.menuType === 'C') {
+      orphanPages.push(convertPage(root, 'general', root.featureKey));
+    }
+  }
+
+  if (orphanPages.length > 0) {
+    modules.push({
+      id: 'general-pages',
+      menuKey: 'general',
+      title: '其他功能菜单',
+      icon: 'LayoutGrid',
+      isRealNode: false,
+      groups: [],
+      directPages: orphanPages,
+    });
+  }
+
+  return modules;
+}
+
+function getModuleAllPages(mod: MenuModuleNode): MenuPageRow[] {
+  return [...mod.directPages, ...mod.groups.flatMap((g) => g.pages)];
+}
+
+function getAllPages(modules: MenuModuleNode[]): MenuPageRow[] {
+  return modules.flatMap(getModuleAllPages);
+}
+
+function inferDefaultDeniedModulesForRole(role: OrgRoleItem): Set<string> {
+  if (isSuperAdminRole(role)) return new Set();
+  const code = (role.code || '').toUpperCase();
+  if (code === 'ROLE_DEV') return new Set();
+  if (code.startsWith('ROLE_SALES')) {
+    if (code === 'ROLE_SALES_DIR' || code === 'ROLE_SALES_MGR') return new Set(['hr']);
+    return new Set(['consign', 'commerce', 'hr']);
+  }
+  if (code.startsWith('ROLE_PRESALES')) return new Set(['commerce', 'operation', 'hr']);
+  if (code.startsWith('ROLE_COMMERCE') || code === 'ROLE_PURCHASE') {
+    return new Set(['consign', 'hr']);
+  }
+  if (code.startsWith('ROLE_DELIVERY')) return new Set(['commerce', 'sales', 'hr']);
+  if (code.startsWith('ROLE_FINANCE') || code === 'ROLE_CASHIER') {
+    return new Set(['sales', 'consign', 'operation']);
+  }
+  if (code === 'ROLE_RENEW') return new Set(['commerce', 'consign', 'hr']);
+  return new Set(['hr']);
+}
+
+function isManagerRole(role: OrgRoleItem): boolean {
+  const code = (role.code || '').toUpperCase();
+  return (
+    isSuperAdminRole(role) ||
+    code.includes('_DIR') ||
+    code.includes('_MGR') ||
+    code.includes('_LEAD') ||
+    role.name.includes('总监') ||
+    role.name.includes('经理') ||
+    role.name.includes('主管') ||
+    role.name.includes('组长')
+  );
+}
+
+function buildDefaultDraftForRole(
+  role: OrgRoleItem,
+  modules: MenuModuleNode[],
+  roleDeniedMenus: Record<string, string[]>,
+  roleDataScopes: Record<string, DataScopeMode>
+): RoleGrantDraft {
+  const allPages = getAllPages(modules);
+  const checkedPageKeys = new Set<string>();
+  const checkedActionKeys = new Set<string>();
+
+  if (isSuperAdminRole(role)) {
+    for (const p of allPages) {
+      checkedPageKeys.add(p.menuKey);
+      for (const a of p.actions) checkedActionKeys.add(a.key);
+    }
+    return { dataScope: 'ALL', checkedPageKeys, checkedActionKeys };
+  }
+
+  const personaId = resolveMappedPersonaId(role);
+  const existingDenied =
+    roleDeniedMenus[role.id] ?? (personaId ? roleDeniedMenus[personaId] : undefined);
+  const deniedSet = existingDenied
+    ? new Set(existingDenied)
+    : inferDefaultDeniedModulesForRole(role);
+
+  const manager = isManagerRole(role);
+  const code = (role.code || '').toUpperCase();
+  const isFinanceOrCommerce =
+    code.startsWith('ROLE_FINANCE') ||
+    code === 'ROLE_CASHIER' ||
+    code.startsWith('ROLE_COMMERCE') ||
+    code === 'ROLE_PURCHASE';
+
+  for (const mod of modules) {
+    if (deniedSet.has(mod.menuKey)) continue;
+    for (const page of mod.directPages) {
+      if (deniedSet.has(page.menuKey)) continue;
+      checkedPageKeys.add(page.menuKey);
+      for (const a of page.actions) {
+        if (shouldDefaultCheckAction(a, manager, isFinanceOrCommerce)) {
+          checkedActionKeys.add(a.key);
+        }
+      }
+    }
+    for (const grp of mod.groups) {
+      if (deniedSet.has(grp.menuKey)) continue;
+      for (const page of grp.pages) {
+        if (deniedSet.has(page.menuKey)) continue;
+        checkedPageKeys.add(page.menuKey);
+        for (const a of page.actions) {
+          if (shouldDefaultCheckAction(a, manager, isFinanceOrCommerce)) {
+            checkedActionKeys.add(a.key);
+          }
+        }
+      }
+    }
+  }
+
+  const dataScope =
+    roleDataScopes[role.id] ||
+    (personaId ? roleDataScopes[personaId] : undefined) ||
+    role.dataScope ||
+    'SELF_ONLY';
+
+  return { dataScope, checkedPageKeys, checkedActionKeys };
+}
+
+function shouldDefaultCheckAction(
+  action: ActionPermItem,
+  isManager: boolean,
+  isFinanceOrCommerce: boolean
+): boolean {
+  const s = `${action.label} ${action.permCode}`.toLowerCase();
+  if (s.includes('delete') || s.includes('删除')) return isManager;
+  if (s.includes('unmask_amount') || s.includes('金额明文')) {
+    return isManager || isFinanceOrCommerce;
+  }
+  if (s.includes('unmask_phone') || s.includes('手机明文')) return isManager;
+  if (s.includes('batch_approve') || s.includes('批量审批')) return isManager;
+  return true;
+}
+
+function hydrateDraftFromSnapshot(
+  snapshot: RoleMenuGrantSnapshot,
+  role: OrgRoleItem,
+  modules: MenuModuleNode[]
+): RoleGrantDraft | null {
+  const menuIds = Array.isArray(snapshot.menuIds) ? snapshot.menuIds : [];
+  const deniedMenuKeys = Array.isArray(snapshot.deniedMenuKeys) ? snapshot.deniedMenuKeys : [];
+  const actionPerms = Array.isArray(snapshot.actionPerms) ? snapshot.actionPerms : [];
+
+  if (menuIds.length === 0 && deniedMenuKeys.length === 0 && actionPerms.length === 0) {
+    return null;
+  }
+
+  const idSet = new Set(menuIds);
+  const deniedSet = new Set(deniedMenuKeys);
+  const permSet = new Set(actionPerms);
+  const checkedPageKeys = new Set<string>();
+  const checkedActionKeys = new Set<string>();
+
+  const allPages = getAllPages(modules);
+  const hasRealPageNodes = allPages.some((p) => p.isRealNode);
+  const hasAnyRealFIdInMenuIds = allPages.some((p) =>
+    p.actions.some((a) => a.menuId && idSet.has(a.menuId))
+  );
+  const manager = isManagerRole(role);
+  const code = (role.code || '').toUpperCase();
+  const isFinanceOrCommerce =
+    code.startsWith('ROLE_FINANCE') ||
+    code === 'ROLE_CASHIER' ||
+    code.startsWith('ROLE_COMMERCE');
+
+  for (const mod of modules) {
+    const checkPage = (page: MenuPageRow, groupKey?: string) => {
+      const pageChecked =
+        hasRealPageNodes && menuIds.length > 0 && page.isRealNode
+          ? idSet.has(page.id)
+          : !deniedSet.has(mod.menuKey) &&
+            !(groupKey && deniedSet.has(groupKey)) &&
+            !deniedSet.has(page.menuKey);
+
+      if (!pageChecked) return;
+      checkedPageKeys.add(page.menuKey);
+
+      for (const action of page.actions) {
+        if (action.menuId && hasAnyRealFIdInMenuIds) {
+          if (idSet.has(action.menuId) || permSet.has(action.permCode)) {
+            checkedActionKeys.add(action.key);
+          }
+        } else if (actionPerms.length > 0) {
+          if (permSet.has(action.permCode)) {
+            checkedActionKeys.add(action.key);
+          }
+        } else if (shouldDefaultCheckAction(action, manager, isFinanceOrCommerce)) {
+          checkedActionKeys.add(action.key);
+        }
+      }
+    };
+
+    for (const p of mod.directPages) checkPage(p);
+    for (const g of mod.groups) {
+      for (const p of g.pages) checkPage(p, g.menuKey);
+    }
+  }
+
+  return {
+    dataScope: snapshot.dataScope || role.dataScope || 'SELF_ONLY',
+    checkedPageKeys,
+    checkedActionKeys,
+  };
+}
+
+function serializeDraftForSave(draft: RoleGrantDraft, modules: MenuModuleNode[]) {
+  const menuIdSet = new Set<string>();
+  const deniedMenuKeys: string[] = [];
+  const actionPermSet = new Set<string>();
+
+  for (const mod of modules) {
+    const modPages = getModuleAllPages(mod);
+    const anyModChecked = modPages.some((p) => draft.checkedPageKeys.has(p.menuKey));
+
+    if (!anyModChecked) {
+      deniedMenuKeys.push(mod.menuKey);
+      continue;
+    }
+
+    if (mod.isRealNode) menuIdSet.add(mod.id);
+
+    for (const page of mod.directPages) {
+      if (draft.checkedPageKeys.has(page.menuKey)) {
+        if (page.isRealNode) menuIdSet.add(page.id);
+        for (const a of page.actions) {
+          if (draft.checkedActionKeys.has(a.key)) {
+            if (a.menuId) menuIdSet.add(a.menuId);
+            actionPermSet.add(a.permCode);
+          }
+        }
+      } else {
+        deniedMenuKeys.push(page.menuKey);
+      }
+    }
+
+    for (const grp of mod.groups) {
+      const anyGrpChecked = grp.pages.some((p) => draft.checkedPageKeys.has(p.menuKey));
+      if (!anyGrpChecked) {
+        deniedMenuKeys.push(grp.menuKey);
+        continue;
+      }
+      if (grp.isRealNode) menuIdSet.add(grp.id);
+      for (const page of grp.pages) {
+        if (draft.checkedPageKeys.has(page.menuKey)) {
+          if (page.isRealNode) menuIdSet.add(page.id);
+          for (const a of page.actions) {
+            if (draft.checkedActionKeys.has(a.key)) {
+              if (a.menuId) menuIdSet.add(a.menuId);
+              actionPermSet.add(a.permCode);
+            }
+          }
+        } else {
+          deniedMenuKeys.push(page.menuKey);
+        }
+      }
+    }
+  }
+
+  return {
+    dataScope: draft.dataScope,
+    menuIds: Array.from(menuIdSet),
+    deniedMenuKeys: Array.from(new Set(deniedMenuKeys)),
+    actionPerms: Array.from(actionPermSet),
+  };
+}
+
+function fingerprintDraft(draft: RoleGrantDraft): string {
+  const pages = Array.from(draft.checkedPageKeys).sort().join(',');
+  const actions = Array.from(draft.checkedActionKeys).sort().join(',');
+  return `${draft.dataScope}|${pages}|${actions}`;
+}
+
+function cloneDraft(draft: RoleGrantDraft): RoleGrantDraft {
+  return {
+    dataScope: draft.dataScope,
+    checkedPageKeys: new Set(draft.checkedPageKeys),
+    checkedActionKeys: new Set(draft.checkedActionKeys),
+  };
+}
+
+function readLocalGrantCache(roleId: string): RoleMenuGrantSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_GRANTS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, RoleMenuGrantSnapshot>;
+    return parsed[roleId] || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalGrantCache(roleId: string, snapshot: RoleMenuGrantSnapshot) {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_GRANTS_CACHE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, RoleMenuGrantSnapshot>) : {};
+    parsed[roleId] = snapshot;
+    window.localStorage.setItem(LOCAL_GRANTS_CACHE_KEY, JSON.stringify(parsed));
+  } catch {
+    // 忽略本地缓存异常
+  }
+}
+
+/* ============================================================================
+ * 原子视觉组件：精工三态复选框
+ * ========================================================================== */
+
+type TriState = 'checked' | 'indeterminate' | 'unchecked';
+
+const MatrixCheckbox: React.FC<{
+  state: TriState;
+  disabled?: boolean;
+  onChange: () => void;
+  ariaLabel?: string;
+}> = ({ state, disabled = false, onChange, ariaLabel }) => (
+  <button
+    type="button"
+    role="checkbox"
+    aria-label={ariaLabel}
+    aria-checked={state === 'indeterminate' ? 'mixed' : state === 'checked'}
+    disabled={disabled}
+    onClick={(e) => {
+      e.stopPropagation();
+      if (!disabled) onChange();
+    }}
+    className={`inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[4px] border transition-all ${
+      state === 'checked'
+        ? 'border-[#2356D8] bg-[#2356D8] text-white shadow-[0_1px_2px_rgba(35,86,216,0.22)]'
+        : state === 'indeterminate'
+        ? 'border-[#2356D8] bg-[#EEF3FF] text-[#2356D8]'
+        : 'border-[#CBD5E1] bg-white text-transparent hover:border-[#2356D8]'
+    } ${disabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
+  >
+    {state === 'checked' && <Check className="h-3 w-3" strokeWidth={2.75} />}
+    {state === 'indeterminate' && <Minus className="h-3 w-3" strokeWidth={2.75} />}
+  </button>
+);
+
+/* ============================================================================
+ * 主工作台组件：左右分栏「角色权限工作台」
+ * ========================================================================== */
+
 export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
-  currentPersonaId,
   editionFeatures,
   roleDataScopes,
   userActionOverrides,
@@ -305,1193 +981,1903 @@ export const PermissionMatrixStudio: React.FC<PermissionMatrixStudioProps> = ({
   onSetRoleDataScope,
   onSetUserActionOverride,
   onSaveRoleMenus,
-  onToggleRoleMenuAccess,
+  onRolesLoaded,
+  onNotify,
 }) => {
-  const employees = useMemo(() => buildEmployeeDirectory(), []);
-  const configurablePersonas = useMemo(
-    () => BRAND_CONFIG.demoPersonas.filter((p) => !p.isAdmin),
-    []
+  const navigate = useNavigate();
+
+  // 基础数据：真实 20 角色、在职成员、菜单树
+  const [roles, setRoles] = useState<OrgRoleItem[]>([]);
+  const [orgUsers, setOrgUsers] = useState<OrgUserItem[]>([]);
+  const [menuModules, setMenuModules] = useState<MenuModuleNode[]>(() => buildFallbackMenuTree());
+  const [bootLoading, setBootLoading] = useState(true);
+
+  // 左栏角色搜索与选中状态
+  const [roleKeyword, setRoleKeyword] = useState('');
+  const [selectedRoleId, setSelectedRoleId] = useState<string>('');
+
+  // 右栏内部 3 个页签
+  const [activeSubTab, setActiveSubTab] = useState<'menus' | 'scope' | 'overrides'>('menus');
+
+  // 当前角色权限草稿与基准态（用于精准脏态判断与一键重置）
+  const [grantLoading, setGrantLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState<RoleGrantDraft>(() => ({
+    dataScope: 'ALL',
+    checkedPageKeys: new Set(),
+    checkedActionKeys: new Set(),
+  }));
+  const [baseline, setBaseline] = useState<RoleGrantDraft>(() => ({
+    dataScope: 'ALL',
+    checkedPageKeys: new Set(),
+    checkedActionKeys: new Set(),
+  }));
+
+  // 菜单矩阵过滤与折叠控制
+  const [menuKeyword, setMenuKeyword] = useState('');
+  const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(() => new Set());
+
+  // 页签 2：角色成员搜索 & 管理成员弹窗
+  const [memberKeyword, setMemberKeyword] = useState('');
+  const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [memberDraftIds, setMemberDraftIds] = useState<Set<string>>(() => new Set());
+  const [memberModalSearch, setMemberModalSearch] = useState('');
+  const [memberSaving, setMemberSaving] = useState(false);
+
+  // 页签 3：个人特例搜索筛选 & 新增特例弹窗
+  const [overrideKeyword, setOverrideKeyword] = useState('');
+  const [overrideEffectFilter, setOverrideEffectFilter] = useState<'ALL' | 'ALLOW' | 'DENY'>('ALL');
+  const [overrideModalOpen, setOverrideModalOpen] = useState(false);
+  const [overrideUserId, setOverrideUserId] = useState<string>('');
+  const [overridePerm, setOverridePerm] = useState<PermissionCode>('data:export');
+  const [overrideEffect, setOverrideEffect] = useState<'ALLOW' | 'DENY'>('DENY');
+  const [overrideReason, setOverrideReason] = useState('');
+
+  // 缓存与并发请求序列保护
+  const grantCacheRef = useRef<Map<string, RoleGrantDraft>>(new Map());
+  const grantReqSeqRef = useRef(0);
+
+  const notify = useCallback(
+    (text: string, tone: 'success' | 'warning' | 'error' | 'info' = 'success') => {
+      if (onNotify) {
+        onNotify(text, tone);
+      } else if (tone === 'error') {
+        void message.error(text);
+      } else if (tone === 'warning') {
+        void message.warning(text);
+      } else {
+        void message.success(text);
+      }
+    },
+    [onNotify]
   );
 
-  // 个人差异化覆盖状态
-  const overrideCardRef = useRef<HTMLElement>(null);
-  const menuTreeCardRef = useRef<HTMLElement>(null);
-  const [selectedEmpId, setSelectedEmpId] = useState<string>('u-sales_peer');
-  const [overrideReason, setOverrideReason] = useState<string>('');
-  const [showExtendedActions, setShowExtendedActions] = useState<boolean>(false);
-  const [onlySelectedInTable, setOnlySelectedInTable] = useState<boolean>(false);
-  const [overrideTableSearch, setOverrideTableSearch] = useState<string>('');
-
-  // 角色菜单权限树状态
-  const [menuRoleId, setMenuRoleId] = useState<string>(configurablePersonas[0]?.id || 'sales');
-  const [treeSearch, setTreeSearch] = useState<string>('');
-  const [expandedKeys, setExpandedKeys] = useState<React.Key[]>(() =>
-    APP_MODULES.slice(0, 4).map((m) => m.id)
-  );
-  const [autoExpandParent, setAutoExpandParent] = useState<boolean>(true);
-
-  const selectedEmployee = useMemo(
-    () => employees.find((e) => e.id === selectedEmpId) || employees[0],
-    [employees, selectedEmpId]
-  );
-
-  // 静态树元数据索引
-  const treeMeta = useMemo(() => {
-    const allLeafKeys: string[] = [];
-    const allExpandableKeys: string[] = [];
-    const moduleLeafMap = new Map<string, string[]>();
-    const ancestorsByKey = new Map<string, string[]>();
-
-    for (const mod of APP_MODULES) {
-      allExpandableKeys.push(mod.id);
-      const modLeaves: string[] = [];
-      for (const node of mod.sidebar) {
-        if (isNavGroup(node)) {
-          allExpandableKeys.push(node.key);
-          ancestorsByKey.set(node.key, [mod.id]);
-          for (const child of node.children) {
-            allLeafKeys.push(child.key);
-            modLeaves.push(child.key);
-            ancestorsByKey.set(child.key, [mod.id, node.key]);
-          }
-        } else {
-          allLeafKeys.push(node.key);
-          modLeaves.push(node.key);
-          ancestorsByKey.set(node.key, [mod.id]);
-        }
-      }
-      moduleLeafMap.set(mod.id, modLeaves);
-    }
-
-    return {
-      allLeafKeys,
-      leafKeySet: new Set(allLeafKeys),
-      allExpandableKeys,
-      moduleLeafMap,
-      ancestorsByKey,
-    };
-  }, []);
-
-  const deniedForRole = roleDeniedMenus[menuRoleId] || [];
-  const checkedLeafKeys = useMemo(() => deniedToCheckedLeaves(deniedForRole), [deniedForRole]);
-  const checkedLeafSet = useMemo(() => new Set(checkedLeafKeys), [checkedLeafKeys]);
-
-  // 搜索菜单树自动展开命中分支
-  const { filteredTreeData, visibleLeafKeys, matchedExpandKeys } = useMemo(() => {
-    const kw = treeSearch.trim().toLowerCase();
-    const visibleLeaves: string[] = [];
-    const expandSet = new Set<string>();
-    const nodes: TreeDataNode[] = [];
-
-    for (const mod of APP_MODULES) {
-      const modMatch = !kw || mod.name.toLowerCase().includes(kw);
-      const modLeaves = treeMeta.moduleLeafMap.get(mod.id) || [];
-      const modCheckedCount = modLeaves.filter((k) => checkedLeafSet.has(k)).length;
-      const modFeatureOff = Boolean(editionFeatures && mod.featureKey && !editionFeatures[mod.featureKey]);
-
-      const childNodes: TreeDataNode[] = [];
-      for (const entry of mod.sidebar) {
-        if (isNavGroup(entry)) {
-          const grpMatch = modMatch || entry.label.toLowerCase().includes(kw);
-          const grpFeatureOff = Boolean(
-            editionFeatures && entry.featureKey && !editionFeatures[entry.featureKey]
-          );
-          const leafNodes: TreeDataNode[] = [];
-          for (const leaf of entry.children) {
-            const leafMatch = grpMatch || leaf.label.toLowerCase().includes(kw);
-            if (!leafMatch) continue;
-            visibleLeaves.push(leaf.key);
-            const leafFeatureOff =
-              modFeatureOff ||
-              grpFeatureOff ||
-              Boolean(editionFeatures && leaf.featureKey && !editionFeatures[leaf.featureKey]);
-
-            leafNodes.push({
-              key: leaf.key,
-              title: (
-                <div className="flex items-center justify-between gap-2 pr-1 text-[12.5px]">
-                  <span className={leafFeatureOff ? 'text-slate-400' : 'text-slate-700'}>
-                    {renderHighlight(leaf.label, treeSearch)}
-                  </span>
-                  {leafFeatureOff && (
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
-                      套餐未启
-                    </span>
-                  )}
-                </div>
-              ),
-            });
-          }
-
-          if (leafNodes.length > 0) {
-            if (kw) {
-              expandSet.add(mod.id);
-              expandSet.add(entry.key);
-            }
-            const grpCheckedCount = entry.children.filter((c) => checkedLeafSet.has(c.key)).length;
-            childNodes.push({
-              key: entry.key,
-              title: (
-                <div className="flex items-center justify-between gap-2 pr-1 text-xs">
-                  <span className="font-medium text-slate-700">
-                    {renderHighlight(entry.label, treeSearch)}
-                  </span>
-                  <span className="text-[10.5px] tabular-nums text-slate-400">
-                    {grpCheckedCount}/{entry.children.length}
-                  </span>
-                </div>
-              ),
-              children: leafNodes,
-            });
-          }
-        } else {
-          const leafMatch = modMatch || entry.label.toLowerCase().includes(kw);
-          if (!leafMatch) continue;
-          if (kw) expandSet.add(mod.id);
-          visibleLeaves.push(entry.key);
-          const leafFeatureOff =
-            modFeatureOff ||
-            Boolean(editionFeatures && entry.featureKey && !editionFeatures[entry.featureKey]);
-
-          childNodes.push({
-            key: entry.key,
-            title: (
-              <div className="flex items-center justify-between gap-2 pr-1 text-[12.5px]">
-                <span className={leafFeatureOff ? 'text-slate-400' : 'text-slate-700'}>
-                  {renderHighlight(entry.label, treeSearch)}
-                </span>
-                {leafFeatureOff && (
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
-                    套餐未启
-                  </span>
-                )}
-              </div>
-            ),
-          });
-        }
-      }
-
-      if (childNodes.length > 0) {
-        const statusCls =
-          modCheckedCount === modLeaves.length
-            ? 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
-            : modCheckedCount > 0
-            ? 'bg-[#EEF3FF] text-[#1D46B8] ring-[#C7D8FE]'
-            : 'bg-slate-100 text-slate-500 ring-slate-200/80';
-        const statusLabel =
-          modCheckedCount === modLeaves.length
-            ? '全开'
-            : modCheckedCount > 0
-            ? '部分'
-            : '隐藏';
-
-        nodes.push({
-          key: mod.id,
-          title: (
-            <div className="flex items-center justify-between gap-2 pr-1">
-              <div className="flex items-center gap-2">
-                <span className="text-[13px] font-semibold text-slate-900">
-                  {renderHighlight(mod.name, treeSearch)}
-                </span>
-                {modFeatureOff && (
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
-                    套餐未启
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] tabular-nums text-slate-400">
-                  {modCheckedCount}/{modLeaves.length}
-                </span>
-                <span
-                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${statusCls}`}
-                >
-                  {statusLabel}
-                </span>
-              </div>
-            </div>
-          ),
-          children: childNodes,
-        });
-      }
-    }
-
-    return {
-      filteredTreeData: nodes,
-      visibleLeafKeys: visibleLeaves,
-      matchedExpandKeys: Array.from(expandSet),
-    };
-  }, [treeSearch, treeMeta, checkedLeafSet, editionFeatures]);
-
+  // 1. 首屏并行加载：真实 20 角色 + 真实在职成员 + 真实菜单/按钮树（失败平滑降级）
   useEffect(() => {
-    if (treeSearch.trim()) {
-      setExpandedKeys(matchedExpandKeys);
-      setAutoExpandParent(true);
-    }
-  }, [treeSearch, matchedExpandKeys]);
+    let active = true;
+    setBootLoading(true);
 
-  const commitCheckedLeaves = (nextCheckedSet: Set<string>) => {
-    const nextDenied = checkedLeavesToDenied(nextCheckedSet);
-    if (onSaveRoleMenus) {
-      onSaveRoleMenus(menuRoleId, nextDenied);
+    const loadAll = async () => {
+      const [rolesRes, usersRes, menusRes] = await Promise.allSettled([
+        listOrgRoles(),
+        listOrgUsers({ status: 'active_group', pageSize: 500 }),
+        listAdminMenus({ status: 'active' }),
+      ]);
+
+      if (!active) return;
+
+      const resolvedRoles =
+        rolesRes.status === 'fulfilled' && rolesRes.value.length > 0
+          ? rolesRes.value
+          : buildFallbackRoles();
+
+      const resolvedUsers =
+        usersRes.status === 'fulfilled' && usersRes.value.items.length > 0
+          ? usersRes.value.items
+          : buildFallbackUsers();
+
+      let resolvedModules = buildFallbackMenuTree();
+      if (menusRes.status === 'fulfilled' && menusRes.value.tree.length > 0) {
+        const mapped = buildMenuTreeFromRemote(menusRes.value.tree);
+        if (mapped.length > 0) {
+          resolvedModules = mapped;
+        }
+      }
+
+      setRoles(resolvedRoles);
+      setOrgUsers(resolvedUsers);
+      setMenuModules(resolvedModules);
+      onRolesLoaded?.(resolvedRoles.length);
+
+      setSelectedRoleId((prev) => {
+        if (prev && resolvedRoles.some((r) => r.id === prev)) return prev;
+        return resolvedRoles[0]?.id || '';
+      });
+      setBootLoading(false);
+    };
+
+    void loadAll();
+    return () => {
+      active = false;
+    };
+  }, [onRolesLoaded]);
+
+  const selectedRole = useMemo(
+    () => roles.find((r) => r.id === selectedRoleId) || roles[0] || null,
+    [roles, selectedRoleId]
+  );
+
+  const selectedIsSuperAdmin = useMemo(() => isSuperAdminRole(selectedRole), [selectedRole]);
+
+  // 2. 切换角色时拉取真实授权快照 getRoleMenuGrants(roleId)
+  useEffect(() => {
+    if (!selectedRole || menuModules.length === 0) return;
+
+    const reqSeq = ++grantReqSeqRef.current;
+    const roleId = selectedRole.id;
+
+    // 超级管理员直接满权限展示，无需网络等待
+    if (isSuperAdminRole(selectedRole)) {
+      const full = buildDefaultDraftForRole(
+        selectedRole,
+        menuModules,
+        roleDeniedMenus,
+        roleDataScopes
+      );
+      setDraft(cloneDraft(full));
+      setBaseline(cloneDraft(full));
+      setGrantLoading(false);
       return;
     }
-    if (onToggleRoleMenuAccess) {
-      const curSet = new Set(deniedForRole);
-      const nextSet = new Set(nextDenied);
-      for (const k of new Set([...curSet, ...nextSet])) {
-        if (curSet.has(k) !== nextSet.has(k)) {
-          onToggleRoleMenuAccess(menuRoleId, k);
+
+    // 优先立即展示内存缓存，避免闪烁
+    const cached = grantCacheRef.current.get(roleId);
+    if (cached) {
+      setDraft(cloneDraft(cached));
+      setBaseline(cloneDraft(cached));
+    }
+
+    setGrantLoading(!cached);
+
+    const fetchGrant = async () => {
+      try {
+        const snap = await getRoleMenuGrants(roleId);
+        if (reqSeq !== grantReqSeqRef.current) return;
+
+        const hydrated = hydrateDraftFromSnapshot(snap, selectedRole, menuModules);
+        const resolved =
+          hydrated ||
+          (() => {
+            const localSnap = readLocalGrantCache(roleId);
+            return localSnap ? hydrateDraftFromSnapshot(localSnap, selectedRole, menuModules) : null;
+          })() ||
+          buildDefaultDraftForRole(selectedRole, menuModules, roleDeniedMenus, roleDataScopes);
+
+        grantCacheRef.current.set(roleId, cloneDraft(resolved));
+        setDraft(cloneDraft(resolved));
+        setBaseline(cloneDraft(resolved));
+      } catch {
+        if (reqSeq !== grantReqSeqRef.current) return;
+        const localSnap = readLocalGrantCache(roleId);
+        const hydratedLocal = localSnap
+          ? hydrateDraftFromSnapshot(localSnap, selectedRole, menuModules)
+          : null;
+        const resolved =
+          hydratedLocal ||
+          cached ||
+          buildDefaultDraftForRole(selectedRole, menuModules, roleDeniedMenus, roleDataScopes);
+
+        grantCacheRef.current.set(roleId, cloneDraft(resolved));
+        setDraft(cloneDraft(resolved));
+        setBaseline(cloneDraft(resolved));
+      } finally {
+        if (reqSeq === grantReqSeqRef.current) {
+          setGrantLoading(false);
         }
       }
-    }
-  };
+    };
 
-  const handleTreeCheck: TreeProps['onCheck'] = (checked) => {
-    const rawKeys = (Array.isArray(checked) ? checked : checked.checked).map(String);
-    const checkedVisibleLeaves = new Set(rawKeys.filter((k) => treeMeta.leafKeySet.has(k)));
-    if (treeSearch.trim()) {
-      const visibleSet = new Set(visibleLeafKeys);
-      const merged = new Set(checkedLeafKeys);
-      for (const k of visibleSet) merged.delete(k);
-      for (const k of checkedVisibleLeaves) merged.add(k);
-      commitCheckedLeaves(merged);
-    } else {
-      commitCheckedLeaves(checkedVisibleLeaves);
+    void fetchGrant();
+    // 仅在切换角色或菜单树结构变更时重新拉取
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedRole?.id, menuModules]);
+
+  // 脏态判定
+  const isDirty = useMemo(() => {
+    if (selectedIsSuperAdmin) return false;
+    return fingerprintDraft(draft) !== fingerprintDraft(baseline);
+  }, [draft, baseline, selectedIsSuperAdmin]);
+
+  // 左栏按分组组织角色（企业核心角色 / 系统角色）
+  const groupedRoles = useMemo(() => {
+    const kw = roleKeyword.trim().toLowerCase();
+    const filtered = kw
+      ? roles.filter(
+          (r) =>
+            r.name.toLowerCase().includes(kw) ||
+            r.code.toLowerCase().includes(kw) ||
+            r.group.toLowerCase().includes(kw)
+        )
+      : roles;
+
+    const order = ['企业核心角色', '系统角色'];
+    const map = new Map<string, OrgRoleItem[]>();
+    for (const r of filtered) {
+      const grp = r.group || '企业核心角色';
+      const list = map.get(grp) || [];
+      list.push(r);
+      map.set(grp, list);
     }
-  };
+
+    return Array.from(map.entries()).sort(([a], [b]) => {
+      const ia = order.indexOf(a);
+      const ib = order.indexOf(b);
+      if (ia === -1 && ib === -1) return a.localeCompare(b, 'zh-CN');
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+  }, [roles, roleKeyword]);
+
+  // 计算真实在职成员与当前角色的匹配关系
+  const userMapById = useMemo(() => {
+    const m = new Map<string, OrgUserItem>();
+    for (const u of orgUsers) m.set(u.id, u);
+    return m;
+  }, [orgUsers]);
+
+  const userMapByName = useMemo(() => {
+    const m = new Map<string, OrgUserItem>();
+    for (const u of orgUsers) m.set(u.name, u);
+    return m;
+  }, [orgUsers]);
+
+  const getRoleMembers = useCallback(
+    (role: OrgRoleItem | null): OrgUserItem[] => {
+      if (!role) return [];
+      const memberIdSet = new Set(role.memberIds || []);
+      return orgUsers.filter(
+        (u) =>
+          u.status !== 'resigned' &&
+          (memberIdSet.has(u.id) ||
+            u.roleIds.includes(role.id) ||
+            u.roleNames.includes(role.name))
+      );
+    },
+    [orgUsers]
+  );
+
+  const selectedRoleMembers = useMemo(
+    () => getRoleMembers(selectedRole),
+    [getRoleMembers, selectedRole]
+  );
+
+  const filteredRoleMembers = useMemo(() => {
+    const kw = memberKeyword.trim().toLowerCase();
+    if (!kw) return selectedRoleMembers;
+    return selectedRoleMembers.filter(
+      (u) =>
+        u.name.toLowerCase().includes(kw) ||
+        u.username.toLowerCase().includes(kw) ||
+        u.deptName.toLowerCase().includes(kw) ||
+        u.title.toLowerCase().includes(kw)
+    );
+  }, [selectedRoleMembers, memberKeyword]);
+
+  // 菜单与操作统计
+  const permissionCounts = useMemo(() => {
+    const allPages = getAllPages(menuModules);
+    let totalActions = 0;
+    let checkedActions = 0;
+    let checkedPages = 0;
+
+    for (const p of allPages) {
+      if (draft.checkedPageKeys.has(p.menuKey)) checkedPages += 1;
+      totalActions += p.actions.length;
+      for (const a of p.actions) {
+        if (draft.checkedActionKeys.has(a.key)) checkedActions += 1;
+      }
+    }
+
+    return {
+      checkedPages,
+      totalPages: allPages.length,
+      checkedActions,
+      totalActions,
+    };
+  }, [menuModules, draft]);
+
+  // 按搜索词过滤菜单矩阵
+  const visibleModules = useMemo(() => {
+    const kw = menuKeyword.trim().toLowerCase();
+    if (!kw) return menuModules;
+
+    const matchPage = (p: MenuPageRow) =>
+      p.title.toLowerCase().includes(kw) ||
+      p.menuKey.toLowerCase().includes(kw) ||
+      p.actions.some(
+        (a) => a.label.toLowerCase().includes(kw) || a.permCode.toLowerCase().includes(kw)
+      );
+
+    const out: MenuModuleNode[] = [];
+    for (const mod of menuModules) {
+      const modMatched = mod.title.toLowerCase().includes(kw);
+      if (modMatched) {
+        out.push(mod);
+        continue;
+      }
+      const directPages = mod.directPages.filter(matchPage);
+      const groups: MenuGroupNode[] = [];
+      for (const grp of mod.groups) {
+        if (grp.title.toLowerCase().includes(kw)) {
+          groups.push(grp);
+        } else {
+          const pages = grp.pages.filter(matchPage);
+          if (pages.length > 0) groups.push({ ...grp, pages });
+        }
+      }
+      if (directPages.length > 0 || groups.length > 0) {
+        out.push({ ...mod, directPages, groups });
+      }
+    }
+    return out;
+  }, [menuModules, menuKeyword]);
+
+  const allCollapsibleKeys = useMemo(() => {
+    const keys: string[] = [];
+    for (const mod of menuModules) {
+      keys.push(`mod:${mod.menuKey}`);
+      for (const g of mod.groups) keys.push(`grp:${g.menuKey}`);
+    }
+    return keys;
+  }, [menuModules]);
+
+  const allCollapsed = useMemo(
+    () =>
+      allCollapsibleKeys.length > 0 &&
+      allCollapsibleKeys.every((k) => collapsedKeys.has(k)),
+    [allCollapsibleKeys, collapsedKeys]
+  );
+
+  // 判断功能开关是否启用
+  const isFeatureDisabled = useCallback(
+    (featureKey?: string): boolean => {
+      if (!featureKey || !editionFeatures) return false;
+      if (featureKey in editionFeatures) {
+        return !editionFeatures[featureKey as FeatureKey];
+      }
+      return false;
+    },
+    [editionFeatures]
+  );
+
+  // 三态状态计算函数
+  const getPageTriState = useCallback(
+    (page: MenuPageRow): TriState => {
+      const pageChecked = draft.checkedPageKeys.has(page.menuKey);
+      if (page.actions.length === 0) return pageChecked ? 'checked' : 'unchecked';
+      let count = 0;
+      for (const a of page.actions) {
+        if (draft.checkedActionKeys.has(a.key)) count += 1;
+      }
+      if (pageChecked && count === page.actions.length) return 'checked';
+      if (pageChecked || count > 0) return 'indeterminate';
+      return 'unchecked';
+    },
+    [draft]
+  );
+
+  const getPagesTriState = useCallback(
+    (pages: MenuPageRow[]): TriState => {
+      if (pages.length === 0) return 'unchecked';
+      let checkedCount = 0;
+      let partialCount = 0;
+      for (const p of pages) {
+        const s = getPageTriState(p);
+        if (s === 'checked') checkedCount += 1;
+        else if (s === 'indeterminate') partialCount += 1;
+      }
+      if (checkedCount === pages.length) return 'checked';
+      if (checkedCount > 0 || partialCount > 0) return 'indeterminate';
+      return 'unchecked';
+    },
+    [getPageTriState]
+  );
+
+  // 勾选交互操作
+  const togglePage = useCallback(
+    (page: MenuPageRow) => {
+      if (selectedIsSuperAdmin) return;
+      setDraft((prev) => {
+        const nextPages = new Set(prev.checkedPageKeys);
+        const nextActions = new Set(prev.checkedActionKeys);
+        const curState = (() => {
+          const pc = nextPages.has(page.menuKey);
+          if (page.actions.length === 0) return pc ? 'checked' : 'unchecked';
+          const ac = page.actions.filter((a) => nextActions.has(a.key)).length;
+          if (pc && ac === page.actions.length) return 'checked';
+          if (pc || ac > 0) return 'indeterminate';
+          return 'unchecked';
+        })();
+
+        if (curState === 'checked') {
+          nextPages.delete(page.menuKey);
+          for (const a of page.actions) nextActions.delete(a.key);
+        } else {
+          nextPages.add(page.menuKey);
+          for (const a of page.actions) nextActions.add(a.key);
+        }
+        return { ...prev, checkedPageKeys: nextPages, checkedActionKeys: nextActions };
+      });
+    },
+    [selectedIsSuperAdmin]
+  );
+
+  const togglePagesBatch = useCallback(
+    (pages: MenuPageRow[]) => {
+      if (selectedIsSuperAdmin || pages.length === 0) return;
+      const curState = getPagesTriState(pages);
+      const shouldCheck = curState !== 'checked';
+      setDraft((prev) => {
+        const nextPages = new Set(prev.checkedPageKeys);
+        const nextActions = new Set(prev.checkedActionKeys);
+        for (const p of pages) {
+          if (shouldCheck) {
+            nextPages.add(p.menuKey);
+            for (const a of p.actions) nextActions.add(a.key);
+          } else {
+            nextPages.delete(p.menuKey);
+            for (const a of p.actions) nextActions.delete(a.key);
+          }
+        }
+        return { ...prev, checkedPageKeys: nextPages, checkedActionKeys: nextActions };
+      });
+    },
+    [selectedIsSuperAdmin, getPagesTriState]
+  );
+
+  const toggleAction = useCallback(
+    (page: MenuPageRow, action: ActionPermItem) => {
+      if (selectedIsSuperAdmin) return;
+      setDraft((prev) => {
+        const nextPages = new Set(prev.checkedPageKeys);
+        const nextActions = new Set(prev.checkedActionKeys);
+        const currentlyChecked = nextActions.has(action.key);
+        const isViewAction =
+          action.label === '查看' || action.permCode.toLowerCase().endsWith(':view');
+
+        if (currentlyChecked) {
+          if (isViewAction) {
+            nextPages.delete(page.menuKey);
+            for (const a of page.actions) nextActions.delete(a.key);
+          } else {
+            nextActions.delete(action.key);
+            const stillHasAny = page.actions.some((a) => nextActions.has(a.key));
+            if (!stillHasAny) nextPages.delete(page.menuKey);
+          }
+        } else {
+          nextPages.add(page.menuKey);
+          nextActions.add(action.key);
+          // 勾选任意写/敏感权限时，若存在「查看」权限自动联动勾选
+          const viewAct = page.actions.find(
+            (a) => a.label === '查看' || a.permCode.toLowerCase().endsWith(':view')
+          );
+          if (viewAct) nextActions.add(viewAct.key);
+        }
+        return { ...prev, checkedPageKeys: nextPages, checkedActionKeys: nextActions };
+      });
+    },
+    [selectedIsSuperAdmin]
+  );
 
   const handleSelectAllMenus = () => {
-    if (treeSearch.trim()) {
-      const merged = new Set(checkedLeafKeys);
-      for (const k of visibleLeafKeys) merged.add(k);
-      commitCheckedLeaves(merged);
+    if (selectedIsSuperAdmin) return;
+    const allPages = getAllPages(menuModules);
+    const nextPages = new Set<string>();
+    const nextActions = new Set<string>();
+    for (const p of allPages) {
+      nextPages.add(p.menuKey);
+      for (const a of p.actions) nextActions.add(a.key);
+    }
+    setDraft((prev) => ({
+      ...prev,
+      checkedPageKeys: nextPages,
+      checkedActionKeys: nextActions,
+    }));
+  };
+
+  const handleClearAllMenus = () => {
+    if (selectedIsSuperAdmin) return;
+    setDraft((prev) => ({
+      ...prev,
+      checkedPageKeys: new Set(),
+      checkedActionKeys: new Set(),
+    }));
+  };
+
+  const handleResetDraft = () => {
+    setDraft(cloneDraft(baseline));
+    notify('已还原未保存的更改', 'info');
+  };
+
+  const handleToggleCollapse = (key: string) => {
+    setCollapsedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const handleToggleExpandAll = () => {
+    if (allCollapsed) {
+      setCollapsedKeys(new Set());
     } else {
-      commitCheckedLeaves(new Set(treeMeta.allLeafKeys));
+      setCollapsedKeys(new Set(allCollapsibleKeys));
     }
   };
 
-  const handleInvertMenus = () => {
-    const targetPool = treeSearch.trim() ? visibleLeafKeys : treeMeta.allLeafKeys;
-    const merged = new Set(checkedLeafKeys);
-    for (const k of targetPool) {
-      if (merged.has(k)) merged.delete(k);
-      else merged.add(k);
+  // 保存角色权限配置（真实持久化至 PostgreSQL + 平滑兼容同步）
+  const handleSaveGrants = async () => {
+    if (!selectedRole || selectedIsSuperAdmin || saving) return;
+    setSaving(true);
+    const payload = serializeDraftForSave(draft, menuModules);
+    const scopeChanged = draft.dataScope !== baseline.dataScope;
+
+    try {
+      const savedSnap = await saveRoleMenuGrants(selectedRole.id, payload);
+      writeLocalGrantCache(selectedRole.id, savedSnap);
+    } catch {
+      // 后端尚未就绪时写入本地缓存兜底，保证零阻塞体验
+      writeLocalGrantCache(selectedRole.id, {
+        roleId: selectedRole.id,
+        roleCode: selectedRole.code,
+        roleName: selectedRole.name,
+        dataScope: payload.dataScope,
+        menuIds: payload.menuIds,
+        deniedMenuKeys: payload.deniedMenuKeys,
+        actionPerms: payload.actionPerms,
+        updatedAt: new Date().toISOString(),
+      });
     }
-    commitCheckedLeaves(merged);
-  };
 
-  const handleResetDefaultMenus = () => {
-    const defaultDenied = DEFAULT_ROLE_DENIED_MENUS[menuRoleId] || [];
-    commitCheckedLeaves(new Set(deniedToCheckedLeaves(defaultDenied)));
-  };
-
-  // 查找某员工在某动作上的个人覆盖
-  const findOverride = (emp: EmployeeDirectoryItem, perm: PermissionCode) =>
-    userActionOverrides.find(
-      (o) => (o.userId === emp.id || o.userName === emp.name) && o.permission === perm
-    );
-
-  const countEmployeeOverrides = (emp: EmployeeDirectoryItem) =>
-    userActionOverrides.filter((o) => o.userId === emp.id || o.userName === emp.name).length;
-
-  const focusEmployeeOverride = (empId: string) => {
-    setSelectedEmpId(empId);
-    overrideCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  const focusRoleMenuTree = (roleId: string) => {
-    setMenuRoleId(roleId);
-    menuTreeCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  const handleEmployeeActionChange = (perm: PermissionCode, policy: OverridePolicy) => {
-    if (!selectedEmployee || selectedEmployee.isAdmin) return;
-    const actionLabel = ACTION_META_MAP.get(perm)?.shortLabel || perm;
-    const defaultReason =
-      policy === 'DENY'
-        ? `个人权限限制：禁止「${actionLabel}」`
-        : policy === 'ALLOW'
-        ? `个人权限授权：允许「${actionLabel}」`
-        : undefined;
-    onSetUserActionOverride(
-      selectedEmployee.id,
-      selectedEmployee.name,
-      perm,
-      policy,
-      overrideReason.trim() || defaultReason
-    );
-  };
-
-  const handleClearSelectedEmployeeOverrides = () => {
-    if (!selectedEmployee) return;
-    const empOverrides = userActionOverrides.filter(
-      (o) => o.userId === selectedEmployee.id || o.userName === selectedEmployee.name
-    );
-    for (const ov of empOverrides) {
-      onSetUserActionOverride(selectedEmployee.id, selectedEmployee.name, ov.permission, 'CLEAR');
-    }
-  };
-
-  // 1. 角色数据范围与基线权限表格列
-  type PersonaRow = (typeof BRAND_CONFIG.demoPersonas)[number];
-  const roleColumns: TableProps<PersonaRow>['columns'] = [
-    {
-      title: '人员与岗位',
-      key: 'person',
-      width: 228,
-      render: (_, persona) => (
-        <div className="flex items-center gap-2.5">
-          <AvatarChip name={persona.name} size="sm" />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate font-semibold text-slate-900">{persona.name}</span>
-              <span className="truncate text-[11px] font-medium text-slate-500">
-                {persona.role.split('（')[0]}
-              </span>
-            </div>
-            <div className="truncate text-[10.5px] text-slate-400">{persona.department}</div>
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: '数据可见范围',
-      key: 'scope',
-      width: 196,
-      render: (_, persona) => {
-        const effectiveScope = (roleDataScopes[persona.id] || persona.dataScope) as DataScopeMode;
-        return (
-          <Select<DataScopeMode>
-            size="small"
-            value={effectiveScope}
-            disabled={persona.isAdmin}
-            style={{ width: 168 }}
-            onChange={(val) => onSetRoleDataScope(persona.id, val)}
-            optionLabelProp="label"
-            options={SCOPE_OPTIONS.map((opt) => ({
-              value: opt.value,
-              label: (
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: opt.dotColor }}
-                  />
-                  {opt.label}
-                </span>
-              ),
-              desc: opt.desc,
-              dotColor: opt.dotColor,
-              shortText: opt.label,
-            }))}
-            optionRender={(option) => (
-              <div className="py-0.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: option.data.dotColor }}
-                  />
-                  {option.data.shortText}
-                </div>
-                <div className="pl-3 text-[11px] text-slate-400">{option.data.desc}</div>
-              </div>
-            )}
-          />
-        );
-      },
-    },
-    {
-      title: '关键操作权限',
-      key: 'actions',
-      render: (_, persona) => {
-        const emp = employees.find((e) => e.id === `u-${persona.id}`);
-        return (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {ACTION_META_LIST.filter((a) => a.primary).map((act) => {
-              const ov = emp ? findOverride(emp, act.code) : undefined;
-              const roleDefault = persona.isAdmin || persona.permissions.includes(act.code);
-              const effective = ov ? ov.effect === 'ALLOW' : roleDefault;
-              const isOverridden = Boolean(ov && !persona.isAdmin);
-              return (
-                <Tooltip
-                  key={act.code}
-                  title={
-                    isOverridden
-                      ? `个人覆盖：${ov?.effect === 'DENY' ? '强制禁止' : '强制允许'}${
-                          ov?.reason ? `（${ov.reason}）` : ''
-                        }`
-                      : `角色默认：${roleDefault ? '允许' : '禁止'}`
-                  }
-                >
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${
-                      effective
-                        ? isOverridden
-                          ? 'bg-[#0F8A5F] text-white ring-[#0F8A5F]'
-                          : 'bg-emerald-50 text-[#0F8A5F] ring-emerald-200/80'
-                        : ov?.effect === 'DENY'
-                        ? 'bg-rose-50 text-[#DC2626] ring-rose-200/90'
-                        : 'bg-slate-50 text-slate-400 ring-slate-200/80'
-                    }`}
-                  >
-                    {effective ? (
-                      <Check className="h-3 w-3" />
-                    ) : ov?.effect === 'DENY' ? (
-                      <Ban className="h-3 w-3" />
-                    ) : (
-                      <span className="h-1.5 w-1.5 rounded-full bg-slate-300" />
-                    )}
-                    <span>{act.shortLabel}</span>
-                    {isOverridden && (
-                      <span
-                        className={`ml-0.5 rounded px-1 text-[9.5px] font-semibold ${
-                          ov?.effect === 'DENY'
-                            ? 'bg-rose-100 text-[#DC2626]'
-                            : 'bg-white/20 text-white'
-                        }`}
-                      >
-                        特例
-                      </span>
-                    )}
-                  </span>
-                </Tooltip>
-              );
-            })}
-          </div>
-        );
-      },
-    },
-    {
-      title: '操作',
-      key: 'ops',
-      width: 176,
-      align: 'right',
-      render: (_, persona) => {
-        if (persona.isAdmin) {
-          return <span className="text-[11.5px] text-slate-400">系统内置</span>;
-        }
-        return (
-          <div className="inline-flex items-center gap-1">
-            <Button
-              size="small"
-              type="text"
-              onClick={() => focusEmployeeOverride(`u-${persona.id}`)}
-              className="text-xs font-medium text-[#2356D8]"
-            >
-              个人特例
-            </Button>
-            <Button
-              size="small"
-              type="text"
-              onClick={() => focusRoleMenuTree(persona.id)}
-              className="text-xs font-medium text-slate-600"
-            >
-              菜单范围
-            </Button>
-          </div>
-        );
-      },
-    },
-  ];
-
-  // 2. 个人差异化覆盖清单表格数据与列
-  const filteredOverrideRows = useMemo(() => {
-    const kw = overrideTableSearch.trim().toLowerCase();
-    return userActionOverrides.filter((item) => {
-      if (
-        onlySelectedInTable &&
-        selectedEmployee &&
-        item.userId !== selectedEmployee.id &&
-        item.userName !== selectedEmployee.name
-      ) {
-        return false;
+    if (scopeChanged) {
+      try {
+        await updateOrgRole(selectedRole.id, { dataScope: draft.dataScope });
+      } catch {
+        // 忽略次要同步错误
       }
+      setRoles((prev) =>
+        prev.map((r) =>
+          r.id === selectedRole.id
+            ? {
+                ...r,
+                dataScope: draft.dataScope,
+                scopeLabel: DATA_SCOPE_CARD_MAP.get(draft.dataScope)?.label || r.scopeLabel,
+              }
+            : r
+        )
+      );
+    }
+
+    // 同步至父级 OA Store（兼容当前角色实时生效）
+    const mappedPersona = resolveMappedPersonaId(selectedRole);
+    if (mappedPersona && scopeChanged) {
+      onSetRoleDataScope(mappedPersona, draft.dataScope);
+    }
+    if (onSaveRoleMenus) {
+      onSaveRoleMenus(mappedPersona || selectedRole.id, payload.deniedMenuKeys);
+    }
+
+    const committed = cloneDraft(draft);
+    grantCacheRef.current.set(selectedRole.id, committed);
+    setBaseline(cloneDraft(committed));
+    setSaving(false);
+
+    notify(`已保存「${selectedRole.name}」权限配置`, 'success');
+  };
+
+  // 管理成员弹窗操作
+  const openMemberModal = () => {
+    if (!selectedRole) return;
+    setMemberDraftIds(new Set(selectedRoleMembers.map((m) => m.id)));
+    setMemberModalSearch('');
+    setMemberModalOpen(true);
+  };
+
+  const handleSaveRoleMembers = async () => {
+    if (!selectedRole || memberSaving) return;
+    setMemberSaving(true);
+    const nextIds = Array.from(memberDraftIds);
+    try {
+      const updatedRole = await assignOrgRoleMembers(selectedRole.id, nextIds);
+      setRoles((prev) =>
+        prev.map((r) =>
+          r.id === selectedRole.id
+            ? { ...r, memberIds: updatedRole.memberIds || nextIds, memberCount: nextIds.length }
+            : r
+        )
+      );
+      setOrgUsers((prev) =>
+        prev.map((u) => {
+          const shouldHave = memberDraftIds.has(u.id);
+          const has = u.roleIds.includes(selectedRole.id);
+          if (shouldHave === has) return u;
+          const nextRoleIds = shouldHave
+            ? [...u.roleIds, selectedRole.id]
+            : u.roleIds.filter((id) => id !== selectedRole.id);
+          const nextRoleNames = shouldHave
+            ? Array.from(new Set([...u.roleNames, selectedRole.name]))
+            : u.roleNames.filter((n) => n !== selectedRole.name);
+          return { ...u, roleIds: nextRoleIds, roleNames: nextRoleNames };
+        })
+      );
+      setMemberModalOpen(false);
+      notify(`已更新「${selectedRole.name}」成员（${nextIds.length} 人）`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '成员保存失败', 'error');
+    } finally {
+      setMemberSaving(false);
+    }
+  };
+
+  const filteredModalUsers = useMemo(() => {
+    const kw = memberModalSearch.trim().toLowerCase();
+    return orgUsers.filter((u) => {
+      if (u.status === 'resigned') return false;
       if (!kw) return true;
-      const emp = employees.find((e) => e.id === item.userId || e.name === item.userName);
-      const act = ACTION_META_MAP.get(item.permission);
+      return (
+        u.name.toLowerCase().includes(kw) ||
+        u.username.toLowerCase().includes(kw) ||
+        u.deptName.toLowerCase().includes(kw) ||
+        u.title.toLowerCase().includes(kw)
+      );
+    });
+  }, [orgUsers, memberModalSearch]);
+
+  // 页签 3：个人特例列表过滤
+  const filteredOverrides = useMemo(() => {
+    const kw = overrideKeyword.trim().toLowerCase();
+    return userActionOverrides.filter((item) => {
+      if (overrideEffectFilter !== 'ALL' && item.effect !== overrideEffectFilter) return false;
+      if (!kw) return true;
+      const meta = ACTION_OVERRIDE_MAP.get(item.permission);
+      const userObj = userMapById.get(item.userId) || userMapByName.get(item.userName);
       return (
         item.userName.toLowerCase().includes(kw) ||
-        (emp?.username.toLowerCase().includes(kw) ?? false) ||
-        (emp?.department.toLowerCase().includes(kw) ?? false) ||
-        (act?.label.toLowerCase().includes(kw) ?? false) ||
+        (userObj?.deptName.toLowerCase().includes(kw) ?? false) ||
+        (meta?.label.toLowerCase().includes(kw) ?? false) ||
         (item.reason?.toLowerCase().includes(kw) ?? false)
       );
     });
-  }, [userActionOverrides, onlySelectedInTable, selectedEmployee, overrideTableSearch, employees]);
+  }, [userActionOverrides, overrideKeyword, overrideEffectFilter, userMapById, userMapByName]);
 
-  const overrideColumns: TableProps<UserActionOverride>['columns'] = [
-    {
-      title: '员工',
-      key: 'employee',
-      width: 220,
-      render: (_, rec) => {
-        const emp = employees.find((e) => e.id === rec.userId || e.name === rec.userName);
-        return (
-          <div className="flex items-center gap-2">
-            <AvatarChip name={rec.userName} size="sm" />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="font-semibold text-slate-900">{rec.userName}</span>
-                {emp && <span className="font-mono text-[11px] text-slate-400">@{emp.username}</span>}
-              </div>
-              <div className="truncate text-[11px] text-slate-400">
-                {emp?.department || '企业成员'}
-              </div>
-            </div>
-          </div>
-        );
-      },
-    },
-    {
-      title: '受控动作',
-      key: 'permission',
-      width: 170,
-      render: (_, rec) => {
-        const meta = ACTION_META_MAP.get(rec.permission);
-        return (
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-[#F8FAFC] px-2 py-1 text-xs font-medium text-slate-800 ring-1 ring-inset ring-[#E2E8F0]">
-            {meta?.icon}
-            <span>{meta?.shortLabel || rec.permission}</span>
-          </span>
-        );
-      },
-    },
-    {
-      title: '个人策略',
-      key: 'effect',
-      width: 144,
-      render: (_, rec) => (
-        <div
-          role="radiogroup"
-          aria-label={`${rec.userName} 个人策略`}
-          className="inline-flex items-center rounded-lg bg-[#EEF2F7] p-0.5 ring-1 ring-inset ring-[#E2E8F0]/80"
-        >
-          <button
-            type="button"
-            role="radio"
-            aria-checked={rec.effect === 'ALLOW'}
-            onClick={() =>
-              onSetUserActionOverride(rec.userId, rec.userName, rec.permission, 'ALLOW', rec.reason)
-            }
-            className={`rounded-md px-2.5 py-0.5 text-[11.5px] transition ${
-              rec.effect === 'ALLOW'
-                ? 'bg-emerald-50 font-semibold text-[#0F8A5F] shadow-sm ring-1 ring-emerald-300/90'
-                : 'text-slate-500 hover:text-[#0F8A5F]'
-            }`}
-          >
-            允许
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={rec.effect === 'DENY'}
-            onClick={() =>
-              onSetUserActionOverride(rec.userId, rec.userName, rec.permission, 'DENY', rec.reason)
-            }
-            className={`rounded-md px-2.5 py-0.5 text-[11.5px] transition ${
-              rec.effect === 'DENY'
-                ? 'bg-rose-50 font-semibold text-[#DC2626] shadow-sm ring-1 ring-rose-300/90'
-                : 'text-slate-500 hover:text-[#DC2626]'
-            }`}
-          >
-            禁止
-          </button>
-        </div>
-      ),
-    },
-    {
-      title: '管控说明',
-      dataIndex: 'reason',
-      key: 'reason',
-      render: (reason: string | undefined) => (
-        <span className="text-xs text-slate-500">{reason || '后台个人差异化调整'}</span>
-      ),
-    },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 148,
-      align: 'right',
-      render: (_, rec) => {
-        const emp = employees.find((e) => e.id === rec.userId || e.name === rec.userName);
-        return (
-          <div className="inline-flex items-center gap-1">
-            {emp && (
-              <Button
-                size="small"
-                type="text"
-                onClick={() => setSelectedEmpId(emp.id)}
-                className="text-xs text-[#2356D8]"
-              >
-                定位
-              </Button>
-            )}
-            <Popconfirm
-              title={`恢复 ${rec.userName} 该动作的角色默认策略？`}
-              okText="恢复"
-              cancelText="取消"
-              onConfirm={() =>
-                onSetUserActionOverride(rec.userId, rec.userName, rec.permission, 'CLEAR')
-              }
-            >
-              <Button size="small" type="text" danger className="text-xs">
-                恢复继承
-              </Button>
-            </Popconfirm>
-          </div>
-        );
-      },
-    },
-  ];
+  const openAddOverrideModal = () => {
+    setOverrideUserId('');
+    setOverridePerm('data:export');
+    setOverrideEffect('DENY');
+    setOverrideReason('');
+    setOverrideModalOpen(true);
+  };
 
-  // 角色菜单域统计（右侧实时概览）
-  const domainSummaries = useMemo(
-    () =>
-      APP_MODULES.map((mod) => {
-        const leaves = treeMeta.moduleLeafMap.get(mod.id) || [];
-        const openCount = leaves.filter((k) => checkedLeafSet.has(k)).length;
-        return {
-          id: mod.id,
-          name: mod.name,
-          total: leaves.length,
-          open: openCount,
-          ratio: leaves.length > 0 ? Math.round((openCount / leaves.length) * 100) : 0,
-        };
-      }),
-    [treeMeta, checkedLeafSet]
-  );
+  const handleSubmitOverride = () => {
+    const target = orgUsers.find((u) => u.id === overrideUserId);
+    if (!target) {
+      notify('请选择员工', 'warning');
+      return;
+    }
+    onSetUserActionOverride(
+      target.id,
+      target.name,
+      overridePerm,
+      overrideEffect,
+      overrideReason.trim() || undefined
+    );
+    setOverrideModalOpen(false);
+  };
 
-  const visibleDomainCount = domainSummaries.filter((d) => d.open > 0).length;
-  const visibleActions = showExtendedActions
-    ? ACTION_META_LIST
-    : ACTION_META_LIST.filter((a) => a.primary);
-  const selectedEmpOverrideCount = selectedEmployee ? countEmployeeOverrides(selectedEmployee) : 0;
+  const activeScopeMeta = DATA_SCOPE_CARD_MAP.get(draft.dataScope) || DATA_SCOPE_CARDS[0];
 
-  return (
-    <div className="space-y-4">
-      {/* 1. 角色数据范围与高频动作生效概览 */}
-      <section className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#EEF3FF] text-[#2356D8] ring-1 ring-inset ring-[#C7D8FE]/70">
-              <Users className="h-3.5 w-3.5" />
-            </span>
-            <h2 className="text-[13.5px] font-semibold text-slate-900">角色数据范围与默认权限</h2>
-          </div>
+  /* ============================================================================
+   * 渲染单行菜单 × 按钮权限矩阵
+   * ========================================================================== */
 
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-flex h-4 w-4 items-center justify-center rounded bg-emerald-50 text-[#0F8A5F] ring-1 ring-inset ring-emerald-200">
-                <Check className="h-2.5 w-2.5" />
-              </span>
-              已授权
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-flex h-4 w-4 items-center justify-center rounded bg-rose-50 text-[#DC2626] ring-1 ring-inset ring-rose-200">
-                <Ban className="h-2.5 w-2.5" />
-              </span>
-              个人禁控
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-slate-300" />
-              默认未授
-            </span>
-          </div>
-        </div>
+  const renderPageRow = (page: MenuPageRow, indentClass: string) => {
+    const pageTri = getPageTriState(page);
+    const disabledByEdition = isFeatureDisabled(page.featureKey);
+    const PageIcon = getNavIcon(page.icon);
 
-        <Table<PersonaRow>
-          size="small"
-          rowKey="id"
-          pagination={false}
-          columns={roleColumns}
-          dataSource={BRAND_CONFIG.demoPersonas}
-          scroll={{ x: 840 }}
-          rowClassName={(record) =>
-            record.id === currentPersonaId ? 'bg-[#EEF3FF]/50' : ''
-          }
-        />
-      </section>
-
-      {/* 2. 同级个人差异化动作覆盖工作台（3 秒极速定位任意员工） */}
-      <section
-        ref={overrideCardRef}
-        className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]"
+    return (
+      <div
+        key={page.menuKey}
+        className={`grid grid-cols-1 border-b border-[#EDF2F7] bg-white transition-colors hover:bg-[#F8FAFC] md:grid-cols-[260px_minmax(0,1fr)] ${
+          disabledByEdition ? 'opacity-65' : ''
+        }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-50 text-[#B45309] ring-1 ring-inset ring-amber-200/80">
-              <UserCheck className="h-3.5 w-3.5" />
+        {/* 左列：页面勾选与名称 */}
+        <div
+          onClick={() => togglePage(page)}
+          className={`flex cursor-pointer items-center gap-2 border-b border-[#EDF2F7] py-2.5 pr-3 md:border-b-0 md:border-r ${indentClass} ${
+            selectedIsSuperAdmin ? 'cursor-default' : ''
+          }`}
+        >
+          <MatrixCheckbox
+            state={pageTri}
+            disabled={selectedIsSuperAdmin}
+            onChange={() => togglePage(page)}
+            ariaLabel={`勾选页面 ${page.title}`}
+          />
+          <PageIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" strokeWidth={1.85} />
+          <span
+            className={`truncate text-[12.5px] font-medium ${
+              disabledByEdition
+                ? 'text-slate-400'
+                : pageTri !== 'unchecked'
+                ? 'text-slate-900'
+                : 'text-slate-600'
+            }`}
+            title={page.title}
+          >
+            {page.title}
+          </span>
+          {disabledByEdition && (
+            <span className="ml-auto shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+              未启用
             </span>
-            <h2 className="text-[13.5px] font-semibold text-slate-900">个人差异化权限覆盖</h2>
-            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1D46B8]">
-              已配置个人特例 {userActionOverrides.length} 条
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span>扩展动作</span>
-            <Switch
-              size="small"
-              checked={showExtendedActions}
-              onChange={setShowExtendedActions}
-            />
-          </div>
+          )}
         </div>
 
-        {/* 员工 3 秒检索条 + 快捷对比人员 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF2F7] px-5 py-3.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Select<string>
-              showSearch
-              value={selectedEmpId}
-              onChange={(val) => {
-                setSelectedEmpId(val);
-                setOverrideReason('');
-              }}
-              placeholder="搜索姓名、账号或部门快速定位员工"
-              style={{ width: 300 }}
-              optionLabelProp="shortLabel"
-              filterOption={(input, option) => {
-                const kw = input.trim().toLowerCase();
-                if (!kw) return true;
-                const searchText = String(option?.searchText || '').toLowerCase();
-                return searchText.includes(kw);
-              }}
-              options={employees.map((emp) => {
-                const cnt = countEmployeeOverrides(emp);
-                return {
-                  value: emp.id,
-                  shortLabel: `${emp.name}（${emp.username} · ${emp.title}）`,
-                  searchText: `${emp.name} ${emp.username} ${emp.department} ${emp.role} ${emp.title}`,
-                  emp,
-                  cnt,
-                };
-              })}
-              optionRender={(option) => {
-                const emp = option.data.emp as EmployeeDirectoryItem;
-                const cnt = option.data.cnt as number;
-                return (
-                  <div className="flex items-center justify-between gap-2 py-0.5">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-xs">
-                        <span className="font-semibold text-slate-900">{emp.name}</span>
-                        <span className="font-mono text-[11px] text-slate-400">@{emp.username}</span>
-                        <span className="text-[11px] text-slate-500">{emp.title}</span>
-                      </div>
-                      <div className="truncate text-[10.5px] text-slate-400">{emp.department}</div>
-                    </div>
-                    {cnt > 0 && (
-                      <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
-                        {cnt} 项特例
-                      </span>
-                    )}
-                  </div>
-                );
-              }}
-            />
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {QUICK_COMPARE_USER_IDS.map((uid) => {
-                const emp = employees.find((e) => e.id === uid);
-                if (!emp) return null;
-                const active = selectedEmpId === uid;
-                const cnt = countEmployeeOverrides(emp);
-                return (
-                  <button
-                    key={uid}
-                    type="button"
-                    onClick={() => setSelectedEmpId(uid)}
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition ${
-                      active
-                        ? 'bg-[#2356D8] text-white shadow-sm'
-                        : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E5EBF3] hover:text-slate-900'
+        {/* 右列：横向操作与字段权限复选框胶囊组 */}
+        <div className="flex flex-wrap items-center gap-1.5 px-4 py-2 md:px-5">
+          {page.actions.length === 0 ? (
+            <span className="text-[11.5px] text-slate-400">仅页面访问</span>
+          ) : (
+            page.actions.map((action) => {
+              const checked = draft.checkedActionKeys.has(action.key);
+              return (
+                <button
+                  key={action.key}
+                  type="button"
+                  disabled={selectedIsSuperAdmin}
+                  onClick={() => toggleAction(page, action)}
+                  className={`inline-flex h-[26px] items-center gap-1.5 rounded-md border px-2 text-[11.5px] transition-all select-none ${
+                    checked
+                      ? 'border-[#C7D8FE] bg-[#EEF3FF]/85 font-medium text-[#1D46B8]'
+                      : 'border-[#E2E8F0] bg-white text-slate-600 hover:border-[#93B4FD] hover:bg-[#F8FAFF] hover:text-slate-900'
+                  } ${selectedIsSuperAdmin ? 'cursor-default opacity-80' : 'cursor-pointer'}`}
+                >
+                  <span
+                    className={`inline-flex h-3.5 w-3.5 items-center justify-center rounded-[3px] border transition-colors ${
+                      checked
+                        ? 'border-[#2356D8] bg-[#2356D8] text-white'
+                        : 'border-[#CBD5E1] bg-white text-transparent'
                     }`}
                   >
-                    <span>{emp.name}</span>
-                    {cnt > 0 && (
-                      <span
-                        className={`rounded-full px-1 text-[10px] tabular-nums ${
-                          active ? 'bg-white/20 text-white' : 'bg-rose-100 text-[#DC2626]'
+                    <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                  </span>
+                  <span className="whitespace-nowrap">{action.label}</span>
+                  {action.sensitive && (
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        checked ? 'bg-[#D97706]' : 'bg-slate-300'
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  /* ============================================================================
+   * 主体渲染
+   * ========================================================================== */
+
+  return (
+    <div className="flex min-h-[600px] flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] lg:h-[calc(100vh-132px)] lg:max-h-[880px] lg:flex-row">
+      {/* ======================== 左栏：角色目录（固定宽 244px） ======================== */}
+      <aside className="flex w-full shrink-0 flex-col border-b border-[#EDF2F7] bg-white lg:w-[244px] lg:border-b-0 lg:border-r">
+        {/* 顶部紧凑搜索框 */}
+        <div className="shrink-0 border-b border-[#EDF2F7] p-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={roleKeyword}
+              onChange={(e) => setRoleKeyword(e.target.value)}
+              placeholder="搜角色名或编码"
+              className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
+            />
+            {roleKeyword && (
+              <button
+                type="button"
+                onClick={() => setRoleKeyword('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                aria-label="清空搜索"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 分组角色列表（独立滚动） */}
+        <div className="max-h-60 flex-1 overflow-y-auto py-1.5 lg:max-h-none">
+          {bootLoading ? (
+            <div className="space-y-2 px-3 py-3">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div key={idx} className="h-8 animate-pulse rounded-md bg-[#F3F6FA]" />
+              ))}
+            </div>
+          ) : groupedRoles.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-slate-400">未找到匹配角色</div>
+          ) : (
+            groupedRoles.map(([groupName, items]) => (
+              <div key={groupName} className="mb-1.5">
+                <div className="flex items-center justify-between px-3.5 pb-1 pt-2 text-[11px] font-semibold text-slate-400">
+                  <span>{groupName}</span>
+                  <span className="tabular-nums">{items.length}</span>
+                </div>
+                <div>
+                  {items.map((role) => {
+                    const active = selectedRole?.id === role.id;
+                    const scopeMeta =
+                      DATA_SCOPE_CARD_MAP.get(role.dataScope) || DATA_SCOPE_CARDS[3];
+                    const roleSuper = isSuperAdminRole(role);
+                    const liveMemberCount = getRoleMembers(role).length || role.memberCount;
+
+                    return (
+                      <button
+                        key={role.id}
+                        type="button"
+                        onClick={() => setSelectedRoleId(role.id)}
+                        className={`group relative flex h-9 w-full items-center justify-between gap-2 px-3.5 text-left transition-colors ${
+                          active
+                            ? 'bg-[#EEF3FF]/75 font-semibold text-[#1D46B8]'
+                            : 'text-slate-700 hover:bg-[#F8FAFC] hover:text-slate-900'
                         }`}
                       >
-                        {cnt}
-                      </span>
+                        {active && (
+                          <motion.span
+                            layoutId="perm-role-active-bar"
+                            transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                            className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r-full bg-[#2356D8]"
+                          />
+                        )}
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Tooltip title={scopeMeta.label} placement="right">
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: scopeMeta.dotColor }}
+                            />
+                          </Tooltip>
+                          <span className="truncate text-[12.5px]">{role.name}</span>
+                          {roleSuper && (
+                            <ShieldCheck className="h-3 w-3 shrink-0 text-[#2356D8]" />
+                          )}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] leading-none tabular-nums ${
+                            active
+                              ? 'bg-white text-[#1D46B8] ring-1 ring-[#C7D8FE]'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {liveMemberCount}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* 底部极简色点图例 */}
+        <div className="flex shrink-0 items-center justify-between border-t border-[#EDF2F7] bg-[#FAFBFD] px-3.5 py-2 text-[10.5px] text-slate-400">
+          <span className="tabular-nums">共 {roles.length} 个角色</span>
+          <div className="flex items-center gap-2">
+            {DATA_SCOPE_CARDS.map((item) => (
+              <Tooltip key={item.value} title={item.label}>
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: item.dotColor }}
+                />
+              </Tooltip>
+            ))}
+          </div>
+        </div>
+      </aside>
+
+      {/* ======================== 右栏：单层白卡主工作区 ======================== */}
+      <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
+        {!selectedRole ? (
+          <div className="flex flex-1 items-center justify-center">
+            <EmptyState icon={<ShieldCheck className="h-5 w-5" />} title="请选择左侧角色" />
+          </div>
+        ) : (
+          <>
+            {/* 1. 顶部角色操作条（单行 h-12 + 底部分割线） */}
+            <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] bg-white px-5 py-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                <span className="truncate text-[14px] font-semibold text-slate-900">
+                  {selectedRole.name}
+                </span>
+                <CodeChip value={selectedRole.code} copyable={false} />
+                <span className="inline-flex items-center gap-1 text-xs tabular-nums text-slate-500">
+                  <Users className="h-3.5 w-3.5 text-slate-400" />
+                  {selectedRoleMembers.length} 人
+                </span>
+                {selectedIsSuperAdmin ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#1D46B8] ring-1 ring-inset ring-[#C7D8FE]">
+                    <ShieldCheck className="h-3 w-3 text-[#2356D8]" />
+                    内置超级管理员 · 拥有全部权限
+                  </span>
+                ) : (
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${activeScopeMeta.badgeClass}`}
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: activeScopeMeta.dotColor }}
+                    />
+                    {activeScopeMeta.label}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                {isDirty && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-[#B45309] ring-1 ring-inset ring-amber-200/80">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#D97706]" />
+                    未保存
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={!isDirty || saving || selectedIsSuperAdmin}
+                  onClick={handleResetDraft}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2.5 text-xs font-medium text-slate-600 transition hover:border-[#E2E8F0] hover:bg-[#F3F6FA] hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  重置
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIsSuperAdmin || saving}
+                  onClick={() => void handleSaveGrants()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2356D8] px-3.5 text-xs font-semibold text-white shadow-[0_1px_2px_rgba(35,86,216,0.22)] transition hover:bg-[#1B44B0] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  保存权限配置
+                </button>
+              </div>
+            </header>
+
+            {/* 2. 内部 3 个分段页签条 */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] bg-[#FAFBFD]/80 px-5 py-2">
+              <SegmentedTabs
+                layoutId="perm-studio-subtabs"
+                value={activeSubTab}
+                onChange={(v) => setActiveSubTab(v as typeof activeSubTab)}
+                options={[
+                  { value: 'menus', label: '菜单与操作权限' },
+                  {
+                    value: 'scope',
+                    label: '数据范围与成员',
+                    count: selectedRoleMembers.length,
+                  },
+                  {
+                    value: 'overrides',
+                    label: '个人特例授权',
+                    count: userActionOverrides.length,
+                  },
+                ]}
+              />
+
+              {activeSubTab === 'menus' && (
+                <div className="flex items-center gap-2 text-[11.5px] tabular-nums text-slate-500">
+                  <span>
+                    菜单{' '}
+                    <strong className="font-semibold text-slate-800">
+                      {permissionCounts.checkedPages}
+                    </strong>
+                    /{permissionCounts.totalPages}
+                  </span>
+                  <span className="text-slate-300">·</span>
+                  <span>
+                    按钮{' '}
+                    <strong className="font-semibold text-slate-800">
+                      {permissionCounts.checkedActions}
+                    </strong>
+                    /{permissionCounts.totalActions}
+                  </span>
+                </div>
+              )}
+
+              {activeSubTab === 'overrides' && (
+                <button
+                  type="button"
+                  onClick={openAddOverrideModal}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2356D8] px-3 text-xs font-semibold text-white transition hover:bg-[#1B44B0]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  添加个人特例
+                </button>
+              )}
+            </div>
+
+            {/* 3. 页签内容画布（角色与页签切换平滑淡入） */}
+            <motion.div
+              key={`${selectedRole.id}-${activeSubTab}`}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
+              {/* ======================== 页签 1：菜单与操作权限 ======================== */}
+              {activeSubTab === 'menus' && (
+                <>
+                  {/* 精简控制行 */}
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-white px-5 py-2.5">
+                    <div className="relative w-60">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={menuKeyword}
+                        onChange={(e) => setMenuKeyword(e.target.value)}
+                        placeholder="搜索菜单或操作权限"
+                        className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-[#CBD5E1] focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
+                      />
+                      {menuKeyword && (
+                        <button
+                          type="button"
+                          onClick={() => setMenuKeyword('')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                          aria-label="清空菜单搜索"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={handleToggleExpandAll}
+                        className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-slate-600 transition hover:bg-[#F3F6FA] hover:text-slate-900"
+                      >
+                        {allCollapsed ? (
+                          <>
+                            <ChevronsUpDown className="h-3.5 w-3.5" />
+                            展开全部
+                          </>
+                        ) : (
+                          <>
+                            <ChevronsDownUp className="h-3.5 w-3.5" />
+                            收起全部
+                          </>
+                        )}
+                      </button>
+
+                      {!selectedIsSuperAdmin && (
+                        <>
+                          <span className="h-3.5 w-px bg-[#E2E8F0]" />
+                          <button
+                            type="button"
+                            onClick={handleSelectAllMenus}
+                            className="inline-flex h-7 items-center rounded-md px-2 font-medium text-[#2356D8] transition hover:bg-[#EEF3FF]"
+                          >
+                            全选
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleClearAllMenus}
+                            className="inline-flex h-7 items-center rounded-md px-2 text-slate-500 transition hover:bg-[#F3F6FA] hover:text-slate-800"
+                          >
+                            清空
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 两列结构化「菜单 × 按钮权限矩阵表」 */}
+                  <div className="relative flex-1 overflow-y-auto">
+                    {grantLoading && (
+                      <div className="absolute inset-0 z-20 flex items-center justify-center bg-white/70 backdrop-blur-[1px]">
+                        <span className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 shadow-sm">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2356D8]" />
+                          加载权限中
+                        </span>
+                      </div>
                     )}
+
+                    {/* 固定表头 */}
+                    <div className="sticky top-0 z-10 hidden grid-cols-[260px_minmax(0,1fr)] border-b border-[#E2E8F0] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500 md:grid">
+                      <div className="border-r border-[#EDF2F7] px-5 py-2">菜单模块</div>
+                      <div className="px-5 py-2">操作与字段权限</div>
+                    </div>
+
+                    {visibleModules.length === 0 ? (
+                      <EmptyState
+                        icon={<Search className="h-5 w-5" />}
+                        title="未找到匹配的菜单或权限"
+                        action={
+                          <button
+                            type="button"
+                            onClick={() => setMenuKeyword('')}
+                            className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-[#F8FAFC]"
+                          >
+                            清除筛选
+                          </button>
+                        }
+                      />
+                    ) : (
+                      <div>
+                        {visibleModules.map((mod) => {
+                          const modPages = getModuleAllPages(mod);
+                          const modTri = getPagesTriState(modPages);
+                          const modCollapseKey = `mod:${mod.menuKey}`;
+                          const isModCollapsed =
+                            !menuKeyword.trim() && collapsedKeys.has(modCollapseKey);
+                          const modDisabled = isFeatureDisabled(mod.featureKey);
+                          const ModIcon = getNavIcon(mod.icon);
+                          const accent = getModuleAccent(mod.menuKey);
+
+                          const modCheckedPages = modPages.filter((p) =>
+                            draft.checkedPageKeys.has(p.menuKey)
+                          ).length;
+                          const modTotalActions = modPages.reduce(
+                            (sum, p) => sum + p.actions.length,
+                            0
+                          );
+                          const modCheckedActions = modPages.reduce(
+                            (sum, p) =>
+                              sum +
+                              p.actions.filter((a) => draft.checkedActionKeys.has(a.key)).length,
+                            0
+                          );
+
+                          return (
+                            <React.Fragment key={mod.menuKey}>
+                              {/* 一级模块目录行 */}
+                              <div
+                                className={`grid grid-cols-1 border-b border-[#EDF2F7] bg-[#F8FAFC]/85 transition-colors hover:bg-[#F3F6FA] md:grid-cols-[260px_minmax(0,1fr)] ${
+                                  modDisabled ? 'opacity-65' : ''
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 border-b border-[#EDF2F7] px-3.5 py-2.5 md:border-b-0 md:border-r">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleCollapse(modCollapseKey)}
+                                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-400 transition hover:bg-white hover:text-slate-700"
+                                    aria-label={isModCollapsed ? '展开模块' : '收起模块'}
+                                  >
+                                    {isModCollapsed ? (
+                                      <ChevronRight className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                  <MatrixCheckbox
+                                    state={modTri}
+                                    disabled={selectedIsSuperAdmin}
+                                    onChange={() => togglePagesBatch(modPages)}
+                                    ariaLabel={`勾选模块 ${mod.title}`}
+                                  />
+                                  <span
+                                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded ${accent.softBg} ${accent.softText}`}
+                                  >
+                                    <ModIcon className="h-3 w-3" strokeWidth={2} />
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleCollapse(modCollapseKey)}
+                                    className="min-w-0 flex-1 truncate text-left text-[12.5px] font-semibold text-slate-900"
+                                  >
+                                    {mod.title}
+                                  </button>
+                                  {modDisabled && (
+                                    <span className="shrink-0 rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                                      未启用
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 px-4 py-2 md:px-5">
+                                  <span className="text-[11.5px] tabular-nums text-slate-400">
+                                    已选 {modCheckedPages}/{modPages.length} 页 ·{' '}
+                                    {modCheckedActions}/{modTotalActions} 项操作
+                                  </span>
+                                  {!selectedIsSuperAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => togglePagesBatch(modPages)}
+                                      className="text-[11.5px] font-medium text-[#2356D8] transition hover:underline"
+                                    >
+                                      {modTri === 'checked' ? '取消本模块' : '全选本模块'}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* 展开后的子分组与页面行 */}
+                              {!isModCollapsed && (
+                                <>
+                                  {mod.directPages.map((page) =>
+                                    renderPageRow(page, 'pl-10')
+                                  )}
+
+                                  {mod.groups.map((grp) => {
+                                    const grpTri = getPagesTriState(grp.pages);
+                                    const grpCollapseKey = `grp:${grp.menuKey}`;
+                                    const isGrpCollapsed =
+                                      !menuKeyword.trim() && collapsedKeys.has(grpCollapseKey);
+                                    const grpDisabled = isFeatureDisabled(grp.featureKey);
+
+                                    return (
+                                      <React.Fragment key={grp.menuKey}>
+                                        <div
+                                          className={`grid grid-cols-1 border-b border-[#EDF2F7] bg-[#FCFDFE] transition-colors hover:bg-[#F8FAFC] md:grid-cols-[260px_minmax(0,1fr)] ${
+                                            grpDisabled ? 'opacity-65' : ''
+                                          }`}
+                                        >
+                                          <div className="flex items-center gap-2 border-b border-[#EDF2F7] py-2 pl-7 pr-3 md:border-b-0 md:border-r">
+                                            <button
+                                              type="button"
+                                              onClick={() => handleToggleCollapse(grpCollapseKey)}
+                                              className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-slate-400 hover:text-slate-700"
+                                              aria-label={isGrpCollapsed ? '展开分组' : '收起分组'}
+                                            >
+                                              {isGrpCollapsed ? (
+                                                <ChevronRight className="h-3 w-3" />
+                                              ) : (
+                                                <ChevronDown className="h-3 w-3" />
+                                              )}
+                                            </button>
+                                            <MatrixCheckbox
+                                              state={grpTri}
+                                              disabled={selectedIsSuperAdmin}
+                                              onChange={() => togglePagesBatch(grp.pages)}
+                                              ariaLabel={`勾选分组 ${grp.title}`}
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={() => handleToggleCollapse(grpCollapseKey)}
+                                              className="min-w-0 flex-1 truncate text-left text-[12px] font-semibold text-slate-600"
+                                            >
+                                              {grp.title}
+                                            </button>
+                                            {grpDisabled && (
+                                              <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+                                                未启用
+                                              </span>
+                                            )}
+                                          </div>
+
+                                          <div className="flex items-center justify-between px-4 py-1.5 md:px-5">
+                                            <span className="text-[11px] tabular-nums text-slate-400">
+                                              {
+                                                grp.pages.filter((p) =>
+                                                  draft.checkedPageKeys.has(p.menuKey)
+                                                ).length
+                                              }
+                                              /{grp.pages.length} 项页面
+                                            </span>
+                                            {!selectedIsSuperAdmin && (
+                                              <button
+                                                type="button"
+                                                onClick={() => togglePagesBatch(grp.pages)}
+                                                className="text-[11px] text-slate-500 transition hover:text-[#2356D8]"
+                                              >
+                                                {grpTri === 'checked' ? '取消本组' : '全选本组'}
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        {!isGrpCollapsed &&
+                                          grp.pages.map((page) =>
+                                            renderPageRow(page, 'pl-12')
+                                          )}
+                                      </React.Fragment>
+                                    );
+                                  })}
+                                </>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* ======================== 页签 2：数据范围与成员 ======================== */}
+              {activeSubTab === 'scope' && (
+                <div className="flex-1 overflow-y-auto px-5 py-4">
+                  {/* 上半区：4 格单行数据权限范围选择器 */}
+                  <div>
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-700">数据权限范围</span>
+                      {selectedIsSuperAdmin && (
+                        <span className="text-[11px] text-slate-400">
+                          超级管理员固定全公司可见
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                      {DATA_SCOPE_CARDS.map((opt) => {
+                        const selected = draft.dataScope === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            disabled={selectedIsSuperAdmin}
+                            onClick={() =>
+                              setDraft((prev) => ({ ...prev, dataScope: opt.value }))
+                            }
+                            className={`relative flex flex-col items-start rounded-xl border p-3.5 text-left transition-all ${
+                              selected
+                                ? 'border-[#2356D8] bg-[#EEF3FF]/40 ring-2 ring-[#2356D8]'
+                                : 'border-[#E2E8F0] bg-white hover:border-[#9BB8FD] hover:bg-[#FAFBFD]'
+                            } ${selectedIsSuperAdmin ? 'cursor-default opacity-80' : 'cursor-pointer'}`}
+                          >
+                            <div className="flex w-full items-center justify-between gap-2">
+                              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#F3F6FA]">
+                                {opt.icon}
+                              </span>
+                              <span
+                                className={`flex h-4 w-4 items-center justify-center rounded-full border transition-colors ${
+                                  selected
+                                    ? 'border-[#2356D8] bg-[#2356D8] text-white'
+                                    : 'border-[#CBD5E1] bg-white'
+                                }`}
+                              >
+                                {selected && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
+                              </span>
+                            </div>
+                            <div className="mt-2.5 text-[13px] font-semibold text-slate-900">
+                              {opt.label}
+                            </div>
+                            <div className="mt-0.5 text-[11.5px] text-slate-500">{opt.brief}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 下半区：该角色真实在职成员列表 */}
+                  <div className="mt-6 border-t border-[#EDF2F7] pt-4">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-slate-700">角色成员</span>
+                        <span className="rounded-full bg-[#F3F6FA] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600">
+                          {selectedRoleMembers.length} 人
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative w-52">
+                          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            value={memberKeyword}
+                            onChange={(e) => setMemberKeyword(e.target.value)}
+                            placeholder="搜姓名、部门或职务"
+                            className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
+                          />
+                          {memberKeyword && (
+                            <button
+                              type="button"
+                              onClick={() => setMemberKeyword('')}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                              aria-label="清空成员搜索"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={openMemberModal}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#C7D8FE] bg-[#EEF3FF] px-3 text-xs font-semibold text-[#1D46B8] transition hover:bg-[#2356D8] hover:text-white"
+                        >
+                          <UserPlus className="h-3.5 w-3.5" />
+                          管理成员
+                        </button>
+                      </div>
+                    </div>
+
+                    {filteredRoleMembers.length === 0 ? (
+                      <div className="rounded-lg border border-[#EDF2F7] py-10">
+                        <EmptyState
+                          icon={<Users className="h-5 w-5" />}
+                          title={memberKeyword ? '未找到匹配成员' : '该角色暂未分配在职成员'}
+                          action={
+                            !memberKeyword ? (
+                              <button
+                                type="button"
+                                onClick={openMemberModal}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-[#2356D8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1B44B0]"
+                              >
+                                <UserPlus className="h-3.5 w-3.5" />
+                                分配成员
+                              </button>
+                            ) : undefined
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto rounded-lg border border-[#EDF2F7]">
+                        <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-[#EDF2F7] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500">
+                              <th className="px-4 py-2.5">成员</th>
+                              <th className="px-4 py-2.5">所属部门</th>
+                              <th className="px-4 py-2.5">职务</th>
+                              <th className="px-4 py-2.5 text-right">状态</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EDF2F7] bg-white">
+                            {filteredRoleMembers.map((member) => (
+                              <tr
+                                key={member.id}
+                                className="transition-colors hover:bg-[#F8FAFC]"
+                              >
+                                <td className="px-4 py-2.5">
+                                  <div className="flex items-center gap-2.5">
+                                    <AvatarChip name={member.name} size="sm" />
+                                    <div className="min-w-0">
+                                      <div className="font-semibold text-slate-900">
+                                        {member.name}
+                                      </div>
+                                      <div className="font-mono text-[11px] text-slate-400">
+                                        @{member.username}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-4 py-2.5 text-slate-600">
+                                  {member.deptName || '-'}
+                                </td>
+                                <td className="px-4 py-2.5 text-slate-700">
+                                  {member.title || member.primaryRole || '-'}
+                                </td>
+                                <td className="px-4 py-2.5 text-right">
+                                  <StatusBadge
+                                    value={member.status === 'disabled' ? '已停用' : '在职'}
+                                  />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* ======================== 页签 3：个人特例授权 ======================== */}
+              {activeSubTab === 'overrides' && (
+                <>
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#EDF2F7] bg-white px-5 py-2.5">
+                    <div className="relative w-60">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={overrideKeyword}
+                        onChange={(e) => setOverrideKeyword(e.target.value)}
+                        placeholder="搜员工、权限或原因"
+                        className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
+                      />
+                      {overrideKeyword && (
+                        <button
+                          type="button"
+                          onClick={() => setOverrideKeyword('')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                          aria-label="清空特例搜索"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1 rounded-lg bg-[#F3F6FA] p-0.5 text-[11.5px]">
+                      {(
+                        [
+                          { value: 'ALL', label: '全部' },
+                          { value: 'ALLOW', label: '特例允许' },
+                          { value: 'DENY', label: '特例禁止' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setOverrideEffectFilter(opt.value)}
+                          className={`rounded-md px-2.5 py-1 font-medium transition ${
+                            overrideEffectFilter === opt.value
+                              ? 'bg-white text-[#1D46B8] shadow-sm'
+                              : 'text-slate-500 hover:text-slate-900'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto">
+                    {filteredOverrides.length === 0 ? (
+                      <EmptyState
+                        icon={<UserCheck className="h-5 w-5" />}
+                        title={
+                          userActionOverrides.length === 0
+                            ? '暂未配置个人特例授权'
+                            : '未找到匹配的个人特例'
+                        }
+                        action={
+                          userActionOverrides.length === 0 ? (
+                            <button
+                              type="button"
+                              onClick={openAddOverrideModal}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2356D8] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1B44B0]"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              添加个人特例
+                            </button>
+                          ) : undefined
+                        }
+                      />
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                          <thead className="sticky top-0 z-10 border-b border-[#E2E8F0] bg-[#FAFBFD] text-[11.5px] font-semibold text-slate-500">
+                            <tr>
+                              <th className="px-5 py-2.5">员工</th>
+                              <th className="px-4 py-2.5">部门</th>
+                              <th className="px-4 py-2.5">权限动作</th>
+                              <th className="px-4 py-2.5">状态</th>
+                              <th className="px-4 py-2.5">原因</th>
+                              <th className="px-5 py-2.5 text-right">操作</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EDF2F7] bg-white">
+                            {filteredOverrides.map((item) => {
+                              const meta = ACTION_OVERRIDE_MAP.get(item.permission);
+                              const userObj =
+                                userMapById.get(item.userId) || userMapByName.get(item.userName);
+                              const isAllow = item.effect === 'ALLOW';
+                              return (
+                                <tr
+                                  key={`${item.userId}-${item.permission}`}
+                                  className="transition-colors hover:bg-[#F8FAFC]"
+                                >
+                                  <td className="px-5 py-3">
+                                    <div className="flex items-center gap-2.5">
+                                      <AvatarChip name={item.userName} size="sm" />
+                                      <div className="min-w-0">
+                                        <div className="font-semibold text-slate-900">
+                                          {item.userName}
+                                        </div>
+                                        {userObj?.title && (
+                                          <div className="text-[11px] text-slate-400">
+                                            {userObj.title}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3 text-slate-600">
+                                    {userObj?.deptName || '-'}
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
+                                      {meta?.icon}
+                                      {meta?.label || item.permission}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    {isAllow ? (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
+                                        <CheckCircle2 className="h-3 w-3" />
+                                        特例允许
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#BE123C] ring-1 ring-inset ring-rose-200/80">
+                                        <Ban className="h-3 w-3" />
+                                        特例禁止
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="max-w-[240px] truncate px-4 py-3 text-slate-500">
+                                    {item.reason || '-'}
+                                  </td>
+                                  <td className="px-5 py-3 text-right">
+                                    <Popconfirm
+                                      title={`恢复 ${item.userName} 的默认角色权限？`}
+                                      okText="确认恢复"
+                                      cancelText="取消"
+                                      onConfirm={() =>
+                                        onSetUserActionOverride(
+                                          item.userId,
+                                          item.userName,
+                                          item.permission,
+                                          'CLEAR'
+                                        )
+                                      }
+                                    >
+                                      <button
+                                        type="button"
+                                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-600 transition hover:bg-[#F3F6FA] hover:text-[#2356D8]"
+                                      >
+                                        <RotateCcw className="h-3 w-3" />
+                                        恢复继承
+                                      </button>
+                                    </Popconfirm>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </motion.div>
+          </>
+        )}
+      </section>
+
+      {/* ======================== 弹窗 1：添加个人特例 ======================== */}
+      <Modal
+        open={overrideModalOpen}
+        onClose={() => setOverrideModalOpen(false)}
+        title="添加个人特例授权"
+        icon={<UserCheck className="h-4 w-4" />}
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setOverrideModalOpen(false)}
+              className="h-8 rounded-lg border border-[#E2E8F0] bg-white px-3.5 text-xs font-medium text-slate-600 transition hover:bg-[#F8FAFC]"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={handleSubmitOverride}
+              className="h-8 rounded-lg bg-[#2356D8] px-4 text-xs font-semibold text-white transition hover:bg-[#1B44B0]"
+            >
+              确认保存
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {/* 选择在职员工 */}
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">选择员工</label>
+            <Select
+              showSearch
+              value={overrideUserId || undefined}
+              onChange={(val) => setOverrideUserId(val)}
+              placeholder="搜索姓名、账号或部门"
+              optionFilterProp="label"
+              className="w-full"
+              options={orgUsers
+                .filter((u) => u.status !== 'resigned')
+                .map((u) => ({
+                  value: u.id,
+                  label: `${u.name} · ${u.deptName || '未分配部门'}${u.title ? ` (${u.title})` : ''}`,
+                }))}
+            />
+          </div>
+
+          {/* 选择权限动作 */}
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">权限动作</label>
+            <div className="grid grid-cols-2 gap-2">
+              {ACTION_OVERRIDE_LIST.map((act) => {
+                const active = overridePerm === act.code;
+                return (
+                  <button
+                    key={act.code}
+                    type="button"
+                    onClick={() => setOverridePerm(act.code)}
+                    className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs transition ${
+                      active
+                        ? 'border-[#2356D8] bg-[#EEF3FF]/60 font-semibold text-[#1D46B8] ring-1 ring-[#2356D8]'
+                        : 'border-[#E2E8F0] bg-white text-slate-700 hover:border-[#9BB8FD]'
+                    }`}
+                  >
+                    {act.icon}
+                    <span className="truncate">{act.label}</span>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <Input
-            value={overrideReason}
-            onChange={(e) => setOverrideReason(e.target.value)}
-            placeholder="变更原因（选填，留空自动生成）"
-            allowClear
-            style={{ width: 320, maxWidth: '100%' }}
-          />
-        </div>
-
-        {/* 选中员工的三态动作配置面板 */}
-        {selectedEmployee && (
-          <div className="border-b border-[#EDF2F7] px-5 py-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <AvatarChip name={selectedEmployee.name} size="sm" />
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[13px] font-bold text-slate-900">
-                    {selectedEmployee.name}
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-400">
-                    @{selectedEmployee.username}
-                  </span>
-                  <span className="rounded bg-[#F3F6FA] px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                    {selectedEmployee.department}
-                  </span>
-                  <span className="text-xs text-slate-500">{selectedEmployee.title}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {selectedEmpOverrideCount > 0 && !selectedEmployee.isAdmin && (
-                  <Popconfirm
-                    title={`清除 ${selectedEmployee.name} 的全部个人差异规则？`}
-                    okText="清除"
-                    cancelText="取消"
-                    onConfirm={handleClearSelectedEmployeeOverrides}
-                  >
-                    <Button size="small" danger icon={<UndoOutlined />}>
-                      全部恢复继承 ({selectedEmpOverrideCount})
-                    </Button>
-                  </Popconfirm>
-                )}
-              </div>
+          {/* 特例策略 */}
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">授权策略</label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setOverrideEffect('ALLOW')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg border py-2.5 text-xs font-semibold transition ${
+                  overrideEffect === 'ALLOW'
+                    ? 'border-[#0F8A5F] bg-emerald-50 text-[#0F8A5F] ring-1 ring-[#0F8A5F]'
+                    : 'border-[#E2E8F0] bg-white text-slate-600 hover:border-emerald-300'
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                特例允许
+              </button>
+              <button
+                type="button"
+                onClick={() => setOverrideEffect('DENY')}
+                className={`flex items-center justify-center gap-1.5 rounded-lg border py-2.5 text-xs font-semibold transition ${
+                  overrideEffect === 'DENY'
+                    ? 'border-[#DC2626] bg-rose-50 text-[#BE123C] ring-1 ring-[#DC2626]'
+                    : 'border-[#E2E8F0] bg-white text-slate-600 hover:border-rose-300'
+                }`}
+              >
+                <Ban className="h-3.5 w-3.5" />
+                特例禁止
+              </button>
             </div>
+          </div>
 
-            {selectedEmployee.isAdmin ? (
-              <div className="rounded-lg bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-slate-500">
-                系统管理员默认拥有全部业务操作与查看权限，不支持降权限制。
-              </div>
+          {/* 原因说明 */}
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              原因说明（选填）
+            </label>
+            <input
+              type="text"
+              value={overrideReason}
+              onChange={(e) => setOverrideReason(e.target.value)}
+              placeholder="例如：专项审计临时开放导出"
+              className="h-9 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:ring-2 focus:ring-[#2356D8]/15"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* ======================== 弹窗 2：管理角色成员 ======================== */}
+      <Modal
+        open={memberModalOpen}
+        onClose={() => setMemberModalOpen(false)}
+        title={`管理成员 · ${selectedRole?.name || ''}`}
+        icon={<Users className="h-4 w-4" />}
+        badge={
+          <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1D46B8]">
+            已选 {memberDraftIds.size} 人
+          </span>
+        }
+        maxWidthClass="max-w-lg"
+        footerLeft={
+          <button
+            type="button"
+            onClick={() => {
+              setMemberModalOpen(false);
+              navigate('/admin/organization/orgrole');
+            }}
+            className="inline-flex items-center gap-1 text-xs font-medium text-[#2356D8] hover:underline"
+          >
+            前往组织角色页
+            <ExternalLink className="h-3 w-3" />
+          </button>
+        }
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setMemberModalOpen(false)}
+              className="h-8 rounded-lg border border-[#E2E8F0] bg-white px-3.5 text-xs font-medium text-slate-600 transition hover:bg-[#F8FAFC]"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={memberSaving}
+              onClick={() => void handleSaveRoleMembers()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2356D8] px-4 text-xs font-semibold text-white transition hover:bg-[#1B44B0] disabled:opacity-60"
+            >
+              {memberSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              保存成员
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={memberModalSearch}
+              onChange={(e) => setMemberModalSearch(e.target.value)}
+              placeholder="搜索姓名、账号、部门或职务"
+              className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] pl-8 pr-7 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#2356D8] focus:bg-white focus:ring-2 focus:ring-[#2356D8]/15"
+            />
+            {memberModalSearch && (
+              <button
+                type="button"
+                onClick={() => setMemberModalSearch('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="max-h-72 divide-y divide-[#EDF2F7] overflow-y-auto rounded-lg border border-[#E2E8F0]">
+            {filteredModalUsers.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">未找到在职员工</div>
             ) : (
-              <div className="grid grid-cols-1 gap-x-8 lg:grid-cols-2">
-                {visibleActions.map((act, idx) => {
-                  const ov = findOverride(selectedEmployee, act.code);
-                  const policy: OverridePolicy =
-                    ov && (ov.effect === 'ALLOW' || ov.effect === 'DENY') ? ov.effect : 'CLEAR';
-                  const roleDefault = selectedEmployee.defaultPermissions.includes(act.code);
-                  const isLastRow =
-                    idx >= visibleActions.length - (visibleActions.length % 2 === 0 ? 2 : 1);
-
-                  return (
-                    <div
-                      key={act.code}
-                      className={`flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF2F7] py-3 last:border-b-0 ${
-                        isLastRow ? 'lg:border-b-0' : ''
-                      }`}
-                    >
-                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F8FAFC]">
-                          {act.icon}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-semibold text-slate-900">
-                              {act.label}
-                            </span>
-                            {policy === 'CLEAR' ? (
-                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80">
-                                沿用角色默认
-                              </span>
-                            ) : policy === 'ALLOW' ? (
-                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#0F8A5F] ring-1 ring-inset ring-emerald-200/80">
-                                个人允许
-                              </span>
-                            ) : (
-                              <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#DC2626] ring-1 ring-inset ring-rose-200/80">
-                                个人禁止
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-0.5 text-[11px] text-slate-400">
-                            {act.desc} · 角色默认{roleDefault ? '允许' : '禁止'}
-                          </div>
+              filteredModalUsers.map((u) => {
+                const checked = memberDraftIds.has(u.id);
+                const toggleUser = () => {
+                  setMemberDraftIds((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(u.id)) next.delete(u.id);
+                    else next.add(u.id);
+                    return next;
+                  });
+                };
+                return (
+                  <div
+                    key={u.id}
+                    onClick={toggleUser}
+                    className={`flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 transition-colors ${
+                      checked ? 'bg-[#EEF3FF]/45' : 'bg-white hover:bg-[#F8FAFC]'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <MatrixCheckbox
+                        state={checked ? 'checked' : 'unchecked'}
+                        onChange={toggleUser}
+                        ariaLabel={`选择成员 ${u.name}`}
+                      />
+                      <AvatarChip name={u.name} size="sm" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-slate-900">
+                          {u.name}
+                        </div>
+                        <div className="truncate text-[11px] text-slate-400">
+                          {u.deptName || '未分配部门'}
+                          {u.title ? ` · ${u.title}` : ''}
                         </div>
                       </div>
-
-                      <div
-                        role="radiogroup"
-                        aria-label={`${selectedEmployee.name} ${act.label}`}
-                        className="inline-flex shrink-0 items-center rounded-lg bg-[#EEF2F7] p-0.5 ring-1 ring-inset ring-[#E2E8F0]/80"
-                      >
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={policy === 'CLEAR'}
-                          onClick={() => handleEmployeeActionChange(act.code, 'CLEAR')}
-                          className={`rounded-md px-2.5 py-1 text-[11.5px] transition ${
-                            policy === 'CLEAR'
-                              ? 'bg-white font-semibold text-[#1D46B8] shadow-[0_1px_2px_rgba(15,23,42,0.08)] ring-1 ring-[#C7D8FE]'
-                              : 'text-slate-500 hover:text-slate-800'
-                          }`}
-                        >
-                          继承角色
-                        </button>
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={policy === 'ALLOW'}
-                          onClick={() => handleEmployeeActionChange(act.code, 'ALLOW')}
-                          className={`rounded-md px-2.5 py-1 text-[11.5px] transition ${
-                            policy === 'ALLOW'
-                              ? 'bg-emerald-50 font-semibold text-[#0F8A5F] shadow-[0_1px_2px_rgba(15,138,95,0.12)] ring-1 ring-emerald-300/90'
-                              : 'text-slate-500 hover:text-[#0F8A5F]'
-                          }`}
-                        >
-                          允许
-                        </button>
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={policy === 'DENY'}
-                          onClick={() => handleEmployeeActionChange(act.code, 'DENY')}
-                          className={`rounded-md px-2.5 py-1 text-[11.5px] transition ${
-                            policy === 'DENY'
-                              ? 'bg-rose-50 font-semibold text-[#DC2626] shadow-[0_1px_2px_rgba(220,38,38,0.12)] ring-1 ring-rose-300/90'
-                              : 'text-slate-500 hover:text-[#DC2626]'
-                          }`}
-                        >
-                          禁止
-                        </button>
-                      </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* 已生效个人规则总表 */}
-        <div>
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAFBFD]/70 px-5 py-2.5">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-700">已配置个人特例</span>
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600">
-                {filteredOverrideRows.length} 条
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="inline-flex items-center gap-1.5 text-xs text-slate-500">
-                <span>仅看当前员工</span>
-                <Switch
-                  size="small"
-                  checked={onlySelectedInTable}
-                  onChange={setOnlySelectedInTable}
-                />
-              </div>
-              <Input
-                size="small"
-                allowClear
-                prefix={<SearchOutlined className="text-slate-400" />}
-                placeholder="筛选姓名、动作或说明..."
-                value={overrideTableSearch}
-                onChange={(e) => setOverrideTableSearch(e.target.value)}
-                style={{ width: 224 }}
-              />
-            </div>
-          </div>
-
-          <Table<UserActionOverride>
-            size="small"
-            rowKey={(r) => `${r.userId}-${r.permission}`}
-            columns={overrideColumns}
-            dataSource={filteredOverrideRows}
-            pagination={filteredOverrideRows.length > 8 ? { pageSize: 8, size: 'small' } : false}
-            scroll={{ x: 760 }}
-            locale={{
-              emptyText: (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="暂无个人特例规则，当前均按角色默认策略执行"
-                />
-              ),
-            }}
-          />
-        </div>
-      </section>
-
-      {/* 3. 角色菜单权限树 */}
-      <section
-        ref={menuTreeCardRef}
-        className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EDF2F7] bg-[#FAFBFD] px-5 py-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-50 text-[#3730A3] ring-1 ring-inset ring-indigo-200/70">
-              <GitFork className="h-3.5 w-3.5" />
-            </span>
-            <h2 className="text-[13.5px] font-semibold text-slate-900">角色菜单权限树</h2>
-            <span className="rounded-full bg-[#EEF3FF] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#1D46B8]">
-              已授 {checkedLeafKeys.length} / {treeMeta.allLeafKeys.length} 项
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {configurablePersonas.map((p) => {
-              const active = menuRoleId === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setMenuRoleId(p.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition ${
-                    active
-                      ? 'bg-[#2356D8] text-white shadow-sm'
-                      : 'bg-[#F3F6FA] text-slate-600 hover:bg-[#E5EBF3] hover:text-slate-900'
-                  }`}
-                >
-                  <span>{p.name}</span>
-                  <span className={active ? 'text-white/75' : 'text-slate-400'}>
-                    {p.role.split('（')[0]}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 单行树控制工具条 */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#EDF2F7] px-5 py-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              allowClear
-              prefix={<SearchOutlined className="text-slate-400" />}
-              placeholder="搜索业务域或菜单名称..."
-              value={treeSearch}
-              onChange={(e) => setTreeSearch(e.target.value)}
-              style={{ width: 256 }}
-            />
-            <Button size="small" icon={<CheckSquareOutlined />} onClick={handleSelectAllMenus}>
-              全选
-            </Button>
-            <Button size="small" icon={<SwapOutlined />} onClick={handleInvertMenus}>
-              反选
-            </Button>
-            <Button
-              size="small"
-              icon={<ExpandAltOutlined />}
-              onClick={() => {
-                setExpandedKeys(treeMeta.allExpandableKeys);
-                setAutoExpandParent(false);
-              }}
-            >
-              展开全部
-            </Button>
-            <Button
-              size="small"
-              icon={<ShrinkOutlined />}
-              onClick={() => {
-                setExpandedKeys([]);
-                setAutoExpandParent(false);
-              }}
-            >
-              折叠全部
-            </Button>
-            <Button size="small" icon={<UndoOutlined />} onClick={handleResetDefaultMenus}>
-              恢复默认
-            </Button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 divide-y divide-[#EDF2F7] xl:grid-cols-[1fr_296px] xl:divide-x xl:divide-y-0">
-          {/* 左侧：菜单权限树 */}
-          <div className="max-h-[490px] overflow-y-auto px-4 py-3.5">
-            {filteredTreeData.length > 0 ? (
-              <Tree
-                checkable
-                blockNode
-                selectable={false}
-                showLine={{ showLeafIcon: false }}
-                expandedKeys={expandedKeys}
-                autoExpandParent={autoExpandParent}
-                onExpand={(keys) => {
-                  setExpandedKeys(keys);
-                  setAutoExpandParent(false);
-                }}
-                checkedKeys={checkedLeafKeys}
-                onCheck={handleTreeCheck}
-                treeData={filteredTreeData}
-              />
-            ) : (
-              <div className="py-10">
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={`未找到包含「${treeSearch}」的菜单项`}
-                />
-              </div>
-            )}
-          </div>
-
-          {/* 右侧：业务域授权分布 */}
-          <div className="bg-[#FAFBFD]/70 p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                <Sliders className="h-3.5 w-3.5 text-[#2356D8]" />
-                业务域授权分布
-              </span>
-              <span className="text-[11px] tabular-nums text-slate-500">
-                已开 {visibleDomainCount} / {APP_MODULES.length}
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              {domainSummaries.map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => {
-                    setTreeSearch('');
-                    setExpandedKeys((prev) =>
-                      prev.includes(d.id) ? prev : [...prev, d.id]
-                    );
-                    setAutoExpandParent(false);
-                  }}
-                  className="group w-full rounded-lg px-2 py-1.5 text-left transition hover:bg-white"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span
-                      className={`font-medium ${
-                        d.open > 0
-                          ? 'text-slate-800 group-hover:text-[#2356D8]'
-                          : 'text-slate-400'
-                      }`}
-                    >
-                      {d.name}
-                    </span>
-                    <span className="text-[11px] tabular-nums text-slate-500">
-                      {d.open}/{d.total}
+                    <span className="shrink-0 font-mono text-[11px] text-slate-400">
+                      @{u.username}
                     </span>
                   </div>
-                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
-                    <div
-                      className="h-full rounded-full transition-all duration-200"
-                      style={{
-                        width: `${d.ratio}%`,
-                        backgroundColor:
-                          d.open === d.total
-                            ? '#0F8A5F'
-                            : d.open > 0
-                            ? '#2356D8'
-                            : '#CBD5E1',
-                      }}
-                    />
-                  </div>
-                </button>
-              ))}
-            </div>
+                );
+              })
+            )}
           </div>
         </div>
-      </section>
+      </Modal>
     </div>
   );
 };

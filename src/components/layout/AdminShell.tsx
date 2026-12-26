@@ -9,6 +9,7 @@ import {
   Cable,
   ChevronDown,
   Compass,
+  FolderTree,
   KeyRound,
   LogOut,
   Search,
@@ -24,14 +25,37 @@ import { ToastViewport } from '@/components/common/ToastViewport';
 import { Watermark } from '@/components/common/Watermark';
 
 const ADMIN_TOP_NAV = [
-  { id: 'org', label: '组织角色', match: '/admin/organization', path: '/admin/organization/orguser', icon: Users },
-  { id: 'auth', label: '套餐鉴权', match: '/admin/system/portal-auth', path: '/admin/system/portal-auth', icon: KeyRound },
+  { id: 'org', label: '组织岗位', match: '/admin/organization', path: '/admin/organization/orguser', icon: Users },
+  { id: 'menu', label: '菜单管理', match: '/admin/system/menu-manage', path: '/admin/system/menu-manage', icon: FolderTree },
+  { id: 'auth', label: '权限套餐', match: '/admin/system/portal-auth', path: '/admin/system/portal-auth', icon: KeyRound },
+  { id: 'dict', label: '数据字典', match: '/admin/system/dataDictionary', path: '/admin/system/dataDictionary', icon: BookOpen },
   { id: 'methodology', label: '方法论', match: '/admin/system/sales-methodology', path: '/admin/system/sales-methodology', icon: Compass },
   { id: 'ai-agents', label: 'AI 智能体', match: '/admin/system/ai-agents', path: '/admin/system/ai-agents', icon: Bot },
-  { id: 'dict', label: '数据字典', match: '/admin/system/dataDictionary', path: '/admin/system/dataDictionary', icon: BookOpen },
   { id: 'connect', label: '通知接口', match: '/admin/system/integration-setting', path: '/admin/system/integration-setting', icon: Cable },
   { id: 'system', label: '系统审计', match: '/admin/system/common-setting', path: '/admin/system/common-setting', icon: SlidersHorizontal },
 ];
+
+function isAdminTopNavActive(item: (typeof ADMIN_TOP_NAV)[number], pathname: string): boolean {
+  if (item.id === 'connect') {
+    return (
+      pathname.startsWith('/admin/system/integration-setting') ||
+      pathname.startsWith('/admin/system/apiConfiguration')
+    );
+  }
+  if (item.id === 'system') {
+    return (
+      pathname.startsWith('/admin/system') &&
+      !pathname.startsWith('/admin/system/menu-manage') &&
+      !pathname.startsWith('/admin/system/portal-auth') &&
+      !pathname.startsWith('/admin/system/dataDictionary') &&
+      !pathname.startsWith('/admin/system/sales-methodology') &&
+      !pathname.startsWith('/admin/system/ai-agents') &&
+      !pathname.startsWith('/admin/system/integration-setting') &&
+      !pathname.startsWith('/admin/system/apiConfiguration')
+    );
+  }
+  return pathname.startsWith(item.match);
+}
 
 export const AdminShell: React.FC = () => {
   const location = useLocation();
@@ -40,7 +64,7 @@ export const AdminShell: React.FC = () => {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   useEffect(() => {
-    const active = ADMIN_TOP_NAV.find((n) => location.pathname.startsWith(n.match));
+    const active = ADMIN_TOP_NAV.find((n) => isAdminTopNavActive(n, location.pathname));
     document.title = `${active?.label || '管理后台'} · ${BRAND_CONFIG.shortName}`;
   }, [location.pathname]);
 
@@ -66,19 +90,7 @@ export const AdminShell: React.FC = () => {
 
           <nav aria-label="后台导航" className="no-scrollbar flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
             {ADMIN_TOP_NAV.map((item) => {
-              const active =
-                item.id === 'connect'
-                  ? location.pathname.startsWith('/admin/system/integration-setting') ||
-                    location.pathname.startsWith('/admin/system/apiConfiguration')
-                  : item.id === 'system'
-                  ? location.pathname.startsWith('/admin/system') &&
-                    !location.pathname.startsWith('/admin/system/portal-auth') &&
-                    !location.pathname.startsWith('/admin/system/sales-methodology') &&
-                    !location.pathname.startsWith('/admin/system/ai-agents') &&
-                    !location.pathname.startsWith('/admin/system/dataDictionary') &&
-                    !location.pathname.startsWith('/admin/system/integration-setting') &&
-                    !location.pathname.startsWith('/admin/system/apiConfiguration')
-                  : location.pathname.startsWith(item.match);
+              const active = isAdminTopNavActive(item, location.pathname);
               const Icon = item.icon;
               return (
                 <button

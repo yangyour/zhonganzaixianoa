@@ -432,12 +432,15 @@ export function getAllFlatRoutes(
   if (includeAdmin) {
     result.push(
       { appId: 'admin', appName: '管理后台', label: '组织与角色管理', path: '/admin/organization/orguser', key: 'admin-org' },
+      { appId: 'admin', appName: '管理后台', label: '岗位管理', path: '/admin/organization/post', key: 'admin-post' },
+      { appId: 'admin', appName: '管理后台', label: '菜单管理', path: '/admin/system/menu-manage', key: 'admin-menu' },
       { appId: 'admin', appName: '管理后台', label: '套餐开关与统一鉴权', path: '/admin/system/portal-auth', key: 'admin-auth' },
       { appId: 'admin', appName: '管理后台', label: '销售方法论与流程配置', path: '/admin/system/sales-methodology', key: 'admin-methodology' },
       { appId: 'admin', appName: '管理后台', label: 'AI 智能体与知识库配置', path: '/admin/system/ai-agents', key: 'admin-ai-agents' },
       { appId: 'admin', appName: '管理后台', label: '数据字典管理', path: '/admin/system/dataDictionary', key: 'admin-dict' },
       { appId: 'admin', appName: '管理后台', label: '通知与开放接口', path: '/admin/system/integration-setting', key: 'admin-connect' },
-      { appId: 'admin', appName: '管理后台', label: '系统设置与审计日志', path: '/admin/system/common-setting', key: 'admin-sys' }
+      { appId: 'admin', appName: '管理后台', label: '系统设置与审计日志', path: '/admin/system/common-setting', key: 'admin-sys' },
+      { appId: 'admin', appName: '管理后台', label: '参数配置', path: '/admin/system/param-config', key: 'admin-param-config' }
     );
   }
   return result;
