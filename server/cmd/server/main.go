@@ -13,9 +13,14 @@ import (
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/database"
 	"zhonganoa-server/internal/infra"
+	"zhonganoa-server/internal/modules/assetchannel"
 	"zhonganoa-server/internal/modules/auth"
+	"zhonganoa-server/internal/modules/commerce"
+	"zhonganoa-server/internal/modules/customer"
+	"zhonganoa-server/internal/modules/methodology"
 	"zhonganoa-server/internal/modules/org"
 	"zhonganoa-server/internal/modules/rbac"
+	"zhonganoa-server/internal/modules/sales"
 	"zhonganoa-server/internal/modules/synergy"
 	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/response"
@@ -97,6 +102,13 @@ func main() {
 
 	workflow.NewModule(deps).RegisterRoutes(authed)
 	synergy.NewModule(deps).RegisterRoutes(authed)
+
+	// Wave 2 CRM / Sales / C631S Methodology & Pricing / Commerce & Finance modules
+	customer.RegisterRoutes(authed, deps)
+	assetchannel.RegisterRoutes(authed, deps)
+	sales.RegisterRoutes(authed, deps)
+	methodology.RegisterRoutes(authed, deps)
+	commerce.RegisterRoutes(authed, deps)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
