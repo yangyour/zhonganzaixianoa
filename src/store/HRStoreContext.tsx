@@ -263,6 +263,7 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     user,
     isFeatureEnabled,
+    editionReady,
     customers,
     channels,
     projects,
@@ -292,9 +293,10 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     [user, serverCanManageCompensation]
   );
 
+  const hrEnabled = editionReady && isFeatureEnabled('hr.core');
   const refreshHrView = useCallback(
     (_view: HrViewKey, force = false) => {
-      if (!isRemoteApiMode() || !user?.id || !hasValidRemoteAuthToken() || isLoginRoute()) return;
+      if (!isRemoteApiMode() || !hrEnabled || !user?.id || !hasValidRemoteAuthToken() || isLoginRoute()) return;
       if (activeSyncAbortRef.current && !force) return;
       activeSyncAbortRef.current?.abort();
       const controller = new AbortController();
@@ -321,16 +323,24 @@ const HrSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           if (activeSyncAbortRef.current === controller) activeSyncAbortRef.current = null;
         });
     },
-    [user]
+    [user, hrEnabled]
   );
 
   useEffect(() => {
+    if (isRemoteApiMode() && !hrEnabled) {
+      setState(loadInitialHrState());
+      setServerCanManageCompensation(null);
+      setCurrentUserRole(null);
+      setDrawerEmpId(null);
+      setSyncStatus(editionReady ? 'ready' : 'loading');
+      return;
+    }
     refreshHrView('employeeArchive');
     return () => {
       activeSyncAbortRef.current?.abort();
       activeSyncAbortRef.current = null;
     };
-  }, [refreshHrView]);
+  }, [refreshHrView, hrEnabled, editionReady]);
 
   useEffect(() => {
     // 远程模式下避免将敏感薪资跨账号写入本地缓存

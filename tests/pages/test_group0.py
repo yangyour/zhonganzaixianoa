@@ -218,3 +218,46 @@ def test_sales_target_failed_save_keeps_editor(page,login):
     expect(page.get_by_text(re.compile("保存未确认|保存失败")).first).to_be_visible(timeout=3500)
     expect(save).to_be_visible()
     capture(page,"M14-sales-failure")
+
+
+
+def test_sales_board_editions(page, login, base_url):
+    """Only on the disposable tenant. Re-read each package before using its menu."""
+    login(page)
+    headers = {"Authorization": "Bearer " + page.evaluate("localStorage.getItem('zhonganoa_jwt_token')")}
+    url = base_url + "/api/v1"
+    editor = url + "/admin/rbac/edition"
+    original = page.request.get(editor, headers=headers).json()["data"]
+    assert original["editionId"] == "enterprise"
+    endpoints = {
+        "sales.projects": "/sales/projects/board",
+        "sales.priceApproval": "/sales/price-approvals",
+        "commerce.salesContract": "/commerce/sales-contracts",
+        "consign.pmpDelivery": "/delivery/orders",
+        "operation.renewal": "/operations/renewals/board",
+        "kpi.builder": "/kpi/metrics",
+    }
+    try:
+        for name, count in (("basic", 5), ("elite", 10), ("pro", 21), ("enterprise", 26)):
+            update = page.request.put(editor, headers=headers, data={"editionId": name})
+            assert update.ok
+            current = page.request.get(editor, headers=headers).json()["data"]
+            flags = current["features"]
+            assert current["editionId"] == name and sum(flags.values()) == count
+            assert not flags["commerce.loan"] and not flags["basics.channel"]
+            for feature, path in endpoints.items():
+                result = page.request.get(url + path, headers=headers)
+                assert result.status == (200 if flags[feature] else 403), (name, path, result.status)
+            with page.expect_response(api("/admin/rbac/edition")) as edition:
+                with page.expect_response(api("/sales/projects/board")) as board:
+                    page.goto(base_url + "/application/sales/projectManage")
+            assert board.value.ok and edition.value.json()["data"]["editionId"] == name
+            expect(page.get_by_text("必签项目", exact=True).first).to_be_visible()
+            price = page.get_by_text("价格审批", exact=True).first
+            if flags["sales.priceApproval"]:
+                expect(price).to_be_visible()
+            else:
+                expect(price).not_to_be_visible()
+            capture(page, "tier-" + name)
+    finally:
+        assert page.request.put(editor, headers=headers, data={"editionId": original["editionId"]}).ok

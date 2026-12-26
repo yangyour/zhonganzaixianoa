@@ -106,7 +106,7 @@ export const LoginPage: React.FC = () => {
       }
 
       if (res.data.source === 'remote') {
-        loginWithSSO('账号密码', res.data.user.personaId || 'sales');
+        loginWithSSO('账号密码', res.data.user);
       } else {
         login(trimmedUser, password);
       }

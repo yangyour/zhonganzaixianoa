@@ -369,6 +369,10 @@ function loadState(): PersistedState {
     if (!raw) return getDefaultState();
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
     const defaults = getDefaultState();
+    if (API_MODE === 'remote' && (!getAuthToken() || parsed.user?.id === `u-${parsed.user?.personaId}`)) {
+      // 旧会话只缓存了演示身份，重新登录后使用实际员工编号。
+      return defaults;
+    }
     if (parsed.schemaVersion !== SCHEMA_VERSION) {
       return { ...defaults, user: parsed.user || null };
     }
@@ -864,6 +868,7 @@ interface OAStoreValue {
   unreadCount: number;
   remotePendingTodos: WorkflowTaskItem[];
   refreshWorkflowBadges: () => void;
+  editionReady: boolean;
   refreshEditionConfig: () => Promise<void>;
   syncEditionConfig: (config: EditionStateConfig) => void;
 
@@ -928,7 +933,7 @@ interface OAStoreValue {
   getSalesFunnelMetrics: (sourceProjects?: ProjectRecord[]) => SalesFunnelStageMetric[];
 
   login: (username: string, password: string) => boolean;
-  loginWithSSO: (method: NonNullable<UserProfile['authMethod']>, personaId?: RolePersonaId) => void;
+  loginWithSSO: (method: NonNullable<UserProfile['authMethod']>, identity: UserProfile | RolePersonaId) => void;
   switchPersona: (personaId: RolePersonaId) => void;
   hasPermission: (code: PermissionCode) => boolean;
   logout: () => Promise<void>;
@@ -1160,6 +1165,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [remoteBadgeCounts, setRemoteBadgeCounts] = useState<{ todo: number; unread: number } | null>(null);
   const [remotePendingTodos, setRemotePendingTodos] = useState<WorkflowTaskItem[]>([]);
   const badgeFetchSeqRef = useRef(0);
+  const [editionUserId, setEditionUserId] = useState<string | null>(null);
   const editionFetchSeqRef = useRef(0);
   const editionFetchingKeyRef = useRef<string | null>(null);
   const watermarkFetchSeqRef = useRef(0);
@@ -1168,6 +1174,19 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const hrConvBusyRef = useRef(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    if (API_MODE === 'remote') {
+      // 身份变更与登录结果一同生效，不等待业务快照的防抖计时器。
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        const cached = raw ? JSON.parse(raw) : {};
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...cached, user: state.user }));
+      } catch {
+        // 浏览器禁用存储时仅保留本次会话。
+      }
+    }
+  }, [state.user]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1195,6 +1214,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       watermarkFetchingKeyRef.current = null;
       setRemoteBadgeCounts(null);
       setRemotePendingTodos([]);
+      setEditionUserId(null);
       setState((prev) => ({ ...prev, user: null }));
     };
     window.addEventListener('oa:auth-expired', onExpired);
@@ -1285,6 +1305,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (editionFetchSeqRef.current !== seq) return;
       const remoteEdition = res.data;
       if (!remoteEdition) return;
+      setEditionUserId(state.user.id);
       const editionId: EditionId =
         remoteEdition.editionId && EDITION_PACKAGES[remoteEdition.editionId]
           ? remoteEdition.editionId
@@ -1425,19 +1446,22 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const loginWithSSO = useCallback(
-    (method: NonNullable<UserProfile['authMethod']>, personaId: RolePersonaId = 'admin') => {
-      const nextUser = buildUserFromPersona(personaId, method);
+    (method: NonNullable<UserProfile['authMethod']>, identity: UserProfile | RolePersonaId) => {
+      if (API_MODE === 'remote' && typeof identity === 'string') return;
+      const nextUser = typeof identity === 'string' ? buildUserFromPersona(identity, method) : identity;
+      setEditionUserId(null);
       badgeFetchSeqRef.current += 1;
       setRemoteBadgeCounts(null);
       setRemotePendingTodos([]);
       setState((prev) => ({ ...prev, user: nextUser }));
-      pushToast(`已通过「${method}」完成统一门户鉴权（${nextUser.name} · ${nextUser.role}）`, 'success');
+      pushToast('已登录', 'success');
     },
     [pushToast]
   );
 
   const switchPersona = useCallback(
     (personaId: RolePersonaId) => {
+      if (API_MODE === 'remote') return;
       badgeFetchSeqRef.current += 1;
       setRemoteBadgeCounts(null);
       setRemotePendingTodos([]);
@@ -1530,6 +1554,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const hasPermission = useCallback(
     (code: PermissionCode): boolean => {
       if (!state.user) return false;
+      if (API_MODE === 'remote') return Boolean(state.user.permissions?.includes(code));
       // 优先级 1：个人级动作权限覆盖（允许同级两人差异化：如王海洋可下载、方明禁止下载）
       const override = state.userActionOverrides.find(
         (o) =>
@@ -1592,7 +1617,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (!me) return false;
       const pid = me.personaId || '';
       const scope =
-        (pid && state.roleDataScopes?.[pid]) ||
+        (API_MODE !== 'remote' && pid && state.roleDataScopes?.[pid]) ||
         me.dataScope ||
         (me.isAdmin ? 'ALL' : 'SELF_ONLY');
       if (scope === 'ALL' || me.isAdmin) return true;
@@ -1750,6 +1775,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       watermarkFetchingKeyRef.current = null;
       setRemoteBadgeCounts(null);
       setRemotePendingTodos([]);
+      setEditionUserId(null);
       setState((prev) => ({ ...prev, user: null }));
       pushToast('已安全退出系统', 'info');
       loggingOutRef.current = false;
@@ -5217,6 +5243,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       user: state.user,
       watermarkEnabled: state.watermarkEnabled,
       editionConfig: state.editionConfig,
+      editionReady: API_MODE !== 'remote' || (!!state.user && state.user.id === editionUserId),
       userActionOverrides: state.userActionOverrides,
       roleDeniedMenus: state.roleDeniedMenus || {},
       roleDataScopes: state.roleDataScopes || {},
@@ -5419,6 +5446,7 @@ export const OAStoreProvider: React.FC<{ children: React.ReactNode }> = ({ child
       remotePendingTodos,
       refreshWorkflowBadges,
       refreshEditionConfig,
+      editionUserId,
       syncEditionConfig,
       isFeatureEnabled,
       switchEdition,

@@ -380,9 +380,12 @@ def test_m08_project_records(page, login, base_url):
         assert data(saved.value)[key] == key + tag
     button(page, "新增跟踪记录").click()
     page.get_by_placeholder("记录本次客户沟通结论与关键反馈...").fill("跟踪" + tag)
-    with page.expect_response(api(path + "/follow-logs", "POST")) as follow:
-        button(page, "保存跟踪记录").click()
+    # 先核实保存触发的日报更新，再单独核实刷新后的回读，避免混用两个页面的响应。
+    with page.expect_response(api(path + "/daily-reports")) as synced:
+        with page.expect_response(api(path + "/follow-logs", "POST")) as follow:
+            button(page, "保存跟踪记录").click()
     assert data(follow.value)["syncDailyReport"] is True
+    assert any(row["plan"] == "nextPlan" + tag for row in data(synced.value))
     with page.expect_response(api(path + "/daily-reports")) as reports:
         page.reload()
     assert any(row["plan"] == "nextPlan" + tag for row in data(reports.value))
