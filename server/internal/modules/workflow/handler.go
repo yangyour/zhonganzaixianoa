@@ -39,9 +39,16 @@ func (m *Module) templates(c *gin.Context) {
 	list, err := templates(m.db(c))
 	finish(c, list, err)
 }
+
+// StartContract connects the generic drawer to the commerce transaction without an import cycle.
+var StartContract func(*gin.Context, *shared.Deps, StartRequest)
+
 func (m *Module) start(c *gin.Context) {
 	var r StartRequest
-	if c.ShouldBindJSON(&r) != nil {
+	if err := c.ShouldBindJSON(&r); err == nil && StartContract != nil && (r.TemplateCode == "wf_sales_contract" || r.TemplateCode == "wf_purchase_contract") && (r.RelatedBizType == "" || r.RelatedBizType == "project") {
+		StartContract(c, m.service.deps, r)
+		return
+	} else if err != nil {
 		finish(c, nil, errInvalid)
 		return
 	}

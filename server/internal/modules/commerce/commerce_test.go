@@ -24,6 +24,7 @@ import (
 	"gorm.io/gorm/logger"
 	"zhonganoa-server/internal/config"
 	"zhonganoa-server/internal/infra"
+	"zhonganoa-server/internal/modules/workflow"
 	"zhonganoa-server/internal/shared"
 )
 
@@ -210,12 +211,18 @@ func TestCommercePostgres(t *testing.T) {
 	}
 	exec(string(change))
 	exec(string(change))
+	wf, err := os.ReadFile("../../../migrations/004_workflow_engine.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(wf))
 	exec(`CREATE TABLE sal_projects(id text PRIMARY KEY,owner_id text);
  CREATE TABLE sal_price_approvals(id text PRIMARY KEY,project_id text,approval_no text,status text,sales_total numeric(18,2),below_redline boolean,is_special boolean,workflow_id text,created_at timestamptz);
- CREATE TABLE wf_instances(id text PRIMARY KEY,template_code text,related_biz_type text,related_biz_id text,status text,amount numeric(18,2) DEFAULT 96000,created_at timestamptz DEFAULT now());
+
  INSERT INTO sal_projects VALUES ('pr10-2','user:other'),('pr10-3','user:other');
  INSERT INTO sal_price_approvals VALUES ('p','pr10-2','PENDING','approved',96000,true,false,'wf1',now()),('q','pr10-3','OUT-OF-SCOPE','approved',135800,false,false,NULL,now());
- INSERT INTO wf_instances VALUES ('wf1','wf_price_approval','priceApproval','p','RUNNING');`)
+ INSERT INTO wf_instances(id,instance_no,template_code,template_name,title,initiator_id,initiator_name,dept_name,status,current_node_index,nodes_json,amount,related_biz_type,related_biz_id,sla_deadline)
+ SELECT 'wf1','wf1',code,name,'审批','user:wanghy','销售','销售部','RUNNING',2,nodes_json,96000,'priceApproval','p',now() FROM wf_templates WHERE code='wf_price_approval';`)
 	f := testFeatures{"commerce.salesContract": true, "commerce.purchase": true, "commerce.finance": true, "sales.priceApproval": true, "consign.pmpDelivery": true}
 	audit := &testAudit{}
 	deps := &shared.Deps{DB: db, Perm: testPerm{}, Features: f, Audit: audit}
@@ -231,9 +238,28 @@ func TestCommercePostgres(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
+		if actor := c.GetHeader("Actor"); actor != "" {
+			c.Set(shared.ContextUserKey, &shared.AuthUser{ID: actor, Name: actor})
+			return
+		}
 		c.Set(shared.ContextUserKey, &shared.AuthUser{ID: "user:wanghy", Name: "王海洋", IsAdmin: c.GetHeader("Restricted") == ""})
 	})
 	RegisterRoutes(router.Group(""), deps)
+	workflow.NewModule(deps).RegisterRoutes(router.Group(""))
+	decide := func(instance, action string) {
+		t.Helper()
+		var task workflow.Task
+		if err := db.Where("instance_id=? AND task_type='APPROVE' AND state='PENDING'", instance).Order("node_index,id").Take(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("POST", "/workflows/tasks/"+task.ID+"/action", strings.NewReader(fmt.Sprintf(`{"action":%q}`, action)))
+		req.Header.Set("Actor", task.AssigneeID)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatalf("approval %s %d: %s", action, w.Code, w.Body)
+		}
+	}
 	call := func(path, body string, restricted bool) *httptest.ResponseRecorder {
 		method := "GET"
 		if body != "" {
@@ -296,7 +322,8 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatal("advanced pending sale")
 	}
 	exec("UPDATE com_sales_contracts SET status='履约中' WHERE id='sc10-2'")
-	exec("INSERT INTO wf_instances VALUES('sale','wf_sales_contract','salesContract','sc10-2','RUNNING')")
+	exec(`INSERT INTO wf_instances(id,instance_no,template_code,template_name,title,initiator_id,initiator_name,dept_name,status,current_node_index,nodes_json,amount,related_biz_type,related_biz_id,sla_deadline)
+ SELECT 'sale','sale',code,name,'销售','user:fangm','销售','销售部','RUNNING',2,nodes_json,96000,'salesContract','sc10-2',now() FROM wf_templates WHERE code='wf_sales_contract'`)
 	want(sales+"/sc10-2/seal", "{}", 400)
 	exec("UPDATE wf_instances SET status='APPROVED',amount=1 WHERE id='sale'")
 	want(sales+"/sc10-2/seal", "{}", 400)
@@ -352,7 +379,19 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatalf("audit: %v", audit.actions)
 	}
 	want(sales+"/sc10-2/fulfillment", "", 200)
-	want("/commerce/purchase-orders", `{"contractId":"sc10-2","supplierName":"原厂","amount":555.55}`, 200)
+	poRequest := `{"contractId":"sc10-2","supplierName":"原厂","amount":555.55,"idempotencyKey":"create-po"}`
+	want("/commerce/purchase-orders", poRequest, 403)
+	exec("UPDATE com_sales_contracts SET owner_id='user:wanghy' WHERE id='sc10-2'")
+	var poReply struct {
+		Data struct{ ID, WorkflowID string }
+	}
+	if err := json.Unmarshal([]byte(want("/commerce/purchase-orders", poRequest, 200)), &poReply); err != nil || poReply.Data.WorkflowID == "" {
+		t.Fatal("missing purchase workflow", err)
+	}
+	if !strings.Contains(want("/commerce/purchase-orders", poRequest, 200), poReply.Data.WorkflowID) {
+		t.Fatal("purchase replay")
+	}
+	want("/commerce/purchase-orders", strings.Replace(poRequest, "555.55", "600", 1), 409)
 	want(sales+"/sc10-2/urge", `{"node":"下发采购"}`, 400)
 	want("/commerce/inbound", `{"contractId":"sc10-2","snCodes":["ABC","DEF"]}`, 400)
 	var poID string
@@ -360,7 +399,9 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("/finance/payment-verifications", fmt.Sprintf(`{"purchaseOrderId":%q,"amount":1}`, poID), 400)
-	exec("UPDATE com_purchase_orders SET status='待入库' WHERE contract_id='sc10-2' AND status='待审批'")
+	decide(poReply.Data.WorkflowID, "approve")
+	want("/commerce/inbound", `{"contractId":"sc10-2","snCodes":["ABC","DEF"]}`, 400)
+	decide(poReply.Data.WorkflowID, "approve")
 	want("/commerce/inbound", `{"contractId":"sc10-2","snCodes":["ABC","DEF"]}`, 200)
 	assetsMigration, err := os.ReadFile("../../../migrations/007_assets_channels_master.sql")
 	if err != nil {
@@ -444,11 +485,77 @@ func TestCommercePostgres(t *testing.T) {
 	}
 	want(sales+"/sc10-2/urge", "{}", 400)
 	exec("CREATE TABLE crm_customers AS SELECT DISTINCT customer_id AS id,customer_name AS name,owner_id FROM com_sales_contracts")
+	// Generic workflow drawer uses qty, while a direct contract uses quantity.
+	const drawer = "/workflows/instances"
+	want(drawer, `{"templateCode":"wf_purchase_contract","title":"采购","amount":120,"formData":{"customerName":"甲方","remark":"关联销售合同：ZA-XS-2026-103"}}`, 400)
+	check("SELECT count(*) FROM wf_instances WHERE title='采购'", "0")
+	form := `{"templateCode":"wf_sales_contract","title":"抽屉提交","amount":120.50,"formData":{"customerName":"深圳市思乐数据技术有限公司","items":[{"productName":"设备","qty":2,"unitPrice":60.25}]}}`
+	if got := call(drawer, form, true); got.Code != 403 {
+		t.Fatal("drawer skipped commerce permission")
+	}
+	sendDrawer := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", drawer, strings.NewReader(form))
+		req.Header.Set("Idempotency-Key", "drawer-sale")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	results := make(chan *httptest.ResponseRecorder, 4)
+	for n := 0; n < 4; n++ {
+		go func() { results <- sendDrawer() }()
+	}
+	var instance workflow.Instance
+	for n := 0; n < 4; n++ {
+		w := <-results
+		var reply struct{ Data workflow.Instance }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Data.RelatedBizType != "salesContract" || reply.Data.RelatedBizID == "" || reply.Data.ID == "" {
+			t.Fatal("drawer start", w.Code, w.Body)
+		}
+		if instance.ID != "" && instance.ID != reply.Data.ID {
+			t.Fatal("duplicate workflow")
+		}
+		instance = reply.Data
+	}
+	check("SELECT count(*) FROM com_sales_contracts WHERE title='抽屉提交'", "1")
+	check("SELECT form_data->'items'->0->>'qty' FROM wf_instances WHERE id='"+instance.ID+"'", "2")
+	check("SELECT count(*) FROM wf_tasks WHERE state='PENDING' AND instance_id='"+instance.ID+"'", "2")
+	check("SELECT quantity FROM com_sales_contract_items WHERE contract_id='"+instance.RelatedBizID+"'", "2")
+	if !strings.Contains(want(sales+"/"+instance.RelatedBizID+"/fulfillment", "", 200), instance.ID) {
+		t.Fatal("missing linked workflow")
+	}
+	for n := 0; n < 4; n++ {
+		want(sales+"/"+instance.RelatedBizID+"/seal", "{}", 400)
+		decide(instance.ID, "approve")
+	}
+	check("SELECT status FROM com_sales_contracts WHERE id='"+instance.RelatedBizID+"'", "履约中")
+	check("SELECT count(*) FROM wf_writeback_events WHERE instance_id='"+instance.ID+"'", "1")
+	boundPO := want(drawer, fmt.Sprintf(`{"templateCode":"wf_purchase_contract","title":"采购审批","amount":90,"formData":{"contractId":%q,"supplierName":"供应商","items":[{"productName":"设备","qty":2,"unitPrice":45}]}}`, instance.RelatedBizID), 200)
+	if !strings.Contains(boundPO, `"relatedBizType":"purchaseContract"`) {
+		t.Fatal("missing purchase binding")
+	}
+	check("SELECT count(*) FROM com_purchase_orders p JOIN wf_instances w ON w.related_biz_id=p.id WHERE p.contract_id='"+instance.RelatedBizID+"' AND w.template_code='wf_purchase_contract' AND w.amount=p.total_amount", "1")
+	// A missing template must roll back both the document and the items.
+	exec("ALTER TABLE wf_templates RENAME TO wf_templates_saved")
+	exec("CREATE TABLE wf_templates AS SELECT * FROM wf_templates_saved WHERE false")
+	want(sales, `{"title":"未配置模板","customerId":"crm:002082","amount":17.50}`, 400)
+	check("SELECT count(*) FROM com_sales_contracts WHERE title='未配置模板'", "0")
+	check("SELECT count(*) FROM com_sales_contract_items WHERE product_name='未配置模板'", "0")
+	exec("DROP TABLE wf_templates")
+	exec("ALTER TABLE wf_templates_saved RENAME TO wf_templates")
 	create := want(sales, `{"customerId":"crm:002082","title":"新合同","amount":120.50,"status":"已完成","ownerId":"other"}`, 200)
 	var created struct{ Data contract }
 	if err := json.Unmarshal([]byte(create), &created); err != nil || created.Data.Status != "待审批" || created.Data.OwnerID != "user:wanghy" {
 		t.Fatal(create, err)
 	}
+	if created.Data.WorkflowID == "" {
+		t.Fatal("missing sales workflow")
+	}
+	pendingEdit := httptest.NewRecorder()
+	router.ServeHTTP(pendingEdit, httptest.NewRequest("PUT", sales+"/"+created.Data.ID, strings.NewReader(`{"amount":120}`)))
+	if pendingEdit.Code != 400 {
+		t.Fatal("changed contract under review")
+	}
+	decide(created.Data.WorkflowID, "reject")
 	update := httptest.NewRequest("PUT", sales+"/"+created.Data.ID, strings.NewReader(`{"title":"修改合同","amount":123.40}`))
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, update)
@@ -456,12 +563,6 @@ func TestCommercePostgres(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 	check("SELECT unit_price FROM com_sales_contract_items WHERE contract_id='"+created.Data.ID+"'", "123.40")
-	exec("INSERT INTO wf_instances VALUES ('wf2','wf_sales_contract','salesContract','" + created.Data.ID + "','RUNNING')")
-	pendingEdit := httptest.NewRecorder()
-	router.ServeHTTP(pendingEdit, httptest.NewRequest("PUT", sales+"/"+created.Data.ID, strings.NewReader(`{"amount":120}`)))
-	if pendingEdit.Code != 400 {
-		t.Fatal("changed contract under review")
-	}
 	want("/commerce/purchase-orders/po10-3/returns", `{"amount":100}`, 200)
 	want("/commerce/purchase-orders/po10-3/returns", `{"amount":97700}`, 400)
 	want("/commerce/sales-contracts/sc10-2/returns", `{"amount":101}`, 200)

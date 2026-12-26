@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,10 @@ func reply(c *gin.Context, data any, err error) {
 	switch {
 	case err == nil:
 		response.OK(c, data)
+	case errors.Is(err, errApplicant):
+		response.Forbidden(c, "请由关联销售合同负责人发起采购审批")
+	case errors.Is(err, errReplay):
+		response.Fail(c, http.StatusConflict, 40901, "提交内容已变化，请重新发起")
 	case errors.As(err, &bad):
 		response.BadRequest(c, bad.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
@@ -158,7 +163,7 @@ func (m module) purchaseQuery(c *gin.Context) *gorm.DB {
  SELECT count(*) AS outbound_batches
  FROM com_outbound_orders WHERE purchase_order_id=p.id
  ) ob ON true`).
-		Select("p.*, c.contract_no AS linked_contract_code, COALESCE(NULLIF(TRIM(c.owner_name), ''), '王海燕') AS owner_name, ib.inbound_batches, ib.inbound_sn_count, ob.outbound_batches")
+		Select("p.*, " + purchaseWorkflow + ", c.contract_no AS linked_contract_code, COALESCE(NULLIF(TRIM(c.owner_name), ''), '王海燕') AS owner_name, ib.inbound_batches, ib.inbound_sn_count, ob.outbound_batches")
 }
 func (m module) purchases(c *gin.Context) {
 	q := m.purchaseQuery(c)
@@ -198,23 +203,6 @@ func (m module) purchases(c *gin.Context) {
 	}
 	page, meta := pageRows(c, rows)
 	response.OK(c, gin.H{"items": page, "meta": meta, "metrics": metrics})
-}
-
-func (m module) addPurchase(c *gin.Context) {
-	var in purchaseInput
-	if !bind(c, &in) {
-		return
-	}
-	var p purchase
-	f := m.flags(c.Request.Context())
-	err := m.db(c).Transaction(func(tx *gorm.DB) error {
-		var err error
-		p, err = m.createPurchase(tx, shared.CurrentUser(c), f, in)
-		return err
-	})
-	p.enrich()
-	p.mask(m.unmasked(c))
-	reply(c, p, err)
 }
 
 func (m module) move(out bool) gin.HandlerFunc {
@@ -514,7 +502,7 @@ func (m module) fulfillment(c *gin.Context) {
  SELECT count(*) AS outbound_batches
  FROM com_outbound_orders WHERE purchase_order_id=p.id
  ) ob ON true`).
-				Select("p.*, ib.inbound_batches, ib.inbound_sn_count, ob.outbound_batches").
+				Select("p.*, "+purchaseWorkflow+", ib.inbound_batches, ib.inbound_sn_count, ob.outbound_batches").
 				Where("p.contract_id=?", s.ID).
 				Order("p.order_no DESC,p.created_at DESC,p.id DESC").
 				Find(&orders).Error; err != nil {

@@ -33,10 +33,10 @@ func (m module) scoped(db *gorm.DB, u *shared.AuthUser) *gorm.DB {
 func (m module) contracts(db *gorm.DB, u *shared.AuthUser, f features) *gorm.DB {
 	q := m.scoped(db, u)
 	if !f.purchase {
-		return q.Select("c.*")
+		return q.Select("c.*, " + salesWorkflow)
 	}
 	// 单次汇总关联采购，未授权时连采购总价也不读取。
-	cols := "c.*, p.linked_purchase_code, p.pending_inbound, p.pending_outbound"
+	cols := "c.*, p.linked_purchase_code, p.pending_inbound, p.pending_outbound, " + salesWorkflow
 	amount := ""
 	if m.deps.Perm.HasAction(db.Statement.Context, u, "field", "unmaskAmount") {
 		cols += ", p.purchase_amount"
@@ -250,6 +250,12 @@ func (m module) createPurchase(tx *gorm.DB, u *shared.AuthUser, f features, in p
 	}
 	if err := checkSaleApproval(tx, s); err != nil {
 		return p, err
+	}
+	if in.LinkedContractCode != "" && s.ContractNo != in.LinkedContractCode {
+		return p, badRequest("关联销售合同编号不一致")
+	}
+	if strings.TrimPrefix(s.OwnerID, "user:") != strings.TrimPrefix(u.ID, "user:") {
+		return p, errApplicant
 	}
 	if s.Status == "已完成" {
 		return p, badRequest("当前合同不能下发采购")

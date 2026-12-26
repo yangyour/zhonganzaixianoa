@@ -20,7 +20,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 	action := deps.Perm.RequireAction
 	sales := authed.Group("/commerce/sales-contracts", require("commerce.salesContract"))
 	sales.GET("", m.sales)
-	sales.POST("", action("commerce.salesContract", "edit"), m.saveSale)
+	sales.POST("", action("commerce.salesContract", "edit"), m.createDocument("wf_sales_contract"))
 	sales.PUT("/:id", action("commerce.salesContract", "edit"), m.saveSale)
 	sales.GET("/:id/pdf", deps.Perm.RequireAction("data", "download"), m.pdf)
 	sales.POST("/:id/returns", require("commerce.purchase"), action("commerce.purchase", "return"), m.addReturn)
@@ -31,7 +31,7 @@ func RegisterRoutes(r *gin.RouterGroup, deps *shared.Deps) {
 
 	purchase := authed.Group("/commerce", require("commerce.purchase"))
 	purchase.GET("/purchase-orders", m.purchases)
-	purchase.POST("/purchase-orders", action("commerce.purchase", "edit"), action("field", "unmaskAmount"), m.addPurchase)
+	purchase.POST("/purchase-orders", action("commerce.purchase", "edit"), action("field", "unmaskAmount"), m.createDocument("wf_purchase_contract"))
 	purchase.POST("/purchase-orders/:id/returns", action("commerce.purchase", "return"), m.addReturn)
 	purchase.POST("/returns", action("commerce.purchase", "return"), m.addReturn)
 	purchase.POST("/inbound", action("commerce.purchase", "stockIn"), m.move(false))

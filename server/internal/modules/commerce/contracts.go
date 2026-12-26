@@ -25,130 +25,139 @@ func (m module) saveSale(c *gin.Context) {
 	f := m.flags(c.Request.Context())
 	var result contract
 	err := m.db(c).Transaction(func(tx *gorm.DB) error {
-		var old contract
-		var in salesInput
-		if id != "" {
-			var err error
-			old, err = m.lock(tx, u, id, "")
-			if err != nil {
-				return err
-			}
-			if old.Sealed || old.Status != "待审批" {
-				return badRequest("仅可修改待审批的未签章合同")
-			}
-			if active, err := runningContract(tx, id); err != nil {
-				return err
-			} else if active {
-				return badRequest("审批中的合同不能修改")
-			}
-			in = salesInput{Title: old.Title, Customer: old.CustomerName, CustomerID: old.CustomerID, LinkedProjectID: old.ProjectID, Brand: old.Brand, BusinessType: old.ContractMode, PaymentTermDays: old.PaymentTermDays, Amount: old.TotalAmount, ExpiryDate: old.DueDate}
-			if len(in.ExpiryDate) > 10 {
-				in.ExpiryDate = in.ExpiryDate[:10]
-			}
+		old, err := m.lock(tx, u, id, "")
+		if err != nil {
+			return err
 		}
+		if old.Sealed || old.Status != "待审批" {
+			return badRequest("仅可修改待审批的未签章合同")
+		}
+		if active, err := runningContract(tx, id); err != nil {
+			return err
+		} else if active {
+			return badRequest("审批中的合同不能修改")
+		}
+		in := salesInput{Title: old.Title, Customer: old.CustomerName, CustomerID: old.CustomerID, LinkedProjectID: old.ProjectID, Brand: old.Brand, BusinessType: old.ContractMode, PaymentTermDays: old.PaymentTermDays, Amount: old.TotalAmount, ExpiryDate: old.DueDate}
+		if len(in.ExpiryDate) > 10 {
+			in.ExpiryDate = in.ExpiryDate[:10]
+		}
+
 		if c.ShouldBindJSON(&in) != nil {
 			return badRequest("请检查合同信息和金额")
 		}
-		if in.CustomerName != "" {
-			in.Customer = in.CustomerName
-		}
-		if in.ProjectID != "" {
-			in.LinkedProjectID = in.ProjectID
-		}
-		if in.ContractMode != "" {
-			in.BusinessType = in.ContractMode
-		}
-		if in.TotalAmount != 0 {
-			in.Amount = in.TotalAmount
-		}
-		if in.DueDate != "" {
-			in.ExpiryDate = in.DueDate
-		}
-		if in.BusinessType == "" {
-			in.BusinessType = "自产"
-		}
-		in.Title = strings.TrimSpace(in.Title)
-		if in.Title == "" || in.Amount <= 0 || in.PaymentTermDays < 0 || (in.BusinessType != "自产" && in.BusinessType != "过单") {
-			return badRequest("请检查合同名称、金额、账期和业务类型")
-		}
-		scope := shared.ScopeColumns{OwnerCol: "owner_id", SalesCol: "owner_id", PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators"}
-		var party struct{ CustomerID, CustomerName string }
-		if id != "" && in.LinkedProjectID == old.ProjectID && in.CustomerID == old.CustomerID && in.Customer == old.CustomerName {
-			party.CustomerID, party.CustomerName = old.CustomerID, old.CustomerName
-		} else if in.LinkedProjectID != "" {
-			q := m.deps.Perm.ApplyDataScope(tx.Table("sal_projects"), u, scope)
-			if err := q.Select("customer_id,customer_name").Where("id=?", in.LinkedProjectID).Take(&party).Error; err != nil {
-				return err
-			}
-			if in.CustomerID != "" && in.CustomerID != party.CustomerID {
-				return badRequest("项目与客户不一致")
-			}
-		} else {
-			q := m.deps.Perm.ApplyDataScope(tx.Table("crm_customers"), u, scope)
-			if in.CustomerID != "" {
-				q = q.Where("id=?", in.CustomerID)
-			} else if strings.TrimSpace(in.Customer) != "" {
-				q = q.Where("name=?", strings.TrimSpace(in.Customer))
-			} else {
-				return badRequest("请选择合同客户")
-			}
-			if err := q.Select("id AS customer_id,name AS customer_name").Take(&party).Error; err != nil {
-				return err
-			}
-		}
-		var due any
-		if in.ExpiryDate != "" {
-			if _, err := time.Parse(time.DateOnly, in.ExpiryDate); err != nil {
-				return badRequest("请检查到期日")
-			}
-			due = in.ExpiryDate
-		} else if in.PaymentTermDays > 0 {
-			due = time.Now().In(beijing).AddDate(0, 0, in.PaymentTermDays).Format(time.DateOnly)
-		}
-		data := map[string]any{"title": in.Title, "project_id": in.LinkedProjectID, "customer_id": party.CustomerID, "customer_name": party.CustomerName, "brand": in.Brand, "contract_mode": in.BusinessType, "total_amount": in.Amount, "payment_term_days": in.PaymentTermDays, "due_date": due}
-		if id == "" {
-			id = uuid.NewString()
-			data["id"], data["contract_no"] = id, "ZA-XS-"+time.Now().In(beijing).Format("20060102")+"-"+strings.ToUpper(id[:8])
-			data["owner_id"], data["owner_name"], data["dept_id"] = u.ID, u.Name, u.DeptID
-			if err := tx.Table("com_sales_contracts").Create(data).Error; err != nil {
-				return err
-			}
-			if len(in.Items) == 0 {
-				in.Items = []item{{in.Title, in.Amount, 1}}
-			}
-		} else {
-			if err := tx.Table("com_sales_contracts").Where("id=?", id).Updates(data).Error; err != nil {
-				return err
-			}
-			if in.Items == nil && in.Amount == old.TotalAmount && in.Title == old.Title {
-				return m.contracts(tx, u, f).Where("c.id=?", id).Take(&result).Error
-			}
-			if in.Items == nil {
-				if err := tx.Table("com_sales_contract_items").Where("contract_id=?", id).Find(&in.Items).Error; err != nil {
-					return err
-				}
-				if len(in.Items) == 1 && in.Items[0].Quantity == 1 {
-					in.Items[0].UnitPrice = in.Amount
-					if in.Items[0].ProductName == old.Title {
-						in.Items[0].ProductName = in.Title
-					}
-				}
-			}
-		}
-		if err := validateLines(in.Items, in.Amount); err != nil {
+		if err := in.normalize(); err != nil {
 			return err
 		}
-		if err := tx.Exec("DELETE FROM com_sales_contract_items WHERE contract_id=?", id).Error; err != nil {
+		if err := m.writeSale(tx, u, id, old, in); err != nil {
 			return err
-		}
-		for _, line := range in.Items {
-			if err := tx.Table("com_sales_contract_items").Create(map[string]any{"id": uuid.NewString(), "contract_id": id, "product_name": line.ProductName, "quantity": line.Quantity, "unit_price": line.UnitPrice}).Error; err != nil {
-				return err
-			}
 		}
 		return m.contracts(tx, u, f).Where("c.id=?", id).Take(&result).Error
 	})
 	reply(c, result, err)
+}
+
+func (in *salesInput) normalize() error {
+	if in.CustomerName != "" {
+		in.Customer = in.CustomerName
+	}
+	if in.ProjectID != "" {
+		in.LinkedProjectID = in.ProjectID
+	}
+	if in.ContractMode != "" {
+		in.BusinessType = in.ContractMode
+	}
+	if in.TotalAmount != 0 {
+		in.Amount = in.TotalAmount
+	}
+	if in.DueDate != "" {
+		in.ExpiryDate = in.DueDate
+	}
+	if in.BusinessType == "" {
+		in.BusinessType = "自产"
+	}
+	in.Title = strings.TrimSpace(in.Title)
+	if in.Title == "" || in.Amount <= 0 || in.PaymentTermDays < 0 || (in.BusinessType != "自产" && in.BusinessType != "过单") {
+		return badRequest("请检查合同名称、金额、账期和业务类型")
+	}
+	return nil
+}
+
+func (m module) writeSale(tx *gorm.DB, u *shared.AuthUser, id string, old contract, in salesInput) error {
+	scope := shared.ScopeColumns{OwnerCol: "owner_id", SalesCol: "owner_id", PreSalesCol: "pre_sales_owner_id", AfterSalesCol: "delivery_owner_id", CollabArrayCol: "collaborators"}
+	var party struct{ CustomerID, CustomerName string }
+	if old.ID != "" && in.LinkedProjectID == old.ProjectID && in.CustomerID == old.CustomerID && in.Customer == old.CustomerName {
+		party.CustomerID, party.CustomerName = old.CustomerID, old.CustomerName
+	} else if in.LinkedProjectID != "" {
+		q := m.deps.Perm.ApplyDataScope(tx.Table("sal_projects"), u, scope)
+		if err := q.Select("customer_id,customer_name").Where("id=?", in.LinkedProjectID).Take(&party).Error; err != nil {
+			return err
+		}
+		if in.CustomerID != "" && in.CustomerID != party.CustomerID {
+			return badRequest("项目与客户不一致")
+		}
+	} else {
+		q := m.deps.Perm.ApplyDataScope(tx.Table("crm_customers"), u, scope)
+		if in.CustomerID != "" {
+			q = q.Where("id=?", in.CustomerID)
+		} else if strings.TrimSpace(in.Customer) != "" {
+			q = q.Where("name=?", strings.TrimSpace(in.Customer))
+		} else {
+			return badRequest("请选择合同客户")
+		}
+		if err := q.Select("id AS customer_id,name AS customer_name").Take(&party).Error; err != nil {
+			return err
+		}
+	}
+	var due any
+	if in.ExpiryDate != "" {
+		if _, err := time.Parse(time.DateOnly, in.ExpiryDate); err != nil {
+			return badRequest("请检查到期日")
+		}
+		due = in.ExpiryDate
+	} else if in.PaymentTermDays > 0 {
+		due = time.Now().In(beijing).AddDate(0, 0, in.PaymentTermDays).Format(time.DateOnly)
+	}
+	data := map[string]any{"title": in.Title, "project_id": in.LinkedProjectID, "customer_id": party.CustomerID, "customer_name": party.CustomerName, "brand": in.Brand, "contract_mode": in.BusinessType, "total_amount": in.Amount, "payment_term_days": in.PaymentTermDays, "due_date": due}
+	if old.ID == "" {
+		data["id"], data["contract_no"] = id, "ZA-XS-"+time.Now().In(beijing).Format("20060102")+"-"+strings.ToUpper(id[:8])
+		data["owner_id"], data["owner_name"], data["dept_id"] = u.ID, u.Name, u.DeptID
+		if err := tx.Table("com_sales_contracts").Create(data).Error; err != nil {
+			return err
+		}
+		if len(in.Items) == 0 {
+			in.Items = []item{{in.Title, in.Amount, 1}}
+		}
+	} else {
+		if err := tx.Table("com_sales_contracts").Where("id=?", id).Updates(data).Error; err != nil {
+			return err
+		}
+		if in.Items == nil && in.Amount == old.TotalAmount && in.Title == old.Title {
+			return nil
+		}
+		if in.Items == nil {
+			if err := tx.Table("com_sales_contract_items").Where("contract_id=?", id).Find(&in.Items).Error; err != nil {
+				return err
+			}
+			if len(in.Items) == 1 && in.Items[0].Quantity == 1 {
+				in.Items[0].UnitPrice = in.Amount
+				if in.Items[0].ProductName == old.Title {
+					in.Items[0].ProductName = in.Title
+				}
+			}
+		}
+	}
+	if err := validateLines(in.Items, in.Amount); err != nil {
+		return err
+	}
+	if err := tx.Exec("DELETE FROM com_sales_contract_items WHERE contract_id=?", id).Error; err != nil {
+		return err
+	}
+	for _, line := range in.Items {
+		if err := tx.Table("com_sales_contract_items").Create(map[string]any{"id": uuid.NewString(), "contract_id": id, "product_name": line.ProductName, "quantity": line.Quantity, "unit_price": line.UnitPrice}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validateLines(lines []item, total money) error {

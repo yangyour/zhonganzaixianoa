@@ -70,6 +70,7 @@ func defaultPurchaseOwner(names ...string) string {
 }
 
 type contract struct {
+	WorkflowID         string          `json:"workflowId,omitempty" gorm:"->"`
 	ID                 string          `json:"id"`
 	ContractNo         string          `json:"code"`
 	Title              string          `json:"title"`
@@ -139,6 +140,7 @@ func (s contract) MarshalJSON() ([]byte, error) {
 }
 
 type purchase struct {
+	WorkflowID         string    `json:"workflowId,omitempty" gorm:"->"`
 	ID                 string    `json:"id"`
 	OrderNo            string    `json:"code"`
 	ContractID         string    `json:"contractId"`
